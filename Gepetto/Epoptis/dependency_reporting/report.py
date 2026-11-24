@@ -129,7 +129,7 @@ DEFERRED = (
     "External-client configuration under %USERPROFILE% and %APPDATA% (Claude Desktop, Codex): not readable from the "
     "engineering root; last captured by the BL-121 AP-1 operator checklist and NOT refreshed by this run — treat that "
     "data as of its own capture date, not this report's.",
-    "Upstream versions for TRANSITIVE packages in either uv world: not observed, and deliberately not reported as "
+    "Upstream versions for TRANSITIVE packages in either uv project: not observed, and deliberately not reported as "
     "unknown either. A transitive package is chosen by the resolver to satisfy a direct declaration and pinned by "
     "uv.lock; nobody can upgrade it on its own, so a behind/ahead verdict on it would be unactionable, and 100+ such "
     "rows would bury the {actionable} that are actionable. Their presence and installed version ARE observed — see world_state.",
@@ -139,7 +139,7 @@ DEFERRED = (
     "Any comparison of this run against an earlier one: impossible by construction. The reporter is stateless and "
     "keeps exactly two artifacts, latest.json and latest.md, each replaced whole. The timestamped report series was "
     "removed in AP-4d-ADD because nothing ever read it; files already on disk from it are left untouched.",
-    "World state remains a local observation: the uv calls that read a world still carry --offline and the AP-4c verb "
+    "Environment state remains a local observation: the uv calls that read an environment still carry --offline and the AP-4c verb "
     "allowlist is unchanged. The upstream axis reaches the index over HTTP through the adapter layer, never through uv.",
     "Runtime-bundled capabilities with no positive consumer evidence: not enumerated at all, and deliberately not "
     "listed as absent either. This report carries no negative capability inventory — a capability missing from "
@@ -150,16 +150,16 @@ DEFERRED = (
     "Any judgement that a governed interpreter or a bundled capability ought to move: not computed. Conformity "
     "states whether the runtime satisfies the floor the code already refuses to run below, and stops there.",
     "Host inventory as runtime truth: nothing is derived from it. No capability version, no floor comparison and "
-    "no world verdict reads the host interpreter, which on this machine reports the same Python version as the "
+    "no environment verdict reads the host interpreter, which on this machine reports the same Python version as the "
     "governed runtimes while bundling a different SQLite.",
-    "For Cargo worlds: lock currency, the target-selected graph, transitive crates and build state are not "
+    "For Cargo projects: lock currency, the target-selected graph, transitive crates and build state are not "
     "observed — they need Cargo's own resolver. The seed's crates are not compared with upstream at all.",
 )
 
 COVERED = (
     "All manifest rows: resolved location, installed version via typed version_check, declared constraints joined live.",
     "Upstream: winget (one enumeration), GitHub Releases (stable only), npm dist-tags.",
-    "Upstream for DIRECT declarations of every uv world ({per_world}): the PEP 691 simple API of the "
+    "Upstream for DIRECT declarations of every uv project ({per_world}): the PEP 691 simple API of the "
     "default index, stable releases only, fully yanked releases and prereleases recorded and never compared. "
     "Compared under version_scheme pep440, whose caps are declared in the manifest like every other scheme.",
     "upstream_liveness per direct declaration: the upload date of the newest stable release, the dates of the five "
@@ -169,16 +169,16 @@ COVERED = (
     "Declaration-capped rows: where a row is behind upstream and its own declared specifier excludes the latest "
     "published version, both views say so. Derived at render time from the declared specifier and the latest "
     "observed version; no verdict field was added to the record.",
-    "uv worlds, three independent local checks each: lock currency (uv export --locked), environment population "
+    "uv projects, three independent local checks each: lock currency (uv export --locked), environment population "
     "against a uv-native projection of the frozen lock (uv tree --frozen --format json, markers resolved for the "
-    "world's own interpreter and the dependency groups its evidenced origin was synced with: default groups for a "
+    "environment's own interpreter and the dependency groups its evidenced origin was synced with: default groups for a "
     "checkout with .git, --no-dev for a release whose manifest-v1 release.json names the observed uv.lock, no "
     "projection at all when nothing or something contradictory evidences the origin), and interpreter conformity "
-    "(.python-version against the interpreter that actually runs the world's environment, with pyvenv.cfg as "
+    "(.python-version against the interpreter that actually runs the environment, with pyvenv.cfg as "
     "corroboration).",
     "Integrity: governed expected_sha digests for vendor-binary rows.",
     "Consumer edges: repository-wide grep over scripts, configs, Python and markdown, excluding caches and vendored trees.",
-    "Governed runtimes, one per uv world: the interpreter that world's own environment runs, asked directly, "
+    "Governed runtimes, one per uv project: the interpreter that project's own environment runs, asked directly, "
     "carrying its declarations as key-addressed provenance — .python-version as a whole file, "
     "[project] requires-python and [tool.uv] required-version as TOML key paths. No line-number anchor and no "
     "version literal originates in this reporter; every value was read from the file on this run.",
@@ -190,7 +190,7 @@ COVERED = (
     "would be reported as a contradiction.",
     "Rust: the toolchain's rustc read inside its toolchain directory, never through the rustup "
     "proxy; the six governed cargo tools by their own --version; both anchored on tools/rust/tool-pins.toml. "
-    "Each Cargo world's three declaration files read into cargo_state (toolchain request, direct dependencies, "
+    "Each Cargo project's three declaration files read into cargo_state (toolchain request, direct dependencies, "
     "locked packages, file digests); for the seed, which locked crates.io packages have a .crate in the user "
     "registry cache, by file existence.",
     "Rust upstream: latest stable Rust from static.rust-lang.org channel-rust-stable.toml; for the "
@@ -447,7 +447,7 @@ def _build_report(
             world_checks[o["id"]][check["check"]] = check["verdict"]
             if check["observation_status"] != STATUS_OK:
                 discovery_errors.append(
-                    f"{o['id']}: world check '{check['check']}' could not be taken "
+                    f"{o['id']}: environment check '{check['check']}' could not be taken "
                     f"({check['observation_status']}) — {check['detail']}"
                 )
 
@@ -458,7 +458,7 @@ def _build_report(
     for o in observations:
         cargo = o["cargo_state"]
         if cargo and cargo["fault"]:
-            discovery_errors.append(f"{o['id']}: cargo world not read — {cargo['reason']}")
+            discovery_errors.append(f"{o['id']}: Cargo project not read — {cargo['reason']}")
         # A direct crate whose upstream could not be asked, exactly like a uv
         # direct declaration. Its license/yanked never enter here (PL ruling).
         for crate in (cargo or {}).get("crates") or []:
@@ -676,8 +676,8 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=(
             "Root to OBSERVE (default: derived from this file). It never changes which interpreter runs — "
-            "point it at a throwaway fixture to observe a drifting world without touching the canonical one. "
-            "Its release.json or .git selects each world's expected projection."
+            "point it at a throwaway fixture to observe a drifting environment without touching the canonical one. "
+            "Its release.json or .git selects each environment's expected projection."
         ),
     )
     parser.add_argument(
@@ -771,11 +771,11 @@ def main(argv: list[str] | None = None) -> int:
         if not cargo:
             continue
         if cargo["state"] is None:
-            print(f"{o['id'][:14]:14}: cargo world {cargo['applicability']} — {cargo['reason']}")
+            print(f"{o['id'][:14]:14}: Cargo project {cargo['applicability']} — {cargo['reason']}")
             continue
         state = cargo["state"]
         line = (
-            f"{o['id'][:14]:14}: cargo world {state['package_name']}, {len(state['direct'])} direct, "
+            f"{o['id'][:14]:14}: Cargo project {state['package_name']}, {len(state['direct'])} direct, "
             f"{len(state['locked'])} locked (lock v{state['lock']['version']}), "
             f"toolchain {state['toolchain']['declared']['channel']}"
         )

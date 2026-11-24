@@ -348,7 +348,7 @@ _NESTED_REASONS = {
     "absent": "but missing on disk",
     "digest": "release inventory digest",
     "no-inventory": "missing or unreadable",
-    "other-world": "only the root world",
+    "other-world": "only the root environment",
 }
 
 
@@ -834,7 +834,7 @@ def _rule_a_release_evidences_only_its_root_world(tmp_path):
     nested = _world(root / "Gepetto" / "EC" / "device_agents")
     origin = w.classify_origin(root, nested)
     assert origin.kind == w.ORIGIN_UNKNOWN
-    assert "only the root world" in origin.reason
+    assert "only the root environment" in origin.reason
 
 
 def _rule_installed_packages_never_select_the_projection(tmp_path):
@@ -936,7 +936,7 @@ def _rule_the_assessment_world_of_a_release_is_release_origin_without_dev(tmp_pa
     assert origin.kind == w.ORIGIN_RELEASE
     assert origin.projection_flags == ("--no-dev",)
     assert origin.excluded_groups == ("dev",)
-    assert "Assessment world" in origin.reason
+    assert "Assessment environment" in origin.reason
     manifest = json.loads((root / "release.json").read_text(encoding="utf-8"))
     assert origin.evidence["tree_digest"] == origin.evidence["observed_tree_digest"] == manifest["tree_digest"]
     assert origin.evidence["inventory_entries"] == 1 + len(_ASSESSMENT_MARKERS)

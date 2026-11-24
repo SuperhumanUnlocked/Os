@@ -162,7 +162,7 @@
    "on_deploy_path": "unknown",
    "on_pm_access_path": "unknown",
    "observation_status": "ok",
-   "upstream_note": "uv world: no upstream release channel exists for a dependency world (by design). Local state is observed separately \u2014 see world_state.",
+   "upstream_note": "uv project: no upstream release channel exists for a dependency environment (by design). Local state is observed separately \u2014 see world_state.",
    "upstream_error": null,
    "cache_age_seconds": null,
    "observed_at": "2026-11-22T16:32:26.073382+00:00",
@@ -348,7 +348,7 @@
    "on_deploy_path": "unknown",
    "on_pm_access_path": "unknown",
    "observation_status": "source-unavailable",
-   "upstream_note": "uv world: no upstream release channel exists for a dependency world (by design). Local state is observed separately \u2014 see world_state.",
+   "upstream_note": "uv project: no upstream release channel exists for a dependency environment (by design). Local state is observed separately \u2014 see world_state.",
    "upstream_error": null,
    "cache_age_seconds": null,
    "observed_at": "2026-11-22T16:32:35.081079+00:00",
@@ -371,20 +371,20 @@
      "check": "environment",
      "verdict": "unknown",
      "observation_status": "source-unavailable",
-     "detail": "no expected set: the environment's origin is not evidenced \u2014 release.json evidences only the root world's environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
+     "detail": "no expected set: the environment's origin is not evidenced \u2014 release.json evidences only the root environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
      "evidence": {}
     },
     "interpreter_conformity": {
      "check": "interpreter-conformity",
      "verdict": "unknown",
      "observation_status": "source-unavailable",
-     "detail": "no interpreter under D:\\Gepetto_Prod\\current\\Gepetto\\EC\\device_agents\\.venv: the world's environment cannot be asked what it runs",
+     "detail": "no interpreter under D:\\Gepetto_Prod\\current\\Gepetto\\EC\\device_agents\\.venv: the environment cannot be asked what it runs",
      "evidence": {}
     },
     "environment_origin": {
      "kind": "unknown",
      "projection_flags": [],
-     "reason": "release.json evidences only the root world's environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
+     "reason": "release.json evidences only the root environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
      "evidence": {}
     }
    },
@@ -409,7 +409,7 @@
      "distance": null,
      "observation_status": "source-unavailable",
      "upstream_note": "pypi simple api (PEP 691 JSON; stable only \u2014 prereleases and fully yanked releases recorded, never compared)",
-     "upstream_error": "fastapi is declared but not installed in this world's environment; environment origin unknown \u2014 release.json evidences only the root world's environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
+     "upstream_error": "fastapi is declared but not installed in this environment; environment origin unknown \u2014 release.json evidences only the root environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
      "cache_age_seconds": 7.442354202270508,
      "observed_at": "2026-11-22T16:32:35.267382+00:00",
      "upstream_liveness": null,
@@ -438,7 +438,7 @@
      "distance": null,
      "observation_status": "source-unavailable",
      "upstream_note": "pypi simple api (PEP 691 JSON; stable only \u2014 prereleases and fully yanked releases recorded, never compared)",
-     "upstream_error": "uvicorn is declared but not installed in this world's environment; environment origin unknown \u2014 release.json evidences only the root world's environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
+     "upstream_error": "uvicorn is declared but not installed in this environment; environment origin unknown \u2014 release.json evidences only the root environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
      "cache_age_seconds": 6.506700754165649,
      "observed_at": "2026-11-22T16:32:35.267382+00:00",
      "upstream_liveness": null,
@@ -513,7 +513,7 @@
    "on_deploy_path": "unknown",
    "on_pm_access_path": "unknown",
    "observation_status": "ok",
-   "upstream_note": "uv world: no upstream release channel exists for a dependency world (by design). Local state is observed separately \u2014 see world_state.",
+   "upstream_note": "uv project: no upstream release channel exists for a dependency environment (by design). Local state is observed separately \u2014 see world_state.",
    "upstream_error": null,
    "cache_age_seconds": null,
    "observed_at": "2026-11-22T16:32:36.288348+00:00",
@@ -566,7 +566,7 @@
      "projection_flags": [
       "--no-dev"
      ],
-     "reason": "release v1.6.2 (manifest v1, materializer 7ec476f06b7c): Assessment world synced --no-dev beside the root (materialize.ps1 step 5b), listed in its tree_digest-bound inventory",
+     "reason": "release v1.6.2 (manifest v1, materializer 7ec476f06b7c): Assessment environment synced --no-dev beside the root (materialize.ps1 step 5b), listed in its tree_digest-bound inventory",
      "evidence": {}
     }
    },
@@ -684,7 +684,7 @@
    "on_deploy_path": "unknown",
    "on_pm_access_path": "unknown",
    "observation_status": "ok",
-   "upstream_note": "cargo world: no upstream release channel exists for a dependency world (by design). Its declarations are observed separately \u2014 see cargo_state.",
+   "upstream_note": "Cargo project: no upstream release channel exists for a dependency environment (by design). Its declarations are observed separately \u2014 see cargo_state.",
    "upstream_error": null,
    "cache_age_seconds": null,
    "observed_at": "2026-11-22T16:32:56.867572+00:00",
@@ -789,7 +789,7 @@
    "on_deploy_path": "unknown",
    "on_pm_access_path": "unknown",
    "observation_status": "ok",
-   "upstream_note": "cargo world: no upstream release channel exists for a dependency world (by design). Its declarations are observed separately \u2014 see cargo_state.",
+   "upstream_note": "Cargo project: no upstream release channel exists for a dependency environment (by design). Its declarations are observed separately \u2014 see cargo_state.",
    "upstream_error": null,
    "cache_age_seconds": null,
    "observed_at": "2026-11-22T16:33:27.562659+00:00",

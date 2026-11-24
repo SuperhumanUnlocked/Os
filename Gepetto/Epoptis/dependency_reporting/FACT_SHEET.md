@@ -129,7 +129,7 @@ The environment check's expected set follows how the environment was MADE, as ev
 | both markers; `release.json` not v1 or unreadable; `lock_digest` naming another lock; any other non-root world under a release, or the Assessment world without the evidence above; no marker at all | `unknown` | none taken: environment `unknown` / `source-unavailable` with the reason |
 
 **Nested Assessment world, UNKNOWN reasons.** Each names its cause:
-- another nested world: "evidences only the root world's environment". `uv-world-device-agents` is never provisioned by the materializer.
+- another nested world: "evidences only the root environment". `uv-world-device-agents` is never provisioned by the materializer.
 - inventory absent or not UTF-8: "release inventory … is missing or unreadable".
 - inventory sha256 ≠ `tree_digest`: "contradictory: the release inventory digest … differs from release.json tree_digest".
 - markers neither listed nor present, the shape of a release without the Assessment world (v1.1.0 and earlier): "the Assessment venv is missing from this release".
@@ -215,7 +215,7 @@ Nine ordinary rows on the existing mechanism, no second one. Vocabulary added by
 
 A `cargo-world` row answers like a uv world: no channel by design, `manager-delegated`. Its direct crates are looked up inside `cargo_state.crates`; the seed's are not.
 
-**Markdown view.** The section "Cargo worlds and Rust rows" follows the uv world section; the drift table keeps its sort order. It has:
+**Markdown view.** The section "Cargo projects and Rust rows" follows the uv project section; the drift table keeps its sort order. It has:
 - one subsection per Cargo world: package line, then
   - for the Observer, a table of crate, kind, requirement, locked, latest, vs upstream, license, yanked;
   - for the seed, one cache line "N in cache, M not in cache", with the note that the cache holds the Windows graph only and the seed is never compared with upstream;

@@ -468,7 +468,7 @@ def test_an_unreadable_cargo_world_is_stated_never_an_empty_world(
     assert cargo["applicability"] == applicability and cargo["state"] is None
     assert reason_part in cargo["reason"]
     assert (cargo["fault"] or {}).get("file") == fault_file
-    errors = [e for e in report["coverage"]["discovery_errors"] if e.startswith("cargo-world-fixture: cargo world")]
+    errors = [e for e in report["coverage"]["discovery_errors"] if e.startswith("cargo-world-fixture: Cargo project")]
     assert bool(errors) is is_discovery_error
 
 

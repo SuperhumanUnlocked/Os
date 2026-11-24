@@ -189,7 +189,7 @@ class TestHostInventoryLive:
         assert governed["conflicting_sources"], (
             "a host row pointing at a governed interpreter must say so"
         )
-        assert "governed world interpreter" in governed["conflicting_sources"][0]
+        assert "governed environment interpreter" in governed["conflicting_sources"][0]
 
         # Same row, a governed set it is not in: the check has to be able to say
         # no, or saying yes above proves nothing.
