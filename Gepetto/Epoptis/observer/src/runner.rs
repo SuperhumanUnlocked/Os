@@ -438,8 +438,10 @@ impl Runner {
                 }
             }
         }
-        let notices = self.coordinator.tick(&mut self.store, now);
-        self.record_runs(&notices, now);
+        let mut notices = self.coordinator.tick(&mut self.store, now);
+        if let Some(failed) = record_runs(&mut self.store, &notices, now) {
+            notices.push(failed);
+        }
         out.extend(self.coordinator.collector_lines());
         out.extend(self.render(notices, instant));
         out.extend(self.check_schedule(now));
@@ -494,33 +496,6 @@ impl Runner {
             .collect();
         out.extend(self.due(&keys, now));
         out
-    }
-
-    /// A completed batch sets `last_run` of the scheduled scopes it observed.
-    fn record_runs(&mut self, notices: &[Notice], now: Timestamp) {
-        let projection = self.store.projection();
-        let (Some(schedule), None) = (&projection.schedule, &projection.pause) else {
-            return;
-        };
-        let mut updated = Vec::new();
-        for notice in notices {
-            if let Notice::BatchCompleted { keys, .. } = notice {
-                for entry in &schedule.entries {
-                    let key = SubjectKey {
-                        guard: entry.guard_id.clone(),
-                        physical_id: entry.physical_environment_id.clone(),
-                    };
-                    if entry.cadence != Cadence::No && keys.contains(&key) {
-                        let mut entry = entry.clone();
-                        entry.last_run = Some(now);
-                        updated.push(entry);
-                    }
-                }
-            }
-        }
-        if !updated.is_empty() {
-            let _ = self.store.set_schedule_entries(updated);
-        }
     }
 
     /// Queue due schedules (shared subjects once).
@@ -624,5 +599,99 @@ pub(crate) fn wire<T: serde::Serialize>(value: &T) -> String {
         Ok(serde_json::Value::String(text)) => text,
         Ok(other) => other.to_string(),
         Err(_) => "?".into(),
+    }
+}
+
+/// Record `last_run` of every scheduled entry a completed batch collected. A
+/// failed `schedule.json` write is a `StoreRefused` notice, rendered like every
+/// other store failure (`queue    store: ...`); the next completion records again.
+fn record_runs(store: &mut Store, notices: &[Notice], now: Timestamp) -> Option<Notice> {
+    let projection = store.projection();
+    let (Some(schedule), None) = (&projection.schedule, &projection.pause) else {
+        return None;
+    };
+    let mut updated = Vec::new();
+    for notice in notices {
+        if let Notice::BatchCompleted { keys, .. } = notice {
+            for entry in &schedule.entries {
+                let key = SubjectKey {
+                    guard: entry.guard_id.clone(),
+                    physical_id: entry.physical_environment_id.clone(),
+                };
+                if entry.cadence != Cadence::No && keys.contains(&key) {
+                    let mut entry = entry.clone();
+                    entry.last_run = Some(now);
+                    updated.push(entry);
+                }
+            }
+        }
+    }
+    if updated.is_empty() {
+        return None;
+    }
+    store
+        .set_schedule_entries(updated)
+        .err()
+        .map(|error| Notice::StoreRefused {
+            error: format!("schedule last_run not recorded: {error}"),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    use super::record_runs;
+    use crate::coordinator::Notice;
+    use crate::state::freshness::FreshnessPolicy;
+    use crate::state::model::{Cadence, ScheduleEntry, SubjectKey};
+    use crate::state::{SCHEDULE_FILE, Store};
+    use crate::timestamp::Timestamp;
+
+    fn completed(key: &SubjectKey) -> Notice {
+        Notice::BatchCompleted {
+            generation: 2,
+            keys: vec![key.clone()],
+        }
+    }
+
+    /// A schedule write that fails after a scan is a store failure line, not
+    /// silence; a later completion records `last_run` again.
+    #[test]
+    fn a_failed_schedule_write_after_a_batch_is_a_store_refusal() {
+        const FILE_SHARE_READ: u32 = 0x1;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let now = Timestamp::parse("2026-11-24T03:00:00.000Z").expect("time");
+        let (mut store, _) =
+            Store::open(dir.path(), "lane-1", FreshnessPolicy::RULED, now).expect("open");
+        let key = SubjectKey {
+            guard: "uv-world-root".into(),
+            physical_id: "D:/lane-1".into(),
+        };
+        let mut entry = ScheduleEntry::default_for(&key.guard, &key.physical_id);
+        entry.cadence = Cadence::Daily;
+        store
+            .set_schedule_entries(vec![entry])
+            .expect("schedule set");
+
+        let reader = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(dir.path().join(SCHEDULE_FILE))
+            .expect("reader without delete sharing");
+        match record_runs(&mut store, &[completed(&key)], now) {
+            Some(Notice::StoreRefused { error }) => {
+                assert!(
+                    error.starts_with("schedule last_run not recorded: "),
+                    "{error}"
+                )
+            }
+            other => panic!("not a store refusal: {other:?}"),
+        }
+        drop(reader);
+
+        assert!(record_runs(&mut store, &[completed(&key)], now).is_none());
+        let schedule = store.projection().schedule.clone().expect("schedule");
+        assert_eq!(schedule.entries[0].last_run, Some(now));
     }
 }
