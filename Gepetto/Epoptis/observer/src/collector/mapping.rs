@@ -1,5 +1,5 @@
-//! A validated Reporter document → one outcome per subject of the target
-//! (BL-192 AP-5). Nothing is re-derived: every verdict is the Reporter's,
+//! A validated Reporter document → one outcome per subject of the target.
+//! Nothing is re-derived: every verdict is the Reporter's,
 //! renamed into the Observer's vocabulary.
 //!
 //! | Reporter | Observer |
@@ -10,7 +10,7 @@
 //! | cargo `not-applicable` | NOT_APPLICABLE |
 //! | a package not expected in the environment | that row NOT_APPLICABLE |
 //!
-//! **Row states (WO-7-E).** A row's state follows its declared comparison
+//! **Row states.** A row's state follows its declared comparison
 //! only. The upstream side never decides it: an unavailable or unknown
 //! upstream leaves `latest` without a value and `comparison_upstream` saying
 //! why. A row is UNKNOWN only when its installed fact or its declared
@@ -348,7 +348,7 @@ fn package_row(world: &str, declaration: &Declaration, now: Timestamp) -> Depend
         (
             RowState::Unknown,
             Some(declaration.upstream_error.clone().unwrap_or_else(|| {
-                "declared, but no installed version was observed in this world's environment".into()
+                "declared, but no installed version was observed in this environment".into()
             })),
         )
     } else {
