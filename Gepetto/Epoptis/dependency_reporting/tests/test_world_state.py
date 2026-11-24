@@ -19,7 +19,10 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -416,6 +419,187 @@ class TestReleaseSyncContractPin:
                 break
         keys = set(re.findall(r"^\s{8}(\w+)\s*=", block[:end], re.MULTILINE))
         assert keys == w._RELEASE_KEYS
+
+
+# --- the Observer lane command inside a release (BL-192 AP-9 WO-9-C) ---------
+#
+# `Invoke-Observer.ps1` lives in this package. Every case runs the real script
+# under PowerShell 7 from a scratch root carrying a copy of it at its own place
+# (`<root>/Gepetto/Epoptis/dependency_reporting/`), so its root is the scratch
+# root. No case builds: the binary is a stand-in file whose hash the receipt
+# names, and the one case that reaches `cargo` meets a stand-in on PATH that
+# records the build environment and fails. No case reads the machine file
+# (`-Instance` names the instance), and none writes outside `tmp_path`.
+
+_LC_SCRIPT = Path(__file__).resolve().parents[1] / "Invoke-Observer.ps1"
+_LC_PWSH = shutil.which("pwsh")
+_LC_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_LC_COMMIT = "1" * 40
+_LC_OTHER = "2" * 40
+_LC_LOCK = b"# stand-in Cargo.lock\n"
+
+
+_LC_SKIP_WINDOWS = pytest.mark.skipif(os.name != "nt", reason="the lane command is a Windows command")
+_LC_SKIP_PWSH = pytest.mark.skipif(_LC_PWSH is None, reason="PowerShell 7 (pwsh) not available")
+
+
+def _lc_sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _lc_root(tmp_path: Path, *, release: bool, receipt: dict | None = None, binary: bytes = b"observer\n") -> Path:
+    """A root with the lane command, a Cargo.lock and the tree's binary and
+    receipt; with `release`, a release.json naming _LC_COMMIT beside them."""
+    root = tmp_path / "root"
+    command = root / "Gepetto" / "Epoptis" / "dependency_reporting" / "Invoke-Observer.ps1"
+    command.parent.mkdir(parents=True)
+    shutil.copyfile(_LC_SCRIPT, command)
+    crate = root / "Gepetto" / "Epoptis" / "observer"
+    crate.mkdir(parents=True)
+    (crate / "Cargo.lock").write_bytes(_LC_LOCK)
+    bin_dir = crate / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "epoptis-observer.exe").write_bytes(binary)
+    doc = {
+        "schema": 1, "crate": "epoptis-observer", "version": "epoptis-observer 0.0.0", "commit": _LC_COMMIT,
+        "dirty": False, "cargo_lock_sha256": _lc_sha(_LC_LOCK), "binary_sha256": _lc_sha(binary),
+        "toolchain": {"rustc": "rustc 1.100.0", "cargo": "cargo 1.100.0"}, "target": "x86_64-pc-windows-msvc",
+        "profile": "release", "lane_root": str(root), "built_at": "2026-11-24T00:00:00Z",
+    }
+    doc.update(receipt or {})
+    (bin_dir / "epoptis-observer.receipt.json").write_text(json.dumps(doc), encoding="utf-8")
+    if release:
+        (root / "release.json").write_text(json.dumps({"schema_version": 1, "commit": _LC_COMMIT}), encoding="utf-8")
+    return root
+
+
+def _lc_run(root: Path, *args: str, path_prefix: Path | None = None) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    if path_prefix is not None:
+        env["PATH"] = f"{path_prefix}{os.pathsep}{env.get('PATH', '')}"
+    command = root / "Gepetto" / "Epoptis" / "dependency_reporting" / "Invoke-Observer.ps1"
+    return subprocess.run(
+        [_LC_PWSH, "-NoProfile", "-NonInteractive", "-File", str(command), *args],
+        capture_output=True, text=True, env=env, timeout=120, creationflags=_LC_NO_WINDOW,
+    )
+
+
+def _lc_lane_out_dir(root: Path) -> Path:
+    key = hashlib.sha256(str(root).lower().encode("utf-8")).hexdigest()[:12]
+    return Path(os.path.splitdrive(str(root))[0] + "\\") / "Temp" / "epoptis-observer" / key / \
+        "x86_64-pc-windows-msvc" / "release"
+
+
+@_LC_SKIP_WINDOWS
+@_LC_SKIP_PWSH
+class TestLaneCommandReleaseMode:
+    """Failure mechanism: inside a release the command must use the tree's two
+    files and nothing else -- a lane path would find no binary (or a lane's),
+    and a receipt from another commit would start code the release does not
+    carry."""
+
+    def test_check_verifies_the_tree_binary_against_its_receipt_and_the_release(self, tmp_path):
+        root = _lc_root(tmp_path, release=True)
+        result = _lc_run(root, "check", "-Instance", "production")
+        assert result.returncode == 0, result.stdout + result.stderr
+        binary = root / "Gepetto" / "Epoptis" / "observer" / "bin" / "epoptis-observer.exe"
+        assert f"[*] Observer: {binary}" in result.stdout
+        assert "[OK] check: instance=production binary verified" in result.stdout
+
+    @pytest.mark.parametrize("receipt,binary,refusal", [
+        pytest.param({"commit": _LC_OTHER}, b"observer\n",
+                     f"names commit {_LC_OTHER}, but the release", id="receipt-names-another-commit"),
+        pytest.param({}, b"tampered\n", "is not the one the receipt names", id="binary-is-not-the-receipts"),
+        pytest.param({"cargo_lock_sha256": "0" * 64}, b"observer\n", "differs from", id="lock-hash-differs"),
+        pytest.param({"extra": 1}, b"observer\n", "has keys", id="receipt-key-set"),
+    ])
+    def test_a_mismatch_is_refused_and_never_suggests_a_build(self, tmp_path, receipt, binary, refusal):
+        root = _lc_root(tmp_path, release=True, receipt=receipt)
+        (root / "Gepetto" / "Epoptis" / "observer" / "bin" / "epoptis-observer.exe").write_bytes(binary)
+        result = _lc_run(root, "check", "-Instance", "production")
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert refusal in result.stdout
+        assert "materialize it again" in result.stdout and "run: build" not in result.stdout
+
+    @pytest.mark.parametrize("args", [
+        pytest.param(("build",), id="lane-form"),
+        pytest.param(("build", "-ReleaseCommit", _LC_COMMIT), id="release-build-form"),
+    ])
+    def test_build_is_refused_in_every_form(self, tmp_path, args):
+        root = _lc_root(tmp_path, release=True)
+        before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        result = _lc_run(root, *args)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "a sealed release never builds" in result.stdout
+        assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+
+@_LC_SKIP_WINDOWS
+@_LC_SKIP_PWSH
+class TestLaneCommandLaneMode:
+    """Failure mechanism: release mode leaking into a lane (tree files found
+    by a lane without release.json) would run a binary the lane never built."""
+
+    def test_a_lane_ignores_tree_files_and_looks_beside_cargos_output(self, tmp_path):
+        root = _lc_root(tmp_path, release=False)
+        out_dir = _lc_lane_out_dir(root)
+        assert not out_dir.exists()
+        result = _lc_run(root, "check", "-Instance", "lane-1")
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert f"no binary at {out_dir / 'epoptis-observer.exe'}; run: build" in result.stdout
+
+
+@_LC_SKIP_WINDOWS
+@_LC_SKIP_PWSH
+class TestLaneCommandReleaseBuildForm:
+    """Failure mechanism: the release build form on a git checkout would place
+    files in a worktree; a short or foreign commit would be written into the
+    receipt; a build without /Brepro would not be reproducible."""
+
+    def test_a_git_checkout_is_refused(self, tmp_path):
+        root = _lc_root(tmp_path, release=False)
+        (root / ".git").mkdir()
+        result = _lc_run(root, "build", "-ReleaseCommit", _LC_COMMIT)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "is a git checkout" in result.stdout
+
+    @pytest.mark.parametrize("args,refusal", [
+        pytest.param(("build", "-ReleaseCommit", "abc"), "is not a full lowercase commit id", id="short-commit"),
+        pytest.param(("check", "-Instance", "x", "-ReleaseCommit", _LC_COMMIT), "belongs to build only",
+                     id="other-verb"),
+    ])
+    def test_a_wrong_release_commit_argument_is_refused(self, tmp_path, args, refusal):
+        root = _lc_root(tmp_path, release=False)
+        result = _lc_run(root, *args)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert refusal in result.stdout
+
+    def test_the_build_runs_with_brepro_and_without_rustflags(self, tmp_path):
+        """The environment cargo sees (R1): the linker flag through the
+        target-specific variable, RUSTFLAGS unset. The stand-in cargo fails,
+        so nothing is placed and the tree keeps its files."""
+        root = _lc_root(tmp_path, release=False)
+        (root / "Gepetto" / "Epoptis" / "observer" / "bin").rename(tmp_path / "moved-bin")
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        seen = tmp_path / "cargo-env.txt"
+        (tools / "rustc.cmd").write_text("@echo rustc 0.0.0-stand-in\r\n", encoding="ascii")
+        (tools / "cargo.cmd").write_text(
+            "@echo off\r\n"
+            'if "%1"=="-V" (echo cargo 0.0.0-stand-in& exit /b 0)\r\n'
+            f'>"{seen}" echo brepro=[%CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS%] '
+            "rustflags=[%RUSTFLAGS%] offline=[%CARGO_NET_OFFLINE%] args=[%*]\r\n"
+            "exit /b 101\r\n",
+            encoding="ascii",
+        )
+        result = _lc_run(root, "build", "-ReleaseCommit", _LC_COMMIT, path_prefix=tools)
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "[FAIL] cargo build exited 101" in result.stdout
+        line = seen.read_text(encoding="ascii")
+        assert "brepro=[-Clink-arg=/Brepro]" in line
+        assert "rustflags=[]" in line and "offline=[true]" in line
+        assert "args=[build --release --offline --frozen --target x86_64-pc-windows-msvc]" in line
+        assert not (root / "Gepetto" / "Epoptis" / "observer" / "bin").exists()
 
 
 # --- rule tables ------------------------------------------------------------

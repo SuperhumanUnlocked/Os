@@ -17,8 +17,34 @@ Observation only. This component reports dependency state; it never installs, up
 | Entrypoint | Use |
 |---|---|
 | `Invoke-DependencyReport.ps1` | Canonical. Resolves its own lane root's `.venv\Scripts\python.exe` (from the script location, never from `--repo-root`) and runs the module directly. No uv in the startup path. |
-| `Invoke-Observer.ps1` | Not a reporter entrypoint: the Epoptis Observer's lane command (`build`, and `check` / `start` / `stop` / `rebuild-state` by `-Instance <id>` or by port; `check` starts nothing and answers `[OK] check: …` exit 0 or the start refusal, exit 2, and MainHost runs it before opening the Observer pane), hosted in this package for its bounded test routing; documented in `Gepetto/Epoptis/observer/FACT_SHEET.md`. |
+| `Invoke-Observer.ps1` | Not a reporter entrypoint: the Epoptis Observer's lane command (`build`, and `check` / `start` / `stop` / `rebuild-state` by `-Instance <id>` or by port; `check` starts nothing and answers `[OK] check: …` exit 0 or the start refusal, exit 2, and MainHost runs it before opening the Observer pane), hosted in this package for its bounded test routing; documented in `Gepetto/Epoptis/observer/FACT_SHEET.md`, its release form and release mode (BL-192 AP-9) under "Observer lane command in a release" below. |
 | `python -m Gepetto.Epoptis.dependency_reporting.report` | Direct module call. Requires the canonical interpreter and the lane root importable (cwd at the lane root, or `PYTHONPATH=<lane root>`): `Gepetto` is not installed in the venv. |
+
+### Observer lane command in a release (BL-192 AP-9)
+
+`Invoke-Observer.ps1` has two modes, decided by its root (three levels above the script):
+
+| | Lane (no `release.json` at the root) | Release (`release.json` at the root) |
+|---|---|---|
+| Binary and receipt | `<lane drive>\Temp\epoptis-observer\<12 hex>\x86_64-pc-windows-msvc\release\` (unchanged) | `<release>\Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json`, ordinary tree files listed in `release.files.sha256` |
+| `build` | builds (below) | refused, exit 2: a sealed release never builds |
+| `check` / `start` / `stop` / `rebuild-state` | today's receipt checks: key set, `cargo_lock_sha256` = the crate's `Cargo.lock`, `binary_sha256` = the binary | the same, plus the receipt's `commit` = `release.json`'s `commit`; a refusal names "materialize it again", never `run: build` |
+
+- **Every build** (lane and release) runs with `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-Clink-arg=/Brepro`
+  (PL ruling H1, 2026-11-24). The variable is target-specific, so the cleared `RUSTFLAGS` stays unset.
+  It is set for the build and restored afterwards like the others; no path remapping. Two clean
+  builds of one commit on this host are byte-identical; the crate's own source paths are relative, so
+  the source location does not matter. Dependency paths under `CARGO_HOME` are embedded.
+- **`build -ReleaseCommit <40 hex>`** is the release build form; materialize step 6c runs it on the
+  extracted release tree before the inventory (`tools/release/README.md`).
+  - It builds the tree's own sources with the same cargo arguments and environment, without git.
+  - It refuses on a git checkout (`.git` at the root), on a malformed commit, and with any verb other
+    than `build`.
+  - It places the binary and a schema-1 receipt in the tree: `commit` = the given commit, `dirty` =
+    false, `lane_root` = the release directory (PL R2).
+  - It then removes its target directory, which belongs to that release root alone.
+- Tests: `tests/test_world_state.py` (`TestLaneCommand*`, beside the materialize contract pin) runs the real script from a scratch root with a stand-in binary
+  and a stand-in `cargo` on PATH; nothing builds, and the machine file is never read.
 
 ### Quick Example (a dev lane observing itself)
 ```powershell

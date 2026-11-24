@@ -7,6 +7,8 @@
     <ProdRoot>\releases\<tag>\ carrying the code of that tag, its root-world
     and Assessment-world environments, a file inventory and a strict
     manifest v1 (`release.json`, read by Gepetto/persistence/state_root.py).
+    Step 6c builds the Epoptis Observer with the tag's own lane command and
+    places binary and receipt in the tree as ordinary files.
     Steps 1-9, manifest fields, digests, seal and unseal: README.md
     ("materialize", "Seal and unseal").
 
@@ -81,6 +83,10 @@ $CADDY_LOCK_KEYS = 'exe_sha256,url,version,zip_sha256'
 # The Assessment world's own uv project; every release carries its venv.
 $ASSESSMENT_PROJECT = 'Gepetto\E3\assessment'
 $ASSESSMENT_FILES = @('pyproject.toml', 'uv.lock', '.python-version')
+# Step 6c (BL-192 AP-9): the tag's Observer lane command, and where its release
+# build form places the binary and receipt (that command's own layout).
+$OBSERVER_LANE_COMMAND = 'Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1'
+$OBSERVER_TREE_BIN = 'Gepetto\Epoptis\observer\bin'
 # The seal's Deny mask. No SYNCHRONIZE and no READ_CONTROL: denying either
 # makes the tree unreadable. DeleteSubdirectoriesAndFiles is what stops a
 # delete granted through the parent's FILE_DELETE_CHILD.
@@ -200,6 +206,36 @@ function Install-ReleaseCaddy([string]$ReleaseDir, $CaddyLock, [string]$ProdRoot
 # --------------------------------------------------------------------------- #
 # Step 8: the seal
 # --------------------------------------------------------------------------- #
+
+function Install-ReleaseObserver([string]$ReleaseDir, [string]$Commit) {
+    <# Step 6c. Runs `<release>\<lane command> build -ReleaseCommit <commit>`
+       and checks what it placed: the binary and a receipt naming this commit
+       and that binary. Its output is shown; a non-zero exit names its last
+       line. Returns the placed files. #>
+    $command = Join-Path $ReleaseDir $OBSERVER_LANE_COMMAND
+    if (-not (Test-Path -LiteralPath $command -PathType Leaf)) {
+        throw "the archive carries no $OBSERVER_LANE_COMMAND; every release carries the Epoptis Observer"
+    }
+    $pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    $lines = @(& $pwsh -NoProfile -NonInteractive -File $command build -ReleaseCommit $Commit 2>&1 |
+        ForEach-Object { $line = "$_"; Write-Host "    | $line"; $line })
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        $last = @($lines | Where-Object { $_.Trim() }) | Select-Object -Last 1
+        throw "the observer release build failed (exit $code): $last"
+    }
+    $binary = Join-Path $ReleaseDir "$OBSERVER_TREE_BIN\epoptis-observer.exe"
+    $receiptFile = Join-Path $ReleaseDir "$OBSERVER_TREE_BIN\epoptis-observer.receipt.json"
+    foreach ($path in @($binary, $receiptFile)) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "the observer release build placed no $path" }
+    }
+    $receipt = Get-Content -LiteralPath $receiptFile -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+    $sha = Get-Sha256Hex $binary
+    if ($receipt['commit'] -cne $Commit) { throw "the observer receipt names commit $($receipt['commit']), expected $Commit" }
+    if ($receipt['binary_sha256'] -cne $sha) { throw "the observer receipt names binary $($receipt['binary_sha256']), the placed one is $sha" }
+    return @{ Binary = "$OBSERVER_TREE_BIN\epoptis-observer.exe"; Receipt = "$OBSERVER_TREE_BIN\epoptis-observer.receipt.json"
+              Sha256 = $sha; Version = "$($receipt['version'])" }
+}
 
 function Get-UnsealCommand([string]$ReleaseDir) {
     return "icacls `"$ReleaseDir`" /remove:d *$($script:OperatorSid) /t"
@@ -430,6 +466,15 @@ try {
     Write-Host "[6b] interpreter $baseInterpreter reports Python $pythonVersion (uv-managed, matches .python-version)"
     $assessmentBase = Assert-ReleaseInterpreter $releaseDir $pythonVersion "$ASSESSMENT_PROJECT\.venv" "$ASSESSMENT_PROJECT\.python-version"
     Write-Host "[6b] assessment interpreter $assessmentBase reports Python $pythonVersion (uv-managed, matches $ASSESSMENT_PROJECT\.python-version)"
+
+    # -- step 6c: Epoptis Observer ---------------------------------------------
+    # The tag's own lane command, from the release directory, builds the
+    # Observer from the extracted sources and places binary and receipt in the
+    # tree (BL-192 AP-9). Before step 7, so both are ordinary listed files of
+    # tree_digest; nothing writes under the release after that.
+    $script:CurrentStep = '6c (observer)'
+    $observer = Install-ReleaseObserver $releaseDir $commit
+    Write-Host "[6c] observer $($observer.Binary) sha256 $($observer.Sha256) ($($observer.Version)); receipt $($observer.Receipt)"
 
     # -- step 7: inventory, digests, manifest, self-check ----------------------
     $script:CurrentStep = '7 (inventory and manifest)'

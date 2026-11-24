@@ -11,8 +11,10 @@
             Observer FACT_SHEET "Commands": run from the crate directory (so its
             rust-toolchain.toml selects the toolchain), RUSTUP_AUTO_INSTALL=0,
             --offline --frozen, --target x86_64-pc-windows-msvc, RUSTC_WRAPPER
-            and RUSTFLAGS unset, and a short CARGO_TARGET_DIR outside the
-            repository:
+            and RUSTFLAGS unset, the linker flag /Brepro (BL-192 H1: two
+            clean builds of one commit are byte-identical) through
+            CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, and a short
+            CARGO_TARGET_DIR outside the repository:
 
                 <lane drive>\Temp\epoptis-observer\<first 12 hex of sha256(lane root)>
 
@@ -20,6 +22,26 @@
             dirty flag (of the crate directory), Cargo.lock sha256, binary
             sha256, toolchain, target, profile, lane root and time. The caller's
             environment is restored afterwards.
+
+    build -ReleaseCommit <sha>
+            The release build form (BL-192 AP-9), run by materialize step
+            [6c] on the extracted release tree before its inventory. The same
+            build, from the tree's own sources; no git: the commit is the one
+            given, `dirty` is false and `lane_root` is the release directory.
+            It refuses on a git checkout. It then places the binary and its
+            receipt in the tree, as ordinary files:
+
+                <release>\Gepetto\Epoptis\observer\bin\epoptis-observer.exe
+                <release>\Gepetto\Epoptis\observer\bin\epoptis-observer.receipt.json
+
+            and removes its CARGO_TARGET_DIR, which belongs to that release
+            directory alone.
+
+    Release mode: a `release.json` at the command's root (a materialized
+    release). There check, start, stop and rebuild-state use the two tree
+    files above and also require the receipt's commit to be release.json's;
+    `build` refuses in every form: a sealed release never builds. Without
+    release.json (a lane) nothing of this applies.
 
     start   Never builds. Refuses when the binary or its receipt is missing or
             unreadable, when the receipt's Cargo.lock sha256 differs from the
@@ -103,13 +125,21 @@ param(
 
     [string]$Instance,
 
-    [string]$Config = 'D:\Gepetto_Local\machine-config\observer.local.json'
+    [string]$Config = 'D:\Gepetto_Local\machine-config\observer.local.json',
+
+    # build only: the release build form, with the release's tag commit.
+    [string]$ReleaseCommit
 )
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 # Read here: inside a function $PSBoundParameters is that function's own.
 $PORT_GIVEN = $PSBoundParameters.ContainsKey('Port')
+$RELEASE_COMMIT_GIVEN = $PSBoundParameters.ContainsKey('ReleaseCommit')
+if ($RELEASE_COMMIT_GIVEN -and $Verb -ne 'build') {
+    Write-Host "[BLOCKED] -ReleaseCommit belongs to build only, not to $Verb" -ForegroundColor Red
+    exit 2
+}
 
 # The lowest PowerShell every verb runs on: the lane key below uses the static
 # SHA256.HashData (.NET 5, PowerShell 7.1). Checked first, so an older host
@@ -132,7 +162,14 @@ $BUILD_ENV = [ordered]@{
     CARGO_TARGET_DIR    = $null   # set below, per lane
     RUSTC_WRAPPER       = $null
     RUSTFLAGS           = $null
+    # H1 (PL 2026-11-24): deterministic PE timestamp and debug GUID. Target-
+    # specific, so it is not the RUSTFLAGS cleared above; no path remapping.
+    CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-Clink-arg=/Brepro'
 }
+# A materialized release carries the binary and its receipt as ordinary tree
+# files here (relative to the release root), covered by its tree digest.
+$TREE_BIN = 'Gepetto\Epoptis\observer\bin'
+$RELEASE_MANIFEST = 'release.json'
 
 $laneRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.Parent.FullName
 $crateDir = Join-Path $laneRoot 'Gepetto\Epoptis\observer'
@@ -142,8 +179,15 @@ $laneKey = -join ([System.Security.Cryptography.SHA256]::HashData(
     Select-Object -First 6 | ForEach-Object { $_.ToString('x2') })
 $targetDir = Join-Path ([System.IO.Path]::GetPathRoot($laneRoot)) "Temp\epoptis-observer\$laneKey"
 $outDir = Join-Path $targetDir "$TRIPLE\release"
-$binaryPath = Join-Path $outDir $BINARY_NAME
-$receiptPath = Join-Path $outDir $RECEIPT_NAME
+$builtBinary = Join-Path $outDir $BINARY_NAME
+$treeDir = Join-Path $laneRoot $TREE_BIN
+$manifestPath = Join-Path $laneRoot $RELEASE_MANIFEST
+# Release mode: a release.json at the root. The lane paths are never consulted then.
+$isRelease = Test-Path -LiteralPath $manifestPath -PathType Leaf
+$binDir = if ($isRelease) { $treeDir } else { $outDir }
+$binaryPath = Join-Path $binDir $BINARY_NAME
+$receiptPath = Join-Path $binDir $RECEIPT_NAME
+$rebuildHint = if ($isRelease) { 'a release is never rebuilt in place; materialize it again' } else { 'run: build' }
 
 function Write-Refusal([string]$Message) {
     Write-Host "[BLOCKED] $Message" -ForegroundColor Red
@@ -167,6 +211,20 @@ function Resolve-Tool([string]$Name) {
 }
 
 function Invoke-Build {
+    if ($isRelease) {
+        Write-Refusal ("$laneRoot is a materialized release ($RELEASE_MANIFEST): a sealed release never " +
+            "builds; its binary is $binaryPath")
+    }
+    $releaseBuild = $RELEASE_COMMIT_GIVEN
+    if ($releaseBuild) {
+        if ($ReleaseCommit -cnotmatch '^[0-9a-f]{40}$') {
+            Write-Refusal "-ReleaseCommit '$ReleaseCommit' is not a full lowercase commit id"
+        }
+        if (Test-Path -LiteralPath (Join-Path $laneRoot '.git')) {
+            Write-Refusal ("the release build form builds an extracted release tree; $laneRoot is a git " +
+                "checkout (use: build)")
+        }
+    }
     if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) {
         Write-Refusal "no Cargo.lock at $lockPath"
     }
@@ -176,7 +234,7 @@ function Invoke-Build {
     }
     $cargo = Resolve-Tool 'cargo'
     $rustc = Resolve-Tool 'rustc'
-    $git = Resolve-Tool 'git'
+    $git = if ($releaseBuild) { $null } else { Resolve-Tool 'git' }
 
     $saved = @{}
     foreach ($name in $BUILD_ENV.Keys) {
@@ -203,15 +261,22 @@ function Invoke-Build {
 
         $lockAfter = Get-Sha256 $lockPath
         if ($lockAfter -ne $lockBefore) { Write-Failure "Cargo.lock changed during the build" }
-        if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
-            Write-Failure "cargo reported success but $binaryPath is missing"
+        if (-not (Test-Path -LiteralPath $builtBinary -PathType Leaf)) {
+            Write-Failure "cargo reported success but $builtBinary is missing"
         }
-        $version = (& $binaryPath --version 2>&1 | Out-String).Trim()
+        $version = (& $builtBinary --version 2>&1 | Out-String).Trim()
         if ($LASTEXITCODE -ne 0) { Write-Failure "$BINARY_NAME --version exited $LASTEXITCODE" }
-        $commit = (& $git -C $laneRoot rev-parse HEAD 2>&1 | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0) { Write-Failure "git rev-parse HEAD failed: $commit" }
-        $status = & $git -C $laneRoot status --porcelain=v1 --untracked-files=all -- 'Gepetto/Epoptis/observer'
-        if ($LASTEXITCODE -ne 0) { Write-Failure 'git status of the crate directory failed' }
+        if ($releaseBuild) {
+            # R2 (PL 2026-11-24): the caller's tag commit; an archive has no work tree to be dirty.
+            $commit = $ReleaseCommit
+            $dirty = $false
+        } else {
+            $commit = (& $git -C $laneRoot rev-parse HEAD 2>&1 | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { Write-Failure "git rev-parse HEAD failed: $commit" }
+            $status = & $git -C $laneRoot status --porcelain=v1 --untracked-files=all -- 'Gepetto/Epoptis/observer'
+            if ($LASTEXITCODE -ne 0) { Write-Failure 'git status of the crate directory failed' }
+            $dirty = @(@($status) | Where-Object { $_ }).Count -gt 0
+        }
     } finally {
         Pop-Location
         foreach ($name in $saved.Keys) {
@@ -219,26 +284,46 @@ function Invoke-Build {
         }
     }
 
+    # The lane keeps both beside cargo's output; the release build form places
+    # them in the tree, and its target directory (this release's alone) goes.
+    $placedBinary = $builtBinary
+    $placedReceipt = $receiptPath
+    if ($releaseBuild) {
+        [void][System.IO.Directory]::CreateDirectory($treeDir)
+        $placedBinary = Join-Path $treeDir $BINARY_NAME
+        $placedReceipt = Join-Path $treeDir $RECEIPT_NAME
+        [System.IO.File]::Copy($builtBinary, $placedBinary, $true)
+    }
     $receipt = [ordered]@{
         schema            = 1
         crate             = 'epoptis-observer'
         version           = $version
         commit            = $commit
-        dirty             = @(@($status) | Where-Object { $_ }).Count -gt 0
+        dirty             = $dirty
         cargo_lock_sha256 = $lockAfter
-        binary_sha256     = Get-Sha256 $binaryPath
+        binary_sha256     = Get-Sha256 $placedBinary
         toolchain         = [ordered]@{ rustc = $rustcVersion; cargo = $cargoVersion }
         target            = $TRIPLE
         profile           = 'release'
         lane_root         = $laneRoot
         built_at          = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     }
+    if ($receipt.binary_sha256 -cne (Get-Sha256 $builtBinary)) {
+        Write-Failure "the binary placed at $placedBinary differs from cargo's $builtBinary"
+    }
     $json = ($receipt | ConvertTo-Json -Depth 3) -replace "`r`n", "`n"
-    $temp = "$receiptPath.tmp"
+    $temp = "$placedReceipt.tmp"
     [System.IO.File]::WriteAllText($temp, $json + "`n", [System.Text.UTF8Encoding]::new($false))
-    [System.IO.File]::Move($temp, $receiptPath, $true)
-    Write-Host "[OK] Binary:  $binaryPath"
-    Write-Host "[OK] Receipt: $receiptPath"
+    [System.IO.File]::Move($temp, $placedReceipt, $true)
+    if ($releaseBuild) {
+        try {
+            Remove-Item -LiteralPath $fullTarget -Recurse -Force
+        } catch {
+            Write-Host "[WARN] the target directory $fullTarget could not be removed: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+    Write-Host "[OK] Binary:  $placedBinary"
+    Write-Host "[OK] Receipt: $placedReceipt"
     Write-Host "[OK] commit=$commit dirty=$($receipt.dirty) lock=$lockAfter binary=$($receipt.binary_sha256)"
     exit 0
 }
@@ -282,10 +367,10 @@ function Resolve-Instance {
 function Assert-BuiltObserver {
     $script:Instance = Resolve-Instance
     if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
-        Write-Refusal "no binary at $binaryPath; run: build"
+        Write-Refusal "no binary at $binaryPath; $rebuildHint"
     }
     if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) {
-        Write-Refusal "no build receipt at $receiptPath; run: build"
+        Write-Refusal "no build receipt at $receiptPath; $rebuildHint"
     }
     try {
         # No -DateKind (PowerShell 7.5+): `built_at` may come back as a
@@ -299,16 +384,32 @@ function Assert-BuiltObserver {
     }
     $keys = (@($receipt.Keys) | Sort-Object) -join ','
     if ($keys -cne (($RECEIPT_KEYS | Sort-Object) -join ',')) {
-        Write-Refusal "build receipt $receiptPath has keys [$keys]; run: build"
+        Write-Refusal "build receipt $receiptPath has keys [$keys]; $rebuildHint"
     }
     $lock = Get-Sha256 $lockPath
     if ($receipt['cargo_lock_sha256'] -cne $lock) {
         Write-Refusal ("build receipt lock hash $($receipt['cargo_lock_sha256']) differs from " +
-            "$lockPath ($lock); run: build")
+            "$lockPath ($lock); $rebuildHint")
     }
     $binary = Get-Sha256 $binaryPath
     if ($receipt['binary_sha256'] -cne $binary) {
-        Write-Refusal "binary $binaryPath ($binary) is not the one the receipt names; run: build"
+        Write-Refusal "binary $binaryPath ($binary) is not the one the receipt names; $rebuildHint"
+    }
+    if ($isRelease) {
+        # The receipt must name the commit this release was materialized from.
+        try {
+            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+        } catch {
+            Write-Refusal "release manifest $manifestPath is not JSON: $($_.Exception.Message)"
+        }
+        $released = if ($manifest -is [System.Collections.IDictionary]) { $manifest['commit'] } else { $null }
+        if ($released -isnot [string] -or $released -cnotmatch '^[0-9a-f]{40}$') {
+            Write-Refusal "release manifest $manifestPath names no commit"
+        }
+        if ($receipt['commit'] -cne $released) {
+            Write-Refusal ("build receipt $receiptPath names commit $($receipt['commit']), but the release " +
+                "$manifestPath is $released; $rebuildHint")
+        }
     }
     $builtAt = $receipt['built_at']
     if ($builtAt -is [datetime]) {

@@ -33,7 +33,7 @@ any worktree.
 
 ```text
 D:\Gepetto_Prod\
-  releases\<tag>\    sealed: git-archive export + .venv + pyc + Caddy + release.json + release.files.sha256
+  releases\<tag>\    sealed: git-archive export + .venv + pyc + Caddy + Observer + release.json + release.files.sha256
   current  -> releases\<tag>    junction (the launch address)
   previous -> releases\<old>    junction (last known-good; absent until the first cut-over after v1.0.0)
   instance\          runtime.local.json, client_topology.local.json, gepetto.cmd.sha256 (operator pin; never in a release)
@@ -95,6 +95,7 @@ pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> [-ProdRoot D:\Gep
 | 5b | the same sync for the Assessment world, `--project Gepetto\E3\assessment` → `Gepetto\E3\assessment\.venv`; after step 5 so compileall never walks the nested venv; its files are tree content (step 7), not part of `venv_digest` |
 | 6 | Caddy from `caddy.lock`: cache hit when `zip_sha256` matches (a mismatching cache entry is discarded), else one download, verified, cached; `caddy.exe` verified against `exe_sha256` and placed at `Gepetto\EC\caddy\runtime\caddy.exe` |
 | 6b | for both venvs, root and Assessment: the uv-managed interpreter exists under `uv python dir` and reports the release's Python, which each world's own `.python-version` pins |
+| 6c | the Epoptis Observer (BL-192 AP-9): the tag's own lane command `Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -ReleaseCommit <commit>`, run from the release directory, builds the crate from the extracted sources (offline, `--frozen`, `/Brepro`, its target directory outside the tree and removed afterwards) and places `Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json` (receipt schema 1: `commit` = the tag commit, `dirty` false, `lane_root` the release directory); the materializer checks both files are there and that the receipt names this commit and this binary. Needs the pinned Rust toolchain and the offline crate cache on the materializing host. A failure ends as `FAILED at step 6c (observer): …` |
 | 7 | `release.files.sha256` → `tree_digest`; `venv_digest`; `release.json`; full self-check |
 | 8 | seal (below) and prove it: a new file and an append must fail |
 | 9 | install `<ProdRoot>\gepetto.cmd` when absent (kept otherwise; `-ForceForwarder` replaces it); print the activate command |
@@ -117,7 +118,11 @@ Caddy download; 22,383 inventory lines, 691.6 MB.
 - `tree_digest` = sha256 of `release.files.sha256`: one `<sha256>  <path>` line
   per file, ordinal order, LF, over the whole tree except `.venv/`,
   `__pycache__/`, `Gepetto/EC/caddy/runtime/caddy.exe`, `release.json` and
-  `release.files.sha256`. Recomputable from the release root alone.
+  `release.files.sha256`. Recomputable from the release root alone. The
+  Observer binary and its receipt (step 6c) are ordinary listed files; no
+  manifest key names them. Inside a release (a `release.json` at its root) the
+  lane command uses exactly these two files, checks that the receipt names
+  `release.json`'s commit, and never builds.
 - `source_digest` is provenance: reproducible only where git and the tag exist
   (`git -c core.autocrlf=false -c core.eol=lf archive --format=tar -o x.tar refs/tags/<tag>`).
 - `venv_digest` covers `.venv\Lib\site-packages` and `.venv\Scripts`. The venv
