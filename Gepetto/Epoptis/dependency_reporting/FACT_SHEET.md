@@ -32,6 +32,9 @@ Observation only. This component reports dependency state; it never installs, up
 
 - **Every build** (lane and release) runs with `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-Clink-arg=/Brepro`
   (PL ruling H1, 2026-11-24). The variable is target-specific, so the cleared `RUSTFLAGS` stays unset.
+  `RUSTFLAGS` and `RUSTC_WRAPPER` are removed from the build environment, not set to an empty value:
+  cargo prefers an empty `RUSTFLAGS` to the target-specific flags, which silently dropped `/Brepro`
+  before WO-9-C's correction.
   It is set for the build and restored afterwards like the others; no path remapping. Two clean
   builds of one commit on this host are byte-identical; the crate's own source paths are relative, so
   the source location does not matter. Dependency paths under `CARGO_HOME` are embedded.

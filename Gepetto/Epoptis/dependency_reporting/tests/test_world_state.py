@@ -473,8 +473,9 @@ def _lc_root(tmp_path: Path, *, release: bool, receipt: dict | None = None, bina
     return root
 
 
-def _lc_run(root: Path, *args: str, path_prefix: Path | None = None) -> subprocess.CompletedProcess:
-    env = dict(os.environ)
+def _lc_run(root: Path, *args: str, path_prefix: Path | None = None,
+            extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    env = {**os.environ, **(extra_env or {})}
     if path_prefix is not None:
         env["PATH"] = f"{path_prefix}{os.pathsep}{env.get('PATH', '')}"
     command = root / "Gepetto" / "Epoptis" / "dependency_reporting" / "Invoke-Observer.ps1"
@@ -576,8 +577,10 @@ class TestLaneCommandReleaseBuildForm:
 
     def test_the_build_runs_with_brepro_and_without_rustflags(self, tmp_path):
         """The environment cargo sees (R1): the linker flag through the
-        target-specific variable, RUSTFLAGS unset. The stand-in cargo fails,
-        so nothing is placed and the tree keeps its files."""
+        target-specific variable, and RUSTFLAGS / RUSTC_WRAPPER absent -- not
+        defined-and-empty, which cargo would prefer to the target flags. The
+        caller's own values are set to prove they are removed. The stand-in
+        cargo fails, so nothing is placed and the tree keeps its files."""
         root = _lc_root(tmp_path, release=False)
         (root / "Gepetto" / "Epoptis" / "observer" / "bin").rename(tmp_path / "moved-bin")
         tools = tmp_path / "tools"
@@ -587,18 +590,21 @@ class TestLaneCommandReleaseBuildForm:
         (tools / "cargo.cmd").write_text(
             "@echo off\r\n"
             'if "%1"=="-V" (echo cargo 0.0.0-stand-in& exit /b 0)\r\n'
-            f'>"{seen}" echo brepro=[%CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS%] '
-            "rustflags=[%RUSTFLAGS%] offline=[%CARGO_NET_OFFLINE%] args=[%*]\r\n"
+            f'>"{seen}" set\r\n'
+            f'>>"{seen}" echo ARGS=%*\r\n'
             "exit /b 101\r\n",
             encoding="ascii",
         )
-        result = _lc_run(root, "build", "-ReleaseCommit", _LC_COMMIT, path_prefix=tools)
+        result = _lc_run(root, "build", "-ReleaseCommit", _LC_COMMIT, path_prefix=tools,
+                         extra_env={"RUSTFLAGS": "-Cfrom-the-caller", "RUSTC_WRAPPER": "sccache"})
         assert result.returncode == 1, result.stdout + result.stderr
         assert "[FAIL] cargo build exited 101" in result.stdout
-        line = seen.read_text(encoding="ascii")
-        assert "brepro=[-Clink-arg=/Brepro]" in line
-        assert "rustflags=[]" in line and "offline=[true]" in line
-        assert "args=[build --release --offline --frozen --target x86_64-pc-windows-msvc]" in line
+        env = dict(line.split("=", 1) for line in seen.read_text(encoding="ascii").splitlines() if "=" in line)
+        names = {name.upper() for name in env}
+        assert env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"] == "-Clink-arg=/Brepro"
+        assert "RUSTFLAGS" not in names and "RUSTC_WRAPPER" not in names
+        assert env["CARGO_NET_OFFLINE"] == "true" and env["RUSTUP_AUTO_INSTALL"] == "0"
+        assert env["ARGS"] == "build --release --offline --frozen --target x86_64-pc-windows-msvc"
         assert not (root / "Gepetto" / "Epoptis" / "observer" / "bin").exists()
 
 

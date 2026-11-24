@@ -210,6 +210,18 @@ function Resolve-Tool([string]$Name) {
     return $command.Source
 }
 
+# $null removes the variable. PowerShell turns a $null argument into '' for a
+# [string] parameter, and SetEnvironmentVariable(name, '') leaves the variable
+# defined and empty: an empty RUSTFLAGS still wins over the target-specific
+# flags in cargo. [NullString]::Value reaches the method as a real null.
+function Set-ProcessVariable([string]$Name, $Value) {
+    if ($null -eq $Value) {
+        [Environment]::SetEnvironmentVariable($Name, [NullString]::Value, 'Process')
+    } else {
+        [Environment]::SetEnvironmentVariable($Name, [string]$Value, 'Process')
+    }
+}
+
 function Invoke-Build {
     if ($isRelease) {
         Write-Refusal ("$laneRoot is a materialized release ($RELEASE_MANIFEST): a sealed release never " +
@@ -244,7 +256,7 @@ function Invoke-Build {
     Push-Location -LiteralPath $crateDir
     try {
         foreach ($name in $BUILD_ENV.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $BUILD_ENV[$name], 'Process')
+            Set-ProcessVariable $name $BUILD_ENV[$name]
         }
         $lockBefore = Get-Sha256 $lockPath
         $rustcVersion = (& $rustc -V 2>&1 | Out-String).Trim()
@@ -280,7 +292,7 @@ function Invoke-Build {
     } finally {
         Pop-Location
         foreach ($name in $saved.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')
+            Set-ProcessVariable $name $saved[$name]
         }
     }
 
