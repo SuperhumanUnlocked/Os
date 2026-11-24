@@ -4,8 +4,8 @@ flow and the journaled cut-over of `activate.ps1` / `switch-back.ps1`.
 Two rehearsal releases (r1, r2) and one candidate (v2.0.0) are materialized
 once per module from scratch repositories (`release_fixtures.py`) and copied
 into a fresh scratch ProdRoot for every case, beside a scratch instance whose
-five service ports are free ports of this host and the four stores at their
-expected versions. The fence's probes and the snapshots run on the outgoing
+six service ports (five configured, the Observer's derived as Caddy + 820) are
+free ports of this host and the four stores at their expected versions. The fence's probes and the snapshots run on the outgoing
 release's copy of this worktree's code, pointed at the scratch instance.
 `current` / `previous` are real junctions; the crash states are built with
 `mklink /J` exactly as an interruption at that point leaves them on disk.
@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -94,7 +95,12 @@ pytestmark = SKIP_UNLESS_TOOLING
 ACTIVATE = TOOLS / "activate.ps1"
 SWITCH_BACK = TOOLS / "switch-back.ps1"
 COMMON = TOOLS / "release-common.ps1"
-SERVICES = ("access", "router", "m2", "workerbee", "caddy")
+# The five configured service ports; the Epoptis Observer (BL-192 AP-8) is the
+# sixth service, its port derived as Caddy + 820 and never configured.
+CONFIGURED = ("access", "router", "m2", "workerbee", "caddy")
+SERVICES = (*CONFIGURED, "epoptis")
+OBSERVER_OFFSET = 820
+_NOT_CADDY = tuple(name for name in CONFIGURED if name != "caddy")
 LOCK_NAME = "bootstrap-campaign.lock"
 
 
@@ -205,17 +211,39 @@ def quiet_state(store, tmp_path_factory) -> Path:
     return state
 
 
-def _free_ports(count: int) -> list[int]:
-    sockets = []
-    try:
-        for _ in range(count):
-            probe = socket.socket()
-            probe.bind(("127.0.0.1", 0))
-            sockets.append(probe)
-        return [probe.getsockname()[1] for probe in sockets]
-    finally:
-        for probe in sockets:
-            probe.close()
+def _reserved_service_ports() -> dict[str, int]:
+    """Free ports for the five configured services and the derived Observer
+    port (Caddy + 820): every port the fence probes read is one nothing on
+    this host listens on.
+
+    Caddy and the Observer are an explicit pair drawn at random below the
+    dynamic range: consecutive ephemeral ports plus Windows' excluded port
+    ranges made a "+820 of an ephemeral port" search fail outright. The other
+    four are ephemeral ports taken while the pair is held.
+    """
+    rng = random.Random()
+    for _ in range(200):
+        caddy = rng.randrange(20000, 44000)
+        held = []
+        try:
+            for port in (caddy, caddy + OBSERVER_OFFSET):
+                probe = socket.socket()
+                held.append(probe)
+                probe.bind(("127.0.0.1", port))
+            others = []
+            for _name in _NOT_CADDY:
+                probe = socket.socket()
+                held.append(probe)
+                probe.bind(("127.0.0.1", 0))
+                others.append(probe.getsockname()[1])
+        except OSError:
+            continue
+        finally:
+            for probe in held:
+                probe.close()
+        return {**dict(zip(_NOT_CADDY, others, strict=True)),
+                "caddy": caddy, "epoptis": caddy + OBSERVER_OFFSET}
+    raise RuntimeError("no free Caddy port whose Observer port (+820) is free as well")
 
 
 def _rewrite_manifest(release: Path, **fields: str) -> None:
@@ -243,10 +271,10 @@ class Prod:
         for rid in ("r1", "r2"):
             _copy_release(store / rid, self.root / "releases" / rid)
         shutil.copytree(state, self.state)
-        self.ports = dict(zip(SERVICES, _free_ports(len(SERVICES)), strict=True))
+        self.ports = _reserved_service_ports()
         write(self.root / "instance" / "runtime.local.json", json.dumps({
             "paths": {"data_dir": self.state.as_posix()},
-            "services": {name: {"port": port} for name, port in self.ports.items()},
+            "services": {name: {"port": self.ports[name]} for name in CONFIGURED},
         }))
 
     @property
@@ -1634,7 +1662,7 @@ class TestActivationCycle:
                                     for name in _DB_NAMES}
         assert "-wal" in probes["sidecar_rule"] and "FREE or ABSENT" in probes["sidecar_rule"]
         lines = [line for line in out.splitlines() if line.startswith("[probes] ")]
-        assert lines[0] == (f"[probes] releases\\v2.0.0 answers its fence probes: 5 service port(s) "
+        assert lines[0] == (f"[probes] releases\\v2.0.0 answers its fence probes: {len(SERVICES)} service port(s) "
                             f"({', '.join(sorted(prod.ports))}), the lifecycle lock, 4 store(s) "
                             f"({', '.join(probes['stores'])}) with 3 sidecar(s) each; port observation made (by the probe)")
         assert "an early warning, not a proof that this code still runs after the cut-over" in lines[1]
@@ -2116,7 +2144,7 @@ class TestEmergencyProof:
                f"the release tools need their root's interpreter: {r2 / '.venv' / 'Scripts' / 'python.exe'} is missing")
         assert f"[fence] the probes of releases\\r2 did not run: {why}" in out
         assert f"[fence] emergency proof: the failed attempt of releases\\r2, from its receipt {receipt}" in out
-        assert (f"[fence] emergency proof (receipt {receipt}): no listener on 5 bound port(s) "
+        assert (f"[fence] emergency proof (receipt {receipt}): no listener on {len(SERVICES)} bound port(s) "
                 f"({', '.join(sorted(prod.ports))}); lifecycle lock absent; no process of releases\\r2 or current; "
                 "no writer") in out
         r1 = json.loads((prod.root / "releases" / "r1" / "release.json").read_text(encoding="utf-8"))
@@ -3393,7 +3421,7 @@ class TestCutoverRefusals:
         path = prod.root / "release-ops" / f"{receipt['attempt_id']}.json"
         assert f"[fence] the probes of releases\\v2.0.0 did not run: BLOCKED: the port/lock proof failed on {candidate}" in back
         assert f"[fence] emergency proof: the failed attempt of releases\\v2.0.0, from its receipt {path}" in back
-        assert f"[fence] emergency proof (receipt {path}): no listener on 5 bound port(s)" in back
+        assert f"[fence] emergency proof (receipt {path}): no listener on {len(SERVICES)} bound port(s)" in back
         _assert_outgoing_started(prod, temp)
 
     def test_release_migrate_output_that_cannot_be_read_is_unknown(self, prod, store, source, prepared, tmp_path):

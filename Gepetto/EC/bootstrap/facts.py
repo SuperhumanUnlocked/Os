@@ -145,12 +145,21 @@ class LaunchSpec:
     must appear in the command line of the process owning the port (or in one
     of its ancestors, per the trampoline model F4). It is declared, not derived
     -- see the module docstring.
+
+    `start_check` is the isolation marker (BL-192 AP-8): a no-start command,
+    as an argv template whose first item is a PowerShell script. The campaign
+    runs it in the PowerShell 7 host before spawning. A non-zero exit skips
+    the service as BLOCKED, naming the check's last output line, without a
+    pane and without an evidence wait. A failed start of a service that
+    declares it also names its last output line. Empty means neither happens:
+    the service starts exactly as before.
     """
 
     kind: LaunchKind
     target: str
     args: tuple[str, ...] = ()
     owner_signature: str = ""
+    start_check: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.kind, LaunchKind):
@@ -161,6 +170,10 @@ class LaunchSpec:
             raise ValueError("launch.args must be a tuple")
         if not self.owner_signature:
             raise ValueError("launch.owner_signature must be declared (L2)")
+        if not isinstance(self.start_check, tuple) or any(
+            not item or not isinstance(item, str) for item in self.start_check
+        ):
+            raise ValueError("launch.start_check must be a tuple of non-empty strings")
 
 
 @dataclass(frozen=True, slots=True)
@@ -452,6 +465,9 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
             # quoted '-Port' would reach PowerShell as a value.
             args=("start", "{_epoptis.port}"),
             owner_signature="epoptis-observer.exe",
+            # No instance entry, no binary, a refused receipt: known before
+            # start, so the campaign skips the pane instead of timing out.
+            start_check=("{_epoptis.lane_command}", "check", "{_epoptis.port}"),
         ),
         cwd=CwdAnchor.REPO_ROOT,
         port="_epoptis.port",

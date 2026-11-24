@@ -280,8 +280,9 @@ probes (impure) -> run_preflight (pure) -> plan (pure) -> apply (impure) -> Camp
 | 4 | `acquiring the campaign lock` | `campaign._apply` — skipped when the caller (RESTART) already holds the guard |
 | 5 | `checking the databases` | `campaign._run` — the **mutating** `-m Gepetto.persistence preflight` |
 | 6 | `reconciling device profiles` | `campaign._run` — `-m Gepetto.EC.profiles reconcile --all --json` |
-| 7 | `starting N service(s)` / `nothing to start; every service is already accounted for` | `campaign._run` |
-| 8 | `waiting for startup evidence (up to 15s each)` | `campaign._run` (`DEFAULT_EVIDENCE_TIMEOUT = 15.0`, `DEFAULT_POLL_INTERVAL = 0.5`) |
+| 7 | `checking <service> before its start` — once per planned START whose fact declares `launch.start_check` (today only `epoptis`) | `campaign._run_start_checks` (`default_start_check`, 60 s bound) |
+| 8 | `starting N service(s)` / `nothing to start; every service is already accounted for` | `campaign._run` (N excludes services whose start check refused) |
+| 9 | `waiting for startup evidence (up to 15s each)` | `campaign._run` (`DEFAULT_EVIDENCE_TIMEOUT = 15.0`, `DEFAULT_POLL_INTERVAL = 0.5`) |
 
 Phase marks (`capture.PhaseMark`: name, wall-clock, elapsed) are carried onto
 `CampaignReport.phases` and written into `campaign.json`. One recorder spans
@@ -778,7 +779,8 @@ answer a different question than the service's own bind.
 | `render(report)` | pure | Final report text | `str` |
 | `apply(plan, runtime, *, facts=None)` | **impure** | Execute the plan; terminal report | `CampaignReport` |
 | `export_env(env_map, environ)` | **impure** | Write the ENV map; invents nothing | `dict[str, str]` |
-| `default_runtime(*, logs_dir, interpreter, evidence_probe, spawner=None, release=False)` | **impure** | Wire WT panes (window bound to `logs_dir`, lazy label via `default_instance_label`) + real DB preflight (`--release` when set) + real profile reconcile + real clock | `Runtime` |
+| `default_runtime(*, logs_dir, interpreter, evidence_probe, spawner=None, release=False)` | **impure** | Wire WT panes (window bound to `logs_dir`, lazy label via `default_instance_label`) + real DB preflight (`--release` when set) + real profile reconcile + real start checks + real clock | `Runtime` |
+| `default_start_check(*, shell=None, timeout=60.0)` | **impure** | `pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <argv…>` (pwsh 7 via `resolve_shell`), windowless, captured; answers (exit 0, last output line); a shell that cannot run or a timeout is a refusal | `Callable[[tuple[str, ...]], (bool, str)]` |
 | `default_instance_label(interpreter, *, root=None, timeout=60.0)` | **impure** | Lazy pane-title label: no `release.json` → `DEV <folder>` without a process; else one `-m Gepetto.persistence release-identity` subprocess | `Callable[[], str]` |
 | `instance_label_from(manifest_present, identity_lines, root_name)` | pure | Label truth table (§7) | `str` |
 | `spawn.instance_window_name(instance_root)` | pure | `gepetto-` + 12 hex of `sha256(normcase(abspath(root)))` | `str` |
@@ -798,8 +800,10 @@ answer a different question than the service's own bind.
 
 `Runtime` is the seam bundle: `logs_dir`, `spawner`, `evidence_probe`,
 `persistence`, `profile_reconcile`, `environ`, `clock`, `sleep`, `lock`,
-`evidence_timeout`, `poll_interval`, `interpreter`, `run_id`, `progress`.
-Every impure act in apply goes through one of them, which is why the campaign
+`evidence_timeout`, `poll_interval`, `interpreter`, `run_id`, `progress`,
+`start_check`. `start_check` is `None` by default, which runs no check, so a
+test world spawns exactly what it plans; `default_runtime` wires
+`default_start_check()`. Every impure act in apply goes through one of them, which is why the campaign
 is testable without spawning anything.
 
 ### Quick example
@@ -851,7 +855,29 @@ script quotes every argument, and a quoted `-Port` would arrive as a value.
 The lane command verifies the build receipt, so MainHost never builds.
 
 - **Owner signature:** `epoptis-observer.exe`, found through the port's
-  listener like every other service. No PID record is kept.
+  listener like every other service. No PID record is kept. A running Observer
+  of this instance (listener owned, `/health` 200) is `ALREADY_RUNNING`: no
+  second pane. The evidence probe's plain `urllib` GET satisfies the
+  Observer's request gate: exactly one `Host: 127.0.0.1:<port>` (http.client
+  adds the non-default port), no `Origin`, no nonce. `/health` answers 200 in
+  every readiness state, so MainHost has no nonce logic.
+- **`launch.start_check`** (the isolation marker):
+  `{_epoptis.lane_command} check {_epoptis.port}`, run before spawn. The lane
+  command's `check` verb selects the instance and verifies the binary and its
+  receipt, and starts nothing.
+  - A refusal (no instance entry with that port, no binary, a refused receipt)
+    makes the transition `[BLOCKED] … -- START_CHECK_REFUSED` with the check's
+    last line. No pane opens and there is no evidence wait.
+  - An Observer that refuses after start (another live Observer holds the
+    state: exit 3; port taken: exit 1) is seen only as missing evidence, since
+    panes record no pid. It costs the evidence wait, and its
+    `STARTUP_FAILURE` detail ends with `last output: <the Observer's own
+    line>`.
+  - In every case the five start, and START is `DEGRADED_USABLE` (exit 3).
+    `start --service epoptis` alone that fails is exit 3 as well.
+  - A port held by a foreign or unidentifiable owner is the ordinary optional
+    `CONFLICT` / `BLOCKED` plan path: not started, named, `DEGRADED_USABLE`.
+  - workerbee and m2 declare no check and are unchanged.
 - **`lifecycle.stop_command`:** `{_epoptis.lane_command} stop {_epoptis.port}`.
   It is the Observer's own orderly stop: 0 stopped, 4 not running, 5 not ended
   within 30 s, 1 error, 2 refused by the lane command.
@@ -894,6 +920,7 @@ proof reintroduces the TIME_WAIT race the proof exists to close.
 | `OWNED_BY_EXPECTED` | evidence failed or absent | `BLOCKED` / `OWNED_BUT_EVIDENCE_FAILED` |
 | `OWNED_BY_EXPECTED` | `evidence_requires` not evaluable | `BLOCKED` / `EVIDENCE_NOT_EVALUABLE` |
 | any | a `depends_on` entry is not `START`/`ALREADY_RUNNING` | `BLOCKED` / `DEPENDENCY_NOT_SATISFIED` |
+| `START` (in apply) | the fact's declared `launch.start_check` refused | `BLOCKED` / `START_CHECK_REFUSED` (not spawned, no evidence wait) |
 
 **Absent evidence is not success:** `OWNED_BY_EXPECTED` without an evidence
 observation is `BLOCKED`, never `ALREADY_RUNNING`.

@@ -17,7 +17,7 @@ Observation only. This component reports dependency state; it never installs, up
 | Entrypoint | Use |
 |---|---|
 | `Invoke-DependencyReport.ps1` | Canonical. Resolves its own lane root's `.venv\Scripts\python.exe` (from the script location, never from `--repo-root`) and runs the module directly. No uv in the startup path. |
-| `Invoke-Observer.ps1` | Not a reporter entrypoint: the Epoptis Observer's lane command (`build`, and `start` / `stop` / `rebuild-state` by `-Instance <id>` or by port), hosted in this package for its bounded test routing; documented in `Gepetto/Epoptis/observer/FACT_SHEET.md`. |
+| `Invoke-Observer.ps1` | Not a reporter entrypoint: the Epoptis Observer's lane command (`build`, and `check` / `start` / `stop` / `rebuild-state` by `-Instance <id>` or by port; `check` starts nothing and answers `[OK] check: …` exit 0 or the start refusal, exit 2, and MainHost runs it before opening the Observer pane), hosted in this package for its bounded test routing; documented in `Gepetto/Epoptis/observer/FACT_SHEET.md`. |
 | `python -m Gepetto.Epoptis.dependency_reporting.report` | Direct module call. Requires the canonical interpreter and the lane root importable (cwd at the lane root, or `PYTHONPATH=<lane root>`): `Gepetto` is not installed in the venv. |
 
 ### Quick Example (a dev lane observing itself)

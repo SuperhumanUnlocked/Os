@@ -40,7 +40,7 @@
     (Bootstrap FACT_SHEET, service `epoptis`): it knows its Os port and the
     Observer port is Os + 820, but it never reads the machine file. No entry,
     or more than one, with that port is a refusal naming the port. start, stop
-    and rebuild-state take exactly one of the two.
+    and rebuild-state take exactly one of the two, and so does check.
 
     stop    Never builds; the same refusals as start. Then runs
 
@@ -61,8 +61,14 @@
             and returns its exit code (3 while a live Observer holds the
             instance's state directory).
 
-    Exit codes: 0 success (start, stop, rebuild-state: the Observer's own
-    code), 1 build or tool failure, 2 refused (missing or conflicting
+    check   Starts nothing, builds nothing (BL-192 AP-8). The same instance
+            selection and the same refusals as start, then one line
+            `[OK] check: instance=<id> port=<n> binary verified` and exit 0.
+            MainHost runs it before it opens the Observer pane, so a cause
+            known before start is a named skip instead of an evidence timeout.
+
+    Exit codes: 0 success (check; start, stop, rebuild-state: the Observer's
+    own code), 1 build or tool failure, 2 refused (missing or conflicting
     instance argument, no or several instances with the given port, an
     unreadable machine file, missing binary, receipt or hash mismatch, or
     PowerShell older than 7.1: every verb needs
@@ -87,7 +93,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('build', 'start', 'stop', 'rebuild-state')]
+    [ValidateSet('build', 'check', 'start', 'stop', 'rebuild-state')]
     [string]$Verb,
 
     # Positional on purpose: the MainHost pane script quotes every argument,
@@ -237,7 +243,7 @@ function Invoke-Build {
     exit 0
 }
 
-# The instance id for start, stop and rebuild-state: -Instance as given, or the
+# The instance id for check, start, stop and rebuild-state: -Instance as given, or the
 # one machine-file entry whose port is -Port. Only the instance keys and their
 # ports are read here; the Observer itself still validates the whole file.
 function Resolve-Instance {
@@ -270,7 +276,7 @@ function Resolve-Instance {
     return $matched[0]
 }
 
-# The checks start, stop and rebuild-state share: an instance, and the binary
+# The checks check, start, stop and rebuild-state share: an instance, and the binary
 # that the receipt of the last build names, built from this lane's Cargo.lock.
 # Returns the receipt.
 function Assert-BuiltObserver {
@@ -335,8 +341,16 @@ function Invoke-RebuildState {
     exit $LASTEXITCODE
 }
 
+function Invoke-Check {
+    $null = Assert-BuiltObserver
+    $portText = if ($PORT_GIVEN) { " port=$Port" } else { '' }
+    Write-Host "[OK] check: instance=$Instance$portText binary verified"
+    exit 0
+}
+
 switch ($Verb) {
     'build' { Invoke-Build }
+    'check' { Invoke-Check }
     'start' { Invoke-Start }
     'stop' { Invoke-Stop }
     'rebuild-state' { Invoke-RebuildState }
