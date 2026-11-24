@@ -522,28 +522,28 @@ M2's `/health`: `200 healthy` is ready whatever the worker count (0 included);
 
 "pane started" is a dispatch claim, not a truth: the seam reports what `wt.exe`
 was *asked* to do, and `wt.exe` returns as soon as it has accepted the request.
-A pane that then fails to start its own shell leaves every service failing its
-evidence wait, and the operator holding probe timeouts describing a symptom two
-steps downstream of the cause.
+It also exits 0 for a pane it then does not create: a split too narrow to fit
+is dropped silently (WO-8-F, the sixth of six halving splits in a 120-column
+window). A pane that never runs leaves its service failing its evidence wait.
 
-`_explain_missing_pane` reads the tail of the transition log — but only the
-part the **service** wrote. The campaign has already noted its own
-`[bootstrap] spawn: …` line into that file by then, so "the file is non-empty"
-is *always* true and would never fire. The pane script's banner and `[exit]`
-line are `Write-Host` (screen only); the file receives only the service's
-teed output.
+**The pane marker.** Before it starts the service, every pane script with a
+transition log appends one line `[pane] running <identity> in pwsh <PID>`
+(`spawn.PANE_MARKER`), through a `FileStream` that shares the file with the
+campaign's own concurrent notes. A failure to write it is shown in the pane and
+never stops the service. The marker is not service output: neither the
+explanation below nor the `last output:` enrichment of a declared
+`launch.start_check` counts it.
 
-- **Observation (what is checked):** the log tail holds no line other than
-  `[bootstrap]` ones — the service wrote nothing to its transition log.
-- **Possible cause (what is inferred, not proven):** the pane's shell never
-  started its script. The appended detail words this as "so the pane never ran
-  its script. The service itself was never reached" — read it as the likelier
-  cause, not as a proof: an empty service tail is also what a script leaves
-  whose service starts but writes nothing before the evidence wait ends. The
-  detail then names the known cause of the failing-shell case: a pane shell or
-  terminal resolving to an App Execution Alias instead of a real executable —
-  activation is refused from an Explorer or Run-box parent while succeeding
-  from a console, which is why it can appear only on a double-click start (§7).
+`_explain_missing_pane` runs only after the ordinary evidence wait, and only
+reads the transition log; evidence timing and verdicts do not change. The
+campaign has noted its own `[bootstrap] …` lines into that file by then. The
+pane script's banner and `[exit]` line are `Write-Host` (screen only).
+
+| Log tail besides `[bootstrap]` lines | Detail appended to the failed probe |
+|---|---|
+| service-authored output | nothing: an **ordinary** startup failure |
+| the pane marker only | "the pane ran (its marker is in the transition log), but the service wrote nothing before the wait ended." |
+| nothing | "the service wrote nothing to its transition log, and the pane never ran its script: its pane marker is missing too …" followed by the **possible** reasons: Windows Terminal did not create the pane (it drops a pane it cannot fit and still reports success), or the pane shell or terminal resolved to an App Execution Alias, whose activation is refused from an Explorer or Run-box parent (§7) |
 
 A log carrying real service output plus a failed probe is an **ordinary**
 startup failure and is left to say so. The window itself is not the signal: the
@@ -693,8 +693,32 @@ instance (productive `D:\Gepetto_State\log`, a rehearsal its own state root, a
 lane `<BundleRoot>\var\log`) and never from the release, so a release switch
 keeps the window and production, a rehearsal and a lane never share one.
 
-**Pane titles** are `<LABEL> <Service> :<port>` (`spawn.pane_title`) on
-`--title`, `WindowTitle` and the pane header. `LABEL` (`instance_label_from`):
+**Two tabs, equal panes (BL-192 AP-8 WO-8-G).** Each fact declares its tab as
+`ServiceFact.pane_group` (`facts.PaneGroup`); declaration order is tab order:
+
+| Tab | `PaneGroup` | Services (inventory order) |
+|---|---|---|
+| 1 | `core` | router, workerbee, m2 |
+| 2 | `edge` | access, caddy, epoptis |
+
+- Still **one** `wt` call. Per group that has a member to start: one
+  `new-tab`, then `split-pane -V -s (n-i)/(n-i+1)` per further member, so every
+  pane of a tab ends at `1/n` of its width (`spawn.split_fraction`). Halving
+  splits starved the newest pane until Windows Terminal dropped the sixth.
+- With more than one tab the call ends with `focus-tab --previous` per extra
+  tab, so the window shows the first group's tab. Not `focus-tab -t 0`: the
+  instance window may already hold the operator's own tabs. Measured for two
+  tabs in a new window and in one with an existing tab (WO-8-G).
+- A group without members gets no tab; a single service is one tab with one
+  pane, as before. The spawn logic reads only `ServiceLaunch.pane_group` /
+  `pane_rank`, never a service name; launches without a group form one tab.
+- STOP's pane retirement is unchanged: it retires the matching childless pane
+  shell, so a tab closes when its last pane is retired.
+
+**Pane titles** are `<LABEL> [<group>] <Service> :<port>` (`spawn.pane_title`)
+on `--title`, `WindowTitle` and the pane header; without a group the `[…]`
+part is left out. A tab shows its active pane's title, so every tab reads as
+instance label plus group. `LABEL` (`instance_label_from`):
 
 | Code root | `release-identity` answer | `LABEL` |
 |---|---|---|
@@ -784,8 +808,10 @@ answer a different question than the service's own bind.
 | `default_instance_label(interpreter, *, root=None, timeout=60.0)` | **impure** | Lazy pane-title label: no `release.json` → `DEV <folder>` without a process; else one `-m Gepetto.persistence release-identity` subprocess | `Callable[[], str]` |
 | `instance_label_from(manifest_present, identity_lines, root_name)` | pure | Label truth table (§7) | `str` |
 | `spawn.instance_window_name(instance_root)` | pure | `gepetto-` + 12 hex of `sha256(normcase(abspath(root)))` | `str` |
-| `spawn.pane_title(launch, label="")` | pure | `<LABEL> <Service> :<port>`; unknown parts omitted | `str` |
-| `spawn.windows_terminal_argv(scripts, launches, *, shell, window, terminal="wt.exe", label="")` | pure | `wt -w <window> new-tab … ; split-pane …`; refuses a positional window target | `tuple[str, ...]` |
+| `spawn.pane_title(launch, label="")` | pure | `<LABEL> [<group>] <Service> :<port>`; unknown parts omitted | `str` |
+| `spawn.pane_tabs(launches)` | pure | Launch indices per tab, by `pane_group`, tabs by `pane_rank` | `tuple[tuple[int, ...], ...]` |
+| `spawn.split_fraction(index, count)` | pure | `-s` value giving `count` equal panes | `str` |
+| `spawn.windows_terminal_argv(scripts, launches, *, shell, window, terminal="wt.exe", label="")` | pure | `wt -w <window>`, per tab `new-tab … ; split-pane -V -s …`, then `focus-tab --previous` per extra tab; refuses a positional window target | `tuple[str, ...]` |
 | `spawn.WindowsTerminalSpawner(script_dir, *, instance_root=None, instance_label="", shell=None, terminal=None, runner=…)` | **impure** | Productive pane seam; `window_name` fixed at construction (default `script_dir`), label (str or callable) resolved once per spawn and only with work | `Spawner` |
 | `internal_failure(exc, *, runtime=None, stage="campaign")` | **impure** | Crash → classified `FAILED(INTERNAL)` | `CampaignReport` |
 | `probes.load_config_safely()` | **impure** | `load_config()` without raising | `(config, error)` |
@@ -831,14 +857,14 @@ print(start.verdict.value, start.cause.value,
 
 ### Managed service set
 
-| Identity | Launch | Port key | Evidence | Required | evidence_requires |
-|---|---|---|---|---|---|
-| `access` | `-m Gepetto.EC.file_service.adapters.http_adapter` | `services.access.port` | `URL /health` | **yes** | — |
-| `router` | `-m uvicorn Gepetto.EC.router.service:app --host --port` | `services.router.port` | `URL /api/health` | **yes** | — |
-| `workerbee` | `-m Gepetto.EC.workerbee.http_adapter` | `services.workerbee.port` | `URL /health` | no | — |
-| `m2` | `-m Gepetto.M2.service` | `services.m2.port` | `URL /health` (503 = not ready, §5) | no | — |
-| `caddy` | `{paths.caddy_bin} run --config {paths.caddyfile}` | `services.caddy.port` | `URL /` | **yes** | — |
-| `epoptis` | `{_epoptis.lane_command} start {_epoptis.port}` | `_epoptis.port` (derived, §3) | `URL http://127.0.0.1:<port>/health` | no | — |
+| Identity | Launch | Port key | Evidence | Required | evidence_requires | Tab |
+|---|---|---|---|---|---|---|
+| `access` | `-m Gepetto.EC.file_service.adapters.http_adapter` | `services.access.port` | `URL /health` | **yes** | — | `edge` |
+| `router` | `-m uvicorn Gepetto.EC.router.service:app --host --port` | `services.router.port` | `URL /api/health` | **yes** | — | `core` |
+| `workerbee` | `-m Gepetto.EC.workerbee.http_adapter` | `services.workerbee.port` | `URL /health` | no | — | `core` |
+| `m2` | `-m Gepetto.M2.service` | `services.m2.port` | `URL /health` (503 = not ready, §5) | no | — | `core` |
+| `caddy` | `{paths.caddy_bin} run --config {paths.caddyfile}` | `services.caddy.port` | `URL /` | **yes** | — | `edge` |
+| `epoptis` | `{_epoptis.lane_command} start {_epoptis.port}` | `_epoptis.port` (derived, §3) | `URL http://127.0.0.1:<port>/health` | no | — | `edge` |
 
 `router` evidence returns 200 for process liveness only; the backend verdict is
 in the body and is **not** a readiness contract — the bootstrap defines none of

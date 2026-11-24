@@ -44,6 +44,7 @@ from .capture import CaptureStore, Progress, TransitionRecord
 from .facts import (
     SERVICE_FACTS,
     CwdAnchor,
+    PaneGroup,
     ServiceFact,
     resolve_placeholders,
 )
@@ -53,6 +54,7 @@ from .ports import launch_argv
 from .report import CampaignReport, living_from
 from .spawn import (
     NO_WINDOW,
+    PANE_MARKER,
     ServiceLaunch,
     Spawner,
     SpawnResult,
@@ -490,6 +492,8 @@ def _run(
                 env=child_env(fact, exported, runtime.logs_dir),
                 log_path=str(log_path),
                 port=item.port,
+                pane_group=fact.pane_group.value,
+                pane_rank=list(PaneGroup).index(fact.pane_group),
             )
         )
 
@@ -715,34 +719,46 @@ def child_env(fact: ServiceFact, exported: Mapping[str, str], logs_dir: Path | s
 _BOOTSTRAP_LINE = "[bootstrap]"
 
 
+def _service_authored(line: str) -> bool:
+    """Neither a bootstrap note nor the pane's own marker (`spawn.PANE_MARKER`)."""
+    return not line.startswith(_BOOTSTRAP_LINE) and not line.startswith(PANE_MARKER)
+
+
 def _explain_missing_pane(capture: CaptureStore, fact: ServiceFact, detail: str) -> str:
-    """Name the likelier cause when a pane never produced a byte.
+    """Say whether the pane ran when a service wrote nothing at all.
 
     "pane started" is a dispatch claim, not a truth: the seam reports what
     `wt.exe` was asked to do, and `wt.exe` returns as soon as it has accepted
-    the request. A pane that then fails to start its own shell leaves every
-    service failing its evidence wait, and the operator holding five probe
-    timeouts that describe a symptom two steps downstream of the cause.
+    the request -- also for a split it then drops (WO-8-F).
 
-    The signal is the transition log -- but only the part the *service* wrote.
-    The campaign has already noted its own `[bootstrap] spawn: …` line into
-    that file by this point, so "the file is non-empty" is always true and
-    would never fire. The check is an observation: no service-authored line
-    in the tail (the pane banner is screen-only and never reaches the file).
-    "The pane never ran its script" is the inferred, likelier cause, not a
-    proof: a service that starts but writes nothing before the evidence wait
-    ends leaves the same tail. A log carrying real output plus a failed probe
-    is an ordinary startup failure and is left to say so.
+    The signal is the transition log. The campaign notes its own
+    `[bootstrap] …` lines there, and the pane script writes one
+    `spawn.PANE_MARKER` line before it starts the service. Neither is service
+    output. So, after the ordinary evidence wait:
+
+    * service-authored output -> an ordinary startup failure, left to say so;
+    * the pane marker and nothing else -> the pane ran, the service wrote
+      nothing before the wait ended;
+    * no marker -> the pane never ran its script, which names the possible
+      reasons (a pane the terminal did not create, an alias-resolved shell).
     """
-    if any(not line.startswith(_BOOTSTRAP_LINE) for line in capture.tail(fact.identity)):
+    tail = capture.tail(fact.identity)
+    if any(_service_authored(line) for line in tail):
         return detail
+    if any(line.startswith(PANE_MARKER) for line in tail):
+        return (
+            f"{detail} — the pane ran (its marker is in the transition log), but "
+            "the service wrote nothing before the wait ended."
+        )
     return (
-        f"{detail} — and the service wrote nothing to its transition log, so the "
-        "pane never ran its script. The service itself was never reached. The "
-        "known cause is a pane shell or terminal that resolves to an App "
-        "Execution Alias instead of a real executable: alias activation is "
-        "refused from an Explorer or Run-box parent while succeeding from a "
-        "console, which is why this can appear only on a double-click start."
+        f"{detail} — the service wrote nothing to its transition log, and the "
+        "pane never ran its script: its pane marker is missing too, so the "
+        "service itself was never reached. "
+        "Possible reasons: Windows Terminal did not create the pane (it drops "
+        "a pane it cannot fit and still reports success), or the pane shell or "
+        "terminal resolved to an App Execution Alias, whose activation is "
+        "refused from an Explorer or Run-box parent while it succeeds from a "
+        "console."
     )
 
 
@@ -751,7 +767,7 @@ def _last_service_line(capture: CaptureStore, fact: ServiceFact) -> str:
     lines = [
         line.strip()
         for line in capture.tail(fact.identity)
-        if line.strip() and not line.startswith(_BOOTSTRAP_LINE)
+        if line.strip() and _service_authored(line)
     ]
     return lines[-1] if lines else ""
 

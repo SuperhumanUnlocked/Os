@@ -85,6 +85,19 @@ class LifecycleResourceKind(StrEnum):
     TCP_LISTENER = "tcp_listener"
 
 
+class PaneGroup(StrEnum):
+    """The Windows Terminal tab a service's pane opens in (BL-192 AP-8).
+
+    Declaration order is tab order: START opens one tab per group that has a
+    member to start, in this order, and leaves the window on the first. Inside
+    a tab the panes follow inventory order, at equal widths. The pane spawn
+    reads only this value and never a service name.
+    """
+
+    CORE = "core"
+    EDGE = "edge"
+
+
 @dataclass(frozen=True, slots=True)
 class LifecycleFact:
     """Lifecycle facts consumed by MainHost lifecycle authority (BL-145).
@@ -202,6 +215,8 @@ class ServiceFact:
     # own, so it lands under the state root and never inside a sealed release
     # or the operator profile. Never exported to the bootstrap's environment.
     child_state_env: tuple[str, ...] = ()
+    # The pane's tab (`PaneGroup`); see the enum for the layout rule.
+    pane_group: PaneGroup = PaneGroup.CORE
 
     def __post_init__(self) -> None:
         if not self.identity or not isinstance(self.identity, str):
@@ -216,6 +231,8 @@ class ServiceFact:
             raise ValueError("service.lifecycle must be a LifecycleFact")
         if self.lifecycle.isolated and self.bootstrap_required:
             raise ValueError("service.lifecycle.isolated requires bootstrap_required=False")
+        if not isinstance(self.pane_group, PaneGroup):
+            raise ValueError("service.pane_group must be a PaneGroup")
         for name, value in (
             ("env_requirements", self.env_requirements),
             ("depends_on", self.depends_on),
@@ -357,6 +374,7 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
     ServiceFact(
         identity="access",
         display_name="Access Service",
+        pane_group=PaneGroup.EDGE,
         launch=LaunchSpec(
             kind=LaunchKind.PYTHON_MODULE,
             target="Gepetto.EC.file_service.adapters.http_adapter",
@@ -373,6 +391,7 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
     ServiceFact(
         identity="router",
         display_name="Router Service",
+        pane_group=PaneGroup.CORE,
         launch=LaunchSpec(
             kind=LaunchKind.PYTHON_MODULE,
             target="uvicorn",
@@ -400,6 +419,7 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
     ServiceFact(
         identity="workerbee",
         display_name="S5 Worker Bee",
+        pane_group=PaneGroup.CORE,
         launch=LaunchSpec(
             kind=LaunchKind.PYTHON_MODULE,
             target="Gepetto.EC.workerbee.http_adapter",
@@ -416,6 +436,7 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
     ServiceFact(
         identity="m2",
         display_name="M2 Service",
+        pane_group=PaneGroup.CORE,
         launch=LaunchSpec(
             kind=LaunchKind.PYTHON_MODULE,
             target="Gepetto.M2.service",
@@ -432,6 +453,7 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
     ServiceFact(
         identity="caddy",
         display_name="Caddy Proxy",
+        pane_group=PaneGroup.EDGE,
         launch=LaunchSpec(
             kind=LaunchKind.EXECUTABLE,
             target="{paths.caddy_bin}",
@@ -467,6 +489,7 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
     ServiceFact(
         identity="epoptis",
         display_name="Epoptis Observer",
+        pane_group=PaneGroup.EDGE,
         launch=LaunchSpec(
             kind=LaunchKind.EXECUTABLE,
             target="{_epoptis.lane_command}",
