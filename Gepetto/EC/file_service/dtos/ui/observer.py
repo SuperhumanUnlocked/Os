@@ -1,4 +1,4 @@
-"""UI-facing DTOs for the S1 Observer control operator routes (BL-192 AP-6b).
+"""UI-facing DTOs for the S1 Observer control operator routes.
 
 One answer shape for both routes. HTTP success is not action success: the
 body's ``status`` decides (as on the other operator routes):

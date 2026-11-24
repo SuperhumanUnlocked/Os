@@ -86,7 +86,7 @@ class LifecycleResourceKind(StrEnum):
 
 
 class PaneGroup(StrEnum):
-    """The Windows Terminal tab a service's pane opens in (BL-192 AP-8).
+    """The Windows Terminal tab a service's pane opens in.
 
     Declaration order is tab order: START opens one tab per group that has a
     member to start, in this order, and leaves the window on the first. Inside
@@ -109,7 +109,7 @@ class LifecycleFact:
     `stop_command` is the service's own orderly-stop command as an argv
     template (placeholders like `launch`), run in place of the generic
     CTRL_BREAK step; the bounded same-incarnation force stays the fallback.
-    Empty means the generic stop path (BL-192 AP-8).
+    Empty means the generic stop path.
 
     `isolated` marks a member whose STOP never holds the others: foreign or
     unverifiable evidence on its port leaves it untouched instead of refusing
@@ -166,7 +166,7 @@ class LaunchSpec:
     of its ancestors, per the trampoline model F4). It is declared, not derived
     -- see the module docstring.
 
-    `start_check` is the isolation marker (BL-192 AP-8): a no-start command,
+    `start_check` is the isolation marker: a no-start command,
     as an argv template whose first item is a PowerShell script. The campaign
     runs it in the PowerShell 7 host before spawning. A non-zero exit skips
     the service as BLOCKED, naming the check's last output line, without a
@@ -297,7 +297,7 @@ def managed_identities(facts: tuple[ServiceFact, ...] | None = None) -> tuple[st
 
 # ---------------------------------------------------------------------------
 # The managed set (D6): the five launcher-started Workbench services plus the
-# optional Epoptis Observer (BL-192 AP-8), six in all.
+# optional Epoptis Observer, six in all.
 #
 # Order is declared, not computed -- P5 requires config -> ENV export before
 # Caddy starts. Tunnel and MCP stdio adapters are OUT of managed scope (P7).
@@ -329,7 +329,7 @@ WORKBENCH_UI: str = "http://{services.caddy.host}:{services.caddy.port}/"
 
 
 # ---------------------------------------------------------------------------
-# Derived resolution keys (BL-192 AP-8).
+# Derived resolution keys.
 #
 # The Epoptis Observer has no key in Gepetto/config and gets none: its port is
 # a fixed offset from the Os (Caddy) port, the pairing contract the Observer
@@ -479,7 +479,7 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
         # operator's %AppData%). Both point at `<logs_dir>\caddy`.
         child_state_env=("XDG_CONFIG_HOME", "XDG_DATA_HOME"),
     ),
-    # BL-192 AP-8: the sixth, optional service. Its failure never blocks the
+    # The sixth, optional service. Its failure never blocks the
     # five above (bootstrap_required=False -> DEGRADED_USABLE). Started through
     # the lane command, which runs `epoptis-observer.exe run` in the foreground
     # of this pane; the instance is the machine-file entry with this port. The

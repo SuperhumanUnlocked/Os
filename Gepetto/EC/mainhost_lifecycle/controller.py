@@ -276,7 +276,6 @@ def decide_mutation(
     verb: LifecycleVerb,
     post_reclaim_observations: Sequence[MainHostProcessObservation] | None = None,
     evidence_satisfied: Mapping[str, bool] | None = None,
-    isolated: frozenset[str] | None = None,
 ) -> MutationDecision:
     """Apply guard ruling then observation gates.
 
@@ -316,7 +315,7 @@ def decide_mutation(
         )
         for item in working
     )
-    spared = isolated_identities() if isolated is None else isolated
+    spared = isolated_identities()
     blocked = [
         item
         for item in working

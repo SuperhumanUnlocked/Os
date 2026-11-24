@@ -840,7 +840,7 @@ function Invoke-ReleaseFlow {
             Pop-Location
         }
         Set-LastCommand "`"$forwarder`" stop" $script:OutgoingFull $stopCode
-        # STOP exit 3 is ISOLATED_NOT_STOPPED (BL-192 AP-8): the five services
+        # STOP exit 3 is ISOLATED_NOT_STOPPED: the five services
         # stopped, the Observer did not. Named, and never past this point.
         if ($stopCode -eq 3) {
             throw ("MainHost stop returned exit 3: the Observer was not stopped (MainHost stopped the other services only); " +

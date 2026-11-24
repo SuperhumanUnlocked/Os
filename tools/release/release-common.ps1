@@ -376,7 +376,7 @@ config, error = probes.load_config_safely()
 if config is None:
     print(json.dumps({"error": error}))
     raise SystemExit(0)
-# Derived keys (BL-192 AP-8): the Epoptis Observer's port is Os + 820 and has
+# Derived keys: the Epoptis Observer's port is Os + 820 and has
 # no config key. An outgoing release older than that has no sixth service and
 # no helper; its bare context is then the whole answer.
 try:
@@ -965,7 +965,7 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
 }
 
 function Assert-ObserverAbsent([int]$Port, [object[]]$Holders, [string]$Origin) {
-    <# D1.2 (BL-192 AP-9): before a pointer changes, the instance's Observer is
+    <# BL-192 Part B D1.2: before a pointer changes, the instance's Observer is
        proven absent: the `probe` of the lane command of the release or
        checkout this tool belongs to answers "not running" for the Observer
        port, AND nothing listens on that port. Read-only: probe signals and

@@ -24,7 +24,7 @@ from Gepetto.EC.contracts import facet_model, tool_catalog
 # catalog entry is validated against at import (declared_clusters() reports the
 # clusters actually in use).
 CLUSTER_FILE_ACCESS = "file_access"
-# BL-192 AP-6b: the Observer control actions, realized only by operator routes.
+# The Observer control actions, realized only by operator routes.
 CLUSTER_OBSERVER_CONTROL = "observer_control"
 _DECLARED_CLUSTERS: frozenset[str] = frozenset({CLUSTER_FILE_ACCESS, CLUSTER_OBSERVER_CONTROL})
 

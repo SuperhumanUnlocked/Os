@@ -1,9 +1,9 @@
-"""The ``observer_control`` executor (BL-192 AP-6b): carries one governed
-Observer action from the Access Service to the paired Observer's control pipe.
+"""The ``observer_control`` executor: carries one governed Observer action from
+the Access Service to the paired Observer's control pipe.
 
-Wired in WO-6b-C2: the catalog declares the cluster (two operator-route
-entries, on no channel); only the S1 HTTP composition registers this executor
-and injects ``ACTION_KINDS``; the routes are ``adapters/http_endpoints_ops_observer``.
+The catalog declares the cluster (two operator-route entries, on no channel);
+only the S1 HTTP composition registers this executor and injects
+``ACTION_KINDS``; the routes are ``adapters/http_endpoints_ops_observer``.
 
 Two actions, both on the generic route (``auto`` mode only):
   ``request_scan``       payload ``{scope, mode}``
@@ -66,7 +66,7 @@ CLUSTER = "observer_control"
 REQUEST_SCAN = "request_scan"
 CONFIGURE_SCHEDULE = "configure_schedule"
 ACTIONS = frozenset({REQUEST_SCAN, CONFIGURE_SCHEDULE})
-#: The gate's kind map of this cluster: one grant kind per action (PL ruling),
+#: The gate's kind map of this cluster: one grant kind per action,
 #: injected by the HTTP composition only.
 ACTION_KINDS = {CLUSTER: {REQUEST_SCAN: REQUEST_SCAN, CONFIGURE_SCHEDULE: CONFIGURE_SCHEDULE}}
 
@@ -205,12 +205,11 @@ def pipe_call(name: str, line: bytes, open_wait_s: float, answer_timeout_s: floa
         except FileNotFoundError as error:
             raise PipeAbsent(name) from error
         except OSError as error:
-            if getattr(error, "winerror", None) == 231 and time.monotonic() < deadline:
-                time.sleep(0.02)
-                continue
-            if getattr(error, "winerror", None) == 231:
+            if getattr(error, "winerror", None) != 231:  # ERROR_PIPE_BUSY
+                raise
+            if time.monotonic() >= deadline:
                 raise PipeTimeout("every control pipe instance stayed busy") from error
-            raise
+            time.sleep(0.02)
     box: dict[str, Any] = {}
 
     def work() -> None:
@@ -344,9 +343,7 @@ class ObserverControlExecutor:
             raw = self._pipe(pipe_name, line, PIPE_OPEN_WAIT_S, PIPE_ANSWER_TIMEOUT_S)
         except PipeAbsent:
             return _refused(OBSERVER_UNAVAILABLE, detail=f"no control pipe {pipe_name}")
-        except PipeTimeout as error:
-            return _refused(OBSERVER_UNAVAILABLE, detail=f"control pipe: {error}")
-        except OSError as error:
+        except (PipeTimeout, OSError) as error:
             return _refused(OBSERVER_UNAVAILABLE, detail=f"control pipe: {error}")
         try:
             answer = json.loads(raw.decode("utf-8"))

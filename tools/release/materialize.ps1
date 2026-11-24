@@ -83,7 +83,7 @@ $CADDY_LOCK_KEYS = 'exe_sha256,url,version,zip_sha256'
 # The Assessment world's own uv project; every release carries its venv.
 $ASSESSMENT_PROJECT = 'Gepetto\E3\assessment'
 $ASSESSMENT_FILES = @('pyproject.toml', 'uv.lock', '.python-version')
-# Step 6c (BL-192 AP-9): the tag's Observer lane command, and where its release
+# Step 6c: the tag's Observer lane command, and where its release
 # build form places the binary and receipt (that command's own layout).
 $OBSERVER_LANE_COMMAND = 'Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1'
 $OBSERVER_TREE_BIN = 'Gepetto\Epoptis\observer\bin'
@@ -470,7 +470,7 @@ try {
     # -- step 6c: Epoptis Observer ---------------------------------------------
     # The tag's own lane command, from the release directory, builds the
     # Observer from the extracted sources and places binary and receipt in the
-    # tree (BL-192 AP-9). Before step 7, so both are ordinary listed files of
+    # tree. Before step 7, so both are ordinary listed files of
     # tree_digest; nothing writes under the release after that.
     $script:CurrentStep = '6c (observer)'
     $observer = Install-ReleaseObserver $releaseDir $commit

@@ -60,7 +60,7 @@ from .win_process import (
 HEAVY_UNCHANGED = "HelperHost Heavy lifecycle is unchanged"
 
 # STOP/RESTART cause when only isolated members (`lifecycle.isolated`) were
-# not stopped: the others are STOPPED, the result is DEGRADED (BL-192 AP-8).
+# not stopped: the others are STOPPED, the result is DEGRADED.
 ISOLATED_NOT_STOPPED = "ISOLATED_NOT_STOPPED"
 UNTOUCHED = "UNTOUCHED"
 
@@ -467,7 +467,7 @@ class MainHostOperations:
                 services=services,
                 steps=("OBSERVE",),
             )
-        # Derived keys (BL-192 AP-8): the Observer's port resolves only there.
+        # Derived keys: the Observer's port resolves only there.
         context = with_derived_keys(config.as_context())
         # Full inventory observation so evidence_requires can see dependency
         # evidence even when the requested STATUS scope is a subset.

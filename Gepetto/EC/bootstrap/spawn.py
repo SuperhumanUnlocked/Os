@@ -62,15 +62,15 @@ WINDOW_DIGEST_CHARS = 12
 # instance land beside the first, so none is accepted.
 _WT_POSITIONAL_TARGETS = frozenset({"new", "last"})
 
+# The pane's own line in its transition log, written before the service starts.
+# It proves the pane ran its script, so a missing pane and a silent service can
+# be told apart. It is never the service's output.
+PANE_MARKER = "[pane]"
+
 # Written into every pane script. The pane holds itself open after the service
 # exits so a crash stays readable on screen -- the legacy `Read-Host` behaviour,
 # kept deliberately. It lives HERE, in the child, and never in the bootstrap
 # process, which must stay non-interactive.
-# The pane's own line in its transition log, written before the service starts
-# (BL-192 AP-8). It proves the pane ran its script, so a missing pane and a
-# silent service can be told apart. It is never the service's output.
-PANE_MARKER = "[pane]"
-
 _PANE_TAIL = """
 Write-Host ''
 Write-Host '[!] Service process exited. This pane stays open for diagnosis.' -ForegroundColor Yellow
@@ -273,7 +273,7 @@ def windows_terminal_argv(
     With more than one tab the call ends with `focus-tab --previous` per extra
     tab, so the window shows the first group's tab. A tab index would not do:
     the instance window may already hold the operator's own tabs. Measured
-    (WO-8-G) for two tabs, in a new window and in one with an existing tab.
+    for two tabs, in a new window and in one with an existing tab.
     """
     if len(scripts) != len(launches):
         raise ValueError("each launch needs exactly one pane script")

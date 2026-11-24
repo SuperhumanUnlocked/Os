@@ -1,5 +1,5 @@
-"""HTTP router for /ops/observer/* -- the two governed Observer actions
-(BL-192 AP-6b), the only realization of the ``observer_control`` cluster.
+"""HTTP router for /ops/observer/* -- the two governed Observer actions,
+the only realization of the ``observer_control`` cluster.
 
 Each route: the operator check first (``extract_and_validate_ops_client``:
 identity, binding, ``governance_authorized``), then the JSON body as the

@@ -120,7 +120,7 @@ class Runtime:
     # campaign record still carries a timeline. The operator entry passes one
     # that also writes to the console.
     progress: Progress = field(default_factory=Progress)
-    # BL-192 AP-8: runs a fact's declared `launch.start_check` (resolved argv)
+    # Runs a fact's declared `launch.start_check` (resolved argv)
     # before spawn and answers (ok, last output line). None runs no check, so
     # a test world spawns exactly what it plans; `default_runtime` wires
     # `default_start_check`. Only facts that declare a check are affected.
@@ -444,7 +444,7 @@ def _run(
     # --- ENV export (L3 map only) ----------------------------------------
     exported = export_env(plan.env_map, runtime.environ)
 
-    # --- declared start checks (BL-192 AP-8) -------------------------------
+    # --- declared start checks -------------------------------
     # A cause knowable before start -- for the Observer: no instance entry, no
     # binary, a refused build receipt -- skips that service here, named,
     # instead of costing a pane and a full evidence wait. Only facts that
@@ -729,7 +729,7 @@ def _explain_missing_pane(capture: CaptureStore, fact: ServiceFact, detail: str)
 
     "pane started" is a dispatch claim, not a truth: the seam reports what
     `wt.exe` was asked to do, and `wt.exe` returns as soon as it has accepted
-    the request -- also for a split it then drops (WO-8-F).
+    the request -- also for a split it then drops.
 
     The signal is the transition log. The campaign notes its own
     `[bootstrap] …` lines there, and the pane script writes one
@@ -1004,7 +1004,7 @@ def default_profile_reconcile(interpreter: str, *, timeout: float = 600.0):
 
 
 def default_start_check(*, shell: str | None = None, timeout: float = 60.0):
-    """The productive `launch.start_check` runner (BL-192 AP-8).
+    """The productive `launch.start_check` runner.
 
     `pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <argv...>`:
     the declared argv starts with a PowerShell script, run by the same

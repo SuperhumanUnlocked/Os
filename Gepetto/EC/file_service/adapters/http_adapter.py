@@ -214,7 +214,7 @@ def _register_ops_routes():
 def compose_http_router(
     svc: AccessService, observer_executor: ObserverControlExecutor | None = None
 ) -> OperationRouter:
-    """The HTTP composition (BL-165 AP-3, BL-192 AP-6b): the file actions plus
+    """The HTTP composition: the file actions plus
     the ``observer_control`` cluster. Its executor (bound to this instance's
     Caddy port from the typed config) and its kinds exist only here -- the MCP
     composition gets neither, so no MCP or worker path can route the actions.

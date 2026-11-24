@@ -25,13 +25,12 @@ MCP = "mcp"
 # is owned by capability_manifest (CLUSTER_FILE_ACCESS / declared_clusters()),
 # which validates each entry against it at import; the catalog stays a leaf.
 _FILE_ACCESS = "file_access"
-# The Observer control cluster (BL-192 AP-6b): operator-route actions only.
+# The Observer control cluster: operator-route actions only.
 _OBSERVER_CONTROL = "observer_control"
 
 # The Observer's scope and mode vocabulary (Epoptis observer control pipe).
 # `development` is lane_1 + lane_2; `all` is every configured environment of
-# the Observer (BL-192 WO-7-E/7-F). The executor's SCOPES must equal this
-# (bound in EC/file_service/tests/test_observer_control_governed.py).
+# the Observer. The executor's SCOPES must equal this (bound in EC/file_service/tests/test_observer_control_governed.py).
 _OBSERVER_SCOPES = ("production", "lane_1", "lane_2", "development", "all")
 _OBSERVER_MODES = ("normal", "recovery")
 _OBSERVER_CADENCES = ("No", "Daily", "Weekly", "Monthly")
@@ -506,7 +505,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "mcp_hint": "read_only",
         "mcp_brevity_exempt": True,
     },
-    # --- observer_control (BL-192 AP-6b): operator routes only ----------------
+    # --- observer_control: operator routes only ----------------
     # Neither the worker nor the MCP channel carries these entries, and they
     # have no fileops route: the S1 operator routes below are their only
     # realization, behind the operator check and the capability gate. Their
