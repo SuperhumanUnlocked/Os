@@ -361,7 +361,6 @@ pub enum Activity {
     Queued,
     Running,
     Failed,
-    Deferred,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
