@@ -1,9 +1,6 @@
-# Epoptis Observer: BL-192 AP-1 foundation (configuration, foreground run),
-# AP-3 durable state (library + binary), AP-4 change triggers and schedule and
-# AP-5 Reporter bridge on the frozen BL-183 AP-0 direct dependency baseline;
-# see FACT_SHEET.md.
-# Versions are the frozen baseline (notify raised to 9.0.0 by PL ruling);
-# Cargo.lock holds the exact resolution.
+# Epoptis Observer; see FACT_SHEET.md. Versions are the frozen BL-183 direct
+# dependency baseline (notify raised to 9.0.0 by PL ruling); Cargo.lock holds
+# the exact resolution.
 
 [package]
 name = "epoptis-observer"
@@ -14,10 +11,8 @@ publish = false
 
 [dependencies]
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "net", "time", "sync", "process", "io-util", "signal", "fs"] }
-tokio-util = { version = "0.7.20", default-features = false }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json"] }
 tower = { version = "0.5.3", default-features = false }
-tower-http = { version = "0.7.1", default-features = false, features = ["cors"] }
 notify = { version = "9.0.0", default-features = false }
 windows-sys = { version = "0.61.2", default-features = false, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Storage_FileSystem", "Win32_Security"] }
 sysinfo = { version = "0.40.4", default-features = false, features = ["system"] }
@@ -25,12 +20,3 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 arc-swap = { version = "1.9.5", default-features = false }
 tempfile = "3.27.0"
-tracing = { version = "0.1.44", default-features = false, features = ["std"] }
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
-
-# The frozen baseline declares crates that later BL-192 APs use (HTTP surface,
-# watcher, Job Object, state publication, diagnostics). Until then Cargo 1.100
-# reports each of them as an unused dependency; this keeps that expected state
-# out of the zero-warning gate. Remove once every declared crate is used.
-[lints.cargo]
-unused_dependencies = "allow"
