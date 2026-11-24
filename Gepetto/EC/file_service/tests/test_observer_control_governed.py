@@ -29,6 +29,8 @@ from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
+pytestmark = pytest.mark.gepetto_proof("epoptis.observer_control.oracle")
+
 CADDY_PORT = 18080
 ORIGIN = "http://127.0.0.1:18080"
 START_ID = "1795000000000-4242"

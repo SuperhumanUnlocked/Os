@@ -23,6 +23,8 @@ from Gepetto.EC.contracts.execution import (
 )
 from Gepetto.EC.file_service import observer_control_executor as oc
 
+pytestmark = pytest.mark.gepetto_proof("epoptis.observer_control.oracle")
+
 CADDY_PORT = 18080
 ORIGIN = "http://127.0.0.1:18080"
 START_ID = "1795000000000-4242"
