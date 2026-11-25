@@ -18,9 +18,19 @@ nowhere else. ``store.py`` and ``db_registry.py`` import this module at module
 scope, so that import must stay free of the config machinery -- the resolution
 happens on first use, not on first import.
 
-Only ``resolve_state_root`` reads config; every other function here is a pure
-join on its result, so the layout below is one fact per path and cannot drift
-between a database and the backups beside it.
+Only ``resolve_state_root`` reads config; every path below is a join on its
+result, so the layout is one fact per path and cannot drift between a
+database and the backups beside it.
+
+Store generations (BL-195): code from a *capable* release tree (it carries
+``tools/release/store-generations.v1``, ``store_generation.tree_is_capable``)
+whose state root is marked keeps the four ``GENERATION_ROLES`` in its own
+generation, ``<state root>/generations/<release id>/<role>``; ``store_dir``
+resolves there and ``admit_state_path`` admits only that generation. The
+format, the capability test and the base-store list are defined once, in
+``store_generation``. A tree without the capability file, a rehearsal, a
+development checkout and an unmarked state root resolve and admit exactly as
+before: ``<state root>/<role>``.
 """
 from __future__ import annotations
 
@@ -33,6 +43,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+from Gepetto.persistence import store_generation as _generation
+from Gepetto.persistence.store_generation import GENERATION_ROLES
+
 # Layout under the state root. Named once, joined below -- each store
 # subdirectory holds its database (or its files) and everything derived from
 # it, so a deployment that relocates the root moves the whole set together.
@@ -44,6 +57,10 @@ STORE_ROLES: frozenset[str] = frozenset({
     "registry", "governance", "access", "assessment",
     "log", "epoptis", "dist", "deploy-locks",
 })
+# The roles a capable release keeps in its own generation; the others stay
+# shared at the root (``store_generation.GENERATION_ROLES``).
+if not GENERATION_ROLES <= STORE_ROLES:
+    raise RuntimeError("store_generation.GENERATION_ROLES must be store roles")
 _REGISTRY_DIR_NAME = "registry"
 _REGISTRY_DB_NAME = "registry.db"
 _BACKUPS_DIR_NAME = "backups"
@@ -100,13 +117,68 @@ def store_dir(role: str, *, bundle_root: Optional[Path] = None) -> Path:
 
     ``role`` must be one of ``STORE_ROLES``; anything else raises
     ``ValueError``. Dev (``data_dir`` left at ``var/data``) lands on
-    ``<BundleRoot>/var/data/<role>``. A pure join -- nothing is created.
+    ``<BundleRoot>/var/data/<role>``. A generation role of code that has a
+    generation id (``generation_id``) lands on
+    ``<state root>/generations/<id>/<role>``; every other case on
+    ``<state root>/<role>``. Nothing is created.
     """
     if role not in STORE_ROLES:
         raise ValueError(
             f"unknown store role {role!r}; expected one of {sorted(STORE_ROLES)}"
         )
+    if role in GENERATION_ROLES:
+        gid = generation_id(bundle_root=bundle_root)
+        if gid is not None:
+            return generation_dir(gid, bundle_root=bundle_root) / role
     return resolve_state_root(bundle_root=bundle_root) / role
+
+
+def generation_id(*, bundle_root: Optional[Path] = None) -> Optional[str]:
+    """This code's store generation id, or ``None`` when it has none.
+
+    The id is the executing release's directory name
+    (``ReleaseIdentity.root.name``), given only when all three hold: the code
+    has a valid, non-rehearsal release identity; its tree is capable
+    (``store_generation.tree_is_capable``); and the state root of
+    ``bundle_root`` is marked (a marker at or above it, valid or not). A
+    development checkout, a damaged manifest, a rehearsal, a tree without the
+    capability file and an unmarked root have none.
+
+    Not production-gated: an inactive release resolves its own generation
+    too, and ``admit_state_path`` refuses it. Not cached -- the manifest, the
+    capability file and the marker are read on every call.
+    """
+    ident = _generation_identity(bundle_root=bundle_root)
+    return None if ident is None else ident.root.name
+
+
+def _generation_identity(*, bundle_root: Optional[Path] = None) -> Optional[ReleaseIdentity]:
+    """The identity ``generation_id`` names, or ``None`` (see there)."""
+    try:
+        ident = release_identity()
+    except ReleaseManifestError:
+        return None
+    if ident is None or ident.rehearsal:
+        return None
+    if not _generation.tree_is_capable(ident.root):
+        return None
+    state = resolve_state_root(bundle_root=bundle_root)
+    # A marker is found on a path's ancestors, so probe a path below the root.
+    if productive_marker(state / _generation.GENERATIONS_DIR_NAME) is None:
+        return None
+    return ident
+
+
+def generation_dir(release_id: str, *, bundle_root: Optional[Path] = None) -> Path:
+    """``<state root>/generations/<release_id>`` -- a join, nothing is created.
+
+    Raises ``ValueError`` for an id that is not a single directory name.
+    """
+    problem = _generation.release_id_problem(release_id)
+    if problem is not None:
+        raise ValueError(problem)
+    return (resolve_state_root(bundle_root=bundle_root)
+            / _generation.GENERATIONS_DIR_NAME / release_id)
 
 
 def logs_dir(*, bundle_root: Optional[Path] = None) -> Path:
@@ -218,15 +290,22 @@ class ReleaseIdentity:
     rehearsal: bool
 
 
+# Fixed once, at import: a process is the code it was started from, so a
+# ``current`` switched while it runs cannot change which release it is.
+_CODE_ROOT = Path(__file__).resolve().parents[2]
+
+
 def _code_root() -> Path:
     """The directory holding the ``Gepetto`` package this module runs from.
 
-    Anchored on ``__file__`` and nothing else. ``config.loader`` resolves
-    BundleRoot through ``GEPETTO_ROOT`` first, and an environment variable
-    must never be what makes a root productive -- so the release root is the
-    executing code's own location, not the configured bundle's.
+    Anchored on ``__file__`` and nothing else, and fixed at import
+    (``_CODE_ROOT``). ``config.loader`` resolves BundleRoot through
+    ``GEPETTO_ROOT`` first, and an environment variable must never be what
+    makes a root productive -- so the release root is the executing code's own
+    location, not the configured bundle's. A function, so tests point it at a
+    scratch release.
     """
-    return Path(__file__).resolve().parents[2]
+    return _CODE_ROOT
 
 
 def release_identity(*, root: Optional[Path] = None) -> Optional[ReleaseIdentity]:
@@ -502,6 +581,12 @@ def productive_marker(path: str | Path) -> Optional[ProductiveMarker]:
 # caller see one contract whichever layer refused.
 NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
 STORE_MISSING = "STORE_MISSING"
+# Refusals of the active release on its own marked root, store generations
+# only (``GenerationRefused``): its generation is frozen or not complete, or
+# the path belongs to another generation or to a base store.
+GENERATION_FROZEN = "GENERATION_FROZEN"
+GENERATION_INCOMPLETE = "GENERATION_INCOMPLETE"
+FOREIGN_GENERATION = "FOREIGN_GENERATION"
 
 
 # Operator wording for a productive store, the one source for persistence and
@@ -540,6 +625,10 @@ class MarkedStateReason(str, Enum):
     INVALID_MARKER = "invalid_marker"
     NOT_PRODUCTION = "not_production"
     FOREIGN_ROOT = "foreign_root"
+    # Store generations (``GenerationRefused``), each its own code.
+    GENERATION_FROZEN = "generation_frozen"
+    GENERATION_INCOMPLETE = "generation_incomplete"
+    FOREIGN_GENERATION = "foreign_generation"
 
 
 class MarkedStateError(RuntimeError):
@@ -571,6 +660,29 @@ class MarkedStateRefused(MarkedStateError):
         self.reason = reason
 
 
+_GENERATION_CODES = {
+    MarkedStateReason.GENERATION_FROZEN: GENERATION_FROZEN,
+    MarkedStateReason.GENERATION_INCOMPLETE: GENERATION_INCOMPLETE,
+    MarkedStateReason.FOREIGN_GENERATION: FOREIGN_GENERATION,
+}
+
+
+class GenerationRefused(MarkedStateRefused):
+    """The active release may not open ``path`` under its store-generation rules.
+
+    A ``MarkedStateRefused`` so every existing catch still refuses; ``code``
+    is the reason's own (``GENERATION_FROZEN``, ``GENERATION_INCOMPLETE``,
+    ``FOREIGN_GENERATION``), never ``NOT_PRODUCTION_ROOT``.
+    """
+
+    def __init__(
+        self, path: Path, marker: ProductiveMarker, reason: MarkedStateReason,
+        detail: str,
+    ) -> None:
+        self.code = _GENERATION_CODES[reason]
+        super().__init__(path, marker, reason, detail)
+
+
 class MarkedStoreMissing(MarkedStateError):
     """Admitted productive state, but the store file does not exist.
 
@@ -592,9 +704,22 @@ def admit_state_path(path: str | Path) -> Optional[ProductiveMarker]:
     the marked root is the state root this release is configured for -- a
     rehearsal's or any other marked root is foreign even to production code.
 
-    Marker and ``current`` are re-read on every call, so a marker placed or a
-    release switched while a process runs counts from the next open. No
-    environment variable, flag or argument changes the verdict.
+    Code with a generation id (``generation_id``: a capable tree) is then held
+    to its own generation (``GenerationRefused``, each its own code):
+
+    * a path in its own generation: admitted only if that generation has no
+      freeze record (else ``GENERATION_FROZEN``) and is valid and COMPLETE
+      (``store_generation.validity_problem``, else ``GENERATION_INCOMPLETE``);
+    * a path in another generation, or a base store of a generation role
+      (``store_generation.is_base_store``): ``FOREIGN_GENERATION``;
+    * any other path (shared roles, operator files): admitted as before.
+
+    Code without a generation id is admitted as before generations existed.
+
+    Marker, ``current``, manifest, capability file, generation record and
+    freeze record are re-read on every call, so a marker placed or a release
+    switched while a process runs counts from the next open. No environment
+    variable, flag or argument changes the verdict.
     """
     given = Path(path)
     marker = productive_marker(given)
@@ -626,4 +751,74 @@ def admit_state_path(path: str | Path) -> Optional[ProductiveMarker]:
             f"lies under the productive state root {marked}, not under this "
             f"release's configured state root {configured}",
         )
+    _admit_generation(given, marker, configured)
     return marker
+
+
+def _below(path: Path, root: Path) -> Optional[list[str]]:
+    """The components of ``path`` below ``root`` (case-insensitive), or ``None``."""
+    text, base = str(path), str(root)
+    prefix = base if base.endswith(os.sep) else base + os.sep
+    if os.path.normcase(text) == os.path.normcase(base):
+        return []
+    if not os.path.normcase(text).startswith(os.path.normcase(prefix)):
+        return None
+    return text[len(prefix):].split(os.sep)
+
+
+def _admit_generation(given: Path, marker: ProductiveMarker, state: Path) -> None:
+    """The store-generation rules of ``admit_state_path`` (see there).
+
+    ``state`` is the resolved, configured state root the marker sits on.
+    Returns when ``given`` is admitted, raises ``GenerationRefused`` otherwise.
+    """
+    ident = _generation_identity()
+    if ident is None:
+        return                                  # not capable: as before
+    gid = ident.root.name
+    own = state / _generation.GENERATIONS_DIR_NAME / gid
+    absolute = Path(os.path.abspath(given))
+    spellings = [absolute]
+    try:
+        spellings.insert(0, absolute.resolve())
+    except (OSError, RuntimeError):
+        pass
+    parts = next((p for p in (_below(s, state) for s in spellings) if p is not None), None)
+    if parts is None:
+        raise GenerationRefused(
+            given, marker, MarkedStateReason.FOREIGN_GENERATION,
+            f"cannot be placed below the state root {state}; this release "
+            f"opens only its own store generation {own}",
+        )
+    if not parts:
+        return                                  # the root itself: no store
+    head = parts[0].lower()
+    if head == _generation.GENERATIONS_DIR_NAME:
+        if len(parts) < 2 or os.path.normcase(parts[1]) != os.path.normcase(gid):
+            where = (f"the store generation {parts[1]!r}" if len(parts) >= 2
+                     else "the generations directory itself")
+            raise GenerationRefused(
+                given, marker, MarkedStateReason.FOREIGN_GENERATION,
+                f"lies in {where}, not in this release's store generation {own}",
+            )
+        frozen = _generation.freeze_problem(
+            _generation.freeze_record_path(ident.root, gid))
+        if frozen is not None:
+            raise GenerationRefused(
+                given, marker, MarkedStateReason.GENERATION_FROZEN,
+                f"this release's store generation {own} is frozen: {frozen}",
+            )
+        problem = _generation.validity_problem(own, release_id=gid, commit=ident.commit)
+        if problem is not None:
+            raise GenerationRefused(
+                given, marker, MarkedStateReason.GENERATION_INCOMPLETE,
+                f"this release's store generation {own} is not valid and "
+                f"COMPLETE: {problem}",
+            )
+        return
+    if head in GENERATION_ROLES and _generation.is_base_store(head, parts[1:]):
+        raise GenerationRefused(
+            given, marker, MarkedStateReason.FOREIGN_GENERATION,
+            f"is part of the base {head} store under {state / parts[0]}; this "
+            f"release keeps {head} in its store generation {own}",
+        )
