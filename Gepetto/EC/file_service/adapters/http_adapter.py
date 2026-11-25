@@ -23,12 +23,15 @@ from Gepetto.M2.flow.operation_router import OperationRouter
 
 from ..access_service import AccessService
 from ..identity_resolver import ip_allowlisted
+from ..observer_control_executor import ACTION_KINDS as OBSERVER_ACTION_KINDS
+from ..observer_control_executor import ObserverControlExecutor
 from .http_common import extract_and_validate_worker_self
 
 # Note: check_actor_non_identity is imported directly by the M2/flow
 # router that needs it; http_adapter does not call it.
 from .http_endpoints_fileops import router as fileops_router
 from .http_endpoints_ops_clients import router as ops_clients_router
+from .http_endpoints_ops_observer import router as ops_observer_router
 from .http_endpoints_ops_pending import router as ops_pending_router
 from .http_endpoints_ops_sessions import router as ops_sessions_router
 
@@ -60,7 +63,7 @@ async def lifespan(app: FastAPI):
     # OperationRouter.compose builds the capability gate over its stores and
     # binds it to the Hub (one AC7 diagnostic).
     app.state.executor_registry = _svc.executor_registry
-    app.state.operation_router = OperationRouter.compose(_svc, channel="http")
+    app.state.operation_router = compose_http_router(_svc)
     
     host, port = _access_bind()
     print("Access Service HTTP Adapter starting...")
@@ -84,6 +87,7 @@ app.include_router(fileops_router)
 app.include_router(ops_pending_router)
 app.include_router(ops_sessions_router)
 app.include_router(ops_clients_router)
+app.include_router(ops_observer_router)
 
 
 @app.middleware("http")
@@ -207,11 +211,26 @@ def _register_ops_routes():
     print("  Ops endpoints: ENABLED")
 
 
+def compose_http_router(
+    svc: AccessService, observer_executor: ObserverControlExecutor | None = None
+) -> OperationRouter:
+    """The HTTP composition: the file actions plus
+    the ``observer_control`` cluster. Its executor (bound to this instance's
+    Caddy port from the typed config) and its kinds exist only here -- the MCP
+    composition gets neither, so no MCP or worker path can route the actions.
+    ``observer_executor`` is a test seam; production passes none."""
+    if observer_executor is None:
+        observer_executor = ObserverControlExecutor(load_config().services.caddy.port)
+    svc.executor_registry.register(observer_executor)
+    return OperationRouter.compose(svc, channel="http", extra_action_kinds=OBSERVER_ACTION_KINDS)
+
+
 def create_app(
     config_dir: Path | None = None,
     mk_db_path: Path | None = None,
     *,
     data_dir: Path | None = None,
+    observer_executor: ObserverControlExecutor | None = None,
 ) -> FastAPI:
     """Factory for testable app instances — injects a custom config dir.
 
@@ -248,7 +267,7 @@ def create_app(
     # service (same static-lifecycle rationale as the lifespan path).
     _svc = new_app.state.access_service
     new_app.state.executor_registry = _svc.executor_registry
-    new_app.state.operation_router = OperationRouter.compose(_svc, channel="http")
+    new_app.state.operation_router = compose_http_router(_svc, observer_executor)
     
     # Same middleware as global app (Layer 1 allowlist from governance.db, no cache).
     @new_app.middleware("http")
@@ -284,6 +303,7 @@ def create_app(
     new_app.include_router(ops_pending_router)
     new_app.include_router(ops_sessions_router)
     new_app.include_router(ops_clients_router)
+    new_app.include_router(ops_observer_router)
     _register_ops_routes()
     
     return new_app

@@ -20,6 +20,7 @@ import * as PendingReconcile from '../panels/reconcile-pending.js';
 import { createChatView } from '../views/chat/chat-view.js';
 import { createGovernanceView } from '../views/governance/governance-view.js';
 import { createRuntimeView } from '../views/runtime/runtime-view.js';
+import { createGuardsView } from '../views/guards/guards-view.js';
 
 /** The Chat view's client slot ((retired AP-9a) panels/chat-panel.js:30). */
 export const CHAT_SLOT_ID = 'internal_2';
@@ -31,7 +32,7 @@ export const RUNTIME_SPECS_PATH = 'config/runtime_specs.v0.json';
 
 /** View ids, in tab order. The ids are the retired classic panel ids, so the
  * stored `gepetto.ui.activePanel` value from the old page still restores. */
-export const VIEW_IDS = Object.freeze(['chat', 'governance', 'runtime-launch']);
+export const VIEW_IDS = Object.freeze(['chat', 'governance', 'runtime-launch', 'guards']);
 
 /**
  * One factory per client; each receives `{config}` from createOsApp.
@@ -68,7 +69,7 @@ export function createStoreFactories({ storage, isVisible, timers }) {
 }
 
 /**
- * Host platform shared by the three views: timers, clock, confirm, clipboard,
+ * Host platform shared by the views: timers, clock, confirm, clipboard,
  * visibility, and the published Access status.
  *
  * @param {object} host  the window object (globalThis in a browser)
@@ -132,13 +133,17 @@ export function createLoadSpecs(config, now) {
 }
 
 /**
- * The three view entries for createOsApp. Each `create(ctx)` maps the shared
+ * The view entries for createOsApp. Each `create(ctx)` maps the shared
  * ctx ({services, runtimeStore, chatSession, navigate, config}) onto that
- * view's ports.
+ * view's ports. The page Epoptis Observer reads its paired Observer through
+ * `observerClient`, which app/entry.js builds over the page's own location and
+ * fetch (the Observer is not behind Caddy, so it is no `config` service).
+ * Its two actions go to S1 through the shared accessClient.
  *
- * @param {{platform: object, loadSpecs: () => Promise<object>, roots: Object<string, any>}} options
+ * @param {{platform: object, loadSpecs: () => Promise<object>, roots: Object<string, any>,
+ *          observerClient?: object}} options
  */
-export function createViewFactories({ platform, loadSpecs, roots }) {
+export function createViewFactories({ platform, loadSpecs, roots, observerClient = null }) {
   return [
     {
       id: 'chat',
@@ -179,6 +184,11 @@ export function createViewFactories({ platform, loadSpecs, roots }) {
         config: ctx.config,
         platform,
       }),
+    },
+    {
+      id: 'guards',
+      root: roots.guards,
+      create: (ctx) => createGuardsView({ observerClient, accessClient: ctx.services.accessClient, platform }),
     },
   ];
 }

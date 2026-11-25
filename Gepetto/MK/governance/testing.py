@@ -31,7 +31,6 @@ from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
 from .identity import BindingKind, BindingSpec, ClientKind, parse_client_kind
-from .models import DEFAULT_GRANTS, grants_to_json
 from .tooling import GovernanceTooling
 
 # ---------------------------------------------------------------------------
@@ -216,12 +215,12 @@ def provision_test_governance_db(
 ) -> Path:
     """Build a fresh governance.db from a **bootstrap-only base** (``internal_0``).
 
-    Seed-independent sibling of :func:`make_test_governance_db`. Instead of the
-    7-slot production seed it seeds ONLY the ``internal_0`` bootstrap row, then
+    Seed-independent sibling of :func:`make_test_governance_db`. It applies the
+    production seed, which holds ONLY the ``internal_0`` bootstrap row, then
     provisions every requested non-bootstrap slot through the public
     :meth:`GovernanceTooling.create_client` path — each create targets a
     *missing* client (no upsert/collision), proving a consumer does not depend
-    on the 7-slot seed.
+    on any further seeded slot.
 
     Roster = union of ``clients`` and the ``activate`` slots (dedup, order
     preserved, ``internal_0`` excluded as the always-seeded base). Each
@@ -269,7 +268,7 @@ def provision_test_governance_db(
             f"provision_test_governance_db: migrate_up failed on {db_path}"
         ) from exc
 
-    _seed_bootstrap_only(db_path)
+    _seed_bootstrap_only(db_path, runner)
 
     tooling = GovernanceTooling(db_path)
 
@@ -340,28 +339,25 @@ def scratch_governance_beside(
     return db_path
 
 
-def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
-    """Insert ONLY the ``internal_0`` bootstrap row.
-
-    The values mirror the ``internal_0`` row in ``seeds/001_all_slots.sql``
-    (Bootstrap-Admin: governance+registry authorized, worker NOT authorized
-    -- admin interface, not a worker target; ``display_name`` ``'Gepetto_UI'``,
-    ``visible_in_ui=0``, R3 default ``grants``). An explicit single-row helper so the
-    seed-independence proof starts bootstrap-only and every subsequent
-    ``create_client`` targets a missing client. Single-statement INSERT relies
-    on ``connect_write`` autocommit (same contract as GovernanceTooling)."""
-    with closing(connect_write(db_path)) as conn:
-        conn.execute(
-            "INSERT INTO clients ("
-            "client_id, display_name, client_type, client_kind, visible_in_ui, "
-            "max_lines, max_bytes, grants, "
-            "worker_authorized, governance_authorized, registry_authorized, "
-            "status, description, created_at, updated_at, updated_by"
-            ") VALUES ("
-            "'internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, ?, "
-            "0, 1, 1, 'active', NULL, datetime('now'), datetime('now'), ?)",
-            (grants_to_json(DEFAULT_GRANTS), actor),
+def _seed_bootstrap_only(db_path: Path, runner: MigrationRunner) -> None:
+    """Apply the production seed, ``seeds/001_all_slots.sql``: ONLY the
+    ``internal_0`` bootstrap row (Bootstrap-Admin: governance+registry
+    authorized, worker NOT authorized -- admin interface, not a worker target;
+    ``display_name`` ``'Gepetto_UI'``, ``visible_in_ui=0``, its seeded
+    ``grants``). The seed-independence proof starts from it, and every
+    subsequent ``create_client`` targets a missing client."""
+    expected_version = max(m.version for m in runner.discover_migrations())
+    try:
+        apply_seeds(
+            db_path,
+            seeds_dir=_SEEDS_DIR,
+            expected_version=expected_version,
+            db_name="governance",
         )
+    except Exception as exc:
+        raise RuntimeError(
+            f"provision_test_governance_db: apply_seeds failed on {db_path}"
+        ) from exc
 
 
 def seed_unbound_client_for_resolver_test(

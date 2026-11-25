@@ -62,6 +62,11 @@ WINDOW_DIGEST_CHARS = 12
 # instance land beside the first, so none is accepted.
 _WT_POSITIONAL_TARGETS = frozenset({"new", "last"})
 
+# The pane's own line in its transition log, written before the service starts.
+# It proves the pane ran its script, so a missing pane and a silent service can
+# be told apart. It is never the service's output.
+PANE_MARKER = "[pane]"
+
 # Written into every pane script. The pane holds itself open after the service
 # exits so a crash stays readable on screen -- the legacy `Read-Host` behaviour,
 # kept deliberately. It lives HERE, in the child, and never in the bootstrap
@@ -84,6 +89,10 @@ class ServiceLaunch:
     env: dict[str, str] = field(default_factory=dict)
     log_path: str = ""
     port: int | None = None
+    # The tab this pane opens in, and that tab's place in the window (lower
+    # first). Empty means the one unnamed tab, as before groups existed.
+    pane_group: str = ""
+    pane_rank: int = 0
 
     def __post_init__(self) -> None:
         if not self.argv:
@@ -133,12 +142,17 @@ def instance_window_name(instance_root: Path | str) -> str:
 
 
 def pane_title(launch: ServiceLaunch, label: str = "") -> str:
-    """`<LABEL> <Service> :<port>` -- which instance a pane belongs to, at a glance.
+    """`<LABEL> [<group>] <Service> :<port>` -- whose pane, in which tab, at a glance.
 
     Two instances with identical service titles are what made the F162-29 tab
-    unattributable. Parts that are unknown are left out, never invented.
+    unattributable. A tab shows its active pane's title, so the group in every
+    pane title is what names the tab. Parts that are unknown are left out,
+    never invented.
     """
-    title = " ".join(part for part in (label, launch.display_name or launch.identity) if part)
+    group = f"[{launch.pane_group}]" if launch.pane_group else ""
+    title = " ".join(
+        part for part in (label, group, launch.display_name or launch.identity) if part
+    )
     if launch.port is not None:
         title += f" :{launch.port}"
     return title
@@ -164,6 +178,21 @@ def pane_script(launch: ServiceLaunch, *, label: str = "") -> str:
     lines.append(f"Write-Host {quote_ps(title)} -ForegroundColor Cyan")
     lines.append(f"Write-Host {quote_ps(' '.join(launch.argv))} -ForegroundColor DarkGray")
     lines.append(f"Write-Host {quote_ps('=' * 60)} -ForegroundColor Cyan")
+
+    if launch.log_path:
+        # The marker goes in before the service runs, through a stream that
+        # shares the file: the campaign appends its own notes concurrently.
+        # A failure to write it is shown and never stops the service.
+        marker = f"{PANE_MARKER} running {launch.identity} in pwsh "
+        lines.append(
+            "try { "
+            f"$paneLog = [IO.File]::Open({quote_ps(launch.log_path)}, 'Append', 'Write', 'ReadWrite'); "
+            f"try {{ $paneBytes = [Text.UTF8Encoding]::new($false).GetBytes({quote_ps(marker)} + $PID + [Environment]::NewLine); "
+            "$paneLog.Write($paneBytes, 0, $paneBytes.Length) } finally { $paneLog.Dispose() } "
+            "} catch { "
+            f"Write-Host ({quote_ps(PANE_MARKER + ' marker not written: ')} + $_.Exception.Message) -ForegroundColor Yellow "
+            "}"
+        )
 
     invocation = f"& {quote_ps(exe)}"
     if args:
@@ -192,6 +221,36 @@ def write_pane_scripts(
     return tuple(written)
 
 
+def pane_tabs(
+    launches: Sequence[ServiceLaunch],
+) -> tuple[tuple[int, ...], ...]:
+    """Launch indices per tab: grouped by `pane_group`, tabs by `pane_rank`.
+
+    Inside a tab the launches keep their given order. A group without a
+    launch gets no tab.
+    """
+    groups: dict[str, list[int]] = {}
+    rank: dict[str, int] = {}
+    for index, launch in enumerate(launches):
+        groups.setdefault(launch.pane_group, []).append(index)
+        rank.setdefault(launch.pane_group, launch.pane_rank)
+    order = sorted(groups, key=lambda name: (rank[name], groups[name][0]))
+    return tuple(tuple(groups[name]) for name in order)
+
+
+def split_fraction(index: int, count: int) -> str:
+    """`-s` for split ``index`` (1-based) of ``count`` equal panes.
+
+    The new pane takes ``(count - index) / (count - index + 1)`` of the pane it
+    splits, so every pane ends at ``1/count``. Halving instead starves the
+    newest pane, and Windows Terminal drops a split it cannot fit while still
+    exiting 0 (WO-8-F: the sixth of six halving splits in a 120-column window).
+    """
+    if not 1 <= index < count:
+        raise ValueError(f"split {index} of {count} panes does not exist")
+    return f"{(count - index) / (count - index + 1):.4f}"
+
+
 def windows_terminal_argv(
     scripts: Sequence[Path],
     launches: Sequence[ServiceLaunch],
@@ -201,7 +260,7 @@ def windows_terminal_argv(
     terminal: str = "wt.exe",
     label: str = "",
 ) -> tuple[str, ...]:
-    """One `wt.exe` argv list: a tab, then a split-pane per further service.
+    """One `wt.exe` argv list: a tab per pane group, equal-width splits inside.
 
     An argv LIST, not a command string, and no `cmd /c` anywhere: Windows
     Terminal receives the `;` separators as their own arguments and every path
@@ -210,6 +269,11 @@ def windows_terminal_argv(
     `window` is required and must be a name (`instance_window_name`): WT's
     positional targets -- the most recently used window, a new one, the last
     one -- are exactly how two instances ended up in one window (F162-29).
+
+    With more than one tab the call ends with `focus-tab --previous` per extra
+    tab, so the window shows the first group's tab. A tab index would not do:
+    the instance window may already hold the operator's own tabs. Measured
+    for two tabs, in a new window and in one with an existing tab.
     """
     if len(scripts) != len(launches):
         raise ValueError("each launch needs exactly one pane script")
@@ -219,13 +283,24 @@ def windows_terminal_argv(
         raise ValueError(f"pane spawn requires a named window, not {window!r}")
 
     argv: list[str] = [terminal, "-w", window]
-    for index, (script, launch) in enumerate(zip(scripts, launches, strict=True)):
-        title = pane_title(launch, label)
-        if index == 0:
-            argv += ["new-tab", "--title", title]
-        else:
-            argv += [";", "split-pane", "-V", "--title", title]
-        argv += [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+    tabs = pane_tabs(launches)
+    for tab_number, members in enumerate(tabs):
+        for position, index in enumerate(members):
+            launch = launches[index]
+            title = pane_title(launch, label)
+            if position == 0:
+                if tab_number:
+                    argv.append(";")
+                argv += ["new-tab", "--title", title]
+            else:
+                argv += [
+                    ";", "split-pane", "-V",
+                    "-s", split_fraction(position, len(members)),
+                    "--title", title,
+                ]
+            argv += [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(scripts[index])]
+    for _ in range(len(tabs) - 1):
+        argv += [";", "focus-tab", "--previous"]
     return tuple(argv)
 
 

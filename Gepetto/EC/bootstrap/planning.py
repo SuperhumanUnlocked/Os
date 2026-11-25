@@ -80,6 +80,10 @@ class BlockReason(StrEnum):
     FOREIGN_OWNER = "FOREIGN_OWNER"
     OWNER_UNKNOWN = "OWNER_UNKNOWN"
     UNRESOLVABLE_FACT = "UNRESOLVABLE_FACT"
+    # Produced by apply, not by planning: the service's declared
+    # `launch.start_check` refused before spawn. Declared here so every reason
+    # a service is not started stays in one enumeration.
+    START_CHECK_REFUSED = "START_CHECK_REFUSED"
 
 
 class CampaignVerdict(StrEnum):

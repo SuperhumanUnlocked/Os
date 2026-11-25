@@ -96,6 +96,7 @@ from Gepetto.M2.policy.capability_gate import (
     SessionGrantRef,
     compose_capability_gate,
     descriptors_from_manifest,
+    registry_action_kinds,
 )
 
 # --- canonical edit-result shaping (BL-084 AP-2) ----------------------------
@@ -376,12 +377,26 @@ class OperationRouter:
         channel: str,
         manifest: Optional[Mapping[str, Any]] = None,
         action_kinds: Optional[Mapping[str, Mapping[str, str]]] = None,
+        extra_action_kinds: Optional[Mapping[str, Mapping[str, str]]] = None,
     ) -> "OperationRouter":
         """The composition root's one call: build the capability gate over the
         AccessService's MK store and approval stores (one AC7 diagnostic),
         bind it to the Hub (approvals re-enter it), and hold the AccessService's
         populated executor registry. ``manifest`` / ``action_kinds`` default
-        to the production catalog and its derived kind map."""
+        to the production catalog and its derived kind map.
+        ``extra_action_kinds`` adds the kind maps of clusters whose actions
+        route outside the file vocabulary (a composition that also registers
+        their executor, e.g. ``observer_control`` in the HTTP composition);
+        the other clusters keep their derived kinds."""
+        if extra_action_kinds:
+            base = (
+                registry_action_kinds(
+                    descriptors_from_manifest(MANIFEST if manifest is None else manifest)
+                )
+                if action_kinds is None
+                else action_kinds
+            )
+            action_kinds = {**base, **extra_action_kinds}
         gate = compose_capability_gate(
             store=access_service.mk_store,
             session_store=access_service.session_store,

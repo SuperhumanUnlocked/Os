@@ -31,7 +31,7 @@ from Gepetto.config.env_registry import CONFIG_FINGERPRINT_ENV
 from Gepetto.config.loader import ENV_OVERRIDES
 from Gepetto.config.models import RuntimeConfig
 
-from .facts import SERVICE_FACTS, ServiceFact, placeholder_paths
+from .facts import SERVICE_FACTS, ServiceFact, placeholder_paths, with_derived_keys
 from .observations import EnvironmentObservation, PersistenceDryRun
 
 
@@ -141,6 +141,8 @@ def _fact_placeholders(facts: Sequence[ServiceFact]) -> tuple[str, ...]:
         paths.update(placeholder_paths(item.launch.owner_signature))
         for arg in item.launch.args:
             paths.update(placeholder_paths(arg))
+        for arg in item.lifecycle.stop_command:
+            paths.update(placeholder_paths(arg))
         paths.update(placeholder_paths(item.startup_evidence.target))
     return tuple(sorted(paths))
 
@@ -213,7 +215,10 @@ def run_preflight(
             + (f"; not derivable: {', '.join(missing)}" if missing else ""),
         )
 
-        context = config.as_context()
+        # Derived keys first (the Observer's port and lane command, BL-192
+        # AP-8): they always resolve, so the optional sixth service can never
+        # fail `facts_resolvable` for the five it must not block.
+        context = with_derived_keys(config.as_context())
         context["_repo_root"] = environment.repo_root
         context["_bundle_root"] = environment.bundle_root or str(config.bundle_root)
         context["_interpreter"] = environment.interpreter_path

@@ -1,0 +1,602 @@
+<#
+.SYNOPSIS
+    Lane command for the Epoptis Observer: build it, check it, start it in
+    this terminal, stop or probe it from another one, or rebuild its state.
+
+.DESCRIPTION
+    The lane is the checkout this file lives in (three levels above it). Its
+    Observer crate is Gepetto\Epoptis\observer.
+
+    build   Builds the crate in the release profile under the rules of the
+            Observer FACT_SHEET "Commands": run from the crate directory (so its
+            rust-toolchain.toml selects the toolchain), RUSTUP_AUTO_INSTALL=0,
+            --offline --frozen, --target x86_64-pc-windows-msvc, RUSTC_WRAPPER
+            and RUSTFLAGS unset, the linker flag /Brepro (PL ruling H1: two
+            clean builds of one commit are byte-identical) through
+            CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, and a short
+            CARGO_TARGET_DIR outside the repository:
+
+                <lane drive>\Temp\epoptis-observer\<first 12 hex of sha256(lane root)>
+
+            Beside the binary it writes epoptis-observer.receipt.json: commit,
+            dirty flag (of the crate directory), Cargo.lock sha256, binary
+            sha256, toolchain, target, profile, lane root and time. The caller's
+            environment is restored afterwards.
+
+    build -ReleaseCommit <sha>
+            The release build form, run by materialize step
+            [6c] on the extracted release tree before its inventory. The same
+            build, from the tree's own sources; no git: the commit is the one
+            given, `dirty` is false and `lane_root` is the release directory.
+            It refuses on a git checkout. It then places the binary and its
+            receipt in the tree, as ordinary files:
+
+                <release>\Gepetto\Epoptis\observer\bin\epoptis-observer.exe
+                <release>\Gepetto\Epoptis\observer\bin\epoptis-observer.receipt.json
+
+            and removes its CARGO_TARGET_DIR, which belongs to that release
+            directory alone.
+
+    Release mode: a `release.json` at the command's root (a materialized
+    release). There check, start, stop and rebuild-state use the two tree
+    files above and also require the receipt's commit to be release.json's;
+    `build` refuses in every form: a sealed release never builds. Without
+    release.json (a lane) nothing of this applies.
+
+    start   Never builds. Refuses when the binary or its receipt is missing or
+            unreadable, when the receipt's Cargo.lock sha256 differs from the
+            lane's Cargo.lock, or when the binary's sha256 differs from the
+            receipt. Then runs
+
+                epoptis-observer run --config <Config> --instance <Instance>
+
+            in the foreground of THIS terminal (no service, no detached
+            process) until it is ended, and returns its exit code. Two ways
+            end an instance: Ctrl+C in this terminal (or closing it), or the
+            stop verb from another terminal. -Config defaults to the machine
+            file.
+
+    The instance is named by -Instance <id>, or selected by -Port <n>
+    (positional after the verb): the one entry under `instances` in -Config
+    whose `port` is <n>. MainHost starts and stops the Observer this way
+    (Bootstrap FACT_SHEET, service `epoptis`): it knows its Os port and the
+    Observer port is Os + 820, but it never reads the machine file. No entry,
+    or more than one, with that port is a refusal naming the port. start, stop
+    and rebuild-state take exactly one of the two, and so does check.
+
+    stop    Never builds; the same refusals as start. Then runs
+
+                epoptis-observer stop --config <Config> --instance <Instance>
+
+            which signals that instance's orderly shutdown (an active
+            collection included) and waits until it is gone; it never ends a
+            process itself. Prints the Observer's line and returns its exit
+            code unchanged: 0 stopped, 4 not running, 5 did not end within
+            30 s, 1 configuration or OS error. No retry, no fallback.
+
+    rebuild-state
+            The operator verb that clears an AUTO_PAUSED state. Never builds;
+            the same refusals as start. Then runs
+
+                epoptis-observer rebuild-state --config <Config> --instance <Instance>
+
+            and returns its exit code (3 while a live Observer holds the
+            instance's state directory).
+
+    check   Starts nothing, builds nothing. The same instance
+            selection and the same refusals as start, then one line
+            `[OK] check: instance=<id> port=<n> binary verified` and exit 0.
+            MainHost runs it before it opens the Observer pane, so a cause
+            known before start is a named skip instead of an evidence timeout.
+
+    probe   Starts nothing, builds nothing, signals nothing, writes nothing
+            (the release fence's absence proof). The same
+            instance selection and refusals as start, then one answer:
+              exit 0  running: the instance's control pipe answered `status`
+                      (so also an Observer without its listener), or no pipe
+                      but its stop event exists (starting or shutting down);
+              exit 4  not running: no control pipe AND no stop event (or no
+                      state directory) -- the evidence on which `stop`
+                      reports "not running";
+              exit 5  cannot tell: no state_dir in the machine file, control
+                      failed otherwise, or the event cannot be looked up.
+            The event is opened for SYNCHRONIZE only, under the Observer's
+            own name for it (FNV-1a 64 of the canonical state directory).
+
+    Exit codes: 0 success (check; start, stop, rebuild-state: the Observer's
+    own code), 1 build or tool failure, 2 refused (missing or conflicting
+    instance argument, no or several instances with the given port, an
+    unreadable machine file, missing binary, receipt or hash mismatch, or
+    PowerShell older than 7.1: every verb needs
+    the .NET 5 SHA256.HashData of the lane key, and the refusal names the
+    required and the found version).
+
+.EXAMPLE
+    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build
+
+.EXAMPLE
+    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 start -Instance lane-1
+
+.EXAMPLE
+    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 stop -Instance lane-1
+
+.EXAMPLE
+    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 rebuild-state -Instance lane-1
+
+.EXAMPLE
+    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 stop 18900
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory, Position = 0)]
+    [ValidateSet('build', 'check', 'probe', 'start', 'stop', 'rebuild-state')]
+    [string]$Verb,
+
+    # Positional on purpose: the MainHost pane script quotes every argument,
+    # and a quoted '-Port' reaches PowerShell as a value, never a parameter.
+    [Parameter(Position = 1)]
+    [int]$Port,
+
+    [string]$Instance,
+
+    [string]$Config = 'D:\Gepetto_Local\machine-config\observer.local.json',
+
+    # build only: the release build form, with the release's tag commit.
+    [string]$ReleaseCommit
+)
+
+Set-StrictMode -Version 3.0
+$ErrorActionPreference = 'Stop'
+# Read here: inside a function $PSBoundParameters is that function's own.
+$PORT_GIVEN = $PSBoundParameters.ContainsKey('Port')
+$RELEASE_COMMIT_GIVEN = $PSBoundParameters.ContainsKey('ReleaseCommit')
+if ($RELEASE_COMMIT_GIVEN -and $Verb -ne 'build') {
+    Write-Host "[BLOCKED] -ReleaseCommit belongs to build only, not to $Verb" -ForegroundColor Red
+    exit 2
+}
+
+# The lowest PowerShell every verb runs on: the lane key below uses the static
+# SHA256.HashData (.NET 5, PowerShell 7.1). Checked first, so an older host
+# gets this line instead of a misleading method or parameter error.
+$MIN_POWERSHELL = [version]'7.1'
+if ($PSVersionTable.PSVersion -lt $MIN_POWERSHELL) {
+    Write-Host ("[BLOCKED] Invoke-Observer.ps1 needs PowerShell $MIN_POWERSHELL or later (pwsh); " +
+        "this is $($PSVersionTable.PSEdition) PowerShell $($PSVersionTable.PSVersion)") -ForegroundColor Red
+    exit 2
+}
+
+$TRIPLE = 'x86_64-pc-windows-msvc'
+$BINARY_NAME = 'epoptis-observer.exe'
+$RECEIPT_NAME = 'epoptis-observer.receipt.json'
+$RECEIPT_KEYS = @('schema', 'crate', 'version', 'commit', 'dirty', 'cargo_lock_sha256',
+    'binary_sha256', 'toolchain', 'target', 'profile', 'lane_root', 'built_at')
+$BUILD_ENV = [ordered]@{
+    RUSTUP_AUTO_INSTALL = '0'
+    CARGO_NET_OFFLINE   = 'true'
+    CARGO_TARGET_DIR    = $null   # set below, per lane
+    RUSTC_WRAPPER       = $null
+    RUSTFLAGS           = $null
+    # H1 (PL 2026-11-24): deterministic PE timestamp and debug GUID. Target-
+    # specific, so it is not the RUSTFLAGS cleared above; no path remapping.
+    CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-Clink-arg=/Brepro'
+}
+# A materialized release carries the binary and its receipt as ordinary tree
+# files here (relative to the release root), covered by its tree digest.
+$TREE_BIN = 'Gepetto\Epoptis\observer\bin'
+$RELEASE_MANIFEST = 'release.json'
+
+$laneRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.Parent.FullName
+$crateDir = Join-Path $laneRoot 'Gepetto\Epoptis\observer'
+$lockPath = Join-Path $crateDir 'Cargo.lock'
+$laneKey = -join ([System.Security.Cryptography.SHA256]::HashData(
+        [System.Text.Encoding]::UTF8.GetBytes($laneRoot.ToLowerInvariant())) |
+    Select-Object -First 6 | ForEach-Object { $_.ToString('x2') })
+$targetDir = Join-Path ([System.IO.Path]::GetPathRoot($laneRoot)) "Temp\epoptis-observer\$laneKey"
+$outDir = Join-Path $targetDir "$TRIPLE\release"
+$builtBinary = Join-Path $outDir $BINARY_NAME
+$treeDir = Join-Path $laneRoot $TREE_BIN
+$manifestPath = Join-Path $laneRoot $RELEASE_MANIFEST
+# Release mode: a release.json at the root. The lane paths are never consulted then.
+$isRelease = Test-Path -LiteralPath $manifestPath -PathType Leaf
+$binDir = if ($isRelease) { $treeDir } else { $outDir }
+$binaryPath = Join-Path $binDir $BINARY_NAME
+$receiptPath = Join-Path $binDir $RECEIPT_NAME
+$rebuildHint = if ($isRelease) { 'a release is never rebuilt in place; materialize it again' } else { 'run: build' }
+
+function Write-Refusal([string]$Message) {
+    Write-Host "[BLOCKED] $Message" -ForegroundColor Red
+    exit 2
+}
+
+function Write-Failure([string]$Message) {
+    Write-Host "[FAIL] $Message" -ForegroundColor Red
+    exit 1
+}
+
+function Get-Sha256([string]$Path) {
+    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Resolve-Tool([string]$Name) {
+    $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $command) { Write-Failure "$Name is not on PATH" }
+    return $command.Source
+}
+
+# $null removes the variable. PowerShell turns a $null argument into '' for a
+# [string] parameter, and SetEnvironmentVariable(name, '') leaves the variable
+# defined and empty: an empty RUSTFLAGS still wins over the target-specific
+# flags in cargo. [NullString]::Value reaches the method as a real null.
+function Set-ProcessVariable([string]$Name, $Value) {
+    if ($null -eq $Value) {
+        [Environment]::SetEnvironmentVariable($Name, [NullString]::Value, 'Process')
+    } else {
+        [Environment]::SetEnvironmentVariable($Name, [string]$Value, 'Process')
+    }
+}
+
+function Invoke-Build {
+    if ($isRelease) {
+        Write-Refusal ("$laneRoot is a materialized release ($RELEASE_MANIFEST): a sealed release never " +
+            "builds; its binary is $binaryPath")
+    }
+    $releaseBuild = $RELEASE_COMMIT_GIVEN
+    if ($releaseBuild) {
+        if ($ReleaseCommit -cnotmatch '^[0-9a-f]{40}$') {
+            Write-Refusal "-ReleaseCommit '$ReleaseCommit' is not a full lowercase commit id"
+        }
+        if (Test-Path -LiteralPath (Join-Path $laneRoot '.git')) {
+            Write-Refusal ("the release build form builds an extracted release tree; $laneRoot is a git " +
+                "checkout (use: build)")
+        }
+    }
+    if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) {
+        Write-Refusal "no Cargo.lock at $lockPath"
+    }
+    $fullTarget = [System.IO.Path]::GetFullPath($targetDir)
+    if ($fullTarget.StartsWith($laneRoot.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Refusal "target directory $fullTarget lies inside the lane $laneRoot"
+    }
+    $cargo = Resolve-Tool 'cargo'
+    $rustc = Resolve-Tool 'rustc'
+    $git = if ($releaseBuild) { $null } else { Resolve-Tool 'git' }
+
+    $saved = @{}
+    foreach ($name in $BUILD_ENV.Keys) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    }
+    $BUILD_ENV['CARGO_TARGET_DIR'] = $fullTarget
+    Push-Location -LiteralPath $crateDir
+    try {
+        foreach ($name in $BUILD_ENV.Keys) {
+            Set-ProcessVariable $name $BUILD_ENV[$name]
+        }
+        $lockBefore = Get-Sha256 $lockPath
+        $rustcVersion = (& $rustc -V 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) { Write-Failure "rustc -V failed: $rustcVersion" }
+        $cargoVersion = (& $cargo -V 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) { Write-Failure "cargo -V failed: $cargoVersion" }
+
+        Write-Host "[*] Lane:   $laneRoot"
+        Write-Host "[*] Crate:  $crateDir"
+        Write-Host "[*] Target: $fullTarget"
+        Write-Host "[*] Tools:  $rustcVersion | $cargoVersion"
+        & $cargo build --release --offline --frozen --target $TRIPLE
+        if ($LASTEXITCODE -ne 0) { Write-Failure "cargo build exited $LASTEXITCODE" }
+
+        $lockAfter = Get-Sha256 $lockPath
+        if ($lockAfter -ne $lockBefore) { Write-Failure "Cargo.lock changed during the build" }
+        if (-not (Test-Path -LiteralPath $builtBinary -PathType Leaf)) {
+            Write-Failure "cargo reported success but $builtBinary is missing"
+        }
+        $version = (& $builtBinary --version 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0) { Write-Failure "$BINARY_NAME --version exited $LASTEXITCODE" }
+        if ($releaseBuild) {
+            # R2 (PL 2026-11-24): the caller's tag commit; an archive has no work tree to be dirty.
+            $commit = $ReleaseCommit
+            $dirty = $false
+        } else {
+            $commit = (& $git -C $laneRoot rev-parse HEAD 2>&1 | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { Write-Failure "git rev-parse HEAD failed: $commit" }
+            $status = & $git -C $laneRoot status --porcelain=v1 --untracked-files=all -- 'Gepetto/Epoptis/observer'
+            if ($LASTEXITCODE -ne 0) { Write-Failure 'git status of the crate directory failed' }
+            $dirty = @(@($status) | Where-Object { $_ }).Count -gt 0
+        }
+    } finally {
+        Pop-Location
+        foreach ($name in $saved.Keys) {
+            Set-ProcessVariable $name $saved[$name]
+        }
+    }
+
+    # The lane keeps both beside cargo's output; the release build form places
+    # them in the tree, and its target directory (this release's alone) goes.
+    $placedBinary = $builtBinary
+    $placedReceipt = $receiptPath
+    if ($releaseBuild) {
+        [void][System.IO.Directory]::CreateDirectory($treeDir)
+        $placedBinary = Join-Path $treeDir $BINARY_NAME
+        $placedReceipt = Join-Path $treeDir $RECEIPT_NAME
+        [System.IO.File]::Copy($builtBinary, $placedBinary, $true)
+    }
+    $receipt = [ordered]@{
+        schema            = 1
+        crate             = 'epoptis-observer'
+        version           = $version
+        commit            = $commit
+        dirty             = $dirty
+        cargo_lock_sha256 = $lockAfter
+        binary_sha256     = Get-Sha256 $placedBinary
+        toolchain         = [ordered]@{ rustc = $rustcVersion; cargo = $cargoVersion }
+        target            = $TRIPLE
+        profile           = 'release'
+        lane_root         = $laneRoot
+        built_at          = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    if ($receipt.binary_sha256 -cne (Get-Sha256 $builtBinary)) {
+        Write-Failure "the binary placed at $placedBinary differs from cargo's $builtBinary"
+    }
+    $json = ($receipt | ConvertTo-Json -Depth 3) -replace "`r`n", "`n"
+    $temp = "$placedReceipt.tmp"
+    [System.IO.File]::WriteAllText($temp, $json + "`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::Move($temp, $placedReceipt, $true)
+    if ($releaseBuild) {
+        try {
+            Remove-Item -LiteralPath $fullTarget -Recurse -Force
+        } catch {
+            Write-Host "[WARN] the target directory $fullTarget could not be removed: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+    Write-Host "[OK] Binary:  $placedBinary"
+    Write-Host "[OK] Receipt: $placedReceipt"
+    Write-Host "[OK] commit=$commit dirty=$($receipt.dirty) lock=$lockAfter binary=$($receipt.binary_sha256)"
+    exit 0
+}
+
+# The instance id for check, start, stop and rebuild-state: -Instance as given, or the
+# one machine-file entry whose port is -Port. Only the instance keys and their
+# ports are read here; the Observer itself still validates the whole file.
+function Resolve-Instance {
+    $byPort = $PORT_GIVEN
+    $named = -not [string]::IsNullOrWhiteSpace($Instance)
+    if ($byPort -and $named) { Write-Refusal "$Verb takes -Instance <id> or -Port <n>, not both" }
+    if ($named) { return $Instance }
+    if (-not $byPort) { Write-Refusal "$Verb needs -Instance <id> or -Port <n>" }
+    if ($Port -lt 1 -or $Port -gt 65535) { Write-Refusal "port $Port is not a TCP port (1..65535)" }
+    try {
+        $machine = Get-Content -LiteralPath $Config -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+    } catch {
+        Write-Refusal "port ${Port}: machine file $Config is not readable JSON: $($_.Exception.Message)"
+    }
+    $instances = if ($machine -is [System.Collections.IDictionary]) { $machine['instances'] } else { $null }
+    if ($instances -isnot [System.Collections.IDictionary]) {
+        Write-Refusal "port ${Port}: machine file $Config has no instances object"
+    }
+    $matched = @(
+        foreach ($key in $instances.Keys) {
+            $entry = $instances[$key]
+            $value = if ($entry -is [System.Collections.IDictionary]) { $entry['port'] } else { $null }
+            if (($value -is [long] -or $value -is [int]) -and $value -eq $Port) { $key }
+        }
+    )
+    if ($matched.Count -eq 0) { Write-Refusal "port ${Port}: no instance in $Config has this port" }
+    if ($matched.Count -gt 1) {
+        Write-Refusal "port ${Port}: instances $($matched -join ', ') in $Config all have this port"
+    }
+    return $matched[0]
+}
+
+# The checks check, start, stop and rebuild-state share: an instance, and the binary
+# that the receipt of the last build names, built from this lane's Cargo.lock.
+# Returns the receipt.
+function Assert-BuiltObserver {
+    $script:Instance = Resolve-Instance
+    if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
+        Write-Refusal "no binary at $binaryPath; $rebuildHint"
+    }
+    if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) {
+        Write-Refusal "no build receipt at $receiptPath; $rebuildHint"
+    }
+    try {
+        # No -DateKind (PowerShell 7.5+): `built_at` may come back as a
+        # DateTime, which only the banner below shows; it is formatted back.
+        $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json -AsHashtable
+    } catch {
+        Write-Refusal "build receipt $receiptPath is not JSON: $($_.Exception.Message)"
+    }
+    if ($receipt -isnot [System.Collections.IDictionary]) {
+        Write-Refusal "build receipt $receiptPath is not a JSON object"
+    }
+    $keys = (@($receipt.Keys) | Sort-Object) -join ','
+    if ($keys -cne (($RECEIPT_KEYS | Sort-Object) -join ',')) {
+        Write-Refusal "build receipt $receiptPath has keys [$keys]; $rebuildHint"
+    }
+    $lock = Get-Sha256 $lockPath
+    if ($receipt['cargo_lock_sha256'] -cne $lock) {
+        Write-Refusal ("build receipt lock hash $($receipt['cargo_lock_sha256']) differs from " +
+            "$lockPath ($lock); $rebuildHint")
+    }
+    $binary = Get-Sha256 $binaryPath
+    if ($receipt['binary_sha256'] -cne $binary) {
+        Write-Refusal "binary $binaryPath ($binary) is not the one the receipt names; $rebuildHint"
+    }
+    if ($isRelease) {
+        # The receipt must name the commit this release was materialized from.
+        try {
+            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+        } catch {
+            Write-Refusal "release manifest $manifestPath is not JSON: $($_.Exception.Message)"
+        }
+        $released = if ($manifest -is [System.Collections.IDictionary]) { $manifest['commit'] } else { $null }
+        if ($released -isnot [string] -or $released -cnotmatch '^[0-9a-f]{40}$') {
+            Write-Refusal "release manifest $manifestPath names no commit"
+        }
+        if ($receipt['commit'] -cne $released) {
+            Write-Refusal ("build receipt $receiptPath names commit $($receipt['commit']), but the release " +
+                "$manifestPath is $released; $rebuildHint")
+        }
+    }
+    $builtAt = $receipt['built_at']
+    if ($builtAt -is [datetime]) {
+        $builtAt = $builtAt.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    Write-Host "[*] Observer: $binaryPath"
+    Write-Host "[*] Built:    commit=$($receipt['commit']) dirty=$($receipt['dirty']) at $builtAt"
+    return $receipt
+}
+
+function Invoke-Start {
+    $null = Assert-BuiltObserver
+    Write-Host ("[*] Run:      instance=$Instance config=$Config " +
+        "(end it with Ctrl+C here, or from another terminal: Invoke-Observer.ps1 stop -Instance $Instance)")
+    & $binaryPath run --config $Config --instance $Instance
+    exit $LASTEXITCODE
+}
+
+function Invoke-Stop {
+    $null = Assert-BuiltObserver
+    Write-Host "[*] Stop:     instance=$Instance config=$Config"
+    & $binaryPath stop --config $Config --instance $Instance
+    exit $LASTEXITCODE
+}
+
+function Invoke-RebuildState {
+    $null = Assert-BuiltObserver
+    Write-Host "[*] Rebuild:  instance=$Instance config=$Config"
+    & $binaryPath rebuild-state --config $Config --instance $Instance
+    exit $LASTEXITCODE
+}
+
+function Invoke-Check {
+    $null = Assert-BuiltObserver
+    $portText = if ($PORT_GIVEN) { " port=$Port" } else { '' }
+    Write-Host "[OK] check: instance=$Instance$portText binary verified"
+    exit 0
+}
+
+# probe: the release fence's question, read-only. The stop event
+# is opened for SYNCHRONIZE only -- never set -- under the name the Observer
+# gives it (`epoptis-observer` stop.rs: `Local\epoptis-observer-stop-` + the
+# 16-hex FNV-1a 64 of the canonical, lowercased state directory, the hash
+# of state/lock.rs). The canonical form is what Rust's fs::canonicalize
+# returns on Windows: GetFinalPathNameByHandle, `\\?\` prefix included.
+$STOP_EVENT_PROBE = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class EpoptisStopEventProbe {
+    const uint SYNCHRONIZE = 0x00100000;
+    const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    const uint OPEN_EXISTING = 3;
+    const uint SHARE_ALL = 7;
+    const int ERROR_FILE_NOT_FOUND = 2;
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr OpenEventW(uint access, bool inherit, string name);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern uint GetFinalPathNameByHandleW(IntPtr handle, StringBuilder path, uint length, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr handle);
+
+    public static string Canonical(string directory) {
+        IntPtr handle = CreateFileW(directory, 0, SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        if (handle == new IntPtr(-1)) { throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
+        try {
+            var path = new StringBuilder(1024);
+            uint length = GetFinalPathNameByHandleW(handle, path, (uint)path.Capacity, 0);
+            if (length == 0 || length >= path.Capacity) { throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
+            return path.ToString();
+        } finally { CloseHandle(handle); }
+    }
+
+    public static string EventName(string canonical) {
+        ulong hash = 0xcbf29ce484222325UL;
+        foreach (byte value in Encoding.UTF8.GetBytes(canonical.ToLowerInvariant())) {
+            hash ^= value;
+            hash = unchecked(hash * 0x00000100000001b3UL);
+        }
+        return "Local\\epoptis-observer-stop-" + hash.ToString("x16");
+    }
+
+    // 1 the event exists, 0 it does not, otherwise the negated Win32 error.
+    public static int Exists(string name) {
+        IntPtr handle = OpenEventW(SYNCHRONIZE, false, name);
+        if (handle == IntPtr.Zero) {
+            int error = Marshal.GetLastWin32Error();
+            return error == ERROR_FILE_NOT_FOUND ? 0 : -error;
+        }
+        CloseHandle(handle);
+        return 1;
+    }
+}
+'@
+
+# The instance's state directory as the machine file names it (the Observer
+# itself validates the whole file again in `control`).
+function Get-InstanceStateDir {
+    try {
+        $machine = Get-Content -LiteralPath $Config -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+        $entry = $machine['instances'][$Instance]
+        $dir = $entry['state_dir']
+    } catch {
+        return $null
+    }
+    if ($dir -isnot [string] -or [string]::IsNullOrWhiteSpace($dir)) { return $null }
+    return $dir
+}
+
+function Invoke-Probe {
+    $null = Assert-BuiltObserver
+    $portText = if ($PORT_GIVEN) { " port=$Port" } else { '' }
+    $head = "[probe] instance=$Instance$portText"
+    $cannotTell = {
+        param([string]$Why)
+        Write-Host "$head cannot tell: $Why"
+        exit 5
+    }
+    $stateDir = Get-InstanceStateDir
+    if (-not $stateDir) { & $cannotTell "no state_dir for instances.$Instance in $Config" }
+
+    # 1. The control pipe, asked `status` (a read; nothing is queued or written).
+    $answer = @(& $binaryPath control --config $Config --instance $Instance --action status 2>&1 | ForEach-Object { "$_" })
+    $control = $LASTEXITCODE
+    $last = @($answer | Where-Object { $_.Trim() }) | Select-Object -Last 1
+    if ($control -in 0, 6, 7) {
+        Write-Host "$head running: its control pipe answered ($last)"
+        exit 0
+    }
+    if ($control -ne 4) { & $cannotTell "control exited $control ($last)" }
+
+    # 2. The stop event: the evidence on which `stop` reports "not running".
+    if (-not (Test-Path -LiteralPath $stateDir -PathType Container)) {
+        Write-Host "$head not running: no control pipe, and no state directory $stateDir"
+        exit 4
+    }
+    try {
+        if (-not ('EpoptisStopEventProbe' -as [type])) { Add-Type -TypeDefinition $STOP_EVENT_PROBE -Language CSharp }
+        $name = [EpoptisStopEventProbe]::EventName([EpoptisStopEventProbe]::Canonical($stateDir))
+        $exists = [EpoptisStopEventProbe]::Exists($name)
+    } catch {
+        & $cannotTell "the stop event of $stateDir cannot be looked up: $($_.Exception.Message)"
+    }
+    if ($exists -eq 1) {
+        Write-Host "$head running: no control pipe, but its stop event $name exists (starting or shutting down)"
+        exit 0
+    }
+    if ($exists -ne 0) { & $cannotTell "opening the stop event $name failed with Win32 error $(-$exists)" }
+    Write-Host "$head not running: no control pipe and no stop event ($name) for $stateDir"
+    exit 4
+}
+
+switch ($Verb) {
+    'build' { Invoke-Build }
+    'check' { Invoke-Check }
+    'probe' { Invoke-Probe }
+    'start' { Invoke-Start }
+    'stop' { Invoke-Stop }
+    'rebuild-state' { Invoke-RebuildState }
+}

@@ -1,8 +1,9 @@
 <#
 Purpose: Automated health check smoke test reading all values from Config Layer.
 Run: .\smoke_test.ps1 from BundleRoot (Gepetto\) while Workbench is running.
-Requires: Running Workbench (all 5 managed services: access, router, m2,
-          workerbee, caddy), Python venv with config loader.
+Requires: Running Workbench (the five TCP services it checks: access, router,
+          m2, workerbee, caddy; the optional Epoptis Observer is not checked),
+          Python venv with config loader.
 Exit Code: 0 = all passed, 1 = failures detected.
 #>
 

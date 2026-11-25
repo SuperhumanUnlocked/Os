@@ -62,9 +62,12 @@ class TestPaneScript:
         assert "Tee-Object" in script
         assert "*>&1" in script
         assert ">" not in script.replace("*>&1", "")
+        # The pane marker (WO-8-G) is written before the service runs.
+        assert 0 <= script.index("[pane] running access") < script.index("& 'D:\\repo")
 
     def test_without_a_log_path_there_is_no_tee(self):
         assert "Tee-Object" not in pane_script(launch())
+        assert "[pane]" not in pane_script(launch())
 
     def test_the_pane_holds_open_after_the_service_exits(self):
         # Pane stays visible for diagnosis. Lifecycle stop is gepetto stop.

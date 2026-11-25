@@ -341,6 +341,50 @@ Request -> OperationRouter.route_capability(client_id, action, params, channel)
 
 There is a single decision path (the gate) and a single execution seam (the `file_access` executor registry, required at composition). `access_service.py` holds facts and orchestration only.
 
+### Governed Observer actions: `observer_control` (BL-192 AP-6b)
+
+The Os page reaches the Observer only through S1, never through `/m2` and never browser → Observer: operator route → capability gate with the MK grant → the `observer_control` executor → the Observer's control pipe.
+
+- **Routes** (`adapters/http_endpoints_ops_observer.py`, mounted in both HTTP apps):
+  - `POST /ops/observer/request-scan`, body `{scope, mode}`;
+  - `POST /ops/observer/configure-schedule`, body `{scope, cadence[, guard]}`.
+
+  Each runs the operator check first (`extract_and_validate_ops_client`: identity, binding, `governance_authorized`). It then passes the JSON body (≤ 4096 bytes, one object) as the payload to `route_capability` (precheck, `prepare`, `authorize`, `execute`), in a worker thread (`asyncio.to_thread`).
+- **Answer:** `ObserverActionResponse` (`dtos/ui/observer.py`), always all ten keys: `status`, `outcome`, `targets`, `instance`, `start_id`, `action_id`, `failure`, `reason`, `detail`, `failure_class`. The body's `status` decides:
+
+  | `status` | HTTP | Meaning |
+  |---|---|---|
+  | `success` | 200 | `outcome` `QUEUED`/`SCHEDULED`/`RECOVERED`, `targets` |
+  | `refused` | 200 | `failure` one of the five executor reasons below; `reason`/`detail` the Observer's when given; an invalid body or payload is `observer_request_invalid` with `detail`, nothing sent |
+  | `denied` | 403 | the gate's `reason` (`cluster_not_granted`, `no_workspace_assigned`, …); the operator check's own 403 (`not_governance_authorized`) keeps its existing shape |
+  | `error` | 409/503/500 | `failure_class`: `unsupported_action` (the grant's mode is not `auto`), `s1_unavailable`, anything else |
+
+- **Composition** (`adapters/http_adapter.compose_http_router`): the HTTP composition registers the executor (Caddy port from the typed config) and injects its kinds (`ACTION_KINDS`: one kind per action, `request_scan` and `configure_schedule`) through `OperationRouter.compose(..., extra_action_kinds=)`. The MCP composition gets neither, so MCP decides these actions `unknown_action`.
+- **Exposure:** the catalog entries are on no channel (MCP and Worker: `not-exposed`) and have no fileops route; HTTP exposure is `operator-route`.
+- **Grant:** `internal_0` holds `observer_control` `{request_scan: auto, configure_schedule: auto}`: in a new database by the seed and the authz manifest, in an existing one by an operator grant. The Governance view renders the cluster from `grant_vocabulary` like `file_access`. A mode other than `auto` is refused by the generic route (`unsupported_action`, 409).
+
+**The executor** (`observer_control_executor.py`, `ObserverControlExecutor`):
+
+- **Actions** (generic route, `auto` only): `request_scan` `{scope, mode}` and `configure_schedule` `{scope, cadence[, guard]}`.
+  - `scope` is `production|lane_1|lane_2|development|all` (`development` = both lanes, `all` = every configured environment of the Observer; passed unchanged, the Observer resolves the targets, WO-7-F), `mode` is `normal|recovery`, `cadence` is `No|Daily|Weekly|Monthly`, and `guard` is ≤ 64 printable ASCII (empty = every world).
+  - `prepare` refuses anything else, an instance id included, as `observer_request_invalid`.
+- **Binding**, on every `execute`; the caller never names an instance:
+  1. Observer port = `services.caddy.port` (passed at construction) + `OS_PORT_OFFSET` (820, pinned to the Observer's Rust constant by a contract test).
+  2. `GET http://127.0.0.1:<port>/health` with a fresh `X-Epoptis-Nonce`. It proceeds only when the nonce is echoed and `origin == http://127.0.0.1:<caddy port>`, and takes `start_id` and `control` from that answer only.
+  3. One pipe request with a fresh `action_id` (`s1-<24 hex>`). The answer must carry the same `action_id` and `start_id`. The request is sent once; only opening a busy pipe is retried.
+- **Results:**
+
+  | Situation | Result |
+  |---|---|
+  | `QUEUED`, `SCHEDULED`, `RECOVERED` | success, payload `{outcome, instance, start_id, action_id, targets}` |
+  | Observer `BUSY` | `observer_busy` `{reason, detail}` |
+  | Observer `REFUSED` | `observer_refused` `{reason, detail}` |
+  | `/health` unreachable or timed out; pipe absent, busy past its wait, broken, no or incomplete answer; another `action_id` or an unexpected outcome | `observer_unavailable` `{detail}` |
+  | nonce not echoed, foreign origin, non-200 or no `start_id`/`control` in `/health`; another `start_id` on the pipe | `observer_wrong_instance` `{detail}` |
+
+- **Limits:** `/health` 2 s, busy pipe 2 s, pipe answer 15 s (the Observer bounds its own answer at 10 s), line ≤ 4096 bytes. A timed-out read is cancelled with `CancelSynchronousIo`.
+- **Threading:** `execute` is synchronous and holds no shared state. A route on the event loop must call it in a worker thread (`asyncio.to_thread`, as `adapters/mcp_http_auth.py` does), so the bounded waits never stall other requests.
+
 ---
 
 ## Dependencies
@@ -389,7 +433,7 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 - **IP whitelist strict** → HTTP requests from unlisted IPs = 403; a request with no resolvable peer address is denied the same way, not served and not crashed on
 - **Append requires existing file** → Append to non-existent file = denied
 - **Ops endpoints require `governance_authorized`** → Layer 3 check in `extract_and_validate_ops_client`; not all slots may access `/ops/*`
-- **MCP clients bind a wrapper, never the module** → production: command `D:\Gepetto_Prod\gepetto.cmd`, args `["mcp"]` (the forwarder sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance` and runs `current\Gepetto\bin\gepetto-mcp.cmd`, i.e. the release's own interpreter and code; an activate needs no client edit); a dev lane: `<lane root>\Gepetto\bin\gepetto-mcp.cmd` without args. The wrapper ends in `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH` = its own root; the client sets `ACCESS_CLIENT_ID=<slot_id>` (and `ACCESS_ADAPTER_ANCHOR`). Template: `config/claude_desktop_mcp.json.template`. The adapter is an unmanaged writer of `access.db`, outside the bootstrap's managed five services: the MCP client spawns it and `gepetto stop` does not end it — close the MCP clients before any store copy or restore
+- **MCP clients bind a wrapper, never the module** → production: command `D:\Gepetto_Prod\gepetto.cmd`, args `["mcp"]` (the forwarder sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance` and runs `current\Gepetto\bin\gepetto-mcp.cmd`, i.e. the release's own interpreter and code; an activate needs no client edit); a dev lane: `<lane root>\Gepetto\bin\gepetto-mcp.cmd` without args. The wrapper ends in `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH` = its own root; the client sets `ACCESS_CLIENT_ID=<slot_id>` (and `ACCESS_ADAPTER_ANCHOR`). Template: `config/claude_desktop_mcp.json.template`. The adapter is an unmanaged writer of `access.db`, outside the services the bootstrap manages: the MCP client spawns it and `gepetto stop` does not end it — close the MCP clients before any store copy or restore
 - **The `--http` origin is unmanaged too** → started by the operator, not by the bootstrap; `gepetto stop` does not end it, and it writes `access.db` like any MCP adapter. It runs no startup pending-store maintenance (`run_startup_maintenance=False`, as every MCP origin). Stop it before any store copy or restore, and before a dev gate run (its WAL sidecars on the dev stores trip the dev-store guard)
 - **No listening origin, no route** → with the origin stopped, the tunnel stays up and the public hostname answers 502; nothing in the repository starts it
 - **Unknown request fields are ignored** → e.g. `max_entries` sent to `/access_tree` is dropped silently (200); the tree cap stays 1000
@@ -421,6 +465,7 @@ Plan-bound gates and basetemp authority: master.md §6. Tests marked `tier_b` (s
 Gepetto/EC/file_service/                # S1: File Operations
 ├── access_service.py                   # Composition: stores, Hub, FileOperations, WriteExecutor, file_access registry (facts only)
 ├── file_action_executor.py             # FileActionExecutor: prepare (containment) + execute; registry builder
+├── observer_control_executor.py        # ObserverControlExecutor (observer_control; HTTP composition only)
 ├── file_ops.py                         # File operations + limits + edit logic + reduction events
 ├── bounds.py                           # Catalog bounds re-export + process-boundary safety ceilings
 ├── write_executor.py                   # Write/append/edit/delete execution
@@ -440,10 +485,12 @@ Gepetto/EC/file_service/                # S1: File Operations
 │   ├── http_endpoints_fileops.py       # /access_* endpoints (16: 14 generated, 2 explicit)
 │   ├── http_endpoints_ops_pending.py   # /ops/pending/* (4 endpoints)
 │   ├── http_endpoints_ops_sessions.py  # /ops/sessions/* (6 endpoints, incl. worker-self /self/poll)
-│   └── http_endpoints_ops_clients.py   # /ops/clients/* (5 endpoints: list, grant set/revoke, workspace_root + preview)
+│   ├── http_endpoints_ops_clients.py   # /ops/clients/* (5 endpoints: list, grant set/revoke, workspace_root + preview)
+│   └── http_endpoints_ops_observer.py  # /ops/observer/* (2 endpoints: request-scan, configure-schedule; BL-192 AP-6b)
 ├── dtos/
 │   └── ui/
 │       ├── governance.py               # GovernanceClientDTO + GrantVocabularyDTO + GrantChangeEcho + response wrappers for /ops/clients/*
+│       ├── observer.py                 # ObserverActionResponse for /ops/observer/*
 │       └── sessions.py                 # PendingRequestDTO + ActiveSessionDTO + 11 response wrappers for /ops/pending/* and /ops/sessions/*
 ├── config/
 │   ├── claude_desktop_mcp.json.template

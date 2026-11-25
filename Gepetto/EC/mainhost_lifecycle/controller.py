@@ -81,6 +81,14 @@ def stop_order(
     )
 
 
+def isolated_identities(
+    facts: tuple[ServiceFact, ...] | None = None,
+) -> frozenset[str]:
+    """Members whose STOP never holds the others (`lifecycle.isolated`)."""
+    source = SERVICE_FACTS if facts is None else facts
+    return frozenset(item.identity for item in source if item.lifecycle.isolated)
+
+
 def project_observation(
     fact: ServiceFact,
     observation: PortObservation | None,
@@ -272,6 +280,8 @@ def decide_mutation(
     """Apply guard ruling then observation gates.
 
     A reclaim without a fresh post-reclaim observation is never a mutation.
+    An isolated member (`lifecycle.isolated`) whose observation forbids
+    mutation does not refuse the others: the caller leaves it untouched.
     """
     if not guard.acquired:
         return MutationDecision(
@@ -305,10 +315,11 @@ def decide_mutation(
         )
         for item in working
     )
+    spared = isolated_identities()
     blocked = [
         item
         for item in working
-        if not mutation_permitted(item)
+        if not mutation_permitted(item) and item.service_id not in spared
     ]
     if blocked:
         first = blocked[0]

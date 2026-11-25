@@ -170,7 +170,12 @@ def grant_declaration_issues(
     """AC7 startup check: every ``clients.grants`` cluster is declared and
     every kind is one its actions route with (``action_kinds``, default
     ``registry_action_kinds``). One line per offending entry; modes are
-    already validated by MK on read (unreadable -> ``{}``)."""
+    already validated by MK on read (unreadable -> ``{}``).
+
+    A declared cluster with no kind in ``action_kinds`` (its actions route
+    outside ``REGISTRY`` and this composition does not inject its kinds, as
+    ``observer_control`` on MCP) cannot be judged here and is skipped: it can
+    grant nothing in this composition, so it stays fail-closed."""
     if action_kinds is None:
         action_kinds = registry_action_kinds(descriptors)
     kinds = {
@@ -182,6 +187,8 @@ def grant_declaration_issues(
         for cluster, granted in sorted(client.grants.items()):
             if cluster not in kinds:
                 issues.append(f"{client.client_id}: cluster {cluster!r} is not declared")
+                continue
+            if not kinds[cluster]:
                 continue
             for kind in sorted(granted):
                 if kind not in kinds[cluster]:

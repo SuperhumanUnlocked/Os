@@ -41,6 +41,8 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     EXIT_REFUSED,
     FIXTURE_EXE,
     FIXTURE_ZIP,
+    OBSERVER_FILES,
+    OBSERVER_LANE_COMMAND,
     PWSH,
     REPO_ROOT,
     SKIP_UNLESS_TOOLING,
@@ -51,6 +53,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     expected_tree_listing,
     expected_venv_listing,
     materialize,
+    observer_stand_in,
     operator_sid,
     unseal,
     unseal_scratch_releases,
@@ -249,6 +252,26 @@ class TestHappyPath:
         assert "[5b] assessment environment: Gepetto\\E3\\assessment\\.venv" in released.result.stdout
         assert (f"reports Python {version} (uv-managed, matches Gepetto\\E3\\assessment\\.python-version)"
                 in released.result.stdout)
+
+    # -- step 6c: Epoptis Observer (BL-192 AP-9) ---------------------------------
+
+    def test_the_observer_is_placed_after_6b_and_listed_by_step_7(self, released):
+        """Binary and receipt are ordinary tree files: written before the
+        inventory, so both are listed lines of `tree_digest`, and the receipt
+        names the tag commit and the placed binary."""
+        out = released.result.stdout
+        assert out.index("[6b] assessment interpreter") < out.index("[6c] observer") < out.index("[7] ")
+        listing = (released.release / "release.files.sha256").read_text(encoding="utf-8")
+        listed = dict(reversed(line.split("  ", 1)) for line in listing.splitlines())
+        exe, receipt_file = OBSERVER_FILES
+        assert set(OBSERVER_FILES) <= set(listed)
+        assert listed[exe] == _sha(released.release / exe)
+        assert listed[receipt_file] == _sha(released.release / receipt_file)
+        receipt = json.loads((released.release / receipt_file).read_text(encoding="utf-8"))
+        assert receipt["commit"] == released.manifest["commit"]
+        assert receipt["binary_sha256"] == listed[exe] and receipt["dirty"] is False
+        shown = exe.replace("/", "\\")
+        assert f"[6c] observer {shown} sha256 {listed[exe]}" in out
 
     def test_the_assessment_venv_is_listed_tree_content(self, released):
         listing = (released.release / "release.files.sha256").read_text(encoding="utf-8")
@@ -544,6 +567,31 @@ class TestAbortCleansUp:
         assert "FAILED at step 6b (interpreter check)" in result.stderr
         assert "pins Python '3.14'" in result.stderr
         assert not (prod / "releases" / TAG).exists()
+
+    @pytest.mark.parametrize("stand_in,detail", [
+        pytest.param(observer_stand_in(fail="[FAIL] cargo build exited 101"),
+                     "the observer release build failed (exit 1): [FAIL] cargo build exited 101", id="build-fails"),
+        pytest.param(observer_stand_in(commit="0" * 40),
+                     f"the observer receipt names commit {'0' * 40}, expected ", id="receipt-names-another-commit"),
+        pytest.param(None, "the archive carries no Gepetto\\Epoptis\\dependency_reporting\\Invoke-Observer.ps1",
+                     id="no-lane-command"),
+    ])
+    def test_an_observer_step_that_fails_is_6c_and_removes_the_release(self, tmp_path, stand_in, detail):
+        """Step 6c ends like every other step: named, the partial release gone."""
+        repo = build_repo(tmp_path)
+        command = repo / OBSERVER_LANE_COMMAND
+        if stand_in is None:
+            command.unlink()
+        else:
+            _write(command, stand_in)
+        _commit(repo, "break step 6c", tag="v-broken")
+        prod, temp = tmp_path / "prod", tmp_path / "temp"
+        result = materialize(repo, temp, "-Tag", "v-broken", "-ProdRoot", str(prod))
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        assert f"FAILED at step 6c (observer): {detail}" in result.stderr
+        assert "removed the partial release" in result.stderr
+        assert not (prod / "releases" / "v-broken").exists()
+        assert "[7] " not in result.stdout
 
     def test_an_assessment_interpreter_that_is_not_its_pin_aborts(self, tmp_path):
         """The nested world is held to the root's one interpreter, not only to its own pin."""

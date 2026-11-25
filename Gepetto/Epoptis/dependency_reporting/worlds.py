@@ -609,7 +609,7 @@ def _nested_release_world(root: Path, world: Path, data: dict[str, Any], evidenc
     release's own inventory (bound by ``tree_digest``) lists its markers and they exist."""
     if world != root.joinpath(*_ASSESSMENT_WORLD):
         return unknown(
-            f"{RELEASE_MANIFEST_NAME} evidences only the root world's environment ({RELEASE_SYNC_CONTRACT}); "
+            f"{RELEASE_MANIFEST_NAME} evidences only the root environment ({RELEASE_SYNC_CONTRACT}); "
             f"no release evidence states how an environment under {world} was made"
         )
     inventory = root / _RELEASE_INVENTORY_NAME
@@ -618,7 +618,7 @@ def _nested_release_world(root: Path, world: Path, data: dict[str, Any], evidenc
         lines = raw.decode("utf-8").splitlines()
     except (OSError, UnicodeDecodeError) as exc:
         return unknown(f"the release inventory {inventory} is missing or unreadable ({type(exc).__name__}); "
-                       "nothing evidences the Assessment world")
+                       "nothing evidences the Assessment environment")
     observed = "sha256:" + hashlib.sha256(raw).hexdigest()
     evidence["observed_tree_digest"] = observed
     if observed != data["tree_digest"]:
@@ -630,7 +630,7 @@ def _nested_release_world(root: Path, world: Path, data: dict[str, Any], evidenc
     absent = [marker for marker in markers if not (root / marker).is_file()]
     if unlisted and set(unlisted) <= set(absent):
         return unknown(f"the Assessment venv is missing from this release: {unlisted} neither in "
-                       f"{_RELEASE_INVENTORY_NAME} nor present (a release materialized without the Assessment world)")
+                       f"{_RELEASE_INVENTORY_NAME} nor present (a release materialized without the Assessment environment)")
     if unlisted:
         return unknown(f"Assessment markers not listed in {_RELEASE_INVENTORY_NAME}: {unlisted}")
     if absent:
@@ -640,7 +640,7 @@ def _nested_release_world(root: Path, world: Path, data: dict[str, Any], evidenc
     return EnvironmentOrigin(
         ORIGIN_RELEASE,
         RELEASE_PROJECTION_FLAGS,
-        f"release {data['tag']} (manifest v1, materializer {data['materializer_version'][:12]}): Assessment world "
+        f"release {data['tag']} (manifest v1, materializer {data['materializer_version'][:12]}): Assessment environment "
         f"synced --no-dev beside the root (materialize.ps1 step 5b), listed in its tree_digest-bound inventory",
         evidence,
     )
@@ -839,7 +839,7 @@ def check_environment(
             CHECK_ENVIRONMENT,
             UNKNOWN,
             STATUS_SOURCE_UNAVAILABLE,
-            f"no site-packages under {venv_dir}: the world has no environment to compare against",
+            f"no site-packages under {venv_dir}: it has no environment to compare against",
             evidence,
         )
 
@@ -949,7 +949,7 @@ def check_interpreter_conformity(world_root: Path, venv_dir: Path, python: Path 
             CHECK_INTERPRETER,
             UNKNOWN,
             STATUS_SOURCE_UNAVAILABLE,
-            f"no interpreter under {venv_dir}: the world's environment cannot be asked what it runs",
+            f"no interpreter under {venv_dir}: the environment cannot be asked what it runs",
             evidence,
         )
 
@@ -960,7 +960,7 @@ def check_interpreter_conformity(world_root: Path, venv_dir: Path, python: Path 
             CHECK_INTERPRETER,
             UNKNOWN,
             STATUS_PARSE_FAILED if "unreadable" in note else STATUS_SOURCE_UNAVAILABLE,
-            f"the world's interpreter could not report its version: {note}",
+            f"the environment's interpreter could not report its version: {note}",
             evidence,
         )
 
@@ -980,7 +980,7 @@ def check_interpreter_conformity(world_root: Path, venv_dir: Path, python: Path 
             CHECK_INTERPRETER,
             UNKNOWN,
             STATUS_SOURCE_UNAVAILABLE,
-            f"no .python-version in {world_root}: nothing declares what this world's interpreter should be",
+            f"no .python-version in {world_root}: nothing declares what this environment's interpreter should be",
             evidence,
         )
 
@@ -1033,7 +1033,7 @@ class UvWorldObserver:
                 check,
                 UNKNOWN,
                 STATUS_SOURCE_UNAVAILABLE,
-                f"world root does not exist: {world_root}",
+                f"project root does not exist: {world_root}",
             )
             return WorldState(
                 world_id=world_id,
@@ -1087,7 +1087,7 @@ class NullWorldObserver:
     forgets to install the real observer cannot pass by accident.
     """
 
-    REASON = "world observation was not performed on this run"
+    REASON = "environment observation was not performed on this run"
 
     def observe(self, world_id: str, world_root: Path) -> WorldState:
         skipped = lambda check: WorldCheck(  # noqa: E731

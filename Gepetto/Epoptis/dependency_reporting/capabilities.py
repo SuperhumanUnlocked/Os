@@ -697,9 +697,9 @@ def observe_capability(
                     "bundled_with_runtime": None,
                     "declared_floor": evidence.declared_floor,
                     "contract_conformity": UNKNOWN,
-                    "conformity_detail": "this world has no resolvable interpreter to ask",
+                    "conformity_detail": "this environment has no resolvable interpreter to ask",
                     "observation_status": STATUS_SOURCE_UNAVAILABLE,
-                    "error": runtime.get("observation_error") or "no interpreter under this world's environment",
+                    "error": runtime.get("observation_error") or "no interpreter under this environment",
                 }
             )
             continue

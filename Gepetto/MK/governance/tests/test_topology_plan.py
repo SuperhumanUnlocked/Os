@@ -66,6 +66,12 @@ _TOPOLOGY_CLIENTS = [
 # re-verified against the real chain by test_apply_reproduces_golden_state.
 # This is the equivalence oracle: the real apply must reproduce it byte-for-byte.
 _DEFAULT_GRANTS = '{"file_access":{"read":"session","write":"confirmation"}}'
+# BL-192 AP-6b: internal_0 (seed and manifest) additionally holds the Observer
+# control grants; re-verified against the real chain below.
+_INTERNAL_0_GRANTS = (
+    '{"file_access":{"read":"session","write":"confirmation"},'
+    '"observer_control":{"configure_schedule":"auto","request_scan":"auto"}}'
+)
 _GOLDEN_CLIENTS = {
     "external_1": {"display_name": "Claude", "description": None, "client_kind": "external", "client_type": "external",
                    "worker_authorized": 0, "governance_authorized": 0, "registry_authorized": 0,
@@ -77,7 +83,7 @@ _GOLDEN_CLIENTS = {
                    "workspace_root": None, "visible_in_ui": 0},
     "internal_0": {"display_name": "Gepetto_UI", "description": None, "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 0, "governance_authorized": 1, "registry_authorized": 1,
-                   "grants": _DEFAULT_GRANTS,
+                   "grants": _INTERNAL_0_GRANTS,
                    "workspace_root": None, "visible_in_ui": 0},
     "internal_2": {"display_name": "Spark", "description": "Local LLMs on Spark via HTTP", "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 1, "governance_authorized": 0, "registry_authorized": 0,
@@ -217,10 +223,16 @@ class TestPlannerCoverage:
             GrantIntent("external_2", "governance_authorized", False),
             GrantIntent("external_2", "registry_authorized", False),
         }
-        assert plan.capability_grants == tuple(
-            CapabilityGrantIntent(cid, "file_access", kind, mode)
-            for cid in ("internal_0", "internal_2", "external_2")
-            for kind, mode in (("read", "session"), ("write", "confirmation"))
+        file_access = (("read", "session"), ("write", "confirmation"))
+        observer = (("configure_schedule", "auto"), ("request_scan", "auto"))
+        assert plan.capability_grants == (
+            *(CapabilityGrantIntent("internal_0", "file_access", k, m) for k, m in file_access),
+            *(CapabilityGrantIntent("internal_0", "observer_control", k, m) for k, m in observer),
+            *(
+                CapabilityGrantIntent(cid, "file_access", kind, mode)
+                for cid in ("internal_2", "external_2")
+                for kind, mode in file_access
+            ),
         )
         for cid in ("internal_0", "internal_2", "external_2"):
             cols = {g.column for g in plan.grants if g.client_id == cid}
@@ -296,7 +308,9 @@ class TestLoaderIdentity:
         assert isinstance(plan, TopologyPlan)
         assert len(plan.clients) == 4
         assert len(plan.grants) == 9   # 3 manifest clients x 3 authz role columns
-        assert len(plan.capability_grants) == 6   # 3 clients x file_access read/write
+        # 3 clients x file_access read/write, plus internal_0's two Observer
+        # control grants (BL-192 AP-6b)
+        assert len(plan.capability_grants) == 8
 
 
 # ---------------------------------------------------------------------------

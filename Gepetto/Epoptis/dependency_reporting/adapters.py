@@ -1032,7 +1032,7 @@ class UvWorldAdapter:
     def lookup(self, world_root: Path) -> UpstreamResult:
         if not world_root.is_dir():
             return UpstreamResult(
-                status=STATUS_SOURCE_UNAVAILABLE, error=f"world root missing: {world_root}", source_note="uv"
+                status=STATUS_SOURCE_UNAVAILABLE, error=f"project root missing: {world_root}", source_note="uv"
             )
         return UpstreamResult(
             latest_version=None,
@@ -1040,7 +1040,7 @@ class UvWorldAdapter:
             status=STATUS_OK,
             error=None,
             source_note=(
-                "uv world: no upstream release channel exists for a dependency world (by design). "
+                "uv project: no upstream release channel exists for a locked project (by design). "
                 "Local state is observed separately — see world_state."
             ),
         )
@@ -1060,7 +1060,7 @@ def cargo_world_upstream() -> UpstreamResult:
         status=STATUS_OK,
         error=None,
         source_note=(
-            "cargo world: no upstream release channel exists for a dependency world (by design). "
+            "cargo project: no upstream release channel exists for a locked project (by design). "
             "Its declarations are observed separately — see cargo_state."
         ),
     )

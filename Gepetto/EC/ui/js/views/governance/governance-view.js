@@ -59,6 +59,30 @@ export const GRANT_MODE_LABELS = {
   confirmation: 'Confirmation',
 };
 
+// Clusters whose routes run only under `auto` (S1
+// answers any other mode with 409 unsupported_action), so Governance offers
+// only that mode for them.
+export const AUTO_ONLY_CLUSTERS = Object.freeze(['observer_control']);
+
+/**
+ * The grant-mode options of one select: [mode, disabled]. `''` is "Not
+ * granted". An auto-only cluster offers '' and 'auto'; a current mode outside
+ * that (set before this rule) is still shown, disabled, so the select says
+ * what holds.
+ *
+ * @param {string} cluster
+ * @param {string[]} modes  the grant vocabulary's modes
+ * @param {string} current  the pair's current mode ('' when not granted)
+ * @returns {Array<[string, boolean]>}
+ */
+export function grantModeOptions(cluster, modes, current = '') {
+  const all = ['', ...(modes || [])];
+  if (!AUTO_ONLY_CLUSTERS.includes(cluster)) return all.map((mode) => [mode, false]);
+  const offered = all.filter((mode) => mode === '' || mode === 'auto').map((mode) => [mode, false]);
+  if (current && !offered.some(([mode]) => mode === current)) offered.push([current, true]);
+  return offered;
+}
+
 // (retired AP-9a) governance-panel.js:690-695.
 export function grantModeHelp(ttl) {
   const session = ttl
@@ -817,7 +841,6 @@ export function createGovernanceView({
 
   function renderGrantGroups(client, vocabulary) {
     const grants = client.grants || {};
-    const modes = ['', ...(vocabulary.modes || [])];
     const slot = client.client_id;
     const help = escapeHtml(grantModeHelp(sessionTtl));
     return Object.keys(vocabulary.clusters || {}).sort().map((cluster) => {
@@ -825,8 +848,8 @@ export function createGovernanceView({
       const rows = (vocabulary.clusters[cluster] || []).map((kind) => {
         const current = (grants[cluster] || {})[kind] || '';
         const selectId = `grant-${slot}-${cluster}-${kind}`;
-        const options = modes.map((mode) => `
-                      <option value="${escapeHtml(mode)}" ${mode === current ? 'selected' : ''}>${escapeHtml(GRANT_MODE_LABELS[mode] || mode)}</option>`).join('');
+        const options = grantModeOptions(cluster, vocabulary.modes, current).map(([mode, disabled]) => `
+                      <option value="${escapeHtml(mode)}" ${mode === current ? 'selected' : ''}${disabled ? ' disabled' : ''}>${escapeHtml(GRANT_MODE_LABELS[mode] || mode)}</option>`).join('');
         return `
                   <div class="gov-grant-row">
                     <label for="${escapeHtml(selectId)}">${escapeHtml(kind)}</label>

@@ -4,6 +4,7 @@ from typing import Any
 
 from Gepetto.config.loader import _deep_merge, _hydrate_config
 from Gepetto.config.models import RuntimeConfig
+from Gepetto.EC.bootstrap.facts import EPOPTIS_PORT_OFFSET, with_derived_keys
 from Gepetto.EC.bootstrap.observations import (
     CampaignObservations,
     EvidenceObservation,
@@ -20,6 +21,8 @@ ROUTER_PORT = 8000
 WORKERBEE_PORT = 8300
 M2_PORT = 8200
 CADDY_PORT = 8080
+# Derived, never configured (BL-192 AP-8): the Observer pairs with the Os port.
+EPOPTIS_PORT = CADDY_PORT + EPOPTIS_PORT_OFFSET
 
 
 def make_config(**overrides: Any) -> RuntimeConfig:
@@ -54,8 +57,8 @@ def make_config(**overrides: Any) -> RuntimeConfig:
 
 
 def make_context(config: RuntimeConfig | None = None) -> dict[str, Any]:
-    """Resolution context: config plus the derived launch anchors."""
-    context = (config or make_config()).as_context()
+    """Resolution context: config, its derived keys and the launch anchors."""
+    context = with_derived_keys((config or make_config()).as_context())
     context["_repo_root"] = r"D:\repo"
     context["_bundle_root"] = r"D:\repo\Gepetto"
     context["_interpreter"] = r"D:\repo\.venv\Scripts\python.exe"
@@ -119,6 +122,10 @@ ROUTER_CMD = python_cmdline(
 WORKERBEE_CMD = python_cmdline("Gepetto.EC.workerbee.http_adapter")
 M2_CMD = python_cmdline("Gepetto.M2.service")
 CADDY_CMD = r'"D:\repo\Gepetto\EC\caddy\runtime\caddy.exe" run --config D:\repo\Gepetto\EC\caddy\Caddyfile'
+EPOPTIS_CMD = (
+    r'"D:\Temp\epoptis-observer\0123456789ab\x86_64-pc-windows-msvc\release\epoptis-observer.exe"'
+    r" run --config D:\Gepetto_Local\machine-config\observer.local.json --instance lane-1"
+)
 
 
 def all_running_observations() -> CampaignObservations:
@@ -130,10 +137,11 @@ def all_running_observations() -> CampaignObservations:
             WORKERBEE_PORT: listening(WORKERBEE_PORT, WORKERBEE_CMD, pid=103),
             M2_PORT: listening(M2_PORT, M2_CMD, pid=104),
             CADDY_PORT: listening(CADDY_PORT, CADDY_CMD, pid=105),
+            EPOPTIS_PORT: listening(EPOPTIS_PORT, EPOPTIS_CMD, pid=106),
         },
         evidence={
             name: evidence(name)
-            for name in ("access", "router", "workerbee", "m2", "caddy")
+            for name in ("access", "router", "workerbee", "m2", "caddy", "epoptis")
         },
     )
 
@@ -143,6 +151,8 @@ def all_free_observations() -> CampaignObservations:
     return CampaignObservations(
         ports={
             port: free(port)
-            for port in (ACCESS_PORT, ROUTER_PORT, WORKERBEE_PORT, M2_PORT, CADDY_PORT)
+            for port in (
+                ACCESS_PORT, ROUTER_PORT, WORKERBEE_PORT, M2_PORT, CADDY_PORT, EPOPTIS_PORT
+            )
         }
     )

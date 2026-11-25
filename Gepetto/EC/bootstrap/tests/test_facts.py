@@ -7,6 +7,7 @@ import pytest
 
 from Gepetto.EC.bootstrap.facts import (
     _CADDY_ENV,
+    EPOPTIS_PORT_OFFSET,
     SERVICE_FACTS,
     WORKBENCH_UI,
     CwdAnchor,
@@ -23,14 +24,15 @@ from Gepetto.EC.bootstrap.facts import (
 )
 from Gepetto.EC.bootstrap.tests.support import make_context
 
-MANAGED = {"access", "router", "workerbee", "m2", "caddy"}
+MANAGED = {"access", "router", "workerbee", "m2", "caddy", "epoptis"}
 CADDYFILE = Path(__file__).resolve().parents[2] / "caddy" / "Caddyfile"
 
 
 class TestManagedSet:
     @pytest.mark.tier_b
-    def test_managed_scope_is_exactly_the_five_launcher_started_services(self):
+    def test_managed_scope_is_the_five_workbench_services_and_the_observer(self):
         # D6: tunnel and MCP stdio adapters are explicitly out of scope (P7).
+        # BL-192 AP-8 adds the Epoptis Observer as the sixth, optional member.
         assert {item.identity for item in SERVICE_FACTS} == MANAGED
 
     def test_required_set_is_access_router_caddy(self):
@@ -38,9 +40,9 @@ class TestManagedSet:
         assert required == {"access", "router", "caddy"}
 
     @pytest.mark.tier_b
-    def test_non_required_set_is_workerbee_and_m2(self):
+    def test_non_required_set_is_workerbee_m2_and_the_observer(self):
         optional = {item.identity for item in SERVICE_FACTS if not item.bootstrap_required}
-        assert optional == {"workerbee", "m2"}
+        assert optional == {"workerbee", "m2", "epoptis"}
 
     @pytest.mark.tier_b
     def test_identities_are_unique(self):
@@ -64,6 +66,8 @@ class TestDeclaredContract:
             ("workerbee", "services.workerbee.port", "/health"),
             ("m2", "services.m2.port", "/health"),
             ("caddy", "services.caddy.port", "/"),
+            # Derived, not configured: Os port + 820 (BL-192 AP-8).
+            ("epoptis", "_epoptis.port", "/health"),
         ],
     )
     def test_port_and_evidence_target(self, identity, port_path, evidence_suffix):
@@ -72,13 +76,13 @@ class TestDeclaredContract:
         assert fact.startup_evidence.target.endswith(evidence_suffix)
 
     @pytest.mark.tier_b
-    def test_only_caddy_launches_an_executable(self):
+    def test_only_caddy_and_the_observer_launch_an_executable(self):
         executables = [
             item.identity
             for item in SERVICE_FACTS
             if item.launch.kind is LaunchKind.EXECUTABLE
         ]
-        assert executables == ["caddy"]
+        assert executables == ["caddy", "epoptis"]
 
     @pytest.mark.tier_b
     def test_no_managed_service_uses_proxied_evidence(self):
@@ -224,3 +228,13 @@ def _service_fact(*, depends_on=(), evidence=None) -> ServiceFact:
         bootstrap_required=True,
         depends_on=depends_on,
     )
+
+
+def test_the_observer_port_offset_is_the_observer_s_port_contract():
+    """The Observer port MainHost derives (Caddy + offset) is the one the
+    Observer listens on: `port_contract.rs` writes the offset once."""
+    rust = (
+        Path(__file__).resolve().parents[3] / "Epoptis" / "observer" / "src" / "port_contract.rs"
+    ).read_text(encoding="utf-8")
+    declared = re.findall(r"pub const OS_PORT_OFFSET: u16 = (\d+);", rust)
+    assert declared == [str(EPOPTIS_PORT_OFFSET)]

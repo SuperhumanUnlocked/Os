@@ -19,7 +19,10 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -345,7 +348,7 @@ _NESTED_REASONS = {
     "absent": "but missing on disk",
     "digest": "release inventory digest",
     "no-inventory": "missing or unreadable",
-    "other-world": "only the root world",
+    "other-world": "only the root environment",
 }
 
 
@@ -416,6 +419,329 @@ class TestReleaseSyncContractPin:
                 break
         keys = set(re.findall(r"^\s{8}(\w+)\s*=", block[:end], re.MULTILINE))
         assert keys == w._RELEASE_KEYS
+
+
+# --- the Observer lane command inside a release (BL-192 AP-9 WO-9-C) ---------
+#
+# `Invoke-Observer.ps1` lives in this package. Every case runs the real script
+# under PowerShell 7 from a scratch root carrying a copy of it at its own place
+# (`<root>/Gepetto/Epoptis/dependency_reporting/`), so its root is the scratch
+# root. No case builds: the binary is a stand-in file whose hash the receipt
+# names, and the one case that reaches `cargo` meets a stand-in on PATH that
+# records the build environment and fails. No case reads the machine file
+# (`-Instance` names the instance), and none writes outside `tmp_path`.
+
+_LC_SCRIPT = Path(__file__).resolve().parents[1] / "Invoke-Observer.ps1"
+_LC_PWSH = shutil.which("pwsh")
+_LC_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_LC_COMMIT = "1" * 40
+_LC_OTHER = "2" * 40
+_LC_LOCK = b"# stand-in Cargo.lock\n"
+
+
+_LC_SKIP_WINDOWS = pytest.mark.skipif(os.name != "nt", reason="the lane command is a Windows command")
+_LC_SKIP_PWSH = pytest.mark.skipif(_LC_PWSH is None, reason="PowerShell 7 (pwsh) not available")
+
+
+def _lc_sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _lc_root(tmp_path: Path, *, release: bool, receipt: dict | None = None, binary: bytes = b"observer\n") -> Path:
+    """A root with the lane command, a Cargo.lock and the tree's binary and
+    receipt; with `release`, a release.json naming _LC_COMMIT beside them."""
+    root = tmp_path / "root"
+    command = root / "Gepetto" / "Epoptis" / "dependency_reporting" / "Invoke-Observer.ps1"
+    command.parent.mkdir(parents=True)
+    shutil.copyfile(_LC_SCRIPT, command)
+    crate = root / "Gepetto" / "Epoptis" / "observer"
+    crate.mkdir(parents=True)
+    (crate / "Cargo.lock").write_bytes(_LC_LOCK)
+    bin_dir = crate / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "epoptis-observer.exe").write_bytes(binary)
+    doc = {
+        "schema": 1, "crate": "epoptis-observer", "version": "epoptis-observer 0.0.0", "commit": _LC_COMMIT,
+        "dirty": False, "cargo_lock_sha256": _lc_sha(_LC_LOCK), "binary_sha256": _lc_sha(binary),
+        "toolchain": {"rustc": "rustc 1.100.0", "cargo": "cargo 1.100.0"}, "target": "x86_64-pc-windows-msvc",
+        "profile": "release", "lane_root": str(root), "built_at": "2026-11-24T00:00:00Z",
+    }
+    doc.update(receipt or {})
+    (bin_dir / "epoptis-observer.receipt.json").write_text(json.dumps(doc), encoding="utf-8")
+    if release:
+        (root / "release.json").write_text(json.dumps({"schema_version": 1, "commit": _LC_COMMIT}), encoding="utf-8")
+    return root
+
+
+def _lc_run(root: Path, *args: str, path_prefix: Path | None = None,
+            extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    env = {**os.environ, **(extra_env or {})}
+    if path_prefix is not None:
+        env["PATH"] = f"{path_prefix}{os.pathsep}{env.get('PATH', '')}"
+    command = root / "Gepetto" / "Epoptis" / "dependency_reporting" / "Invoke-Observer.ps1"
+    return subprocess.run(
+        [_LC_PWSH, "-NoProfile", "-NonInteractive", "-File", str(command), *args],
+        capture_output=True, text=True, env=env, timeout=120, creationflags=_LC_NO_WINDOW,
+    )
+
+
+def _lc_lane_out_dir(root: Path) -> Path:
+    key = hashlib.sha256(str(root).lower().encode("utf-8")).hexdigest()[:12]
+    return Path(os.path.splitdrive(str(root))[0] + "\\") / "Temp" / "epoptis-observer" / key / \
+        "x86_64-pc-windows-msvc" / "release"
+
+
+@_LC_SKIP_WINDOWS
+@_LC_SKIP_PWSH
+class TestLaneCommandReleaseMode:
+    """Failure mechanism: inside a release the command must use the tree's two
+    files and nothing else -- a lane path would find no binary (or a lane's),
+    and a receipt from another commit would start code the release does not
+    carry."""
+
+    def test_check_verifies_the_tree_binary_against_its_receipt_and_the_release(self, tmp_path):
+        root = _lc_root(tmp_path, release=True)
+        result = _lc_run(root, "check", "-Instance", "production")
+        assert result.returncode == 0, result.stdout + result.stderr
+        binary = root / "Gepetto" / "Epoptis" / "observer" / "bin" / "epoptis-observer.exe"
+        assert f"[*] Observer: {binary}" in result.stdout
+        assert "[OK] check: instance=production binary verified" in result.stdout
+
+    @pytest.mark.parametrize("receipt,binary,refusal", [
+        pytest.param({"commit": _LC_OTHER}, b"observer\n",
+                     f"names commit {_LC_OTHER}, but the release", id="receipt-names-another-commit"),
+        pytest.param({}, b"tampered\n", "is not the one the receipt names", id="binary-is-not-the-receipts"),
+        pytest.param({"cargo_lock_sha256": "0" * 64}, b"observer\n", "differs from", id="lock-hash-differs"),
+        pytest.param({"extra": 1}, b"observer\n", "has keys", id="receipt-key-set"),
+    ])
+    def test_a_mismatch_is_refused_and_never_suggests_a_build(self, tmp_path, receipt, binary, refusal):
+        root = _lc_root(tmp_path, release=True, receipt=receipt)
+        (root / "Gepetto" / "Epoptis" / "observer" / "bin" / "epoptis-observer.exe").write_bytes(binary)
+        result = _lc_run(root, "check", "-Instance", "production")
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert refusal in result.stdout
+        assert "materialize it again" in result.stdout and "run: build" not in result.stdout
+
+    @pytest.mark.parametrize("args", [
+        pytest.param(("build",), id="lane-form"),
+        pytest.param(("build", "-ReleaseCommit", _LC_COMMIT), id="release-build-form"),
+    ])
+    def test_build_is_refused_in_every_form(self, tmp_path, args):
+        root = _lc_root(tmp_path, release=True)
+        before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        result = _lc_run(root, *args)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "a sealed release never builds" in result.stdout
+        assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+
+@_LC_SKIP_WINDOWS
+@_LC_SKIP_PWSH
+class TestLaneCommandLaneMode:
+    """Failure mechanism: release mode leaking into a lane (tree files found
+    by a lane without release.json) would run a binary the lane never built."""
+
+    def test_a_lane_ignores_tree_files_and_looks_beside_cargos_output(self, tmp_path):
+        root = _lc_root(tmp_path, release=False)
+        out_dir = _lc_lane_out_dir(root)
+        assert not out_dir.exists()
+        result = _lc_run(root, "check", "-Instance", "lane-1")
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert f"no binary at {out_dir / 'epoptis-observer.exe'}; run: build" in result.stdout
+
+
+@_LC_SKIP_WINDOWS
+@_LC_SKIP_PWSH
+class TestLaneCommandReleaseBuildForm:
+    """Failure mechanism: the release build form on a git checkout would place
+    files in a worktree; a short or foreign commit would be written into the
+    receipt; a build without /Brepro would not be reproducible."""
+
+    def test_a_git_checkout_is_refused(self, tmp_path):
+        root = _lc_root(tmp_path, release=False)
+        (root / ".git").mkdir()
+        result = _lc_run(root, "build", "-ReleaseCommit", _LC_COMMIT)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "is a git checkout" in result.stdout
+
+    @pytest.mark.parametrize("args,refusal", [
+        pytest.param(("build", "-ReleaseCommit", "abc"), "is not a full lowercase commit id", id="short-commit"),
+        pytest.param(("check", "-Instance", "x", "-ReleaseCommit", _LC_COMMIT), "belongs to build only",
+                     id="other-verb"),
+    ])
+    def test_a_wrong_release_commit_argument_is_refused(self, tmp_path, args, refusal):
+        root = _lc_root(tmp_path, release=False)
+        result = _lc_run(root, *args)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert refusal in result.stdout
+
+    def test_the_build_runs_with_brepro_and_without_rustflags(self, tmp_path):
+        """The environment cargo sees (R1): the linker flag through the
+        target-specific variable, and RUSTFLAGS / RUSTC_WRAPPER absent -- not
+        defined-and-empty, which cargo would prefer to the target flags. The
+        caller's own values are set to prove they are removed. The stand-in
+        cargo fails, so nothing is placed and the tree keeps its files."""
+        root = _lc_root(tmp_path, release=False)
+        (root / "Gepetto" / "Epoptis" / "observer" / "bin").rename(tmp_path / "moved-bin")
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        seen = tmp_path / "cargo-env.txt"
+        (tools / "rustc.cmd").write_text("@echo rustc 0.0.0-stand-in\r\n", encoding="ascii")
+        (tools / "cargo.cmd").write_text(
+            "@echo off\r\n"
+            'if "%1"=="-V" (echo cargo 0.0.0-stand-in& exit /b 0)\r\n'
+            f'>"{seen}" set\r\n'
+            f'>>"{seen}" echo ARGS=%*\r\n'
+            "exit /b 101\r\n",
+            encoding="ascii",
+        )
+        result = _lc_run(root, "build", "-ReleaseCommit", _LC_COMMIT, path_prefix=tools,
+                         extra_env={"RUSTFLAGS": "-Cfrom-the-caller", "RUSTC_WRAPPER": "sccache"})
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "[FAIL] cargo build exited 101" in result.stdout
+        env = dict(line.split("=", 1) for line in seen.read_text(encoding="ascii").splitlines() if "=" in line)
+        names = {name.upper() for name in env}
+        assert env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"] == "-Clink-arg=/Brepro"
+        assert "RUSTFLAGS" not in names and "RUSTC_WRAPPER" not in names
+        assert env["CARGO_NET_OFFLINE"] == "true" and env["RUSTUP_AUTO_INSTALL"] == "0"
+        assert env["ARGS"] == "build --release --offline --frozen --target x86_64-pc-windows-msvc"
+        assert not (root / "Gepetto" / "Epoptis" / "observer" / "bin").exists()
+
+
+
+# --- the lane command's `probe` (BL-192 AP-9 WO-9-D) --------------------------
+#
+# The probe asks the binary's `control --action status` and then looks for the
+# Observer's stop event. The binary here is a stand-in executable compiled once
+# with the C# compiler Windows ships (.NET Framework `csc.exe`): it records its
+# argv and answers what the case wrote beside it. The stop event is created by
+# the case itself, under a name computed here independently of the script --
+# the Observer's rule (`stop.rs`, `state/lock.rs`): FNV-1a 64 of the canonical,
+# lowercased state directory.
+
+_LC_CSC = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
+_LC_SKIP_CSC = pytest.mark.skipif(not _LC_CSC.is_file(), reason="the .NET Framework C# compiler is not available")
+_LC_STAND_IN_SOURCE = r"""
+using System;
+using System.IO;
+
+static class StandIn {
+    static int Main(string[] args) {
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        File.AppendAllText(Path.Combine(dir, "control.calls"), string.Join(" ", args) + "\n");
+        string file = Path.Combine(dir, "control.answer");
+        string[] lines = File.Exists(file) ? File.ReadAllLines(file) : new[] { "4", "control x: not running" };
+        for (int i = 1; i < lines.Length; i++) { Console.WriteLine(lines[i]); }
+        return int.Parse(lines[0]);
+    }
+}
+"""
+
+
+@pytest.fixture(scope="module")
+def _lc_stand_in_exe(tmp_path_factory) -> bytes:
+    work = tmp_path_factory.mktemp("lane-command-stand-in")
+    (work / "stand_in.cs").write_text(_LC_STAND_IN_SOURCE, encoding="utf-8")
+    exe = work / "stand_in.exe"
+    subprocess.run([str(_LC_CSC), "/nologo", f"/out:{exe}", str(work / "stand_in.cs")],
+                   check=True, capture_output=True, creationflags=_LC_NO_WINDOW)
+    return exe.read_bytes()
+
+
+def _lc_event_name(state_dir: Path) -> str:
+    return _lc_event_name_of("\\\\?\\" + os.path.realpath(state_dir))
+
+
+def _lc_event_name_of(canonical: str) -> str:
+    value = 0xCBF29CE484222325
+    for byte in canonical.lower().encode("utf-8"):
+        value = ((value ^ byte) * 0x00000100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"Local\\epoptis-observer-stop-{value:016x}"
+
+
+# The stop-event name rule's shared vector, pinned by the Observer too
+# (`Epoptis/observer/src/stop.rs`, the test of `canonical_event_name`).
+_LC_EVENT_VECTOR = ("\\\\?\\D:\\Gepetto_State\\epoptis\\observer", "Local\\epoptis-observer-stop-92ef138555cfb39e")
+
+
+def _lc_probe_root(tmp_path: Path, exe: bytes, control: str | None) -> tuple[Path, Path, Path]:
+    """A release root whose tree binary is the stand-in, a machine file
+    naming instance `wo` with its state directory, and what `control`
+    answers (first line its exit code). Returns (root, config, state_dir)."""
+    root = _lc_root(tmp_path, release=True, binary=exe)
+    state = tmp_path / "observer-state"
+    config = tmp_path / "observer.json"
+    config.write_text(json.dumps({"instances": {"wo": {
+        "port": 47123, "state_dir": str(state), "launcher_root": str(root), "scratch_dir": str(tmp_path / "s")}}}),
+        encoding="utf-8")
+    if control is not None:
+        (root / "Gepetto" / "Epoptis" / "observer" / "bin" / "control.answer").write_text(control, encoding="utf-8")
+    return root, config, state
+
+
+@_LC_SKIP_WINDOWS
+@_LC_SKIP_PWSH
+@_LC_SKIP_CSC
+class TestLaneCommandProbe:
+    """Failure mechanism: an absence proof that trusts the listener misses an
+    Observer running without it; one that trusts the control pipe alone says
+    "not running" while the Observer still starts or shuts down (its stop
+    event exists, its pipe does not); and a probe that signalled or wrote
+    would be a stop, which the release tools must never do (PL R1)."""
+
+    @pytest.mark.parametrize("control,with_state,with_event,code,said", [
+        pytest.param('0\n{"outcome":"OK","start_id":"s-1"}', True, False, 0,
+                     'running: its control pipe answered ({"outcome":"OK","start_id":"s-1"})', id="pipe-answers"),
+        pytest.param("4\ncontrol wo: not running", False, False, 4,
+                     "not running: no control pipe, and no state directory", id="no-state-directory"),
+        pytest.param("4\ncontrol wo: not running", True, False, 4,
+                     "not running: no control pipe and no stop event", id="no-pipe-no-event"),
+        pytest.param("4\ncontrol wo: not running", True, True, 0,
+                     "running: no control pipe, but its stop event", id="event-without-pipe"),
+        pytest.param("1\ncontrol wo: access denied", True, False, 5,
+                     "cannot tell: control exited 1 (control wo: access denied)", id="control-fails"),
+    ])
+    def test_the_answer_follows_pipe_and_stop_event(self, tmp_path, _lc_stand_in_exe, control, with_state,
+                                                    with_event, code, said):
+        import ctypes
+        root, config, state = _lc_probe_root(tmp_path, _lc_stand_in_exe, control)
+        if with_state:
+            state.mkdir()
+            (state / "current.json").write_text("{}", encoding="utf-8")
+        before = sorted((p.name, p.read_bytes()) for p in state.iterdir()) if with_state else None
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateEventW.restype = ctypes.c_void_p
+        handle = kernel.CreateEventW(None, True, False, _lc_event_name(state)) if with_event else None
+        try:
+            result = _lc_run(root, "probe", "-Instance", "wo", "-Config", str(config))
+        finally:
+            if handle:
+                kernel.CloseHandle(ctypes.c_void_p(handle))
+        assert result.returncode == code, result.stdout + result.stderr
+        assert f"[probe] instance=wo {said}" in result.stdout
+        calls = (root / "Gepetto" / "Epoptis" / "observer" / "bin" / "control.calls").read_text(encoding="utf-8")
+        assert calls == f"control --config {config} --instance wo --action status\n", "one read, nothing else"
+        if with_state:
+            assert sorted((p.name, p.read_bytes()) for p in state.iterdir()) == before, "the probe writes nothing"
+        if with_event:
+            assert _lc_event_name(state) in result.stdout, "the Observer's own name for its stop event"
+
+    def test_an_instance_without_a_state_dir_cannot_tell(self, tmp_path, _lc_stand_in_exe):
+        root, config, _state = _lc_probe_root(tmp_path, _lc_stand_in_exe, "4\ncontrol: not running")
+        config.write_text(json.dumps({"instances": {}}), encoding="utf-8")
+        result = _lc_run(root, "probe", "-Instance", "wo", "-Config", str(config))
+        assert result.returncode == 5, result.stdout + result.stderr
+        assert "cannot tell: no state_dir for instances.wo" in result.stdout
+
+    def test_a_port_without_an_instance_entry_is_refused(self, tmp_path, _lc_stand_in_exe):
+        root, config, _state = _lc_probe_root(tmp_path, _lc_stand_in_exe, None)
+        result = _lc_run(root, "probe", "47999", "-Config", str(config))
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert "port 47999: no instance in" in result.stdout
+
+    def test_the_event_name_rule_meets_the_observer_s_shared_vector(self):
+        canonical, name = _LC_EVENT_VECTOR
+        assert _lc_event_name_of(canonical) == name
 
 
 # --- rule tables ------------------------------------------------------------
@@ -508,7 +834,7 @@ def _rule_a_release_evidences_only_its_root_world(tmp_path):
     nested = _world(root / "Gepetto" / "EC" / "device_agents")
     origin = w.classify_origin(root, nested)
     assert origin.kind == w.ORIGIN_UNKNOWN
-    assert "only the root world" in origin.reason
+    assert "only the root environment" in origin.reason
 
 
 def _rule_installed_packages_never_select_the_projection(tmp_path):
@@ -610,7 +936,7 @@ def _rule_the_assessment_world_of_a_release_is_release_origin_without_dev(tmp_pa
     assert origin.kind == w.ORIGIN_RELEASE
     assert origin.projection_flags == ("--no-dev",)
     assert origin.excluded_groups == ("dev",)
-    assert "Assessment world" in origin.reason
+    assert "Assessment environment" in origin.reason
     manifest = json.loads((root / "release.json").read_text(encoding="utf-8"))
     assert origin.evidence["tree_digest"] == origin.evidence["observed_tree_digest"] == manifest["tree_digest"]
     assert origin.evidence["inventory_entries"] == 1 + len(_ASSESSMENT_MARKERS)

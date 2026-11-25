@@ -36,6 +36,13 @@ export class PendingOperationError extends Error {
   }
 }
 
+/**
+ * The HTTP statuses at which the two Observer control routes answer an
+ * `ObserverActionResponse` body (EC/file_service/dtos/ui/observer.py): the
+ * body decides, never the status.
+ */
+const OBSERVER_ACTION_STATUSES = Object.freeze([200, 403, 409, 503, 500]);
+
 export class AccessClient extends GepettoApiClient {
   /**
    * @param {{config: object}} options - `config` is what was
@@ -387,5 +394,45 @@ export class AccessClient extends GepettoApiClient {
       });
     }
     return await response.json();
+  }
+
+  // Observer control: the two governed actions, through
+  // S1 (`observer_control`), never to the Observer itself.
+
+  /**
+   * Ask the paired Observer for a scan.
+   * @param {{scope: string, mode: 'normal'|'recovery'}} body
+   * @returns {Promise<{httpStatus: number, body: (object|null)}>} the answer
+   *   body on 200, 403, 409, 503 and 500 alike (never a throw on those);
+   *   another status or no answer rejects.
+   */
+  async observerRequestScan(body) {
+    return this._observerAction('/ops/observer/request-scan', body);
+  }
+
+  /**
+   * Set the schedule of a scope.
+   * @param {{scope: string, cadence: 'No'|'Daily'|'Weekly'|'Monthly'}} body
+   * @returns {Promise<{httpStatus: number, body: (object|null)}>} as observerRequestScan
+   */
+  async observerConfigureSchedule(body) {
+    return this._observerAction('/ops/observer/configure-schedule', body);
+  }
+
+  async _observerAction(path, body) {
+    const response = await this.request('POST', path, body);
+    let parsed = null;
+    try {
+      parsed = await response.json();
+    } catch (_parseErr) {
+      parsed = null;
+    }
+    if (!OBSERVER_ACTION_STATUSES.includes(response.status)) {
+      const error = new Error(`HTTP ${response.status}`);
+      error.status = response.status;
+      error.body = parsed;
+      throw error;
+    }
+    return { httpStatus: response.status, body: parsed && typeof parsed === 'object' ? parsed : null };
   }
 }

@@ -220,6 +220,73 @@ def entry_files() -> dict[str, str | bytes]:
     return files
 
 
+# Materialize step 6c runs the tag's own Observer lane command from the release
+# directory (BL-192 AP-9). A fixture tag carries this stand-in at that path
+# (PL R3: no toolchain, no real build in a fixture): it answers the release
+# build form the way the real command does -- binary and schema-1 receipt
+# placed in the tree, the receipt naming the given commit and that binary.
+OBSERVER_LANE_COMMAND = "Gepetto/Epoptis/dependency_reporting/Invoke-Observer.ps1"
+OBSERVER_BIN = "Gepetto/Epoptis/observer/bin"
+OBSERVER_FILES = (f"{OBSERVER_BIN}/epoptis-observer.exe", f"{OBSERVER_BIN}/epoptis-observer.receipt.json")
+#
+# It also answers the release fence's `probe <port>` (WO-9-D) as the test sets
+# it: the answer is the content of `observer-probe.answer` in the caller's TEMP
+# (run_script gives every tool its own TEMP) -- `not-running` when there is no
+# such file, else `running`, `cannot-tell` or `refused` -- with the real
+# command's exit codes 4 / 0 / 5 / 2. Each call is recorded in
+# `observer-probe.calls` there (port and the stand-in's root).
+OBSERVER_PROBE_ANSWER = "observer-probe.answer"
+OBSERVER_PROBE_CALLS = "observer-probe.calls"
+OBSERVER_STAND_IN = r"""param([Parameter(Position = 0)][string]$Verb, [Parameter(Position = 1)][string]$Port,
+    [string]$ReleaseCommit, [string]$Commit = '')
+$ErrorActionPreference = 'Stop'
+$root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.Parent.FullName
+if ($Verb -eq 'probe') {
+    $temp = [System.IO.Path]::GetTempPath()
+    [System.IO.File]::AppendAllText((Join-Path $temp 'observer-probe.calls'), "probe $Port root=$root`n")
+    $file = Join-Path $temp 'observer-probe.answer'
+    $answer = if (Test-Path -LiteralPath $file) { (Get-Content -LiteralPath $file -Raw).Trim() } else { 'not-running' }
+    $codes = @{ 'not-running' = 4; 'running' = 0; 'cannot-tell' = 5; 'refused' = 2 }
+    if ($answer -eq 'refused') {
+        Write-Host "[BLOCKED] port ${Port}: no instance in the stand-in machine file has this port"
+    } else {
+        Write-Host "[probe] instance=stand-in port=$Port ${answer}: as the test set it"
+    }
+    exit $codes[$answer]
+}
+if ($Verb -ne 'build' -or $ReleaseCommit -notmatch '^[0-9a-f]{40}$') {
+    Write-Host "[BLOCKED] stand-in: build -ReleaseCommit <sha> only, got $Verb $ReleaseCommit"
+    exit 2
+}
+$bin = Join-Path $root 'Gepetto\Epoptis\observer\bin'
+[void][System.IO.Directory]::CreateDirectory($bin)
+$exe = Join-Path $bin 'epoptis-observer.exe'
+[System.IO.File]::WriteAllText($exe, "stand-in observer`n")
+$named = if ($Commit) { $Commit } else { $ReleaseCommit }
+$receipt = [ordered]@{
+    schema = 1; crate = 'epoptis-observer'; version = 'epoptis-observer 0.0.0'; commit = $named
+    dirty = $false; cargo_lock_sha256 = ('0' * 64)
+    binary_sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    toolchain = [ordered]@{ rustc = 'stand-in'; cargo = 'stand-in' }; target = 'x86_64-pc-windows-msvc'
+    profile = 'release'; lane_root = $root; built_at = '2026-01-01T00:00:00Z'
+}
+$json = (($receipt | ConvertTo-Json -Depth 3) -replace "`r`n", "`n") + "`n"
+[System.IO.File]::WriteAllText((Join-Path $bin 'epoptis-observer.receipt.json'), $json)
+Write-Host "[OK] stand-in observer placed in $bin"
+exit 0
+"""
+
+
+def observer_stand_in(*, fail: str = "", commit: str = "") -> str:
+    """The stand-in, failing with `fail` as its last line, or writing a receipt
+    that names `commit` instead of the given one."""
+    if fail:
+        return f"Write-Host '{fail}'\nexit 1\n"
+    if commit:
+        return OBSERVER_STAND_IN.replace("[string]$Commit = ''", f"[string]$Commit = '{commit}'")
+    return OBSERVER_STAND_IN
+
+
 def build_repo(
     base: Path, *, caddy_lock: bool = True, lock: dict | None = None,
     python_pin: bytes | None = None, extra: dict[str, str | bytes] | None = None,
@@ -231,7 +298,8 @@ def build_repo(
     materializer dot-sources `release-common.ps1` and installs the forwarder
     template `gepetto.cmd`). `lock` overrides fields of the fixture caddy.lock;
     `python_pin` replaces the `.python-version` copied from this repository;
-    `extra` adds files by repository-relative path; `dependencies` are real
+    `extra` adds files by repository-relative path (the Observer stand-in at
+    `OBSERVER_LANE_COMMAND` is always there; `extra` may replace it); `dependencies` are real
     packages its releases install, pinned as this repository locks them. The
     Assessment project pins `ASSESSMENT_DEPENDENCIES` as the Assessment lock
     does; `assessment_pin` replaces the `.python-version` copied beside it.
@@ -257,6 +325,7 @@ def build_repo(
     for tool in TOOLS.iterdir():
         if tool.is_file() and tool.name != "caddy.lock":
             write(repo / "tools" / "release" / tool.name, tool.read_bytes())
+    write(repo / OBSERVER_LANE_COMMAND, OBSERVER_STAND_IN)
     for relative, data in (extra or {}).items():
         write(repo / relative, data)
     if caddy_lock:

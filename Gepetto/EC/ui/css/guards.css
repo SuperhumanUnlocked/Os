@@ -1,0 +1,144 @@
+/* The view "Epoptis Observer": layout only (concept
+ * §D5a). Every look is the shared rule set of css/components.css (os-section,
+ * os-compact, os-card, os-card-button, os-badge, os-btn, os-select, os-input,
+ * os-table, os-empty, os-pending, os-callout, os-meta, os-strip, os-toast);
+ * this file places the pieces on the token spacing scale. Two levels: the
+ * entry level (one tile per Guard) and the compact Dependency Guard page,
+ * fixed to the view's height: the back path, the title line and the upper box
+ * stay; in the list only the rows scroll (the shared os-scroll-body and
+ * os-table-sticky). The view fills the view wrapper the shell already sizes
+ * to its workspace cell (F185-47), as Chat does; the shell is unchanged. */
+
+.guards-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* A hidden piece stays hidden (a class rule would beat the browser's own).
+ * WO-7-J: every layout rule that sets `display` on an element the view
+ * toggles with `hidden` (guards-view.js HIDE_HOOKS) is written
+ * `:not([hidden])`, so it never outranks this rule; a static guard in
+ * js/panels/guards-view.test.js checks the cascade. */
+.guards-view [hidden] { display: none; }
+
+.guards-level {
+  display: grid;
+  row-gap: var(--os-space-3);
+  min-width: 0;
+}
+/* The Guard page fills the height; only its list grows and scrolls. */
+.guards-view .guards-guard:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--os-space-3);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.guards-view .guards-guard > * { flex: 0 0 auto; }
+.guards-view .guards-guard > .guards-list:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.guards-view .guards-list > .guards-table-wrap { flex: 1 1 auto; }
+
+/* The title line: title, Observer badge, outcome, then the scan (or Recover)
+ * at the right. */
+.guards-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--os-space-2) var(--os-space-3);
+}
+.guards-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--os-space-2) var(--os-space-3);
+  margin-left: auto;
+}
+.guards-outcome,
+.guards-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--os-space-2);
+}
+
+/* The entry level: one tile per Guard in a wrapping grid. */
+.guards-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--os-space-4);
+}
+.guards-tile { row-gap: var(--os-space-2); }
+.guards-tile-lines {
+  display: grid;
+  row-gap: var(--os-space-1);
+}
+.guards-tile-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--os-space-2);
+}
+
+/* The upper box: one narrow line per environment. */
+.guards-lines {
+  display: grid;
+  row-gap: var(--os-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guards-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--os-space-1) var(--os-space-2);
+}
+/* One row of equal badges: the name, the figures, the two times;
+ * a badge never breaks inside; the schedule and Scan sit at the right. */
+.guards-line > .guards-line-name { flex: 0 0 150px; }
+.guards-line > .guards-line-state { flex: 0 1 auto; align-items: center; }
+.guards-line .os-badge { white-space: nowrap; }
+.guards-line > .guards-line-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--os-space-2);
+  margin-left: auto;
+}
+/* The list header's filter row: each control fills its column. */
+.guards-filter-row .os-select,
+.guards-filter-row .os-input {
+  width: 100%;
+  min-width: 0;
+}
+
+/* The rows scroll inside the list (and sideways on a narrow window). */
+.guards-table-wrap { min-width: 0; }
+.guards-table { min-width: 760px; }
+.guards-table .guards-version {
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+/* At <=900 px the page scrolls as a whole again. */
+@media (max-width: 900px) {
+  .guards-view,
+  .guards-view .guards-guard:not([hidden]),
+  .guards-view .guards-guard > .guards-list:not([hidden]) { height: auto; flex: 0 0 auto; }
+  .guards-line > .guards-line-name { flex-basis: 100%; }
+  .guards-head-actions { margin-left: 0; }
+}
+
+/* The rail item: the shell's one stroke icon family (a shield with an eye). */
+#service-tabs .service-tab[data-panel-id="guards"] {
+  --os-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z'/%3E%3Cpath d='M7.5 12.5s1.7-3 4.5-3 4.5 3 4.5 3-1.7 3-4.5 3-4.5-3-4.5-3z'/%3E%3Ccircle cx='12' cy='12.5' r='1.2'/%3E%3C/svg%3E");
+}

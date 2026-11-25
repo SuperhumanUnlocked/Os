@@ -1,9 +1,9 @@
 # MainHost Bootstrap — Fact Sheet
 
 **Component:** Gepetto.EC.Bootstrap
-**Fact Sheet Version:** v1.5.1
+**Fact Sheet Version:** v1.5.2
 **Describes Code Version:** `fa212594` (package `__version__` = `0.1.0-dev`)
-**Last Updated:** 2026-11-19
+**Last Updated:** 2026-11-24
 **Maintainer:** Mirko Kubin
 **Status:** Active
 
@@ -15,13 +15,14 @@ is the defect.
 
 ## 1. Purpose and Boundaries
 
-Start the five managed Workbench services **once**, deterministically, with
+Start the managed MainHost services **once**, deterministically, with
 every outcome classified. This package is START campaign machinery. Operator
 lifecycle verbs `start|status|stop|restart` are owned by
 `Gepetto.EC.mainhost_lifecycle` and exposed through `gepetto.cmd`.
 
-**Managed scope** is exactly five services: `access`, `router`, `workerbee`,
-`m2`, `caddy`. Out of scope by rule: the ChatGPT tunnel and the MCP stdio
+**Managed scope** is exactly six services: the five Workbench services
+`access`, `router`, `workerbee`, `m2`, `caddy`, and the optional Epoptis
+Observer `epoptis` (BL-192 AP-8, §9). Out of scope by rule: the ChatGPT tunnel and the MCP stdio
 adapters (`external_1`, `external_2`). HelperHost Heavy is a separate lifecycle
 scope.
 
@@ -134,7 +135,7 @@ gepetto --help
 gepetto lane-provision <args>
 ```
 
-Default scope is the five managed services. Unknown identities and invalid
+Default scope is the six managed services. Unknown identities and invalid
 arguments exit 2. There is no `--force`. `--release` (START/RESTART only, once,
 any position after the verb) runs the mutating DB preflight as
 `preflight --release`: a planned snapshot/seed restore is not executed, the DB
@@ -164,8 +165,8 @@ the persistence FACT_SHEET (*Lane provision*).
 | Code | START/RESTART | STOP | STATUS |
 |---|---|---|---|
 | `0` | required scope READY | every scoped service STOPPED | all scoped states determinate READY or STOPPED |
-| `3` | DEGRADED_USABLE | n/a | one or more BLOCKED, no CONFLICT/UNKNOWN |
-| `1` | failed/refused | any scoped failure/refusal/conflict/unknown | CONFLICT/UNKNOWN or observation failure |
+| `3` | DEGRADED_USABLE; RESTART also when an isolated member was not stopped | only isolated members not stopped or left untouched; the others STOPPED (`ISOLATED_NOT_STOPPED`) | one or more BLOCKED, no CONFLICT/UNKNOWN |
+| `1` | failed/refused | any failure/refusal/conflict/unknown of a member that is not isolated | CONFLICT/UNKNOWN or observation failure |
 | `2` | usage/entry failure | usage/entry failure | usage/entry failure |
 
 `2` stays on the CLI/wrapper side for argv the entry cannot use, matching the
@@ -230,6 +231,31 @@ Runtime-target connectivity is part of the same fingerprinted static config
 hydrated by every campaign participant. Bootstrap exports no Router
 connectivity ENV and introduces no endpoint parsing or alternate authority.
 
+### Derived resolution keys
+
+`facts.with_derived_keys(context)` is the one place keys that loader output
+can never carry are added. It is pure and reads nothing.
+
+- **Preflight** resolves every fact against `with_derived_keys(config.as_context())`
+  plus the launch anchors `_repo_root`, `_bundle_root` and `_interpreter`.
+- **Lifecycle operations** (`mainhost_lifecycle.operations`: STATUS and the
+  mutating verbs) use the same call.
+- **The release flow's services probe** (`tools/release/release-common.ps1`)
+  uses it too, and falls back to the bare context on an outgoing release that
+  predates it.
+
+Bare `config.as_context()` cannot resolve the sixth fact's port.
+
+| Key | Value |
+|---|---|
+| `_epoptis.port` | `services.caddy.port + 820` (`EPOPTIS_PORT_OFFSET`). This is the pairing the Observer enforces in reverse. It has no config key and no ENV key, and is omitted only when the Caddy port itself is missing. |
+| `_epoptis.lane_command` | `<_bundle_root>\Epoptis\dependency_reporting\Invoke-Observer.ps1` (`EPOPTIS_LANE_COMMAND`, joined as a string; `facts.py` stays free of OS access). `_bundle_root` is the loader's `<code root>\Gepetto`. |
+
+Both always resolve, so the Observer can never fail `facts_resolvable`. A
+missing script, binary, receipt or machine-file entry is a start-time failure
+of that optional service, never a preflight failure. MainHost never reads the
+machine file: the lane command selects the instance by port.
+
 ---
 
 ## 4. Operating Behavior
@@ -254,8 +280,9 @@ probes (impure) -> run_preflight (pure) -> plan (pure) -> apply (impure) -> Camp
 | 4 | `acquiring the campaign lock` | `campaign._apply` — skipped when the caller (RESTART) already holds the guard |
 | 5 | `checking the databases` | `campaign._run` — the **mutating** `-m Gepetto.persistence preflight` |
 | 6 | `reconciling device profiles` | `campaign._run` — `-m Gepetto.EC.profiles reconcile --all --json` |
-| 7 | `starting N service(s)` / `nothing to start; every service is already accounted for` | `campaign._run` |
-| 8 | `waiting for startup evidence (up to 15s each)` | `campaign._run` (`DEFAULT_EVIDENCE_TIMEOUT = 15.0`, `DEFAULT_POLL_INTERVAL = 0.5`) |
+| 7 | `checking <service> before its start` — once per planned START whose fact declares `launch.start_check` (today only `epoptis`) | `campaign._run_start_checks` (`default_start_check`, 60 s bound) |
+| 8 | `starting N service(s)` / `nothing to start; every service is already accounted for` | `campaign._run` (N excludes services whose start check refused) |
+| 9 | `waiting for startup evidence (up to 15s each)` | `campaign._run` (`DEFAULT_EVIDENCE_TIMEOUT = 15.0`, `DEFAULT_POLL_INTERVAL = 0.5`) |
 
 Phase marks (`capture.PhaseMark`: name, wall-clock, elapsed) are carried onto
 `CampaignReport.phases` and written into `campaign.json`. One recorder spans
@@ -495,28 +522,28 @@ M2's `/health`: `200 healthy` is ready whatever the worker count (0 included);
 
 "pane started" is a dispatch claim, not a truth: the seam reports what `wt.exe`
 was *asked* to do, and `wt.exe` returns as soon as it has accepted the request.
-A pane that then fails to start its own shell leaves every service failing its
-evidence wait, and the operator holding probe timeouts describing a symptom two
-steps downstream of the cause.
+It also exits 0 for a pane it then does not create: a split too narrow to fit
+is dropped silently (WO-8-F, the sixth of six halving splits in a 120-column
+window). A pane that never runs leaves its service failing its evidence wait.
 
-`_explain_missing_pane` reads the tail of the transition log — but only the
-part the **service** wrote. The campaign has already noted its own
-`[bootstrap] spawn: …` line into that file by then, so "the file is non-empty"
-is *always* true and would never fire. The pane script's banner and `[exit]`
-line are `Write-Host` (screen only); the file receives only the service's
-teed output.
+**The pane marker.** Before it starts the service, every pane script with a
+transition log appends one line `[pane] running <identity> in pwsh <PID>`
+(`spawn.PANE_MARKER`), through a `FileStream` that shares the file with the
+campaign's own concurrent notes. A failure to write it is shown in the pane and
+never stops the service. The marker is not service output: neither the
+explanation below nor the `last output:` enrichment of a declared
+`launch.start_check` counts it.
 
-- **Observation (what is checked):** the log tail holds no line other than
-  `[bootstrap]` ones — the service wrote nothing to its transition log.
-- **Possible cause (what is inferred, not proven):** the pane's shell never
-  started its script. The appended detail words this as "so the pane never ran
-  its script. The service itself was never reached" — read it as the likelier
-  cause, not as a proof: an empty service tail is also what a script leaves
-  whose service starts but writes nothing before the evidence wait ends. The
-  detail then names the known cause of the failing-shell case: a pane shell or
-  terminal resolving to an App Execution Alias instead of a real executable —
-  activation is refused from an Explorer or Run-box parent while succeeding
-  from a console, which is why it can appear only on a double-click start (§7).
+`_explain_missing_pane` runs only after the ordinary evidence wait, and only
+reads the transition log; evidence timing and verdicts do not change. The
+campaign has noted its own `[bootstrap] …` lines into that file by then. The
+pane script's banner and `[exit]` line are `Write-Host` (screen only).
+
+| Log tail besides `[bootstrap]` lines | Detail appended to the failed probe |
+|---|---|
+| service-authored output | nothing: an **ordinary** startup failure |
+| the pane marker only | "the pane ran (its marker is in the transition log), but the service wrote nothing before the wait ended." |
+| nothing | "the service wrote nothing to its transition log, and the pane never ran its script: its pane marker is missing too …" followed by the **possible** reasons: Windows Terminal did not create the pane (it drops a pane it cannot fit and still reports success), or the pane shell or terminal resolved to an App Execution Alias, whose activation is refused from an Explorer or Run-box parent (§7) |
 
 A log carrying real service output plus a failed probe is an **ordinary**
 startup failure and is left to say so. The window itself is not the signal: the
@@ -666,8 +693,32 @@ instance (productive `D:\Gepetto_State\log`, a rehearsal its own state root, a
 lane `<BundleRoot>\var\log`) and never from the release, so a release switch
 keeps the window and production, a rehearsal and a lane never share one.
 
-**Pane titles** are `<LABEL> <Service> :<port>` (`spawn.pane_title`) on
-`--title`, `WindowTitle` and the pane header. `LABEL` (`instance_label_from`):
+**Two tabs, equal panes (BL-192 AP-8 WO-8-G).** Each fact declares its tab as
+`ServiceFact.pane_group` (`facts.PaneGroup`); declaration order is tab order:
+
+| Tab | `PaneGroup` | Services (inventory order) |
+|---|---|---|
+| 1 | `core` | router, workerbee, m2 |
+| 2 | `edge` | access, caddy, epoptis |
+
+- Still **one** `wt` call. Per group that has a member to start: one
+  `new-tab`, then `split-pane -V -s (n-i)/(n-i+1)` per further member, so every
+  pane of a tab ends at `1/n` of its width (`spawn.split_fraction`). Halving
+  splits starved the newest pane until Windows Terminal dropped the sixth.
+- With more than one tab the call ends with `focus-tab --previous` per extra
+  tab, so the window shows the first group's tab. Not `focus-tab -t 0`: the
+  instance window may already hold the operator's own tabs. Measured for two
+  tabs in a new window and in one with an existing tab (WO-8-G).
+- A group without members gets no tab; a single service is one tab with one
+  pane, as before. The spawn logic reads only `ServiceLaunch.pane_group` /
+  `pane_rank`, never a service name; launches without a group form one tab.
+- STOP's pane retirement is unchanged: it retires the matching childless pane
+  shell, so a tab closes when its last pane is retired.
+
+**Pane titles** are `<LABEL> [<group>] <Service> :<port>` (`spawn.pane_title`)
+on `--title`, `WindowTitle` and the pane header; without a group the `[…]`
+part is left out. A tab shows its active pane's title, so every tab reads as
+instance label plus group. `LABEL` (`instance_label_from`):
 
 | Code root | `release-identity` answer | `LABEL` |
 |---|---|---|
@@ -746,17 +797,21 @@ answer a different question than the service's own bind.
 | `expected_port(fact, context)` | pure | Resolve declared port | `int` |
 | `resolve_placeholders(template, context)` | pure | Substitute `{dotted.path}` | `str` |
 | `fact_for(identity, facts=None)` | pure | Look up one service fact | `ServiceFact` |
+| `with_derived_keys(context)` | pure | Context plus the derived `_epoptis` keys (§3) | `dict` |
 | `required_env_keys(facts=None)` | pure | Declared `GEPETTO_*` requirement set | `tuple[str, ...]` |
 | `campaign_outcome(transitions, facts=None)` | pure | Aggregate per-service outcomes | `(verdict, cause, detail)` |
 | `render(report)` | pure | Final report text | `str` |
 | `apply(plan, runtime, *, facts=None)` | **impure** | Execute the plan; terminal report | `CampaignReport` |
 | `export_env(env_map, environ)` | **impure** | Write the ENV map; invents nothing | `dict[str, str]` |
-| `default_runtime(*, logs_dir, interpreter, evidence_probe, spawner=None, release=False)` | **impure** | Wire WT panes (window bound to `logs_dir`, lazy label via `default_instance_label`) + real DB preflight (`--release` when set) + real profile reconcile + real clock | `Runtime` |
+| `default_runtime(*, logs_dir, interpreter, evidence_probe, spawner=None, release=False)` | **impure** | Wire WT panes (window bound to `logs_dir`, lazy label via `default_instance_label`) + real DB preflight (`--release` when set) + real profile reconcile + real start checks + real clock | `Runtime` |
+| `default_start_check(*, shell=None, timeout=60.0)` | **impure** | `pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <argv…>` (pwsh 7 via `resolve_shell`), windowless, captured; answers (exit 0, last output line); a shell that cannot run or a timeout is a refusal | `Callable[[tuple[str, ...]], (bool, str)]` |
 | `default_instance_label(interpreter, *, root=None, timeout=60.0)` | **impure** | Lazy pane-title label: no `release.json` → `DEV <folder>` without a process; else one `-m Gepetto.persistence release-identity` subprocess | `Callable[[], str]` |
 | `instance_label_from(manifest_present, identity_lines, root_name)` | pure | Label truth table (§7) | `str` |
 | `spawn.instance_window_name(instance_root)` | pure | `gepetto-` + 12 hex of `sha256(normcase(abspath(root)))` | `str` |
-| `spawn.pane_title(launch, label="")` | pure | `<LABEL> <Service> :<port>`; unknown parts omitted | `str` |
-| `spawn.windows_terminal_argv(scripts, launches, *, shell, window, terminal="wt.exe", label="")` | pure | `wt -w <window> new-tab … ; split-pane …`; refuses a positional window target | `tuple[str, ...]` |
+| `spawn.pane_title(launch, label="")` | pure | `<LABEL> [<group>] <Service> :<port>`; unknown parts omitted | `str` |
+| `spawn.pane_tabs(launches)` | pure | Launch indices per tab, by `pane_group`, tabs by `pane_rank` | `tuple[tuple[int, ...], ...]` |
+| `spawn.split_fraction(index, count)` | pure | `-s` value giving `count` equal panes | `str` |
+| `spawn.windows_terminal_argv(scripts, launches, *, shell, window, terminal="wt.exe", label="")` | pure | `wt -w <window>`, per tab `new-tab … ; split-pane -V -s …`, then `focus-tab --previous` per extra tab; refuses a positional window target | `tuple[str, ...]` |
 | `spawn.WindowsTerminalSpawner(script_dir, *, instance_root=None, instance_label="", shell=None, terminal=None, runner=…)` | **impure** | Productive pane seam; `window_name` fixed at construction (default `script_dir`), label (str or callable) resolved once per spawn and only with work | `Spawner` |
 | `internal_failure(exc, *, runtime=None, stage="campaign")` | **impure** | Crash → classified `FAILED(INTERNAL)` | `CampaignReport` |
 | `probes.load_config_safely()` | **impure** | `load_config()` without raising | `(config, error)` |
@@ -771,8 +826,10 @@ answer a different question than the service's own bind.
 
 `Runtime` is the seam bundle: `logs_dir`, `spawner`, `evidence_probe`,
 `persistence`, `profile_reconcile`, `environ`, `clock`, `sleep`, `lock`,
-`evidence_timeout`, `poll_interval`, `interpreter`, `run_id`, `progress`.
-Every impure act in apply goes through one of them, which is why the campaign
+`evidence_timeout`, `poll_interval`, `interpreter`, `run_id`, `progress`,
+`start_check`. `start_check` is `None` by default, which runs no check, so a
+test world spawns exactly what it plans; `default_runtime` wires
+`default_start_check()`. Every impure act in apply goes through one of them, which is why the campaign
 is testable without spawning anything.
 
 ### Quick example
@@ -800,13 +857,14 @@ print(start.verdict.value, start.cause.value,
 
 ### Managed service set
 
-| Identity | Launch | Port key | Evidence | Required | evidence_requires |
-|---|---|---|---|---|---|
-| `access` | `-m Gepetto.EC.file_service.adapters.http_adapter` | `services.access.port` | `URL /health` | **yes** | — |
-| `router` | `-m uvicorn Gepetto.EC.router.service:app --host --port` | `services.router.port` | `URL /api/health` | **yes** | — |
-| `workerbee` | `-m Gepetto.EC.workerbee.http_adapter` | `services.workerbee.port` | `URL /health` | no | — |
-| `m2` | `-m Gepetto.M2.service` | `services.m2.port` | `URL /health` (503 = not ready, §5) | no | — |
-| `caddy` | `{paths.caddy_bin} run --config {paths.caddyfile}` | `services.caddy.port` | `URL /` | **yes** | — |
+| Identity | Launch | Port key | Evidence | Required | evidence_requires | Tab |
+|---|---|---|---|---|---|---|
+| `access` | `-m Gepetto.EC.file_service.adapters.http_adapter` | `services.access.port` | `URL /health` | **yes** | — | `edge` |
+| `router` | `-m uvicorn Gepetto.EC.router.service:app --host --port` | `services.router.port` | `URL /api/health` | **yes** | — | `core` |
+| `workerbee` | `-m Gepetto.EC.workerbee.http_adapter` | `services.workerbee.port` | `URL /health` | no | — | `core` |
+| `m2` | `-m Gepetto.M2.service` | `services.m2.port` | `URL /health` (503 = not ready, §5) | no | — | `core` |
+| `caddy` | `{paths.caddy_bin} run --config {paths.caddyfile}` | `services.caddy.port` | `URL /` | **yes** | — | `edge` |
+| `epoptis` | `{_epoptis.lane_command} start {_epoptis.port}` | `_epoptis.port` (derived, §3) | `URL http://127.0.0.1:<port>/health` | no | — | `edge` |
 
 `router` evidence returns 200 for process liveness only; the backend verdict is
 in the body and is **not** a readiness contract — the bootstrap defines none of
@@ -815,6 +873,78 @@ its own.
 `caddy` evidence is a direct `URL` of `WORKBENCH_UI` (`/`). It proves the static
 Workbench HTTP entrypoint is served and has no Access prerequisite. Access
 remains independently bootstrap-required with its own `URL /health`.
+
+`epoptis` (BL-192 AP-8) is optional, so its failure leaves START
+DEGRADED_USABLE. Its pane runs the lane command, `Invoke-Observer.ps1 start
+<port>`, through the pane's own pwsh. The port is positional because the pane
+script quotes every argument, and a quoted `-Port` would arrive as a value.
+The lane command verifies the build receipt, so MainHost never builds.
+
+- **Owner signature:** `epoptis-observer.exe`, found through the port's
+  listener like every other service. No PID record is kept. A running Observer
+  of this instance (listener owned, `/health` 200) is `ALREADY_RUNNING`: no
+  second pane. The evidence probe's plain `urllib` GET satisfies the
+  Observer's request gate: exactly one `Host: 127.0.0.1:<port>` (http.client
+  adds the non-default port), no `Origin`, no nonce. `/health` answers 200 in
+  every readiness state, so MainHost has no nonce logic.
+- **`launch.start_check`** (the isolation marker):
+  `{_epoptis.lane_command} check {_epoptis.port}`, run before spawn. The lane
+  command's `check` verb selects the instance and verifies the binary and its
+  receipt, and starts nothing.
+  - A refusal (no instance entry with that port, no binary, a refused receipt)
+    makes the transition `[BLOCKED] … -- START_CHECK_REFUSED` with the check's
+    last line. No pane opens and there is no evidence wait.
+  - Production needs its instance entry: `production` in
+    `D:\Gepetto_Local\machine-config\observer.local.json` (port 8900 = Caddy
+    8080 + 820, `launcher_root` `D:\Gepetto_Prod\current`, `state_dir`
+    `D:\Gepetto_State\epoptis\observer`), written by the operator outside
+    every release; MainHost never reads or writes that file. Without it every
+    production START reports `[BLOCKED] epoptis -- START_CHECK_REFUSED` with
+    `port 8900: no instance in … has this port` and ends `DEGRADED_USABLE`
+    (exit 3), and the release tools' fence refuses every cut-over
+    (`tools/release/README.md`, Fence). A dev lane needs its own entry the same
+    way (18900, 28900).
+  - An Observer that refuses after start (another live Observer holds the
+    state: exit 3; port taken: exit 1) is seen only as missing evidence, since
+    panes record no pid. It costs the evidence wait, and its
+    `STARTUP_FAILURE` detail ends with `last output: <the Observer's own
+    line>`.
+  - In every case the five start, and START is `DEGRADED_USABLE` (exit 3).
+    `start --service epoptis` alone that fails is exit 3 as well.
+  - A port held by a foreign or unidentifiable owner is the ordinary optional
+    `CONFLICT` / `BLOCKED` plan path: not started, named, `DEGRADED_USABLE`.
+  - workerbee and m2 declare no check and are unchanged.
+- **`lifecycle.stop_command`:** `{_epoptis.lane_command} stop {_epoptis.port}`.
+  It is the Observer's own orderly stop: 0 stopped, 4 not running, 5 not ended
+  within 30 s, 1 error, 2 refused by the lane command. It never kills.
+  - STOP runs it as the graceful step in place of CTRL_BREAK
+    (`win_process.stop_with_command`): `pwsh -NoProfile -NonInteractive
+    -ExecutionPolicy Bypass -File <argv…>` (pwsh 7 via `resolve_shell`, as the
+    start check), windowless,
+    captured, bounded by `STOP_COMMAND_TIMEOUT_SEC` = 45 s.
+  - With no listener it still runs once (an Observer may live without one):
+    exit 4 = nothing to do. Nothing is ever forced in that case.
+  - With a verified listener leaf, a leaf still present 3 s after the command
+    is forced by the generic `terminate_if_same`, only after the identity
+    recheck and only while that leaf is still the port's listener. A leaf
+    that no longer listens is reported, not forced.
+  - STOPPED needs all three: exit 0 or 4, the listener gone, the port
+    exclusive-bind reusable. A leaf forced after exit 5 is gone but **not**
+    STOPPED. The pane is retired by the generic rule (childless matching pwsh).
+  - The five other services declare none and keep the generic stop.
+- **`lifecycle.isolated`** (`True` only here; requires `bootstrap_required=False`):
+  STOP and RESTART never let the Observer hold the others.
+  - Foreign or unverifiable evidence on its port: `decide_mutation` does not
+    refuse the scope; the Observer is `UNTOUCHED` (nothing runs, nothing is
+    signalled) and named.
+  - Not stopped: the others count as STOPPED and STOP is `DEGRADED`
+    (`ISOLATED_NOT_STOPPED`, exit 3), with the hint to close its pane.
+    `stop --service epoptis` that fails is exit 3 as well.
+  - RESTART starts the others whatever the Observer's stop result, presence
+    or port state; the Observer then follows the START rules. A RESTART whose
+    START is READY but whose Observer was not stopped is `DEGRADED` (exit 3).
+  - A member that is not isolated keeps every refusal: its CONFLICT/UNKNOWN
+    still refuses the whole STOP/RESTART, its failed stop is still exit 1.
 
 ### Port classes
 
@@ -830,7 +960,8 @@ remains independently bootstrap-required with its own `URL /health`.
 
 The lifecycle projection reads `UNOBSERVED` as INDETERMINATE and `OWNER_UNKNOWN`
 as ALIVE + UNVERIFIED: STATUS reports `UNKNOWN` (exit 1), STOP and RESTART
-refuse, and the refusal line carries the failed read's reason.
+refuse, and the refusal line carries the failed read's reason. An isolated
+member (`lifecycle.isolated`) is instead left untouched and reported (§9).
 
 Owner match folds path case and slash direction, and walks `command_line` then
 `ancestor_command_lines` — under a uv trampoline the socket owner is the
@@ -851,6 +982,7 @@ proof reintroduces the TIME_WAIT race the proof exists to close.
 | `OWNED_BY_EXPECTED` | evidence failed or absent | `BLOCKED` / `OWNED_BUT_EVIDENCE_FAILED` |
 | `OWNED_BY_EXPECTED` | `evidence_requires` not evaluable | `BLOCKED` / `EVIDENCE_NOT_EVALUABLE` |
 | any | a `depends_on` entry is not `START`/`ALREADY_RUNNING` | `BLOCKED` / `DEPENDENCY_NOT_SATISFIED` |
+| `START` (in apply) | the fact's declared `launch.start_check` refused | `BLOCKED` / `START_CHECK_REFUSED` (not spawned, no evidence wait) |
 
 **Absent evidence is not success:** `OWNED_BY_EXPECTED` without an evidence
 observation is `BLOCKED`, never `ALREADY_RUNNING`.
@@ -885,7 +1017,7 @@ RESTART `FAILED(cause=BLOCKED)` (exit 1), a non-required one `DEGRADED_USABLE`
 | `config_loadable` | `load_config()` raised |
 | `persistence_dry_run` | dry-run exit != 0 (incl. `NOT_PRODUCTION_ROOT` on a marked state root, exit 3 on a resilience-policy fallback), or not executed |
 | `env_derivable` | a required `GEPETTO_*` has no `ENV_OVERRIDES` entry or no config value |
-| `facts_resolvable` | a service-fact placeholder does not resolve |
+| `facts_resolvable` | a service-fact placeholder (launch, owner signature, evidence or `lifecycle.stop_command`) does not resolve; the derived `_epoptis` keys always do |
 | `spark_provisioning` | never fails — present only when the loader reports a warning, which it carries into the report |
 
 A failed preflight returns an **empty** `env_map` and `context`, and the

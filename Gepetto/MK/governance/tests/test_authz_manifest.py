@@ -47,6 +47,9 @@ def _authz(db_path: Path, client_id: str) -> tuple[int, int, int]:
 
 
 _DEFAULT = {"file_access": {"read": "session", "write": "confirmation"}}
+# internal_0's manifest grants: the R3 default plus (BL-192 AP-6b) the Observer
+# control grants the operator UI acts with.
+_INTERNAL_0 = {**_DEFAULT, "observer_control": {"configure_schedule": "auto", "request_scan": "auto"}}
 
 
 def _grants(db_path: Path, client_id: str) -> dict:
@@ -168,7 +171,7 @@ class TestApplyManifest:
         # F165-01: internal_0 is occupied (seeded display_name) and keeps its
         # grants; internal_2 is reserved here (no display_name) and receives the
         # manifest's R3 default.
-        assert _grants(db_path, "internal_0") == _DEFAULT
+        assert _grants(db_path, "internal_0") == _INTERNAL_0
         assert _grants(db_path, "internal_2") == _DEFAULT
 
     def test_grants_skip_non_targets_but_role_flags_still_apply(
@@ -190,7 +193,7 @@ class TestApplyManifest:
         load_and_apply(store=store, tooling=tooling)
         assert _grants(db_path, "internal_0")["file_access"]["write"] == "auto"
         load_and_apply(store=store, tooling=tooling, reset_grants=True)
-        assert _grants(db_path, "internal_0") == _DEFAULT
+        assert _grants(db_path, "internal_0") == _INTERNAL_0
 
     def test_missing_required_client_is_fatal(self, store, tooling):
         manifest = {

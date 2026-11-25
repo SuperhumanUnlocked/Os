@@ -1,9 +1,9 @@
 # Dependency Reporting - Fact Sheet
 
 **Component:** Gepetto.Epoptis.dependency_reporting
-**Fact Sheet Version:** v1.6.0
+**Fact Sheet Version:** v1.6.1
 **Describes Code Version:** `7d9eb78f`
-**Last Updated:** 2026-11-09
+**Last Updated:** 2026-11-24
 **Maintainer:** Mirko Kubin
 **Status:** Production-Ready
 
@@ -17,6 +17,7 @@ Observation only. This component reports dependency state; it never installs, up
 | Entrypoint | Use |
 |---|---|
 | `Invoke-DependencyReport.ps1` | Canonical. Resolves its own lane root's `.venv\Scripts\python.exe` (from the script location, never from `--repo-root`) and runs the module directly. No uv in the startup path. |
+| `Invoke-Observer.ps1` | Not a reporter entrypoint: the Epoptis Observer's lane command (`build`, `check`, `probe`, `start`, `stop`, `rebuild-state`; lane and release mode), hosted in this package for its bounded test routing (`tests/test_world_state.py`, `TestLaneCommand*`). Documented in `Gepetto/Epoptis/observer/FACT_SHEET.md`, *Lane command*. |
 | `python -m Gepetto.Epoptis.dependency_reporting.report` | Direct module call. Requires the canonical interpreter and the lane root importable (cwd at the lane root, or `PYTHONPATH=<lane root>`): `Gepetto` is not installed in the venv. |
 
 ### Quick Example (a dev lane observing itself)
@@ -26,14 +27,16 @@ cd <lane root>
 ```
 
 ### Production Form
-Observe the release, the machine-local tools and the instance explicitly; write only under the state root:
+Production is observed by the **MainHost-managed Epoptis Observer** of the active release (BL-192): `D:\Gepetto_Prod\gepetto.cmd start` starts it with the five services as the optional sixth service `epoptis`, on port 8900 (Caddy + 820), from the release's own sealed binary, for the machine-file instance `production` (`D:\Gepetto_Local\machine-config\observer.local.json`: `launcher_root` `D:\Gepetto_Prod\current`, `state_dir` `D:\Gepetto_State\epoptis\observer`, `scratch_dir` `D:\Temp\epoptis-observer\production\collector`). Its collector runs this Reporter from `launcher_root` with that root's `.venv` and writes reports and cache only to `scratch_dir`; the state is the Observer's own. `stop` ends it, and the release fence proves it absent before every switch (`tools/release/README.md`, Fence). Start, status, stop and the refusals: `Gepetto/EC/bootstrap/FACT_SHEET.md`; the Observer itself: `Gepetto/Epoptis/observer/FACT_SHEET.md`.
+
+A one-off report by hand stays possible: observe the release, the machine-local tools and the instance explicitly; write only under the state root:
 ```powershell
 .\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 `
     --repo-root D:\Gepetto_Prod\current `
     -ToolsRoot D:\Gepetto_Prod\tools -InstanceRoot D:\Gepetto_Prod\instance `
     -ReportsDir D:\Gepetto_State\epoptis\reports -CacheDir D:\Gepetto_State\epoptis\cache
 ```
-Run from a lane root (`cd <lane root>`). The interpreter is always the launcher's own worktree `.venv`; `--repo-root` names only what is observed — Epoptis observes production, it never runs from the release. Every child listed under **Subprocesses** runs inside the **Child Envelope** the reporter enforces itself, from any entry point. The CLI (launcher or `python -m`) refuses any output directory inside a release (exit 4); a library caller of `generate_report()` must pass a cache directory outside any release itself, because the library does not check it.
+By hand it runs from a lane root (`cd <lane root>`). The interpreter is always the launcher's own root `.venv` (the Observer's collector: `launcher_root`'s); `--repo-root` names only what is observed. Every child listed under **Subprocesses** runs inside the **Child Envelope** the reporter enforces itself, from any entry point. The CLI (launcher or `python -m`) refuses any output directory inside a release (exit 4); a library caller of `generate_report()` must pass a cache directory outside any release itself, because the library does not check it.
 
 ### CLI Flags
 | Flag | Default | Effect |
@@ -126,7 +129,7 @@ The environment check's expected set follows how the environment was MADE, as ev
 | both markers; `release.json` not v1 or unreadable; `lock_digest` naming another lock; any other non-root world under a release, or the Assessment world without the evidence above; no marker at all | `unknown` | none taken: environment `unknown` / `source-unavailable` with the reason |
 
 **Nested Assessment world, UNKNOWN reasons.** Each names its cause:
-- another nested world: "evidences only the root world's environment". `uv-world-device-agents` is never provisioned by the materializer.
+- another nested world: "evidences only the root environment". `uv-world-device-agents` is never provisioned by the materializer.
 - inventory absent or not UTF-8: "release inventory … is missing or unreadable".
 - inventory sha256 ≠ `tree_digest`: "contradictory: the release inventory digest … differs from release.json tree_digest".
 - markers neither listed nor present, the shape of a release without the Assessment world (v1.1.0 and earlier): "the Assessment venv is missing from this release".
@@ -212,7 +215,7 @@ Nine ordinary rows on the existing mechanism, no second one. Vocabulary added by
 
 A `cargo-world` row answers like a uv world: no channel by design, `manager-delegated`. Its direct crates are looked up inside `cargo_state.crates`; the seed's are not.
 
-**Markdown view.** The section "Cargo worlds and Rust rows" follows the uv world section; the drift table keeps its sort order. It has:
+**Markdown view.** The section "Cargo projects and Rust rows" follows the uv project section; the drift table keeps its sort order. It has:
 - one subsection per Cargo world: package line, then
   - for the Observer, a table of crate, kind, requirement, locked, latest, vs upstream, license, yanked;
   - for the seed, one cache line "N in cache, M not in cache", with the note that the cache holds the Windows graph only and the seed is never compared with upstream;

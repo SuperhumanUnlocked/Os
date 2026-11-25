@@ -44,18 +44,36 @@ from pathlib import Path
 import pytest
 
 from Gepetto.EC.bootstrap import spawn as spawn_module
-from Gepetto.EC.bootstrap.campaign import _explain_missing_pane, apply
+from Gepetto.EC.bootstrap.campaign import (
+    _explain_missing_pane,
+    _last_service_line,
+    apply,
+)
 from Gepetto.EC.bootstrap.capture import CaptureStore
-from Gepetto.EC.bootstrap.facts import fact_for
-from Gepetto.EC.bootstrap.planning import CampaignVerdict, PlanAction
+from Gepetto.EC.bootstrap.facts import SERVICE_FACTS, fact_for
+from Gepetto.EC.bootstrap.planning import (
+    CampaignVerdict,
+    PlanAction,
+    ServicePlan,
+    StartPlan,
+)
 from Gepetto.EC.bootstrap.spawn import (
+    PANE_MARKER,
     ServiceLaunch,
     SpawnResult,
     appexeclink_target,
     resolve_terminal,
     windows_terminal_argv,
 )
-from Gepetto.EC.bootstrap.tests.test_campaign import PORTS, runtime_for, start_plan
+from Gepetto.EC.bootstrap.tests.test_campaign import (
+    ENV_MAP,
+    EPOPTIS_PORT,
+    PORTS,
+    RecordingSpawner,
+    passing_preflight,
+    runtime_for,
+    start_plan,
+)
 
 WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="App Execution Aliases are Windows")
 
@@ -387,3 +405,134 @@ class TestPaneShellIsNeverAnAlias:
             pytest.skip("Windows Terminal or PowerShell 7 is not installed")
         for role, path in (("terminal", resolve_terminal()), ("shell", resolve_shell())):
             assert Path(path).stat().st_size > 0, f"the {role} resolves to an alias"
+
+
+# --------------------------------------------------------------------------- #
+# BL-192 AP-8 WO-8-G -- every pane Windows Terminal is asked for, it can create
+# --------------------------------------------------------------------------- #
+
+
+def _wt_commands(argv):
+    """(verb, -s value, pane identity) per `;`-separated wt subcommand."""
+    commands, current = [], []
+    for item in argv[3:]:
+        if item == ";":
+            commands.append(current)
+            current = []
+        else:
+            current.append(item)
+    commands.append(current)
+    out = []
+    for command in commands:
+        size = command[command.index("-s") + 1] if "-s" in command else None
+        script = command[command.index("-File") + 1] if "-File" in command else None
+        identity = Path(script).stem.removeprefix("pane-") if script else None
+        out.append((command[0], size, identity))
+    return out
+
+
+_ALL = [fact.identity for fact in SERVICE_FACTS]
+_LAYOUT_ROWS = {
+    # id: (services started, expected wt subcommands)
+    "full-start-two-tabs-first-focused": (
+        _ALL,
+        [
+            ("new-tab", None, "router"),
+            ("split-pane", "0.6667", "workerbee"),
+            ("split-pane", "0.5000", "m2"),
+            ("new-tab", None, "access"),
+            ("split-pane", "0.6667", "caddy"),
+            ("split-pane", "0.5000", "epoptis"),
+            ("focus-tab", None, None),
+        ],
+    ),
+    "one-group-one-tab-no-focus": (
+        ["access", "caddy", "epoptis"],
+        [
+            ("new-tab", None, "access"),
+            ("split-pane", "0.6667", "caddy"),
+            ("split-pane", "0.5000", "epoptis"),
+        ],
+    ),
+    "one-per-group": (
+        ["router", "epoptis"],
+        [("new-tab", None, "router"), ("new-tab", None, "epoptis"), ("focus-tab", None, None)],
+    ),
+    "targeted-single-service": (["epoptis"], [("new-tab", None, "epoptis")]),
+}
+
+
+class TestPaneLayout:
+    """Failure mechanism: a pane Windows Terminal drops is invisible to `wt`
+    (it still exits 0, WO-8-F), so the layout itself must never ask for a
+    split it cannot fit. Halving splits, a lost tab, a service in the wrong
+    tab or a window left on the second tab all show here, from the declared
+    facts through the campaign's real launch wiring."""
+
+    @pytest.mark.parametrize("row", list(_LAYOUT_ROWS), ids=list(_LAYOUT_ROWS))
+    def test_tabs_follow_the_declared_groups_with_equal_splits(self, tmp_path, row):
+        started, expected = _LAYOUT_ROWS[row]
+        ports = {**PORTS, "epoptis": EPOPTIS_PORT}
+        plan = StartPlan(
+            services=tuple(
+                ServicePlan(
+                    identity=identity,
+                    action=PlanAction.START,
+                    bootstrap_required=fact_for(identity).bootstrap_required,
+                    detail="free",
+                    port=ports[identity],
+                )
+                for identity in started
+            ),
+            verdict=CampaignVerdict.PROCEED,
+            detail="d",
+            preflight=passing_preflight(),
+            env_map=ENV_MAP,
+        )
+        spawner = RecordingSpawner()
+        apply(plan, runtime_for(tmp_path, spawner=spawner))
+        launches = spawner.calls[0]
+        argv = windows_terminal_argv(
+            [Path(f"pane-{item.identity}.ps1") for item in launches],
+            launches,
+            shell="pwsh.exe",
+            window="gepetto-test",
+            label="DEV",
+        )
+        commands = _wt_commands(argv)
+        assert commands == expected
+        assert commands[-1] != ("focus-tab", None, None) or argv[-1] == "--previous"
+        titles = [argv[i + 1] for i, item in enumerate(argv) if item == "--title"]
+        assert all(title.startswith("DEV [") for title in titles)
+
+
+_MARKER = f"{PANE_MARKER} running access in pwsh 4242"
+_MARKER_ROWS = {
+    # id: (raw log lines after the bootstrap notes, explanation, last service line)
+    "no-marker-pane-never-ran": ((), "pane never ran its script", ""),
+    "marker-only-service-silent": ((_MARKER,), "the pane ran", ""),
+    "marker-and-output-ordinary-failure": ((_MARKER, "Traceback: boom"), None, "Traceback: boom"),
+}
+
+
+class TestPaneMarker:
+    """Failure mechanism: the pane's own marker read as service output would
+    hide a silent service behind "an ordinary startup failure" and become the
+    `last output:` line; read as nothing, every silent service would be
+    misreported as a pane that never ran."""
+
+    @pytest.mark.parametrize("row", list(_MARKER_ROWS), ids=list(_MARKER_ROWS))
+    def test_the_marker_tells_a_missing_pane_from_a_silent_service(self, tmp_path, row):
+        lines, phrase, last = _MARKER_ROWS[row]
+        capture = CaptureStore(tmp_path)
+        path = capture.begin("access")
+        capture.note("access", "spawn: pane started; output tees to <log>")
+        with path.open("a", encoding="utf-8") as stream:
+            stream.writelines(line + "\n" for line in lines)
+        detail = _explain_missing_pane(capture, fact_for("access"), "not satisfied within 15s")
+        if phrase is None:
+            assert detail == "not satisfied within 15s"
+        else:
+            assert phrase in detail
+            assert ("App Execution Alias" in detail) is (row == "no-marker-pane-never-ran")
+        assert _last_service_line(capture, fact_for("access")) == last

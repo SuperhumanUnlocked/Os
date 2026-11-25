@@ -10,6 +10,10 @@
         "file_access": {
           "read": "session",
           "write": "confirmation"
+        },
+        "observer_control": {
+          "configure_schedule": "auto",
+          "request_scan": "auto"
         }
       }
     },

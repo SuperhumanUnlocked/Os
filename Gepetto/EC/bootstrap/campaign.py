@@ -44,19 +44,22 @@ from .capture import CaptureStore, Progress, TransitionRecord
 from .facts import (
     SERVICE_FACTS,
     CwdAnchor,
+    PaneGroup,
     ServiceFact,
     resolve_placeholders,
 )
 from .lock import LOCK_FILENAME, CampaignLock, GuardReason, LockOutcome
-from .planning import CampaignCause, CampaignVerdict, PlanAction, StartPlan
+from .planning import BlockReason, CampaignCause, CampaignVerdict, PlanAction, StartPlan
 from .ports import launch_argv
 from .report import CampaignReport, living_from
 from .spawn import (
     NO_WINDOW,
+    PANE_MARKER,
     ServiceLaunch,
     Spawner,
     SpawnResult,
     WindowsTerminalSpawner,
+    resolve_shell,
 )
 
 # Per-service startup-evidence budget. 15s matches the legacy launcher's own
@@ -117,6 +120,11 @@ class Runtime:
     # campaign record still carries a timeline. The operator entry passes one
     # that also writes to the console.
     progress: Progress = field(default_factory=Progress)
+    # Runs a fact's declared `launch.start_check` (resolved argv)
+    # before spawn and answers (ok, last output line). None runs no check, so
+    # a test world spawns exactly what it plans; `default_runtime` wires
+    # `default_start_check`. Only facts that declare a check are affected.
+    start_check: Callable[[tuple[str, ...]], tuple[bool, str]] | None = None
 
     def __post_init__(self) -> None:
         self.logs_dir = Path(self.logs_dir)
@@ -436,8 +444,16 @@ def _run(
     # --- ENV export (L3 map only) ----------------------------------------
     exported = export_env(plan.env_map, runtime.environ)
 
-    # --- spawns -----------------------------------------------------------
+    # --- declared start checks -------------------------------
+    # A cause knowable before start -- for the Observer: no instance entry, no
+    # binary, a refused build receipt -- skips that service here, named,
+    # instead of costing a pane and a full evidence wait. Only facts that
+    # declare `launch.start_check` are asked; everything else is untouched.
     to_start = [item for item in plan.services if item.action is PlanAction.START]
+    refused = _run_start_checks(to_start, by_identity, context, runtime, capture)
+    to_start = [item for item in to_start if item.identity not in refused]
+
+    # --- spawns -----------------------------------------------------------
     runtime.progress(
         f"starting {len(to_start)} service(s)" if to_start
         else "nothing to start; every service is already accounted for"
@@ -476,6 +492,8 @@ def _run(
                 env=child_env(fact, exported, runtime.logs_dir),
                 log_path=str(log_path),
                 port=item.port,
+                pane_group=fact.pane_group.value,
+                pane_rank=list(PaneGroup).index(fact.pane_group),
             )
         )
 
@@ -535,6 +553,14 @@ def _run(
         ok, detail = _await_evidence(fact, context, runtime)
         if not ok:
             detail = _explain_missing_pane(capture, fact, detail)
+            if fact.launch.start_check:
+                # The declared command reports its refusals as lines (the
+                # Observer's "another live Observer holds it", say); naming
+                # the last one is what makes the failure readable from the
+                # operator report, which carries no log tail.
+                last = _last_service_line(capture, fact)
+                if last:
+                    detail += f"; last output: {last}"
         satisfied[fact.identity] = ok
         evidence_detail[fact.identity] = detail
         capture.note(fact.identity, f"evidence: {detail}")
@@ -547,6 +573,19 @@ def _run(
             continue
         if item.action is not PlanAction.START:
             transitions.append(_from_plan(fact, item))
+            continue
+        if fact.identity in refused:
+            transitions.append(
+                TransitionRecord(
+                    identity=fact.identity,
+                    display_name=fact.display_name or fact.identity,
+                    outcome=OUTCOME_BLOCKED,
+                    detail=refused[fact.identity],
+                    cause=BlockReason.START_CHECK_REFUSED.value,
+                    port=item.port,
+                    log_path=str(capture.log_path(fact.identity)),
+                )
+            )
             continue
         ok = satisfied.get(fact.identity, False)
         spawn_result = spawned.get(fact.identity)
@@ -680,35 +719,101 @@ def child_env(fact: ServiceFact, exported: Mapping[str, str], logs_dir: Path | s
 _BOOTSTRAP_LINE = "[bootstrap]"
 
 
+def _service_authored(line: str) -> bool:
+    """Neither a bootstrap note nor the pane's own marker (`spawn.PANE_MARKER`)."""
+    return not line.startswith(_BOOTSTRAP_LINE) and not line.startswith(PANE_MARKER)
+
+
 def _explain_missing_pane(capture: CaptureStore, fact: ServiceFact, detail: str) -> str:
-    """Name the likelier cause when a pane never produced a byte.
+    """Say whether the pane ran when a service wrote nothing at all.
 
     "pane started" is a dispatch claim, not a truth: the seam reports what
     `wt.exe` was asked to do, and `wt.exe` returns as soon as it has accepted
-    the request. A pane that then fails to start its own shell leaves every
-    service failing its evidence wait, and the operator holding five probe
-    timeouts that describe a symptom two steps downstream of the cause.
+    the request -- also for a split it then drops.
 
-    The signal is the transition log -- but only the part the *service* wrote.
-    The campaign has already noted its own `[bootstrap] spawn: …` line into
-    that file by this point, so "the file is non-empty" is always true and
-    would never fire. The check is an observation: no service-authored line
-    in the tail (the pane banner is screen-only and never reaches the file).
-    "The pane never ran its script" is the inferred, likelier cause, not a
-    proof: a service that starts but writes nothing before the evidence wait
-    ends leaves the same tail. A log carrying real output plus a failed probe
-    is an ordinary startup failure and is left to say so.
+    The signal is the transition log. The campaign notes its own
+    `[bootstrap] …` lines there, and the pane script writes one
+    `spawn.PANE_MARKER` line before it starts the service. Neither is service
+    output. So, after the ordinary evidence wait:
+
+    * service-authored output -> an ordinary startup failure, left to say so;
+    * the pane marker and nothing else -> the pane ran, the service wrote
+      nothing before the wait ended;
+    * no marker -> the pane never ran its script, which names the possible
+      reasons (a pane the terminal did not create, an alias-resolved shell).
     """
-    if any(not line.startswith(_BOOTSTRAP_LINE) for line in capture.tail(fact.identity)):
+    tail = capture.tail(fact.identity)
+    if any(_service_authored(line) for line in tail):
         return detail
+    if any(line.startswith(PANE_MARKER) for line in tail):
+        return (
+            f"{detail} — the pane ran (its marker is in the transition log), but "
+            "the service wrote nothing before the wait ended."
+        )
     return (
-        f"{detail} — and the service wrote nothing to its transition log, so the "
-        "pane never ran its script. The service itself was never reached. The "
-        "known cause is a pane shell or terminal that resolves to an App "
-        "Execution Alias instead of a real executable: alias activation is "
-        "refused from an Explorer or Run-box parent while succeeding from a "
-        "console, which is why this can appear only on a double-click start."
+        f"{detail} — the service wrote nothing to its transition log, and the "
+        "pane never ran its script: its pane marker is missing too, so the "
+        "service itself was never reached. "
+        "Possible reasons: Windows Terminal did not create the pane (it drops "
+        "a pane it cannot fit and still reports success), or the pane shell or "
+        "terminal resolved to an App Execution Alias, whose activation is "
+        "refused from an Explorer or Run-box parent while it succeeds from a "
+        "console."
     )
+
+
+def _last_service_line(capture: CaptureStore, fact: ServiceFact) -> str:
+    """The last line the service itself wrote to its transition log, or ``""``."""
+    lines = [
+        line.strip()
+        for line in capture.tail(fact.identity)
+        if line.strip() and _service_authored(line)
+    ]
+    return lines[-1] if lines else ""
+
+
+def _run_start_checks(
+    to_start: Sequence[Any],
+    by_identity: Mapping[str, ServiceFact],
+    context: Mapping[str, Any],
+    runtime: Runtime,
+    capture: CaptureStore,
+) -> dict[str, str]:
+    """Run each planned service's declared start check; return the refusals.
+
+    Identity -> the named reason. A check that does not resolve, cannot run
+    or exits non-zero is a refusal: an unproven start condition never earns a
+    pane. The reason also lands in the service's transition log.
+    """
+    refused: dict[str, str] = {}
+    if runtime.start_check is None:
+        return refused
+    for item in to_start:
+        fact = by_identity[item.identity]
+        if not fact.launch.start_check:
+            continue
+        name = fact.display_name or fact.identity
+        try:
+            argv = tuple(
+                resolve_placeholders(part, dict(context)) for part in fact.launch.start_check
+            )
+        except (KeyError, ValueError) as exc:
+            ok, detail = False, f"the start check does not resolve: {exc}"
+        else:
+            runtime.progress(f"checking {name} before its start")
+            try:
+                ok, detail = runtime.start_check(argv)
+            except Exception as exc:  # noqa: BLE001 - a check fault is a refusal
+                ok, detail = False, f"the start check failed: {type(exc).__name__}: {exc}"
+        if ok:
+            continue
+        refused[fact.identity] = f"not started: its start check refused: {detail}"
+        try:
+            capture.begin(fact.identity)
+            capture.note(fact.identity, refused[fact.identity])
+        except OSError:
+            pass  # diagnostics only; the report already carries the reason
+    return refused
 
 
 def _await_evidence(
@@ -898,6 +1003,47 @@ def default_profile_reconcile(interpreter: str, *, timeout: float = 600.0):
     return run
 
 
+def default_start_check(*, shell: str | None = None, timeout: float = 60.0):
+    """The productive `launch.start_check` runner.
+
+    `pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <argv...>`:
+    the declared argv starts with a PowerShell script, run by the same
+    PowerShell 7 the panes use (`resolve_shell`, never Windows PowerShell).
+    Captured, windowless, bounded. Answers (exit 0, last non-empty output line);
+    a shell that cannot be found or run, or a timeout, is a refusal with its
+    reason, never an exception into `apply`.
+    """
+
+    def run(argv: tuple[str, ...]) -> tuple[bool, str]:
+        try:
+            command = [
+                resolve_shell(shell), "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "Bypass", "-File", *argv,
+            ]
+            completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+                command,
+                cwd=_code_root(),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+                creationflags=NO_WINDOW,
+            )
+        except subprocess.TimeoutExpired:
+            return False, f"no answer within {timeout:g}s"
+        except (OSError, subprocess.SubprocessError) as exc:
+            return False, f"could not run: {type(exc).__name__}: {exc}"
+        lines = [
+            line.strip()
+            for line in (completed.stdout + completed.stderr).splitlines()
+            if line.strip()
+        ]
+        last = lines[-1] if lines else f"exit {completed.returncode}, no output"
+        return completed.returncode == 0, last
+
+    return run
+
+
 # The R-3 probe protocol, spelled as `Gepetto.persistence release-identity`
 # prints it (pinned equal to `probes` by test_spawn).
 RELEASE_MANIFEST_NAME = "release.json"
@@ -1000,6 +1146,7 @@ def default_runtime(
         persistence=default_persistence(interpreter, release=release),
         profile_reconcile=default_profile_reconcile(interpreter),
         interpreter=interpreter,
+        start_check=default_start_check(),
     )
 
 

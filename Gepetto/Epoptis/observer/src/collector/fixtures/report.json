@@ -1,0 +1,1100 @@
+{
+ "run": {
+  "bl": "BL-121",
+  "ap": "AP-4c",
+  "generated_at": "__GENERATED_AT__",
+  "manifest_path": "D:\\Gepetto_Os\\Gepetto\\Epoptis\\dependency_reporting\\dependency_manifest.yaml",
+  "repo_root_token": "%GEPETTO_OS_ROOT%",
+  "observed_roots": {
+   "%GEPETTO_OS_ROOT%": {
+    "path": "__ROOT__",
+    "source": "--repo-root",
+    "exists": true
+   },
+   "%GEPETTO_TOOLS_ROOT%": {
+    "path": "D:\\Gepetto_Prod\\tools",
+    "source": "--tools-root",
+    "exists": true
+   },
+   "%GEPETTO_INSTANCE_ROOT%": {
+    "path": "D:\\Gepetto_Prod\\instance",
+    "source": "--instance-root",
+    "exists": true,
+    "files": {
+     "runtime.local.json": true,
+     "client_topology.local.json": true
+    }
+   }
+  },
+  "world_origins": {
+   "uv-world-root": "materialized-release",
+   "uv-world-device-agents": "unknown",
+   "uv-world-assessment": "materialized-release"
+  },
+  "child_envelope": {},
+  "host": "Gepetto",
+  "python": "3.14.10",
+  "status": "SUCCESS",
+  "row_count": 10,
+  "observation_status_counts": {
+   "ok": 19,
+   "source-unavailable": 3,
+   "parse-failed": 0,
+   "manager-failed": 0
+  },
+  "manager_failed_rows": [],
+  "world_checks": {
+   "uv-world-root": {
+    "lock-currency": "conforms",
+    "environment": "conforms",
+    "interpreter-conformity": "conforms"
+   },
+   "uv-world-device-agents": {
+    "lock-currency": "conforms",
+    "environment": "unknown",
+    "interpreter-conformity": "unknown"
+   },
+   "uv-world-assessment": {
+    "lock-currency": "conforms",
+    "environment": "conforms",
+    "interpreter-conformity": "conforms"
+   }
+  },
+  "direct_declaration_counts": {
+   "uv-world-root": {
+    "equal": 3,
+    "behind": 5,
+    "ahead": 0,
+    "incomparable": 0,
+    "unknown": 12
+   },
+   "uv-world-device-agents": {
+    "equal": 0,
+    "behind": 0,
+    "ahead": 0,
+    "incomparable": 0,
+    "unknown": 7
+   },
+   "uv-world-assessment": {
+    "equal": 3,
+    "behind": 10,
+    "ahead": 0,
+    "incomparable": 0,
+    "unknown": 5
+   }
+  },
+  "governed_runtimes": [
+   "root",
+   "device-agents",
+   "assessment"
+  ],
+  "embedded_capability_conformity": {
+   "sqlite": {
+    "root": "conforms",
+    "device-agents": "unknown",
+    "assessment": "conforms"
+   }
+  },
+  "watchlist_count": 3
+ },
+ "observations": [
+  {
+   "id": "uv-world-root",
+   "row_class": "uv-world",
+   "manager_ref": "uv",
+   "unmanaged_reason": null,
+   "acquisition_kind": "uv",
+   "version_scheme": "none",
+   "resolved_location": "D:\\Gepetto_Prod\\current",
+   "location_exists": true,
+   "installed_version": "3.14.10",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "pyproject.toml",
+     "field": "[project] dependencies and [dependency-groups]",
+     "value": null,
+     "resolved": false,
+     "note": "whole-file reference; no single value to read"
+    },
+    {
+     "source": "pyproject.toml",
+     "field": "[project] requires-python",
+     "value": ">=3.14,<3.15",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "pyproject.toml",
+     "field": "[tool.uv] required-version",
+     "value": ">=0.12.17",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "uv.lock",
+     "field": "resolved requires-python",
+     "value": "==3.14.*",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": ".python-version",
+     "field": "interpreter pin",
+     "value": "3.14.10",
+     "resolved": true,
+     "note": null
+    }
+   ],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "n/a",
+   "prereleases_seen": [],
+   "comparison_upstream": "manager-delegated",
+   "comparison_declared": "conforms",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "observed",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "uv project: no upstream release channel exists for a dependency environment (by design). Local state is observed separately \u2014 see world_state.",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-11-22T16:32:26.073382+00:00",
+   "world_state": {
+    "world_id": "root",
+    "world_root": "D:\\Gepetto_Prod\\current",
+    "world_root_exists": true,
+    "venv_python": "D:\\Gepetto_Prod\\current\\.venv\\Scripts\\python.exe",
+    "projection_command": [
+     "uv",
+     "tree",
+     "--frozen",
+     "--offline",
+     "--no-python-downloads",
+     "--project",
+     "D:\\Gepetto_Prod\\current",
+     "--python",
+     "D:\\Gepetto_Prod\\current\\.venv\\Scripts\\python.exe",
+     "--no-dev",
+     "--preview-features",
+     "json-output",
+     "--format",
+     "json"
+    ],
+    "projection_groups": [],
+    "projection_schema": "preview",
+    "lock_currency": {
+     "check": "lock-currency",
+     "verdict": "conforms",
+     "observation_status": "ok",
+     "detail": "uv export --locked exit 0: uv.lock is current for pyproject.toml",
+     "evidence": {}
+    },
+    "environment": {
+     "check": "environment",
+     "verdict": "conforms",
+     "observation_status": "ok",
+     "detail": "67/67 packages match the frozen-lock projection for groups [(none)] (origin materialized-release); nothing missing, nothing extraneous",
+     "evidence": {}
+    },
+    "interpreter_conformity": {
+     "check": "interpreter-conformity",
+     "verdict": "conforms",
+     "observation_status": "ok",
+     "detail": ".python-version pins 3.14.10; the environment's interpreter runs 3.14.10",
+     "evidence": {}
+    },
+    "environment_origin": {
+     "kind": "materialized-release",
+     "projection_flags": [
+      "--no-dev"
+     ],
+     "reason": "release v1.6.2 (manifest v1, materializer 7ec476f06b7c): synced by uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)",
+     "evidence": {}
+    }
+   },
+   "direct_declarations": [
+    {
+     "name": "fastapi",
+     "section": "[project] dependencies",
+     "group": null,
+     "extras": [],
+     "declared_specifier": ">=0.118.3",
+     "declaration_marker": null,
+     "declaration_source": "%GEPETTO_OS_ROOT%/pyproject.toml",
+     "index_resolution": "default-index",
+     "index_note": null,
+     "version_scheme": "pep440",
+     "installed_version": "0.162.0",
+     "latest_observed_version": "0.165.0",
+     "latest_release_date": "2026-11-18T19:15:37.076981Z",
+     "release_channel": "stable",
+     "prereleases_seen": [],
+     "comparison_upstream": "behind",
+     "distance": null,
+     "observation_status": "ok",
+     "upstream_note": "pypi simple api (PEP 691 JSON; stable only \u2014 prereleases and fully yanked releases recorded, never compared)",
+     "upstream_error": null,
+     "cache_age_seconds": null,
+     "observed_at": "2026-11-22T16:32:26.770729+00:00",
+     "upstream_liveness": null,
+     "environment_origin": "materialized-release",
+     "expected_installed": true
+    },
+    {
+     "name": "uvicorn",
+     "section": "[project] dependencies",
+     "group": null,
+     "extras": [
+      "standard"
+     ],
+     "declared_specifier": ">=0.38.0",
+     "declaration_marker": null,
+     "declaration_source": "%GEPETTO_OS_ROOT%/pyproject.toml",
+     "index_resolution": "default-index",
+     "index_note": null,
+     "version_scheme": "pep440",
+     "installed_version": "0.54.0",
+     "latest_observed_version": "0.54.0",
+     "latest_release_date": "2026-09-25T06:52:37.601479Z",
+     "release_channel": "stable",
+     "prereleases_seen": [],
+     "comparison_upstream": "equal",
+     "distance": null,
+     "observation_status": "ok",
+     "upstream_note": "pypi simple api (PEP 691 JSON; stable only \u2014 prereleases and fully yanked releases recorded, never compared)",
+     "upstream_error": null,
+     "cache_age_seconds": null,
+     "observed_at": "2026-11-22T16:32:26.770729+00:00",
+     "upstream_liveness": null,
+     "environment_origin": "materialized-release",
+     "expected_installed": true
+    }
+   ],
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "uv-world-device-agents",
+   "row_class": "uv-world",
+   "manager_ref": "uv",
+   "unmanaged_reason": null,
+   "acquisition_kind": "uv",
+   "version_scheme": "none",
+   "resolved_location": "D:\\Gepetto_Prod\\current/Gepetto/EC/device_agents",
+   "location_exists": true,
+   "installed_version": null,
+   "installed_probe_error": "binary not found: D:\\Gepetto_Prod\\current/Gepetto/EC/device_agents/.venv/Scripts/python.exe",
+   "declared_constraints": [
+    {
+     "source": "Gepetto/EC/device_agents/pyproject.toml",
+     "field": "[project] dependencies and [dependency-groups]",
+     "value": null,
+     "resolved": false,
+     "note": "whole-file reference; no single value to read"
+    },
+    {
+     "source": "Gepetto/EC/device_agents/pyproject.toml",
+     "field": "[project] requires-python",
+     "value": ">=3.14,<3.15",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/EC/device_agents/pyproject.toml",
+     "field": "[tool.uv] required-version",
+     "value": ">=0.12.17",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/EC/device_agents/uv.lock",
+     "field": "resolved requires-python",
+     "value": "==3.14.*",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/EC/device_agents/.python-version",
+     "field": "interpreter pin",
+     "value": "3.14.10",
+     "resolved": true,
+     "note": null
+    }
+   ],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "n/a",
+   "prereleases_seen": [],
+   "comparison_upstream": "manager-delegated",
+   "comparison_declared": "unknown",
+   "comparison_declared_reasons": [
+    "installed version unavailable"
+   ],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [
+    "installed-version probe failed: binary not found: D:\\Gepetto_Prod\\current/Gepetto/EC/device_agents/.venv/Scripts/python.exe"
+   ],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "observed",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "source-unavailable",
+   "upstream_note": "uv project: no upstream release channel exists for a dependency environment (by design). Local state is observed separately \u2014 see world_state.",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-11-22T16:32:35.081079+00:00",
+   "world_state": {
+    "world_id": "device-agents",
+    "world_root": "D:\\Gepetto_Prod\\current\\Gepetto\\EC\\device_agents",
+    "world_root_exists": true,
+    "venv_python": null,
+    "projection_command": [],
+    "projection_groups": [],
+    "projection_schema": null,
+    "lock_currency": {
+     "check": "lock-currency",
+     "verdict": "conforms",
+     "observation_status": "ok",
+     "detail": "uv export --locked exit 0: uv.lock is current for pyproject.toml",
+     "evidence": {}
+    },
+    "environment": {
+     "check": "environment",
+     "verdict": "unknown",
+     "observation_status": "source-unavailable",
+     "detail": "no expected set: the environment's origin is not evidenced \u2014 release.json evidences only the root environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
+     "evidence": {}
+    },
+    "interpreter_conformity": {
+     "check": "interpreter-conformity",
+     "verdict": "unknown",
+     "observation_status": "source-unavailable",
+     "detail": "no interpreter under D:\\Gepetto_Prod\\current\\Gepetto\\EC\\device_agents\\.venv: the environment cannot be asked what it runs",
+     "evidence": {}
+    },
+    "environment_origin": {
+     "kind": "unknown",
+     "projection_flags": [],
+     "reason": "release.json evidences only the root environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
+     "evidence": {}
+    }
+   },
+   "direct_declarations": [
+    {
+     "name": "fastapi",
+     "section": "[project] dependencies",
+     "group": null,
+     "extras": [],
+     "declared_specifier": ">=0.118.3",
+     "declaration_marker": null,
+     "declaration_source": "%GEPETTO_OS_ROOT%/Gepetto/EC/device_agents/pyproject.toml",
+     "index_resolution": "default-index",
+     "index_note": null,
+     "version_scheme": "pep440",
+     "installed_version": null,
+     "latest_observed_version": "0.165.0",
+     "latest_release_date": "2026-11-18T19:15:37.076981Z",
+     "release_channel": "stable",
+     "prereleases_seen": [],
+     "comparison_upstream": "unknown",
+     "distance": null,
+     "observation_status": "source-unavailable",
+     "upstream_note": "pypi simple api (PEP 691 JSON; stable only \u2014 prereleases and fully yanked releases recorded, never compared)",
+     "upstream_error": "fastapi is declared but not installed in this environment; environment origin unknown \u2014 release.json evidences only the root environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
+     "cache_age_seconds": 7.442354202270508,
+     "observed_at": "2026-11-22T16:32:35.267382+00:00",
+     "upstream_liveness": null,
+     "environment_origin": "unknown",
+     "expected_installed": true
+    },
+    {
+     "name": "uvicorn",
+     "section": "[project] dependencies",
+     "group": null,
+     "extras": [
+      "standard"
+     ],
+     "declared_specifier": ">=0.38.0",
+     "declaration_marker": null,
+     "declaration_source": "%GEPETTO_OS_ROOT%/Gepetto/EC/device_agents/pyproject.toml",
+     "index_resolution": "default-index",
+     "index_note": null,
+     "version_scheme": "pep440",
+     "installed_version": null,
+     "latest_observed_version": "0.54.0",
+     "latest_release_date": "2026-09-25T06:52:37.601479Z",
+     "release_channel": "stable",
+     "prereleases_seen": [],
+     "comparison_upstream": "unknown",
+     "distance": null,
+     "observation_status": "source-unavailable",
+     "upstream_note": "pypi simple api (PEP 691 JSON; stable only \u2014 prereleases and fully yanked releases recorded, never compared)",
+     "upstream_error": "uvicorn is declared but not installed in this environment; environment origin unknown \u2014 release.json evidences only the root environment (uv sync --frozen --no-dev (tools/release/materialize.ps1 step 4, manifest v1)); no release evidence states how an environment under D:\\Gepetto_Prod\\releases\\v1.6.2\\Gepetto\\EC\\device_agents was made",
+     "cache_age_seconds": 6.506700754165649,
+     "observed_at": "2026-11-22T16:32:35.267382+00:00",
+     "upstream_liveness": null,
+     "environment_origin": "unknown",
+     "expected_installed": true
+    }
+   ],
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "uv-world-assessment",
+   "row_class": "uv-world",
+   "manager_ref": "uv",
+   "unmanaged_reason": null,
+   "acquisition_kind": "uv",
+   "version_scheme": "none",
+   "resolved_location": "D:\\Gepetto_Prod\\current/Gepetto/E3/assessment",
+   "location_exists": true,
+   "installed_version": "3.14.10",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "Gepetto/E3/assessment/pyproject.toml",
+     "field": "[project] dependencies and [dependency-groups]",
+     "value": null,
+     "resolved": false,
+     "note": "whole-file reference; no single value to read"
+    },
+    {
+     "source": "Gepetto/E3/assessment/pyproject.toml",
+     "field": "[project] requires-python",
+     "value": ">=3.14,<3.15",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/E3/assessment/pyproject.toml",
+     "field": "[tool.uv] required-version",
+     "value": ">=0.12.17",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/E3/assessment/uv.lock",
+     "field": "resolved requires-python",
+     "value": "==3.14.*",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/E3/assessment/.python-version",
+     "field": "interpreter pin",
+     "value": "3.14.10",
+     "resolved": true,
+     "note": null
+    }
+   ],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "n/a",
+   "prereleases_seen": [],
+   "comparison_upstream": "manager-delegated",
+   "comparison_declared": "conforms",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "observed",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "uv project: no upstream release channel exists for a dependency environment (by design). Local state is observed separately \u2014 see world_state.",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-11-22T16:32:36.288348+00:00",
+   "world_state": {
+    "world_id": "assessment",
+    "world_root": "D:\\Gepetto_Prod\\current\\Gepetto\\E3\\assessment",
+    "world_root_exists": true,
+    "venv_python": "D:\\Gepetto_Prod\\current\\Gepetto\\E3\\assessment\\.venv\\Scripts\\python.exe",
+    "projection_command": [
+     "uv",
+     "tree",
+     "--frozen",
+     "--offline",
+     "--no-python-downloads",
+     "--project",
+     "D:\\Gepetto_Prod\\current\\Gepetto\\E3\\assessment",
+     "--python",
+     "D:\\Gepetto_Prod\\current\\Gepetto\\E3\\assessment\\.venv\\Scripts\\python.exe",
+     "--no-dev",
+     "--preview-features",
+     "json-output",
+     "--format",
+     "json"
+    ],
+    "projection_groups": [],
+    "projection_schema": "preview",
+    "lock_currency": {
+     "check": "lock-currency",
+     "verdict": "conforms",
+     "observation_status": "ok",
+     "detail": "uv export --locked exit 0: uv.lock is current for pyproject.toml",
+     "evidence": {}
+    },
+    "environment": {
+     "check": "environment",
+     "verdict": "violates",
+     "observation_status": "ok",
+     "detail": "157/157 packages match the frozen-lock projection for groups [(none)] (origin materialized-release); nothing missing, nothing extraneous",
+     "evidence": {}
+    },
+    "interpreter_conformity": {
+     "check": "interpreter-conformity",
+     "verdict": "conforms",
+     "observation_status": "ok",
+     "detail": ".python-version pins 3.14.10; the environment's interpreter runs 3.14.10",
+     "evidence": {}
+    },
+    "environment_origin": {
+     "kind": "materialized-release",
+     "projection_flags": [
+      "--no-dev"
+     ],
+     "reason": "release v1.6.2 (manifest v1, materializer 7ec476f06b7c): Assessment environment synced --no-dev beside the root (materialize.ps1 step 5b), listed in its tree_digest-bound inventory",
+     "evidence": {}
+    }
+   },
+   "direct_declarations": [
+    {
+     "name": "inspect-ai",
+     "section": "[project] dependencies",
+     "group": null,
+     "extras": [],
+     "declared_specifier": ">=0.3.277",
+     "declaration_marker": null,
+     "declaration_source": "%GEPETTO_OS_ROOT%/Gepetto/E3/assessment/pyproject.toml",
+     "index_resolution": "default-index",
+     "index_note": null,
+     "version_scheme": "pep440",
+     "installed_version": "0.3.286",
+     "latest_observed_version": "0.3.291",
+     "latest_release_date": "2026-11-17T22:08:25.433370Z",
+     "release_channel": "stable",
+     "prereleases_seen": [],
+     "comparison_upstream": "behind",
+     "distance": null,
+     "observation_status": "ok",
+     "upstream_note": "pypi simple api (PEP 691 JSON; stable only \u2014 prereleases and fully yanked releases recorded, never compared)",
+     "upstream_error": null,
+     "cache_age_seconds": null,
+     "observed_at": "2026-11-22T16:32:37.868585+00:00",
+     "upstream_liveness": null,
+     "environment_origin": "materialized-release",
+     "expected_installed": true
+    },
+    {
+     "name": "inspect-evals",
+     "section": "[project] dependencies",
+     "group": null,
+     "extras": [
+      "bfcl",
+      "ifeval",
+      "ifevalcode",
+      "math"
+     ],
+     "declared_specifier": ">=0.23.0",
+     "declaration_marker": null,
+     "declaration_source": "%GEPETTO_OS_ROOT%/Gepetto/E3/assessment/pyproject.toml",
+     "index_resolution": "default-index",
+     "index_note": null,
+     "version_scheme": "pep440",
+     "installed_version": "0.27.0",
+     "latest_observed_version": "0.29.0",
+     "latest_release_date": "2026-11-13T05:38:43.695257Z",
+     "release_channel": "stable",
+     "prereleases_seen": [],
+     "comparison_upstream": "behind",
+     "distance": null,
+     "observation_status": "ok",
+     "upstream_note": "pypi simple api (PEP 691 JSON; stable only \u2014 prereleases and fully yanked releases recorded, never compared)",
+     "upstream_error": null,
+     "cache_age_seconds": null,
+     "observed_at": "2026-11-22T16:32:37.868585+00:00",
+     "upstream_liveness": null,
+     "environment_origin": "materialized-release",
+     "expected_installed": true
+    }
+   ],
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "cargo-world-observer",
+   "row_class": "cargo-world",
+   "manager_ref": "rust-toolchain",
+   "unmanaged_reason": null,
+   "acquisition_kind": "cargo",
+   "version_scheme": "none",
+   "resolved_location": "D:\\Gepetto_Prod\\current/Gepetto/Epoptis/observer",
+   "location_exists": true,
+   "installed_version": "1.100.0",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "Gepetto/Epoptis/observer/Cargo.toml",
+     "field": "[dependencies] and their features",
+     "value": null,
+     "resolved": false,
+     "note": "whole-file reference; no single value to read"
+    },
+    {
+     "source": "Gepetto/Epoptis/observer/Cargo.lock",
+     "field": "lockfile format version",
+     "value": "4",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/Epoptis/observer/rust-toolchain.toml",
+     "field": "[toolchain] channel pin",
+     "value": "1.100.0",
+     "resolved": true,
+     "note": null
+    }
+   ],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "n/a",
+   "prereleases_seen": [],
+   "comparison_upstream": "manager-delegated",
+   "comparison_declared": "conforms",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "Cargo project: no upstream release channel exists for a dependency environment (by design). Its declarations are observed separately \u2014 see cargo_state.",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-11-22T16:32:56.867572+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": {
+    "applicability": "applicable",
+    "reason": null,
+    "fault": null,
+    "state": null,
+    "cache_population": null,
+    "crates": [
+     {
+      "name": "tokio",
+      "alias": null,
+      "kind": "normal",
+      "target": null,
+      "requirement": "1.54.1",
+      "locked": "1.54.1",
+      "locked_all": [
+       "1.54.1"
+      ],
+      "latest": "1.54.1",
+      "comparison": "equal",
+      "distance": null,
+      "license": "MIT",
+      "yanked": false,
+      "prereleases_seen": [],
+      "status": "ok",
+      "reason": null
+     },
+     {
+      "name": "tokio-util",
+      "alias": null,
+      "kind": "normal",
+      "target": null,
+      "requirement": "0.7.20",
+      "locked": "0.7.20",
+      "locked_all": [
+       "0.7.20"
+      ],
+      "latest": "0.7.20",
+      "comparison": "equal",
+      "distance": null,
+      "license": "MIT",
+      "yanked": false,
+      "prereleases_seen": [],
+      "status": "ok",
+      "reason": null
+     }
+    ]
+   },
+   "crate_facts": null
+  },
+  {
+   "id": "cargo-world-seed",
+   "row_class": "cargo-world",
+   "manager_ref": "rust-toolchain",
+   "unmanaged_reason": null,
+   "acquisition_kind": "cargo",
+   "version_scheme": "none",
+   "resolved_location": "D:\\Gepetto_Prod\\current/tools/rust/seed",
+   "location_exists": true,
+   "installed_version": "1.100.0",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "tools/rust/seed/Cargo.toml",
+     "field": "[dependencies] and their features",
+     "value": null,
+     "resolved": false,
+     "note": "whole-file reference; no single value to read"
+    },
+    {
+     "source": "tools/rust/seed/Cargo.lock",
+     "field": "lockfile format version",
+     "value": "4",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "tools/rust/seed/rust-toolchain.toml",
+     "field": "[toolchain] channel pin",
+     "value": "1.100.0",
+     "resolved": true,
+     "note": null
+    }
+   ],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "n/a",
+   "prereleases_seen": [],
+   "comparison_upstream": "manager-delegated",
+   "comparison_declared": "conforms",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "Cargo project: no upstream release channel exists for a dependency environment (by design). Its declarations are observed separately \u2014 see cargo_state.",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-11-22T16:33:27.562659+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": {
+    "applicability": "not-applicable",
+    "reason": "fixture: the project directory is absent",
+    "fault": null,
+    "state": null,
+    "cache_population": null,
+    "crates": null
+   },
+   "crate_facts": null
+  },
+  {
+   "id": "caddy",
+   "row_class": "vendor-binary",
+   "manager_ref": "winget",
+   "unmanaged_reason": null,
+   "acquisition_kind": "winget",
+   "version_scheme": "semver",
+   "resolved_location": "D:\\Gepetto_Prod\\current/Gepetto/EC/caddy/runtime",
+   "location_exists": true,
+   "installed_version": "2.11.7",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "Gepetto/setup.ps1",
+     "field": "$CaddyPinnedVersion (exact version provisioning pins to)",
+     "value": "$CaddyPinnedVersion = \"2.11.7\"",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/EC/caddy/README.md",
+     "field": "documented installed version",
+     "value": "- **Caddy Version:** v2.11.7",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/config/runtime.json",
+     "field": "paths.caddy_bin (location contract, not a version constraint)",
+     "value": "EC/caddy/runtime/caddy.exe",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "tools/release/caddy.lock",
+     "field": "release lock version (tools/release caddy.lock)",
+     "value": "\"version\": \"2.11.7\",",
+     "resolved": true,
+     "note": null
+    }
+   ],
+   "latest_observed_version": "2.11.9",
+   "latest_release_date": "2026-11-05T01:30:24Z",
+   "release_channel": "stable",
+   "prereleases_seen": [
+    "v2.11.0-beta.2",
+    "v2.11.0-beta.1",
+    "v2.10.0-beta.4",
+    "v2.10.0-beta.3",
+    "v2.10.0-beta.2",
+    "v2.10.0-beta.1",
+    "v2.9.0-beta.3",
+    "v2.9.0-beta.2",
+    "v2.8.0-rc.1",
+    "v2.8.0-beta.2",
+    "v2.8.0-beta.1"
+   ],
+   "comparison_upstream": "behind",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [
+    "only range expressions declared; ranges are not evaluated here"
+   ],
+   "distance": "patch",
+   "integrity": "not_pinned(archive)",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "observed",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "github releases (stable only; prereleases recorded, never compared)",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-11-22T16:32:19.916093+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "tunnel-client",
+   "row_class": "vendor-binary",
+   "manager_ref": null,
+   "unmanaged_reason": "manual-vendor-drop",
+   "acquisition_kind": "github-release",
+   "version_scheme": "semver",
+   "resolved_location": "D:\\Gepetto_Prod\\tools/OpenAITunnelclient",
+   "location_exists": true,
+   "installed_version": "0.0.19+01d67bb4da0d8359b808b4761f8db171ab682cd7",
+   "installed_probe_error": null,
+   "declared_constraints": [],
+   "latest_observed_version": "0.0.21",
+   "latest_release_date": "2026-11-14T18:25:22Z",
+   "release_channel": "stable",
+   "prereleases_seen": [
+    "v0.0.13-dev",
+    "v0.0.12-dev",
+    "v0.0.11-dev"
+   ],
+   "comparison_upstream": "behind",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [],
+   "distance": "patch",
+   "integrity": "not_pinned(archive)",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "github releases (stable only; prereleases recorded, never compared)",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-11-22T16:32:23.138517+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "rust-toolchain",
+   "row_class": "toolchain",
+   "manager_ref": null,
+   "unmanaged_reason": "external-manager-no-row",
+   "acquisition_kind": "rustup",
+   "version_scheme": "semver",
+   "resolved_location": "C:\\Users\\mirko/.rustup/toolchains/1.100.0-x86_64-pc-windows-msvc",
+   "location_exists": true,
+   "installed_version": "1.100.0",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "tools/rust/tool-pins.toml",
+     "field": "[toolchain] version pin (single owner of the Rust pins)",
+     "value": "1.100.0",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/Epoptis/observer/rust-toolchain.toml",
+     "field": "[toolchain] channel pin, Observer",
+     "value": "1.100.0",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "tools/rust/seed/rust-toolchain.toml",
+     "field": "[toolchain] channel pin, seed",
+     "value": "1.100.0",
+     "resolved": true,
+     "note": null
+    }
+   ],
+   "latest_observed_version": "1.100.0",
+   "latest_release_date": "2026-11-12",
+   "release_channel": "stable",
+   "prereleases_seen": [],
+   "comparison_upstream": "equal",
+   "comparison_declared": "conforms",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "static.rust-lang.org channel-rust-stable.toml [pkg.rust] version",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-11-22T16:32:18.145818+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "winget",
+   "row_class": "machine-layer",
+   "manager_ref": null,
+   "unmanaged_reason": "os-delivered",
+   "acquisition_kind": "os",
+   "version_scheme": "os-build",
+   "resolved_location": "C:\\Users\\mirko/AppData/Local/Microsoft/WindowsApps",
+   "location_exists": true,
+   "installed_version": "1.30.310",
+   "installed_probe_error": null,
+   "declared_constraints": [],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "n/a",
+   "prereleases_seen": [],
+   "comparison_upstream": "unknown",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "observed",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "source-unavailable",
+   "upstream_note": "os-delivered: no upstream release channel exists to query (by design, not a failure)",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-11-22T16:33:29.477586+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "uv",
+   "row_class": "toolchain",
+   "manager_ref": "winget",
+   "unmanaged_reason": null,
+   "acquisition_kind": "winget",
+   "version_scheme": "semver",
+   "resolved_location": "C:\\Users\\mirko/AppData/Local/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe",
+   "location_exists": true,
+   "installed_version": "0.13.9",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "pyproject.toml",
+     "field": "[tool.uv] required-version",
+     "value": ">=0.12.17",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/EC/device_agents/pyproject.toml",
+     "field": "[tool.uv] required-version",
+     "value": ">=0.12.17",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "Gepetto/E3/assessment/pyproject.toml",
+     "field": "[tool.uv] required-version",
+     "value": ">=0.12.17",
+     "resolved": true,
+     "note": null
+    }
+   ],
+   "latest_observed_version": "0.13.9",
+   "latest_release_date": null,
+   "release_channel": "stable",
+   "prereleases_seen": [],
+   "comparison_upstream": "equal",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [
+    "only range expressions declared; ranges are not evaluated here"
+   ],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "observed",
+   "on_deploy_path": "observed",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "winget upgrade: package absent from upgrade list (current)",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-11-22T16:32:17.938479+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  }
+ ],
+ "runtime_context": {
+  "governed_runtimes": [],
+  "host_inventory": [],
+  "embedded_capabilities": []
+ },
+ "watchlist": [],
+ "coverage": {
+  "covered_surfaces": [],
+  "explicitly_deferred": [],
+  "unresolved_discoveries": [],
+  "discovery_errors": [],
+  "conflicting_sources": []
+ }
+}

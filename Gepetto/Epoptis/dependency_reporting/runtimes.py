@@ -114,7 +114,7 @@ def read_declared_provenance(world_root: Path, repo_root: Path) -> list[dict[str
             "file-contents",
             pin,
             pin is not None,
-            None if pin is not None else "no .python-version in this world root",
+            None if pin is not None else "no .python-version in this project root",
         )
     )
 
@@ -130,8 +130,8 @@ def read_declared_provenance(world_root: Path, repo_root: Path) -> list[dict[str
             out.append(_provenance(source, key, None, False, f"unparsable TOML: {exc}"))
     else:
         for key, note in (
-            ("project.requires-python", "interpreter range this world's own contract accepts"),
-            ("tool.uv.required-version", "uv version this world requires of the tool that builds it"),
+            ("project.requires-python", "interpreter range this project's own contract accepts"),
+            ("tool.uv.required-version", "uv version this project requires of the tool that builds it"),
         ):
             value: Any = document
             for part in key.split("."):
@@ -194,7 +194,7 @@ def observe_governed_runtimes(
             "row_id": row["id"],
             "runtime_kind": GOVERNED_RUNTIME_KIND,
             "authority": (
-                "authoritative Gepetto runtime for this world (BL-132 AP-4): what code in this world actually "
+                "authoritative Gepetto runtime for this environment (BL-132 AP-4): what code in this environment actually "
                 "runs under, and the only context a runtime-bundled capability is read from"
             ),
             "world_root": str(world_root) if world_root else None,
@@ -213,7 +213,7 @@ def observe_governed_runtimes(
         }
 
         if world_root is None or not world_root.is_dir():
-            entry["observation_error"] = f"world root does not exist: {world_root}"
+            entry["observation_error"] = f"project root does not exist: {world_root}"
             out.append(entry)
             continue
 
@@ -221,7 +221,7 @@ def observe_governed_runtimes(
         interpreter = venv_python(world_root / ".venv")
         if interpreter is None:
             entry["observation_error"] = (
-                f"no interpreter under {world_root / '.venv'}: this world cannot be asked what it runs"
+                f"no interpreter under {world_root / '.venv'}: this environment cannot be asked what it runs"
             )
             out.append(entry)
             continue
@@ -300,7 +300,7 @@ def observe_host_inventory(
         if is_governed:
             conflicts.append(
                 f"row {row_id!r} is categorised as {HOST_INVENTORY_CATEGORY} but its probe binary resolves to "
-                f"{located}, which is a governed world interpreter; the row's installed_version is therefore not "
+                f"{located}, which is a governed environment interpreter; the row's installed_version is therefore not "
                 f"host truth on this run ({resolution})"
             )
 

@@ -152,24 +152,24 @@ def _world_section(observations: list[dict[str, Any]]) -> list[str]:
     if not worlds:
         return []
 
-    out = ["## uv world state — three independent checks per world", ""]
+    out = ["## uv project state — three independent checks per project", ""]
     out.append(
         "Lock currency, environment population and interpreter conformity are observed separately and reported "
-        "separately: a world can hold two of them and break the third, and collapsing them into one verdict is how "
-        "a world gets reported as healthy without a single package being looked at."
+        "separately: an environment can hold two of them and break the third, and collapsing them into one verdict is how "
+        "an environment gets reported as healthy without a single package being looked at."
     )
     out.append("")
     out.append(
-        "**This table is a lossy view.** A conforming world renders as one line — the package names are in "
-        "`latest.json`, which is complete. A world only expands to individual packages below where it diverges."
+        "**This table is a lossy view.** A conforming environment renders as one line — the package names are in "
+        "`latest.json`, which is complete. An environment only expands to individual packages below where it diverges."
     )
     out.append("")
     out.append(
-        "The expected projection follows each world's evidenced origin (`release.json` or `.git` at the observed "
+        "The expected projection follows each environment's evidenced origin (`release.json` or `.git` at the observed "
         "root), never its installed packages; an origin nothing evidences leaves the environment `unknown`."
     )
     out.append("")
-    out.append("| world | origin | groups projected | lock currency | environment | interpreter | corroboration |")
+    out.append("| project | origin | groups projected | lock currency | environment | interpreter | corroboration |")
     out.append("|---|---|---|---|---|---|---|")
     for o in sorted(worlds, key=lambda x: x["id"]):
         state = o["world_state"]
@@ -227,7 +227,7 @@ def _runtime_context_section(report: dict[str, Any]) -> list[str]:
 
     out = ["## Runtime context — the interpreters that run this system, and what ships inside them", ""]
     out.append(
-        "A governed runtime is what code in that world actually executes under. A host interpreter is inventory: "
+        "A governed runtime is what code in that environment actually executes under. A host interpreter is inventory: "
         "it exists on the machine, and nothing here is derived from it. Every capability version below was read "
         "inside a governed interpreter."
     )
@@ -235,9 +235,9 @@ def _runtime_context_section(report: dict[str, Any]) -> list[str]:
 
     runtimes = context.get("governed_runtimes") or []
     if runtimes:
-        out.append("### Governed runtimes — one per uv world")
+        out.append("### Governed runtimes — one per uv project")
         out.append("")
-        out.append("| world | interpreter version | implementation | venv | interpreter | status |")
+        out.append("| project | interpreter version | implementation | venv | interpreter | status |")
         out.append("|---|---|---|---|---|---|")
         for runtime in runtimes:
             reason = _mark(_STATUS_MARK, runtime["observation_status"])
@@ -295,7 +295,7 @@ def _runtime_context_section(report: dict[str, Any]) -> list[str]:
             "one is named, otherwise from the consuming code itself — and the source is stated per capability below."
         )
         out.append("")
-        out.append("| capability | provider | consumers | declared floor | world | version | bundled | conformity |")
+        out.append("| capability | provider | consumers | declared floor | project | version | bundled | conformity |")
         out.append("|---|---|---|---|---|---|---|---|")
         for capability in capabilities:
             evidence = capability["evidence"]
@@ -392,10 +392,10 @@ def _declaration_section(observations: list[dict[str, Any]]) -> list[str]:
 
     out = ["## Direct declarations — upstream axis", ""]
     out.append(
-        "Only direct declarations are observed upstream: the lines written in each world's `pyproject.toml`. "
+        "Only direct declarations are observed upstream: the lines written in each project's `pyproject.toml`. "
         "Transitive packages carry no upstream verdict at all — they are resolved to satisfy these declarations "
         "and pinned by `uv.lock`, so nothing about them is independently upgradable. Their installed state is "
-        "observed above, under world state."
+        "observed above, under environment state."
     )
     out.append("")
     out.append(
@@ -590,7 +590,7 @@ def _cargo_section(observations: list[dict[str, Any]]) -> list[str]:
     tools = [o for o in observations if o.get("crate_facts") is not None or o["row_class"] == "cargo-tool"]
     if not worlds and not tools:
         return []
-    out = ["## Cargo worlds and Rust rows", ""]
+    out = ["## Cargo projects and Rust rows", ""]
     for o in sorted(worlds, key=lambda x: x["id"]):
         cargo = o["cargo_state"]
         out.append(f"### `{o['id']}`")

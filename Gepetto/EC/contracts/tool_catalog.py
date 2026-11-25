@@ -1,7 +1,9 @@
 """Tool catalog -- one semantics, two channel projections.
 
 The worker channel (local LLMs via the S1 HTTP tools) exposes 16 tools; the
-MCP channel (cloud AI) exposes 17 -- additionally the internal poll tool.
+MCP channel (cloud AI) exposes 17 -- additionally the internal poll tool. Two
+further entries (cluster ``observer_control``, BL-192 AP-6b) are on neither
+channel: they are realized only by S1 operator routes (``operator_route``).
 Channel membership and the channel-native description text both live here so the
 two adapters can no longer drift on tool text.
 
@@ -23,6 +25,15 @@ MCP = "mcp"
 # is owned by capability_manifest (CLUSTER_FILE_ACCESS / declared_clusters()),
 # which validates each entry against it at import; the catalog stays a leaf.
 _FILE_ACCESS = "file_access"
+# The Observer control cluster: operator-route actions only.
+_OBSERVER_CONTROL = "observer_control"
+
+# The Observer's scope and mode vocabulary (Epoptis observer control pipe).
+# `development` is lane_1 + lane_2; `all` is every configured environment of
+# the Observer. The executor's SCOPES must equal this (bound in EC/file_service/tests/test_observer_control_governed.py).
+_OBSERVER_SCOPES = ("production", "lane_1", "lane_2", "development", "all")
+_OBSERVER_MODES = ("normal", "recovery")
+_OBSERVER_CADENCES = ("No", "Daily", "Weekly", "Monthly")
 
 
 # --- facet payloads: constraint VALUES are imported, never re-typed ---------
@@ -92,6 +103,11 @@ def _enum(name: str) -> dict[str, tuple[str, ...]]:
 #                       tests/test_d10_canonical_text.py.
 #   mcp_hint            "read_only" | "write" | "destructive"
 #   mcp_brevity_exempt  True for the poll tool whose docstring documents a protocol
+#   actions             explicit action names (only entries outside the file
+#                       vocabulary declare them: the observer_control pair)
+#   operator_route      (method, path) of the S1 operator route that realizes
+#                       the entry; such an entry has no channel and no
+#                       http_endpoint (capability_manifest validates that)
 _CATALOG: dict[str, dict[str, Any]] = {
     "access_list": {
         "channels": (WORKER, MCP),
@@ -488,6 +504,65 @@ _CATALOG: dict[str, dict[str, Any]] = {
         ),
         "mcp_hint": "read_only",
         "mcp_brevity_exempt": True,
+    },
+    # --- observer_control: operator routes only ----------------
+    # Neither the worker nor the MCP channel carries these entries, and they
+    # have no fileops route: the S1 operator routes below are their only
+    # realization, behind the operator check and the capability gate. Their
+    # parameters carry no description: no model ever reads them (the comms
+    # harness's catalog sweep counts only model-facing text); the S1 DTO and
+    # fact sheet document the fields.
+    "observer_request_scan": {
+        "channels": (),
+        "cluster": _OBSERVER_CONTROL,
+        "special": False,
+        "actions": ("request_scan",),
+        "http_endpoint": None,
+        "http_method": None,
+        "operator_route": ("POST", "/ops/observer/request-scan"),
+        "governance_fields": ["client_id"],
+        "worker_description": None,
+        "parameters": {
+            "scope": {
+                "type": "string",
+                "enum": _OBSERVER_SCOPES,
+            },
+            "mode": {
+                "type": "string",
+                "enum": _OBSERVER_MODES,
+            },
+        },
+        "required": ["scope", "mode"],
+        "mcp_docstring": "Request one Observer scan of a scope through the operator route.",
+        "mcp_hint": "write",
+    },
+    "observer_configure_schedule": {
+        "channels": (),
+        "cluster": _OBSERVER_CONTROL,
+        "special": False,
+        "actions": ("configure_schedule",),
+        "http_endpoint": None,
+        "http_method": None,
+        "operator_route": ("POST", "/ops/observer/configure-schedule"),
+        "governance_fields": ["client_id"],
+        "worker_description": None,
+        "parameters": {
+            "scope": {
+                "type": "string",
+                "enum": _OBSERVER_SCOPES,
+            },
+            "cadence": {
+                "type": "string",
+                "enum": _OBSERVER_CADENCES,
+            },
+            "guard": {
+                "type": "string",
+                "default": "",
+            },
+        },
+        "required": ["scope", "cadence"],
+        "mcp_docstring": "Set the Observer schedule of a scope through the operator route.",
+        "mcp_hint": "write",
     },
 }
 

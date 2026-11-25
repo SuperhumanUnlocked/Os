@@ -1393,13 +1393,14 @@ test('AP-4c-2 entry: boot renders the shell, mounts Chat and starts the one stor
 
     // X-3a: Home is the rail's first item; this host has no sessionStorage, so the
     // E25 rule cannot tell a new start and restores the last view (Chat) as before.
-    assert.deepEqual(host.tabs.children.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch']);
-    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['Home', 'Chat', 'Governance', 'RuntimeLaunch'], 'X-1: the rail says "Chat" only');
+    assert.deepEqual(host.tabs.children.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch', 'guards']);
+    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['Home', 'Chat', 'Governance', 'RuntimeLaunch', 'Epoptis Observer'], 'X-1: the rail says "Chat" only');
     const wrappers = host.content.children.filter((c) => c.className === 'panel-wrapper');
-    assert.deepEqual(wrappers.map((w) => w.style.display), ['none', '', 'none', 'none'], 'only the active view shows');
+    assert.deepEqual(wrappers.map((w) => w.style.display), ['none', '', 'none', 'none', 'none'], 'only the active view shows');
     assert.ok(host.tabs.children[1].classList.contains('active'));
     assert.ok(wrappers[1].children.length > 0, 'the Chat view mounted into its wrapper');
-    assert.equal(wrappers[0].children.length + wrappers[2].children.length + wrappers[3].children.length, 0, 'nothing else mounted');
+    assert.equal(wrappers[0].children.length + wrappers[2].children.length + wrappers[3].children.length
+      + wrappers[4].children.length, 0, 'nothing else mounted');
 
     assert.deepEqual(calls, { hydrate: 1, startPolling: 1 });
     const loops = Array.from(host.intervals.entries()).filter(([, t]) => t.ms === f.STORE_POLL_MS);
@@ -2286,10 +2287,10 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
     assert.equal(by('system-label').textContent, 'Online');
 
     const tabs = by('service-tabs').children;
-    assert.deepEqual(tabs.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch']);
+    assert.deepEqual(tabs.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch', 'guards']);
     assert.deepEqual(tabs.map((t) => t.attributes['aria-label']), tabs.map((t) => t.textContent),
       'each rail item keeps an accessible name');
-    assert.equal(by('service-content').children.filter((c) => c.className === 'panel-wrapper').length, 4);
+    assert.equal(by('service-content').children.filter((c) => c.className === 'panel-wrapper').length, 5);
 
     const calls = [];
     const real = booted.app.navigation.navigate.bind(booted.app.navigation);
@@ -3453,7 +3454,7 @@ test('AP-X-1 I1 (F185-73): every sheet and wordmark URL in index.html carries ?v
   assert.notEqual(build, PREVIOUS_BUILD, 'the release bumped uiBuild');
   const markup = html.replace(/<!--[\s\S]*?-->/g, '');
   const sheets = [...markup.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
-  assert.equal(sheets.length, 8, 'the eight sheets (X-3a: + home.css)');
+  assert.equal(sheets.length, 9, 'the nine sheets (X-3a: + home.css; BL-192 AP-7: + guards.css)');
   const img = (/<img\b[^>]*>/.exec(markup) || [''])[0];
   const assets = [(/\bsrc="([^"]+)"/.exec(img) || [])[1],
     ...((/\bsrcset="([^"]+)"/.exec(img) || [])[1] || '').split(',').map((s) => s.trim().split(/\s+/)[0])];
@@ -3481,7 +3482,8 @@ test('AP-X-1 I1: the Os avatar symbol is versioned at runtime with the config\'s
 
 test('AP-X-1 I7: the rail says "Chat" only, before and after the client name loads; no rename read', async () => {
   const { RAIL_TITLES } = await entryModule;
-  assert.deepEqual(RAIL_TITLES, { home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch' });
+  assert.deepEqual(RAIL_TITLES, { home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch',
+    guards: 'Epoptis Observer' });
   const entry = fs.readFileSync(path.join(__dirname, '..', 'app', 'entry.js'), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
   assert.ok(!/getClientSettings|chatTitle|display_name/.test(entry), 'the post-load rename path is gone');
 });
@@ -3515,7 +3517,7 @@ const HOME_UNKNOWN = {
   pending: { completeness: 'unknown', text: '?', hidden: false },
 };
 
-test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line and three tiles; each tile navigates once', async () => {
+test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line and one tile per rail view (BL-192 WO-7-I: + Epoptis Observer); each tile navigates once', async () => {
   const { createHomeView, HOME_TILES, HOME_VIEW_ID } = await homeModule;
   const { HOME_TARGET } = await shellModule;
   assert.equal(HOME_VIEW_ID, 'home');
@@ -3536,9 +3538,10 @@ test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line 
   const tiles = cvByClass(root, 'os-home-tile');
   assert.deepEqual(tiles.map((t) => [t.tagName, t.attributes.type, t.attributes['data-target'], cvText(t.children[0])]),
     [['button', 'button', 'chat', 'Chat'], ['button', 'button', 'governance', 'Governance'],
-      ['button', 'button', 'runtime-launch', 'Runtime']], 'three native buttons: Enter and Space click them');
+      ['button', 'button', 'runtime-launch', 'Runtime'], ['button', 'button', 'guards', 'Epoptis Observer']],
+    'four native buttons: Enter and Space click them');
   assert.ok(tiles.every((t) => ` ${t.className} `.includes(' os-card ')), 'elev-1 tiles (the shared card)');
-  assert.deepEqual(HOME_TILES.map((t) => t.id), ['chat', 'governance', 'runtime-launch']);
+  assert.deepEqual(HOME_TILES.map((t) => t.id), ['chat', 'governance', 'runtime-launch', 'guards'], 'in the rail order');
   for (const [i, tile] of tiles.entries()) {
     assert.equal(tile.listenerCount('click'), 1);
     tile.dispatch('click');
@@ -3546,7 +3549,7 @@ test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line 
     assert.deepEqual(calls, HOME_TILES.slice(0, i + 1).map((t) => t.id), `${tile.attributes['data-target']}: one navigate`);
   }
   const buttons = cvFind(root, (n) => n.tagName === 'button');
-  assert.equal(buttons.length, 3, 'informational: no action beyond the three tiles');
+  assert.equal(buttons.length, 4, 'informational: no action beyond the four tiles');
 
   view.activate();
   view.dispose();
@@ -3643,7 +3646,7 @@ test('AP-X-3a E25: a new start opens Home and sets the per-tab flag; a reload re
     assert.deepEqual(first.host.tabs.children.map((t) => t.attributes['data-panel-id'])[0], 'home', 'Home is the first rail item');
     assert.ok(first.host.tabs.children[0].classList.contains('active'), 'Home is active like any view');
     assert.equal(first.host.tabs.children[0].attributes['aria-label'], 'Home');
-    assert.deepEqual(first.wrappers.map((w) => w.style.display), ['', 'none', 'none', 'none']);
+    assert.deepEqual(first.wrappers.map((w) => w.style.display), ['', 'none', 'none', 'none', 'none']);
     assert.ok(first.wrappers[0].children.length > 0, 'Home mounted into its wrapper');
     assert.equal(first.wrappers[1].children.length, 0, 'Chat was not mounted on a Home start');
     // The operator moves on; the existing key records it, as before.
@@ -3728,12 +3731,12 @@ test('AP-X-3a header: the wordmark is the Home button (accessible name, native b
   assert.ok(!/tabindex="-1"|aria-disabled/.test(button), 'focusable and enabled');
 });
 
-test('AP-X-3a D5a: eight sheets, all tokens-only; home.css lays out on the app background, waves are the token (<= .5, no pointer, no motion)', () => {
+test('AP-X-3a D5a: nine sheets, all tokens-only; home.css lays out on the app background, waves are the token (<= .5, no pointer, no motion)', () => {
   const ui = path.join(__dirname, '..', '..');
   const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
   const linked = [...html.matchAll(/<link rel="stylesheet" href="css\/([^"?]+)\?v=[^"]+">/g)].map((m) => m[1]);
   assert.deepEqual(linked, ['tokens.css', 'base.css', 'components.css', 'shell.css', 'chat.css', 'runtime-launch.css',
-    'governance.css', 'home.css'], 'tokens first, home.css linked once, versioned');
+    'governance.css', 'home.css', 'guards.css'], 'tokens first, home.css and guards.css linked once, versioned');
   const dir = path.join(ui, 'css');
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.css')).sort(), [...linked].sort(), 'every sheet is linked');
   for (const sheet of linked.filter((f) => f !== 'tokens.css')) {
@@ -3910,7 +3913,7 @@ test('AP-X-3c dismiss: every "×" icon button in the served UI wears the shared 
   const ui = path.join(__dirname, '..', '..');
   const read = (rel) => fs.readFileSync(path.join(ui, rel), 'utf8');
   const sources = ['js/views/governance/governance-view.js', 'js/views/runtime/runtime-view.js',
-    'js/views/chat/chat-view.js', 'js/app/approval-card.js'];
+    'js/views/chat/chat-view.js', 'js/app/approval-card.js', 'js/views/guards/guards-view.js'];
   const found = [];
   for (const rel of sources) {
     const code = read(rel).replace(/^\s*(\/\/|\*).*$/gm, '');

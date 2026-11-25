@@ -14,6 +14,7 @@ from Gepetto.EC.bootstrap.report import CampaignReport
 from Gepetto.EC.bootstrap.tests.support import (
     ACCESS_PORT,
     CADDY_PORT,
+    EPOPTIS_PORT,
     M2_PORT,
     ROUTER_PORT,
     WORKERBEE_PORT,
@@ -43,6 +44,7 @@ PORTS = {
     "workerbee": WORKERBEE_PORT,
     "m2": M2_PORT,
     "caddy": CADDY_PORT,
+    "epoptis": EPOPTIS_PORT,
 }
 
 
@@ -124,6 +126,32 @@ class RecordingStop:
         return StopResult(ok=True, kind=StopKind.GRACEFUL, reason="stopped", port=port)
 
 
+class RecordingCommandStop:
+    """Fake `stop_with_command`: the declared stop command's STOP path."""
+
+    def __init__(self, *, ok=True):
+        self.calls: list[tuple[int, str, tuple[str, ...]]] = []
+        self.ok = ok
+
+    def __call__(self, port, signature, command, **kwargs):
+        self.calls.append((port, signature, tuple(command)))
+        if not self.ok:
+            return StopResult(
+                ok=False,
+                kind=StopKind.FAILED,
+                reason="stop command exited 5: not ended within 30 s",
+                port=port,
+                command_exit=5,
+            )
+        return StopResult(
+            ok=True,
+            kind=StopKind.ALREADY_ABSENT,
+            reason="stop command exited 4",
+            port=port,
+            command_exit=4,
+        )
+
+
 def engine(
     tmp_path,
     *,
@@ -133,6 +161,7 @@ def engine(
     reuse=None,
     config=None,
     guard_factory=None,
+    command_stop=None,
 ):
     return MainHostOperations(
         logs_dir=tmp_path,
@@ -140,6 +169,7 @@ def engine(
         observe=observe or (lambda context, facts=None: all_free()),
         start_campaign=start or RecordingStart(),
         stop_leaf=stop or RecordingStop(),
+        stop_with_command=command_stop or RecordingCommandStop(),
         prove_reuse=reuse or (lambda port, host="127.0.0.1": ResourceProof(port, True, "ok")),
         guard_factory=guard_factory,
     )
@@ -242,13 +272,18 @@ class TestStop:
 
     def test_expected_live_uses_stop_leaf_in_reverse_inventory_order(self, tmp_path):
         stop = RecordingStop()
+        command_stop = RecordingCommandStop()
         result = engine(
             tmp_path,
             observe=lambda context, facts=None: observations(present=MANAGED),
             stop=stop,
+            command_stop=command_stop,
         ).stop()
         assert result.ok
-        assert [port for port, _sig in stop.calls] == [PORTS[identity] for identity in reversed(MANAGED)]
+        # A fact that declares a stop command goes through that path instead.
+        generic = [i for i in MANAGED if not fact_for(i).lifecycle.stop_command]
+        assert [port for port, _sig in stop.calls] == [PORTS[identity] for identity in reversed(generic)]
+        assert [port for port, _sig, _cmd in command_stop.calls] == [EPOPTIS_PORT]
         assert all(item.state is LifecycleState.STOPPED for item in result.services)
 
     def test_partial_scope_stop_order_is_inventory_reverse(self, tmp_path):
@@ -535,3 +570,155 @@ def test_without_a_config_the_lock_dir_is_the_crash_log_dir(tmp_path, monkeypatc
     assert lock_dir == crash_log_dir() == tmp_path.resolve() / "Gepetto" / "log"
     checkout = Path(operations_mod.__file__).resolve().parents[3]
     assert checkout not in lock_dir.parents
+
+
+# --- BL-192 AP-8 WO-8-D: an isolated member never holds the others ---------
+#
+# Failure mechanisms these tables catch: an isolated member's foreign or
+# unverifiable port refusing the whole STOP/RESTART (the others wrongly
+# refused), its stop command run against a foreign owner, its failed stop
+# failing the others or holding their START, and a clean exit hiding it.
+
+ISOLATED = tuple(i for i in MANAGED if fact_for(i).lifecycle.isolated)
+HELD = tuple(i for i in MANAGED if i not in ISOLATED)
+
+
+def _isolated_unobserved():
+    batch = observations(present=HELD)
+    ports = {port: item for port, item in batch.ports.items() if port not in {PORTS[i] for i in ISOLATED}}
+    return CampaignObservations(ports=ports, evidence=batch.evidence)
+
+
+_STOP_ROWS = {
+    # id: (scope, observation, command ok, exit, generic stop ports, command calls, isolated state, isolated cause)
+    "full-isolated-foreign": (
+        (), lambda: observations(present=HELD, foreign=ISOLATED), True,
+        ExitClass.DEGRADED, tuple(reversed(HELD)), 0, LifecycleState.CONFLICT, "UNTOUCHED",
+    ),
+    "full-isolated-unobserved": (
+        (), _isolated_unobserved, True,
+        ExitClass.DEGRADED, tuple(reversed(HELD)), 0, LifecycleState.UNKNOWN, "UNTOUCHED",
+    ),
+    "full-isolated-not-stopped": (
+        (), lambda: observations(present=MANAGED), False,
+        ExitClass.DEGRADED, tuple(reversed(HELD)), 1, LifecycleState.FAILED, "FAILED",
+    ),
+    "full-isolated-stopped": (
+        (), lambda: observations(present=MANAGED), True,
+        ExitClass.SUCCESS, tuple(reversed(HELD)), 1, LifecycleState.STOPPED, "ALREADY_ABSENT",
+    ),
+    "targeted-isolated-foreign": (
+        ISOLATED, lambda: observations(foreign=ISOLATED), True,
+        ExitClass.DEGRADED, (), 0, LifecycleState.CONFLICT, "UNTOUCHED",
+    ),
+    "targeted-isolated-not-stopped": (
+        ISOLATED, lambda: observations(present=ISOLATED), False,
+        ExitClass.DEGRADED, (), 1, LifecycleState.FAILED, "FAILED",
+    ),
+    "targeted-isolated-absent-runs-command-once": (
+        ISOLATED, lambda: observations(), True,
+        ExitClass.SUCCESS, (), 1, LifecycleState.STOPPED, "ALREADY_ABSENT",
+    ),
+}
+
+
+class TestIsolatedStop:
+    @pytest.mark.parametrize("row", list(_STOP_ROWS), ids=list(_STOP_ROWS))
+    def test_isolated_member_is_reported_and_never_holds_the_others(self, tmp_path, row):
+        scope, batch, command_ok, exit_class, generic, commands, state, cause = _STOP_ROWS[row]
+        stop = RecordingStop()
+        command_stop = RecordingCommandStop(ok=command_ok)
+        result = engine(
+            tmp_path,
+            observe=lambda context, facts=None: batch(),
+            stop=stop,
+            command_stop=command_stop,
+        ).stop(scope)
+        by_id = {item.service_id: item for item in result.services}
+        assert result.exit_class is exit_class
+        assert result.exit_code == exit_class.exit_code
+        assert [port for port, _sig in stop.calls] == [PORTS[i] for i in generic]
+        assert len(command_stop.calls) == commands
+        for identity in generic:
+            assert by_id[identity].state is LifecycleState.STOPPED
+        for identity in ISOLATED:
+            assert by_id[identity].state is state
+            assert by_id[identity].cause == cause
+        if exit_class is ExitClass.DEGRADED:
+            assert result.cause == operations_mod.ISOLATED_NOT_STOPPED
+            assert all(identity in result.detail for identity in ISOLATED)
+        if not command_ok:
+            assert "close its pane" in result.detail
+
+    def test_a_held_member_failure_still_fails_the_stop(self, tmp_path):
+        # The five keep today's rule: their refusal wins over an isolated problem.
+        stop = RecordingStop()
+        command_stop = RecordingCommandStop()
+        result = engine(
+            tmp_path,
+            observe=lambda context, facts=None: observations(foreign=(HELD[0], *ISOLATED)),
+            stop=stop,
+            command_stop=command_stop,
+        ).stop()
+        assert result.exit_class is ExitClass.FAILED
+        assert result.cause == "REFUSED"
+        assert stop.calls == [] and command_stop.calls == []
+
+
+def _two(first, second):
+    calls = {"n": 0}
+
+    def observe(context, facts=None):
+        batch = first if calls["n"] == 0 else second
+        calls["n"] += 1
+        return batch()
+
+    return observe
+
+
+def _reuse_except(ports):
+    return lambda port, host="127.0.0.1": ResourceProof(port, port not in ports, "held" if port in ports else "ok")
+
+
+_RESTART_ROWS = {
+    # id: (scope, observe, command ok, reuse)
+    "isolated-not-stopped-and-still-present": (
+        (), _two(lambda: observations(present=MANAGED), lambda: observations(present=ISOLATED)), False, None,
+    ),
+    "isolated-foreign-before-and-after": (
+        (), _two(lambda: observations(present=HELD, foreign=ISOLATED), lambda: observations(foreign=ISOLATED)), True, None,
+    ),
+    "isolated-port-not-reusable": (
+        (), _two(lambda: observations(present=MANAGED), lambda: observations()), True,
+        _reuse_except({PORTS[i] for i in ISOLATED}),
+    ),
+    "targeted-isolated-not-stopped": (
+        ISOLATED, _two(lambda: observations(present=ISOLATED), lambda: observations(present=ISOLATED)), False, None,
+    ),
+}
+
+
+class TestIsolatedRestart:
+    @pytest.mark.parametrize("row", list(_RESTART_ROWS), ids=list(_RESTART_ROWS))
+    def test_isolated_member_never_holds_the_start_of_the_others(self, tmp_path, row):
+        scope, observe, command_ok, reuse = _RESTART_ROWS[row]
+        start = RecordingStart()
+        result = engine(
+            tmp_path,
+            observe=observe,
+            start=start,
+            reuse=reuse,
+            command_stop=RecordingCommandStop(ok=command_ok),
+        ).restart(scope)
+        expected = scope or MANAGED
+        assert [call["facts"] for call in start.calls] == [tuple(expected)]
+        assert start.calls[0]["lock_held"] is True
+        assert result.steps == ("OBSERVE", "STOP", "OBSERVE", "START")
+        if row == "isolated-port-not-reusable":
+            # STOP was clean; START decides the isolated member's port alone.
+            assert result.exit_class is ExitClass.SUCCESS
+        else:
+            # START found every member READY, but the isolated one was not stopped.
+            assert result.exit_class is ExitClass.DEGRADED
+            assert result.cause == operations_mod.ISOLATED_NOT_STOPPED
+            assert any(i in warning for warning in result.warnings for i in ISOLATED)

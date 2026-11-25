@@ -377,8 +377,10 @@ def test_descriptors_mirror_the_manifest():
     assert descs["access_read_multi"].actions == {"read_multi"}
     assert {d.cluster for d in descs.values()} == set(declared_clusters())
     projection = CapabilityProjection(None, descs)
-    assert projection.clusters() == ("file_access",)
+    assert projection.clusters() == ("file_access", "observer_control")
     assert projection.declared_kinds("file_access") == frozenset({"read", "write"})
+    # Without the HTTP composition's injected kinds observer_control grants nothing.
+    assert projection.declared_kinds("observer_control") == frozenset()
 
 
 def test_startup_check_valid_and_invalid(env, caplog):
@@ -403,6 +405,27 @@ def test_startup_check_valid_and_invalid(env, caplog):
     assert len(warnings) == 1 and "2 grant(s)" in warnings[0].getMessage()
     # An undeclared grant is never looked up: the call stays governed by file_access.
     assert gate.precheck(A, "read", channel="http").cluster == "file_access"
+
+
+def test_startup_check_skips_a_cluster_this_composition_gives_no_kinds(env, caplog):
+    """`observer_control` routes outside REGISTRY: without injected kinds (MCP)
+    its grants cannot be judged and are not reported, and they still grant
+    nothing there; with the HTTP composition's kinds a wrong kind is reported."""
+    env["tooling"].set_grant(A, "observer_control", "request_scan", "auto", actor="t")
+    clients = MKStore(env["gov"]).list_clients()
+    descs = descriptors_from_manifest(MANIFEST)
+    assert grant_declaration_issues(clients, descs) == []
+    with caplog.at_level(logging.WARNING, logger=cg.__name__):
+        compose_capability_gate(
+            store=MKStore(env["gov"]), session_store=env["sessions"],
+            session_request_store=env["requests"], pending_store=env["hub"].store,
+            manifest=MANIFEST,
+        )
+    assert [r for r in caplog.records if r.name == cg.__name__] == []
+    assert CapabilityProjection(None, descs).declared_kinds("observer_control") == frozenset()
+    kinds = {**registry_action_kinds(descs), "observer_control": {"configure_schedule": "configure_schedule"}}
+    wrong = f"{A}: kind 'request_scan' is not an action kind of cluster 'observer_control'"
+    assert wrong in grant_declaration_issues(clients, descs, kinds)
 
 
 def test_startup_check_failure_is_one_warning_not_a_crash(env, caplog):
@@ -450,7 +473,11 @@ def test_file_access_kind_map_is_derived_from_action_categories():
     """`action_kinds[file_access] = {action: kind}` from ActionCategory --
     `edit_dry_run` routes as a read, the real `edit` as a write."""
     kinds = registry_action_kinds(descriptors_from_manifest(MANIFEST))
-    assert set(kinds) == {"file_access"}
+    assert set(kinds) == {"file_access", "observer_control"}
+    # observer_control (BL-192 AP-6b) routes outside REGISTRY: the derivation
+    # gives it no kind, so a composition that does not inject its kinds (MCP)
+    # can never grant or route its actions.
+    assert kinds["observer_control"] == {}
     fa = kinds["file_access"]
     assert fa["edit_dry_run"] == "read" and fa["edit"] == "write"
     assert fa["move"] == "write" and fa["read_multi"] == "read"

@@ -37,6 +37,7 @@ from Gepetto.EC.bootstrap.spawn import SpawnResult
 from Gepetto.EC.bootstrap.tests.support import (
     ACCESS_PORT,
     CADDY_PORT,
+    EPOPTIS_PORT,
     M2_PORT,
     ROUTER_PORT,
     WORKERBEE_PORT,
@@ -100,6 +101,7 @@ def runtime_for(
     environ=None,
     lock=None,
     timeout=1.0,
+    start_check=None,
 ):
     """A fully injected Runtime: no clock, no OS, no terminal, no ports."""
     ticks = iter(range(0, 10_000))
@@ -121,6 +123,7 @@ def runtime_for(
         evidence_timeout=timeout,
         interpreter=r"D:\repo\.venv\Scripts\python.exe",
         run_id="campaign:test",
+        start_check=start_check,
     )
 
 
@@ -686,3 +689,72 @@ class TestPlanReasonsSurvive:
         )
         report = apply(plan, runtime_for(tmp_path))
         assert report.transitions[0].cause == "PORT_STILL_UNAVAILABLE"
+
+
+class TestStartCheck:
+    """BL-192 AP-8: a declared `launch.start_check` decides before any spawn.
+
+    Failure mechanism guarded: a refused check of the optional Observer must
+    skip only that service. Treating it as a campaign stop, or leaving it in
+    the one `wt` spawn call, would cost the five Workbench services their
+    start or the operator a full evidence timeout for a cause known up front.
+    """
+
+    @pytest.mark.parametrize(
+        ("check_ok", "verdict", "outcome"),
+        [
+            pytest.param(False, CampaignVerdict.DEGRADED_USABLE, OUTCOME_BLOCKED, id="refused"),
+            pytest.param(True, CampaignVerdict.READY, OUTCOME_READY, id="passes"),
+        ],
+    )
+    def test_only_the_declaring_service_is_checked_and_only_it_is_skipped(
+        self, tmp_path, check_ok, verdict, outcome
+    ):
+        refusal = "[BLOCKED] port 8900: no instance in observer.local.json has this port"
+        checks: list[tuple[str, ...]] = []
+        probed: list[str] = []
+
+        def check(argv):
+            checks.append(argv)
+            return check_ok, "[OK] check" if check_ok else refusal
+
+        def evidence(fact):
+            probed.append(fact.identity)
+            return True
+
+        ports = {**PORTS, "epoptis": EPOPTIS_PORT}
+        plan = StartPlan(
+            services=tuple(
+                ServicePlan(
+                    identity=fact.identity,
+                    action=PlanAction.START,
+                    bootstrap_required=fact.bootstrap_required,
+                    detail="free",
+                    port=ports[fact.identity],
+                )
+                for fact in SERVICE_FACTS
+            ),
+            verdict=CampaignVerdict.PROCEED,
+            detail="d",
+            preflight=passing_preflight(),
+            env_map=ENV_MAP,
+        )
+        spawner = RecordingSpawner()
+        report = apply(
+            plan, runtime_for(tmp_path, spawner=spawner, evidence=evidence, start_check=check)
+        )
+
+        assert [argv[1:] for argv in checks] == [("check", str(EPOPTIS_PORT))]
+        assert checks[0][0].endswith("Invoke-Observer.ps1")
+        five = [identity for identity in PORTS]
+        expected = five if not check_ok else [*five, "epoptis"]
+        assert spawner.identities == expected
+        assert len(spawner.calls) == 1
+        assert probed == expected
+        assert report.verdict is verdict
+        by_id = {item.identity: item for item in report.transitions}
+        assert all(by_id[identity].outcome == OUTCOME_READY for identity in five)
+        assert by_id["epoptis"].outcome == outcome
+        if not check_ok:
+            assert by_id["epoptis"].cause == BlockReason.START_CHECK_REFUSED.value
+            assert refusal in by_id["epoptis"].detail

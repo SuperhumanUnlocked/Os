@@ -1,17 +1,811 @@
-//! Epoptis Observer: behaviour-free skeleton. No behaviour until BL-192.
+//! Epoptis Observer command line.
 //!
-//! `--version` prints the package name and version and exits 0; any other
-//! invocation prints one usage line and exits 2. No dependency is used.
+//! `--version` prints the package name and version and exits 0.
+//! `run --config <path> --instance <id>` validates the configuration file,
+//! re-enables Ctrl+C (even when it inherited the ignore flag), opens the
+//! instance's state directory (creating it when absent, recovering it as
+//! `state` describes), creates the instance's stop event (`stop`) and control pipe (`control`), binds the
+//! read listener on `127.0.0.1:<port>` (`serve`; a port in use refuses the
+//! start, exit 1), starts the watches of every configured root (`change`),
+//! rechecks stored source identities, prints timestamped start facts, queues
+//! the initial collection of every target never collected, and then runs:
+//! hints, coverage, waits, the queue and the collector (`runner`, `collector`)
+//! until Ctrl+C, Ctrl+Break, the console closes or `stop` sets the event; a
+//! running collection is then ended and recorded as interrupted, the listener
+//! closes, and it prints a shutdown line and exits 0.
+//! `stop --config <path> --instance <id>` sets that instance's stop event (it
+//! never creates one) and waits until the instance is gone: exit 0; exit 4
+//! when it is not running, exit 5 when it did not end within [`STOP_WAIT`].
+//! `rebuild-state --config <path> --instance <id>` is the operator verb that
+//! writes a fresh, empty, unpaused generation and exits 0.
+//! `set-schedule --config <path> --instance <id> --guard <world> --environment
+//! <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>` sets one
+//! schedule entry and exits 0; an unknown guard, environment (`development`
+//! included) or cadence exits 2.
+//! An invalid configuration exits 1 before anything is started; a state
+//! directory held by another live Observer exits 3; a state file operation that
+//! fails exits 1. Any other invocation prints the usage line and exits 2.
+//!
+//! `control --config <path> --instance <id> --action <…> [--scope …] [--mode …]
+//! [--cadence …] [--guard …]` sends one request over the instance's control pipe
+//! (`control`) and prints the answer: exit 0 for OK/QUEUED/SCHEDULED/RECOVERED,
+//! 6 BUSY, 7 REFUSED, 4 not running.
+//!
+//! The listener serves reads only; control goes over the pipe. The only child
+//! processes are the contained Reporter runs.
 
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use arc_swap::ArcSwap;
+use epoptis_observer::serve::{self, Identity, Published, Server, Snapshot};
+use epoptis_observer::stop::{StopEvent, Stopped};
+use epoptis_observer::{control, port_contract};
+
+use epoptis_observer::change::{ChangeSource, RootSet, Timing, configured_roots};
+use epoptis_observer::collector::{ReporterCollector, Settings, launcher};
+use epoptis_observer::config;
+use epoptis_observer::coordinator::{Coordinator, CoordinatorTiming, FsMutationProbe};
+use epoptis_observer::runner::Runner;
+use epoptis_observer::schedule::{self, SystemLocalClock};
+use epoptis_observer::state::freshness::FreshnessPolicy;
+use epoptis_observer::state::{self, Store, StoreError};
+use epoptis_observer::timestamp::{self, Timestamp};
+
+const NAME: &str = env!("CARGO_PKG_NAME");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const EXIT_FAILURE: u8 = 1;
+const EXIT_USAGE: u8 = 2;
+const EXIT_STATE_LOCKED: u8 = 3;
+const EXIT_NOT_RUNNING: u8 = 4;
+const EXIT_STOP_TIMEOUT: u8 = 5;
+const EXIT_BUSY: u8 = 6;
+const EXIT_REFUSED: u8 = 7;
+/// How long `control` waits while every control pipe instance is busy.
+const CONTROL_WAIT: Duration = Duration::from_secs(5);
+/// How often the loop drains watch events and advances the coordinator.
+const STEP: Duration = Duration::from_millis(500);
+/// How often the loop checks the stop event.
+const STOP_POLL: Duration = Duration::from_millis(200);
+/// How long `stop` waits for the instance to be gone.
+const STOP_WAIT: Duration = Duration::from_secs(30);
+
+#[derive(Clone, PartialEq, Eq)]
+enum Verb {
+    Run,
+    Stop,
+    RebuildState,
+    SetSchedule {
+        guard: String,
+        environment: String,
+        cadence: String,
+    },
+    Control {
+        action: String,
+        scope: Option<String>,
+        mode: Option<String>,
+        cadence: Option<String>,
+        guard: Option<String>,
+    },
+}
+
+enum Command {
+    Version,
+    Instance {
+        verb: Verb,
+        config: PathBuf,
+        instance: String,
+    },
+}
 
 fn main() -> ExitCode {
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    if args.len() == 1 && args[0] == "--version" {
-        println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
-        ExitCode::SUCCESS
-    } else {
-        eprintln!("usage: {} --version", env!("CARGO_PKG_NAME"));
-        ExitCode::from(2)
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    match parse_command(&args) {
+        Some(Command::Version) => {
+            say(&format!("{NAME} {VERSION}"));
+            ExitCode::SUCCESS
+        }
+        Some(Command::Instance {
+            verb,
+            config,
+            instance,
+        }) => match verb {
+            Verb::Run => run(&config, &instance),
+            Verb::Stop => stop(&config, &instance),
+            Verb::RebuildState => rebuild_state(&config, &instance),
+            Verb::SetSchedule {
+                guard,
+                environment,
+                cadence,
+            } => set_schedule(&config, &instance, &guard, &environment, &cadence),
+            Verb::Control {
+                action,
+                scope,
+                mode,
+                cadence,
+                guard,
+            } => control(&config, &instance, &action, scope, mode, cadence, guard),
+        },
+        None => {
+            eprintln!(
+                "usage: {NAME} --version | {NAME} run --config <path> --instance <id> \
+                 | {NAME} stop --config <path> --instance <id> \
+                 | {NAME} control --config <path> --instance <id> --action <status|request_scan|configure_schedule> \
+                 [--scope <production|lane_1|lane_2|development|all>] [--mode <normal|recovery>] \
+                 [--cadence <No|Daily|Weekly|Monthly>] [--guard <world>] \
+                 | {NAME} rebuild-state --config <path> --instance <id> \
+                 | {NAME} set-schedule --config <path> --instance <id> --guard <world> \
+                 --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>"
+            );
+            ExitCode::from(EXIT_USAGE)
+        }
     }
+}
+
+/// `--version` alone; `run`/`stop`/`rebuild-state` with `--config` and
+/// `--instance`; `set-schedule` with those and `--guard`, `--environment`,
+/// `--cadence`; `control` with those two and `--action`, optionally
+/// `--scope`, `--mode`, `--cadence`, `--guard`. Each option at most once, in
+/// any order, with a non-empty value; every required one present; nothing else.
+fn parse_command(args: &[OsString]) -> Option<Command> {
+    if let [only] = args {
+        return (only == "--version").then_some(Command::Version);
+    }
+    let (verb, rest) = args.split_first()?;
+    let (required, optional): (&[&str], &[&str]) = match verb.to_str()? {
+        "run" | "stop" | "rebuild-state" => (&["--config", "--instance"], &[]),
+        "set-schedule" => (
+            &[
+                "--config",
+                "--instance",
+                "--guard",
+                "--environment",
+                "--cadence",
+            ],
+            &[],
+        ),
+        "control" => (
+            &["--config", "--instance", "--action"],
+            &["--scope", "--mode", "--cadence", "--guard"],
+        ),
+        _ => return None,
+    };
+    if rest.len() % 2 != 0 {
+        return None;
+    }
+    let names: Vec<&str> = required.iter().chain(optional).copied().collect();
+    let mut values: Vec<Option<String>> = vec![None; names.len()];
+    for pair in rest.chunks(2) {
+        let index = names.iter().position(|name| pair[0] == *name)?;
+        let value = pair[1]
+            .clone()
+            .into_string()
+            .ok()
+            .filter(|v| !v.is_empty())?;
+        if values[index].replace(value).is_some() {
+            return None;
+        }
+    }
+    if values[..required.len()].iter().any(Option::is_none) {
+        return None;
+    }
+    let mut values = values.into_iter();
+    let config = PathBuf::from(values.next()??);
+    let instance = values.next()??;
+    let verb = match verb.to_str()? {
+        "run" => Verb::Run,
+        "stop" => Verb::Stop,
+        "rebuild-state" => Verb::RebuildState,
+        "control" => Verb::Control {
+            action: values.next()??,
+            scope: values.next()?,
+            mode: values.next()?,
+            cadence: values.next()?,
+            guard: values.next()?,
+        },
+        _ => Verb::SetSchedule {
+            guard: values.next()??,
+            environment: values.next()??,
+            cadence: values.next()??,
+        },
+    };
+    Some(Command::Instance {
+        verb,
+        config,
+        instance,
+    })
+}
+
+fn load_config(path: &Path, instance: &str) -> Result<config::Config, ExitCode> {
+    config::load(path, instance).map_err(|refusal| {
+        eprintln!("{refusal}");
+        ExitCode::from(EXIT_FAILURE)
+    })
+}
+
+fn state_failure(error: &StoreError) -> ExitCode {
+    eprintln!("{error}");
+    match error {
+        StoreError::Locked { .. } => ExitCode::from(EXIT_STATE_LOCKED),
+        _ => ExitCode::from(EXIT_FAILURE),
+    }
+}
+
+fn run(config_path: &Path, instance: &str) -> ExitCode {
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    enable_ctrl_c();
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("{NAME}: cannot start the async runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let signals = match runtime.block_on(async { ShutdownSignals::install() }) {
+        Ok(signals) => signals,
+        Err(error) => {
+            eprintln!("{NAME}: cannot install the shutdown handlers: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Recovery (and its durable INTERRUPTED commit) happens here, before any
+    // start fact is printed.
+    let (store, report) = match Store::open(
+        &config.state_dir,
+        &config.instance,
+        FreshnessPolicy::RULED,
+        Timestamp::now(),
+    ) {
+        Ok(opened) => opened,
+        Err(error) => return state_failure(&error),
+    };
+    // The lock is held from here: the stop event and the port are this
+    // instance's.
+    let stop_event = match StopEvent::create(&config.state_dir) {
+        Ok(event) => event,
+        Err(error) => {
+            eprintln!("{NAME}: cannot create the stop event: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(mut identity) = Identity::new(&config.instance, config.port) else {
+        eprintln!(
+            "{NAME}: port {} has no paired Os port (port - {})",
+            config.port,
+            port_contract::OS_PORT_OFFSET
+        );
+        return ExitCode::FAILURE;
+    };
+    let me = control::Instance {
+        instance: config.instance.clone(),
+        start_id: identity.start_id.clone(),
+    };
+    let (jobs, mut control_jobs) = tokio::sync::mpsc::channel::<control::Job>(control::QUEUE);
+    let control_server = match control::pipe_name(&config.state_dir)
+        .and_then(|name| control::Server::start(name, me.clone(), jobs))
+    {
+        Ok(server) => server,
+        Err(error) => {
+            eprintln!("{NAME}: start refused: cannot create the control pipe: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    identity.control = Some(control_server.name().to_string());
+    identity.roots = config
+        .roots
+        .entries()
+        .into_iter()
+        .filter_map(|(key, root)| root.map(|_| key))
+        .collect();
+    let published: Published = Arc::new(ArcSwap::from_pointee(Snapshot {
+        projection: store.projection(),
+        active: false,
+        queued: Vec::new(),
+        waiting: Vec::new(),
+        watch: Default::default(),
+        schedule: None,
+        published_at: Timestamp::now(),
+    }));
+    let server = match Server::start(identity.clone(), published.clone()) {
+        Ok(server) => server,
+        Err(error) => {
+            eprintln!(
+                "{NAME}: start refused: cannot listen on {}: {error}",
+                identity.host()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let roots = RootSet::new(
+        configured_roots(&config.roots),
+        config
+            .production_context
+            .as_ref()
+            .map(|c| c.tools_root.clone()),
+    );
+    let settings = Settings {
+        launcher_root: config.launcher_root.clone(),
+        scratch_dir: config.scratch_dir.clone(),
+        roots: roots.clone(),
+        instance_root: config
+            .production_context
+            .as_ref()
+            .map(|c| c.instance_root.clone()),
+        deadline: Settings::DEADLINE,
+    };
+    let source = match ChangeSource::start(&roots, Timing::DEFAULT) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("{NAME}: cannot start the watches: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let probe = FsMutationProbe {
+        roots: roots.clone(),
+        launcher_dirs: launcher::install_dirs(&config.launcher_root),
+        settle: FsMutationProbe::SETTLE,
+        recent: FsMutationProbe::RECENT,
+    };
+    let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".into());
+    let collector = ReporterCollector::new(settings.clone());
+    let coordinator = Coordinator::new(
+        &host,
+        CoordinatorTiming::DEFAULT,
+        Some(Box::new(collector)),
+        Box::new(probe),
+    );
+    let mut runner = Runner::new(store, source, coordinator, Box::new(SystemLocalClock));
+    let mut recheck = runner.start_recheck(Timestamp::now());
+    recheck.extend(runner.queue_initial_collections(Timestamp::now()));
+
+    event(&format!("{NAME} {VERSION} start"));
+    event(&format!("  instance {}", config.instance));
+    event(&format!(
+        "  listen   http://{} (GET /health, /current, /batch, /schedule; reads only)",
+        server.local_addr()
+    ));
+    event(&format!(
+        "  origin   {} (the paired Os instance: port - {})",
+        identity.origin,
+        port_contract::OS_PORT_OFFSET
+    ));
+    event(&format!(
+        "  stop     {} (set by: {NAME} stop --config <path> --instance {})",
+        stop_event.name(),
+        config.instance
+    ));
+    event(&format!(
+        "  control  {} (current user and SYSTEM only; {NAME} control --config <path> --instance {} --action ...)",
+        control_server.name(),
+        config.instance
+    ));
+    for (key, root) in config.roots.entries() {
+        match root {
+            Some(path) => event(&format!("  root     {key:<10} {}", path.display())),
+            None => event(&format!("  root     {key:<10} n/a")),
+        }
+    }
+    event(&format!("  config   {}", config.path.display()));
+    event(&format!("  state    {}", runner.store.dir().display()));
+    let projection = runner.store.projection();
+    match &projection.current {
+        Some(current) => event(&format!(
+            "  current  generation {}, {} subject(s), schema {}{}",
+            current.generation,
+            current.subjects.len(),
+            current.schema_version,
+            if current.schema_version == state::model::SCHEMA_VERSION {
+                String::new()
+            } else {
+                format!(
+                    " (read as is; the next commit writes schema {})",
+                    state::model::SCHEMA_VERSION
+                )
+            }
+        )),
+        None => event(&format!(
+            "  current  not loaded ({} left untouched)",
+            state::CURRENT_FILE
+        )),
+    }
+    match &projection.pause {
+        None => event("  pause    none"),
+        Some(pause) => event(&format!(
+            "  pause    AUTO_PAUSED {}: {} (clear with: control --action request_scan --mode recovery; or rebuild-state while stopped)",
+            pause.reason.as_str(),
+            pause.detail
+        )),
+    }
+    if let Some(id) = &report.interrupted_attempt {
+        event(&format!("  recovery {id} recorded as INTERRUPTED"));
+    }
+    if !report.removed_temporaries.is_empty() {
+        event(&format!(
+            "  recovery removed {} leftover temporary file(s)",
+            report.removed_temporaries.len()
+        ));
+    }
+    event(&format!("  watch    {}", runner.watch_summary()));
+    event(&format!(
+        "  collect  {} -m {} (started directly, as {} would; deadline {} s), scratch {}",
+        launcher::interpreter(&settings.launcher_root).display(),
+        launcher::MODULE,
+        launcher::LAUNCHER_SCRIPT,
+        settings.deadline.as_secs(),
+        settings.scratch_dir.display()
+    ));
+    for line in recheck {
+        event(&line);
+    }
+    published.store(Arc::new(runner.snapshot(Timestamp::now())));
+    event("running; Ctrl+C, closing this console or `stop` stops the observer");
+
+    let mut signals = signals;
+    let reason = runtime.block_on(async {
+        let mut step = tokio::time::interval(STEP);
+        step.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut stop_poll = tokio::time::interval(STOP_POLL);
+        stop_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut repeats = control::Repeats::default();
+        loop {
+            tokio::select! {
+                reason = signals.next() => break reason,
+                _ = stop_poll.tick() => {
+                    if stop_event.is_set() {
+                        break "stop";
+                    }
+                }
+                _ = step.tick() => {
+                    for line in runner.step(Instant::now(), Timestamp::now()) {
+                        event(&line);
+                    }
+                    published.store(Arc::new(runner.snapshot(Timestamp::now())));
+                }
+                Some(job) = control_jobs.recv() => {
+                    let at = Instant::now();
+                    let answer = match repeats.get(&job.request.action_id, at) {
+                        Some(first) => first,
+                        None => {
+                            let (answer, lines) =
+                                runner.apply_control(&job.request, &me, Timestamp::now());
+                            for line in lines {
+                                event(&line);
+                            }
+                            repeats.remember(&job.request.action_id, at, &answer);
+                            published.store(Arc::new(runner.snapshot(Timestamp::now())));
+                            answer
+                        }
+                    };
+                    let _ = job.reply.send(answer);
+                }
+            }
+        }
+    });
+    // From here every control request is refused (SHUTTING_DOWN).
+    control_jobs.close();
+    while let Ok(job) = control_jobs.try_recv() {
+        let _ = job.reply.send(me.refuse(
+            Some(&job.request.action_id),
+            control::Reason::ShuttingDown,
+            "the Observer is shutting down",
+        ));
+    }
+    for line in runner.shutdown(
+        &format!("the Observer stopped ({reason})"),
+        Timestamp::now(),
+    ) {
+        event(&line);
+    }
+    published.store(Arc::new(runner.snapshot(Timestamp::now())));
+    if server.shutdown(serve::SHUTDOWN_WAIT) {
+        event("  listen   closed");
+    } else {
+        event("  listen   closed; connections still open end with the process");
+    }
+    if control_server.shutdown(serve::SHUTDOWN_WAIT) {
+        event("  control  closed");
+    } else {
+        event("  control  closed; connections still open end with the process");
+    }
+    event(&format!("{NAME} shutdown ({reason})"));
+    ExitCode::SUCCESS
+}
+
+/// `control`: read the instance's `start_id` with `status`, send one request,
+/// print the answer (one JSON line). Exit 0 for OK, QUEUED, SCHEDULED or
+/// RECOVERED; [`EXIT_BUSY`] for BUSY; [`EXIT_REFUSED`] for REFUSED;
+/// [`EXIT_NOT_RUNNING`] when no instance runs.
+fn control(
+    config_path: &Path,
+    instance: &str,
+    action: &str,
+    scope: Option<String>,
+    mode: Option<String>,
+    cadence: Option<String>,
+    guard: Option<String>,
+) -> ExitCode {
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    let not_running = || {
+        eprintln!(
+            "control {}: not running (no control pipe for {})",
+            config.instance,
+            config.state_dir.display()
+        );
+        ExitCode::from(EXIT_NOT_RUNNING)
+    };
+    if !config.state_dir.is_dir() {
+        return not_running();
+    }
+    let pipe = match control::pipe_name(&config.state_dir) {
+        Ok(pipe) => pipe,
+        Err(error) => {
+            eprintln!("control {}: {error}", config.instance);
+            return ExitCode::FAILURE;
+        }
+    };
+    let millis = Timestamp::now().as_millis();
+    let base = format!("cli-{millis}-{}", std::process::id());
+    let ask = |request: serde_json::Value| control::send(&pipe, &request, CONTROL_WAIT);
+    let status =
+        match ask(serde_json::json!({ "action_id": format!("{base}-status"), "action": "status" }))
+        {
+            Ok(answer) => answer,
+            Err(control::ClientError::NotRunning) => return not_running(),
+            Err(control::ClientError::Io(error)) => {
+                eprintln!("control {}: {error}", config.instance);
+                return ExitCode::FAILURE;
+            }
+        };
+    let answer = if action == "status" {
+        status
+    } else {
+        let mut request = serde_json::Map::new();
+        request.insert("action_id".into(), base.clone().into());
+        request.insert("start_id".into(), status["start_id"].clone());
+        request.insert("action".into(), action.into());
+        let mode = match (action, mode) {
+            ("request_scan", None) => Some("normal".to_string()),
+            (_, mode) => mode,
+        };
+        for (name, value) in [
+            ("scope", scope),
+            ("mode", mode),
+            ("cadence", cadence),
+            ("guard", guard),
+        ] {
+            if let Some(value) = value {
+                request.insert(name.into(), value.into());
+            }
+        }
+        match ask(serde_json::Value::Object(request)) {
+            Ok(answer) => answer,
+            Err(control::ClientError::NotRunning) => return not_running(),
+            Err(control::ClientError::Io(error)) => {
+                eprintln!("control {}: {error}", config.instance);
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+    say(&answer.to_string());
+    match answer["outcome"].as_str() {
+        Some("OK" | "QUEUED" | "SCHEDULED" | "RECOVERED") => ExitCode::SUCCESS,
+        Some("BUSY") => ExitCode::from(EXIT_BUSY),
+        _ => ExitCode::from(EXIT_REFUSED),
+    }
+}
+
+/// `stop`: set the instance's stop event and wait until it is gone.
+fn stop(config_path: &Path, instance: &str) -> ExitCode {
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    match epoptis_observer::stop::request(&config.state_dir, STOP_WAIT) {
+        Ok(Stopped::Ended) => {
+            event(&format!("stop {}: stopped", config.instance));
+            ExitCode::SUCCESS
+        }
+        Ok(Stopped::NotRunning) => {
+            eprintln!(
+                "stop {}: not running (no Observer holds {})",
+                config.instance,
+                config.state_dir.display()
+            );
+            ExitCode::from(EXIT_NOT_RUNNING)
+        }
+        Ok(Stopped::StillRunning) => {
+            eprintln!(
+                "stop {}: signalled, but it did not end within {} s",
+                config.instance,
+                STOP_WAIT.as_secs()
+            );
+            ExitCode::from(EXIT_STOP_TIMEOUT)
+        }
+        Err(error) => {
+            eprintln!("stop {}: {error}", config.instance);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Restore normal Ctrl+C processing: a process started in a new process group
+/// (or by a parent that ignores Ctrl+C) inherits the ignore flag, and the
+/// console would then never deliver Ctrl+C to the run loop.
+fn enable_ctrl_c() {
+    // Declared here: `Win32_System_Console` is not a feature of the frozen
+    // windows-sys baseline; kernel32 is linked by every Windows program.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const core::ffi::c_void, add: i32) -> i32;
+    }
+    // SAFETY: a null handler with `add = 0` only clears the process's
+    // ignore-Ctrl+C attribute; it installs and removes no handler.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
+}
+
+fn rebuild_state(config_path: &Path, instance: &str) -> ExitCode {
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    match state::rebuild_state(&config.state_dir, &config.instance, Timestamp::now()) {
+        Ok(report) => {
+            event(&format!(
+                "rebuild-state {}: generation {} written, 0 subjects",
+                config.state_dir.display(),
+                report.generation
+            ));
+            match &report.cleared {
+                Some(pause) => event(&format!(
+                    "  pause    cleared AUTO_PAUSED {}: {}",
+                    pause.reason.as_str(),
+                    pause.detail
+                )),
+                None => event("  pause    none was set"),
+            }
+            if report.schedule_reset {
+                event(&format!(
+                    "  schedule {} reset to its default",
+                    state::SCHEDULE_FILE
+                ));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => state_failure(&error),
+    }
+}
+
+/// Set one schedule entry. The entry keeps its `last_run`; its `last_due` is
+/// set to the latest slot before now, so it is first due at the next slot;
+/// `catchup` is on (one missed slot is caught up after downtime).
+fn set_schedule(
+    config_path: &Path,
+    instance: &str,
+    guard: &str,
+    environment: &str,
+    cadence: &str,
+) -> ExitCode {
+    use epoptis_observer::change::{RootKey, worlds};
+    use epoptis_observer::state::model::{Cadence, ScheduleEntry};
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    let refuse = |message: String| {
+        eprintln!("set-schedule refused: {message}");
+        ExitCode::from(EXIT_USAGE)
+    };
+    let Some(env) = RootKey::parse(environment) else {
+        return refuse(if environment.eq_ignore_ascii_case("development") {
+            "Development is no scope; use production, lane_1 or lane_2".into()
+        } else {
+            format!("--environment {environment:?} is not production, lane_1 or lane_2")
+        });
+    };
+    if !configured_roots(&config.roots)
+        .iter()
+        .any(|(key, _)| *key == env)
+    {
+        return refuse(format!(
+            "roots.{environment} is null in {}",
+            config.path.display()
+        ));
+    }
+    if !worlds().contains(&guard) {
+        return refuse(format!(
+            "--guard {guard:?} is not one of {}",
+            worlds().join(", ")
+        ));
+    }
+    let cadence = match cadence {
+        "No" => Cadence::No,
+        "Daily" => Cadence::Daily,
+        "Weekly" => Cadence::Weekly,
+        "Monthly" => Cadence::Monthly,
+        other => {
+            return refuse(format!(
+                "--cadence {other:?} is not No, Daily, Weekly or Monthly"
+            ));
+        }
+    };
+    let now = Timestamp::now();
+    let (mut store, _) = match Store::open(
+        &config.state_dir,
+        &config.instance,
+        FreshnessPolicy::RULED,
+        now,
+    ) {
+        Ok(opened) => opened,
+        Err(error) => return state_failure(&error),
+    };
+    let previous = store.schedule_entry(guard, env.as_str());
+    let entry = ScheduleEntry {
+        cadence,
+        last_due: schedule::last_slot(cadence, now, &SystemLocalClock),
+        catchup: true,
+        ..previous
+    };
+    if let Err(error) = store.set_schedule_entry(entry) {
+        return state_failure(&error);
+    }
+    let next = schedule::next_slot(cadence, now, &SystemLocalClock)
+        .map_or_else(|| "never".to_string(), |slot| slot.to_string());
+    event(&format!(
+        "set-schedule {guard}@{}: {cadence:?}, next due {next}",
+        env.as_str()
+    ));
+    ExitCode::SUCCESS
+}
+
+/// The console events that end a run. Installed before the start facts are
+/// printed, so a Ctrl+C after "running" is never lost.
+struct ShutdownSignals {
+    ctrl_c: tokio::signal::windows::CtrlC,
+    ctrl_break: tokio::signal::windows::CtrlBreak,
+    ctrl_close: tokio::signal::windows::CtrlClose,
+}
+
+impl ShutdownSignals {
+    fn install() -> std::io::Result<Self> {
+        Ok(Self {
+            ctrl_c: tokio::signal::windows::ctrl_c()?,
+            ctrl_break: tokio::signal::windows::ctrl_break()?,
+            ctrl_close: tokio::signal::windows::ctrl_close()?,
+        })
+    }
+
+    async fn next(&mut self) -> &'static str {
+        tokio::select! {
+            _ = self.ctrl_c.recv() => "ctrl_c",
+            _ = self.ctrl_break.recv() => "ctrl_break",
+            _ = self.ctrl_close.recv() => "console_close",
+        }
+    }
+}
+
+/// One timestamped line on stdout.
+fn event(line: &str) {
+    say(&format!("{} {line}", timestamp::utc_now()));
+}
+
+/// Write one line to stdout, ignoring a closed console: shutdown after the
+/// console went away must still exit 0 instead of panicking in `println!`.
+fn say(line: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
 }

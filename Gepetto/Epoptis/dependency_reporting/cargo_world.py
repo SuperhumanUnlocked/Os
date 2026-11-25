@@ -271,7 +271,7 @@ def _read_toml(root: Path, name: str) -> tuple[dict[str, Any], str]:
 def _package_name(manifest: dict[str, Any]) -> str:
     package = manifest.get("package")
     if not isinstance(package, dict):
-        raise CargoWorldError(CARGO_MANIFEST, "no [package] table (a workspace-only manifest is not a world)")
+        raise CargoWorldError(CARGO_MANIFEST, "no [package] table (a workspace-only manifest is not an observable project)")
     name = package.get("name")
     if not isinstance(name, str) or not name:
         raise CargoWorldError(CARGO_MANIFEST, "[package] name must be a non-empty string")

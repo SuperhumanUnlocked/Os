@@ -27,7 +27,7 @@ import pytest
 from Gepetto.EC.bootstrap import __main__ as cli
 from Gepetto.EC.bootstrap.campaign import apply
 from Gepetto.EC.bootstrap.capture import Progress
-from Gepetto.EC.bootstrap.facts import WORKBENCH_UI
+from Gepetto.EC.bootstrap.facts import SERVICE_FACTS, WORKBENCH_UI
 from Gepetto.EC.bootstrap.lock import CampaignLock
 from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict, PlanAction
 from Gepetto.EC.bootstrap.report import CampaignReport, LivingService
@@ -417,9 +417,10 @@ class TestObserveCost:
     """
 
     def context(self):
+        from Gepetto.EC.bootstrap.facts import with_derived_keys
         from Gepetto.EC.bootstrap.tests.support import make_config
         config = make_config()
-        return {**config.as_context(), "_repo_root": r"D:\repo",
+        return {**with_derived_keys(config.as_context()), "_repo_root": r"D:\repo",
                 "_bundle_root": r"D:\repo\Gepetto", "_interpreter": "py"}
 
     def observed(self, listening_ports, time_wait_ports=()):
@@ -488,9 +489,9 @@ class TestObserveCost:
         assert calls["proof"] == [8000], "proved a port that already had a listener"
 
     def test_the_probes_run_concurrently(self, monkeypatch):
-        """Wall time must be one timeout, not the sum of five.
+        """Wall time must be one timeout, not the sum of six.
 
-        Each probe sleeps a fixed slice; serial execution would take 5x that,
+        Each probe sleeps a fixed slice; serial execution would take 6x that,
         and the assertion leaves generous headroom for a loaded machine while
         still failing outright if concurrency is lost.
         """
@@ -512,7 +513,7 @@ class TestObserveCost:
         result = cli.observe(context)
         elapsed = time.monotonic() - started
 
-        assert len(result.evidence) == 5
+        assert len(result.evidence) == len(SERVICE_FACTS)
         assert elapsed < slice_seconds * 3, (
-            f"{elapsed:.2f}s for 5 x {slice_seconds}s probes; they ran serially"
+            f"{elapsed:.2f}s for {len(SERVICE_FACTS)} x {slice_seconds}s probes; they ran serially"
         )

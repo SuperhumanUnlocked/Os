@@ -25,6 +25,7 @@ import psutil
 
 from Gepetto.EC.bootstrap.facts import ServiceFact, resolve_placeholders
 from Gepetto.EC.bootstrap.ports import owner_signature as declared_owner_signature
+from Gepetto.EC.bootstrap.spawn import resolve_shell
 
 from .guard import process_is_live
 from .models import OwnershipState
@@ -36,6 +37,13 @@ RESOURCE_PROOF_TIMEOUT_SEC = 5.0
 HELPER_TIMEOUT_SEC = 5.0
 POLL_INTERVAL_SEC = 0.05
 PANE_SETTLE_SEC = 0.4
+# A declared stop command waits up to 30 s for its own service;
+# the bound adds the shell start and the command's own preflight.
+STOP_COMMAND_TIMEOUT_SEC = 45.0
+# Exit codes of a declared stop command that mean an orderly result:
+# 0 = stopped, 4 = nothing was running. Anything else is not orderly.
+STOP_COMMAND_ORDERLY = frozenset({0, 4})
+STOP_COMMAND_NOT_RUNNING = 4
 
 _UNANSWERABLE = (psutil.Error, OverflowError, ValueError, OSError)
 _CREATE_NEW_PROCESS_GROUP = 0x00000200
@@ -193,6 +201,10 @@ class StopResult:
     break_result: BreakResult | None = None
     force_result: TerminateResult | None = None
     facts: dict[str, str] = field(default_factory=dict)
+    # Declared stop command only: its exit code (None = it did not answer)
+    # and its last output line.
+    command_exit: int | None = None
+    command_output: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +218,7 @@ class StopHooks:
     terminate: Callable[[ProcessIncarnation], TerminateResult] | None = None
     prove_reuse: Callable[[int, str], ResourceProof] | None = None
     is_live: Callable[[int], bool] | None = None
+    run_command: Callable[[tuple[str, ...], float], tuple[int | None, str]] | None = None
     sleep: Callable[[float], None] = time.sleep
 
 
@@ -995,6 +1008,253 @@ def stop_leaf(
             "port": str(port),
             "stop_kind": kind.value,
         },
+    )
+
+
+def _code_root() -> Path:
+    """The directory holding the `Gepetto` package; cwd of a stop command."""
+    return Path(__file__).resolve().parents[3]
+
+
+def run_stop_command(
+    argv: tuple[str, ...],
+    timeout: float = STOP_COMMAND_TIMEOUT_SEC,
+) -> tuple[int | None, str]:
+    """Run a declared stop command: ``pwsh -File <argv...>``, captured, windowless.
+
+    The argv starts with a PowerShell script. Answers (exit code, last non-empty
+    output line); a shell that cannot be found or run, or a timeout, answers
+    ``None`` with its reason, never an exception into STOP.
+    """
+    try:
+        # The start check's lookup: an App Execution Alias becomes its real exe.
+        shell = resolve_shell()
+    except FileNotFoundError:
+        return None, "PowerShell 7 (pwsh) not found; the stop command cannot run"
+    command = [
+        shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-File", *argv,
+    ]
+    try:
+        completed = subprocess.run(  # noqa: S603 - declared argv, no shell
+            command,
+            cwd=_code_root(),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired:
+        return None, f"no answer within {timeout:g}s"
+    except (OSError, subprocess.SubprocessError) as error:
+        return None, f"could not run: {type(error).__name__}: {error}"
+    lines = [
+        line.strip()
+        for line in ((completed.stdout or "") + (completed.stderr or "")).splitlines()
+        if line.strip()
+    ]
+    last = lines[-1] if lines else "no output"
+    return completed.returncode, last
+
+
+def _command_text(code: int | None, line: str) -> str:
+    head = "stop command gave no exit code" if code is None else f"stop command exited {code}"
+    return f"{head}: {line}" if line else head
+
+
+def stop_with_command(
+    port: int,
+    owner_signature: str,
+    command: tuple[str, ...],
+    *,
+    host: str = "127.0.0.1",
+    command_timeout: float = STOP_COMMAND_TIMEOUT_SEC,
+    settle_timeout: float = FORCE_TIMEOUT_SEC,
+    force_timeout: float = FORCE_TIMEOUT_SEC,
+    resource_timeout: float = RESOURCE_PROOF_TIMEOUT_SEC,
+    hooks: StopHooks | None = None,
+) -> StopResult:
+    """STOP through the service's own declared stop command.
+
+    The command is the graceful step. ``ok`` needs an orderly exit (0 or 4),
+    no listener and a reusable port. With no listener the command runs once
+    and nothing is ever forced. With a verified leaf the bounded force stays
+    the fallback: only after the identity recheck, and only while that leaf
+    is still the port's listener. Foreign or unverifiable evidence is refused
+    before the command runs.
+    """
+    hooks = hooks or StopHooks()
+    sleep = hooks.sleep
+    run_command = hooks.run_command or run_stop_command
+    list_listeners = hooks.list_listeners or _list_listener_pids
+    prove_reuse = hooks.prove_reuse or (
+        lambda p, h: prove_resource_reusable(p, h, attempts=3, timeout=0.15)
+    )
+
+    discovery = discover_leaf(port, owner_signature, hooks=hooks)
+    if discovery.verdict is DiscoveryVerdict.ABSENT:
+        code, line = run_command(command, command_timeout)
+        said = _command_text(code, line)
+        resource = _wait_resource(port, host, resource_timeout, prove_reuse, sleep)
+        ok = code in STOP_COMMAND_ORDERLY and resource.reusable
+        if ok:
+            kind = (
+                StopKind.ALREADY_ABSENT
+                if code == STOP_COMMAND_NOT_RUNNING
+                else StopKind.GRACEFUL
+            )
+            reason = f"no listener on port {port}; {said}; port {port} exclusive-bind reusable"
+        else:
+            kind = StopKind.FAILED
+            reason = f"no listener on port {port}; {said}"
+            if not resource.reusable:
+                reason += f"; port {port} is not reusable: {resource.detail}"
+        return StopResult(
+            ok=ok,
+            kind=kind,
+            reason=reason,
+            port=port,
+            discovery=discovery,
+            resource=resource,
+            command_exit=code,
+            command_output=line,
+        )
+    if not mutation_allowed(discovery) or discovery.leaf is None:
+        return StopResult(
+            ok=False,
+            kind=StopKind.REFUSED,
+            reason=discovery.detail,
+            port=port,
+            discovery=discovery,
+            leaf=discovery.leaf,
+            pane=discovery.pane,
+        )
+
+    captured = discovery.leaf
+    live = prove_incarnation(
+        captured,
+        owner_signature=owner_signature,
+        ancestry=discovery.ancestry,
+        hooks=hooks,
+    )
+    if live is None:
+        return StopResult(
+            ok=False,
+            kind=StopKind.REFUSED,
+            reason=(
+                f"leaf pid {captured.pid} could not be re-proven immediately "
+                "before the stop command"
+            ),
+            port=port,
+            discovery=discovery,
+            leaf=captured,
+            pane=discovery.pane,
+        )
+
+    code, line = run_command(command, command_timeout)
+    said = _command_text(code, line)
+    orderly = code in STOP_COMMAND_ORDERLY
+
+    def failed(
+        kind: StopKind,
+        reason: str,
+        force: TerminateResult | None = None,
+    ) -> StopResult:
+        return StopResult(
+            ok=False,
+            kind=kind,
+            reason=reason,
+            port=port,
+            discovery=discovery,
+            leaf=live,
+            pane=discovery.pane,
+            force_result=force,
+            command_exit=code,
+            command_output=line,
+        )
+
+    gone = _wait_until(lambda: _leaf_absent(live, hooks), settle_timeout, sleep)
+    force_result: TerminateResult | None = None
+    kind = StopKind.GRACEFUL
+    if not gone:
+        try:
+            still_listening = live.pid in list_listeners(port)
+        except (ObservationFailed, *_UNANSWERABLE):
+            still_listening = False
+        if not still_listening:
+            return failed(
+                StopKind.FAILED,
+                f"{said}; leaf pid {live.pid} is still present but is no longer "
+                f"proven the listener on port {port}; not forced",
+            )
+        force_result = terminate_if_same(
+            live,
+            owner_signature=owner_signature,
+            ancestry=discovery.ancestry,
+            hooks=hooks,
+        )
+        if force_result.status is TerminateStatus.REFUSED:
+            return failed(StopKind.REFUSED, f"{said}; {force_result.detail}", force_result)
+        if force_result.status is TerminateStatus.FAILED:
+            return failed(StopKind.FAILED, f"{said}; {force_result.detail}", force_result)
+        gone = _wait_until(lambda: _leaf_absent(live, hooks), force_timeout, sleep)
+        kind = StopKind.FORCED
+        if not gone:
+            return failed(
+                StopKind.FAILED,
+                f"{said}; leaf pid {live.pid} still present after TerminateProcess",
+                force_result,
+            )
+
+    resource = _wait_resource(port, host, resource_timeout, prove_reuse, sleep)
+    if not resource.reusable:
+        return failed(
+            StopKind.FAILED,
+            f"{said}; leaf is absent but declared TCP resource is not reusable: "
+            + resource.detail,
+            force_result,
+        )
+
+    pane_retired = False
+    pane_residue = None
+    if discovery.pane is not None:
+        sleep(PANE_SETTLE_SEC)
+        pane_retired, pane_detail = retire_pane(discovery.pane, hooks=hooks)
+        if not pane_retired:
+            pane_residue = pane_detail
+
+    reason = (
+        f"{said}; leaf pid {live.pid} stopped ({kind.value.lower()}); "
+        f"port {port} exclusive-bind reusable"
+    )
+    if pane_residue:
+        reason += f"; pane residue: {pane_residue}"
+    elif pane_retired:
+        reason += "; matching childless pwsh retired"
+    # M3: absence counts as STOPPED only after an orderly exit. A leaf that
+    # had to be forced after a non-orderly exit is gone, but not stopped.
+    return StopResult(
+        ok=orderly,
+        kind=kind if orderly else StopKind.FAILED,
+        reason=reason,
+        port=port,
+        discovery=discovery,
+        leaf=live,
+        pane=discovery.pane,
+        pane_retired=pane_retired,
+        pane_residue=pane_residue,
+        resource=resource,
+        force_result=force_result,
+        facts={
+            "leaf_pid": str(live.pid),
+            "leaf_exe": live.executable,
+            "port": str(port),
+            "stop_kind": kind.value,
+            "command_exit": "" if code is None else str(code),
+        },
+        command_exit=code,
+        command_output=line,
     )
 
 

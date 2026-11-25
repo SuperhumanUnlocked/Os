@@ -18,7 +18,7 @@ ALLOWED_DTO_PREFIXES = (
 
 
 # =============================================================================
-# Allowlist — 28 Class-A endpoints
+# Allowlist — 30 Class-A endpoints
 # =============================================================================
 #
 # Keys are namespaced "{service}.{module} {METHOD} {path}" to keep them
@@ -131,6 +131,21 @@ UI_STABLE_ENDPOINTS = {
         "file": "Gepetto/EC/file_service/adapters/http_endpoints_ops_sessions.py",
         "function": "deny_session_request",
         "expected": "SessionRequestDenyResponse",
+    },
+    # BL-192 AP-6b: the governed Observer actions (observer_control).
+    "EC.file_service POST /ops/observer/request-scan": {
+        "method": "POST",
+        "path": "/ops/observer/request-scan",
+        "file": "Gepetto/EC/file_service/adapters/http_endpoints_ops_observer.py",
+        "function": "request_scan",
+        "expected": "ObserverActionResponse",
+    },
+    "EC.file_service POST /ops/observer/configure-schedule": {
+        "method": "POST",
+        "path": "/ops/observer/configure-schedule",
+        "file": "Gepetto/EC/file_service/adapters/http_endpoints_ops_observer.py",
+        "function": "configure_schedule",
+        "expected": "ObserverActionResponse",
     },
 
     # =========================================================
@@ -251,7 +266,9 @@ UI_STABLE_ENDPOINTS = {
 # 27 → 28 at BL-165 AP-3 WO-3-E1: the flag PUT /ops/clients/{slot_id} became
 # PUT /ops/clients/{slot_id}/grants, and DELETE .../grants/{cluster}/{kind}
 # (grant revoke) joined.
-EXPECTED_CLASS_A_ENDPOINT_COUNT = 28
+# 28 → 30 at BL-192 AP-6b WO-6b-C2: POST /ops/observer/request-scan and
+# /ops/observer/configure-schedule (ObserverActionResponse) joined.
+EXPECTED_CLASS_A_ENDPOINT_COUNT = 30
 
 
 # =============================================================================

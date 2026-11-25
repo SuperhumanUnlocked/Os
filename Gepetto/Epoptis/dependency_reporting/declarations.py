@@ -233,8 +233,8 @@ def resolve_index(world_root: Path, declaration: DirectDeclaration) -> tuple[str
         configured.append("uv.toml is present and may configure an index this reporter did not read")
     if configured:
         return INDEX_CUSTOM, (
-            "this world configures a non-default index (" + "; ".join(configured) + "), so a PyPI "
-            "version history would not describe what this world actually resolves against"
+            "this project configures a non-default index (" + "; ".join(configured) + "), so a PyPI "
+            "version history would not describe what this project actually resolves against"
         )
     return INDEX_DEFAULT, None
 
@@ -347,7 +347,7 @@ def observe_declarations(
                 # installed, and an unknown comparison may never carry `ok`.
                 observation.observation_status = STATUS_SOURCE_UNAVAILABLE
                 observation.upstream_error = (
-                    f"{declaration.name} is declared but not installed in this world's environment"
+                    f"{declaration.name} is declared but not installed in this environment"
                     + (f" (declaration carries marker {declaration.marker!r})" if declaration.marker else "")
                     + (
                         f"; environment origin unknown — {origin.reason}"

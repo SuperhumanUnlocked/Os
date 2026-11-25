@@ -33,7 +33,7 @@ any worktree.
 
 ```text
 D:\Gepetto_Prod\
-  releases\<tag>\    sealed: git-archive export + .venv + pyc + Caddy + release.json + release.files.sha256
+  releases\<tag>\    sealed: git-archive export + .venv + pyc + Caddy + Observer + release.json + release.files.sha256
   current  -> releases\<tag>    junction (the launch address)
   previous -> releases\<old>    junction (last known-good; absent until the first cut-over after v1.0.0)
   instance\          runtime.local.json, client_topology.local.json, gepetto.cmd.sha256 (operator pin; never in a release)
@@ -44,12 +44,21 @@ D:\Gepetto_Prod\
   tools\OpenAITunnelclient\   machine-local tunnel drop (no script creates or restores it)
 D:\Gepetto_State\    data_dir: registry\ governance\ access\ assessment\ log\ epoptis\ dist\ release\ deploy-locks\ deployment_targets.yaml
                      gepetto-productive-state-root.json (operator-created marker)
+                     epoptis\observer\ (the production Observer's state_dir; created by its first start)
+D:\Gepetto_Local\machine-config\observer.local.json
+                     the Observer's machine file (machine-local, never in a release or in Git): one
+                     entry per instance; production's is `production` (port 8900)
 ```
 
 Production's ports are the
 8xxx defaults (`instance\runtime.local.json`: access 8100, router 8000, caddy 8080; M2 8200 and
 WorkerBee 8300 from `config\runtime.json`); dev lanes run on their own blocks (Lane 1 18xxx,
-Lane 2 28xxx) from their worktree `Gepetto\config\runtime.local.json`.
+Lane 2 28xxx) from their worktree `Gepetto\config\runtime.local.json`. The Observer's port is not
+configured: it is Caddy + 820 (production 8900, Lane 1 18900, Lane 2 28900), and MainHost, the
+Observer lane command and the fence find the instance by that port in the machine file. Without
+an entry for it MainHost does not start the Observer (`START_CHECK_REFUSED`, `DEGRADED_USABLE`;
+`Gepetto/EC/bootstrap/FACT_SHEET.md`) and every activate, switch-back and release refuses at the
+fence (*Fence*, row Observer).
 
 ## Golden Path entries
 
@@ -95,6 +104,7 @@ pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> [-ProdRoot D:\Gep
 | 5b | the same sync for the Assessment world, `--project Gepetto\E3\assessment` → `Gepetto\E3\assessment\.venv`; after step 5 so compileall never walks the nested venv; its files are tree content (step 7), not part of `venv_digest` |
 | 6 | Caddy from `caddy.lock`: cache hit when `zip_sha256` matches (a mismatching cache entry is discarded), else one download, verified, cached; `caddy.exe` verified against `exe_sha256` and placed at `Gepetto\EC\caddy\runtime\caddy.exe` |
 | 6b | for both venvs, root and Assessment: the uv-managed interpreter exists under `uv python dir` and reports the release's Python, which each world's own `.python-version` pins |
+| 6c | the Epoptis Observer (BL-192 AP-9): the tag's own lane command `Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -ReleaseCommit <commit>`, run from the release directory, builds the crate from the extracted sources (offline, `--frozen`, `/Brepro`, its target directory outside the tree and removed afterwards) and places `Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json` (receipt schema 1: `commit` = the tag commit, `dirty` false, `lane_root` the release directory); the materializer checks both files are there and that the receipt names this commit and this binary. Needs the pinned Rust toolchain and the offline crate cache on the materializing host. A failure ends as `FAILED at step 6c (observer): …` |
 | 7 | `release.files.sha256` → `tree_digest`; `venv_digest`; `release.json`; full self-check |
 | 8 | seal (below) and prove it: a new file and an append must fail |
 | 9 | install `<ProdRoot>\gepetto.cmd` when absent (kept otherwise; `-ForceForwarder` replaces it); print the activate command |
@@ -117,7 +127,11 @@ Caddy download; 22,383 inventory lines, 691.6 MB.
 - `tree_digest` = sha256 of `release.files.sha256`: one `<sha256>  <path>` line
   per file, ordinal order, LF, over the whole tree except `.venv/`,
   `__pycache__/`, `Gepetto/EC/caddy/runtime/caddy.exe`, `release.json` and
-  `release.files.sha256`. Recomputable from the release root alone.
+  `release.files.sha256`. Recomputable from the release root alone. The
+  Observer binary and its receipt (step 6c) are ordinary listed files; no
+  manifest key names them. Inside a release (a `release.json` at its root) the
+  lane command uses exactly these two files, checks that the receipt names
+  `release.json`'s commit, and never builds.
 - `source_digest` is provenance: reproducible only where git and the tag exist
   (`git -c core.autocrlf=false -c core.eol=lf archive --format=tar -o x.tar refs/tags/<tag>`).
 - `venv_digest` covers `.venv\Lib\site-packages` and `.venv\Scripts`. The venv
@@ -166,6 +180,12 @@ manifest v1; not a rehearsal on the default ProdRoot; full verification (canonic
 first mismatching path; the step-6b interpreter check; not already current. `switch-back` refuses
 when there is no `previous`.
 
+The fence's Observer proof runs the lane command of the root the running tool belongs to: in a
+release its sealed binary (step 6c). Run from a worktree (`tools\release\activate.ps1` above), it
+needs that worktree's own Observer binary: build it first
+(`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build`), else the fence refuses with
+`… the lane command refused: no binary at …`.
+
 **Fence** — immediately before every journal resume (and on every `-Resume`) and again
 immediately before every new cut-over; any failure = exit 2, no junction and no journal changed:
 
@@ -174,6 +194,7 @@ immediately before every new cut-over; any failure = exit 2, no junction and no 
 | release lock | missing, or not this operation's |
 | instance | `instance\runtime.local.json` missing |
 | services | a listener on any port the instance configures, or a live / unverifiable lifecycle lock; or a port observation that was not made or not reported (`cannot prove the services stopped: the port observation was not made (<by>: <reason>)` / `… does not say whether it was made`) — the TCP table could not be run, exited non-zero or had no readable row; configuration that does not load refuses the same way. When the answering release's `PortObservation` has no `unobserved` field, a witness read of the TCP table through psutil decides (`the witness TCP table (psutil) could not be read: …` / `answered without a row`), and its listeners on those ports count too. A pass prints `[fence] port observation made (by the probe\|witness)` |
+| Observer (BL-192 AP-9, Part B D1.2) | the instance's Observer is not proven absent. The Observer port is the outgoing code's Observer fact, else Caddy + 820, derived by the fence itself (an outgoing release older than the Observer). The proof is the `probe <port>` of the Observer lane command (`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1`) of the release or checkout the running tool belongs to: read-only, it stops, signals and writes nothing. It passes only on "not running" (exit 4: no control pipe and no stop event) **and** no listener on that port. It refuses, naming what was found: `… is running: <probe line>` (also an Observer without its listener), `… the probe cannot tell: …`, `… the lane command refused: …` (no instance entry for the port in the machine file, binary or receipt missing), `no lane command at <path>`, or `… is not running, but its port <n> is held (pid …)`. A pass prints `[fence] Observer absent: port <n> free; <probe line> (<where the port came from>; probe by <lane command>)`. The same proof runs in switch-back's emergency fence, with the binding's Observer port, else its Caddy port + 820. There is no target check for older releases (H17): they pass the same fence |
 | writers | any MCP adapter, tunnel or uninspectable python of this ProdRoot (the flow's writer rules below); one check, no prompt; never ended |
 | stores | any DbSpec file or sidecar HELD or UNKNOWN (the flow's holder probe below); an absent store is held by nobody and is printed `ABSENT` — the tools never create or restore one, and a switch says nothing about instance readiness (the flow's snapshot stage still needs all four present) |
 
@@ -397,7 +418,7 @@ refusal is BLOCKED (2), nothing stopped.
 | confirm | PREPARED lists every restore point retention will delete (`prunes`); the PL types the tag, or exactly `<tag> prune` when that list is not empty | anything else or end of input → CANCELLED (2), nothing changed |
 | lock | `<ProdRoot>\release.lock` created exclusively, one JSON line `{pid, op, tag, host, started_at, token, attempt_id}` — `pid` the flow's pwsh, `op` `release`, `token` the one it hands to `activate -ReleaseLock`, `attempt_id` this attempt's receipt name (exactly the key set persistence's release admission reads); removed on every end | an existing lock → refusal (2) naming its holder; never broken automatically, the PL deletes it after checking |
 | writers | process table: every MCP adapter (`adapters.mcp_adapter`, `gepetto-mcp`, `gepetto.cmd mcp`) and tunnel (`tunnel-client.exe`, `start_chatgpt_mcp`) process is a writer — bound (its path or command line names this ProdRoot) or not — unless it, or its nearest ancestor that names any root (`<root>\.venv\`, `\Gepetto\bin\`, `\tools\OpenAITunnelclient\`, `\gepetto[-mcp].cmd`), names only provably **different** roots: a git checkout, or a release / ProdRoot none of whose `release.json` is this ProdRoot's (content compared, so a path alias still counts as this root). An unreadable command line, a missing parent or a reused pid ends the walk unproven. **Any** `python*.exe` / `tunnel-client.exe` with an unreadable command line is `unknown` unless it has exited. Listed, **never ended** — a tunnel line shows `taskkill /PID <pid> /T /F` for the PL to run; Enter re-checks, 3 checks | `abort`/end of input → CANCELLED (2); still listed after 3, or the process table unreadable → BLOCKED (2) |
-| stop | `"<ProdRoot>\gepetto.cmd" stop` with the outgoing root as cwd (the wrapper's `python -m` puts the cwd ahead of `PYTHONPATH`), then the bootstrap's port/lock proof on the outgoing code (a port observation not made is no proof) | non-zero exit or proof failed → 1, state ATTEMPTED |
+| stop | `"<ProdRoot>\gepetto.cmd" stop` with the outgoing root as cwd (the wrapper's `python -m` puts the cwd ahead of `PYTHONPATH`), then the bootstrap's port/lock proof on the outgoing code (a port observation not made is no proof). Exit 3 is named: `MainHost stop returned exit 3: the Observer was not stopped (MainHost stopped the other services only); nothing was snapshotted or switched -- close the Observer's pane, then run the release again`. Before SWITCH the cut-over's fence proves the Observer absent (above) | non-zero exit or proof failed → 1, state ATTEMPTED |
 | quiet | after STOPPED, immediately before the first snapshot: the writer listing once more (no prompt, no retry), then every DbSpec file and its `-wal`/`-shm`/`-journal` opened exclusively (no SQLite connection, no WAL fold): FREE / HELD (sharing or lock violation) / ABSENT (sidecars only) / UNKNOWN (any other error, e.g. access denied). This holder test is side-effect free; persistence's own holder probe (in `restore`) is side-effect free on Windows only and takes an SQLite lock on the live file elsewhere | any writer (`BLOCKED: a writer appeared after the stop: …`), or anything but FREE/ABSENT (`BLOCKED: not provably free: …`) → FAILED_AFTER_STOP (1), no snapshot taken, `restart` line |
 | snapshot | before **each** one the prune lists are re-read and must equal the confirmed ones; then `persistence snapshot --db <name>`, `PRAGMA integrity_check` (read-only) + sha256 of the file it names; then the rename out of the manual pool (*Release restore points*) and the same check on the renamed file | a moved prune list, a failure, an existing rename target or a failed rename → 1, no further snapshot or deletion, no cut-over |
 | rehearse | the candidate's `release-rehearse --receipt <receipt> --outgoing-root <outgoing> --scratch-dir <scratch> --instance-dir <ProdRoot>\instance`; `<scratch>` = `%TEMP%\gepetto-release-rehearse-<attempt_id>`, created fresh, refused inside the ProdRoot or the state root, removed afterwards (a failed removal is a stderr warning); it reads the receipt file (a receipt that could not be written never gets here: the receipt rule below). Lines echoed; observation `final rehearsal`. **NO-CHANGE** → `rehearsals` stay empty; **PASS** → the returned `rehearsals` go into the receipt; **APPROVAL_REQUIRED** → per approval its text block and one question: `y` or `yes`, in any case, approves; anything else declines, an empty line and end of input included (observation `PL approval <n>/<N>` with the answer); after the last approval the approval entries go into `approvals` and the rehearsals into `rehearsals` | exit 1 (BLOCK) or 3 (refused) → FAILED_AFTER_STOP (1); a declined approval → CANCELLED (2), no approval and no rehearsal written; both: no cut-over, services STOPPED on the unchanged release, `restart` line; any other exit or no JSON result → FAILED_AFTER_STOP |
@@ -526,6 +547,22 @@ OFF are part of the MainHost verdict, never a failure of their own.
 | FAILED | a workflow failure before the stop was issued | 1 |
 | FAILED_AFTER_STOP | any failure once the stop was issued: a blocking or refused final rehearsal, a failed receipt check, a failed or refused `release-migrate` (no start), a failed start, an identity naming another tag or commit, `production=False` | 1 |
 | BLOCKED / CANCELLED | refused (a blocking preview included) / not confirmed or aborted: nothing changed; or CANCELLED after the stop by a declined approval: services stopped on the unchanged release, nothing switched | 2 |
+
+**The first observer-capable release** (the first `current` that carries the Observer, BL-192) is
+accepted only when all three hold; neither the flow nor MainHost judges the last two:
+
+1. the flow ends **PASS** (0). MainHost's READY then includes `[READY] epoptis` (listener owned by
+   the Observer binary, `/health` 200); a DEGRADED (3) whose start names
+   `non-required service(s) unavailable: epoptis` is not accepted;
+2. the Observer's own `GET http://127.0.0.1:8900/health` (exactly one `Host: 127.0.0.1:8900`)
+   answers `"readiness": "READY"`. On a fresh state directory (`D:\Gepetto_State\epoptis\observer`
+   does not exist before that release) it reads `NOT_LOADED` for about 90 s, until its first
+   collection is published: wait for it. `PAUSED` is not READY;
+3. the `observer_control` grant in mode `auto` for `internal_0`, given by the operator in the
+   Governance view (an existing governance database lacks it; no migration adds it), and one scan
+   the Os page "Epoptis Observer" accepts. Before the grant the page shows
+   `Not granted: grant observer_control (auto) to internal_0 in Governance` (HTTP 403
+   `cluster_not_granted`); reads work without it.
 
 Nothing is restarted, retried, restored or switched back automatically. Every end prints the services
 state — `NOT_RUN`, `ATTEMPTED` (stop issued, not proven), `STOPPED` (exit 0 and port/lock proof),
@@ -676,11 +713,20 @@ Rules for a cut-over without the verb (Runbook, Golden Path: Release switch):
 
 ## Release lifecycle: RELEASE PENDING → PL GO / DEFER
 
-A BL merged to master after T3 is **RELEASE PENDING**; nothing in a BL activates production. On
-**PL GO** the operator runs the release window (`D:\Gepetto_PM\Core\Runbook.md`, Golden Path:
-Release switch) with the scripts above: tag → `materialize` (forwarder kept) → pre-activation
-checks (below) → stop writers, MCP clients and the tunnel → `activate` → `D:\Gepetto_Prod\gepetto.cmd start`
-→ health and post-start checks. On **DEFER** production stays on its current release; a later release
+A BL merged to master after T3 is **RELEASE PENDING**; nothing in a BL activates production. Before
+**PL GO** the PL confirms a separately made, independent **external full backup** of the productive
+state (`D:\Gepetto_State` and `D:\Gepetto_Prod\instance`) with its presence, readability and
+provenance recorded. No tool makes or reads it, and it is not the flow's stop-state snapshots, which
+are the release restore points of the way back. On **PL GO** the operator runs
+`D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` (*release: the host entry* above;
+`D:\Gepetto_PM\Core\Runbook.md`, Golden Path: Release with one command), or as the manual fallback
+the release window (Golden Path: Release switch) with the scripts above: tag → `materialize`
+(forwarder kept; step 6c builds the Observer and needs the pinned Rust toolchain and the offline
+crate cache on the materializing host) → pre-activation checks (below) → stop writers, MCP clients
+and the tunnel → `gepetto.cmd stop` → stop-state restore points → `activate` (its fence proves the
+Observer absent, needing the instance's machine-file entry) → `D:\Gepetto_Prod\gepetto.cmd start --release`
+→ health and post-start checks; for the first observer-capable release the acceptance under
+*Flow, leg 4*. On **DEFER** production stays on its current release; a later release
 may carry several integrated BLs. A failed or blocked activation is an operational incident: no
 automatic rollback, recovery or restore.
 

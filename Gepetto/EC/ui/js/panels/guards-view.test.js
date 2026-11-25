@@ -1,0 +1,1278 @@
+// The Os view "Epoptis Observer" (BL-192 AP-7): its Observer client, mapping,
+// read loop, port contract, and (WO-7-D/7-G/7-H/7-I) the Home tile, the entry
+// level with one tile per Guard, the fixed compact Dependency Guard page with
+// its column filters, and the two governed actions through S1, with
+// Governance's auto-only modes for observer_control.
+//
+// Runtime: Node's built-in test runner + assert. No npm, no package.json, no
+// build. Run from the repo root:
+//
+//   node --test Gepetto/EC/ui/js/panels/guards-view.test.js
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const ui = path.join(__dirname, '..', '..');
+const load = (rel) => import(pathToFileURL(path.join(ui, 'js', rel)).href);
+const clientModule = load('services/observer-client.js');
+const modelModule = load('views/guards/guards-model.js');
+const pollerModule = load('views/guards/guards-poller.js');
+const viewModule = load('views/guards/guards-view.js');
+const actionsModule = load('views/guards/guards-actions.js');
+const accessModule = load('services/access-client.js');
+const homeModule = load('views/home/home-view.js');
+const governanceModule = load('views/governance/governance-view.js');
+
+const PAGE = { hostname: '127.0.0.1', port: '18080', origin: 'http://127.0.0.1:18080' };
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+function health(overrides = {}) {
+  return {
+    service: 'epoptis-observer', instance: 'lane-1', start_id: '1-1', origin: PAGE.origin,
+    readiness: 'READY', recovery: 'NORMAL', pause: null, roots: ['production', 'lane_1', 'lane_2'],
+    collector: { active: false, queued: 0, waiting: 0 }, generation: 7, ...overrides,
+  };
+}
+
+/** A fetch that answers from `routes` (path -> fn(url, init) -> {status, body} | throws). */
+function fakeFetch(routes) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    const route = new URL(url).pathname;
+    const answer = routes[route] ? routes[route](url, init) : { status: 404, body: { error: 'path' } };
+    if (answer instanceof Error) throw answer;
+    return { status: answer.status, json: async () => answer.body };
+  };
+  return { fetch, calls };
+}
+
+// --- handshake -------------------------------------------------------------------
+
+test('handshake: the page accepts an Observer only when it echoes the fresh nonce and names this page as its origin', async () => {
+  const { ObserverClient, LIVENESS, CAUSES } = await clientModule;
+  const echo = (patch = {}) => (url, init) => ({
+    status: 200, body: health({ nonce: init.headers['X-Epoptis-Nonce'], ...patch }),
+  });
+  // (case, page location, /health route, state, cause)
+  const table = [
+    ['ready', PAGE, echo(), LIVENESS.READY, null],
+    ['paused', PAGE, echo({ readiness: 'PAUSED' }), LIVENESS.PAUSED, null],
+    ['not loaded', PAGE, echo({ readiness: 'NOT_LOADED' }), LIVENESS.NOT_LOADED, null],
+    ['nonce not echoed', PAGE, () => ({ status: 200, body: health({ nonce: 'stale' }) }), LIVENESS.UNAVAILABLE, CAUSES.WRONG_PAIRING],
+    ['another origin', PAGE, echo({ origin: 'http://127.0.0.1:28080' }), LIVENESS.UNAVAILABLE, CAUSES.WRONG_PAIRING],
+    ['origin refused (403)', PAGE, () => ({ status: 403, body: { error: 'origin' } }), LIVENESS.UNAVAILABLE, CAUSES.WRONG_PAIRING],
+    ['no answer', PAGE, () => new Error('connection refused'), LIVENESS.UNAVAILABLE, CAUSES.NO_ANSWER],
+    ['not the health document', PAGE, () => ({ status: 200, body: { hello: 1 } }), LIVENESS.UNAVAILABLE, CAUSES.WRONG_PAIRING],
+    ['page opened as localhost', { hostname: 'localhost', port: '18080', origin: 'http://localhost:18080' }, echo(),
+      LIVENESS.UNAVAILABLE, CAUSES.LOCALHOST],
+  ];
+  for (const [name, location, route, state, cause] of table) {
+    const { fetch, calls } = fakeFetch({ '/health': route });
+    let n = 0;
+    const client = new ObserverClient({ location, fetch, now: () => 1000, nonce: () => `nonce-${(n += 1)}` });
+    const verdict = await client.health();
+    assert.equal(verdict.state, state, name);
+    assert.equal(verdict.cause, cause, name);
+    assert.equal(verdict.checkedAt, 1000, `${name}: always a check time`);
+    assert.equal(verdict.health === null, state === LIVENESS.UNAVAILABLE, `${name}: no body from a refused Observer`);
+    if (location.hostname === 'localhost') {
+      assert.equal(calls.length, 0, `${name}: nothing is asked`);
+      continue;
+    }
+    const [{ url, init }] = calls;
+    assert.match(url, /^http:\/\/127\.0\.0\.1:18900\/health\?_=1000$/, `${name}: port + 820 on 127.0.0.1, cache buster _`);
+    assert.equal(init.method, 'GET', name);
+    assert.deepEqual(Object.keys(init.headers), ['X-Epoptis-Nonce'], `${name}: the nonce is the only header`);
+    assert.equal(init.credentials, 'omit', name);
+  }
+  // A fresh nonce on every check: the second answer must echo the second nonce.
+  const seen = [];
+  const { fetch } = fakeFetch({ '/health': (url, init) => { seen.push(init.headers['X-Epoptis-Nonce']); return { status: 200, body: health({ nonce: seen[0] }) }; } });
+  let k = 0;
+  const client = new ObserverClient({ location: PAGE, fetch, nonce: () => `n${(k += 1)}` });
+  assert.equal((await client.health()).state, LIVENESS.READY);
+  assert.equal((await client.health()).cause, CAUSES.WRONG_PAIRING, 'a replayed answer is not accepted');
+  assert.notEqual(seen[0], seen[1]);
+});
+
+test('handshake: the Observer base is the page port + the offset on 127.0.0.1, or a cause', async () => {
+  const { observerBase, CAUSES, OBSERVER_PORT_OFFSET } = await clientModule;
+  for (const [location, base, cause] of [
+    [PAGE, 'http://127.0.0.1:18900', null],
+    [{ hostname: '127.0.0.1', port: '8080' }, `http://127.0.0.1:${8080 + OBSERVER_PORT_OFFSET}`, null],
+    [{ hostname: 'localhost', port: '18080' }, null, CAUSES.LOCALHOST],
+    [{ hostname: '127.0.0.1', port: '' }, null, CAUSES.NO_PORT],
+  ]) {
+    assert.deepEqual(observerBase(location), { base, cause }, JSON.stringify(location));
+  }
+});
+
+// MUST 6: one constant in the UI, held equal to the Observer's port contract.
+test('port contract: the UI offset equals OS_PORT_OFFSET of the Observer', async () => {
+  const { OBSERVER_PORT_OFFSET } = await clientModule;
+  const rust = fs.readFileSync(path.join(ui, '..', '..', 'Epoptis', 'observer', 'src', 'port_contract.rs'), 'utf8');
+  const found = /pub const OS_PORT_OFFSET: u16 = (\d+);/.exec(rust);
+  assert.ok(found, 'port_contract.rs declares OS_PORT_OFFSET');
+  assert.equal(OBSERVER_PORT_OFFSET, Number(found[1]));
+});
+
+// --- mapping ---------------------------------------------------------------------
+
+const fact = (v, at = '2026-11-23T09:00:00.000Z') => ({ value: v, source: { kind: 'LOCAL_INSPECTION', reference: 'x' }, as_of: at });
+
+function subject(guard, env, extra = {}) {
+  return {
+    physical_id: env, host_id: 'MAINHOST', guard, applicability: 'APPLICABLE', historical: false,
+    freshness: 'FRESH', activity: 'IDLE', last_success_at: '2026-11-23T09:00:00.000Z', conformity: 'CONFORMS',
+    world_checks: null, rows: [], ...extra,
+  };
+}
+
+const check = (name, verdict, detail = `${name} says ${verdict}`) => ({ check: name, verdict, observation_status: 'ok', detail });
+
+function currentDoc() {
+  return {
+    schema_version: 4,
+    subjects: [
+      subject('host', 'host', {
+        rows: [{
+          row_id: 'uv', kind: 'TOOL', name: 'uv', location: 'C:\\uv', installed: fact('0.9.1'), declared: null,
+          latest: fact('0.9.2'), state: 'OBSERVED', comparison_upstream: 'behind', reason: null,
+          per_root: [
+            { root: 'lane_1', declared: fact('0.9.1'), comparison_declared: 'conforms', state: 'CONFORMS', as_of: '2026-11-23T08:00:00.000Z' },
+            { root: 'production', declared: fact('0.8.0'), comparison_declared: 'violates', state: 'DRIFT', as_of: '2026-11-23T07:00:00.000Z' },
+          ],
+        }],
+      }),
+      subject('uv-world-root', 'lane_1', {
+        last_success_at: '2026-11-23T10:00:00.000Z',
+        world_checks: {
+          lock_currency: check('lock-currency', 'conforms'),
+          environment: check('environment', 'violates', '2 packages extraneous'),
+          interpreter_conformity: check('interpreter-conformity', 'unknown'),
+        },
+        rows: [
+          { row_id: 'uv-world-root/fastapi', kind: 'PACKAGE', name: 'fastapi', location: null, installed: fact('1.0'),
+            declared: fact('>=1'), latest: fact('1.1'), state: 'OBSERVED', comparison_upstream: 'behind', reason: null },
+          { row_id: 'uv-world-root/pydantic', kind: 'PACKAGE', name: 'pydantic', location: null, installed: fact('2.0'),
+            declared: fact('>=2'), latest: null, state: 'OBSERVED', comparison_upstream: 'unknown', reason: null },
+        ],
+      }),
+      subject('caddy', 'lane_1', {
+        rows: [{ row_id: 'caddy', kind: 'TOOL', name: 'caddy', location: null, installed: fact('2.10'), declared: null,
+          latest: fact('2.10'), state: 'NOT_DECLARED', comparison_upstream: 'equal', reason: null }],
+      }),
+      subject('uv-world-assessment', 'lane_2', { historical: true, freshness: 'STALE', conformity: 'UNKNOWN',
+        rows: [{ row_id: 'a/x', kind: 'PACKAGE', name: 'x', location: null, installed: fact('1'), declared: fact('1'),
+          latest: fact('1'), state: 'OBSERVED', comparison_upstream: 'equal', reason: null }] }),
+      subject('cargo-world-seed', 'lane_2', { applicability: 'NOT_APPLICABLE', conformity: 'UNKNOWN', rows: [] }),
+      subject('tunnel-client', 'production', { activity: 'QUEUED',
+        rows: [{ row_id: 't', kind: 'TOOL', name: 'tunnel-client', location: null, installed: fact('1'), declared: fact('1'),
+          latest: fact('1'), state: 'CONFORMS', comparison_upstream: 'equal', reason: null }] }),
+      // The Spark agent in production (WO-7-E shape): installed not measured on this PC.
+      subject('uv-world-device-agents', 'production', { conformity: 'UNKNOWN',
+        world_checks: {
+          lock_currency: check('lock-currency', 'conforms'),
+          environment: { ...check('environment', 'unknown', 'no expected set'), observation_status: 'source-unavailable' },
+          interpreter_conformity: { ...check('interpreter-conformity', 'unknown', 'no interpreter'),
+            observation_status: 'source-unavailable' },
+        },
+        rows: [{ row_id: 'uv-world-device-agents/fastapi', kind: 'PACKAGE', name: 'fastapi', location: null,
+          installed: null, declared: fact('>=0.118.3'), latest: fact('0.165.0'), state: 'UNKNOWN',
+          observation_status: 'source-unavailable', comparison_upstream: 'unknown',
+          reason: 'fastapi is declared but not installed in this environment' }] }),
+    ],
+  };
+}
+
+const ROOTS = ['production', 'lane_1', 'lane_2'];
+const SCHEDULE = { entries: [
+  { guard_id: 'caddy', physical_environment_id: 'lane_1', cadence: 'Daily', next_due: '2026-11-24T03:00:00.000Z' },
+  { guard_id: 'uv-world-root', physical_environment_id: 'lane_1', cadence: 'Daily', next_due: '2026-11-24T03:00:00.000Z' },
+  { guard_id: 'uv-world-root', physical_environment_id: 'lane_2', cadence: 'No', next_due: null },
+  { guard_id: 'tunnel-client', physical_environment_id: 'production', cadence: 'Weekly', next_due: '2026-11-30T03:00:00.000Z' },
+  { guard_id: 'uv-world-device-agents', physical_environment_id: 'production', cadence: 'Weekly', next_due: '2026-11-29T03:00:00.000Z' },
+] };
+const BATCH = { active: true, queued: [{ guard: 'uv-world-root', physical_id: 'lane_2' }], waiting: [] };
+
+test('areas: the five areas of the PL ruling; an unmapped id as it is; no "world" in any of them', async () => {
+  const m = await modelModule;
+  for (const [id, name] of [
+    ['uv-world-root', 'Os (Python)'], ['uv-world-assessment', 'Assessment Center (Python)'],
+    ['uv-world-device-agents', 'Spark agent (Python)'], ['cargo-world-observer', 'Rust'],
+    ['cargo-world-seed', 'Rust'], ['caddy', 'Tools'], ['tunnel-client', 'Tools'],
+    ['host', 'Tools'], ['something-new', 'something-new'],
+  ]) {
+    assert.equal(m.areaLabel(id), name, id);
+  }
+  const rows = m.listRows(currentDoc(), ROOTS);
+  assert.deepEqual(m.areasOf(rows), ['Assessment Center (Python)', 'Os (Python)', 'Rust', 'Spark agent (Python)', 'Tools']);
+  assert.equal(new Set(Object.values(m.AREA_NAMES)).size, 5, 'five areas');
+  assert.ok(rows.every((r) => !/world/i.test(`${r.area} ${r.dependency}`)), 'areas and dependencies never say "world"');
+});
+
+test('counting: one rule; NOT_APPLICABLE, NOT_DECLARED, OBSERVED, Deployed, No data yet and a missing latest never count', async () => {
+  const m = await modelModule;
+  // (case, row, deviation, not verifiable, problem)
+  for (const [name, row, dev, nv, problem] of [
+    ['DRIFT row', { status: 'DEVIATION' }, 1, 0, true],
+    ['violated check', { status: m.statusKey('violates') }, 1, 0, true],
+    ['UNKNOWN row', { status: m.statusKey('UNKNOWN') }, 0, 1, true],
+    ['unknown check', { status: m.statusKey('unknown') }, 0, 1, true],
+    ['outdated OK row', { status: 'OK', stale: true }, 0, 0, true],
+    ['OK', { status: m.statusKey('CONFORMS') }, 0, 0, false],
+    ['NOT_APPLICABLE', { status: 'NOT_APPLICABLE' }, 0, 0, false],
+    ['NOT_DECLARED', { status: 'NOT_DECLARED' }, 0, 0, false],
+    ['OBSERVED', { status: 'OBSERVED' }, 0, 0, false],
+    ['Deployed', { status: 'DEPLOYED' }, 0, 0, false],
+    ['missing latest', { status: 'OBSERVED', latest: '?' }, 0, 0, false],
+    ['No data yet', { status: 'NO_DATA' }, 0, 0, false],
+  ]) {
+    const counts = m.countRows([row]);
+    assert.deepEqual([counts.deviations, counts.notVerifiable, m.isIssue(row)], [dev, nv, problem], name);
+  }
+  const lane2 = m.listRows(currentDoc(), ['lane_2']);
+  const seed = lane2.find((r) => r.guard === 'cargo-world-seed');
+  assert.deepEqual([seed.status, seed.dependency, m.isIssue(seed)], ['NOT_APPLICABLE', 'Crate stock (seed)', false],
+    'a NOT_APPLICABLE subject (conformity UNKNOWN) is keyed on applicability');
+  assert.deepEqual(m.countRows(m.listRows(currentDoc(), ROOTS)), { deviations: 2, notVerifiable: 1, stale: 1 });
+});
+
+test('Spark agent in production: package rows without installed and its unknown checks are Deployed; bound to that subject only', async () => {
+  const m = await modelModule;
+  const rows = m.listRows(currentDoc(), ['production']).filter((r) => r.area === 'Spark agent (Python)');
+  // (dependency, installed, declared, latest, status)
+  assert.deepEqual(rows.map((r) => [r.dependency, r.installed, r.declared, r.latest, r.status]), [
+    ['lock-currency', '', '', '', 'OK'],
+    ['environment', '', '', '', 'DEPLOYED'],
+    ['interpreter-conformity', '', '', '', 'DEPLOYED'],
+    ['fastapi', 'deployed', '>=0.118.3', '0.165.0', 'DEPLOYED'],
+  ]);
+  assert.deepEqual(m.countRows(rows), { deviations: 0, notVerifiable: 0, stale: 0 });
+  assert.deepEqual([m.STATUS.DEPLOYED.word, m.STATUS.DEPLOYED.badge], ['Deployed', 'info']);
+  // The same shape anywhere else keeps its own state.
+  const doc = currentDoc();
+  const spark = doc.subjects.find((s) => s.guard === 'uv-world-device-agents');
+  doc.subjects.push({ ...spark, physical_id: 'lane_2' });
+  const lane = m.listRows(doc, ['lane_2']).filter((r) => r.area === 'Spark agent (Python)');
+  assert.deepEqual(lane.map((r) => r.status), ['OK', 'UNKNOWN', 'UNKNOWN', 'UNKNOWN'], 'no general rule');
+  assert.equal(lane[3].installed, '');
+});
+
+test('rows: a missing latest is "?" on package, crate and tool rows; host tools once with their environments', async () => {
+  const m = await modelModule;
+  const rows = m.listRows(currentDoc(), ROOTS);
+  const by = (dep, area) => rows.find((r) => r.dependency === dep && (!area || r.area === area));
+  assert.equal(by('pydantic').latest, '?');
+  assert.equal(by('fastapi', 'Os (Python)').latest, '1.1');
+  assert.equal(by('lock-currency', 'Os (Python)').latest, '', 'a check has no latest');
+  for (const kind of ['PACKAGE', 'CRATE', 'TOOL']) {
+    const doc = { subjects: [subject('caddy', 'lane_1', { rows: [{ row_id: 'r', kind, name: 'r', installed: fact('1'),
+      declared: null, latest: null, state: 'NOT_DECLARED' }] })] };
+    assert.equal(m.listRows(doc, ['lane_1'])[0].latest, '?', kind);
+  }
+  const uv = rows.filter((r) => r.dependency === 'uv');
+  assert.equal(uv.length, 1, 'a PC tool appears once in All environments');
+  assert.deepEqual([m.rowEnvironments(uv[0]), uv[0].status, uv[0].declared],
+    ['Production, Development Lane 1', 'DEVIATION', '0.9.1, 0.8.0'], 'its environments named; Deviation if any root deviates');
+  const lane1 = m.listRows(currentDoc(), ['lane_1']).find((r) => r.dependency === 'uv');
+  assert.deepEqual([m.rowEnvironments(lane1), lane1.status], ['Development Lane 1', 'OK'], 'one environment: its own verdict');
+  assert.equal(m.listRows(currentDoc(), ['lane_2']).some((r) => r.dependency === 'uv'), false,
+    'no PC tool row without that root\'s verdict');
+});
+
+test('environment lines: OK, deviations, not verifiable, outdated, scanning, no data; next scan and schedule', async () => {
+  const m = await modelModule;
+  const lines = m.environmentLines(currentDoc(), BATCH, SCHEDULE, ROOTS);
+  // (label, state, state text, not verifiable, outdated, busy, next scan, cadence)
+  assert.deepEqual(lines.map((l) => [l.label, l.state, l.stateText, l.notVerifiableText, l.outdated, l.busy,
+    l.nextScan, l.cadence]), [
+    ['Production', 'DEVIATION', '1 deviation', null, false, true, '2026-11-29T03:00:00.000Z', 'Weekly'],
+    ['Development Lane 1', 'DEVIATION', '1 deviation', '1 not verifiable', false, false, '2026-11-24T03:00:00.000Z', 'Daily'],
+    ['Development Lane 2', 'NO_DEVIATIONS', 'No deviations', null, true, true, null, 'No'],
+  ]);
+  assert.deepEqual(lines.map((l) => l.updated), ['2026-11-23T09:00:00.000Z', '2026-11-23T10:00:00.000Z',
+    '2026-11-23T09:00:00.000Z'], 'Updated: the most recent successful collection of THAT environment');
+  const never = currentDoc();
+  never.subjects.filter((s) => s.physical_id === 'lane_2').forEach((s) => { s.last_success_at = null; });
+  const fresh = m.environmentLines(never, null, null, ['lane_2'])[0];
+  assert.deepEqual([fresh.state, fresh.stateText, fresh.notVerifiableText, fresh.outdated, fresh.cadence],
+    ['NO_DATA', 'No data yet', null, false, null], 'never collected; /schedule not read yet');
+  assert.equal(fresh.updated, null, 'never collected: no Updated time');
+  const mixed = { entries: [...SCHEDULE.entries, { physical_environment_id: 'lane_1', cadence: 'Weekly', next_due: null }] };
+  assert.equal(m.environmentLines(currentDoc(), null, mixed, ROOTS)[1].cadence, 'Mixed');
+  assert.deepEqual(m.environmentLines(currentDoc(), null, null, ['lane_2', 'production']).map((l) => l.env),
+    ['production', 'lane_2'], 'only what roots hold, in their order');
+  assert.deepEqual([m.STATUS.OK.word, m.STATUS.NO_DEVIATIONS.word], ['As declared', 'No deviations'],
+    'a conforming row says what was compared; a line says what it found');
+  for (const [key, badge] of [['DEVIATION', 'degraded'], ['OK', 'healthy'], ['NO_DEVIATIONS', 'healthy'],
+    ['UNKNOWN', 'unknown'], ['STALE', 'stale'],
+    ['NOT_DECLARED', 'info'], ['NOT_APPLICABLE', 'info'], ['OBSERVED', 'info'], ['DEPLOYED', 'info'],
+    ['SCANNING', 'info'], ['NO_DATA', 'info']]) {
+    assert.equal(m.STATUS[key].badge, badge, key);
+  }
+  assert.deepEqual([m.STATUS.UNKNOWN.word, m.STATUS.STALE.word], ['Not verifiable', 'Not current']);
+});
+
+test('filters: environment x area x search x Issues/All', async () => {
+  const m = await modelModule;
+  for (const [roots, scopes] of [
+    [ROOTS, ['all', 'production', 'development', 'lane_1', 'lane_2']],
+    [['lane_1', 'production'], ['all', 'production', 'development', 'lane_1']],
+    [['production'], ['all', 'production']],
+    [[], []],
+  ]) {
+    assert.deepEqual(m.showScopes(roots), scopes, JSON.stringify(roots));
+  }
+  assert.equal(m.SHOW_LABELS.all, 'All environments');
+  const deps = (scope, filters) => m.filterRows(m.listRows(currentDoc(), m.scopeEnvironments(scope, ROOTS)), filters)
+    .map((r) => r.dependency).sort();
+  // (case, environment, filters, dependencies shown)
+  for (const [name, scope, filters, shown] of [
+    ['All, Issues (default)', 'all', {}, ['environment', 'interpreter-conformity', 'uv', 'x']],
+    ['All, All', 'all', { issues: false }, ['Crate stock (seed)', 'caddy', 'environment', 'environment', 'fastapi', 'fastapi',
+      'interpreter-conformity', 'interpreter-conformity', 'lock-currency', 'lock-currency', 'pydantic',
+      'tunnel-client', 'uv', 'x']],
+    ['Production, Issues', 'production', {}, ['uv']],
+    ['Development, Issues', 'development', {}, ['environment', 'interpreter-conformity', 'x']],
+    ['Lane 2, Issues', 'lane_2', {}, ['x']],
+    ['area Tools', 'all', { issues: false, area: 'Tools' }, ['caddy', 'tunnel-client', 'uv']],
+    ['area Rust', 'all', { issues: false, area: 'Rust' }, ['Crate stock (seed)']],
+    ['area Spark agent, Issues', 'all', { area: 'Spark agent (Python)' }, []],
+    ['search', 'all', { issues: false, text: 'FAST' }, ['fastapi', 'fastapi']],
+    ['search in the detail', 'all', { text: 'extraneous' }, ['environment']],
+    ['search within Production', 'production', { issues: false, text: 'fast' }, ['fastapi']],
+  ]) {
+    assert.deepEqual(deps(scope, filters), shown, name);
+  }
+});
+
+test('filters: Newer available is a filter only, combined with Issues; a newer version is never an issue or counted', async () => {
+  const m = await modelModule;
+  const rows = m.listRows(currentDoc(), ROOTS);
+  // Behind upstream in the fixture: fastapi (Os, lane_1, package) and uv (PC tool).
+  assert.deepEqual(rows.filter((r) => r.newer).map((r) => r.dependency).sort(), ['fastapi', 'uv']);
+  const deps = (filters) => m.filterRows(rows, filters).map((r) => r.dependency).sort();
+  // (case, filters, dependencies shown)
+  for (const [name, filters, shown] of [
+    ['Newer available, All', { issues: false, newer: true }, ['fastapi', 'uv']],
+    ['Newer available x Issues', { newer: true }, ['uv'], ],
+    ['Newer available x area Tools', { issues: false, newer: true, area: 'Tools' }, ['uv']],
+    ['Newer available x search', { issues: false, newer: true, text: 'fast' }, ['fastapi']],
+    ['Latest All, Issues', { newer: false }, ['environment', 'interpreter-conformity', 'uv', 'x']],
+  ]) {
+    assert.deepEqual(deps(filters), shown, name);
+  }
+  const fastapi = rows.find((r) => r.dependency === 'fastapi' && r.area === 'Os (Python)');
+  assert.deepEqual([fastapi.newer, m.isIssue(fastapi), m.countRows([fastapi])], [true, false,
+    { deviations: 0, notVerifiable: 0, stale: 0 }], 'a newer version is no issue and never counted');
+  assert.equal(rows.filter((r) => r.kind === 'CHECK').every((r) => r.newer === false), true, 'checks have no latest');
+});
+
+test('rowless subject: one row from its own facts, its status from its conformity; No data yet only when never collected', async () => {
+  const m = await modelModule;
+  const long = 'Gepetto/Epoptis/seed/Cargo.toml; Gepetto/Epoptis/seed/Cargo.lock=locked';
+  const rowless = (guard, extra) => ({ subjects: [subject(guard, 'lane_1', { rows: [], world_checks: null, ...extra })] });
+  // (case, guard, subject facts, dependency, installed, declared, status, counted as)
+  for (const [name, guard, extra, dep, installed, declared, status, counted] of [
+    ['seed, CONFORMS', 'cargo-world-seed', { conformity: 'CONFORMS', installed: fact('locked'), declared: fact(long) },
+      'Crate stock (seed)', 'locked', `${long.slice(0, m.SHORT_FACT - 1)}…`, 'OK', [0, 0]],
+    ['observer, DRIFT', 'cargo-world-observer', { conformity: 'DRIFT', declared: fact('1.0') },
+      'Observer', '', '1.0', 'DEVIATION', [1, 0]],
+    ['unmapped, UNKNOWN', 'uv-world-new', { conformity: 'UNKNOWN' }, 'uv-world-new', '', '', 'UNKNOWN', [0, 1]],
+    ['assessment, NOT_DECLARED', 'uv-world-assessment', { conformity: 'NOT_DECLARED' },
+      'Assessment Center (Python)', '', '', 'NOT_DECLARED', [0, 0]],
+    ['never collected', 'cargo-world-seed', { conformity: 'UNKNOWN', last_success_at: null, installed: fact('x') },
+      'Crate stock (seed)', '', '', 'NO_DATA', [0, 0]],
+  ]) {
+    const rows = m.listRows(rowless(guard, extra), ['lane_1']);
+    assert.equal(rows.length, 1, name);
+    const [row] = rows;
+    assert.deepEqual([row.dependency, row.installed, row.declared, row.status], [dep, installed, declared, status], name);
+    const counts = m.countRows(rows);
+    assert.deepEqual([counts.deviations, counts.notVerifiable], counted, `${name}: counted by its status`);
+  }
+  const seed = m.listRows(rowless('cargo-world-seed', { conformity: 'CONFORMS', declared: fact(long) }), ['lane_1'])[0];
+  assert.equal(seed.full, `Declared: ${long}`, 'the whole long text stays available');
+  assert.equal(m.isIssue(seed), false, 'a CONFORMS crate stock is no issue');
+  assert.deepEqual(m.GUARDS.map((g) => [g.id, g.title]), [['dependency', 'Dependency Guard']], 'one Guard today');
+});
+
+// --- actions -----------------------------------------------------------------------
+
+test('actions: Scan all, a line\'s Scan, Recover and the schedule bodies', async () => {
+  const a = await actionsModule;
+  assert.deepEqual(a.scanBody('all'), { scope: 'all', mode: 'normal' }, 'Scan all');
+  assert.deepEqual(a.recoverBody(), { scope: 'all', mode: 'recovery' }, 'Recover: every environment');
+  for (const env of ['production', 'lane_1', 'lane_2']) {
+    assert.deepEqual(a.scanBody(env), { scope: env, mode: 'normal' }, `${env} scan`);
+    for (const cadence of ['No', 'Daily', 'Weekly', 'Monthly']) {
+      assert.deepEqual(a.scheduleBody(env, cadence), { scope: env, cadence }, `${env} ${cadence}`);
+    }
+  }
+  assert.equal(a.scanBody('staging'), null);
+  assert.equal(a.scheduleBody('lane_1', 'Mixed'), null, 'Mixed is shown, never sent');
+  assert.deepEqual(a.SCHEDULE_CHOICES.map(([wire, label]) => `${wire}=${label}`),
+    ['No=Off', 'Daily=Daily', 'Weekly=Weekly', 'Monthly=Monthly']);
+});
+
+test('actions: one outcome mapping; the body decides, not the HTTP code', async () => {
+  const a = await actionsModule;
+  const t = (target, extra = {}) => ({ target, ...extra });
+  // (case, http, body, kind, word, text, followUp)
+  for (const [name, httpStatus, body, kind, word, text, followUp] of [
+    ['queued', 200, { status: 'success', outcome: 'QUEUED', targets: [t('lane_1'), t('lane_2')] },
+      'success', 'Queued', 'Queued: Development Lane 1, Development Lane 2', 'fast'],
+    ['recovered', 200, { status: 'success', outcome: 'RECOVERED', targets: [t('production')] },
+      'success', 'Recovered', 'Recovered: Production', 'fast'],
+    ['scheduled', 200, { status: 'success', outcome: 'SCHEDULED',
+      targets: [t('lane_1', { next_due: 'D' }), t('lane_2', { next_due: null })] },
+    'success', 'Scheduled', 'Scheduled: Development Lane 1 (next due D), Development Lane 2', 'schedule'],
+    ['busy', 200, { status: 'refused', failure: 'observer_busy', reason: 'BATCH_ACTIVE' },
+      'busy', 'Busy', 'Busy: the Observer is collecting; nothing was queued', null],
+    ['refused', 200, { status: 'refused', failure: 'observer_refused', reason: 'PAUSED', detail: 'the Observer is paused' },
+      'refused', 'Refused', 'Refused: PAUSED: the Observer is paused', null],
+    ['unavailable', 200, { status: 'refused', failure: 'observer_unavailable', detail: 'no answer on the control pipe' },
+      'unavailable', 'Unavailable', 'Unavailable: no answer on the control pipe', null],
+    ['wrong instance', 200, { status: 'refused', failure: 'observer_wrong_instance', detail: 'lane-2 answered' },
+      'unavailable', 'Unavailable', 'Unavailable: lane-2 answered', null],
+    ['not granted', 403, { status: 'denied', reason: 'cluster_not_granted' },
+      'denied', 'Not granted', 'Not granted: grant observer_control (auto) to internal_0 in Governance', null],
+    ['other denial', 403, { status: 'denied', reason: 'kind_not_granted' }, 'denied', 'Denied', 'Denied: kind_not_granted', null],
+    ['operator check (two keys)', 403, { status: 'denied', reason: 'not_governance_authorized' },
+      'denied', 'Denied', 'Denied: not_governance_authorized', null],
+    ['mode not auto', 409, { status: 'error', failure_class: 'unsupported_action' },
+      'error', 'Not executed', 'The grant mode must be auto', null],
+    ['s1 unavailable', 503, { status: 'error', failure_class: 's1_unavailable' },
+      'error', 'Not executed', 'Not executed: s1_unavailable', null],
+    ['500', 500, { status: 'error', failure_class: 'internal_error' },
+      'error', 'Not executed', 'Not executed: internal_error', null],
+    ['200 without a success body', 200, { status: 'success' }, 'error', 'Not executed', 'Not executed: HTTP 200', null],
+    ['no body', 502, null, 'error', 'Not executed', 'Not executed: HTTP 502', null],
+  ]) {
+    const outcome = a.actionOutcome({ httpStatus, body });
+    assert.deepEqual([outcome.kind, outcome.word, outcome.text, outcome.followUp], [kind, word, text, followUp], name);
+    assert.ok(['healthy', 'pending', 'degraded', 'offline'].includes(outcome.badge), `${name}: a shared badge status`);
+    assert.equal(outcome.badge === 'healthy', kind === 'success', `${name}: only success is green`);
+  }
+});
+
+test('AccessClient: both calls POST to S1 and read the body on 200, 403, 409, 503 and 500 without throwing', async () => {
+  const { AccessClient } = await accessModule;
+  const client = new AccessClient({ config: { services: { access: { baseUrl: '/access' } }, clientId: 'internal_0' } });
+  const original = globalThis.fetch;
+  const calls = [];
+  let answer = null;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    return { status: answer.status, json: async () => answer.body };
+  };
+  try {
+    for (const status of [200, 403, 409, 503, 500]) {
+      answer = { status, body: { status: 'error', failure_class: `x${status}` } };
+      assert.deepEqual(await client.observerRequestScan({ scope: 'lane_1', mode: 'normal' }),
+        { httpStatus: status, body: answer.body }, `scan ${status}`);
+      assert.deepEqual(await client.observerConfigureSchedule({ scope: 'lane_1', cadence: 'Daily' }),
+        { httpStatus: status, body: answer.body }, `schedule ${status}`);
+    }
+    assert.deepEqual(calls.slice(0, 2).map((c) => [c.url, c.init.method, c.init.headers['X-Client-Id'], c.init.body]), [
+      ['/access/ops/observer/request-scan', 'POST', 'internal_0', '{"scope":"lane_1","mode":"normal"}'],
+      ['/access/ops/observer/configure-schedule', 'POST', 'internal_0', '{"scope":"lane_1","cadence":"Daily"}'],
+    ]);
+    answer = { status: 502, body: null };
+    await assert.rejects(client.observerRequestScan({ scope: 'lane_1', mode: 'normal' }), (e) => e.status === 502);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('Governance: for observer_control only the mode auto is offered', async () => {
+  const { grantModeOptions } = await governanceModule;
+  const modes = ['auto', 'session', 'confirmation'];
+  assert.deepEqual(grantModeOptions('observer_control', modes, ''), [['', false], ['auto', false]]);
+  assert.deepEqual(grantModeOptions('observer_control', modes, 'auto'), [['', false], ['auto', false]]);
+  assert.deepEqual(grantModeOptions('observer_control', modes, 'session'),
+    [['', false], ['auto', false], ['session', true]], 'a mode set before the rule is still shown, but cannot be chosen');
+  assert.deepEqual(grantModeOptions('file_access', modes, 'session'),
+    [['', false], ['auto', false], ['session', false], ['confirmation', false]], 'other clusters unchanged');
+});
+
+// --- read loop -------------------------------------------------------------------
+
+function fakePlatform() {
+  let visible = true;
+  const timers = new Map();
+  let nextId = 1;
+  const listeners = new Set();
+  return {
+    now: () => 50000,
+    setTimeout: (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; },
+    clearTimeout: (id) => { timers.delete(id); },
+    isVisible: () => visible,
+    onVisibilityChange: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    setVisible(v) { visible = v; listeners.forEach((fn) => fn(v)); },
+    timers,
+    listeners,
+    async fire() {
+      const pending = Array.from(timers.entries());
+      timers.clear();
+      for (const [, t] of pending) t.fn();
+      await settle(); await settle();
+      return pending.map(([, t]) => t.ms);
+    },
+  };
+}
+
+function fakeClient(states) {
+  const calls = [];
+  let i = 0;
+  return {
+    calls,
+    async health() { calls.push('health'); const s = states[Math.min(i, states.length - 1)]; i += 1; return s; },
+    async batch() { calls.push('batch'); return { active: false, queued: [], waiting: [] }; },
+    async current() { calls.push('current'); return { current: { subjects: [] } }; },
+    async schedule() { calls.push('schedule'); return { entries: [] }; },
+  };
+}
+
+const ready = (patch = {}) => ({ state: 'READY', cause: null, checkedAt: 1, health: health(patch) });
+
+test('read loop: idle 5 s, busy 2 s; /current and /schedule only when the generation changed', async () => {
+  const { createGuardsPoller, HEALTH_IDLE_MS, HEALTH_BUSY_MS } = await pollerModule;
+  const platform = fakePlatform();
+  const client = fakeClient([
+    ready(),
+    ready(),
+    ready({ generation: 8, collector: { active: true, queued: 0, waiting: 0 } }),
+  ]);
+  const updates = [];
+  const poller = createGuardsPoller({ client, platform, onUpdate: (s) => updates.push(s) });
+  poller.start();
+  await settle(); await settle();
+  assert.deepEqual(client.calls, ['health', 'batch', 'current', 'schedule'], 'first tick reads everything');
+  assert.deepEqual(Array.from(platform.timers.values()).map((t) => t.ms), [HEALTH_IDLE_MS]);
+  client.calls.length = 0;
+  await platform.fire();
+  assert.deepEqual(client.calls, ['health', 'batch'], 'same generation: no /current, no /schedule');
+  client.calls.length = 0;
+  await platform.fire();
+  assert.deepEqual(client.calls, ['health', 'batch', 'current', 'schedule'], 'a new generation is read');
+  assert.deepEqual(Array.from(platform.timers.values()).map((t) => t.ms), [HEALTH_BUSY_MS], 'faster while a batch is active');
+  assert.equal(updates.at(-1).liveness.state, 'READY');
+  poller.stop();
+});
+
+test('read loop: nothing runs while hidden; visible again ticks at once; stop releases timers, listener and late answers', async () => {
+  const { createGuardsPoller } = await pollerModule;
+  const platform = fakePlatform();
+  const client = fakeClient([ready()]);
+  const poller = createGuardsPoller({ client, platform, onUpdate: () => {} });
+  platform.setVisible(false);
+  poller.start();
+  await settle();
+  assert.deepEqual(client.calls, [], 'hidden at start: no request');
+  platform.setVisible(true);
+  await settle(); await settle();
+  assert.equal(client.calls[0], 'health', 'becoming visible ticks');
+  platform.setVisible(false);
+  client.calls.length = 0;
+  await platform.fire();
+  assert.deepEqual(client.calls, [], 'a tick while hidden asks nothing');
+  assert.equal(platform.timers.size, 0, 'and ends the chain');
+  platform.setVisible(true);
+  await settle(); await settle();
+  poller.stop();
+  assert.equal(platform.timers.size, 0, 'stop clears the timer');
+  assert.equal(platform.listeners.size, 0, 'stop removes the visibility listener');
+  client.calls.length = 0;
+  platform.setVisible(true);
+  await platform.fire();
+  assert.deepEqual(client.calls, [], 'nothing after stop');
+
+  // An answer that arrives after stop() is dropped.
+  let release;
+  const slow = { health: () => new Promise((r) => { release = r; }), batch: async () => ({}), current: async () => ({}), schedule: async () => ({}) };
+  const updates = [];
+  const late = createGuardsPoller({ client: slow, platform: fakePlatform(), onUpdate: (s) => updates.push(s) });
+  late.start();
+  late.stop();
+  release(ready());
+  await settle(); await settle();
+  assert.deepEqual(updates, [], 'no update from a stopped loop');
+});
+
+test('read loop: an unavailable Observer keeps nothing of the last one and is never shown READY', async () => {
+  const { createGuardsPoller } = await pollerModule;
+  const platform = fakePlatform();
+  const client = fakeClient([ready(), { state: 'UNAVAILABLE', cause: 'no_answer', checkedAt: 2, health: null }]);
+  const updates = [];
+  const poller = createGuardsPoller({ client, platform, onUpdate: (s) => updates.push(s) });
+  poller.start();
+  await settle(); await settle();
+  assert.ok(updates.at(-1).current, 'read while ready');
+  await platform.fire();
+  const last = updates.at(-1);
+  assert.deepEqual([last.liveness.state, last.liveness.cause, last.liveness.checkedAt], ['UNAVAILABLE', 'no_answer', 2]);
+  assert.deepEqual([last.health, last.current, last.batch, last.schedule], [null, null, null, null]);
+  poller.stop();
+});
+
+test('read loop: hurry() moves the next tick to the fast interval at once; refreshSchedule() reads /schedule now', async () => {
+  const { createGuardsPoller, HEALTH_IDLE_MS, HEALTH_BUSY_MS } = await pollerModule;
+  const platform = fakePlatform();
+  const client = fakeClient([ready()]);
+  const poller = createGuardsPoller({ client, platform, onUpdate: () => {} });
+  poller.start();
+  await settle(); await settle();
+  assert.deepEqual(Array.from(platform.timers.values()).map((t) => t.ms), [HEALTH_IDLE_MS]);
+  poller.hurry();
+  assert.deepEqual(Array.from(platform.timers.values()).map((t) => t.ms), [HEALTH_BUSY_MS], 'one chain, now fast');
+  client.calls.length = 0;
+  await platform.fire();
+  assert.deepEqual(client.calls, ['health', 'batch'], 'the fast tick; same generation reads no /current');
+  poller.refreshSchedule();
+  assert.deepEqual(Array.from(platform.timers.values()).map((t) => t.ms), [0]);
+  client.calls.length = 0;
+  await platform.fire();
+  assert.deepEqual(client.calls, ['health', 'batch', 'schedule'], '/schedule is read again');
+  poller.stop();
+  poller.hurry();
+  assert.equal(platform.timers.size, 0, 'no hook restarts a stopped loop');
+});
+
+// --- the view, on a minimal DOM ---------------------------------------------------
+
+function fakeDocument() {
+  const make = (tag) => {
+    const node = {
+      tagName: tag.toUpperCase(), children: [], attributes: {}, parentNode: null, value: '',
+      disabled: false, className: '', listeners: {}, _text: '', _hidden: false, everHidden: false,
+      get hidden() { return this._hidden; },
+      set hidden(v) { this._hidden = Boolean(v); if (v) this.everHidden = true; },
+      get firstChild() { return this.children[0] || null; },
+      get lastChild() { return this.children[this.children.length - 1] || null; },
+      get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
+      set textContent(v) { this._text = String(v); this.children = []; },
+      appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
+      removeChild(child) { this.children = this.children.filter((c) => c !== child); child.parentNode = null; return child; },
+      setAttribute(name, v) { this.attributes[name] = String(v); },
+      getAttribute(name) { return this.attributes[name]; },
+      addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+      removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn); },
+      dispatch(type) { (this.listeners[type] || []).forEach((fn) => fn({ type })); },
+      focus() { doc.focused = this; },
+      classList: {
+        add: (c) => { node.className = `${node.className} ${c}`.trim(); },
+        remove: (c) => { node.className = node.className.split(/\s+/).filter((x) => x !== c).join(' '); },
+        toggle: (c, on) => { if (on) node.classList.add(c); else node.classList.remove(c); },
+        contains: (c) => node.className.split(/\s+/).includes(c),
+      },
+    };
+    node.ownerDocument = doc;
+    return node;
+  };
+  const doc = { createElement: make, focused: null };
+  doc.body = make('body');
+  return doc;
+}
+
+function all(node, pred, out = []) {
+  if (pred(node)) out.push(node);
+  node.children.forEach((c) => all(c, pred, out));
+  return out;
+}
+const buttons = (root) => all(root, (n) => n.tagName === 'BUTTON');
+const button = (root, text) => buttons(root).find((b) => b.textContent === text);
+const byAria = (root, label) => all(root, (n) => n.attributes['aria-label'] === label)[0];
+const hasClass = (n, c) => n.className.split(/\s+/).includes(c);
+const badges = (root) => all(root, (n) => hasClass(n, 'os-badge')).map((n) => `${n.attributes['data-status']}:${n.textContent}`);
+const visibleIn = (node) => { for (let n = node; n; n = n.parentNode) if (n.hidden) return false; return true; };
+const options = (select) => select.children.map((o) => (o.disabled ? `(${o.textContent})` : o.textContent));
+const pick = (select, value) => { select.value = value; select.dispatch('change'); };
+const line = (root, env) => all(root, (n) => n.tagName === 'LI' && n.attributes['data-env'] === env)[0];
+const bodyRows = (root) => all(root, (n) => n.tagName === 'TBODY')[0].children
+  .map((tr) => tr.children.map((td) => (td.children[0] && td.children[0].className === 'os-strip'
+    ? td.children[0].textContent : td.textContent)));
+
+function viewClient(answer = ready()) {
+  return {
+    calls: [],
+    answer,
+    schedule_: SCHEDULE,
+    async health() { this.calls.push('health'); return this.answer; },
+    async batch() { this.calls.push('batch'); return { active: false, queued: [], waiting: [] }; },
+    async current() { this.calls.push('current'); return { current: currentDoc() }; },
+    async schedule() { this.calls.push('schedule'); return this.schedule_; },
+  };
+}
+
+/** An AccessClient double: each call waits until the test answers it. */
+function fakeAccess() {
+  const sent = [];
+  const pending = [];
+  const call = (route) => (body) => new Promise((resolve) => { sent.push([route, body]); pending.push(resolve); });
+  return {
+    sent,
+    answer(httpStatus, body) { pending.shift()({ httpStatus, body }); },
+    observerRequestScan: call('request-scan'),
+    observerConfigureSchedule: call('configure-schedule'),
+  };
+}
+
+async function openView(answer, access = fakeAccess()) {
+  const { createGuardsView } = await viewModule;
+  const doc = fakeDocument();
+  const root = doc.createElement('div');
+  const platform = fakePlatform();
+  const client = viewClient(answer);
+  const view = createGuardsView({ observerClient: client, accessClient: access, platform });
+  view.mount(root);
+  view.activate({ isCurrent: () => true });
+  await settle(); await settle(); await settle();
+  return { view, root, doc, platform, client, access };
+}
+
+const THREE = [{ target: 'production' }, { target: 'lane_1' }, { target: 'lane_2' }];
+const level = (root, name) => all(root, (n) => hasClass(n, `guards-${name}`))[0];
+const tile = (root) => all(root, (n) => n.attributes['data-guard'] === 'dependency')[0];
+const enter = (root) => tile(root).dispatch('click');
+const tileLines = (root) => all(tile(root), (n) => hasClass(n, 'guards-tile-line'))
+  .map((n) => [n.children[0].textContent, badges(n)]);
+// The page line's state, updates, scanning and Updated badges: what the tile shows of it.
+const pageStates = (root) => ['production', 'lane_1', 'lane_2'].map((env) => {
+  const li = line(root, env);
+  return [li.children[0].textContent, [...badges(li.children[1]), ...badges(li.children[2])]
+    .filter((b) => !/not verifiable|Not current/.test(b))];
+});
+let shortTimeOf = null;
+modelModule.then((m) => { shortTimeOf = m.shortTime; });
+const UPDATED = (iso) => `Updated ${shortTimeOf(iso)}`;
+
+test('Home: a tile "Epoptis Observer" like the others, in the rail order; opening the view shows its entry level', async () => {
+  const { HOME_TILES } = await homeModule;
+  assert.deepEqual(HOME_TILES.map((t) => [t.id, t.title]), [['chat', 'Chat'], ['governance', 'Governance'],
+    ['runtime-launch', 'Runtime'], ['guards', 'Epoptis Observer']], 'one tile per rail view, the rail order');
+  assert.ok(HOME_TILES.every((t) => typeof t.text === 'string' && t.text.length > 0), 'the same tile shape');
+  const { GUARDS_VIEW_ID } = await viewModule;
+  assert.equal(HOME_TILES[3].id, GUARDS_VIEW_ID, 'the tile navigates to this view');
+  const { view, root } = await openView(ready());
+  enter(root);
+  view.deactivate();
+  view.activate({ isCurrent: () => true });
+  assert.equal(view.getLevel(), 'entry', 'navigating to the view (Home tile or rail) opens the entry level');
+  view.dispose();
+});
+
+test('entry level: "Epoptis Observer", the Observer badge and one Dependency Guard tile with the page\'s line states', async () => {
+  const { GUARDS_TITLE } = await viewModule;
+  assert.equal(GUARDS_TITLE, 'Epoptis Observer');
+  const { view, root, platform, client } = await openView(ready());
+  assert.equal(view.getLevel(), 'entry', 'entering the view shows the entry level');
+  const entry = level(root, 'entry');
+  assert.equal(visibleIn(entry), true);
+  assert.equal(visibleIn(level(root, 'guard')), false);
+  const head = all(entry, (n) => hasClass(n, 'guards-head'))[0];
+  assert.deepEqual(head.children.map((c) => c.textContent), ['Epoptis Observer', 'Observer Ready']);
+  const tiles = all(entry, (n) => n.attributes['data-guard']);
+  assert.equal(tiles.length, 1, 'one tile per Guard, no placeholder');
+  assert.deepEqual([tiles[0].tagName, tiles[0].attributes.type, hasClass(tiles[0], 'os-card-button')],
+    ['BUTTON', 'button', true], 'the tile is one control');
+  assert.equal(all(tiles[0], (n) => hasClass(n, 'os-card-title'))[0].textContent, 'Dependency Guard');
+  assert.deepEqual(tileLines(root), [
+    ['Production', ['degraded:1 deviation', 'info:1 update available', 'info:Scanning',
+      `info:${UPDATED('2026-11-23T09:00:00.000Z')}`]],
+    ['Development Lane 1', ['degraded:1 deviation', 'info:2 updates available',
+      `info:${UPDATED('2026-11-23T10:00:00.000Z')}`]],
+    ['Development Lane 2', ['healthy:No deviations', `info:${UPDATED('2026-11-23T09:00:00.000Z')}`]],
+  ], 'per environment: the deviations state, the updates figure when not zero, the update time');
+  assert.equal(all(tile(root), (n) => n !== tile(root) && n.tagName === 'BUTTON').length, 0, 'no control inside the tile');
+  assert.ok(!/Last updated/.test(entry.textContent), 'no single Last updated');
+  assert.ok(!/not verifiable|MainHost|MAINHOST|last checked/i.test(entry.textContent),
+    'no not-verifiable count, no host text, no "last checked"');
+  assert.equal(buttons(entry).length, 1, 'no actions or filters on the entry level');
+
+  enter(root);
+  assert.equal(view.getLevel(), 'dependency');
+  assert.equal(visibleIn(level(root, 'entry')), false);
+  assert.deepEqual(pageStates(root), tileLines(root), 'the tile shows the Guard page\'s line states');
+  client.answer = ready({ generation: 8 });
+  await platform.fire();
+  assert.equal(view.getLevel(), 'dependency', 'the chosen level survives a poll');
+  byAria(root, 'Back to Epoptis Observer').dispatch('click');
+  assert.equal(view.getLevel(), 'entry');
+  enter(root);
+  view.deactivate();
+  view.activate({ isCurrent: () => true });
+  assert.equal(view.getLevel(), 'entry', 'entering the view again shows the entry level');
+  view.dispose();
+});
+
+test('entry level: an unavailable Observer keeps the tile with Unavailable and no lines; the cause once at page level', async () => {
+  const { view, root, platform, client } = await openView(ready());
+  client.answer = { state: 'UNAVAILABLE', cause: 'no_answer', checkedAt: 3, health: null };
+  await platform.fire();
+  const entry = level(root, 'entry');
+  assert.deepEqual(badges(all(entry, (n) => hasClass(n, 'guards-head'))[0]), ['offline:Observer Unavailable']);
+  assert.ok(visibleIn(tile(root)), 'the tile stays');
+  assert.deepEqual(badges(tile(root)).filter((b) => visibleIn(all(tile(root), (n) => n.textContent === b.split(':')[1])[0])),
+    ['offline:Unavailable']);
+  assert.equal(visibleIn(all(tile(root), (n) => hasClass(n, 'guards-tile-lines'))[0]), false, 'no lines');
+  const text = all(entry, (n) => visibleIn(n) && n.tagName === 'P').map((n) => n.textContent).join(' | ');
+  assert.equal((text.match(/No answer from the Observer/g) || []).length, 1, 'the cause once');
+  view.dispose();
+});
+
+test('Dependency Guard: compact title line, no filter in the upper box, Issues, the list with data', async () => {
+  const { view, root } = await openView(ready());
+  enter(root);
+  const guard = level(root, 'guard');
+  const head = all(guard, (n) => hasClass(n, 'guards-head'))[0];
+  assert.ok(hasClass(head, 'os-compact'), 'the title line is compact');
+  assert.deepEqual(head.children.slice(0, 2).map((c) => c.textContent), ['Dependency Guard', 'Observer Ready']);
+  assert.match(head.textContent, /Scan all/);
+  assert.ok(!/Last updated|Updated/.test(head.textContent), 'no Last updated in the title line');
+  assert.ok(visibleIn(byAria(root, 'Back to Epoptis Observer')), 'the back path names Epoptis Observer');
+  const upper = all(guard, (n) => hasClass(n, 'guards-upper'))[0];
+  assert.deepEqual([hasClass(upper, 'os-section'), hasClass(upper, 'os-compact')], [true, true]);
+  assert.deepEqual(upper.children.map((c) => c.tagName), ['UL'], 'the upper box holds only the environment lines');
+  assert.equal(all(upper, (n) => ['SELECT', 'INPUT'].includes(n.tagName)
+    && !/^Schedule of /.test(n.attributes['aria-label'])).length, 0, 'no filter control in the upper box');
+  assert.ok(!/ shown|deviation\(s\)/.test(guard.textContent), 'no shown-rows or counts line');
+  const sections = all(guard, (n) => hasClass(n, 'os-section'));
+  assert.equal(sections.length, 2, 'two boxes, no third for the filters');
+  assert.deepEqual(all(guard, (n) => n.tagName === 'H3').map((n) => n.textContent), [], 'no Dependencies heading');
+  assert.ok(!/\bShow\b|Problems|world/i.test(guard.textContent), 'no Show label, no Problems, no "world"');
+  assert.equal(button(root, 'Issues'), undefined, 'no Issues/All buttons');
+  assert.equal(byAria(root, 'Filter by status').value, 'issues', 'Status defaults to Issues');
+  assert.equal(view.getFilters().scope, 'all');
+  assert.deepEqual(options(byAria(root, 'Filter by environment')),
+    ['All', 'Production', 'Development', 'Development Lane 1', 'Development Lane 2']);
+  const thead = all(guard, (n) => n.tagName === 'THEAD')[0];
+  assert.equal(thead.children.length, 2, 'two header rows: names, then filters');
+  assert.deepEqual(thead.children[0].children.map((n) => n.textContent),
+    ['Environment', 'Area', 'Dependency', 'Installed', 'Declared', 'Latest', 'Status']);
+  assert.deepEqual(thead.children[1].children.map((th) => (th.children[0] ? th.children[0].attributes['aria-label'] : '')),
+    ['Filter by environment', 'Filter by area', 'Search dependencies', '', '', 'Filter by latest version', 'Filter by status'],
+    'one filter per column, aligned; Installed and Declared have none');
+  assert.deepEqual(options(byAria(root, 'Filter by latest version')), ['All', 'Newer available']);
+  assert.deepEqual(options(byAria(root, 'Filter by status')), ['Issues', 'All']);
+  // Only the rows scroll: the table (sticky header) sits in the one scroll body.
+  const body = all(guard, (n) => hasClass(n, 'os-scroll-body'));
+  assert.equal(body.length, 1, 'one scroll body');
+  assert.deepEqual([body[0].attributes.role, body[0].attributes.tabindex, body[0].attributes['aria-label']],
+    ['region', '0', 'Dependency rows'], 'keyboard reachable');
+  assert.ok(hasClass(body[0].parentNode, 'guards-list'), 'inside the lower box');
+  assert.ok(hasClass(body[0].children[0], 'os-table-sticky') && body[0].children[0].children[0] === thead,
+    'the header sticks while the rows scroll');
+  for (const fixed of ['guards-path', 'guards-head', 'guards-upper']) {
+    const node = all(guard, (n) => hasClass(n, fixed))[0];
+    assert.equal(all(node, (n) => hasClass(n, 'os-scroll-body')).length, 0, `${fixed} never scrolls`);
+  }
+  assert.ok(hasClass(all(guard, (n) => n.tagName === 'TABLE')[0], 'os-compact'), 'tight table rows');
+  assert.deepEqual(bodyRows(root).map((r) => [r[0], r[1], r[2], r[6]]), [
+    ['Development Lane 1', 'Os (Python)', 'environmentCheck', 'Deviation'],
+    ['Development Lane 1', 'Os (Python)', 'interpreter-conformityCheck', 'Not verifiable'],
+    ['Development Lane 2', 'Assessment Center (Python)', 'x', 'ObservedNot current'],
+    ['Production, Development Lane 1', 'Tools', 'uv', 'Deviation'],
+  ], 'All environments, Issues, with data on entering');
+  assert.deepEqual(badges(line(root, 'lane_1')), ['degraded:1 deviation', 'info:2 updates available',
+    'unknown:1 not verifiable', `info:${UPDATED('2026-11-23T10:00:00.000Z')}`,
+    `info:Next scan ${shortTimeOf('2026-11-24T03:00:00.000Z')}`], 'one row of equal badges');
+  assert.deepEqual(badges(line(root, 'lane_2')), ['healthy:No deviations', 'stale:Not current',
+    `info:${UPDATED('2026-11-23T09:00:00.000Z')}`, 'info:No scan scheduled']);
+  assert.deepEqual([byAria(root, 'Schedule of Development Lane 1').value, byAria(root, 'Schedule of Production').value,
+    byAria(root, 'Schedule of Development Lane 2').value], ['Daily', 'Weekly', 'No']);
+  view.dispose();
+});
+
+test('Dependency Guard: column filters alone and combined; Spark agent rows as Deployed; "?"; the empty line; Mixed', async () => {
+  const { view, root, client, platform } = await openView(ready());
+  enter(root);
+  pick(byAria(root, 'Filter by status'), 'all');
+  pick(byAria(root, 'Filter by environment'), 'production');
+  pick(byAria(root, 'Filter by area'), 'Spark agent (Python)');
+  assert.deepEqual(bodyRows(root).map((r) => [r[2], r[3], r[4], r[5], r[6]]), [
+    ['lock-currencyCheck', '–', '–', '–', 'As declared'],
+    ['environmentCheck', '–', '–', '–', 'Deployed'],
+    ['interpreter-conformityCheck', '–', '–', '–', 'Deployed'],
+    ['fastapi', 'deployed', '>=0.118.3', '0.165.0', 'Deployed'],
+  ]);
+  pick(byAria(root, 'Filter by environment'), 'lane_1');
+  assert.equal(byAria(root, 'Filter by area').value, '', 'an area the environment lacks falls back to All');
+  const search = byAria(root, 'Search dependencies');
+  search.value = 'pyd';
+  search.dispatch('input');
+  assert.deepEqual(bodyRows(root).map((r) => [r[2], r[5]]), [['pydantic', '?']]);
+  pick(byAria(root, 'Filter by status'), 'issues');
+  assert.deepEqual(bodyRows(root), [], 'pydantic is no issue');
+  const empty = () => all(root, (n) => hasClass(n, 'os-empty'))[0];
+  assert.equal(empty().textContent, 'No rows match the filters. Choose All under Status to see every dependency.');
+  pick(byAria(root, 'Filter by status'), 'all');
+  search.value = 'fast';
+  search.dispatch('input');
+  pick(byAria(root, 'Filter by latest version'), 'newer');
+  assert.deepEqual(bodyRows(root).map((r) => [r[0], r[2], r[5]]), [['Development Lane 1', 'fastapi', '1.1']],
+    'search x environment x Newer available');
+  search.value = 'pyd';
+  search.dispatch('input');
+  assert.deepEqual(bodyRows(root), []);
+  assert.equal(empty().textContent, 'No rows match the filters.', 'no hint when Status is All');
+  pick(byAria(root, 'Filter by environment'), 'all');
+  search.value = '';
+  search.dispatch('input');
+  pick(byAria(root, 'Filter by status'), 'issues');
+  assert.deepEqual(bodyRows(root).map((r) => r[2]), ['uv'], 'Newer available x Issues: only the deviating PC tool');
+
+  client.schedule_ = { entries: [...SCHEDULE.entries,
+    { guard_id: 'x', physical_environment_id: 'lane_1', cadence: 'Weekly', next_due: null }] };
+  client.answer = ready({ generation: 8 });
+  await platform.fire();
+  assert.deepEqual(options(byAria(root, 'Schedule of Development Lane 1')), ['(Mixed)', 'Off', 'Daily', 'Weekly', 'Monthly']);
+  assert.equal(byAria(root, 'Schedule of Development Lane 1').value, 'Mixed');
+  view.dispose();
+});
+
+test('Dependency Guard actions: Scan all queues three targets; one at a time; Busy; a line\'s Scan and schedule; the grant hint', async () => {
+  const { view, root, doc, platform, client, access } = await openView(ready());
+  enter(root);
+  const controls = () => [button(root, 'Scan all'), byAria(root, 'Scan Production'),
+    byAria(root, 'Schedule of Development Lane 2')];
+  button(root, 'Scan all').dispatch('click');
+  assert.deepEqual(access.sent, [['request-scan', { scope: 'all', mode: 'normal' }]]);
+  for (const control of controls()) {
+    assert.deepEqual([control.disabled, control.attributes['aria-busy']], [true, 'true'], 'locked while in flight');
+  }
+  button(root, 'Scan all').dispatch('click');
+  byAria(root, 'Scan Production').dispatch('click');
+  assert.equal(access.sent.length, 1, 'one request at a time');
+  access.answer(200, { status: 'success', outcome: 'QUEUED', targets: THREE });
+  await settle();
+  for (const control of controls()) assert.deepEqual([control.disabled, control.attributes['aria-busy']], [false, 'false']);
+  const outcome = all(root, (n) => hasClass(n, 'guards-outcome'))[0];
+  assert.ok(hasClass(outcome.parentNode, 'guards-head'), 'the last outcome stands in the title line');
+  assert.ok(badges(outcome).includes('healthy:Queued'));
+  const toast = all(doc.body, (n) => hasClass(n, 'os-toast'))[0];
+  assert.deepEqual([toast.attributes['data-status'], toast.textContent],
+    ['healthy', 'Queued: Production, Development Lane 1, Development Lane 2'], 'the toast names the Observer\'s targets');
+  assert.deepEqual(Array.from(platform.timers.values()).map((t) => t.ms).sort((x, y) => x - y), [2000, 4000],
+    'the read loop is fast at once (and the toast times out)');
+  client.calls.length = 0;
+  await platform.fire();
+  assert.ok(client.calls.includes('health'), 'the list refreshes on the fast loop');
+
+  button(root, 'Scan all').dispatch('click');
+  access.answer(200, { status: 'refused', failure: 'observer_busy', reason: 'BATCH_ACTIVE' });
+  await settle();
+  assert.ok(badges(outcome).includes('pending:Busy'));
+  assert.equal(access.sent.length, 2, 'never retried');
+
+  byAria(root, 'Scan Production').dispatch('click');
+  assert.deepEqual(access.sent[2], ['request-scan', { scope: 'production', mode: 'normal' }]);
+  access.answer(200, { status: 'success', outcome: 'QUEUED', targets: [{ target: 'production' }] });
+  await settle();
+
+  pick(byAria(root, 'Schedule of Development Lane 2'), 'Daily');
+  assert.deepEqual(access.sent[3], ['configure-schedule', { scope: 'lane_2', cadence: 'Daily' }]);
+  access.answer(200, { status: 'success', outcome: 'SCHEDULED',
+    targets: [{ target: 'lane_2', next_due: '2026-11-24T09:00:00.000Z' }] });
+  await settle();
+  client.calls.length = 0;
+  await platform.fire();
+  assert.ok(client.calls.includes('schedule'), 'SCHEDULED: /schedule is refetched');
+
+  byAria(root, 'Scan Development Lane 1').dispatch('click');
+  access.answer(403, { status: 'denied', reason: 'cluster_not_granted' });
+  await settle();
+  assert.match(outcome.textContent, /Not granted: grant observer_control \(auto\) to internal_0 in Governance/);
+  view.dispose();
+});
+
+test('Dependency Guard: PAUSED replaces Scan all with Recover (scope all, recovery); the lines\' scans are disabled', async () => {
+  const paused = { ...ready({ readiness: 'PAUSED', pause: { reason: 'STORE_FAILED', detail: null } }), state: 'PAUSED' };
+  const { view, root, access } = await openView(paused);
+  enter(root);
+  assert.equal(visibleIn(button(root, 'Scan all')), false);
+  assert.equal(visibleIn(button(root, 'Recover')), true);
+  assert.match(all(root, (n) => hasClass(n, 'guards-head') && hasClass(n, 'os-compact'))[0].textContent,
+    /Recover clears the pause and collects every environment once/, 'Recover with its line in the title line');
+  for (const env of ['Production', 'Development Lane 1', 'Development Lane 2']) {
+    assert.equal(byAria(root, `Scan ${env}`).disabled, true, env);
+  }
+  byAria(root, 'Scan Production').dispatch('click');
+  assert.equal(access.sent.length, 0);
+  button(root, 'Recover').dispatch('click');
+  assert.deepEqual(access.sent, [['request-scan', { scope: 'all', mode: 'recovery' }]]);
+  access.answer(200, { status: 'success', outcome: 'RECOVERED', targets: THREE });
+  await settle();
+  assert.ok(badges(all(root, (n) => hasClass(n, 'guards-outcome'))[0]).includes('healthy:Recovered'));
+  view.dispose();
+});
+
+test('Dependency Guard: an unavailable Observer keeps the page with its cause and no data; nothing can be sent; deactivate stops reads', async () => {
+  const { view, root, platform, client, access } = await openView(ready());
+  enter(root);
+  client.answer = { state: 'UNAVAILABLE', cause: 'no_answer', checkedAt: 3, health: null };
+  await platform.fire();
+  assert.equal(view.getLevel(), 'dependency');
+  const guard = level(root, 'guard');
+  assert.deepEqual(badges(all(guard, (n) => hasClass(n, 'guards-head'))[0]), ['offline:Observer Unavailable']);
+  assert.match(guard.textContent, /Unavailable\. No answer from the Observer/);
+  assert.equal(visibleIn(all(guard, (n) => hasClass(n, 'guards-upper'))[0]), false, 'no lines');
+  assert.equal(visibleIn(all(guard, (n) => n.tagName === 'TABLE')[0]), false, 'no list');
+  assert.equal(button(root, 'Scan all').disabled, true);
+  button(root, 'Scan all').dispatch('click');
+  assert.equal(access.sent.length, 0);
+  view.deactivate();
+  client.calls.length = 0;
+  await platform.fire();
+  assert.deepEqual(client.calls, [], 'no reads after deactivate');
+  view.dispose();
+  assert.equal(root.children.length, 0);
+});
+
+// --- the hidden rule wins (WO-7-J) --------------------------------------------------
+
+/** The rules of a sheet in source order: {selectors, body}; @media blocks are descended (conservatively applied). */
+function cssRules(text) {
+  const out = [];
+  const walk = (str) => {
+    let pos = 0;
+    while (pos < str.length) {
+      const open = str.indexOf('{', pos);
+      if (open < 0) break;
+      const prelude = str.slice(pos, open).trim();
+      let depth = 1;
+      let end = open + 1;
+      while (end < str.length && depth) {
+        if (str[end] === '{') depth += 1;
+        else if (str[end] === '}') depth -= 1;
+        end += 1;
+      }
+      const body = str.slice(open + 1, end - 1);
+      if (prelude.startsWith('@media')) walk(body);
+      else if (!prelude.startsWith('@')) out.push({ selectors: splitTop(prelude, ','), body });
+      pos = end;
+    }
+  };
+  walk(text.replace(/\/\*[\s\S]*?\*\//g, ''));
+  return out;
+}
+
+/** Split at `sep` outside brackets and parentheses. */
+function splitTop(text, sep) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '(' || c === '[') depth += 1;
+    else if (c === ')' || c === ']') depth -= 1;
+    else if (c === sep && depth === 0) { parts.push(text.slice(start, i).trim()); start = i + 1; }
+  }
+  parts.push(text.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+/** [ids, classes/attributes/pseudo-classes, elements] of one selector (:not() counts its argument). */
+function specificity(selector) {
+  let sel = selector.replace(/::[\w-]+(\([^)]*\))?/g, ' ');
+  let attrs = 0;
+  sel = sel.replace(/\[[^\]]*\]/g, () => { attrs += 1; return ' '; });
+  sel = sel.replace(/:not\(([^)]*)\)/g, ' $1 ');
+  const ids = (sel.match(/#[\w-]+/g) || []).length;
+  const classes = (sel.match(/\.[\w-]+/g) || []).length + (sel.match(/:[\w-]+/g) || []).length + attrs;
+  const elements = (sel.replace(/[#.:][\w-]+/g, ' ').match(/(^|[\s>+~])[a-zA-Z][\w-]*/g) || []).length;
+  return [ids, classes, elements];
+}
+const beats = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+/** The last compound selector (what the element itself must be). */
+function lastCompound(selector) {
+  const masked = selector.replace(/\[[^\]]*\]/g, (m) => m.replace(/[\s>+~]/g, '_')).replace(/\([^)]*\)/g, (m) => m.replace(/[\s>+~]/g, '_'));
+  const parts = masked.split(/\s*[\s>+~]\s*/).filter(Boolean);
+  const last = parts[parts.length - 1];
+  return selector.slice(selector.length - last.length);
+}
+
+/** Whether a compound can match an element with these classes and tag (attributes and states assumed possible). */
+function canMatch(compound, classes, tag) {
+  if (/#[\w-]+/.test(compound)) return false;
+  const bare = compound.replace(/\[[^\]]*\]/g, '').replace(/:not\([^)]*\)/g, '').replace(/::?[\w-]+(\([^)]*\))?/g, '');
+  const tagMatch = bare.match(/^[a-zA-Z][\w-]*/);
+  if (tagMatch && tagMatch[0].toUpperCase() !== tag) return false;
+  return (bare.match(/\.[\w-]+/g) || []).every((c) => classes.includes(c.slice(1)));
+}
+
+/**
+ * Every rule of `sheets` (cascade order) that sets a `display` other than
+ * none on an element of these classes and would win over the strongest
+ * hidden rule that hides it.
+ */
+function displayWinners(sheets, classes, tag) {
+  const rules = sheets.flatMap(([name, text]) => cssRules(text).map((rule) => ({ ...rule, sheet: name })))
+    .map((rule, order) => ({ ...rule, order }));
+  const display = (body) => { const m = body.match(/(?:^|;|\s)display\s*:\s*([^;]+)/); return m ? m[1].trim() : null; };
+  let hidden = null;
+  for (const rule of rules) {
+    if (display(rule.body) !== 'none') continue;
+    for (const sel of rule.selectors) {
+      const compound = lastCompound(sel);
+      if (!/\[hidden\]/.test(compound.replace(/:not\([^)]*\)/g, '')) || !canMatch(compound, classes, tag)) continue;
+      const spec = specificity(sel);
+      if (!hidden || beats(spec, hidden.spec) > 0 || (beats(spec, hidden.spec) === 0 && rule.order > hidden.order)) {
+        hidden = { spec, order: rule.order, selector: sel, sheet: rule.sheet };
+      }
+    }
+  }
+  const winners = [];
+  for (const rule of rules) {
+    const value = display(rule.body);
+    if (!value || value === 'none') continue;
+    for (const sel of rule.selectors) {
+      const compound = lastCompound(sel);
+      if (/\[hidden\]/.test(compound)) continue; // :not([hidden]) or a [hidden] rule: never shows a hidden element
+      if (!canMatch(compound, classes, tag)) continue;
+      const spec = specificity(sel);
+      const wins = !hidden || beats(spec, hidden.spec) > 0 || (beats(spec, hidden.spec) === 0 && rule.order > hidden.order);
+      if (wins) winners.push(`${rule.sheet}: ${sel} { display: ${value} } [${spec}] over ${hidden ? `${hidden.selector} [${hidden.spec}]` : 'no hidden rule'}`);
+    }
+  }
+  return winners;
+}
+
+test('cascade guard: the hidden rule wins over every display rule that can match an element the view toggles with hidden', async () => {
+  const { HIDE_HOOKS } = await viewModule;
+  // Every state that toggles something: entry, the Guard page (ready, paused, unavailable), the empty line.
+  const nodes = [];
+  for (const answer of [ready(),
+    { ...ready({ readiness: 'PAUSED', pause: { reason: 'STORE_FAILED', detail: null } }), state: 'PAUSED' }]) {
+    const { view, root, platform, client } = await openView(answer);
+    enter(root);
+    const search = byAria(root, 'Search dependencies');
+    search.value = 'no such dependency';
+    search.dispatch('input');
+    client.answer = { state: 'UNAVAILABLE', cause: 'no_answer', checkedAt: 3, health: null };
+    await platform.fire();
+    byAria(root, 'Back to Epoptis Observer').dispatch('click');
+    nodes.push(...all(root, (n) => n.everHidden));
+    view.dispose();
+  }
+  assert.ok(nodes.length > 0);
+  const seen = new Set();
+  for (const node of nodes) {
+    const hooks = node.className.split(/\s+/).filter((c) => HIDE_HOOKS.includes(c));
+    assert.equal(hooks.length, 1, `a toggled ${node.tagName}.${node.className} carries exactly one HIDE_HOOKS class`);
+    seen.add(hooks[0]);
+  }
+  assert.deepEqual(Array.from(seen).sort(), [...HIDE_HOOKS].sort(), 'every hook is an element the view toggles');
+  const css = (name) => fs.readFileSync(path.join(ui, 'css', name), 'utf8');
+  const sheets = [['components.css', css('components.css')], ['guards.css', css('guards.css')]];
+  const byHook = new Map();
+  for (const node of nodes) {
+    const classes = node.className.split(/\s+/);
+    const hook = classes.find((c) => HIDE_HOOKS.includes(c));
+    if (!byHook.has(hook)) byHook.set(hook, displayWinners(sheets, classes, node.tagName));
+  }
+  const failures = Array.from(byHook.entries()).filter(([, w]) => w.length).map(([hook, w]) => `${hook}: ${w.join('; ')}`);
+  assert.deepEqual(failures, [], 'a hidden element is never displayed');
+});
+
+test('environment lines: N updates available per environment (a PC tool counts in each), zero hidden, never an issue', async () => {
+  const m = await modelModule;
+  const lines = m.environmentLines(currentDoc(), BATCH, SCHEDULE, ROOTS);
+  // (label, updates, text) — behind upstream: fastapi (lane_1) and the PC tool uv (production and lane_1).
+  assert.deepEqual(lines.map((l) => [l.label, l.updates, l.updatesText]), [
+    ['Production', 1, '1 update available'],
+    ['Development Lane 1', 2, '2 updates available'],
+    ['Development Lane 2', 0, null],
+  ]);
+  assert.deepEqual(lines.map((l) => [l.deviations, l.notVerifiable]), [[1, 0], [1, 1], [0, 0]],
+    'updates change no deviation or not-verifiable count');
+  const rows = m.listRows(currentDoc(), ['lane_1']).filter((r) => r.newer);
+  assert.deepEqual(rows.map((r) => [r.dependency, m.isIssue(r)]), [['fastapi', false], ['uv', false]],
+    'an update is never an issue');
+  const never = currentDoc();
+  never.subjects.filter((s) => s.physical_id === 'lane_1').forEach((s) => { s.last_success_at = null; });
+  assert.equal(m.environmentLines(never, null, null, ['lane_1'])[0].updates, 0, 'never collected: no figure');
+  assert.deepEqual([m.STATUS.UPDATES.badge, m.STATUS.TIME.badge], ['info', 'info']);
+});
+
+test('time: one short format in the browser locale, date and hour:minute, no seconds', async () => {
+  const { shortTime } = await modelModule;
+  const iso = '2026-11-23T08:19:05.000Z';
+  assert.equal(shortTime(iso), new Date(iso).toLocaleString(undefined,
+    { year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
+  assert.ok(!shortTime(iso).includes(':05'), `no seconds: ${shortTime(iso)}`);
+  assert.notEqual(shortTime(iso), new Date(iso).toLocaleString(), 'not the long form with seconds');
+  assert.equal(shortTime(null), null);
+  assert.equal(shortTime('garbage'), 'garbage');
+});
+
+test('Home: the Epoptis Observer tile text names the Organism', async () => {
+  const { HOME_TILES } = await homeModule;
+  assert.equal(HOME_TILES.find((t) => t.id === 'guards').text,
+    'Observes the Organism: structure, state, behavior and change.');
+});
+
+test('Dependency Guard: the figures are buttons that set the list filters; No deviations is not; time badges are uniform', async () => {
+  const { view, root, client } = await openView(ready());
+  enter(root);
+  const figures = all(level(root, 'guard'), (n) => n.tagName === 'BUTTON' && hasClass(n, 'os-badge-button'));
+  assert.deepEqual(figures.map((b) => [b.attributes.type, b.attributes['aria-label'], b.attributes['data-status']]), [
+    ['button', 'Show the 1 deviation of Production', 'degraded'],
+    ['button', 'Show the 1 update available in Production', 'info'],
+    ['button', 'Show the 1 deviation of Development Lane 1', 'degraded'],
+    ['button', 'Show the 2 updates available in Development Lane 1', 'info'],
+    ['button', 'Show the 1 not verifiable dependencies of Development Lane 1', 'unknown'],
+  ], 'deviations, updates and not verifiable are buttons; No deviations (lane 2) is not');
+  assert.equal(all(line(root, 'lane_2'), (n) => n.tagName === 'BUTTON' && hasClass(n, 'os-badge')).length, 0);
+  const setOther = () => {
+    pick(byAria(root, 'Filter by area'), 'Tools');
+    const search = byAria(root, 'Search dependencies');
+    search.value = 'zzz';
+    search.dispatch('input');
+  };
+  const state = () => [view.getFilters().scope, view.getFilters().area, view.getFilters().text,
+    byAria(root, 'Filter by latest version').value, byAria(root, 'Filter by status').value,
+    byAria(root, 'Search dependencies').value, byAria(root, 'Filter by area').value];
+  // (figure, filters after the click, rows shown)
+  for (const [label, filters, shown] of [
+    ['Show the 2 updates available in Development Lane 1', ['lane_1', '', '', 'newer', 'all', '', ''],
+      [['Development Lane 1', 'fastapi'], ['Development Lane 1', 'uv']]],
+    ['Show the 1 deviation of Production', ['production', '', '', '', 'issues', '', ''], [['Production', 'uv']]],
+    ['Show the 1 not verifiable dependencies of Development Lane 1', ['lane_1', '', '', '', 'issues', '', ''],
+      [['Development Lane 1', 'environment'], ['Development Lane 1', 'interpreter-conformity']]],
+  ]) {
+    setOther();
+    byAria(root, label).dispatch('click');
+    assert.deepEqual(state(), filters, label);
+    assert.deepEqual(bodyRows(root).map((r) => [r[0], r[2].replace(/Check$/, '')]), shown, label);
+    assert.equal(view.getLevel(), 'dependency', `${label}: the page stays`);
+  }
+  // Uniform time badges: Updated / Next scan / No scan scheduled / Not updated yet.
+  for (const env of ['production', 'lane_1', 'lane_2']) {
+    const li = line(root, env);
+    for (const node of [li.children[2], li.children[3]]) {
+      assert.deepEqual([hasClass(node, 'os-badge'), node.attributes['data-status']], [true, 'info'], `${env} time badge`);
+    }
+  }
+  assert.equal(line(root, 'lane_2').children[3].textContent, 'No scan scheduled');
+  view.dispose();
+  const never = await openView(ready());
+  never.client.current = async () => {
+    const doc = currentDoc();
+    doc.subjects.filter((s) => s.physical_id === 'lane_2').forEach((s) => { s.last_success_at = null; });
+    return { current: doc };
+  };
+  never.client.answer = ready({ generation: 9 });
+  await never.platform.fire();
+  enter(never.root);
+  assert.equal(line(never.root, 'lane_2').children[2].textContent, 'Not updated yet');
+  assert.ok(badges(tile(never.root)).includes('info:Not updated yet'), 'the tile says it too');
+  never.view.dispose();
+  void client;
+});

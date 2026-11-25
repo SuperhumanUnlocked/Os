@@ -14,7 +14,10 @@ from Gepetto.EC.workerbee.tool_schema import format_openai_tools
 
 pytestmark = pytest.mark.gepetto_proof("cross.action_parameter_parity.wiring")
 
-CAT = tool_catalog._CATALOG
+# The model-facing entries (on at least one channel). The observer_control
+# operator-route pair (BL-192 AP-6b) is on no projection at all and so has no
+# cell; test_only_channel_less_entries_are_outside_the_matrix pins which.
+CAT = {name: spec for name, spec in tool_catalog._CATALOG.items() if spec["channels"]}
 MCP = "mcp"
 WORKER = "worker"
 
@@ -150,6 +153,15 @@ HOLES = [c for c in MATRIX if not c.applicable]
 
 
 @pytest.mark.tier_b
+def test_only_channel_less_entries_are_outside_the_matrix() -> None:
+    outside = set(tool_catalog._CATALOG) - set(CAT)
+    assert outside == {"observer_request_scan", "observer_configure_schedule"}
+    for name in outside:
+        assert capability_manifest.MANIFEST[name].exposure_kind == {
+            "mcp": "not-exposed", "http": "operator-route", "worker": "not-exposed"
+        }, name
+
+
 def test_matrix_covers_every_tool_and_projection() -> None:
     assert len(CAT) == 17
     assert set(facet_model.PROJECTIONS) == {MCP, WORKER}

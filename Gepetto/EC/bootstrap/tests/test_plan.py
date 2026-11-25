@@ -20,7 +20,7 @@ from Gepetto.EC.bootstrap.planning import (
     StartPlan,
     plan,
 )
-from Gepetto.EC.bootstrap.ports import PortClass
+from Gepetto.EC.bootstrap.ports import PortClass, expected_port
 from Gepetto.EC.bootstrap.tests.support import (
     ACCESS_CMD,
     ACCESS_PORT,
@@ -648,4 +648,5 @@ class TestPlanProperties:
     def test_config_shape_used_by_the_suite_matches_the_declared_facts(self):
         context = make_context(make_config())
         for fact in SERVICE_FACTS:
-            assert fact.port.split(".")[1] in context["services"]
+            # A configured `services.*` port or a derived `_` key (BL-192 AP-8).
+            assert isinstance(expected_port(fact, context), int)

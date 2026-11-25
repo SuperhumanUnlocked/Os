@@ -6,6 +6,7 @@ run only at T3 or in a manual run.
 
 import json
 import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -285,7 +286,7 @@ class TestResultStoreReadiness:
     def test_a_schema_mismatch_is_raised(self, tmp_path, monkeypatch):
         db = tmp_path / "access.db"
         apply_access_migrations(db)
-        with sqlite3.connect(db) as conn:
+        with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("INSERT INTO _schema_version VALUES (999, 'x', 'newer code')")
         self._at(monkeypatch, db)
         with pytest.raises(AccessSchemaMismatch):
