@@ -1420,6 +1420,96 @@ function ConvertTo-RetireEntries($Items) {
     })
 }
 
+# --------------------------------------------------------------------------- #
+# A target's store generation (BL-195 AP-5): the rules of state_root /
+# store_generation, read without Python
+# --------------------------------------------------------------------------- #
+
+$GENERATION_KIND = 'gepetto.store-generation'
+$GENERATION_KEYS = @('attempt_id', 'built_from', 'commit', 'completed_at', 'files', 'kind', 'release_id', 'schema_version', 'state')
+
+function Get-StateRoot([string]$ProdRootFull) {
+    <# The configured state root: paths.data_dir of
+       <ProdRoot>\instance\runtime.local.json (what state_root.resolve_state_root
+       answers for that instance), absolute. Refuses when it cannot be read. #>
+    $path = Join-Path (Join-Path $ProdRootFull 'instance') 'runtime.local.json'
+    $doc = Read-JsonData $path
+    $paths = if ($doc -is [System.Collections.IDictionary]) { $doc['paths'] } else { $null }
+    $dataDir = if ($paths -is [System.Collections.IDictionary]) { $paths['data_dir'] } else { $null }
+    if ($dataDir -isnot [string] -or -not $dataDir -or -not [System.IO.Path]::IsPathFullyQualified($dataDir)) {
+        Stop-Refused "the state root cannot be read: $path names no absolute paths.data_dir"
+    }
+    return [System.IO.Path]::GetFullPath($dataDir).TrimEnd('\', '/')
+}
+
+function Get-GenerationDir([string]$StateRoot, [string]$Id) {
+    <# <state root>\generations\<id> (state_root.generation_dir), a join. #>
+    return Join-Path (Join-Path $StateRoot 'generations') $Id
+}
+
+function Get-GenerationProblem([string]$StateRoot, [string]$ReleaseDir) {
+    <# Why the generation of the release tree $ReleaseDir is not usable, or
+       $null (store_generation.validity_problem): generation.json readable, a
+       JSON object with exactly the v1 keys, kind and schema_version 1,
+       release_id = the directory name = the tree's id, commit = the tree's
+       release.json commit, state COMPLETE, and each of the four role stores a
+       file. No sizes, no hashes. #>
+    $id = [System.IO.Path]::GetFileName($ReleaseDir.TrimEnd('\'))
+    $dir = Get-GenerationDir $StateRoot $id
+    $record = Join-Path $dir $GENERATION_RECORD
+    $doc = try { [System.IO.File]::ReadAllText($record, $script:UTF8) | ConvertFrom-Json -AsHashtable } catch { $null }
+    if ($doc -isnot [System.Collections.IDictionary]) { return "$record is missing, unreadable or not a JSON object" }
+    $keys = @($doc.Keys | Sort-Object) -join ','
+    if ($keys -cne ($GENERATION_KEYS -join ',')) { return "${record}: keys $keys, expected $($GENERATION_KEYS -join ',')" }
+    if ($doc['kind'] -cne $GENERATION_KIND) { return "${record}: kind $($doc['kind'])" }
+    if (($doc['schema_version'] -isnot [long] -and $doc['schema_version'] -isnot [int]) -or $doc['schema_version'] -ne 1) {
+        return "${record}: schema_version $($doc['schema_version']), expected 1"
+    }
+    if ($doc['release_id'] -cne $id) { return "${record}: release_id $($doc['release_id']), the generation is $id" }
+    $manifest = Read-JsonData (Join-Path $ReleaseDir $MANIFEST_NAME)
+    $commit = if ($manifest -is [System.Collections.IDictionary]) { $manifest['commit'] } else { $null }
+    if ($doc['commit'] -isnot [string] -or $doc['commit'] -cne $commit) { return "${record}: commit $($doc['commit']), the tree's manifest names $commit" }
+    if ($doc['state'] -cne 'COMPLETE') { return "${record}: state $($doc['state']), not COMPLETE" }
+    $absent = @(foreach ($role in $GENERATION_ROLES) {
+        $db = Join-Path (Join-Path $dir $role) "$role.db"
+        if (-not (Test-Path -LiteralPath $db -PathType Leaf)) { $db }
+    })
+    if ($absent.Count -gt 0) { return "store file(s) missing: $($absent -join ', ')" }
+    return $null
+}
+
+function Get-AttemptTargetProblem([string]$ProdRootFull, [string]$Id, [string]$LockToken) {
+    <# Activation of a capable target inside a release attempt (the flow's
+       lock token): its generation is valid, was built by THIS attempt (its
+       generation.json attempt_id is the lock's), and no freeze record of it
+       exists. $null when all hold, else why not. #>
+    $lock = Read-JsonData (Join-Path $ProdRootFull $RELEASE_LOCK_NAME)
+    if ($lock -isnot [System.Collections.IDictionary] -or [string]$lock['token'] -cne $LockToken) {
+        return 'the release lock does not carry the token this activation was given'
+    }
+    $state = Get-StateRoot $ProdRootFull
+    $release = Join-Path (Join-Path $ProdRootFull 'releases') $Id
+    $problem = Get-GenerationProblem $state $release
+    if ($problem) { return "the store generation of releases\$Id is not valid and COMPLETE: $problem" }
+    $doc = [System.IO.File]::ReadAllText((Join-Path (Get-GenerationDir $state $Id) $GENERATION_RECORD), $script:UTF8) | ConvertFrom-Json -AsHashtable
+    if ($doc['attempt_id'] -cne $lock['attempt_id']) {
+        return "the store generation of releases\$Id was built by attempt $($doc['attempt_id']), not by this attempt $($lock['attempt_id'])"
+    }
+    $record = Get-FreezeRecordPath $ProdRootFull $Id
+    if (Test-Path -LiteralPath $record) { return "the store generation of releases\$Id is frozen ($record)" }
+    return $null
+}
+
+function Get-GenerationHolderProblems([string]$Directory, [string]$Id) {
+    <# Every file of the generation at $Directory must be FREE (an exclusive
+       open succeeds); a file that is held refuses. Absent directory: none. #>
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return @() }
+    return @(foreach ($file in (Get-GenerationFiles $Directory $Id)) {
+        $hold = Get-FileHold $file.Path
+        if ($hold -cne 'FREE') { "$($file.Path) $hold" }
+    })
+}
+
 function Get-OutgoingRoot([string]$ProdRootFull, $Journal) {
     <# The release production last ran on: a pending journal's old_current,
        else current. The tool's own root only when there is none (a first
@@ -1449,12 +1539,14 @@ function Read-FenceJson([string]$What, [string]$CodeRoot, [string]$InstanceDir, 
     }
 }
 
-function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$LockToken) {
+function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$LockToken,
+                             [string]$TargetGeneration = '') {
     <# Everything that must hold immediately before a pointer changes, each
        failure a refusal that changed nothing: the release lock is this
        operation's, the instance is configured, no listener and no live
        lifecycle lock, no writer of this ProdRoot, no DbSpec file held (absent counts as free).
-       $CodeRoot answers the probes (Get-OutgoingRoot). #>
+       $CodeRoot answers the probes (Get-OutgoingRoot). $TargetGeneration (a
+       capable target's store generation, BL-195): every file of it free too. #>
     Assert-ReleaseLockHeld $ProdRootFull $LockToken
     $instance = Join-Path $ProdRootFull 'instance'
     if (-not (Test-Path -LiteralPath (Join-Path $instance 'runtime.local.json') -PathType Leaf)) {
@@ -1477,7 +1569,11 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
     }
     $stores = Read-FenceJson 'the store listing' $CodeRoot $instance $STORES_SNIPPET
     $held = @(Get-HolderProblems $stores -AbsentIsFree)
+    if ($TargetGeneration) {
+        $held += @(Get-GenerationHolderProblems $TargetGeneration ([System.IO.Path]::GetFileName($TargetGeneration)))
+    }
     if ($held.Count -gt 0) { Stop-Refused "BLOCKED: not provably free: $($held -join '; ')" }
+    if ($TargetGeneration) { Write-Host "[fence] the target's store generation ${TargetGeneration}: every file free" }
     Write-Host "[fence] services stopped (ports $($services.ports -join ', '); lock $($services.lock)); no writer (probes on $CodeRoot)"
     Write-Host "[fence] port observation made (by the $($services.observation.by))"
     foreach ($name in $stores.Keys) {

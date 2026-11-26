@@ -87,7 +87,20 @@ try {
     if ($Commit -and ($manifest.tag -cne $Tag -or $manifest.commit -cne $Commit)) {
         Stop-Refused "release $Tag names $($manifest.tag) @ $($manifest.commit), expected $Tag @ $Commit"
     }
-    Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $token
+    # A capable target (BL-195): its store generation is judged before the
+    # journal intent and its files are held to the fence. Inside a release
+    # attempt (the flow's lock token) it must be the attempt's own valid,
+    # unfrozen generation. A target that is not capable: as before.
+    $targetGeneration = ''
+    if (Test-StoreGenerationsCapable (Join-Path (Join-Path $prodFull 'releases') $Tag)) {
+        $targetGeneration = Get-GenerationDir (Get-StateRoot $prodFull) $Tag
+        if ($ReleaseLock) {
+            $problem = Get-AttemptTargetProblem $prodFull $Tag $token
+            if ($problem) { Stop-Refused $problem }
+            Write-Host "[target] the store generation $targetGeneration is this attempt's, valid, COMPLETE and not frozen"
+        }
+    }
+    Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $token $targetGeneration
 
     try {
         Start-Cutover $prodFull 'activate' $Tag $current
