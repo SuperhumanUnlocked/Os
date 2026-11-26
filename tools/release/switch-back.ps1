@@ -57,6 +57,17 @@ try {
     # never switched back into (a -Resume never gets here).
     $guard = Get-CutoverTargetProblem $prodFull $previous $current -SwitchBack
     if ($guard) { Stop-Refused $guard }
+    # A capable tool tree (BL-195): the target must have stores to return to,
+    # its generation's files are held to the fence, the generation being left
+    # is frozen as found, and the two questions are asked before the journal.
+    $standalone = Test-ToolTreeCapable
+    $targetGeneration = ''
+    if ($standalone) {
+        $problem = Get-StandaloneTargetProblem $prodFull $previous
+        if ($problem) { Stop-Refused $problem }
+        $side = Get-CutoverSide $prodFull (Get-StateRoot $prodFull) $previous
+        if ($side.Capable) { $targetGeneration = $side.Source }
+    }
     # The normal proof first. Only a probe that did not run to an answer, in
     # a failed attempt proven on disk, opens the emergency proof (F191-10):
     # the same facts from the attempt's binding, by PowerShell and OS reads,
@@ -66,7 +77,7 @@ try {
     try {
         [void](Assert-CutoverPreconditions $prodFull $previous)
         $verified = $true
-        Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $lock.Token
+        Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $lock.Token $targetGeneration
     } catch {
         if (-not (Test-ProbeNotRun $_)) { throw }
         $failure = $_.Exception.Message
@@ -87,7 +98,12 @@ try {
             }
         }
         Assert-EmergencyFence $prodFull $case $lock.Token
+        if ($targetGeneration) {
+            $held = @(Get-GenerationHolderProblems $targetGeneration $previous)
+            if ($held.Count -gt 0) { Stop-Refused "BLOCKED: not provably free: $($held -join '; ')" }
+        }
     }
+    $context = if ($standalone) { Enter-StandaloneCutover $prodFull 'switch-back' $previous $current } else { $null }
 
     try {
         Start-Cutover $prodFull 'switch-back' $previous $current
@@ -96,6 +112,7 @@ try {
         [Console]::Error.WriteLine("switch-back: the journal $(Get-JournalPath $prodFull) keeps the step; run any release tool again to finish it")
         exit $EXIT_FAILED
     }
+    if ($context) { Complete-StandaloneCutover $context }
     Write-Host "[done] current -> releases\$previous$(if ($current) { "; previous -> releases\$current" })"
     Write-StartHint $prodFull
     exit $EXIT_OK
@@ -107,5 +124,6 @@ try {
     [Console]::Error.WriteLine("switch-back: FAILED: $($_.Exception.Message)")
     exit $EXIT_FAILED
 } finally {
+    Exit-GenerationFreeze
     if ($lock) { Remove-Item -LiteralPath $lock.Path -Force -ErrorAction SilentlyContinue }
 }

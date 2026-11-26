@@ -997,7 +997,7 @@ function Get-StreamSha256Hex([System.IO.Stream]$Stream) {
 function Write-FreezeRecord([string]$Path, [string]$Generation, [string]$AttemptId, [bool]$Complete, $Files, [switch]$Replace) {
     $doc = [ordered]@{
         kind = $FREEZE_KIND; schema_version = 1; generation = $Generation
-        operation = [ordered]@{ kind = 'release'; id = $AttemptId }
+        operation = [ordered]@{ kind = $script:GenerationFreeze.OperationKind; id = $AttemptId }
         frozen_at = $script:GenerationFreeze.FrozenAt; complete = $Complete
         files = [System.Collections.Generic.List[object]]::new()
     }
@@ -1005,7 +1005,8 @@ function Write-FreezeRecord([string]$Path, [string]$Generation, [string]$Attempt
     Write-DurableFile $Path (($doc | ConvertTo-Json -Depth 8) + "`n") -Replace:$Replace
 }
 
-function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]$Generation, [string]$AttemptId) {
+function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]$Generation, [string]$AttemptId,
+                                [string]$OperationKind = 'release', [switch]$AsFound) {
     <# FREEZE steps 2-5 on a folded outgoing generation (step 1, the fold, is
        the caller's, on the outgoing release's interpreter):
        2. the freeze record, complete=false and no files, written durably --
@@ -1019,12 +1020,16 @@ function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]
           durably.
        State in $script:GenerationFreeze (Path, Written, Complete, Sha256,
        Handles, Source, Generation); Exit-GenerationFreeze releases the
-       handles. Throws on every failure; the record, once written, stays. #>
+       handles. Throws on every failure; the record, once written, stays.
+       -OperationKind names the record's operation (release | cutover).
+       -AsFound (a standalone cut-over, BL-195 AP-5): step 4 is skipped --
+       every file, a -wal with content or a recovery marker included, is
+       recorded as found; a file held for writing still refuses. #>
     $record = Get-FreezeRecordPath $ProdRootFull $Generation
     $script:GenerationFreeze = [pscustomobject]@{
         Path = $record; Written = $false; Complete = $false; Sha256 = $null; Generation = $Generation
         Source = $Source; FrozenAt = (Get-UtcStamp); Handles = [System.Collections.Generic.List[System.IO.FileStream]]::new()
-        Files = @()
+        Files = @(); OperationKind = $OperationKind
     }
     $dir = [System.IO.Path]::GetDirectoryName($record)
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
@@ -1045,7 +1050,7 @@ function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]
         $file | Add-Member -NotePropertyName Stream -NotePropertyValue $stream
     }
     $script:GenerationFreeze.Files = @($files)
-    foreach ($file in $files) {
+    foreach ($file in $(if ($AsFound) { @() } else { $files })) {
         $lower = $file.Name.ToLowerInvariant()
         $leaf = ($lower -split '/')[-1]
         if ($lower.EndsWith('-wal') -and $file.Stream.Length -gt 0) { throw "$($file.Path) holds $($file.Stream.Length) bytes of WAL: the store is not at rest" }
@@ -1056,7 +1061,7 @@ function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]
     }
     $entries = [System.Collections.Generic.List[object]]::new()
     foreach ($file in $files) {
-        if (Test-ToleratedSidecar $file.Name $file.Stream.Length) { continue }
+        if (-not $AsFound -and (Test-ToleratedSidecar $file.Name $file.Stream.Length)) { continue }
         $entries.Add([ordered]@{ role = $file.Role; name = $file.Name; bytes = $file.Stream.Length; sha256 = (Get-StreamSha256Hex $file.Stream) })
     }
     Write-FreezeRecord $record $Generation $AttemptId $true $entries -Replace
@@ -1153,21 +1158,26 @@ function Get-FreezeComparison([string]$RecordPath, [string]$Source, [string]$Gen
         $lines.Add("the outgoing generation cannot be listed: $($_.Exception.Message)")
         return @{ State = 'NOT_PROVEN'; Lines = $lines }
     }
+    $differs = $false; $unreadable = $false
     foreach ($entry in $doc['files']) {
         $key = "$($entry['role'])/$($entry['name'])".ToLowerInvariant()
         $file = $present[$key]
         $present.Remove($key)
-        if ($null -eq $file) { $lines.Add("$($entry['role'])/$($entry['name']): missing"); continue }
+        if ($null -eq $file) { $lines.Add("$($entry['role'])/$($entry['name']): missing"); $differs = $true; continue }
         $bytes = (Get-Item -LiteralPath $file.Path -Force).Length
-        if ($bytes -ne [long]$entry['bytes']) { $lines.Add("$($entry['role'])/$($entry['name']): $bytes bytes, recorded $($entry['bytes'])"); continue }
-        $sha = Get-Sha256Hex $file.Path
-        if ($sha -cne $entry['sha256']) { $lines.Add("$($entry['role'])/$($entry['name']): sha256 $sha, recorded $($entry['sha256'])") }
+        if ($bytes -ne [long]$entry['bytes']) { $lines.Add("$($entry['role'])/$($entry['name']): $bytes bytes, recorded $($entry['bytes'])"); $differs = $true; continue }
+        # A file that cannot be read proves nothing: integrity is then not
+        # proven, never equal (BL-195 AP-5).
+        $sha = try { Get-Sha256Hex $file.Path } catch { $null }
+        if ($null -eq $sha) { $lines.Add("$($entry['role'])/$($entry['name']): cannot be read"); $unreadable = $true; continue }
+        if ($sha -cne $entry['sha256']) { $lines.Add("$($entry['role'])/$($entry['name']): sha256 $sha, recorded $($entry['sha256'])"); $differs = $true }
     }
     foreach ($key in @($present.Keys | Sort-Object)) {
         $file = $present[$key]
-        if (-not (Test-ToleratedSidecar $file.Name (Get-Item -LiteralPath $file.Path -Force).Length)) { $lines.Add("$($file.Role)/$($file.Name): not in the record") }
+        if (-not (Test-ToleratedSidecar $file.Name (Get-Item -LiteralPath $file.Path -Force).Length)) { $lines.Add("$($file.Role)/$($file.Name): not in the record"); $differs = $true }
     }
-    return @{ State = $(if ($lines.Count -gt 0) { 'DIFFER' } else { 'PROVEN' }); Lines = $lines }
+    $state = if ($differs) { 'DIFFER' } elseif ($unreadable) { 'NOT_PROVEN' } else { 'PROVEN' }
+    return @{ State = $state; Lines = $lines }
 }
 
 # --------------------------------------------------------------------------- #
@@ -1508,6 +1518,191 @@ function Get-GenerationHolderProblems([string]$Directory, [string]$Id) {
         $hold = Get-FileHold $file.Path
         if ($hold -cne 'FREE') { "$($file.Path) $hold" }
     })
+}
+
+# --------------------------------------------------------------------------- #
+# The standalone cut-over of a capable tool tree (BL-195 AP-5): switch-back,
+# and activate outside a release attempt
+# --------------------------------------------------------------------------- #
+#
+# Order (the caller's lock, guard and fence around it):
+#   target requirement -> [fence, the caller's] -> FREEZE of the generation
+#   being left, as found -> frozen integrity of the target (y/n) -> potential
+#   data loss (y/n) -> cut-over record, durable -> journal intent -> pointers
+#   -> journal done -> thaw of the target -> handles released.
+# Content defects of the generation being left never block the return (no
+# fold, no at-rest refusal); write exclusion, the lock and the journalled
+# pointer move stay mandatory.
+
+function Test-ToolTreeCapable {
+    <# Whether the tree this tool runs from carries the capability file. #>
+    return Test-StoreGenerationsCapable (Get-ToolRoot)
+}
+
+function Get-CutoverSide([string]$ProdRootFull, [string]$StateRoot, [string]$Id) {
+    <# Where release $Id keeps its stores: @{ Id; Capable; Generation; Source }
+       -- its own generations\<id> when its tree is capable, else the base
+       layout (the state root, generation `base`). #>
+    $capable = [bool]$Id -and (Test-StoreGenerationsCapable (Join-Path (Join-Path $ProdRootFull 'releases') $Id))
+    if ($capable) { return @{ Id = $Id; Capable = $true; Generation = $Id; Source = (Get-GenerationDir $StateRoot $Id) } }
+    return @{ Id = $Id; Capable = $false; Generation = $BASE_GENERATION; Source = $StateRoot }
+}
+
+function Get-StandaloneTargetProblem([string]$ProdRootFull, [string]$Target) {
+    <# MUST 1: a capable target needs a valid generation AND its freeze record
+       (it was active and was left); a pre-generation target needs the four
+       base <role>.db files AND base.json. Anything else: why not. #>
+    $state = Get-StateRoot $ProdRootFull
+    $side = Get-CutoverSide $ProdRootFull $state $Target
+    $record = Get-FreezeRecordPath $ProdRootFull $side.Generation
+    if ($side.Capable) {
+        $problem = Get-GenerationProblem $state (Join-Path (Join-Path $ProdRootFull 'releases') $Target)
+        if ($problem) { return "the store generation of releases\$Target is not valid and COMPLETE: $problem" }
+        if (-not (Test-Path -LiteralPath $record -PathType Leaf)) {
+            return "the store generation of releases\$Target has no freeze record ($record): it was never active and left"
+        }
+        return $null
+    }
+    $absent = @(foreach ($role in $GENERATION_ROLES) {
+        $db = Join-Path (Join-Path $state $role) "$role.db"
+        if (-not (Test-Path -LiteralPath $db -PathType Leaf)) { $db }
+    })
+    if ($absent.Count -gt 0) { return "the base stores of releases\$Target are missing: $($absent -join ', ')" }
+    if (-not (Test-Path -LiteralPath $record -PathType Leaf)) {
+        return "the base layout of releases\$Target has no freeze record ($record): it was never left by a capable release"
+    }
+    return $null
+}
+
+function Read-YesNo([string]$Prompt) {
+    <# One typed line; y or yes (any case) is yes, everything else -- an empty
+       line, end of input -- is no. #>
+    [Console]::Out.Write($Prompt)
+    $line = [Console]::In.ReadLine()
+    [Console]::Out.WriteLine()
+    return $null -ne $line -and $line.Trim() -in 'y', 'yes'
+}
+
+function Get-DataLossItems($LeftFreeze, $TargetSide) {
+    <# Every <role>.db and access pending payload that differs between the
+       generation being left (its freeze, hashed as found) and the target, or
+       exists on one side only: @{ Name; Why }. A target file that cannot be
+       read is "not verifiable", never unchanged. #>
+    $relevant = { param($Role, $Name) ($Name -ieq "$Role.db") -or ($Role -ceq 'access' -and $Name -like 'pending_payloads/*') }
+    $leftFiles = @{}
+    foreach ($file in $LeftFreeze.Files) {
+        if (& $relevant $file.Role $file.Name) { $leftFiles["$($file.Role)/$($file.Name)".ToLowerInvariant()] = $file }
+    }
+    $targetFiles = @{}
+    foreach ($file in (Get-GenerationFiles $TargetSide.Source $TargetSide.Generation)) {
+        if (& $relevant $file.Role $file.Name) { $targetFiles["$($file.Role)/$($file.Name)".ToLowerInvariant()] = $file }
+    }
+    $items = [System.Collections.Generic.List[object]]::new()
+    foreach ($key in @(@($leftFiles.Keys) + @($targetFiles.Keys) | Sort-Object -Unique)) {
+        $l = $leftFiles[$key]; $t = $targetFiles[$key]
+        $name = if ($l) { "$($l.Role)/$($l.Name)" } else { "$($t.Role)/$($t.Name)" }
+        if (-not $t) { $items.Add([pscustomobject]@{ Name = $name; Why = 'only in the generation being left' }); continue }
+        if (-not $l) { $items.Add([pscustomobject]@{ Name = $name; Why = 'only in the target' }); continue }
+        $leftSha = try { Get-StreamSha256Hex $l.Stream } catch { $null }
+        $targetSha = try { Get-Sha256Hex $t.Path } catch { $null }
+        if ($null -eq $leftSha -or $null -eq $targetSha) {
+            $items.Add([pscustomobject]@{ Name = $name; Why = 'not verifiable (a file cannot be read)' }); continue
+        }
+        if ($leftSha -cne $targetSha) { $items.Add([pscustomobject]@{ Name = $name; Why = 'differs' }) }
+    }
+    return [object[]]$items.ToArray()
+}
+
+function Get-FileEntries($Files, [switch]$ThroughHandles) {
+    return @(foreach ($file in $Files) {
+        $sha = try { if ($ThroughHandles) { Get-StreamSha256Hex $file.Stream } else { Get-Sha256Hex $file.Path } } catch { 'unreadable' }
+        $bytes = try { if ($ThroughHandles) { $file.Stream.Length } else { (Get-Item -LiteralPath $file.Path -Force).Length } } catch { -1 }
+        [ordered]@{ role = $file.Role; name = $file.Name; bytes = $bytes; sha256 = $sha }
+    })
+}
+
+function Enter-StandaloneCutover([string]$ProdRootFull, [string]$Op, [string]$Target, $OldCurrent) {
+    <# After the caller's lock, guard, target requirement and fence: FREEZE of
+       the generation being left (as found), the two questions and the
+       durable cut-over record. Returns the context Complete-StandaloneCutover
+       needs after the caller's Start-Cutover. A refusal before that (a held
+       file, a declined question) thaws the generation being left again and
+       releases the handles: nothing moved. #>
+    $state = Get-StateRoot $ProdRootFull
+    $leftSide = Get-CutoverSide $ProdRootFull $state $OldCurrent
+    $targetSide = Get-CutoverSide $ProdRootFull $state $Target
+    $targetRecord = Get-FreezeRecordPath $ProdRootFull $targetSide.Generation
+    $recordId = New-AttemptId $Op
+    $cutoverRecord = Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) "cutover-$recordId.json"
+    $ready = $false
+    try {
+        $freeze = Enter-GenerationFreeze $ProdRootFull $leftSide.Source $leftSide.Generation $recordId -OperationKind 'cutover' -AsFound
+        Write-Host "[freeze] the generation being left, $($leftSide.Generation) ($($leftSide.Source)): $($freeze.Handles.Count) file(s) held read-only and hashed as found; record $($freeze.Path)"
+        $integrity = Get-FreezeComparison $targetRecord $targetSide.Source $targetSide.Generation
+        $answers = [ordered]@{ integrity = $null; data_loss = $null }
+        $declined = $null
+        if ($integrity.State -ceq 'PROVEN') {
+            Write-Host "[target] integrity proven: every file of $($targetSide.Generation) equals its freeze record"
+            $answers.integrity = 'proven'
+        } else {
+            $label = if ($integrity.State -ceq 'DIFFER') { "INTEGRITY WARNING: $($targetSide.Generation) differs from its freeze record $targetRecord" } else { "integrity not proven for $($targetSide.Generation)" }
+            Write-Host "[target] $label"
+            foreach ($line in $integrity.Lines) { Write-Host "    $line" }
+            $yes = Read-YesNo "[target] switch to releases\$Target anyway? y/yes continues, anything else cancels: "
+            $answers.integrity = if ($yes) { 'y' } else { 'declined' }
+            if (-not $yes) { $declined = "the target's integrity was not accepted ($($integrity.State))" }
+        }
+        $loss = @()
+        if (-not $declined) {
+            $loss = @(Get-DataLossItems $freeze $targetSide)
+            if ($loss.Count -eq 0) {
+                Write-Host '[data] no store and no pending payload differs between the two generations'
+                $answers.data_loss = 'none'
+            } else {
+                Write-Host "[data] POTENTIAL DATA LOSS: what $($leftSide.Generation) holds and releases\$Target will not see:"
+                foreach ($item in $loss) { Write-Host "    $($item.Name): $($item.Why)" }
+                $yes = Read-YesNo "[data] accept the potential data loss and switch to releases\${Target}? y/yes continues, anything else cancels: "
+                $answers.data_loss = if ($yes) { 'y' } else { 'declined' }
+                if (-not $yes) { $declined = 'the potential data loss was not accepted' }
+            }
+        }
+        $doc = [ordered]@{
+            record_id = $recordId; operation = $Op; target = $Target; old_current = $OldCurrent
+            left = [ordered]@{ generation = $leftSide.Generation; freeze_record = $freeze.Path; files = @(Get-FileEntries $freeze.Files -ThroughHandles) }
+            target_side = [ordered]@{ generation = $targetSide.Generation; freeze_record = $targetRecord
+                                      freeze_sha256 = $(if (Test-Path -LiteralPath $targetRecord) { Get-Sha256Hex $targetRecord } else { $null })
+                                      files = @(Get-FileEntries (Get-GenerationFiles $targetSide.Source $targetSide.Generation)) }
+            potential_data_loss = @($loss | ForEach-Object { [ordered]@{ name = $_.Name; why = $_.Why } })
+            answers = $answers; outcome = $(if ($declined) { 'DECLINED' } else { 'CONFIRMED' }); written_at = (Get-UtcStamp)
+        }
+        $dir = [System.IO.Path]::GetDirectoryName($cutoverRecord)
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+        Write-DurableFile $cutoverRecord (($doc | ConvertTo-Json -Depth 8) + "`n")
+        Write-Host "[record] $cutoverRecord"
+        if ($declined) { Stop-Refused "$declined; nothing was switched, the generation being left is thawed again" }
+        $ready = $true
+        return @{ TargetRecord = $targetRecord; Target = $Target; Record = $cutoverRecord }
+    } finally {
+        if (-not $ready) {
+            # Nothing moved: the generation being left is thawed again.
+            $written = Get-Variable -Name GenerationFreeze -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+            Exit-GenerationFreeze
+            if ($null -ne $written -and $written.Written -and $written.Path) { Remove-Item -LiteralPath $written.Path -Force -ErrorAction SilentlyContinue }
+        }
+    }
+}
+
+function Complete-StandaloneCutover($Context) {
+    <# After the journal is done: the target's freeze record removed (thawed),
+       then the handles on the generation being left released. #>
+    try {
+        if (Test-Path -LiteralPath $Context.TargetRecord) {
+            Remove-Item -LiteralPath $Context.TargetRecord -Force -ErrorAction Stop
+            Write-Host "[thaw] $($Context.TargetRecord) removed: releases\$($Context.Target) opens its stores again"
+        }
+    } finally {
+        Exit-GenerationFreeze
+    }
 }
 
 function Get-OutgoingRoot([string]$ProdRootFull, $Journal) {

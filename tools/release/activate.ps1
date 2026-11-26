@@ -92,6 +92,13 @@ try {
     # attempt (the flow's lock token) it must be the attempt's own valid,
     # unfrozen generation. A target that is not capable: as before.
     $targetGeneration = ''
+    # Outside a release attempt, from a capable tool tree: the standalone
+    # cut-over (BL-195 AP-5) -- the target must have stores to return to.
+    $standalone = -not $ReleaseLock -and (Test-ToolTreeCapable)
+    if ($standalone) {
+        $problem = Get-StandaloneTargetProblem $prodFull $Tag
+        if ($problem) { Stop-Refused $problem }
+    }
     if (Test-StoreGenerationsCapable (Join-Path (Join-Path $prodFull 'releases') $Tag)) {
         $targetGeneration = Get-GenerationDir (Get-StateRoot $prodFull) $Tag
         if ($ReleaseLock) {
@@ -101,6 +108,7 @@ try {
         }
     }
     Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $token $targetGeneration
+    $context = if ($standalone) { Enter-StandaloneCutover $prodFull 'activate' $Tag $current } else { $null }
 
     try {
         Start-Cutover $prodFull 'activate' $Tag $current
@@ -109,6 +117,7 @@ try {
         [Console]::Error.WriteLine("activate: the journal $(Get-JournalPath $prodFull) keeps the step; run any release tool again to finish it")
         exit $EXIT_FAILED
     }
+    if ($context) { Complete-StandaloneCutover $context }
     Write-Host "[done] current -> releases\$Tag$(if ($current) { "; previous -> releases\$current" })"
     Write-StartHint $prodFull
     exit $EXIT_OK
@@ -120,5 +129,6 @@ try {
     [Console]::Error.WriteLine("activate: FAILED: $($_.Exception.Message)")
     exit $EXIT_FAILED
 } finally {
+    Exit-GenerationFreeze
     if ($lock) { Remove-Item -LiteralPath $lock.Path -Force -ErrorAction SilentlyContinue }
 }

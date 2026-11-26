@@ -4817,3 +4817,197 @@ class TestGenerationRulesContract:
             assert os.path.normcase(os.path.abspath(ours[key])) == os.path.normcase(os.path.abspath(theirs[key])), key
         assert ours["valid"] == theirs["valid"]
         assert theirs["valid"]["g-valid"] and sum(theirs["valid"].values()) == 1, "the matrix must reach both verdicts"
+
+
+# --------------------------------------------------------------------------- #
+# BL-195 AP-5: the standalone cut-over of a capable tool tree
+# --------------------------------------------------------------------------- #
+
+# The old (pre-generation) release's own interpreter opens its base stores.
+_OPENS_ITS_BASE = """\
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from contextlib import closing
+from Gepetto.persistence import db_registry, state_root
+from Gepetto.persistence._db import connect_read
+db = db_registry.DEFAULT_DB_REGISTRY["access"].db_path
+marker = state_root.admit_state_path(db)
+with closing(connect_read(db)) as conn:
+    version = conn.execute("SELECT MAX(version) FROM _schema_version").fetchone()[0]
+print(json.dumps({"db": str(db), "admitted": marker is not None, "version": version}))
+"""
+
+
+def _capable_tool(prod: Prod, tool: str, temp: Path, answers: str, *args: str) -> subprocess.CompletedProcess:
+    """A release tool of the capable v2.0.0 tree, standalone (no flow lock),
+    the operator's typed answers on stdin."""
+    script = prod.root / "releases" / "v2.0.0" / "tools" / "release" / tool
+    temp.mkdir(parents=True, exist_ok=True)
+    return subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                           *args, "-ProdRoot", str(prod.root)], input=answers, capture_output=True, text=True,
+                          env=child_env(temp), timeout=600, creationflags=NO_WINDOW)
+
+
+def _first_capable_release(prod: Prod, store: Path, source, prepared: Path, tmp_path: Path, *, migrate: bool) -> str:
+    """r1 (pre-generation) -> v2.0.0 (capable), a real flow; production-shaped
+    stores, Access one migration behind when `migrate`."""
+    if migrate:
+        _access_behind(prod, tmp_path)
+    candidate = _build_case(prod, store, prepared, tmp_path)
+    commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+    first = _run_capable(prod, candidate, commit_id, tmp_path / "t1")
+    assert first.returncode == EXIT_OK, first.stdout + first.stderr
+    assert prod.junctions() == ("v2.0.0", "r1") and _freeze_record(prod).exists()
+    # The case wrote r1's stop stub: r1 is resealed, so a return verifies it as a release.
+    _reseal_inventory(prod.root / "releases" / "r1")
+    return commit_id
+
+
+def _cutover_records(prod: Prod) -> list[dict]:
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted((prod.root / "release-ops").glob("cutover-*.json"))]
+
+
+def _frozen_names(prod: Prod) -> list[str]:
+    return sorted(p.name for p in (prod.root / "release-ops" / "generation-frozen").glob("*.json"))
+
+
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.recovery")
+class TestStandaloneCutover:
+    """switch-back and activate of a capable tool tree outside a release
+    attempt, end to end on production-shaped stores."""
+
+    def test_a_return_and_a_reactivation_freeze_the_side_they_leave(self, prod, store, source, prepared, tmp_path):
+        """(a) v2.0.0 -> r1: base integrity proven, the migrated Access store
+        under POTENTIAL DATA LOSS, y: pointers moved, base.json gone,
+        v2.0.0.json there, r1 opens its base stores. (g) The cut-over record,
+        both answers in it, was written before the journal intent.
+        (b) r1 -> v2.0.0 by a standalone activate: its frozen generation is
+        thawed, the base frozen as found."""
+        from Gepetto.persistence import store_generation
+
+        _first_capable_release(prod, store, source, prepared, tmp_path, migrate=True)
+        back = _capable_tool(prod, "switch-back.ps1", tmp_path / "back", "y\n")
+        assert back.returncode == EXIT_OK, back.stdout + back.stderr
+        out = back.stdout
+        assert "[target] integrity proven: every file of base equals its freeze record" in out
+        assert "[data] POTENTIAL DATA LOSS: what v2.0.0 holds and releases\\r1 will not see:" in out
+        assert "    access/access.db: differs" in out
+        assert prod.junctions() == ("r1", "v2.0.0")
+        assert _frozen_names(prod) == ["v2.0.0.json"]
+        left = store_generation.read_freeze_record(prod.root / "release-ops" / "generation-frozen" / "v2.0.0.json")
+        assert (left.operation_kind, left.complete) == ("cutover", True)
+        [record] = _cutover_records(prod)
+        assert (record["operation"], record["target"], record["old_current"], record["outcome"]) == (
+            "switch-back", "r1", "v2.0.0", "CONFIRMED")
+        assert record["answers"] == {"integrity": "proven", "data_loss": "y"}
+        assert record["target_side"]["freeze_sha256"] and record["left"]["files"] and record["target_side"]["files"]
+        assert record["written_at"] <= prod.journal_doc()["started_at"], "the record precedes the journal intent"
+        env = child_env(tmp_path, GEPETTO_INSTANCE_DIR=str(prod.root / "instance"))
+        env.pop("GEPETTO_ROOT", None)
+        r1 = prod.root / "releases" / "r1"
+        opened = subprocess.run([str(r1 / ".venv" / "Scripts" / "python.exe"), "-I", "-B", "-c", _OPENS_ITS_BASE, str(r1)],
+                                cwd=r1, env=env, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
+        assert opened.returncode == 0, opened.stdout + opened.stderr
+        base = json.loads(opened.stdout.strip().splitlines()[-1])
+        assert base["admitted"] and Path(base["db"]) == prod.state / "access" / db_file_name("access")
+
+        again = _capable_tool(prod, "activate.ps1", tmp_path / "again", "y\n", "-Tag", "v2.0.0")
+        assert again.returncode == EXIT_OK, again.stdout + again.stderr
+        assert "[target] integrity proven: every file of v2.0.0 equals its freeze record" in again.stdout
+        assert prod.junctions() == ("v2.0.0", "r1")
+        assert _frozen_names(prod) == ["base.json"]
+        frozen = store_generation.read_freeze_record(_freeze_record(prod))
+        assert frozen.operation_kind == "cutover"
+        assert store_generation.frozen_integrity_problem(prod.state, frozen) is None, "the base frozen as found"
+
+    def test_a_target_changed_since_its_freeze_warns_and_a_no_changes_nothing(
+            self, prod, store, source, prepared, tmp_path):
+        """(c) A base store changed after base.json: INTEGRITY WARNING names
+        it; n: refused, the generation being left thawed, pointers and journal
+        untouched."""
+        _first_capable_release(prod, store, source, prepared, tmp_path, migrate=False)
+        registry = prod.state / "registry" / db_file_name("registry")
+        with registry.open("ab") as handle:
+            handle.write(b"changed")
+        journal = prod.journal.read_bytes()
+        result = _capable_tool(prod, "switch-back.ps1", tmp_path / "back", "n\n")
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert "[target] INTEGRITY WARNING: base differs from its freeze record" in result.stdout
+        assert "registry/registry.db: " in result.stdout
+        assert "switch-back: refused: the target's integrity was not accepted (DIFFER)" in result.stderr
+        assert prod.junctions() == ("v2.0.0", "r1") and prod.journal.read_bytes() == journal
+        assert _frozen_names(prod) == ["base.json"], "the generation being left is thawed again"
+        [record] = _cutover_records(prod)
+        assert (record["outcome"], record["answers"]) == ("DECLINED", {"integrity": "declined", "data_loss": None})
+
+    def test_a_target_without_stores_to_return_to_refuses_before_any_freeze(
+            self, prod, store, source, prepared, tmp_path):
+        """(d) A capable target that is missing its generation, has an invalid
+        or BUILDING one, or was never active (no freeze record): refused
+        before any freeze, record or pointer change."""
+        commit_id = _first_capable_release(prod, store, source, prepared, tmp_path, migrate=False)
+        other = _next_candidate(prod, prepared, "v2.0.2")
+        generation = prod.state / "generations" / "v2.0.2"
+        cases = [
+            ("missing", None, "is not valid and COMPLETE: "),
+            ("invalid", {"commit": "e" * 40}, "is not valid and COMPLETE: "),
+            ("building", {"state": "BUILDING"}, "state BUILDING, not COMPLETE"),
+            ("never-active", {}, "has no freeze record"),
+        ]
+        for name, overrides, named in cases:
+            if overrides is not None:
+                for role in ("registry", "governance", "access", "assessment"):
+                    write(generation / role / db_file_name(role), b"")
+                doc = {"kind": "gepetto.store-generation", "schema_version": 1, "release_id": "v2.0.2",
+                       "commit": commit_id, "built_from": "base", "attempt_id": "a", "state": "COMPLETE",
+                       "completed_at": None, "files": []} | overrides
+                write(generation / "generation.json", json.dumps(doc))
+            before = (_frozen_names(prod), prod.journal.read_bytes())
+            result = _capable_tool(prod, "activate.ps1", tmp_path / name, "y\ny\n", "-Tag", "v2.0.2")
+            assert result.returncode == EXIT_REFUSED, (name, result.stdout + result.stderr)
+            assert named in result.stderr, (name, result.stderr)
+            assert "[freeze]" not in result.stdout and not _cutover_records(prod), name
+            assert (_frozen_names(prod), prod.journal.read_bytes()) == before, name
+            assert prod.junctions() == ("v2.0.0", "r1"), name
+        assert other.is_dir()
+
+    def test_identical_stores_ask_nothing_and_an_unreadable_one_is_not_verifiable(
+            self, prod, store, source, prepared, tmp_path):
+        """(e) Without a store change the two generations hold the same stores
+        and payloads: no data-loss question, in either direction. A file of the
+        target that cannot be read: integrity not proven, and the store listed
+        as not verifiable -- never as unchanged."""
+        _first_capable_release(prod, store, source, prepared, tmp_path, migrate=False)
+        for tool, args, temp in (("switch-back.ps1", (), "back"), ("activate.ps1", ("-Tag", "v2.0.0"), "again")):
+            result = _capable_tool(prod, tool, tmp_path / temp, "", *args)
+            assert result.returncode == EXIT_OK, (tool, result.stdout + result.stderr)
+            assert "[data] no store and no pending payload differs between the two generations" in result.stdout
+            assert "POTENTIAL DATA LOSS" not in result.stdout
+        locked = prod.state / "assessment" / db_file_name("assessment")
+        _deny_read(locked)
+        try:
+            back = _capable_tool(prod, "switch-back.ps1", tmp_path / "back2", "y\ny\n")
+        finally:
+            _deny_read(locked, remove=True)
+        assert back.returncode == EXIT_OK, back.stdout + back.stderr
+        assert "[target] integrity not proven for base" in back.stdout
+        assert "    assessment/assessment.db: cannot be read" in back.stdout
+        assert "    assessment/assessment.db: not verifiable (a file cannot be read)" in back.stdout
+        assert _cutover_records(prod)[-1]["answers"] == {"integrity": "y", "data_loss": "y"}
+
+    def test_a_left_generation_that_is_not_at_rest_does_not_block_the_return(
+            self, prod, store, source, prepared, tmp_path):
+        """(f) A -wal with content and a PANIC marker in the generation being
+        left: recorded as found; the return completes."""
+        from Gepetto.persistence import store_generation
+
+        _first_capable_release(prod, store, source, prepared, tmp_path, migrate=False)
+        generation = prod.state / "generations" / "v2.0.0" / "registry"
+        write(generation / "registry.db-wal", b"w" * 64)
+        write(generation / "PANIC_recovery.registry.marker", "panic")
+        back = _capable_tool(prod, "switch-back.ps1", tmp_path / "back", "y\n")
+        assert back.returncode == EXIT_OK, back.stdout + back.stderr
+        assert prod.junctions() == ("r1", "v2.0.0")
+        left = store_generation.read_freeze_record(prod.root / "release-ops" / "generation-frozen" / "v2.0.0.json")
+        names = {f.name for f in left.files if f.role == "registry"}
+        assert {"registry.db-wal", "PANIC_recovery.registry.marker"} <= names
