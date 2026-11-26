@@ -483,7 +483,7 @@ function Enter-OutgoingFreeze($Stores) {
             throw "the outgoing $name store could not be folded completely: it is not at rest; nothing is frozen"
         }
     }
-    $freeze = Enter-GenerationFreeze $script:ProdFull $source $generation $script:Receipt.attempt_id
+    $freeze = Enter-GenerationFreeze $script:ProdFull $source $generation $script:Receipt.attempt_id -ReplaceStale:([bool]$script:StaleBaseRecord)
     $script:Receipt['generation'] = [ordered]@{
         outgoing = $generation; freeze_sha256 = $freeze.Sha256
         retire = [ordered]@{ items = @(ConvertTo-RetireEntries $script:Retirement); state = 'CONFIRMED'
@@ -913,6 +913,7 @@ function Invoke-ReleaseFlow {
     $script:StaleGeneration = $null
     $script:OutgoingLayout = $null
     $script:Retirement = @()
+    $script:StaleBaseRecord = $null
     try {
         # == leg 1: PREPARED =========================================================
         $script:ProdFull = Assert-Absolute 'ProdRoot' $ProdRoot
@@ -1048,6 +1049,14 @@ function Invoke-ReleaseFlow {
             if ($script:StaleGeneration) {
                 Write-Host "    stale      $($script:StaleGeneration.Path) ($($script:StaleGeneration.State), left by an earlier attempt; removed before the build)"
                 $staleText = ", removing the stale store generation $($script:StaleGeneration.Path) ($($script:StaleGeneration.State))"
+            }
+            # A pre-generation outgoing release and a base.json: stale (a
+            # pre-generation tool returned onto the base). FREEZE replaces it.
+            $baseRecord = Get-FreezeRecordPath $script:ProdFull $BASE_GENERATION
+            if ($script:OutgoingLayout.Generation -ceq $BASE_GENERATION -and (Test-Path -LiteralPath $baseRecord -PathType Leaf)) {
+                $script:StaleBaseRecord = $baseRecord
+                Write-Host "    stale      $baseRecord (a freeze record a pre-generation return left behind; FREEZE replaces it)"
+                $staleText += ", replacing the stale base freeze record $baseRecord"
             }
             # What the release retires after a proven start (BL-195): this one
             # confirmation covers it; there is no second prompt.
