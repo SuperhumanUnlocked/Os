@@ -70,20 +70,8 @@ function Test-Within([string]$Path, [string]$Root) {
     return $full -ieq $base -or $full.StartsWith($base + '\', [System.StringComparison]::OrdinalIgnoreCase)
 }
 
-function Get-RemoveCommand([string]$Release) {
-    <# Unseal (the seal's explicit Deny ACEs, by the SIDs actually on the
-       root; the current account when they cannot be read), then delete. #>
-    $sids = try {
-        $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl([System.IO.DirectoryInfo]::new($Release))
-        @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) |
-            Where-Object { $_.AccessControlType -eq 'Deny' } | ForEach-Object { $_.IdentityReference.Value } |
-            Select-Object -Unique)
-    } catch {
-        @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
-    }
-    $unseal = @($sids | ForEach-Object { "icacls `"$Release`" /remove:d *$_ /t" })
-    return (@($unseal) + "Remove-Item -LiteralPath `"$Release`" -Recurse -Force") -join '; '
-}
+# Get-RemoveCommand (the unseal-and-remove steps of an inactive tree) lives in
+# release-common.ps1: the release flow's retirement runs the same steps.
 
 function Remove-WorkDir([string]$Path) {
     <# Never fatal: the work dir holds a disposable clone. A failure is named. #>

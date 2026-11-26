@@ -4370,7 +4370,11 @@ class TestCapableBuild:
         frozen = prod.root / "release-ops" / "generation-frozen" / "v2.0.0.json"
         record = store_generation.read_freeze_record(frozen)
         assert store_generation.frozen_integrity_problem(prod.state / "generations" / "v2.0.0", record) is None
-        assert _tree_bytes(prod.state / "registry") == base_before, "the base layout is never the source again"
+        # WO-4-C (ruled): a capable outgoing retires the base layout after the proven start; it was
+        # never this build's source (built_from and the record above), and it is listed as retired.
+        retired = {item["path"] for item in receipt["generation"]["retire"]["items"]}
+        assert str(prod.state / "registry" / db_file_name("registry")) in retired
+        assert set(base_before) and not (prod.state / "registry" / db_file_name("registry")).exists()
         assert prod.junctions() == ("v2.0.2", "v2.0.0")
 
 
@@ -4413,3 +4417,255 @@ class TestRecordMembershipContract:
         copied = {(f.role, f.name) for f in record.files if not generation_build._not_copied(f)}
         assert copied == {(role, db_file_name(role)) for role in store_generation.GENERATION_ROLES} | {
             ("access", "pending_payloads/p-1.json")}
+
+
+# --------------------------------------------------------------------------- #
+# BL-195 AP-4: retirement after a successful capable release
+# --------------------------------------------------------------------------- #
+
+_RETIRE_ATTEMPT = "20261126T120000Z-v-cand-0a1b2c3d"
+
+# The real Get-RetirementPlan / Invoke-Retirement in a pwsh that holds the
+# release lock: the plan (one JSON line), then -- after a line on stdin, while
+# the test may change the layout -- the outcome (one JSON line).
+_RETIRE_HARNESS = """\
+$ErrorActionPreference = 'Stop'
+. '{common}'
+$lock = Enter-ReleaseLock '{prod}' 'release' 'v-cand' '{attempt}'
+try {{
+    $plan = Get-RetirementPlan '{prod}' '{state}' 'v-cand' 'v-out' '{attempt}'
+    [Console]::Out.WriteLine((ConvertTo-Json -Compress -Depth 6 -InputObject @(ConvertTo-RetireEntries $plan)))
+    [void][Console]::In.ReadLine()
+    $done = Invoke-Retirement '{prod}' '{state}' $plan @{{ Token = $lock.Token; Candidate = 'v-cand'; Outgoing = 'v-out'; Verdict = 'READY'; Attempt = '{attempt}' }}
+    [Console]::Out.WriteLine((ConvertTo-Json -Compress -Depth 6 -InputObject $done))
+}} finally {{
+    Remove-Item -LiteralPath $lock.Path -Force
+}}
+"""
+
+
+def _retire_layout(tmp_path: Path) -> tuple[Path, Path]:
+    """A ProdRoot after two capable releases and before a third: trees
+    old (capable, its generation and freeze record), pre (pre-generation),
+    v-out (capable, the new previous), v-cand (capable, the new current);
+    the base layout with closed-list entries and everything that is never
+    listed beside them."""
+    prod, state = tmp_path / "prod", tmp_path / "state"
+    for rid, capable in (("old", True), ("pre", False), ("v-out", True), ("v-cand", True)):
+        write(prod / "releases" / rid / "release.json", json.dumps({"tag": rid}))
+        write(prod / "releases" / rid / "Gepetto" / "core.py", f"VALUE = {rid!r}\n")
+        if capable:
+            _make_capable(prod / "releases" / rid)
+    for name, rid in (("current", "v-cand"), ("previous", "v-out")):
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(prod / name), str(prod / "releases" / rid)],
+                       check=True, capture_output=True, creationflags=NO_WINDOW)
+    for rid in ("old", "v-out", "v-cand"):
+        write(state / "generations" / rid / "generation.json", json.dumps({"release_id": rid}))
+        write(state / "generations" / rid / "registry" / "registry.db", rid.encode())
+    for rid in ("old", "base", "v-out"):
+        write(prod / "release-ops" / "generation-frozen" / f"{rid}.json", json.dumps({"generation": rid}))
+    mark_state_root(state)
+    for role in ("registry", "governance", "access", "assessment"):
+        write(state / role / db_file_name(role), f"base {role}".encode())
+    write(state / "registry" / "snapshots" / "registry.1.manual.snapshot.db", b"snap")
+    write(state / "registry" / "backups" / "registry.bak.db", b"backup")
+    write(state / "access" / "pending_payloads" / "p-1.json", "{}")
+    return prod, state
+
+
+_NEVER_RETIRED = ("registry/registry.db.bak", "assessment/evidence/run-1/result.json", "log/mainhost.log",
+                  "epoptis/observer.json", "deployment-binding.json")
+
+
+def _never_retired(state: Path) -> dict[str, bytes]:
+    for relative in _NEVER_RETIRED:
+        write(state / relative, f"keep {relative}")
+    return {relative: (state / relative).read_bytes() for relative in _NEVER_RETIRED}
+
+
+@contextmanager
+def _retirement(prod: Path, state: Path):
+    """Yields (plan, finish): `finish()` runs Invoke-Retirement and returns its outcome."""
+    script = _RETIRE_HARNESS.format(common=COMMON, prod=prod, state=state, attempt=_RETIRE_ATTEMPT)
+    process = subprocess.Popen([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=NO_WINDOW)
+    try:
+        line = process.stdout.readline()
+        assert line, process.stderr.read()
+        plan = json.loads(line)
+
+        def finish() -> dict:
+            process.stdin.write("\n")
+            process.stdin.flush()
+            outcome = process.stdout.readline()
+            assert outcome, process.stderr.read()
+            return json.loads(outcome)
+
+        yield plan, finish
+        process.communicate(timeout=120)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
+
+
+def _relative(prod: Path, state: Path, path: str) -> str:
+    full = Path(path)
+    for root, name in ((prod, "prod"), (state, "state")):
+        if full.is_relative_to(root):
+            return f"{name}/{full.relative_to(root).as_posix()}"
+    raise AssertionError(path)
+
+
+_EXPECTED_RETIRE = {
+    ("tree", "prod/releases/old"), ("generation", "state/generations/old"),
+    ("record", "prod/release-ops/generation-frozen/old.json"), ("tree", "prod/releases/pre"),
+    ("base", "state/registry/registry.db"), ("base", "state/registry/snapshots"), ("base", "state/registry/backups"),
+    ("base", "state/governance/governance.db"), ("base", "state/access/access.db"),
+    ("base", "state/access/pending_payloads"), ("base", "state/assessment/assessment.db"),
+    ("record", "prod/release-ops/generation-frozen/base.json"),
+}
+
+
+class TestRetirementRules:
+    """`Get-RetirementPlan` and `Invoke-Retirement` (release-common.ps1) in a
+    real pwsh holding the release lock, on a scratch layout."""
+
+    def test_the_list_and_its_execution_leave_two_trees_and_two_generations(self, tmp_path):
+        prod, state = _retire_layout(tmp_path)
+        kept = _never_retired(state)
+        with _retirement(prod, state) as (plan, finish):
+            assert {(item["kind"], _relative(prod, state, item["path"])) for item in plan} == _EXPECTED_RETIRE
+            marked = {_relative(prod, state, item["path"]) for item in plan if item["marked"]}
+            assert marked == {"state/generations/old"}
+            assert all(item["identity"].startswith(("dir;", "file;")) for item in plan)
+            done = finish()
+        assert done["State"] == "DONE" and not done["Remaining"], done
+        assert sorted(p.name for p in (prod / "releases").iterdir()) == ["v-cand", "v-out"]
+        assert sorted(p.name for p in (state / "generations").iterdir()) == ["v-cand", "v-out"]
+        assert sorted(p.name for p in (prod / "release-ops" / "generation-frozen").iterdir()) == ["v-out.json"]
+        assert {relative: (state / relative).read_bytes() for relative in _NEVER_RETIRED} == kept
+        assert (state / sr.PRODUCTIVE_MARKER_NAME).is_file()
+        assert sorted(p.name for p in (state / "registry").iterdir()) == ["registry.db.bak"]
+
+    @pytest.mark.parametrize("change", ["added", "replaced"])
+    def test_a_list_that_changed_after_the_confirmation_deletes_nothing(self, tmp_path, change):
+        """(d) a release tree added since the confirmation; (e) a generation
+        replaced under the same name with the same record bytes."""
+        prod, state = _retire_layout(tmp_path)
+        with _retirement(prod, state) as (plan, finish):
+            if change == "added":
+                write(prod / "releases" / "late" / "release.json", json.dumps({"tag": "late"}))
+            else:
+                old = state / "generations" / "old"
+                record = (old / "generation.json").read_bytes()
+                shutil.rmtree(old)
+                write(old / "generation.json", record)
+            before = {item["path"] for item in plan}
+            done = finish()
+        assert done["State"] == "RETENTION_PENDING" and not done["Removed"], done
+        assert "the retirement list changed since the confirmation" in done["Reasons"][0]
+        assert sorted(done["Remaining"]) == sorted(before)
+        assert all(Path(path).exists() for path in before), "nothing was deleted"
+
+    def test_a_reparse_point_or_a_held_file_inside_an_item_keeps_it_pending(self, tmp_path):
+        """(f) A junction inside one tree: that tree is skipped, its target is
+        untouched. A file held open inside another: that item stays, no
+        process is ended. Everything else is retired."""
+        prod, state = _retire_layout(tmp_path)
+        outside = tmp_path / "outside"
+        write(outside / "precious.txt", "never deleted")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(prod / "releases" / "old" / "link"), str(outside)],
+                       check=True, capture_output=True, creationflags=NO_WINDOW)
+        held = open(prod / "releases" / "pre" / "Gepetto" / "core.py", "rb")   # no FILE_SHARE_DELETE
+        try:
+            with _retirement(prod, state) as (_plan, finish):
+                done = finish()
+        finally:
+            held.close()
+        assert done["State"] == "RETENTION_PENDING", done
+        assert sorted(_relative(prod, state, p) for p in done["Remaining"]) == ["prod/releases/old", "prod/releases/pre"]
+        assert any("a reparse point inside" in why for why in done["Reasons"])
+        assert any("no process was ended" in why for why in done["Reasons"])
+        assert (outside / "precious.txt").read_text() == "never deleted"
+        assert not (state / "generations" / "old").exists() and not (state / "registry" / "registry.db").exists()
+
+
+def _receipt_of(prod: Prod, tag: str) -> dict:
+    found = [json.loads(p.read_text(encoding="utf-8")) for p in (prod.root / "release-ops").glob("*.json")]
+    [doc] = [doc for doc in found if doc.get("tag") == tag]
+    return doc
+
+
+def _next_candidate(prod: Prod, prepared: Path, tag: str) -> Path:
+    candidate = prod.root / "releases" / tag
+    _copy_release(prepared, candidate)
+    _rewrite_manifest(candidate, tag=tag)
+    _make_capable(candidate)
+    _reseal_inventory(candidate)
+    return candidate
+
+
+class TestRetirementChain:
+    """(a, b, c, f) Three capable releases end to end on production-shaped
+    stores: r1 (pre-generation) -> v2.0.0 -> v2.0.2 -> v2.0.3."""
+
+    def test_three_releases_retire_down_to_two_trees_and_two_generations(self, prod, store, source, prepared, tmp_path):
+        from Gepetto.persistence import store_generation
+
+        candidate = _build_case(prod, store, prepared, tmp_path)
+        commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
+        kept = _never_retired(prod.state)
+        # (a) the first capable release from a pre-generation outgoing retires nothing.
+        first = _run_capable(prod, candidate, commit_id, tmp_path / "t1")
+        assert first.returncode == EXIT_OK, first.stdout + first.stderr
+        assert "    retire     (nothing: no release tree, store generation or base store is retired" in first.stdout
+        assert "[retire] nothing to retire" in first.stdout
+        retire = _receipt_of(prod, "v2.0.0")["generation"]["retire"]
+        assert (retire["items"], retire["state"]) == ([], "NONE")
+        record = store_generation.read_freeze_record(_freeze_record(prod))
+        assert store_generation.frozen_integrity_problem(prod.state, record) is None, "the base is untouched"
+
+        # (b) capable -> capable: the base (closed list), base.json and the pre-generation trees go;
+        # (f) a file held open inside r2 keeps r2 pending; the release still passes.
+        second = _next_candidate(prod, prepared, "v2.0.2")
+        held = open(prod.root / "releases" / "r2" / "Gepetto" / "core.py", "rb")
+        try:
+            result = _run_flow(prod, second, commit_id, tmp_path / "t2", "v2.0.2\n",
+                               **{"-Tag": "v2.0.2", "-Outgoing": str(prod.root / "releases" / "v2.0.0")})
+        finally:
+            held.close()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        out = result.stdout
+        for line in (f"    retire     tree {prod.root / 'releases' / 'r1'}", f"    retire     tree {prod.root / 'releases' / 'r2'}",
+                     f"    retire     base {prod.state / 'registry' / db_file_name('registry')}",
+                     f"    retire     record {prod.root / 'release-ops' / 'generation-frozen' / 'base.json'}"):
+            assert line in out, line
+        assert "and retiring the " in out and out.index("    retire     ") < out.index("[confirm]")
+        receipt = _receipt_of(prod, "v2.0.2")
+        assert receipt["terminal"] == "PASS"
+        assert receipt["generation"]["retire"]["state"] == "RETENTION_PENDING"
+        assert receipt["generation"]["retire"]["remaining"] == [str(prod.root / "releases" / "r2")]
+        assert not (prod.root / "releases" / "r1").exists() and not _freeze_record(prod).exists()
+        for role in store_generation.GENERATION_ROLES:
+            assert not (prod.state / role / db_file_name(role)).exists(), role
+        assert {relative: (prod.state / relative).read_bytes() for relative in _NEVER_RETIRED} == kept
+
+        # (c) a third release retires the oldest capable release (tree, generation, record) and the
+        # pending r2, which its confirmation lists: two trees and two generations remain.
+        third = _next_candidate(prod, prepared, "v2.0.3")
+        result = _run_flow(prod, third, commit_id, tmp_path / "t3", "v2.0.3\n",
+                           **{"-Tag": "v2.0.3", "-Outgoing": str(prod.root / "releases" / "v2.0.2")})
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        out = result.stdout
+        attempt = receipt["attempt_id"]
+        assert f"    retire     tree {prod.root / 'releases' / 'r2'} (left RETENTION_PENDING by {attempt})" in out
+        assert (f"    retire     generation {prod.state / 'generations' / 'v2.0.0'} (was active after its build: "
+                "its later writes exist nowhere else)") in out
+        assert f"    retire     record {prod.root / 'release-ops' / 'generation-frozen' / 'v2.0.0.json'}" in out
+        assert _receipt_of(prod, "v2.0.3")["generation"]["retire"]["state"] == "DONE"
+        assert sorted(p.name for p in (prod.root / "releases").iterdir()) == ["v2.0.2", "v2.0.3"]
+        assert sorted(p.name for p in (prod.state / "generations").iterdir()) == ["v2.0.2", "v2.0.3"]
+        assert sorted(p.name for p in (prod.root / "release-ops" / "generation-frozen").iterdir()) == ["v2.0.2.json"]
+        assert prod.junctions() == ("v2.0.3", "v2.0.2")
+        assert {relative: (prod.state / relative).read_bytes() for relative in _NEVER_RETIRED} == kept

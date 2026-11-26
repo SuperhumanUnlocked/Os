@@ -444,6 +444,28 @@ function Invoke-CandidateBuild([string]$Token) {
     return $null
 }
 
+function Invoke-FlowRetirement([string]$Token, [string]$Verdict) {
+    <# Retirement after the identity proof of the started capable release
+       (release-common Invoke-Retirement: re-validated first, nothing deleted
+       on any mismatch). A blocked item stays RETENTION_PENDING; the release
+       stays successful, and the next release's confirmation lists it. #>
+    $retire = $script:Receipt.generation.retire
+    $done = Invoke-Retirement $script:ProdFull $script:OutgoingLayout.StateRoot $script:Retirement @{
+        Token = $Token; Candidate = $Tag; Outgoing = $script:CurrentId; Verdict = $Verdict; Attempt = $script:Receipt.attempt_id }
+    $retire.state = $done.State
+    $retire.removed = @($done.Removed)
+    $retire.remaining = @($done.Remaining)
+    $retire.reasons = @($done.Reasons)
+    Save-Receipt
+    foreach ($path in $done.Removed) { Write-Host "[retire] removed $path" }
+    foreach ($why in $done.Reasons) { Write-Host "[retire] $why" }
+    switch ($done.State) {
+        'NONE' { Write-Host '[retire] nothing to retire' }
+        'DONE' { Write-Host "[retire] DONE: $($done.Removed.Count) item(s) retired" }
+        default { Write-Host "[retire] RETENTION_PENDING: $($done.Remaining.Count) item(s) stay; the next release lists them (the release itself succeeded)" }
+    }
+}
+
 function Enter-OutgoingFreeze($Stores) {
     <# FREEZE of the outgoing generation (capable candidate only, BL-195),
        after the snapshots: which generation (a capable outgoing tree: its
@@ -462,7 +484,11 @@ function Enter-OutgoingFreeze($Stores) {
         }
     }
     $freeze = Enter-GenerationFreeze $script:ProdFull $source $generation $script:Receipt.attempt_id
-    $script:Receipt['generation'] = [ordered]@{ outgoing = $generation; freeze_sha256 = $freeze.Sha256 }
+    $script:Receipt['generation'] = [ordered]@{
+        outgoing = $generation; freeze_sha256 = $freeze.Sha256
+        retire = [ordered]@{ items = @(ConvertTo-RetireEntries $script:Retirement); state = 'CONFIRMED'
+                             removed = @(); remaining = @(); reasons = @() }
+    }
     Add-Observation 'outgoing generation frozen' ([ordered]@{ generation = $generation; record = $freeze.Path; files = $freeze.Handles.Count; sha256 = $freeze.Sha256 }) "release-common FREEZE on $source"
     Save-Receipt
     Write-Host "[FROZEN] $generation ($source): $($freeze.Handles.Count) file(s) held read-only, record $($freeze.Path) (sha256 $($freeze.Sha256))"
@@ -886,6 +912,7 @@ function Invoke-ReleaseFlow {
     $script:CutoverCalled = $false
     $script:StaleGeneration = $null
     $script:OutgoingLayout = $null
+    $script:Retirement = @()
     try {
         # == leg 1: PREPARED =========================================================
         $script:ProdFull = Assert-Absolute 'ProdRoot' $ProdRoot
@@ -1021,6 +1048,15 @@ function Invoke-ReleaseFlow {
             if ($script:StaleGeneration) {
                 Write-Host "    stale      $($script:StaleGeneration.Path) ($($script:StaleGeneration.State), left by an earlier attempt; removed before the build)"
                 $staleText = ", removing the stale store generation $($script:StaleGeneration.Path) ($($script:StaleGeneration.State))"
+            }
+            # What the release retires after a proven start (BL-195): this one
+            # confirmation covers it; there is no second prompt.
+            $script:Retirement = Get-RetirementPlan $script:ProdFull $script:OutgoingLayout.StateRoot $Tag $script:CurrentId $script:Receipt.attempt_id
+            foreach ($item in $script:Retirement) { Write-Host "    retire     $(Format-RetireItem $item)" }
+            if (@($script:Retirement).Count -gt 0) {
+                $staleText += ", and retiring the $(@($script:Retirement).Count) item(s) listed under retire once releases\$Tag has started and proven its identity"
+            } else {
+                Write-Host '    retire     (nothing: no release tree, store generation or base store is retired by this release)'
             }
         }
 
@@ -1407,6 +1443,7 @@ function Invoke-ReleaseFlow {
         if ($script:IdentityProven) {
             Set-Phase 'VERIFIED'
             Write-Host "[verify] release | OK | tag=$Tag | commit=$Commit | production=True"
+            if ($script:Capable) { Invoke-FlowRetirement $lock.Token $verdict }
         } else {
             Save-Receipt
             Write-Host "[verify] NOT proven: $problem"

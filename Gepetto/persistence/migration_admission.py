@@ -76,9 +76,10 @@ BUILD_PHASES = frozenset({"BUILDING"})
 # The receipt's optional `generation` block: which freeze record a build
 # copies from (a release id or "base") and that record file's sha256.
 RECEIPT_GENERATION_KEYS = frozenset({"outgoing", "freeze_sha256"})
-# Added by the flow once the build is done (BL-195 WO-4-B): the candidate's
-# generation, {"id": <release id>, "state": "COMPLETE"}. A build never reads it.
-RECEIPT_GENERATION_OPTIONAL = frozenset({"candidate"})
+# Added by the flow, never read by a build: `candidate` once the build is done
+# (BL-195 WO-4-B), {"id": <release id>, "state": "COMPLETE"}; `retire`, the
+# confirmed retirement list and its outcome (WO-4-C), an object.
+RECEIPT_GENERATION_OPTIONAL = frozenset({"candidate", "retire"})
 RECEIPT_CANDIDATE_KEYS = frozenset({"id", "state"})
 RECORD_VERSION = 2
 QUALIFIED_FAILURE_CLASSES = frozenset({"missing_empty", "file_header_corruption"})
@@ -294,7 +295,8 @@ def read_generation_block(receipt: Mapping[str, Any], path: Path) -> dict[str, s
     besides: ``outgoing`` is non-empty text (a release id or "base", judged by
     the build), ``freeze_sha256`` 64 lowercase hex, ``candidate`` (once the
     flow recorded the built generation) an object with exactly
-    ``RECEIPT_CANDIDATE_KEYS``. Read only by a store-generation build.
+    ``RECEIPT_CANDIDATE_KEYS``, ``retire`` an object. Read only by a
+    store-generation build.
     """
     block = receipt.get("generation")
     keys = set(block) if isinstance(block, dict) else set()
@@ -310,6 +312,8 @@ def read_generation_block(receipt: Mapping[str, Any], path: Path) -> dict[str, s
                                  or set(block["candidate"]) != RECEIPT_CANDIDATE_KEYS):
         raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path,
                                f"generation.candidate must be an object with exactly {sorted(RECEIPT_CANDIDATE_KEYS)}")
+    if "retire" in block and not isinstance(block["retire"], dict):
+        raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path, "generation.retire must be an object")
     if not isinstance(block["outgoing"], str) or not block["outgoing"]:
         raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path, "generation.outgoing must be non-empty text")
     if not re.fullmatch(r"[0-9a-f]{64}", str(block["freeze_sha256"])):

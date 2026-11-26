@@ -716,6 +716,24 @@ class TestBuildContext:
         with generation_build.open_build_context(_TOKEN) as context:
             context.recheck()
 
+    @pytest.mark.parametrize("retire,opens", [
+        ({"items": [], "state": "CONFIRMED"}, True),
+        (["not", "an", "object"], False),
+    ], ids=["retire-object", "retire-list"])
+    def test_the_flow_s_retire_entry_is_an_optional_block_object(self, builds, retire, opens):
+        """BL-195 WO-4-C: the flow's generation.retire (the confirmed
+        retirement list) does not stop a build; a malformed one does."""
+        from Gepetto.persistence import generation_build
+
+        scene = builds()
+        scene.receipt(generation={"outgoing": scene.source_name, "retire": retire,
+                                  "freeze_sha256": store_generation.file_sha256(scene.record)})
+        if not opens:
+            _build_refused(scene, "RELEASE_RECEIPT_INVALID", "generation.retire must be an object")
+            return
+        with generation_build.open_build_context(_TOKEN) as context:
+            context.recheck()
+
     def test_one_context_per_process(self, builds):
         from Gepetto.persistence import generation_build
 

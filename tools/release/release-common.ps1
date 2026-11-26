@@ -1170,6 +1170,256 @@ function Get-FreezeComparison([string]$RecordPath, [string]$Source, [string]$Gen
     return @{ State = $(if ($lines.Count -gt 0) { 'DIFFER' } else { 'PROVEN' }); Lines = $lines }
 }
 
+# --------------------------------------------------------------------------- #
+# Retirement (BL-195): what a successful capable release leaves behind
+# --------------------------------------------------------------------------- #
+#
+# After a capable release, the ProdRoot keeps two trees and two generations:
+# `current` and `previous` (the base layout counts as one generation while
+# `previous` is pre-generation). Everything else of the release trees, the
+# store generations and their freeze records -- and the base stores once
+# `previous` is capable -- is listed before the confirmation and removed only
+# after the started release proved its identity, re-validated first.
+
+$RETIRE_KINDS = @('tree', 'generation', 'record', 'base')
+
+function Get-SealSids([string]$Release) {
+    <# The SIDs of the seal's explicit Deny ACEs on a release root; the current
+       account when they cannot be read. #>
+    try {
+        $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl([System.IO.DirectoryInfo]::new($Release))
+        return @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) |
+            Where-Object { $_.AccessControlType -eq 'Deny' } | ForEach-Object { $_.IdentityReference.Value } |
+            Select-Object -Unique)
+    } catch {
+        return @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    }
+}
+
+function Get-RemoveCommand([string]$Release) {
+    <# Unseal (the seal's explicit Deny ACEs, by the SIDs actually on the
+       root; the current account when they cannot be read), then delete. #>
+    $unseal = @(Get-SealSids $Release | ForEach-Object { "icacls `"$Release`" /remove:d *$_ /t" })
+    return (@($unseal) + "Remove-Item -LiteralPath `"$Release`" -Recurse -Force") -join '; '
+}
+
+function Get-RetireIdentity([string]$Path) {
+    <# What an item is beyond its path: a directory by its NTFS file id,
+       creation time and the sha256 of its manifest or generation record; a
+       file by its file id, creation and write times, size and sha256. A
+       directory replaced under the same name has another identity. #>
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    # The NTFS file id first: a creation time can be tunnelled to an entry
+    # recreated under the same name, an id cannot.
+    $id = @(& fsutil file queryfileid $item.FullName 2>$null) -join ''
+    $created = "$(if ($id -match '0x[0-9a-fA-F]+') { $Matches[0] } else { 'id?' });$($item.CreationTimeUtc.Ticks)"
+    if ($item.PSIsContainer) {
+        $marker = 'none'
+        foreach ($name in $MANIFEST_NAME, $GENERATION_RECORD) {
+            $file = Join-Path $Path $name
+            if (Test-Path -LiteralPath $file -PathType Leaf) { $marker = "${name}:$(Get-Sha256Hex $file)"; break }
+        }
+        return "dir;created=$created;$marker"
+    }
+    return "file;created=$created;written=$($item.LastWriteTimeUtc.Ticks);bytes=$($item.Length);sha256=$(Get-Sha256Hex $Path)"
+}
+
+function Get-PendingRetirement([string]$ProdRootFull, [string]$ExcludeAttempt) {
+    <# The paths earlier attempts left RETENTION_PENDING (their receipts'
+       generation.retire.remaining), keyed by path with the attempt id. #>
+    $pending = @{}
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $ProdRootFull $RECEIPT_DIR) -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+        if ($file.BaseName -ceq $ExcludeAttempt) { continue }
+        $doc = Read-JsonData $file.FullName
+        if ($doc -isnot [System.Collections.IDictionary] -or $doc['generation'] -isnot [System.Collections.IDictionary]) { continue }
+        $retire = $doc['generation']['retire']
+        if ($retire -isnot [System.Collections.IDictionary] -or $retire['state'] -cne 'RETENTION_PENDING') { continue }
+        foreach ($path in @($retire['remaining'])) { if ($path -is [string]) { $pending[$path.ToLowerInvariant()] = $file.BaseName } }
+    }
+    return $pending
+}
+
+function Get-RetirementPlan([string]$ProdRootFull, [string]$StateRoot, [string]$CandidateId, [string]$OutgoingId,
+                            [string]$ExcludeAttempt = '') {
+    <# The retirement list of a capable release from $OutgoingId to
+       $CandidateId (MUST: BL-195 WO-4-C), as items @{ Kind; Path; Release;
+       Marked; Pending; Identity }, sorted by path:
+       * the tree, generation and freeze record of every release that is
+         neither $CandidateId (the new current) nor $OutgoingId (the new
+         previous) -- a pre-generation tree only when the outgoing release
+         is capable;
+       * when the outgoing release is capable: every base-store entry of the
+         generation roles (Test-BaseStoreName, the closed list) and base.json;
+       Marked: a generation with a freeze record (it was active after its
+       build; its later writes exist nowhere else). Pending: the attempt that
+       left it RETENTION_PENDING. Never current, previous, a shared role, the
+       binding file, the marker or anything outside the closed list. #>
+    $keep = @($CandidateId, $OutgoingId)
+    $releases = Join-Path $ProdRootFull 'releases'
+    $generations = Join-Path $StateRoot 'generations'
+    $frozen = Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) $FREEZE_DIR
+    $outgoingCapable = Test-StoreGenerationsCapable (Join-Path $releases $OutgoingId)
+    $pending = Get-PendingRetirement $ProdRootFull $ExcludeAttempt
+    $items = [System.Collections.Generic.List[object]]::new()
+    $add = {
+        param([string]$Kind, [string]$Path, [string]$Release, [bool]$Marked)
+        $items.Add([pscustomobject]@{ Kind = $Kind; Path = $Path; Release = $Release; Marked = $Marked
+                                     Pending = $pending[$Path.ToLowerInvariant()]; Identity = (Get-RetireIdentity $Path) })
+    }
+    $ids = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($dir in @(Get-ChildItem -LiteralPath $releases -Directory -Force -ErrorAction SilentlyContinue)) { [void]$ids.Add($dir.Name) }
+    foreach ($dir in @(Get-ChildItem -LiteralPath $generations -Directory -Force -ErrorAction SilentlyContinue)) { [void]$ids.Add($dir.Name) }
+    foreach ($file in @(Get-ChildItem -LiteralPath $frozen -Filter '*.json' -File -Force -ErrorAction SilentlyContinue)) {
+        if ($file.BaseName -cne $BASE_GENERATION) { [void]$ids.Add($file.BaseName) }
+    }
+    foreach ($id in $ids) {
+        if ($keep -icontains $id) { continue }
+        $tree = Join-Path $releases $id
+        $generation = Join-Path $generations $id
+        $record = Join-Path $frozen "$id.json"
+        $treeExists = Test-Path -LiteralPath $tree -PathType Container
+        $capable = $treeExists -and (Test-StoreGenerationsCapable $tree)
+        $hasStores = (Test-Path -LiteralPath $generation) -or (Test-Path -LiteralPath $record)
+        # A pre-generation tree (no generation of its own) goes only once the
+        # outgoing release is capable: until then it may run the base layout.
+        if (-not $capable -and -not $hasStores -and -not $outgoingCapable) { continue }
+        if ($treeExists) { & $add 'tree' $tree $id $false }
+        if (Test-Path -LiteralPath $generation) { & $add 'generation' $generation $id (Test-Path -LiteralPath $record) }
+        if (Test-Path -LiteralPath $record) { & $add 'record' $record $id $false }
+    }
+    if ($outgoingCapable) {
+        foreach ($role in $GENERATION_ROLES) {
+            $dir = Join-Path $StateRoot $role
+            foreach ($entry in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+                if (Test-BaseStoreName $role $entry.Name) { & $add 'base' $entry.FullName $BASE_GENERATION $false }
+            }
+        }
+        $baseRecord = Join-Path $frozen "$BASE_GENERATION.json"
+        if (Test-Path -LiteralPath $baseRecord -PathType Leaf) { & $add 'record' $baseRecord $BASE_GENERATION $false }
+    }
+    return , @($items | Sort-Object Path)
+}
+
+function Format-RetireItem($Item) {
+    $notes = @()
+    if ($Item.Marked) { $notes += 'was active after its build: its later writes exist nowhere else' }
+    if ($Item.Pending) { $notes += "left RETENTION_PENDING by $($Item.Pending)" }
+    return "$($Item.Kind) $($Item.Path)$(if ($notes) { " ($($notes -join '; '))" })"
+}
+
+function Test-RetireRoot($Item, [string]$ProdRootFull, [string]$StateRoot) {
+    <# The item's root is exactly where its kind lives: releases\<id>,
+       generations\<id>, generation-frozen\<id>.json, or a closed-list entry
+       directly under <state root>\<generation role>. #>
+    $full = [System.IO.Path]::GetFullPath($Item.Path).TrimEnd('\')
+    $parent = [System.IO.Path]::GetDirectoryName($full)
+    $leaf = [System.IO.Path]::GetFileName($full)
+    switch ($Item.Kind) {
+        'tree' { return $parent -ieq [System.IO.Path]::GetFullPath((Join-Path $ProdRootFull 'releases')).TrimEnd('\') }
+        'generation' { return $parent -ieq [System.IO.Path]::GetFullPath((Join-Path $StateRoot 'generations')).TrimEnd('\') }
+        'record' {
+            return $leaf.EndsWith('.json', [StringComparison]::OrdinalIgnoreCase) -and
+                $parent -ieq [System.IO.Path]::GetFullPath((Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) $FREEZE_DIR)).TrimEnd('\')
+        }
+        'base' {
+            $role = [System.IO.Path]::GetFileName($parent)
+            return ($GENERATION_ROLES -ccontains $role) -and
+                [System.IO.Path]::GetDirectoryName($parent) -ieq [System.IO.Path]::GetFullPath($StateRoot).TrimEnd('\') -and
+                (Test-BaseStoreName $role $leaf)
+        }
+    }
+    return $false
+}
+
+function Find-ReparseInside([string]$Path) {
+    <# The first reparse point at or below $Path, or $null. #>
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $item.FullName }
+    if (-not $item.PSIsContainer) { return $null }
+    $stack = [System.Collections.Generic.Stack[string]]::new()
+    $stack.Push($item.FullName)
+    while ($stack.Count -gt 0) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction Stop)) {
+            if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $child.FullName }
+            if ($child.PSIsContainer) { $stack.Push($child.FullName) }
+        }
+    }
+    return $null
+}
+
+function Invoke-Retirement([string]$ProdRootFull, [string]$StateRoot, $Confirmed, $Context) {
+    <# Removes the confirmed list after the identity proof (BL-195 WO-4-C).
+       Immediately before, re-validates: the release lock ($Context.Token),
+       current == $Context.Candidate, previous == $Context.Outgoing, the start
+       verdict, and the list recomputed now == the confirmed list, identities
+       included. Any mismatch deletes NOTHING. Per item: its root must be
+       where its kind lives and no reparse point may lie inside it, else it is
+       skipped; trees by the unseal-and-remove steps, generations
+       recursively, base entries one by one. A blocked deletion ends no
+       process and is not retried: the item stays. Returns @{ State = NONE |
+       DONE | RETENTION_PENDING; Removed; Remaining; Reasons }. #>
+    $confirmed = @($Confirmed)
+    $result = [ordered]@{ State = 'NONE'; Removed = [System.Collections.Generic.List[string]]::new()
+                          Remaining = [System.Collections.Generic.List[string]]::new()
+                          Reasons = [System.Collections.Generic.List[string]]::new() }
+    if ($confirmed.Count -eq 0) { return $result }
+    $refuse = {
+        param([string]$Why)
+        $result.Reasons.Add($Why)
+        foreach ($item in $confirmed) { $result.Remaining.Add($item.Path) }
+        $result.State = 'RETENTION_PENDING'
+        return $result
+    }
+    try { Assert-ReleaseLockHeld $ProdRootFull $Context.Token } catch { return (& $refuse "the release lock is not held: $($_.Exception.Message)") }
+    $current = try { Get-ReleaseJunction $ProdRootFull 'current' } catch { $null }
+    $previous = try { Get-ReleaseJunction $ProdRootFull 'previous' } catch { $null }
+    if ($current -cne $Context.Candidate -or $previous -cne $Context.Outgoing) {
+        return (& $refuse "current is $(Format-Pointer $current) and previous $(Format-Pointer $previous), not $($Context.Candidate) and $($Context.Outgoing)")
+    }
+    if ($Context.Verdict -cnotin 'READY', 'DEGRADED_USABLE') { return (& $refuse "the start verdict is $($Context.Verdict)") }
+    $now = try { Get-RetirementPlan $ProdRootFull $StateRoot $Context.Candidate $Context.Outgoing $Context.Attempt } catch {
+        return (& $refuse "the retirement list cannot be recomputed: $($_.Exception.Message)")
+    }
+    $key = { param($Item) "$($Item.Kind)|$($Item.Path.ToLowerInvariant())|$($Item.Identity)" }
+    $was = @($confirmed | ForEach-Object { & $key $_ } | Sort-Object)
+    $is = @($now | ForEach-Object { & $key $_ } | Sort-Object)
+    if (($was -join "`n") -cne ($is -join "`n")) {
+        return (& $refuse 'the retirement list changed since the confirmation (an item was added, removed or replaced)')
+    }
+    foreach ($item in $confirmed) {
+        if (-not (Test-RetireRoot $item $ProdRootFull $StateRoot)) {
+            $result.Remaining.Add($item.Path); $result.Reasons.Add("$($item.Path): not where a $($item.Kind) lives; skipped"); continue
+        }
+        $link = try { Find-ReparseInside $item.Path } catch { "unlistable ($($_.Exception.Message))" }
+        if ($link) {
+            $result.Remaining.Add($item.Path); $result.Reasons.Add("$($item.Path): a reparse point inside ($link); skipped"); continue
+        }
+        $errors = $null
+        if ($item.Kind -ceq 'tree') {
+            foreach ($sid in @(Get-SealSids $item.Path)) {
+                & icacls $item.Path /remove:d "*$sid" /t /q *> $null
+            }
+        }
+        Remove-Item -LiteralPath $item.Path -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable errors
+        if (Test-Path -LiteralPath $item.Path) {
+            $result.Remaining.Add($item.Path)
+            $why = if ($errors) { @($errors)[0].Exception.Message } else { 'still present' }
+            $result.Reasons.Add("$($item.Path): not removed ($why); no process was ended, nothing is retried")
+        } else {
+            $result.Removed.Add($item.Path)
+        }
+    }
+    $result.State = if ($result.Remaining.Count -gt 0) { 'RETENTION_PENDING' } else { 'DONE' }
+    return $result
+}
+
+function ConvertTo-RetireEntries($Items) {
+    return @(foreach ($item in @($Items)) {
+        [ordered]@{ kind = $item.Kind; path = $item.Path; release = $item.Release; identity = $item.Identity
+                    marked = [bool]$item.Marked; pending_from = $item.Pending }
+    })
+}
+
 function Get-OutgoingRoot([string]$ProdRootFull, $Journal) {
     <# The release production last ran on: a pending journal's old_current,
        else current. The tool's own root only when there is none (a first
