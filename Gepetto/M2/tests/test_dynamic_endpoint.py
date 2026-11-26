@@ -332,6 +332,29 @@ class TestHealthIsTruthful:
         assert "NOT_PRODUCTION_ROOT" in caplog.text
         assert _tree(state) == before
 
+    @pytest.mark.parametrize("reason", ["GENERATION_FROZEN", "GENERATION_INCOMPLETE", "FOREIGN_GENERATION"])
+    def test_a_generation_refusal_keeps_its_own_code(self, default_db, monkeypatch, caplog, reason):
+        """F195-05: the open guard raises a store-generation refusal unchanged;
+        /health reports its code, not REGISTRY_UNAVAILABLE."""
+        from pathlib import Path
+
+        from Gepetto.EC.registry import store as registry_store
+        from Gepetto.persistence import state_root as sr
+
+        self._migrated(default_db).close()
+        marker = sr.ProductiveMarker(default_db.parent.parent / sr.PRODUCTIVE_MARKER_NAME, True, "valid")
+
+        def refused(path):
+            raise sr.GenerationRefused(Path(path), marker, sr.MarkedStateReason[reason], "scratch")
+
+        monkeypatch.setattr(registry_store, "admit_state_path", refused)
+        response = self._get()
+        assert response.status_code == 503
+        assert response.json() == {
+            "status": "unhealthy", "worker_eligible_count": None, "registry_error": reason,
+        }
+        assert reason in caplog.text
+
     def test_any_other_registry_failure_is_unavailable(self, default_db, monkeypatch):
         import sqlite3
 

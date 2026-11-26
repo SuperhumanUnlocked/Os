@@ -10003,6 +10003,7 @@
     "Gepetto/persistence/classification.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/db_registry.py",
+    "Gepetto/persistence/generation_build.py",
     "Gepetto/persistence/identity.py",
     "Gepetto/persistence/lane_provision.py",
     "Gepetto/persistence/lane_reference.py",
@@ -10657,6 +10658,7 @@
     "Gepetto/persistence/classification.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/db_registry.py",
+    "Gepetto/persistence/generation_build.py",
     "Gepetto/persistence/identity.py",
     "Gepetto/persistence/lane_provision.py",
     "Gepetto/persistence/lane_reference.py",
@@ -10709,6 +10711,7 @@
     "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
     "Gepetto/M2/identity/tests/test_session_request_store.py",
     "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
+    "Gepetto/M2/tests/test_dynamic_endpoint.py",
     "Gepetto/MK/governance/tests/test_baseline_export.py",
     "Gepetto/MK/governance/tests/test_cli.py",
     "Gepetto/MK/governance/tests/test_client_creation.py",
@@ -10932,6 +10935,13 @@
     "Gepetto/persistence/tests/test_state_root.py"
    ]
   },
+  "Gepetto/persistence/generation_build.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/persistence/tests/test_state_admission.py"
+   ]
+  },
   "Gepetto/persistence/identity.py": {
    "production": [
     "Gepetto/EC/registry/cli.py",
@@ -11003,6 +11013,7 @@
   "Gepetto/persistence/migration_admission.py": {
    "production": [
     "Gepetto/persistence/cli.py",
+    "Gepetto/persistence/generation_build.py",
     "Gepetto/persistence/recovery.py",
     "Gepetto/persistence/reference_intake.py",
     "Gepetto/persistence/runner.py"
@@ -11011,7 +11022,8 @@
    "tests": [
     "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/persistence/tests/test_migration_admission.py",
-    "Gepetto/persistence/tests/test_preflight.py"
+    "Gepetto/persistence/tests/test_preflight.py",
+    "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
   "Gepetto/persistence/migration_rehearsal.py": {
@@ -11222,6 +11234,7 @@
     "Gepetto/persistence/bootstrap.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/db_registry.py",
+    "Gepetto/persistence/generation_build.py",
     "Gepetto/persistence/lane_provision.py",
     "Gepetto/persistence/lane_reference.py",
     "Gepetto/persistence/migration_admission.py",
@@ -11256,6 +11269,7 @@
     "Gepetto/EC/router/tests/test_client_deploy.py",
     "Gepetto/M2/identity/tests/test_session_request_store.py",
     "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
+    "Gepetto/M2/tests/test_dynamic_endpoint.py",
     "Gepetto/MK/governance/tests/test_consistency_checks.py",
     "Gepetto/MK/governance/tests/test_persistence_integration.py",
     "Gepetto/MK/governance/tests/test_store.py",
@@ -11288,6 +11302,7 @@
   },
   "Gepetto/persistence/store_generation.py": {
    "production": [
+    "Gepetto/persistence/generation_build.py",
     "Gepetto/persistence/state_root.py"
    ],
    "providers": [],

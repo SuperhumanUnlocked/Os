@@ -83,7 +83,12 @@ def access_payload_dir(data_dir: Path) -> Path:
 
 
 def _store_db_path(role: str) -> Path:
-    """``<state root>/<role>/<role>.db`` -- the one layout every non-registry DB uses."""
+    """``store_dir(role)/<role>.db`` -- the one layout every non-registry DB uses.
+
+    ``store_dir`` decides the directory: ``<state root>/<role>``, or for a
+    generation role of code with a store generation (BL-195)
+    ``<state root>/generations/<id>/<role>``.
+    """
     return store_dir(role) / db_file_name(role)
 
 

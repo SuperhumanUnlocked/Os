@@ -8,6 +8,7 @@ reached through `state_root._code_root`.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -442,3 +443,316 @@ class TestGenerationAdmission:
             connect_write(base)
         assert caught.value.code == sr.FOREIGN_GENERATION
         assert _tree(state) == before
+
+
+# ==========================================================================
+# Build context and build admission (BL-195 AP-3)
+# ==========================================================================
+
+_TOKEN = "tok-0123"
+_ATTEMPT = "20261126T000000Z-0a1b2c3d"
+
+
+class _Build:
+    """A scratch ProdRoot mid-release: ``current`` -> the outgoing r1, the
+    capable candidate r2 is the executing code, its lock, its BUILDING
+    receipt and the freeze record of its source."""
+
+    def __init__(self, tmp_path: Path, state: Path, monkeypatch, *, outgoing_capable: bool):
+        self.tmp, self.state = tmp_path, state
+        self.prod = tmp_path / "prod"
+        self.outgoing = active_release(self.prod)
+        if outgoing_capable:
+            self._capable(self.outgoing)
+            build_generation(state, "r1")
+        self.candidate = prod_release(self.prod, "r2")
+        self._capable(self.candidate)
+        mark_state_root(state)
+        monkeypatch.setattr(sr, "_code_root", lambda: self.candidate)
+        self.source_name = "r1" if outgoing_capable else store_generation.BASE_GENERATION
+        self.record = self.freeze(self.source_name)
+        self.lock()
+        self.receipt()
+
+    @staticmethod
+    def _capable(root: Path) -> None:
+        capability = root / store_generation.CAPABILITY_FILE
+        capability.parent.mkdir(parents=True, exist_ok=True)
+        capability.write_text("", encoding="utf-8")
+
+    def freeze(self, name: str, **overrides) -> Path:
+        """The freeze record file ``<name>.json``; ``overrides`` edit its content."""
+        doc = {"kind": "gepetto.generation-freeze", "schema_version": 1, "generation": name,
+               "operation": {"kind": "release", "id": _ATTEMPT},
+               "frozen_at": "2026-11-26T00:00:00Z", "complete": True,
+               "files": [{"role": "registry", "name": "registry.db", "bytes": 0,
+                          "sha256": "0" * 64}]}
+        doc.update(overrides)
+        path = self.prod / "release-ops" / "generation-frozen" / f"{name}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        return path
+
+    def lock(self, **overrides) -> None:
+        doc = {"pid": os.getppid(), "op": "release", "tag": manifest_doc()["tag"], "host": "h",
+               "started_at": "2026-11-26T00:00:00Z", "token": _TOKEN, "attempt_id": _ATTEMPT}
+        doc.update(overrides)
+        (self.prod / "release.lock").write_text(json.dumps(doc), encoding="utf-8")
+
+    def receipt(self, *, generation: object = None, **overrides) -> None:
+        if generation is None:
+            generation = {"outgoing": self.source_name,
+                          "freeze_sha256": store_generation.file_sha256(self.record)}
+        doc = {"receipt_version": 1, "attempt_id": _ATTEMPT, "tag": manifest_doc()["tag"],
+               "commit": manifest_doc()["commit"], "phase": "BUILDING", "snapshots": [],
+               "rehearsals": [], "outgoing_release_id": "r1", "generation": generation}
+        doc.update(overrides)
+        path = self.prod / "release-ops" / f"{_ATTEMPT}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(doc), encoding="utf-8")
+
+    def target(self) -> Path:
+        return self.state / "generations" / "r2"
+
+    def building(self, state: str = "BUILDING") -> Path:
+        """What a builder writes first: the target and its BUILDING record."""
+        directory = self.target()
+        directory.mkdir(parents=True)
+        (directory / "generation.json").write_text(
+            json.dumps(generation_doc("r2", state=state)), encoding="utf-8")
+        return directory
+
+
+@pytest.fixture
+def builds(tmp_path, monkeypatch, state):
+    from Gepetto.persistence import generation_build
+
+    monkeypatch.setattr(generation_build, "_OPEN", None)  # one context per case
+    return lambda outgoing_capable=False: _Build(
+        tmp_path, state, monkeypatch, outgoing_capable=outgoing_capable)
+
+
+def _build_refused(scene: _Build, code: str, text: str):
+    from Gepetto.persistence import generation_build
+    from Gepetto.persistence.migration_admission import AdmissionRefused
+
+    before = _tree(scene.tmp)
+    with pytest.raises(AdmissionRefused) as caught:
+        generation_build.open_build_context(_TOKEN)
+    assert caught.value.code == code and text in str(caught.value), str(caught.value)
+    assert generation_build.open_context() is None
+    assert _tree(scene.tmp) == before, "a refusal wrote something"
+    assert not sr.is_production_root()
+
+
+def _rehearsal(scene, mp):
+    (scene.candidate / "release.json").write_text(json.dumps(manifest_doc(rehearsal=True)), encoding="utf-8")
+
+
+def _not_capable(scene, mp):
+    (scene.candidate / store_generation.CAPABILITY_FILE).unlink()
+
+
+def _under_git(scene, mp):
+    (scene.prod / ".git").mkdir()
+
+
+def _state_inside(scene, mp):
+    inside = scene.candidate / "state"
+    inside.mkdir()
+    mp.setattr(sr, "resolve_state_root", lambda **_: inside)
+
+
+def _wrong_parent(scene, mp):
+    scene.lock(pid=os.getppid() + 1)
+
+
+def _other_token(scene, mp):
+    scene.lock(token="tok-other")
+
+
+def _phase(scene, mp):
+    scene.receipt(phase="SWITCHED")
+
+
+def _no_block(scene, mp):
+    scene.receipt(generation={"outgoing": "base"})
+
+
+def _record_missing(scene, mp):
+    scene.record.unlink()
+
+
+def _record_incomplete(scene, mp):
+    scene.freeze(scene.source_name, complete=False, files=[])
+    scene.receipt(generation={"outgoing": scene.source_name,
+                              "freeze_sha256": store_generation.file_sha256(scene.record)})
+
+
+def _record_changed(scene, mp):
+    scene.freeze(scene.source_name, frozen_at="2026-11-26T01:00:00Z")   # receipt keeps the old sha
+
+
+def _record_of_other(scene, mp):
+    scene.freeze(scene.source_name, generation="r9")
+    scene.receipt(generation={"outgoing": scene.source_name,
+                              "freeze_sha256": store_generation.file_sha256(scene.record)})
+
+
+def _outgoing_disagrees(scene, mp):
+    scene.receipt(outgoing_release_id="r0")
+
+
+def _stale_target(scene, mp):
+    scene.target().mkdir(parents=True)
+
+
+def _reparse_target(scene, mp):
+    elsewhere = scene.tmp / "elsewhere"
+    elsewhere.mkdir()
+    junction(scene.state / "generations", elsewhere)
+
+
+def _reparse_source(scene, mp):
+    elsewhere = scene.tmp / "elsewhere"
+    elsewhere.mkdir()
+    junction(scene.state / "registry", elsewhere)
+
+
+class TestBuildContext:
+    """`generation_build.open_build_context`: five checks in order, each its
+    own code, every refusal before any write."""
+
+    def test_a_pre_generation_outgoing_builds_from_base(self, builds, state):
+        from Gepetto.persistence import generation_build
+
+        scene = builds()
+        context = generation_build.open_build_context(_TOKEN)
+        assert generation_build.open_context() is context
+        assert (context.source, context.target) == (state.resolve(), scene.target().resolve())
+        assert context.outgoing == "base" and context.attempt_id == _ATTEMPT
+        assert [f.name for f in context.frozen] == ["registry.db"]
+        assert context.lock_pid == os.getppid() and context.identity.root == scene.candidate.resolve()
+        context.recheck()
+        assert not sr.is_production_root()
+        context.close()
+        assert generation_build.open_context() is None
+
+    def test_a_capable_outgoing_builds_from_its_generation(self, builds, state):
+        from Gepetto.persistence import generation_build
+
+        builds(outgoing_capable=True)
+        with generation_build.open_build_context(_TOKEN) as context:
+            assert context.source == state.resolve() / "generations" / "r1"
+        assert generation_build.open_context() is None
+
+    @pytest.mark.parametrize("break_it,code,text", [
+        pytest.param(_rehearsal, "BUILD_IDENTITY_INVALID", "rehearsal", id="1-rehearsal"),
+        pytest.param(_not_capable, "BUILD_IDENTITY_INVALID", "not capable", id="1-not-capable"),
+        pytest.param(_under_git, "BUILD_IDENTITY_INVALID", ".git", id="1-vcs"),
+        pytest.param(_state_inside, "BUILD_IDENTITY_INVALID", "inside the tree", id="1-state-inside"),
+        pytest.param(_wrong_parent, "RELEASE_LOCK_NOT_HELD", "not by this process's parent", id="2-lock-parent"),
+        pytest.param(_other_token, "RELEASE_LOCK_NOT_HELD", "token differs", id="2-token"),
+        pytest.param(_phase, "RELEASE_RECEIPT_INVALID", "a store-generation build needs one of ['BUILDING']",
+                     id="3-phase"),
+        pytest.param(_no_block, "RELEASE_RECEIPT_INVALID", "generation block", id="3-block"),
+        pytest.param(_record_missing, "GENERATION_FREEZE_INVALID", "does not exist", id="3-record-missing"),
+        pytest.param(_record_incomplete, "GENERATION_FREEZE_INVALID", "not complete", id="3-record-incomplete"),
+        pytest.param(_record_changed, "GENERATION_FREEZE_INVALID", "the receipt binds", id="3-record-hash"),
+        pytest.param(_record_of_other, "GENERATION_FREEZE_INVALID", "freezes 'r9'", id="3-record-other"),
+        pytest.param(_outgoing_disagrees, "BUILD_SOURCE_INVALID", "outgoing_release_id", id="4-receipt-vs-tree"),
+        pytest.param(_stale_target, "BUILD_TARGET_INVALID", "already exists", id="5-stale-target"),
+        pytest.param(_reparse_target, "BUILD_TARGET_INVALID", "reparse point", id="5-reparse-target"),
+        pytest.param(_reparse_source, "BUILD_TARGET_INVALID", "reparse point", id="5-reparse-source"),
+    ])
+    def test_each_check_refuses_with_its_own_code(self, builds, monkeypatch, break_it, code, text):
+        scene = builds()
+        break_it(scene, monkeypatch)
+        _build_refused(scene, code, text)
+
+    def test_a_capable_outgoing_without_its_generation_never_falls_back_to_base(self, builds, state):
+        scene = builds(outgoing_capable=True)
+        for entry in sorted((state / "generations" / "r1").rglob("*"), reverse=True):
+            entry.rmdir() if entry.is_dir() else entry.unlink()
+        (state / "generations" / "r1").rmdir()
+        _build_refused(scene, "BUILD_SOURCE_INVALID", "the outgoing generation is not valid")
+        scene.record = scene.freeze("base")
+        scene.receipt(generation={"outgoing": "base",
+                                  "freeze_sha256": store_generation.file_sha256(scene.record)})
+        _build_refused(scene, "BUILD_SOURCE_INVALID", "never a fallback to base")
+
+    def test_a_pre_generation_outgoing_has_only_the_base_source(self, builds, state):
+        scene = builds()
+        build_generation(state, "r1")       # a stray generation does not make r1 capable
+        scene.record = scene.freeze("r1")
+        scene.receipt(generation={"outgoing": "r1",
+                                  "freeze_sha256": store_generation.file_sha256(scene.record)})
+        _build_refused(scene, "BUILD_SOURCE_INVALID", "the source is the base layout")
+
+    def test_the_reserved_base_id_has_no_target(self, tmp_path, state, monkeypatch, builds):
+        scene = builds()
+        reserved = scene.prod / "releases" / "base"
+        scene.candidate.rename(reserved)
+        monkeypatch.setattr(sr, "_code_root", lambda: reserved)
+        _build_refused(scene, "BUILD_TARGET_INVALID", "reserved")
+
+    def test_one_context_per_process(self, builds):
+        from Gepetto.persistence import generation_build
+
+        builds()
+        with generation_build.open_build_context(_TOKEN):
+            with pytest.raises(generation_build.AdmissionRefused) as caught:
+                generation_build.open_build_context(_TOKEN)
+            assert caught.value.code == generation_build.BUILD_CONTEXT_OPEN
+
+
+class TestBuildAdmission:
+    """`admit_state_path` for the candidate: only its own BUILDING generation,
+    only while its context is open and re-checks; never production."""
+
+    def _open(self, builds):
+        from Gepetto.persistence import generation_build
+
+        scene = builds()
+        return scene, generation_build.open_build_context(_TOKEN)
+
+    def test_the_own_building_generation_is_admitted_while_the_context_holds(self, builds, state):
+        scene, context = self._open(builds)
+        directory = scene.building()
+        for relative in ("registry/registry.db", "access/pending_payloads/p.txt", "generation.json"):
+            marker = sr.admit_state_path(directory / relative)
+            assert marker is not None and marker.path == (state / sr.PRODUCTIVE_MARKER_NAME).resolve()
+        assert not sr.is_production_root() and sr.production_identity() is None
+        context.close()
+        error = _refused(directory / "registry" / "registry.db", sr.MarkedStateReason.NOT_PRODUCTION)
+        assert "build admission" not in error.detail     # without a context: as before
+
+    @pytest.mark.parametrize("relative", [
+        "generations/r1/registry/registry.db",              # another generation
+        "registry/registry.db",                             # the base store
+        "generations/r2/../r1/registry/registry.db",        # escapes its own generation
+        "generations/r2",                                   # the generation itself is no store
+        "log/x.log",                                        # a shared role is not this build's
+    ])
+    def test_every_path_outside_the_own_generation_is_refused(self, builds, state, relative):
+        scene, _context = self._open(builds)
+        scene.building()
+        error = _refused(state / relative, sr.MarkedStateReason.NOT_PRODUCTION)
+        assert "build admission" in error.detail
+
+    @pytest.mark.parametrize("prepare,text", [
+        pytest.param(lambda scene: None, "not BUILDING", id="no-record"),
+        pytest.param(lambda scene: scene.building("COMPLETE"), "not BUILDING", id="complete"),
+        pytest.param(lambda scene: (scene.building(), scene.freeze("r2")), "frozen", id="frozen"),
+        pytest.param(lambda scene: (scene.building(), scene.lock(pid=os.getppid() + 1)),
+                     "no longer holds", id="lock-moved"),
+        pytest.param(lambda scene: (scene.building(), scene.receipt(phase="SWITCHED")),
+                     "no longer holds", id="receipt-moved"),
+    ])
+    def test_the_own_generation_needs_building_unfrozen_and_a_holding_context(
+        self, builds, state, prepare, text,
+    ):
+        scene, _context = self._open(builds)
+        prepare(scene)
+        error = _refused(scene.target() / "registry" / "registry.db", sr.MarkedStateReason.NOT_PRODUCTION)
+        assert text in error.detail, error.detail

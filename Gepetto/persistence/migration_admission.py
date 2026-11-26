@@ -71,6 +71,11 @@ LOCK_OP = "release"
 RECEIPT_VERSION = 1
 # Receipt phases in which the flow migrates: after the cut-over, before start.
 MIGRATION_PHASES = frozenset({"SWITCHED", "MIGRATING"})
+# A store-generation build (BL-195) runs in its own phase, before SWITCH.
+BUILD_PHASES = frozenset({"BUILDING"})
+# The receipt's optional `generation` block: which freeze record a build
+# copies from (a release id or "base") and that record file's sha256.
+RECEIPT_GENERATION_KEYS = frozenset({"outgoing", "freeze_sha256"})
 RECORD_VERSION = 2
 QUALIFIED_FAILURE_CLASSES = frozenset({"missing_empty", "file_header_corruption"})
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -246,7 +251,14 @@ def _read_lock(prod_root: Path, identity, token: Optional[str]) -> dict[str, Any
     return doc
 
 
-def _read_receipt(prod_root: Path, identity, attempt_id: str) -> dict[str, Any]:
+def _read_receipt(prod_root: Path, identity, attempt_id: str, *,
+                  phases: frozenset[str] = MIGRATION_PHASES,
+                  purpose: str = "migration") -> dict[str, Any]:
+    """The receipt the lock names, checked for ``identity`` in one of ``phases``.
+
+    Keys it does not check are ignored, so a block added later (the
+    `generation` block) leaves release migration as it was.
+    """
     path = prod_root / RECEIPT_DIR / f"{attempt_id}.json"
     try:
         doc = _read_json(path)
@@ -262,13 +274,34 @@ def _read_receipt(prod_root: Path, identity, attempt_id: str) -> dict[str, Any]:
     elif doc.get("tag") != identity.tag or doc.get("commit") != identity.commit:
         problem = (f"names {doc.get('tag')!r} @ {doc.get('commit')!r}, this release is "
                    f"{identity.tag!r} @ {identity.commit!r}")
-    elif doc.get("phase") not in MIGRATION_PHASES:
-        problem = f"phase {doc.get('phase')!r}, migration needs one of {sorted(MIGRATION_PHASES)}"
+    elif doc.get("phase") not in phases:
+        problem = f"phase {doc.get('phase')!r}, {purpose} needs one of {sorted(phases)}"
     elif not isinstance(doc.get("snapshots"), list) or not isinstance(doc.get("rehearsals"), list):
         problem = "snapshots and rehearsals must be lists"
     if problem:
         raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path, problem)
     return doc
+
+
+def read_generation_block(receipt: Mapping[str, Any], path: Path) -> dict[str, str]:
+    """The receipt's `generation` block, or ``RELEASE_RECEIPT_INVALID``.
+
+    Exactly ``RECEIPT_GENERATION_KEYS``: ``outgoing`` is non-empty text (a
+    release id or "base", judged by the build), ``freeze_sha256`` 64
+    lowercase hex. Read only by a store-generation build.
+    """
+    block = receipt.get("generation")
+    if not isinstance(block, dict) or set(block) != RECEIPT_GENERATION_KEYS:
+        found = sorted(block) if isinstance(block, dict) else type(block).__name__
+        raise AdmissionRefused(
+            RELEASE_RECEIPT_INVALID, path,
+            f"generation block {found}, expected keys {sorted(RECEIPT_GENERATION_KEYS)}",
+        )
+    if not isinstance(block["outgoing"], str) or not block["outgoing"]:
+        raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path, "generation.outgoing must be non-empty text")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(block["freeze_sha256"])):
+        raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path, "generation.freeze_sha256 must be 64 lowercase hex")
+    return dict(block)
 
 
 def _one(entries: list, role: str, path: Path, what: str) -> Optional[dict[str, Any]]:

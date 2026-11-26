@@ -11,13 +11,16 @@ read the same facts the resolver does:
   states, file entries);
 * the capability test (``tools/release/store-generations.v1`` in the tree);
 * the closed list of what counts as a *base store* of a generation role;
-* the validity check and the freeze probe.
+* the validity check, the building check and the freeze probe;
+* the freeze-record format v1 (``FreezeRecord``, ``FileRecord``) and the
+  sha256 a receipt binds a freeze record by.
 
 Validity, build integrity and frozen integrity are three separate checks.
-Only validity lives here so far: it reads the record and checks that the
-store files exist -- no sizes, no hashes. Build integrity (sizes and hashes of
-``files`` against the stores) and frozen integrity (what a freeze record must
-say) belong to the steps that write those records.
+Validity reads the record and checks that the store files exist -- no sizes,
+no hashes. A freeze record's presence is the freeze verdict; its content
+(``read_freeze_record``) is what a builder copying a frozen source requires.
+Build integrity (sizes and hashes of ``files`` against the stores) belongs to
+the builder.
 
 Stdlib only and no import of ``state_root``: ``state_root`` imports this
 module at module scope, and importing either must stay free of config.
@@ -25,9 +28,12 @@ module at module scope, and importing either must stay free of config.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import os
 from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -52,8 +58,11 @@ GENERATION_FILE_NAME = "generation.json"
 #: admits exactly as before generations existed.
 CAPABILITY_FILE = Path("tools") / "release" / "store-generations.v1"
 
-#: Freeze records: ``<ProdRoot>/release-ops/generation-frozen/<id>.json``.
+#: Freeze records: ``<ProdRoot>/release-ops/generation-frozen/<id | base>.json``.
 _FREEZE_DIR = Path("release-ops") / "generation-frozen"
+#: The generation name of the base layout (stores directly under the state
+#: root) in a freeze record and a receipt; never a release id.
+BASE_GENERATION = "base"
 
 
 def store_file_name(role: str) -> str:
@@ -71,6 +80,9 @@ def release_id_problem(release_id: object) -> Optional[str]:
         return "a release id must be a non-empty string"
     if release_id in (".", "..") or any(sep in release_id for sep in ("/", "\\", ":")):
         return f"release id {release_id!r} is not a single directory name"
+    if release_id.lower() == BASE_GENERATION:
+        return (f"release id {release_id!r} is reserved: {BASE_GENERATION!r} names "
+                "the base store layout in freeze records")
     return None
 
 
@@ -110,6 +122,33 @@ def validity_problem(directory: Path, *, release_id: str, commit: str) -> Option
     state is COMPLETE, and each generation role has its ``<role>.db`` file.
     No sizes and no hashes: those are build integrity, a separate check.
     """
+    problem = _record_problem(directory, release_id=release_id, commit=commit,
+                              state=STATE_COMPLETE)
+    if problem is not None:
+        return problem
+    absent = [
+        str(directory / role / store_file_name(role))
+        for role in sorted(GENERATION_ROLES)
+        if not (directory / role / store_file_name(role)).is_file()
+    ]
+    if absent:
+        return f"store file(s) missing: {', '.join(absent)}"
+    return None
+
+
+def building_problem(directory: Path, *, release_id: str, commit: str) -> Optional[str]:
+    """Why the generation at ``directory`` is not one being built, or ``None``.
+
+    The same record checks as ``validity_problem``, with state BUILDING and no
+    store files required: a build writes them. Build admission reads this.
+    """
+    return _record_problem(directory, release_id=release_id, commit=commit,
+                           state=STATE_BUILDING)
+
+
+def _record_problem(directory: Path, *, release_id: str, commit: str,
+                    state: str) -> Optional[str]:
+    """The record checks of a generation that must be in ``state``."""
     record = directory / GENERATION_FILE_NAME
     try:
         data = json.loads(record.read_text(encoding="utf-8"))
@@ -139,18 +178,11 @@ def validity_problem(directory: Path, *, release_id: str, commit: str) -> Option
         return f"{record}: release_id {data['release_id']!r}, this release is {release_id!r}"
     if data["commit"] != commit:
         return f"{record}: commit {data['commit']!r}, this release's manifest says {commit!r}"
-    state = data["state"]
-    if state not in GENERATION_STATES:
-        return f"{record}: state {state!r}, expected one of {sorted(GENERATION_STATES)}"
-    if state != STATE_COMPLETE:
-        return f"{record}: state {state}, not {STATE_COMPLETE}"
-    absent = [
-        str(directory / role / store_file_name(role))
-        for role in sorted(GENERATION_ROLES)
-        if not (directory / role / store_file_name(role)).is_file()
-    ]
-    if absent:
-        return f"store file(s) missing: {', '.join(absent)}"
+    found = data["state"]
+    if found not in GENERATION_STATES:
+        return f"{record}: state {found!r}, expected one of {sorted(GENERATION_STATES)}"
+    if found != state:
+        return f"{record}: state {found}, not {state}"
     return None
 
 
@@ -200,6 +232,158 @@ def freeze_problem(record: Path) -> Optional[str]:
     if not present:
         return None
     return f"freeze record {record} is {detail}"
+
+
+# --------------------------------------------------------------------------
+# Freeze record, format v1: what a reader of the CONTENT requires
+# --------------------------------------------------------------------------
+#
+#   {"kind": "gepetto.generation-freeze", "schema_version": 1,
+#    "generation": "<release id>" | "base",
+#    "operation": {"kind": "release" | "cutover", "id": "<attempt / record id>"},
+#    "frozen_at": "<ISO-8601>", "complete": true | false,
+#    "files": [{"role", "name", "bytes", "sha256"}, ...]}
+#
+# Closed key sets throughout. It is written first with complete=false and no
+# files (presence already freezes) and completed later; a later step writes it
+# from PowerShell. ``name`` is relative to the role directory, forward slashes.
+
+FREEZE_KIND = "gepetto.generation-freeze"
+FREEZE_SCHEMA_VERSION = 1
+FREEZE_KEYS: frozenset[str] = frozenset({
+    "kind", "schema_version", "generation", "operation", "frozen_at", "complete", "files",
+})
+FREEZE_OPERATION_KEYS: frozenset[str] = frozenset({"kind", "id"})
+FREEZE_OPERATION_KINDS: frozenset[str] = frozenset({"release", "cutover"})
+
+_HEX64 = frozenset("0123456789abcdef")
+
+
+class FreezeRecordError(ValueError):
+    """A freeze record (or one of its file entries) is not format v1."""
+
+
+@dataclass(frozen=True)
+class FileRecord:
+    """One store file of a generation: ``<role dir>/<name>``, its size and sha256."""
+
+    role: str
+    name: str
+    bytes: int
+    sha256: str
+
+    @classmethod
+    def from_dict(cls, entry: object) -> "FileRecord":
+        """Validate one ``files`` entry; ``FreezeRecordError`` names the fault."""
+        if not isinstance(entry, dict) or set(entry) != FILE_ENTRY_KEYS:
+            keys = sorted(entry) if isinstance(entry, dict) else type(entry).__name__
+            raise FreezeRecordError(f"file entry keys {keys}, expected {sorted(FILE_ENTRY_KEYS)}")
+        role, name, size, digest = entry["role"], entry["name"], entry["bytes"], entry["sha256"]
+        if role not in GENERATION_ROLES:
+            raise FreezeRecordError(f"file entry role {role!r} is not a generation role")
+        problem = _relative_name_problem(name)
+        if problem is not None:
+            raise FreezeRecordError(f"file entry name {name!r}: {problem}")
+        if type(size) is not int or size < 0:
+            raise FreezeRecordError(f"file entry bytes {size!r} is not a non-negative integer")
+        if not isinstance(digest, str) or len(digest) != 64 or not set(digest) <= _HEX64:
+            raise FreezeRecordError(f"file entry sha256 {digest!r} is not 64 lowercase hex")
+        return cls(role=role, name=name, bytes=size, sha256=digest)
+
+
+def _relative_name_problem(name: object) -> Optional[str]:
+    if not isinstance(name, str) or not name:
+        return "not a non-empty string"
+    if "\\" in name or ":" in name or name.startswith("/"):
+        return "not relative with forward slashes"
+    if any(part in ("", ".", "..") for part in name.split("/")):
+        return "has an empty, '.' or '..' component"
+    return None
+
+
+@dataclass(frozen=True)
+class FreezeRecord:
+    """A parsed freeze record v1 (see the format above)."""
+
+    generation: str
+    operation_kind: str
+    operation_id: str
+    frozen_at: str
+    complete: bool
+    files: tuple[FileRecord, ...]
+
+
+def parse_freeze_record(data: object) -> FreezeRecord:
+    """Validate a decoded freeze record; ``FreezeRecordError`` names the fault."""
+    if not isinstance(data, dict):
+        raise FreezeRecordError("not a JSON object")
+    missing, extra = sorted(FREEZE_KEYS - data.keys()), sorted(data.keys() - FREEZE_KEYS)
+    if missing or extra:
+        parts = ([f"missing keys {missing}"] if missing else []) + (
+            [f"unknown keys {extra}"] if extra else [])
+        raise FreezeRecordError("; ".join(parts))
+    if data["kind"] != FREEZE_KIND:
+        raise FreezeRecordError(f"kind {data['kind']!r}, expected {FREEZE_KIND!r}")
+    version = data["schema_version"]
+    if type(version) is not int or version != FREEZE_SCHEMA_VERSION:
+        raise FreezeRecordError(f"schema_version {version!r}, expected {FREEZE_SCHEMA_VERSION}")
+    generation = data["generation"]
+    if generation != BASE_GENERATION and release_id_problem(generation) is not None:
+        raise FreezeRecordError(f"generation {generation!r} is neither a release id nor {BASE_GENERATION!r}")
+    operation = data["operation"]
+    if not isinstance(operation, dict) or set(operation) != FREEZE_OPERATION_KEYS:
+        raise FreezeRecordError(f"operation must be an object with exactly {sorted(FREEZE_OPERATION_KEYS)}")
+    if operation["kind"] not in FREEZE_OPERATION_KINDS:
+        raise FreezeRecordError(f"operation kind {operation['kind']!r}, expected one of {sorted(FREEZE_OPERATION_KINDS)}")
+    if not isinstance(operation["id"], str) or not operation["id"].strip():
+        raise FreezeRecordError("operation id must be a non-empty string")
+    stamp = data["frozen_at"]
+    if not isinstance(stamp, str) or not stamp.strip():
+        raise FreezeRecordError(f"frozen_at {stamp!r} is not ISO-8601")
+    try:
+        datetime.fromisoformat(stamp)
+    except ValueError:
+        raise FreezeRecordError(f"frozen_at {stamp!r} is not ISO-8601") from None
+    if type(data["complete"]) is not bool:
+        raise FreezeRecordError("complete must be a boolean")
+    if not isinstance(data["files"], list):
+        raise FreezeRecordError("files must be a list")
+    files = tuple(FileRecord.from_dict(entry) for entry in data["files"])
+    seen = {(f.role, f.name.lower()) for f in files}
+    if len(seen) != len(files):
+        raise FreezeRecordError("files lists one role's file twice")
+    if not data["complete"] and files:
+        raise FreezeRecordError("an incomplete record lists no files")
+    return FreezeRecord(
+        generation=generation, operation_kind=operation["kind"], operation_id=operation["id"],
+        frozen_at=stamp, complete=data["complete"], files=files,
+    )
+
+
+def read_freeze_record(path: Path) -> FreezeRecord:
+    """Read and validate the freeze record at ``path`` (``FreezeRecordError``)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise FreezeRecordError(f"{path} does not exist") from error
+    except (OSError, UnicodeDecodeError) as error:
+        raise FreezeRecordError(f"{path} is unreadable ({error})") from error
+    except ValueError as error:
+        raise FreezeRecordError(f"{path} is not valid JSON ({error})") from error
+    try:
+        return parse_freeze_record(data)
+    except FreezeRecordError as error:
+        raise FreezeRecordError(f"{path}: {error}") from None
+
+
+def file_sha256(path: Path) -> str:
+    """sha256 (lowercase hex) of the bytes of ``path``: the receipt binds a
+    freeze record by this digest of its file."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 # --------------------------------------------------------------------------

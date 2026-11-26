@@ -39,9 +39,9 @@ from Gepetto.config.yaml_strict import strict_safe_load
 # Registry import (AD-3.8 amended — shared infra OK). Same package deployment
 # as M²; a missing module breaks imports elsewhere first, so no optional-import.
 from Gepetto.EC.registry.store import (
+    OPEN_REFUSALS,
     RUNNING_STATUS,
     ProductiveRegistryRefused,
-    RegistryOpenRefused,
     RegistryStore,
 )
 from Gepetto.M2 import caller_gate
@@ -565,8 +565,11 @@ async def health():
     A reachable Registry answers 200 ``healthy`` with its count; zero eligible
     workers is a valid state, not a fault. A Registry that cannot be read is
     not healthy: 503 ``unhealthy``, count ``null``, and ``registry_error``
-    carrying the `RegistryStore` refusal code (``REGISTRY_MISSING`` /
-    ``NOT_PRODUCTION_ROOT``) or ``REGISTRY_UNAVAILABLE`` for any other failure.
+    carrying the refusal's own code -- `RegistryStore`'s (``REGISTRY_MISSING`` /
+    ``NOT_PRODUCTION_ROOT``) or a store-generation refusal's
+    (``GENERATION_FROZEN`` / ``GENERATION_INCOMPLETE`` / ``FOREIGN_GENERATION``,
+    raised unchanged by the open guard) -- or ``REGISTRY_UNAVAILABLE`` for any
+    other failure.
     The boot campaign's startup evidence and the smoke test read 200 as
     ready, so the 503 is what keeps them truthful; paths stay in the log, not
     in this unauthenticated body.
@@ -579,7 +582,7 @@ async def health():
             )
     except Exception as e:
         code = (
-            e.code if isinstance(e, RegistryOpenRefused)
+            e.code if isinstance(e, OPEN_REFUSALS)
             else REGISTRY_UNAVAILABLE
         )
         logger.warning("/health: Registry unreachable (%s): %s", code, e)

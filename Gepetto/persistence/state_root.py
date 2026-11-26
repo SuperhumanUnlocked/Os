@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -716,6 +717,12 @@ def admit_state_path(path: str | Path) -> Optional[ProductiveMarker]:
 
     Code without a generation id is admitted as before generations existed.
 
+    Build admission (``_admit_build``): code that is not the active release
+    is admitted ONLY to paths inside its own generation while that
+    generation is BUILDING and a ``generation_build.BuildContext`` is open in
+    this process, re-checked at every admission. Every other path of such
+    code is refused as before (``NOT_PRODUCTION_ROOT``).
+
     Marker, ``current``, manifest, capability file, generation record and
     freeze record are re-read on every call, so a marker placed or a release
     switched while a process runs counts from the next open. No environment
@@ -732,10 +739,13 @@ def admit_state_path(path: str | Path) -> Optional[ProductiveMarker]:
             f"({marker.path}); an invalid marker still protects its root",
         )
     if not is_production_root():
+        why = _admit_build(given, marker)
+        if why is None:
+            return marker
         raise MarkedStateRefused(
             given, marker, MarkedStateReason.NOT_PRODUCTION,
             f"lies under a productive state root ({marker.path}) and this "
-            "code is not the active production release",
+            f"code is not the active production release{why}",
         )
     try:
         configured = resolve_state_root().resolve()
@@ -753,6 +763,57 @@ def admit_state_path(path: str | Path) -> Optional[ProductiveMarker]:
         )
     _admit_generation(given, marker, configured)
     return marker
+
+
+_BUILD_MODULE = "Gepetto.persistence.generation_build"
+
+
+def _admit_build(given: Path, marker: ProductiveMarker) -> Optional[str]:
+    """Build admission (BL-195) for code that is not the active release.
+
+    ``None`` admits ``given``: a build context (``generation_build``) is open
+    in this process, its ``recheck()`` passes now, the marked root is the
+    configured state root, ``given`` lies inside the context's target -- this
+    release's own generation, in both its resolved and its absolute spelling
+    -- and that generation is BUILDING (``store_generation.building_problem``)
+    and not frozen. Otherwise the text that ``admit_state_path`` appends to
+    its refusal: empty without a context (the message is as before), else why.
+
+    The context is looked up in ``sys.modules``, never imported: a process
+    that did not open one has none, and this module stays free of the
+    migration-admission import graph.
+    """
+    module = sys.modules.get(_BUILD_MODULE)
+    context = module.open_context() if module is not None else None
+    if context is None:
+        return ""
+    try:
+        context.recheck()
+    except MarkedStateError as error:
+        return f"; build admission: the build context no longer holds ({error})"
+    try:
+        configured = resolve_state_root().resolve()
+        marked = marker.path.parent.resolve()
+    except (OSError, RuntimeError) as error:
+        return f"; build admission: state root not resolvable ({error})"
+    if os.path.normcase(str(configured)) != os.path.normcase(str(marked)):
+        return f"; build admission: {marked} is not the configured state root {configured}"
+    target = context.target
+    absolute = Path(os.path.abspath(given))
+    try:
+        resolved = absolute.resolve()
+    except (OSError, RuntimeError) as error:
+        return f"; build admission: path not resolvable ({error})"
+    if any(not _below(spelling, target) for spelling in (resolved, absolute)):
+        return f"; build admission: only paths inside {target} are admitted"
+    gid, commit = context.identity.root.name, context.identity.commit
+    frozen = _generation.freeze_problem(_generation.freeze_record_path(context.identity.root, gid))
+    if frozen is not None:
+        return f"; build admission: the generation is frozen: {frozen}"
+    problem = _generation.building_problem(target, release_id=gid, commit=commit)
+    if problem is not None:
+        return f"; build admission: {target} is not BUILDING: {problem}"
+    return None
 
 
 def _below(path: Path, root: Path) -> Optional[list[str]]:
