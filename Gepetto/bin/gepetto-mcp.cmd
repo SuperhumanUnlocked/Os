@@ -27,6 +27,50 @@ rem ---------------------------------------------------------------------------
 rem Repo root = two levels up from this file; correct from any CWD, any shell.
 for %%I in ("%~dp0..\..") do set "GEPETTO_REPO=%%~fI"
 
+rem Release binding (BL-195): the process runs from the PHYSICAL tree this file
+rem lies in. Started as <ProdRoot>\current\Gepetto\bin\..., the textual root
+rem keeps the `current` junction, and every later import would follow it to
+rem whatever release it names after a switch. So the directory of this file is
+rem walked up first; only if a component is a reparse point (attribute `l`)
+rem does Windows PowerShell resolve every junction and directory symlink on
+rem it. A path without one -- a dev checkout, a releases\<id> path -- is used
+rem exactly as before, at no cost. A resolution that fails refuses (exit 2):
+rem the textual root is never the fallback.
+set "GEPETTO_WALK=%~dp0."
+set "GEPETTO_LINKED="
+set "GEPETTO_DEPTH=0"
+:gepetto_walk
+set /a GEPETTO_DEPTH+=1
+if %GEPETTO_DEPTH% gtr 128 goto :gepetto_unresolved
+for %%I in ("%GEPETTO_WALK%") do set "GEPETTO_ATTR=-%%~aI"
+if not "%GEPETTO_ATTR%"=="%GEPETTO_ATTR:l=%" set "GEPETTO_LINKED=1"
+for %%I in ("%GEPETTO_WALK%\..") do set "GEPETTO_UP=%%~fI"
+if not defined GEPETTO_LINKED if /i not "%GEPETTO_UP%"=="%GEPETTO_WALK%" (
+    set "GEPETTO_WALK=%GEPETTO_UP%"
+    goto :gepetto_walk
+)
+if not defined GEPETTO_LINKED goto :gepetto_bound
+rem One query, stdin from NUL (stdin may be a client's stream) and its stdout
+rem captured: the only thing it prints is the resolved directory. A link is a
+rem junction or a directory symlink; any other reparse point (a cloud file)
+rem is an ordinary directory. Every failure prints nothing to stdout.
+set "GEPETTO_LINK_PATH=%~dp0."
+set "GEPETTO_RESOLVER=$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';try{$p=[IO.Path]::GetFullPath($env:GEPETTO_LINK_PATH).TrimEnd('\');for($n=0;;$n++){if($n -ge 64){throw 'more than 64 links on the path'};$parts=$p.Split('\');$q=$parts[0];$hit=$false;for($i=1;$i -lt $parts.Count;$i++){$q=$q+'\'+$parts[$i];$d=[IO.DirectoryInfo]$q;if(-not $d.Exists){throw ('not a directory: '+$q)};if($d.LinkType -eq 'Junction' -or $d.LinkType -eq 'SymbolicLink'){$t=@($d.Target)[0];if(-not $t){throw ('unreadable link: '+$q)};if(-not [IO.Path]::IsPathRooted($t)){$t=[IO.Path]::Combine($d.Parent.FullName,$t)};$t=[IO.Path]::GetFullPath($t).TrimEnd('\');if($t -notmatch '^[A-Za-z]:(\\|$)'){throw ('link target is not a drive path: '+$q+' -> '+$t)};$p=$t+$p.Substring($q.Length);$hit=$true;break}};if(-not $hit){break}};[Console]::Out.Write($p)}catch{[Console]::Error.WriteLine('resolution failed: '+$_.Exception.Message);exit 1}"
+set "GEPETTO_BIN="
+for /f "usebackq delims=" %%P in (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -Command iex $env:GEPETTO_RESOLVER ^<NUL`) do set "GEPETTO_BIN=%%P"
+if not defined GEPETTO_BIN goto :gepetto_unresolved
+for %%I in ("%GEPETTO_BIN%\..\..") do set "GEPETTO_REPO=%%~fI"
+goto :gepetto_bound
+:gepetto_unresolved
+>&2 echo gepetto-mcp: cannot resolve the physical directory of this wrapper.
+>&2 echo   resolved from wrapper: "%~f0"
+>&2 echo   a junction or directory symlink on that path could not be resolved; the
+>&2 echo   textual path is never used instead, because it would follow the link.
+exit /b 2
+:gepetto_bound
+rem Internal only; the child has no consumer for them and must not inherit them.
+for %%V in (WALK LINKED DEPTH ATTR UP LINK_PATH RESOLVER BIN) do set "GEPETTO_%%V="
+
 rem AC6(a).1 -- repo root resolvable.
 if not exist "%GEPETTO_REPO%\pyproject.toml" (
     >&2 echo gepetto-mcp: cannot resolve the Gepetto repository root.

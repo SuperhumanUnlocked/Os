@@ -1109,8 +1109,10 @@ function Get-ProcessModulePaths([uint32]$Id) {
 function Get-EmergencyObservation($Binding, [string]$ReleaseDir, [string]$CurrentLink) {
     <# The emergency proof's four OS observations against a binding: bound
        listeners, the bound lifecycle lock, processes of the release (image,
-       command line or a loaded module under $ReleaseDir or $CurrentLink), and
-       the holder test of every bound store and sidecar. Judges nothing.
+       command line or a loaded module under $ReleaseDir, $CurrentLink or any
+       <ProdRoot>\releases\<id> beside it: a process started through a
+       release wrapper names its physical tree, never `current`), and the
+       holder test of every bound store and sidecar. Judges nothing.
        Throws when an observation cannot be made: an OS query that errors or
        answers nothing readable. #>
     try {
@@ -1151,7 +1153,8 @@ function Get-EmergencyObservation($Binding, [string]$ReleaseDir, [string]$Curren
     $own = [System.Collections.Generic.HashSet[uint32]]::new()
     $id = [uint32]$PID
     while ($byId.ContainsKey($id) -and $own.Add($id)) { $id = [uint32]$byId[$id].ParentProcessId }
-    $roots = @(foreach ($root in @($ReleaseDir, $CurrentLink)) {
+    $releases = Join-Path ([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($CurrentLink).TrimEnd('\'))) 'releases'
+    $roots = @(foreach ($root in @($ReleaseDir, $CurrentLink, $releases)) {
         $full = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
         "$full\"; "$($full.Replace('\', '/'))/"
     })
