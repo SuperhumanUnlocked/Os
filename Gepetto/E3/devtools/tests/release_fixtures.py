@@ -30,6 +30,10 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 TOOLS = REPO_ROOT / "tools" / "release"
+# The store-generation capability file (BL-195): committed, so every release
+# materialized from this code is capable; a fixture repo carries it only when
+# `build_repo(capable=True)` asks for it.
+CAPABILITY_FILE = "store-generations.v1"
 DEFAULT_PROD_ROOT = Path("D:/Gepetto_Prod")
 
 PWSH = shutil.which("pwsh")
@@ -291,12 +295,15 @@ def build_repo(
     base: Path, *, caddy_lock: bool = True, lock: dict | None = None,
     python_pin: bytes | None = None, extra: dict[str, str | bytes] | None = None,
     dependencies: tuple[str, ...] = (), assessment_pin: bytes | None = None,
+    capable: bool = False,
 ) -> Path:
     """A minimal repository the materializer can turn into a release.
 
     Carries a copy of every file in `tools/release` but `caddy.lock` (the
     materializer dot-sources `release-common.ps1` and installs the forwarder
-    template `gepetto.cmd`). `lock` overrides fields of the fixture caddy.lock;
+    template `gepetto.cmd`) and the capability file `CAPABILITY_FILE`, which
+    only `capable=True` copies: its releases are then capable of store
+    generations, else pre-generation. `lock` overrides fields of the fixture caddy.lock;
     `python_pin` replaces the `.python-version` copied from this repository;
     `extra` adds files by repository-relative path (the Observer stand-in at
     `OBSERVER_LANE_COMMAND` is always there; `extra` may replace it); `dependencies` are real
@@ -323,7 +330,7 @@ def build_repo(
     write(repo / "Gepetto" / "bin" / "run.cmd", "@echo off\nexit /b 0\n")
     write(repo / "docs" / "with space.txt", "a path with a space\n")
     for tool in TOOLS.iterdir():
-        if tool.is_file() and tool.name != "caddy.lock":
+        if tool.is_file() and tool.name != "caddy.lock" and (capable or tool.name != CAPABILITY_FILE):
             write(repo / "tools" / "release" / tool.name, tool.read_bytes())
     write(repo / OBSERVER_LANE_COMMAND, OBSERVER_STAND_IN)
     for relative, data in (extra or {}).items():

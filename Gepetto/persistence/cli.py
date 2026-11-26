@@ -1093,8 +1093,9 @@ def cmd_release_migrate(args: argparse.Namespace, db_registry: dict[str, DbSpec]
     equivalence check runs after the first mutation. One stdout line per
     role and per ID; exit 0 only when nothing failed.
 
-    A capable tree (store generations, BL-195) never reaches this handler:
-    ``main`` refuses it first with ``RELEASE_BUILD_REQUIRED``.
+    A capable release (store generations, BL-195; ``_capable_tree``) never
+    reaches this handler: ``main`` refuses it first with
+    ``RELEASE_BUILD_REQUIRED``. A development checkout runs it.
     """
     label = RELEASE_MIGRATE_LABEL
     authorities = authorize_release_migration(db_registry, args.release_lock)
@@ -1301,10 +1302,21 @@ def cmd_release_build(args: argparse.Namespace, db_registry: Mapping[str, DbSpec
 
 
 def _capable_tree() -> bool:
-    """Whether the executing tree carries the store-generation capability file."""
+    """Whether the executing code is a release capable of store generations.
+
+    Only a valid, non-rehearsal release identity counts (as
+    ``state_root.generation_id``): a development checkout carries the
+    committed capability file too, and still runs release-migrate.
+    """
     from Gepetto.persistence.store_generation import tree_is_capable
 
-    return tree_is_capable(_executing_tree())
+    try:
+        ident = release_identity()
+    except ReleaseManifestError:
+        return False
+    if ident is None or ident.rehearsal:
+        return False
+    return tree_is_capable(ident.root)
 
 
 # ==========================================================================

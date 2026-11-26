@@ -3835,7 +3835,8 @@ _FREEZE_ATTEMPT = "20261126T000000Z-v2.0.0-0a1b2c3d"
 
 
 def _make_capable(release: Path) -> None:
-    """The capability file (never committed; only test trees carry it)."""
+    """The capability file, on a release built without it (`build_repo`
+    leaves the committed file out unless `capable=True`)."""
     write(release / _CAPABILITY, "")
 
 
@@ -4544,6 +4545,38 @@ class TestRecordMembershipContract:
         copied = {(f.role, f.name) for f in record.files if not generation_build._not_copied(f)}
         assert copied == {(role, db_file_name(role)) for role in store_generation.GENERATION_ROLES} | {
             ("access", "pending_payloads/p-1.json")}
+
+
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.integrity")
+class TestCommittedCapabilityFile:
+    """(BL-195 AP-5A) The capability file is committed, so every release
+    materialized from this code is capable; a fixture repo carries it only
+    when `build_repo(capable=True)` asks, and both readers then agree."""
+
+    def test_build_repo_leaves_the_committed_file_out_unless_asked(self, tmp_path):
+        from Gepetto.persistence import store_generation
+
+        assert store_generation.CAPABILITY_FILE == _CAPABILITY
+        committed = REPO_ROOT / _CAPABILITY
+        assert committed.is_file() and committed.stat().st_size == 0
+        plain = build_repo(tmp_path / "plain", caddy_lock=False)
+        capable = build_repo(tmp_path / "capable", caddy_lock=False, capable=True)
+        assert not (plain / _CAPABILITY).exists()
+        assert (capable / _CAPABILITY).read_bytes() == b""
+        assert git(capable, "ls-files", "--", _CAPABILITY.as_posix()) == _CAPABILITY.as_posix()
+        # Nothing else of tools/release differs between the two.
+        listing = {repo: sorted(p.name for p in (repo / "tools" / "release").iterdir()) for repo in (plain, capable)}
+        assert listing[capable] == sorted(listing[plain] + [_CAPABILITY.name])
+        python = {repo: store_generation.tree_is_capable(repo) for repo in (plain, capable)}
+        script = (f". '{COMMON}'; " + "; ".join(
+            f"[Console]::Out.WriteLine('{name}|' + (Test-StoreGenerationsCapable '{repo}'))"
+            for name, repo in (("plain", plain), ("capable", capable))))
+        result = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                                text=True, timeout=120, creationflags=NO_WINDOW)
+        assert result.returncode == 0, result.stderr
+        powershell = dict(line.split("|") for line in result.stdout.splitlines() if "|" in line)
+        assert python == {plain: False, capable: True}
+        assert powershell == {"plain": "False", "capable": "True"}
 
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")

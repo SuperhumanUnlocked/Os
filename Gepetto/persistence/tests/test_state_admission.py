@@ -1178,3 +1178,24 @@ class TestReleaseBuildCommand:
         assert out.err.startswith("release-migrate | REFUSED | RELEASE_BUILD_REQUIRED | ")
         assert "release-build" in out.err
         assert _tree(source.scene.tmp) == before
+
+    @pytest.mark.parametrize("tree", ["this-checkout", "dev-checkout", "rehearsal", "damaged", "release"])
+    def test_only_a_release_identity_makes_the_executing_tree_capable(self, tree, tmp_path, monkeypatch):
+        """(BL-195 AP-5A) The capability file is committed, so a development
+        checkout carries it too and still runs release-migrate: only a valid,
+        non-rehearsal release identity follows the file."""
+        from Gepetto.persistence import cli
+
+        if tree == "this-checkout":
+            assert sr.release_identity() is None
+            assert store_generation.tree_is_capable(sr.release_manifest_path().parent)
+        else:
+            root = tmp_path / "code"
+            (root / store_generation.CAPABILITY_FILE).parent.mkdir(parents=True)
+            (root / store_generation.CAPABILITY_FILE).write_bytes(b"")
+            manifest = {"rehearsal": json.dumps(manifest_doc(rehearsal=True)), "damaged": "{not json",
+                        "release": json.dumps(manifest_doc())}.get(tree)
+            if manifest is not None:
+                (root / "release.json").write_text(manifest, encoding="utf-8")
+            monkeypatch.setattr(sr, "_code_root", lambda: root)
+        assert cli._capable_tree() is (tree == "release")
