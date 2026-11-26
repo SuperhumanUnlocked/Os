@@ -1300,8 +1300,8 @@ class TestActivationCycle:
         assert seen["env"] == {
             "GEPETTO_INSTANCE_DIR": str(prod.root / "instance"),
             "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONPATH": str(prod.root / "current"),   # cmd keeps the junction spelling
-            "GEPETTO_ROOT": str(prod.root / "current" / "Gepetto"),
+            "PYTHONPATH": str(prod.root / "releases" / "r1"),   # the wrapper binds the physical tree (BL-195)
+            "GEPETTO_ROOT": str(prod.root / "releases" / "r1" / "Gepetto"),
             "GEPETTO_REPO": None,
             "GEPETTO_FORWARD_ARGS": None,
         }
