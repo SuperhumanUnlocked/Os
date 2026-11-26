@@ -751,7 +751,33 @@ def authorize_release_migration(
        -- ``REFERENCE_INPUT_CHANGED``.
     6. MUTATED roles only: live store against its snapshot, nothing declared.
     """
-    identity = _identity()
+    return _authorize(specs, release_lock, _identity(), MIGRATION_PHASES, "migration",
+                      scratch_dir=scratch_dir, instance_dir=instance_dir)
+
+
+def authorize_build_migration(
+    specs: Mapping[str, "DbSpec"], release_lock: str, identity, *,
+    scratch_dir: Optional[Path] = None, instance_dir: Optional[Path] = None,
+) -> dict[str, MigrationAuthority]:
+    """``authorize_release_migration`` for a store-generation build (BL-195).
+
+    The same checks in the same order, with two differences only: the
+    identity is the building candidate's own (``identity``, from its open
+    ``generation_build.BuildContext`` -- it is not the active release), and
+    the receipt must be in phase BUILDING. ``specs`` name the build's TARGET
+    stores; the lock must be held by this process's parent as for a migration.
+    """
+    return _authorize(specs, release_lock, identity, BUILD_PHASES, "a store-generation build",
+                      scratch_dir=scratch_dir, instance_dir=instance_dir)
+
+
+def _authorize(
+    specs: Mapping[str, "DbSpec"], release_lock: Optional[str], identity,
+    phases: frozenset[str], purpose: str, *,
+    scratch_dir: Optional[Path], instance_dir: Optional[Path],
+) -> dict[str, MigrationAuthority]:
+    """The body of ``authorize_release_migration`` (see there) for ``identity``
+    and a receipt in one of ``phases``."""
     prod_root = identity.root.parent.parent
     marked = []
     for name in sorted(specs):
@@ -765,7 +791,7 @@ def authorize_release_migration(
         return {}  # no token, no pending work: nothing to authorize
     lock = _read_lock(prod_root, identity, release_lock)
     receipt_path = prod_root / RECEIPT_DIR / f"{lock['attempt_id']}.json"
-    receipt = _read_receipt(prod_root, identity, lock["attempt_id"])
+    receipt = _read_receipt(prod_root, identity, lock["attempt_id"], phases=phases, purpose=purpose)
     if not receipt["rehearsals"] and not any_pending:
         _check_approvals({}, receipt, receipt_path, lock["attempt_id"], identity)
         return {}  # the release changes no store

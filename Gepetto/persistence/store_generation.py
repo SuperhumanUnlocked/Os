@@ -417,3 +417,147 @@ def is_base_store(role: str, rest: Sequence[str]) -> bool:
     if name == _SNAPSHOTS_DIR or name == _ROLE_SUBDIRS.get(role):
         return True
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in _BASE_PATTERNS)
+
+
+# --------------------------------------------------------------------------
+# Build integrity and frozen integrity
+# --------------------------------------------------------------------------
+#
+# Two checks of a directory's files against a list of FileRecords, separate
+# from validity (which reads only the record and file presence):
+#
+# * frozen integrity -- a build's source equals its freeze record;
+# * build integrity  -- a COMPLETE generation equals the files its
+#   generation.json recorded at COMPLETE.
+#
+# Bytes only: no file is opened with SQLite. A file the list does not name is
+# tolerated only when it is an empty ``-wal`` or a ``-shm`` (SQLite's own
+# sidecars of a store at rest).
+
+
+def _tolerated_extra(name: str, size: int) -> bool:
+    lowered = name.lower()
+    return lowered.endswith("-shm") or (lowered.endswith("-wal") and size == 0)
+
+
+def _walk_files(directory: Path) -> tuple[list[tuple[str, Path]], Optional[str]]:
+    """Every file below ``directory`` as (relative name with '/', path); a
+    reparse point or an unreadable entry is a problem, never skipped."""
+    found: list[tuple[str, Path]] = []
+    stack = [directory]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = sorted(os.scandir(current), key=lambda e: e.name)
+        except OSError as error:
+            return found, f"{current} is not readable ({error})"
+        for entry in entries:
+            path = Path(entry.path)
+            try:
+                info = os.lstat(path)
+            except OSError as error:
+                return found, f"{path} is not inspectable ({error})"
+            if getattr(info, "st_file_attributes", 0) & 0x400 or entry.is_symlink():
+                return found, f"{path} is a reparse point"
+            if entry.is_dir(follow_symlinks=False):
+                stack.append(path)
+            else:
+                found.append((path.relative_to(directory).as_posix(), path))
+    return found, None
+
+
+def _files_problem(present: Sequence[tuple[str, str, Path]],
+                   expected: Sequence[FileRecord]) -> Optional[str]:
+    """``present`` = (role, name, path) found; ``expected`` = the list."""
+    by_key = {(role, name.lower()): (name, path) for role, name, path in present}
+    for record in expected:
+        hit = by_key.pop((record.role, record.name.lower()), None)
+        if hit is None:
+            return f"{record.role}/{record.name} is missing"
+        path = hit[1]
+        try:
+            size = os.stat(path).st_size
+            digest = file_sha256(path) if size == record.bytes else None
+        except OSError as error:
+            return f"{path} is not readable ({error})"
+        if size != record.bytes:
+            return f"{path}: {size} bytes, the list records {record.bytes}"
+        if digest != record.sha256:
+            return f"{path}: sha256 {digest}, the list records {record.sha256}"
+    for (role, _key), (name, path) in sorted(by_key.items()):
+        try:
+            size = os.stat(path).st_size
+        except OSError as error:
+            return f"{path} is not readable ({error})"
+        if not _tolerated_extra(name, size):
+            return f"{role}/{name} is not in the list"
+    return None
+
+
+def frozen_integrity_problem(source: Path, record: FreezeRecord) -> Optional[str]:
+    """Why ``source`` does not equal ``record``, or ``None`` when it does.
+
+    ``record.generation`` decides the layout: ``base`` -- the base stores
+    directly under the state root ``source`` (``is_base_store``, any other
+    file in a role directory is an operator file and not judged); a release
+    id -- every file of the generation directory ``source`` except its
+    ``generation.json``. Every listed file must be there with its size and
+    sha256; any other store file only as an empty ``-wal`` or a ``-shm``.
+    """
+    present: list[tuple[str, str, Path]] = []
+    source = Path(source)
+    if record.generation == BASE_GENERATION:
+        for role in sorted(GENERATION_ROLES):
+            files, problem = _walk_files(source / role) if (source / role).is_dir() else ([], None)
+            if problem is not None:
+                return problem
+            present += [(role, name, path) for name, path in files
+                        if is_base_store(role, name.split("/"))]
+    else:
+        files, problem = _walk_files(source)
+        if problem is not None:
+            return problem
+        for name, path in files:
+            head, _, rest = name.partition("/")
+            if name == GENERATION_FILE_NAME:
+                continue
+            if head not in GENERATION_ROLES or not rest:
+                return f"{path} is neither the record nor a role store file"
+            present.append((head, rest, path))
+    return _files_problem(present, record.files)
+
+
+def build_integrity_problem(directory: Path) -> Optional[str]:
+    """Why the COMPLETE generation at ``directory`` does not equal the files
+    its ``generation.json`` recorded at COMPLETE, or ``None``.
+
+    Reads the record's ``files`` (``FileRecord`` each) and requires exactly
+    those files below the role directories, sizes and sha256 equal; any
+    other file only as an empty ``-wal`` or a ``-shm``. Validity is not
+    implied: run ``validity_problem`` for that.
+    """
+    record = Path(directory) / GENERATION_FILE_NAME
+    try:
+        data = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        return f"{record} is unreadable ({error})"
+    if not isinstance(data, dict) or data.get("state") != STATE_COMPLETE:
+        return f"{record} is not a COMPLETE generation record"
+    if not isinstance(data.get("files"), list):
+        return f"{record}: files must be a list"
+    try:
+        expected = [FileRecord.from_dict(entry) for entry in data["files"]]
+    except FreezeRecordError as error:
+        return f"{record}: {error}"
+    files, problem = _walk_files(Path(directory))
+    if problem is not None:
+        return problem
+    present = []
+    for name, path in files:
+        head, _, rest = name.partition("/")
+        if name == GENERATION_FILE_NAME:
+            continue
+        if head not in GENERATION_ROLES or not rest:
+            return f"{path} is neither the record nor a role store file"
+        present.append((head, rest, path))
+    return _files_problem(present, expected)

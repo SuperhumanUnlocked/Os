@@ -10859,7 +10859,8 @@
   },
   "Gepetto/persistence/cli.py": {
    "production": [
-    "Gepetto/persistence/__main__.py"
+    "Gepetto/persistence/__main__.py",
+    "Gepetto/persistence/generation_build.py"
    ],
    "providers": [],
    "tests": [
@@ -10877,7 +10878,8 @@
     "Gepetto/persistence/tests/test_resilience_policy.py",
     "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_semantic_export_gate.py",
-    "Gepetto/persistence/tests/test_snapshot.py"
+    "Gepetto/persistence/tests/test_snapshot.py",
+    "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
   "Gepetto/persistence/db_registry.py": {
@@ -10932,11 +10934,14 @@
     "Gepetto/persistence/tests/test_restore.py",
     "Gepetto/persistence/tests/test_semantic_export_gate.py",
     "Gepetto/persistence/tests/test_snapshot.py",
+    "Gepetto/persistence/tests/test_state_admission.py",
     "Gepetto/persistence/tests/test_state_root.py"
    ]
   },
   "Gepetto/persistence/generation_build.py": {
-   "production": [],
+   "production": [
+    "Gepetto/persistence/cli.py"
+   ],
    "providers": [],
    "tests": [
     "Gepetto/persistence/tests/test_state_admission.py"
@@ -10974,6 +10979,7 @@
     "Gepetto/persistence/tests/test_semantic_export_gate.py",
     "Gepetto/persistence/tests/test_snapshot.py",
     "Gepetto/persistence/tests/test_startup_integrity.py",
+    "Gepetto/persistence/tests/test_state_admission.py",
     "Gepetto/persistence/tests/test_state_root.py"
    ]
   },
@@ -11134,6 +11140,7 @@
     "Gepetto/persistence/tests/test_seed.py",
     "Gepetto/persistence/tests/test_snapshot.py",
     "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
+    "Gepetto/persistence/tests/test_state_admission.py",
     "Gepetto/persistence/tests/test_state_root.py"
    ]
   },
@@ -11302,6 +11309,7 @@
   },
   "Gepetto/persistence/store_generation.py": {
    "production": [
+    "Gepetto/persistence/cli.py",
     "Gepetto/persistence/generation_build.py",
     "Gepetto/persistence/state_root.py"
    ],

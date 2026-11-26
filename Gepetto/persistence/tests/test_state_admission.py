@@ -18,6 +18,7 @@ import pytest
 from Gepetto.persistence import state_root as sr
 from Gepetto.persistence import store_generation
 from Gepetto.persistence._db import connect_provision, connect_read, connect_write
+from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.tests.test_preflight import stale_wal_db
 from Gepetto.persistence.tests.test_state_root import (
     active_release,
@@ -756,3 +757,387 @@ class TestBuildAdmission:
         prepare(scene)
         error = _refused(scene.target() / "registry" / "registry.db", sr.MarkedStateReason.NOT_PRODUCTION)
         assert text in error.detail, error.detail
+
+
+# ==========================================================================
+# The build (BL-195 AP-3, WO-3-B): build_generation, release-build
+# ==========================================================================
+
+_OWNERS = {"registry": "EC", "governance": "MK", "access": "EC", "assessment": "E3"}
+
+
+def _toy_migrations(directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "001_widgets.sql").write_text("CREATE TABLE widgets (id INTEGER PRIMARY KEY);", encoding="utf-8")
+    (directory / "002_color.sql").write_text("ALTER TABLE widgets ADD COLUMN color TEXT;", encoding="utf-8")
+    return directory
+
+
+def _store(path: Path, role: str, migrations: Path, *, upto: int | None = None) -> None:
+    """A migrated, stamped store at ``path``: built in an unmarked scratch
+    directory (the marked root refuses this code) and byte-copied in."""
+    import shutil
+
+    from Gepetto.persistence.identity import stamp_identity
+    from Gepetto.persistence.runner import MigrationRunner
+
+    seed = migrations.parent / "seed" / role / path.name
+    seed.parent.mkdir(parents=True, exist_ok=True)
+    if seed.exists():
+        seed.unlink()
+    MigrationRunner(seed, migrations).migrate_up(target=upto)
+    stamp_identity(seed, db_role=role, schema_owner=_OWNERS[role])
+    for sidecar in (seed.with_name(seed.name + "-wal"), seed.with_name(seed.name + "-shm")):
+        assert not sidecar.exists()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(seed, path)
+
+
+class _Source:
+    """A scene whose source holds four real stores (toy schema v2, stamped),
+    with the freeze record and receipt rewritten to bind them."""
+
+    def __init__(self, scene: _Build, *, upto: int | None = None, extras: bool = True):
+        self.scene = scene
+        state = scene.state
+        self.migrations = _toy_migrations(scene.tmp / "migrations")
+        capable = scene.source_name != store_generation.BASE_GENERATION
+        self.root = state / "generations" / "r1" if capable else state
+        for role in sorted(store_generation.GENERATION_ROLES):
+            db = self.root / role / f"{role}.db"
+            if db.exists():
+                db.unlink()
+            _store(db, role, self.migrations, upto=upto)
+        if extras:
+            payload = self.root / "access" / "pending_payloads" / "p-1.json"
+            payload.parent.mkdir(parents=True, exist_ok=True)
+            payload.write_text("{}", encoding="utf-8")
+            snapshot = self.root / "registry" / "snapshots" / "old.sqlite"
+            snapshot.parent.mkdir(parents=True, exist_ok=True)
+            snapshot.write_bytes(b"old")
+            (self.root / "registry" / "registry.db-wal").write_bytes(b"")   # empty: tolerated, never copied
+            if not capable:
+                (state / "registry" / "notes.txt").write_text("operator", encoding="utf-8")  # not a store
+        self.bind()
+        self.specs = {
+            role: DbSpec(name=role, db_path=scene.target() / role / f"{role}.db",
+                         migrations_dir=self.migrations, seeds_dir=None,
+                         db_role=role, schema_owner=_OWNERS[role])
+            for role in sorted(store_generation.GENERATION_ROLES)
+        }
+
+    def files(self) -> list[dict]:
+        entries = []
+        for role in sorted(store_generation.GENERATION_ROLES):
+            base = self.root / role
+            for path in sorted(p for p in base.rglob("*") if p.is_file()):
+                name = path.relative_to(base).as_posix()
+                if not store_generation.is_base_store(role, name.split("/")) or name.endswith("-wal"):
+                    continue
+                entries.append({"role": role, "name": name, "bytes": path.stat().st_size,
+                                "sha256": store_generation.file_sha256(path)})
+        return entries
+
+    def bind(self) -> None:
+        scene = self.scene
+        scene.record = scene.freeze(scene.source_name, files=self.files())
+        scene.receipt(generation={"outgoing": scene.source_name,
+                                  "freeze_sha256": store_generation.file_sha256(scene.record)})
+
+    def snapshot(self) -> dict[str, bytes]:
+        """Every file outside the target: the source, every other generation,
+        the release ops, the trees."""
+        target = self.scene.target()
+        return {p.relative_to(self.scene.tmp).as_posix(): p.read_bytes()
+                for p in sorted(self.scene.tmp.rglob("*"))
+                if p.is_file() and target not in p.parents}
+
+
+@pytest.fixture
+def sources(builds):
+    def make(outgoing_capable: bool = False, **kwargs) -> _Source:
+        return _Source(builds(outgoing_capable=outgoing_capable), **kwargs)
+    return make
+
+
+def _build(source: _Source, **steps_overrides):
+    from dataclasses import replace
+
+    from Gepetto.persistence import cli
+    from Gepetto.persistence import generation_build as gb
+
+    steps = replace(cli.build_steps(source.specs), **steps_overrides)
+    lines: list[str] = []
+    with gb.open_build_context(_TOKEN) as context:
+        record = gb.build_generation(context, steps=steps, report=lines.append)
+    return record, lines
+
+
+def _ended(source: _Source, before: dict, code: str, step: int, *, ignore=(), **steps_overrides):
+    """The build ends with ``code`` at ``step``; nothing outside the target
+    changed (but the files the fault itself moved, ``ignore``); the target is
+    BUILDING or absent, never valid."""
+    from Gepetto.persistence import generation_build as gb
+
+    with pytest.raises(gb.AdmissionRefused) as caught:
+        _build(source, **steps_overrides)
+    error = caught.value
+    assert error.code == code, str(error)
+    if isinstance(error, gb.BuildFailed):
+        assert error.step == step, str(error)
+    after = {k: v for k, v in source.snapshot().items() if k not in ignore}
+    assert after == {k: v for k, v in before.items() if k not in ignore}, \
+        "the build changed something outside its own target"
+    assert (source.scene.prod / "current").resolve() == source.scene.outgoing.resolve()
+    target = source.scene.target()
+    if target.exists():
+        assert store_generation.building_problem(target, release_id="r2", commit=manifest_doc()["commit"]) is None
+    assert store_generation.validity_problem(target, release_id="r2", commit=manifest_doc()["commit"]) is not None
+    assert gb.open_context() is None and not sr.is_production_root()
+    return error
+
+
+class TestBuildGeneration:
+
+    @pytest.mark.parametrize("outgoing_capable", [False, True], ids=["from-base", "from-generation"])
+    def test_a_complete_build(self, sources, outgoing_capable):
+        source = sources(outgoing_capable)
+        before = source.snapshot()
+        record, lines = _build(source)
+        target = source.scene.target()
+        commit = manifest_doc()["commit"]
+        assert [line.split(" ")[0] for line in lines if line[0].isdigit() and " | " in line][-1] == "8"
+        assert record.directory == target and record.built_from == source.scene.source_name
+        assert store_generation.validity_problem(target, release_id="r2", commit=commit) is None
+        assert store_generation.build_integrity_problem(target) is None
+        names = {(f.role, f.name) for f in record.files}
+        assert ("access", "pending_payloads/p-1.json") in names
+        assert ("registry", "snapshots/old.sqlite") not in names           # snapshots start empty
+        assert not (target / "registry" / "registry.db-wal").exists()      # sidecars never copied
+        assert (target / "registry" / "backups").is_dir()
+        for role in store_generation.GENERATION_ROLES:
+            snaps = [n for r, n in names if r == role and n.startswith("snapshots/")]
+            assert len(snaps) == 1 and ".generation." in snaps[0], (role, snaps)
+        assert source.snapshot() == before
+        assert not sr.is_production_root()
+
+    def test_an_empty_payload_directory_is_created(self, sources):
+        source = sources(extras=False)
+        _build(source)
+        assert (source.scene.target() / "access" / "pending_payloads").is_dir()
+
+    def test_1_a_source_that_changed_since_its_freeze_ends_the_build(self, sources):
+        source = sources()
+        (source.root / "access" / "access.db").write_bytes(b"changed")
+        _ended(source, source.snapshot(), "BUILD_SOURCE_CHANGED", 1)
+        assert not source.scene.target().exists()
+
+    def test_1_a_non_empty_wal_beside_a_source_store_ends_the_build(self, sources):
+        source = sources()
+        (source.root / "registry" / "registry.db-wal").write_bytes(b"x")
+        _ended(source, source.snapshot(), "BUILD_SOURCE_CHANGED", 1)
+
+    def test_2_a_target_that_cannot_be_recorded_is_left_absent(self, sources, monkeypatch):
+        from Gepetto.persistence import generation_build as gb
+
+        source = sources()
+
+        def disk_full(*_args, **_kwargs):
+            raise OSError("disk full (test)")
+
+        monkeypatch.setattr(gb, "_write_record", disk_full)
+        _ended(source, source.snapshot(), "BUILD_TARGET_FAILED", 2)
+        assert not source.scene.target().exists()
+
+    def test_3_a_copy_that_differs_from_its_record_ends_the_build(self, sources, monkeypatch):
+        from Gepetto.persistence import generation_build as gb
+
+        source = sources()
+        real = gb._copy_file
+
+        def bad_copy(src, dst):
+            real(src, dst)
+            if dst.name == "governance.db":
+                with dst.open("ab") as handle:
+                    handle.write(b"!")
+
+        monkeypatch.setattr(gb, "_copy_file", bad_copy)
+        _ended(source, source.snapshot(), "BUILD_COPY_FAILED", 3)
+
+    @pytest.mark.parametrize("move,code", [
+        (lambda scene: scene.lock(pid=os.getppid() + 1), "RELEASE_LOCK_NOT_HELD"),
+        (lambda scene: scene.receipt(phase="SWITCHED"), "RELEASE_RECEIPT_INVALID"),
+    ], ids=["lock", "phase"])
+    def test_3_a_lock_or_phase_moved_mid_build_ends_it(self, sources, monkeypatch, move, code):
+        from Gepetto.persistence import generation_build as gb
+
+        source = sources()
+        real = gb._copy_file
+
+        def moving(src, dst):
+            real(src, dst)
+            move(source.scene)
+
+        monkeypatch.setattr(gb, "_copy_file", moving)
+        before = source.snapshot()
+        error = _ended(source, before, code, 3, ignore=_LOCK_AND_RECEIPT)
+        assert "changed since" in error.detail or "needs one of" in error.detail
+
+    def test_4_pending_work_without_a_rehearsal_record_ends_the_build(self, sources):
+        source = sources(upto=1)
+        _ended(source, source.snapshot(), "REHEARSAL_RECORD_MISSING", 4)
+
+    def test_5_a_store_of_another_identity_ends_the_build(self, sources):
+        source = sources(extras=False)
+        db = source.root / "assessment" / "assessment.db"
+        _overwrite_identity(db)
+        source.bind()
+        error = _ended(source, source.snapshot(), "BUILD_NOT_CONFORMANT", 5)
+        assert "assessment: non_authoritative_db" in error.detail
+
+    def test_6_a_snapshot_that_cannot_be_produced_ends_the_build(self, sources, monkeypatch):
+        from Gepetto.persistence import cli
+
+        source = sources()
+        monkeypatch.setattr(cli, "produce_validated_snapshot", lambda **_: None)
+        _ended(source, source.snapshot(), "BUILD_SNAPSHOT_FAILED", 6)
+
+    def test_7_a_source_changed_during_the_build_ends_it(self, sources):
+        source = sources()
+        real = None
+
+        def snapshot_then_change(context, say):
+            missing = real(context, say)
+            (source.root / "governance" / "governance.db").write_bytes(b"changed")
+            return missing
+
+        from Gepetto.persistence import cli
+
+        real = cli.build_steps(source.specs).snapshot
+        before = source.snapshot()
+        from Gepetto.persistence import generation_build as gb
+
+        with pytest.raises(gb.BuildFailed) as caught:
+            _build(source, snapshot=snapshot_then_change)
+        assert (caught.value.code, caught.value.step) == ("BUILD_SOURCE_CHANGED", 7)
+        target = source.scene.target()
+        assert store_generation.building_problem(target, release_id="r2", commit=manifest_doc()["commit"]) is None
+        assert {k: v for k, v in source.snapshot().items() if not k.endswith("governance/governance.db")} == {
+            k: v for k, v in before.items() if not k.endswith("governance/governance.db")}
+
+    def test_8_a_target_that_cannot_be_completed_stays_building(self, sources, monkeypatch):
+        from Gepetto.persistence import generation_build as gb
+
+        source = sources()
+
+        def failing(_target):
+            raise OSError("flush failed (test)")
+
+        monkeypatch.setattr(gb, "_flush_and_list", failing)
+        _ended(source, source.snapshot(), "BUILD_COMPLETE_FAILED", 8)
+        assert source.scene.target().exists()
+
+
+_LOCK_AND_RECEIPT = ("prod/release.lock", f"prod/release-ops/{_ATTEMPT}.json")
+
+
+def _overwrite_identity(db: Path) -> None:
+    """Re-stamp ``db`` as another role's store (a fault only classify finds)."""
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("UPDATE _sys_metadata SET db_role = 'registry', schema_owner = 'EC'")
+
+
+class TestIntegrity:
+    """Build integrity and frozen integrity: bytes against a list of files."""
+
+    def test_build_integrity_sees_any_change_after_complete(self, sources):
+        source = sources()
+        record, _lines = _build(source)
+        target = source.scene.target()
+        assert store_generation.build_integrity_problem(target) is None
+        (target / "access" / "pending_payloads" / "late.json").write_text("{}", encoding="utf-8")
+        assert "access/pending_payloads/late.json is not in the list" in store_generation.build_integrity_problem(target)
+        (target / "access" / "pending_payloads" / "late.json").unlink()
+        (target / "registry" / "registry.db-shm").write_bytes(b"\0" * 32)   # SQLite's own sidecar: tolerated
+        assert store_generation.build_integrity_problem(target) is None
+        with (target / "governance" / "governance.db").open("ab") as handle:
+            handle.write(b"!")
+        problem = store_generation.build_integrity_problem(target)
+        assert str(target / "governance" / "governance.db") in problem and "the list records" in problem
+
+    def test_frozen_integrity_judges_only_base_stores_and_their_sidecars(self, sources):
+        source = sources()
+        record = store_generation.read_freeze_record(source.scene.record)
+        state = source.scene.state
+        assert store_generation.frozen_integrity_problem(state, record) is None
+        (state / "registry" / "operator-notes.md").write_text("x", encoding="utf-8")   # not a store
+        (state / "governance" / "governance.db-shm").write_bytes(b"\0")
+        assert store_generation.frozen_integrity_problem(state, record) is None
+        (state / "registry" / "registry.db-wal").write_bytes(b"x")
+        assert "registry/registry.db-wal is not in the list" in store_generation.frozen_integrity_problem(state, record)
+        (state / "registry" / "registry.db-wal").write_bytes(b"")
+        (state / "access" / "pending_payloads" / "p-2.json").write_text("{}", encoding="utf-8")
+        assert "access/pending_payloads/p-2.json is not in the list" in \
+            store_generation.frozen_integrity_problem(state, record)
+        (state / "access" / "pending_payloads" / "p-2.json").unlink()
+        (state / "registry" / "snapshots" / "old.sqlite").unlink()
+        assert "registry/snapshots/old.sqlite is missing" in store_generation.frozen_integrity_problem(state, record)
+
+    def test_frozen_integrity_of_a_generation_names_every_file_but_its_record(self, sources):
+        source = sources(outgoing_capable=True)
+        record = store_generation.read_freeze_record(source.scene.record)
+        assert store_generation.frozen_integrity_problem(source.root, record) is None
+        (source.root / "stray.txt").write_text("x", encoding="utf-8")
+        assert "neither the record nor a role store file" in \
+            store_generation.frozen_integrity_problem(source.root, record)
+
+
+class TestReleaseBuildCommand:
+    """`release-build`: one line per step, the result as release-migrate's."""
+
+    def _main(self, source: _Source, capsys, command: str = "release-build"):
+        from Gepetto.persistence.cli import main
+
+        code = main([command, "--release-lock", _TOKEN], db_registry=source.specs)
+        return code, capsys.readouterr()
+
+    def test_a_complete_build_exits_0_with_one_line_per_step(self, sources, capsys):
+        from Gepetto.persistence import generation_build as gb
+
+        source = sources()
+        code, out = self._main(source, capsys)
+        assert code == 0, out.err
+        lines = [line for line in out.out.splitlines() if line.startswith("release-build | ")]
+        steps = [line.split(" | ")[1].split(" ")[0] for line in lines[:-1]]
+        assert [s for s in steps if s.isdigit()] == sorted(s for s in steps if s.isdigit())
+        assert {"1", "2", "3", "4", "5", "6", "7", "8"} <= set(steps)
+        assert lines[-1].startswith(f"release-build | COMPLETE | {source.scene.target()} | ")
+        assert gb.open_context() is None
+
+    def test_a_fault_is_one_failed_line_and_exit_1(self, sources, capsys):
+        from Gepetto.persistence import generation_build as gb
+
+        source = sources()
+        (source.root / "access" / "access.db").write_bytes(b"changed")
+        code, out = self._main(source, capsys)
+        assert code == 1
+        assert out.err.startswith("release-build | FAILED | BUILD_SOURCE_CHANGED | ")
+        assert gb.open_context() is None
+
+    def test_a_tree_that_is_not_capable_is_refused(self, sources, capsys):
+        source = sources()
+        (source.scene.candidate / store_generation.CAPABILITY_FILE).unlink()
+        before = _tree(source.scene.tmp)
+        code, out = self._main(source, capsys)
+        assert code == 1
+        assert out.err.startswith("release-build | REFUSED | BUILD_IDENTITY_INVALID | ")
+        assert _tree(source.scene.tmp) == before
+
+    def test_release_migrate_refuses_a_capable_tree_naming_release_build(self, sources, capsys):
+        source = sources()
+        before = _tree(source.scene.tmp)
+        code, out = self._main(source, capsys, command="release-migrate")
+        assert code == 1
+        assert out.err.startswith("release-migrate | REFUSED | RELEASE_BUILD_REQUIRED | ")
+        assert "release-build" in out.err
+        assert _tree(source.scene.tmp) == before
