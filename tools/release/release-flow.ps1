@@ -187,6 +187,18 @@ for name in db_registry.DEFAULT_DB_REGISTRY:
 print(json.dumps(out))
 '@
 
+# BUILD step 4 (BL-195): the new generation's build integrity and validity,
+# judged by the CANDIDATE's own store_generation.
+$BUILD_INTEGRITY_SNIPPET = @'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from Gepetto.persistence import store_generation
+directory = Path(sys.argv[2])
+print(json.dumps({"integrity": store_generation.build_integrity_problem(directory),
+                  "validity": store_generation.validity_problem(directory, release_id=sys.argv[3], commit=sys.argv[4])}))
+'@
+
 function Assert-Absolute([string]$What, [string]$Path) {
     if (-not [System.IO.Path]::IsPathFullyQualified($Path)) { Stop-Refused "$What '$Path' is not an absolute path" }
     return [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
@@ -343,6 +355,95 @@ function Remove-Scratch([string]$Scratch) {
     if (Test-Path -LiteralPath $Scratch) { [Console]::Error.WriteLine("release: WARNING: the scratch $Scratch was not removed") }
 }
 
+function Get-OutgoingLayout($Stores) {
+    <# Where the outgoing release keeps its stores, from its own DbSpec paths:
+       @{ Source; Generation; StateRoot }. A capable outgoing tree:
+       <state root>\generations\<its id>; else the base layout, the state root
+       itself. Throws when the paths say anything else. #>
+    $outgoingCapable = Test-StoreGenerationsCapable $script:OutgoingFull
+    $roots = @(@(foreach ($name in $Stores.Keys) {
+        [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName([string]$Stores[$name].db))
+    }) | Select-Object -Unique)
+    if ($roots.Count -ne 1) { throw "the outgoing stores do not lie in one generation ($($roots -join ', '))" }
+    $source = $roots[0]
+    if (-not $outgoingCapable) { return @{ Source = $source; Generation = $BASE_GENERATION; StateRoot = $source } }
+    if ([System.IO.Path]::GetFileName($source) -cne $script:CurrentId -or
+            [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName($source)) -cne 'generations') {
+        throw "the capable outgoing release releases\$($script:CurrentId) resolves its stores to $source, not to its own generation"
+    }
+    return @{ Source = $source; Generation = $script:CurrentId; StateRoot = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($source)) }
+}
+
+function Get-StaleCandidateGeneration([string]$StateRoot) {
+    <# A generation of this candidate's id that an earlier attempt left
+       (BUILDING, or COMPLETE but never activated): @{ Path; State }, or
+       $null. One that cannot be proven to be such a generation refuses
+       before anything is stopped. #>
+    $path = Join-Path (Join-Path $StateRoot 'generations') $Tag
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    $item = Get-Item -LiteralPath $path -Force
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+        Stop-Refused "$path is not a plain directory; nothing was stopped"
+    }
+    $doc = try { [System.IO.File]::ReadAllText((Join-Path $path $GENERATION_RECORD), $script:UTF8) | ConvertFrom-Json -AsHashtable } catch { $null }
+    $state = if ($doc -is [System.Collections.IDictionary] -and $doc['release_id'] -ceq $Tag) { $doc['state'] } else { $null }
+    if ($state -cnotin 'BUILDING', 'COMPLETE') {
+        Stop-Refused "the store generation $path cannot be proven to be an earlier attempt's (its generation.json is missing, unreadable or names something else); nothing was stopped"
+    }
+    return @{ Path = $path; State = $state }
+}
+
+function Invoke-CandidateBuild([string]$Token) {
+    <# BUILD (capable candidate only, BL-195), after the receipt check and
+       before the cut-over, each state durable before the next: the stale
+       generation removed, phase BUILDING, the candidate's release-build as a
+       direct child of this pwsh (the lock holder), its build integrity,
+       phase BUILT with the receipt's generation.candidate, then the frozen
+       integrity of the outgoing generation through the held handles.
+       Returns $null, or what ended it (a fault before SWITCH). #>
+    if ($script:StaleGeneration) {
+        $stale = $script:StaleGeneration.Path
+        try { Remove-Item -LiteralPath $stale -Recurse -Force -ErrorAction Stop } catch {
+            return "the stale store generation $stale could not be removed ($($_.Exception.Message))"
+        }
+        if (Test-Path -LiteralPath $stale) { return "the stale store generation $stale was not removed" }
+        Add-Observation 'stale candidate generation removed' ([ordered]@{ path = $stale; state = $script:StaleGeneration.State }) 'this flow, after the receipt check'
+        Save-Receipt
+        Write-Host "[build] removed the stale store generation $stale ($($script:StaleGeneration.State))"
+    }
+    Set-Phase 'BUILDING'
+    if ($script:ReceiptFailed) { return 'the receipt could not be written at BUILDING; release-build was not started' }
+    $command = "$(Join-Path $script:CandidateFull '.venv\Scripts\python.exe') -m Gepetto.persistence release-build --release-lock <the flow's lock token>"
+    Write-Host "[build] $command"
+    Set-LastCommand $command $script:CandidateFull $null
+    $run = Invoke-RootPython $script:CandidateFull $script:InstanceDir $CLI_SNIPPET @('release-build', '--release-lock', $Token) -Direct -MergeErrors
+    $lines = @($run.Lines)
+    foreach ($line in $lines) { Write-Host "    | $line" }
+    Set-LastCommand $command $script:CandidateFull $run.Code
+    $ended = @($lines | Where-Object { $_ -match '^release-build \| (FAILED|REFUSED) \| ' }) | Select-Object -First 1
+    Add-Observation 'release-build' ([ordered]@{ exit = $run.Code; lines = $lines }) "candidate release-build on $(Join-Path $script:CandidateFull '.venv\Scripts\python.exe')"
+    if ($run.Code -ne 0) {
+        return $(if ($ended) { "release-build ended: $ended" } else { "release-build failed (exit $($run.Code)); see its lines" })
+    }
+    $target = Join-Path (Join-Path $script:OutgoingLayout.StateRoot 'generations') $Tag
+    $proof = Invoke-RootPython $script:CandidateFull $script:InstanceDir $BUILD_INTEGRITY_SNIPPET @($target, $Tag, $Commit)
+    $answer = if ($proof.Code -eq 0 -and $proof.Lines.Count -gt 0) { try { ($proof.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable } catch { $null } } else { $null }
+    if ($answer -isnot [System.Collections.IDictionary]) { return "the build integrity of $target could not be judged (exit $($proof.Code))" }
+    if ($answer['integrity']) { return "the new generation $target fails its build integrity: $($answer['integrity'])" }
+    if ($answer['validity']) { return "the new generation $target is not valid: $($answer['validity'])" }
+    $script:Receipt.generation['candidate'] = [ordered]@{ id = $Tag; state = 'COMPLETE' }
+    Set-Phase 'BUILT'
+    if ($script:ReceiptFailed) { return 'the receipt could not be written at BUILT; nothing was switched' }
+    Write-Host "[BUILT] $target is COMPLETE; its build integrity and validity hold"
+    $differences = @(Get-HeldFreezeDifferences)
+    Add-Observation 'outgoing generation before the cut-over' ([ordered]@{ generation = $script:GenerationFreeze.Generation; differences = $differences }) 'release-common, through the held handles'
+    if ($differences.Count -gt 0) {
+        return "the outgoing generation $($script:GenerationFreeze.Generation) changed while frozen: $($differences -join '; ')"
+    }
+    Write-Host "[build] the outgoing generation $($script:GenerationFreeze.Generation) still equals its freeze record (hashed through the held handles)"
+    return $null
+}
+
 function Enter-OutgoingFreeze($Stores) {
     <# FREEZE of the outgoing generation (capable candidate only, BL-195),
        after the snapshots: which generation (a capable outgoing tree: its
@@ -350,17 +451,9 @@ function Enter-OutgoingFreeze($Stores) {
        release's interpreter, then Enter-GenerationFreeze (record, handles,
        at-rest checks, hashes, completed record) and, only then, the
        receipt's generation block. Throws on every failure. #>
-    $outgoingCapable = Test-StoreGenerationsCapable $script:OutgoingFull
-    $roots = @(@(foreach ($name in $Stores.Keys) {
-        [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName([string]$Stores[$name].db))
-    }) | Select-Object -Unique)
-    if ($roots.Count -ne 1) { throw "the outgoing stores do not lie in one generation ($($roots -join ', '))" }
-    $source = $roots[0]
-    $generation = if ($outgoingCapable) { $script:CurrentId } else { $BASE_GENERATION }
-    if ($outgoingCapable -and ([System.IO.Path]::GetFileName($source) -cne $script:CurrentId -or
-            [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName($source)) -cne 'generations')) {
-        throw "the capable outgoing release releases\$($script:CurrentId) resolves its stores to $source, not to its own generation"
-    }
+    $layout = Get-OutgoingLayout $Stores
+    $source = $layout.Source
+    $generation = $layout.Generation
     Write-Host "[freeze] folding the outgoing stores on $(Join-Path $script:OutgoingFull '.venv\Scripts\python.exe')"
     $folded = Read-OutgoingJson 'the fold of the outgoing stores' $FOLD_SNIPPET @()
     foreach ($name in $Stores.Keys) {
@@ -596,7 +689,7 @@ function Write-WayBack([System.Collections.Generic.List[string]]$Actions, [switc
         }
         $steps.Add(@("& `$GP -m Gepetto.persistence release-store-check --receipt `"$receiptPath`" --restored", 'each must pass; if one fails: no switch-back, no start'))
     }
-    $steps.Add(@("pwsh -NoProfile -File `"$(Join-Path $script:CandidateFull 'tools\release\switch-back.ps1')`" -ProdRoot `"$($script:ProdFull)`"", "current -> releases\$($script:CurrentId)"))
+    $steps.Add(@("pwsh -NoProfile -File `"$(Join-Path $script:CandidateFull 'tools\release\switch-back.ps1')`" -ProdRoot `"$($script:ProdFull)`"", "current -> releases\$($script:CurrentId)$(if ($script:Capable) { "; switch-back of the candidate tree" })"))
     $steps.Add(@("& `$GP -m Gepetto.persistence status", "now the outgoing release releases\$($script:CurrentId)"))
     $steps.Add(@("& `$GP -m Gepetto.persistence preflight --dry-run", 'every boot-gated store action=none'))
     $steps.Add(@("$forwarder start --release", "starts the outgoing release releases\$($script:CurrentId)"))
@@ -605,6 +698,10 @@ function Write-WayBack([System.Collections.Generic.List[string]]$Actions, [switc
         $number = "$($index + 1)".PadRight(10)
         Write-Host "    $number $($steps[$index][0])   ($($steps[$index][1]))"
         $Actions.Add("way back $($index + 1): $($steps[$index][0])")
+    }
+    if ($script:Capable) {
+        Write-Host "    note       if the candidate tree's switch-back cannot run, the outgoing tree's: pwsh -NoProfile -File `"$(Join-Path $script:OutgoingFull 'tools\release\switch-back.ps1')`" -ProdRoot `"$($script:ProdFull)`""
+        $Actions.Add("if the candidate's switch-back cannot run: the outgoing tree's switch-back.ps1")
     }
     Write-Host "    note       after the way back, previous names the failed release releases\${Tag}: it is not a safe fallback; the next attempt takes a new tag"
     Write-Host "    note       the stop-state restore points carry the tag $RESTORE_POINT_TAG<attempt hex>, outside the manual pool: no manual snapshot's retention deletes them; they accumulate until BL-195 decides retention"
@@ -654,6 +751,13 @@ function Write-StateBlock {
             $actions.Add("the outgoing generation $($freeze.Generation) stays frozen: $($freeze.Path)")
             return , $actions
         }
+        if ($script:Capable) {
+            # A capable attempt names the full start (Write-StartHint), never a bare `start`.
+            Write-StartHint $script:ProdFull
+            $actions.Add("start the unchanged release releases\$($script:CurrentId) as Write-StartHint names it")
+            Write-Host "    rerun      a rerun of $Tag needs the candidate tree $($script:CandidateFull) removed first"
+            return , $actions
+        }
         Write-Host "    restart    $forwarder start   (current is unchanged: releases\$($script:CurrentId))"
         $actions.Add("$forwarder start")
         return , $actions
@@ -690,7 +794,7 @@ function Write-StateBlock {
             Write-Host "    receipt    incomplete: its writes after release-migrate failed (see the warnings); the migration is recorded only in this output"
         }
         $meaning = switch ($evidence) {
-            'NOT_STARTED' { 'unchanged: release-migrate was never started' }
+            'NOT_STARTED' { if ($script:Capable) { 'unchanged: releases\' + $Tag + ' runs on its own store generation; the outgoing generation stays as it was frozen' } else { 'unchanged: release-migrate was never started' } }
             'REFUSED_BEFORE_WRITE' { 'unchanged: release-migrate refused before any write' }
             'COMPLETED' { "at the state of releases\${Tag}: release-migrate completed$(if ($state -ne 'STOPPED') { '; the start may have written too' })" }
             'CHANGED' { 'changed: release-migrate failed after it began; the stores stand as the lines above leave them' }
@@ -780,6 +884,8 @@ function Invoke-ReleaseFlow {
     $script:GenerationFreeze = $null
     $script:Thawed = $false
     $script:CutoverCalled = $false
+    $script:StaleGeneration = $null
+    $script:OutgoingLayout = $null
     try {
         # == leg 1: PREPARED =========================================================
         $script:ProdFull = Assert-Absolute 'ProdRoot' $ProdRoot
@@ -906,10 +1012,22 @@ function Invoke-ReleaseFlow {
         if ($guard) { Stop-Refused "$guard; nothing was stopped" }
         Write-Host "[probes] the emergency proof runs: the outgoing release's own manifest reader answered; $(@($exercise.Listeners).Count) listener(s) on bound ports, lifecycle lock $lockClass, $(@($exercise.Processes).Count) process(es) of the release or current, $(@($exercise.Held).Count) store file(s) not free; not judged before the stop"
 
+        # A capable candidate: where the outgoing stores lie, and a generation
+        # of this id an earlier attempt left (named here, removed at BUILD).
+        $staleText = ''
+        if ($script:Capable) {
+            $script:OutgoingLayout = Get-OutgoingLayout $confirmed
+            $script:StaleGeneration = Get-StaleCandidateGeneration $script:OutgoingLayout.StateRoot
+            if ($script:StaleGeneration) {
+                Write-Host "    stale      $($script:StaleGeneration.Path) ($($script:StaleGeneration.State), left by an earlier attempt; removed before the build)"
+                $staleText = ", removing the stale store generation $($script:StaleGeneration.Path) ($($script:StaleGeneration.State))"
+            }
+        }
+
         # == leg 2: confirmation, window, quiescence, snapshots ======================
         Assert-ReceiptWritten 'the confirmation is not asked; nothing was stopped, snapshotted or re-pointed'
         $token = if ($prune.Count -gt 0) { "$Tag prune" } else { $Tag }
-        $answer = Read-Answer "[confirm] type '$token' to stop production at $($script:ProdFull) and snapshot its databases$(if ($prune.Count -gt 0) { ', deleting the restore points listed under prunes' }) (anything else cancels): "
+        $answer = Read-Answer "[confirm] type '$token' to stop production at $($script:ProdFull) and snapshot its databases$(if ($prune.Count -gt 0) { ', deleting the restore points listed under prunes' })$staleText (anything else cancels): "
         if ($answer -cne $token) {
             exit (Complete-Attempt 'CANCELLED' "not confirmed with '$token'; nothing was stopped, snapshotted, pruned or re-pointed")
         }
@@ -960,7 +1078,8 @@ function Invoke-ReleaseFlow {
         # stopped, the Observer did not. Named, and never past this point.
         if ($stopCode -eq 3) {
             throw ("MainHost stop returned exit 3: the Observer was not stopped (MainHost stopped the other services only); " +
-                "nothing was snapshotted or switched -- close the Observer's pane, then run the release again")
+                "nothing was snapshotted or switched -- close the Observer's pane, then run the release again" +
+                $(if ($script:Capable) { "; a rerun of $Tag needs the candidate tree $($script:CandidateFull) removed first" } else { '' }))
         }
         if ($stopCode -ne 0) { throw "MainHost stop returned exit $stopCode" }
         $services = Read-OutgoingJson 'the port/lock proof' $SERVICES_SNIPPET @()
@@ -1136,9 +1255,11 @@ function Invoke-ReleaseFlow {
             exit (Complete-Attempt 'FAILED_AFTER_STOP' "the receipt does not carry what the final rehearsal returned; $unchanged")
         }
         if ($script:Capable) {
-            # Temporary seam (BL-195 WO-4-A): the build stage follows in WO-4-B.
-            $script:Diagnosis = 'BUILD_STAGE_MISSING: this flow cannot yet build the candidate''s store generation'
-            exit (Complete-Attempt 'FAILED_AFTER_STOP' "BUILD_STAGE_MISSING: the store generation of releases\$Tag cannot be built yet; $unchanged")
+            $fault = Invoke-CandidateBuild $lock.Token
+            if ($fault) {
+                $script:Diagnosis = $fault
+                exit (Complete-Attempt 'FAILED_AFTER_STOP' "the store generation of releases\$Tag was not built and proven; $unchanged")
+            }
         }
 
         # == leg 3: the cut-over ===================================================
@@ -1181,6 +1302,11 @@ function Invoke-ReleaseFlow {
         Set-Phase 'SWITCHED'
         Write-Host "[SWITCHED] current -> releases\$Tag; previous -> releases\$($script:CurrentId); journal done"
 
+        if ($script:Capable) {
+            # Its stores were built and migrated in its own generation before
+            # the cut-over: release-migrate is not run (it refuses a capable tree).
+            Write-Host "[migrate] not run: releases\$Tag migrated its own store generation in the build"
+        } else {
         # == the migration: the new release's release-migrate, once ================
         # One authorization (lock, receipt, rehearsal records, live re-checks)
         # for its migrations, Governance ADDs and Registry ADDs; the first
@@ -1228,6 +1354,7 @@ function Invoke-ReleaseFlow {
             exit (Complete-Attempt 'FAILED_AFTER_STOP' "release-migrate of releases\$Tag succeeded, but the receipt could not be written; the release was not started")
         }
         Write-Host "[MIGRATED] release-migrate exit 0"
+        }
 
         # == leg 4: start once, verify once ========================================
         # The start's own verdict is the evidence for the services (preflight,

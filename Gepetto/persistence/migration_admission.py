@@ -76,6 +76,10 @@ BUILD_PHASES = frozenset({"BUILDING"})
 # The receipt's optional `generation` block: which freeze record a build
 # copies from (a release id or "base") and that record file's sha256.
 RECEIPT_GENERATION_KEYS = frozenset({"outgoing", "freeze_sha256"})
+# Added by the flow once the build is done (BL-195 WO-4-B): the candidate's
+# generation, {"id": <release id>, "state": "COMPLETE"}. A build never reads it.
+RECEIPT_GENERATION_OPTIONAL = frozenset({"candidate"})
+RECEIPT_CANDIDATE_KEYS = frozenset({"id", "state"})
 RECORD_VERSION = 2
 QUALIFIED_FAILURE_CLASSES = frozenset({"missing_empty", "file_header_corruption"})
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -286,17 +290,26 @@ def _read_receipt(prod_root: Path, identity, attempt_id: str, *,
 def read_generation_block(receipt: Mapping[str, Any], path: Path) -> dict[str, str]:
     """The receipt's `generation` block, or ``RELEASE_RECEIPT_INVALID``.
 
-    Exactly ``RECEIPT_GENERATION_KEYS``: ``outgoing`` is non-empty text (a
-    release id or "base", judged by the build), ``freeze_sha256`` 64
-    lowercase hex. Read only by a store-generation build.
+    ``RECEIPT_GENERATION_KEYS``, and at most ``RECEIPT_GENERATION_OPTIONAL``
+    besides: ``outgoing`` is non-empty text (a release id or "base", judged by
+    the build), ``freeze_sha256`` 64 lowercase hex, ``candidate`` (once the
+    flow recorded the built generation) an object with exactly
+    ``RECEIPT_CANDIDATE_KEYS``. Read only by a store-generation build.
     """
     block = receipt.get("generation")
-    if not isinstance(block, dict) or set(block) != RECEIPT_GENERATION_KEYS:
+    keys = set(block) if isinstance(block, dict) else set()
+    if (not isinstance(block, dict) or not RECEIPT_GENERATION_KEYS <= keys
+            or not keys <= RECEIPT_GENERATION_KEYS | RECEIPT_GENERATION_OPTIONAL):
         found = sorted(block) if isinstance(block, dict) else type(block).__name__
         raise AdmissionRefused(
             RELEASE_RECEIPT_INVALID, path,
-            f"generation block {found}, expected keys {sorted(RECEIPT_GENERATION_KEYS)}",
+            f"generation block {found}, expected keys {sorted(RECEIPT_GENERATION_KEYS)}"
+            f" (optional {sorted(RECEIPT_GENERATION_OPTIONAL)})",
         )
+    if "candidate" in block and (not isinstance(block["candidate"], dict)
+                                 or set(block["candidate"]) != RECEIPT_CANDIDATE_KEYS):
+        raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path,
+                               f"generation.candidate must be an object with exactly {sorted(RECEIPT_CANDIDATE_KEYS)}")
     if not isinstance(block["outgoing"], str) or not block["outgoing"]:
         raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path, "generation.outgoing must be non-empty text")
     if not re.fullmatch(r"[0-9a-f]{64}", str(block["freeze_sha256"])):

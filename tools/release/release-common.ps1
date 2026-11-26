@@ -1024,6 +1024,7 @@ function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]
     $script:GenerationFreeze = [pscustomobject]@{
         Path = $record; Written = $false; Complete = $false; Sha256 = $null; Generation = $Generation
         Source = $Source; FrozenAt = (Get-UtcStamp); Handles = [System.Collections.Generic.List[System.IO.FileStream]]::new()
+        Files = @()
     }
     $dir = [System.IO.Path]::GetDirectoryName($record)
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
@@ -1043,6 +1044,7 @@ function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]
         $script:GenerationFreeze.Handles.Add($stream)
         $file | Add-Member -NotePropertyName Stream -NotePropertyValue $stream
     }
+    $script:GenerationFreeze.Files = @($files)
     foreach ($file in $files) {
         $lower = $file.Name.ToLowerInvariant()
         $leaf = ($lower -split '/')[-1]
@@ -1061,6 +1063,57 @@ function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]
     $script:GenerationFreeze.Complete = $true
     $script:GenerationFreeze.Sha256 = Get-Sha256Hex $record
     return $script:GenerationFreeze
+}
+
+function Get-HeldFreezeDifferences {
+    <# Frozen integrity of the outgoing generation through the handles FREEZE
+       keeps (BL-195, before the cut-over): the record file is still the one
+       the receipt binds, every listed file is held and hashes to its entry
+       through its own handle, no held file outside the record is more than a
+       tolerated sidecar, and no file has appeared beside them. Returns the
+       differences (empty: frozen integrity holds). #>
+    $freeze = $script:GenerationFreeze
+    $lines = [System.Collections.Generic.List[string]]::new()
+    if ($null -eq $freeze -or -not $freeze.Complete -or $freeze.Handles.Count -eq 0) {
+        $lines.Add('the outgoing generation is not held by a complete FREEZE')
+        return [string[]]$lines
+    }
+    try {
+        if ((Get-Sha256Hex $freeze.Path) -cne $freeze.Sha256) { $lines.Add("the freeze record $($freeze.Path) changed") }
+        $doc = [System.IO.File]::ReadAllText($freeze.Path, $script:UTF8) | ConvertFrom-Json -AsHashtable
+    } catch {
+        $lines.Add("the freeze record $($freeze.Path) is unreadable ($($_.Exception.Message))")
+        return [string[]]$lines
+    }
+    $held = @{}
+    foreach ($file in $freeze.Files) { $held["$($file.Role)/$($file.Name)".ToLowerInvariant()] = $file }
+    foreach ($entry in @($doc['files'])) {
+        $key = "$($entry['role'])/$($entry['name'])".ToLowerInvariant()
+        $file = $held[$key]
+        $held.Remove($key)
+        if ($null -eq $file) { $lines.Add("$($entry['role'])/$($entry['name']): not held"); continue }
+        if ($file.Stream.Length -ne [long]$entry['bytes']) {
+            $lines.Add("$($entry['role'])/$($entry['name']): $($file.Stream.Length) bytes, recorded $($entry['bytes'])"); continue
+        }
+        $sha = Get-StreamSha256Hex $file.Stream
+        if ($sha -cne $entry['sha256']) { $lines.Add("$($entry['role'])/$($entry['name']): sha256 $sha, recorded $($entry['sha256'])") }
+    }
+    foreach ($key in @($held.Keys | Sort-Object)) {
+        $file = $held[$key]
+        if (-not (Test-ToleratedSidecar $file.Name $file.Stream.Length)) { $lines.Add("$($file.Role)/$($file.Name): held but not in the record") }
+    }
+    $paths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in $freeze.Files) { [void]$paths.Add($file.Path) }
+    try {
+        foreach ($file in (Get-GenerationFiles $freeze.Source $freeze.Generation)) {
+            if ($paths.Contains($file.Path)) { continue }
+            $bytes = (Get-Item -LiteralPath $file.Path -Force).Length
+            if (-not (Test-ToleratedSidecar $file.Name $bytes)) { $lines.Add("$($file.Role)/$($file.Name): appeared after FREEZE") }
+        }
+    } catch {
+        $lines.Add("the outgoing generation cannot be listed: $($_.Exception.Message)")
+    }
+    return [string[]]$lines
 }
 
 function Exit-GenerationFreeze {

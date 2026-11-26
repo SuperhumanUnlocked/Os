@@ -697,6 +697,25 @@ class TestBuildContext:
         monkeypatch.setattr(sr, "_code_root", lambda: reserved)
         _build_refused(scene, "BUILD_TARGET_INVALID", "reserved")
 
+    @pytest.mark.parametrize("candidate,opens", [
+        ({"id": "r2", "state": "COMPLETE"}, True),
+        ({"id": "r2"}, False),
+    ], ids=["recorded-candidate", "malformed-candidate"])
+    def test_the_flow_s_candidate_entry_is_the_one_optional_block_key(self, builds, candidate, opens):
+        """BL-195 WO-4-B: the flow adds generation.candidate once the build is
+        done; the block still opens and re-checks with it, never with a
+        malformed one."""
+        from Gepetto.persistence import generation_build
+
+        scene = builds()
+        scene.receipt(generation={"outgoing": scene.source_name, "candidate": candidate,
+                                  "freeze_sha256": store_generation.file_sha256(scene.record)})
+        if not opens:
+            _build_refused(scene, "RELEASE_RECEIPT_INVALID", "generation.candidate must be an object")
+            return
+        with generation_build.open_build_context(_TOKEN) as context:
+            context.recheck()
+
     def test_one_context_per_process(self, builds):
         from Gepetto.persistence import generation_build
 

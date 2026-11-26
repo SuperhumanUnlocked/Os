@@ -119,7 +119,7 @@ class BuildContext:
         receipt = _read_receipt(prod_root, self.identity, self.attempt_id,
                                 phases=BUILD_PHASES, purpose=_PURPOSE)
         block = read_generation_block(receipt, self.receipt_path)
-        if block != {"outgoing": self.outgoing, "freeze_sha256": self.freeze_sha256}:
+        if (block["outgoing"], block["freeze_sha256"]) != (self.outgoing, self.freeze_sha256):
             raise AdmissionRefused(RELEASE_RECEIPT_INVALID, self.receipt_path,
                                    "the generation block changed since the build context was opened")
         try:
@@ -333,8 +333,9 @@ def _check_target(identity: ReleaseIdentity, state: Path, source: Path) -> Path:
 #
 # 1. source == freeze record (bytes only; never SQLite, never admission)
 # 2. create the target; generation.json BUILDING, durably
-# 3. copy each recorded store file, verify size + sha256; pending_payloads,
-#    snapshots and registry backups start empty; -wal / -shm never copied
+# 3. copy each role's recorded <role>.db and the access pending payloads,
+#    verify size + sha256; snapshots and registry backups start empty, an
+#    empty pending_payloads is created; nothing else is copied
 # 4. migrations and reference ADDs on the TARGET stores (``steps.migrate``)
 # 5. conformity of all four target stores (``steps.conform``)
 # 6. one restore-eligible snapshot per role in the target (``steps.snapshot``)
@@ -356,9 +357,10 @@ BUILD_NOT_CONFORMANT = "BUILD_NOT_CONFORMANT"
 BUILD_SNAPSHOT_FAILED = "BUILD_SNAPSHOT_FAILED"
 BUILD_COMPLETE_FAILED = "BUILD_COMPLETE_FAILED"
 
-# Recorded under these first components, a role's files are not copied:
-# snapshots (every role) and backups (registry) start empty in a generation.
-_NOT_COPIED_DIRS = {"snapshots": None, "backups": "registry"}
+# The one membership rule (BL-195): a freeze record lists every file of the
+# generation (generation.json, a -shm and an empty -wal aside); the build
+# copies only each role's store file and the access role's pending payloads.
+# Snapshots and registry backups start empty; nothing else is carried over.
 _PAYLOAD_DIR = ("access", "pending_payloads")
 
 
@@ -521,10 +523,11 @@ def _source_equals_record(context: BuildContext, record: generation.FreezeRecord
 
 
 def _not_copied(item: generation.FileRecord) -> bool:
-    if item.name.lower().endswith(("-wal", "-shm")):
-        return True
-    head = item.name.split("/")[0].lower()
-    return head in _NOT_COPIED_DIRS and _NOT_COPIED_DIRS[head] in (None, item.role)
+    """Every recorded file but the role's ``<role>.db`` and an access pending payload."""
+    if item.name.lower() == generation.store_file_name(item.role):
+        return False
+    parts = item.name.lower().split("/")
+    return not (item.role == _PAYLOAD_DIR[0] and len(parts) > 1 and parts[0] == _PAYLOAD_DIR[1])
 
 
 def _copy_recorded(context: BuildContext, record: generation.FreezeRecord) -> int:

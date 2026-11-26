@@ -3202,6 +3202,7 @@
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_registry_write_boundary.py",
     "Gepetto/E3/comms_harness/tests/test_comms_harness.py",
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/EC/bootstrap/tests/test_campaign.py",
     "Gepetto/EC/bootstrap/tests/test_campaign_reconcile.py",
     "Gepetto/EC/bootstrap/tests/test_capture.py",
@@ -6130,6 +6131,7 @@
     "Gepetto/E3/assessment/tests/test_ec_projection.py",
     "Gepetto/E3/assessment/tests/test_method_v2_runner.py",
     "Gepetto/E3/assessment/tests/test_registry_write_boundary.py",
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/EC/device_agents/tests/test_qualified_launch.py",
     "Gepetto/EC/profiles/tests/test_cli.py",
     "Gepetto/EC/profiles/tests/test_reconcile_authority.py",
@@ -6372,6 +6374,7 @@
     "Gepetto/EC/profiles/tests/support.py"
    ],
    "tests": [
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/EC/registry/tests/test_cli.py",
     "Gepetto/EC/registry/tests/test_generator_registration.py",
     "Gepetto/EC/registry/tests/test_generator_tensorrt.py",
@@ -6490,6 +6493,7 @@
    "tests": [
     "Gepetto/E3/assessment/tests/test_ec_handoff.py",
     "Gepetto/E3/assessment/tests/test_registry_write_boundary.py",
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/EC/profiles/tests/test_cli.py",
     "Gepetto/EC/profiles/tests/test_reconcile_authority.py",
     "Gepetto/EC/registry/tests/test_cli.py",
@@ -10944,6 +10948,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
