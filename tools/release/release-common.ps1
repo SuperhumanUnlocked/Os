@@ -12,7 +12,10 @@
     * the release fence: <ProdRoot>\release.lock, services stopped, no writer
       of this ProdRoot, no store file held;
     * the activation journal <ProdRoot>\activation.json and its recovery;
-    * the current / previous junctions.
+    * the current / previous junctions;
+    * store generations (BL-195): the capability test and FREEZE of the
+      outgoing generation (freeze record v1, the held files, the
+      comparison an end before SWITCH reads).
 
     JOURNAL: shape, steps and resume table in README.md ("activate,
     switch-back, resume"). Its key set is closed because sealed releases read
@@ -896,6 +899,222 @@ function Get-HolderProblems($Stores, [switch]$AbsentIsFree) {
         }
     }
     return @($problems)
+}
+
+# --------------------------------------------------------------------------- #
+# Store generations (BL-195): capability, FREEZE, end before SWITCH
+# --------------------------------------------------------------------------- #
+#
+# The same rules as persistence store_generation (tree_is_capable,
+# is_base_store, freeze record v1); the Python reader of a record this file
+# writes is store_generation.read_freeze_record.
+
+$CAPABILITY_RELATIVE = 'tools\release\store-generations.v1'
+$GENERATION_ROLES = @('access', 'assessment', 'governance', 'registry')
+$FREEZE_DIR = 'generation-frozen'
+$FREEZE_KIND = 'gepetto.generation-freeze'
+$BASE_GENERATION = 'base'
+$GENERATION_RECORD = 'generation.json'
+# Directly below <state root>\<role>\: what a pre-generation release wrote for
+# its store (store_generation.is_base_store).
+$ROLE_SUBDIRS = @{ registry = 'backups'; access = 'pending_payloads' }
+$BASE_PATTERNS = @('recovery_breaker.*.json', 'panic_recovery.*.marker')
+
+function Test-StoreGenerationsCapable([string]$ReleaseDir) {
+    <# True iff the tree carries the capability file. Fail closed, as
+       tree_is_capable: only a definite "no such entry" is absence. #>
+    $path = Join-Path $ReleaseDir $CAPABILITY_RELATIVE
+    try {
+        [void][System.IO.File]::GetAttributes($path)
+        return $true
+    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+        return $false
+    } catch {
+        return $true
+    }
+}
+
+function Get-FreezeRecordPath([string]$ProdRootFull, [string]$Generation) {
+    return Join-Path (Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) $FREEZE_DIR) "$Generation.json"
+}
+
+function Test-BaseStoreName([string]$Role, [string]$First) {
+    $name = $First.ToLowerInvariant()
+    foreach ($suffix in @('') + $SIDECARS) { if ($name -ceq "$Role.db$suffix") { return $true } }
+    if ($name -ceq 'snapshots' -or ($ROLE_SUBDIRS.ContainsKey($Role) -and $name -ceq $ROLE_SUBDIRS[$Role])) { return $true }
+    foreach ($pattern in $BASE_PATTERNS) { if ($name -like $pattern) { return $true } }
+    return $false
+}
+
+function Get-GenerationFiles([string]$Source, [string]$Generation) {
+    <# Every file of the outgoing generation as @{Role; Name; Path}: for `base`
+       the base-store entries of the four role directories under the state
+       root $Source; for a release id every file of the generation directory
+       $Source but its generation.json. Names are relative to the role
+       directory with forward slashes. A reparse point is an error. #>
+    $files = [System.Collections.Generic.List[object]]::new()
+    $walk = {
+        param([string]$Role, [string]$Directory, [string]$Prefix)
+        foreach ($item in @(Get-ChildItem -LiteralPath $Directory -Force -ErrorAction Stop)) {
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw "$($item.FullName) is a reparse point" }
+            $name = if ($Prefix) { "$Prefix/$($item.Name)" } else { $item.Name }
+            if ($item.PSIsContainer) { & $walk $Role $item.FullName $name } else {
+                $files.Add([pscustomobject]@{ Role = $Role; Name = $name; Path = $item.FullName })
+            }
+        }
+    }
+    foreach ($role in $GENERATION_ROLES) {
+        $dir = Join-Path $Source $role
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        foreach ($item in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)) {
+            if ($Generation -ceq $BASE_GENERATION -and -not (Test-BaseStoreName $role $item.Name)) { continue }
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw "$($item.FullName) is a reparse point" }
+            if ($item.PSIsContainer) { & $walk $role $item.FullName $item.Name } else {
+                $files.Add([pscustomobject]@{ Role = $role; Name = $item.Name; Path = $item.FullName })
+            }
+        }
+    }
+    if ($Generation -cne $BASE_GENERATION) {
+        foreach ($item in @(Get-ChildItem -LiteralPath $Source -Force -ErrorAction Stop)) {
+            if ($item.Name -ceq $GENERATION_RECORD -or ($item.PSIsContainer -and $item.Name -cin $GENERATION_ROLES)) { continue }
+            throw "$($item.FullName) is neither the generation record nor a role directory"
+        }
+    }
+    return , $files
+}
+
+function Test-ToleratedSidecar([string]$Name, [long]$Bytes) {
+    <# Not listed in a freeze record: SQLite's own sidecars of a store at rest. #>
+    $lower = $Name.ToLowerInvariant()
+    return $lower.EndsWith('-shm') -or ($lower.EndsWith('-wal') -and $Bytes -eq 0)
+}
+
+function Get-StreamSha256Hex([System.IO.Stream]$Stream) {
+    $Stream.Position = 0
+    return [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($Stream)).ToLowerInvariant()
+}
+
+function Write-FreezeRecord([string]$Path, [string]$Generation, [string]$AttemptId, [bool]$Complete, $Files, [switch]$Replace) {
+    $doc = [ordered]@{
+        kind = $FREEZE_KIND; schema_version = 1; generation = $Generation
+        operation = [ordered]@{ kind = 'release'; id = $AttemptId }
+        frozen_at = $script:GenerationFreeze.FrozenAt; complete = $Complete
+        files = [System.Collections.Generic.List[object]]::new()
+    }
+    foreach ($file in $Files) { $doc.files.Add($file) }
+    Write-DurableFile $Path (($doc | ConvertTo-Json -Depth 8) + "`n") -Replace:$Replace
+}
+
+function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]$Generation, [string]$AttemptId) {
+    <# FREEZE steps 2-5 on a folded outgoing generation (step 1, the fold, is
+       the caller's, on the outgoing release's interpreter):
+       2. the freeze record, complete=false and no files, written durably --
+          from here admission refuses the frozen generation;
+       3. every generation file opened read-only with share-read, the handles
+          kept: a file anyone holds for writing ends the attempt; while held,
+          nobody can write it and any byte reader can still read it;
+       4. at rest: a -wal with content, a -journal, a recovery breaker or a
+          PANIC marker ends the attempt; no remedy is attempted;
+       5. every file hashed through its own handle, the record completed
+          durably.
+       State in $script:GenerationFreeze (Path, Written, Complete, Sha256,
+       Handles, Source, Generation); Exit-GenerationFreeze releases the
+       handles. Throws on every failure; the record, once written, stays. #>
+    $record = Get-FreezeRecordPath $ProdRootFull $Generation
+    $script:GenerationFreeze = [pscustomobject]@{
+        Path = $record; Written = $false; Complete = $false; Sha256 = $null; Generation = $Generation
+        Source = $Source; FrozenAt = (Get-UtcStamp); Handles = [System.Collections.Generic.List[System.IO.FileStream]]::new()
+    }
+    $dir = [System.IO.Path]::GetDirectoryName($record)
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+    if (Test-Path -LiteralPath $record) {
+        throw "the outgoing generation $Generation is already frozen ($record); this attempt froze nothing and removes nothing"
+    }
+    Write-FreezeRecord $record $Generation $AttemptId $false @()
+    $script:GenerationFreeze.Written = $true
+    $files = Get-GenerationFiles $Source $Generation
+    foreach ($file in $files) {
+        try {
+            $stream = [System.IO.File]::Open($file.Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        } catch [System.IO.IOException] {
+            if (($_.Exception.HResult -band 0xFFFF) -in $HELD_CODES) { throw "$($file.Path) is held for writing; the outgoing generation is not at rest" }
+            throw "$($file.Path) cannot be opened read-only ($($_.Exception.Message))"
+        }
+        $script:GenerationFreeze.Handles.Add($stream)
+        $file | Add-Member -NotePropertyName Stream -NotePropertyValue $stream
+    }
+    foreach ($file in $files) {
+        $lower = $file.Name.ToLowerInvariant()
+        $leaf = ($lower -split '/')[-1]
+        if ($lower.EndsWith('-wal') -and $file.Stream.Length -gt 0) { throw "$($file.Path) holds $($file.Stream.Length) bytes of WAL: the store is not at rest" }
+        if ($lower.EndsWith('-journal')) { throw "$($file.Path) is a rollback journal: the store is not at rest" }
+        foreach ($pattern in $BASE_PATTERNS) {
+            if ($leaf -like $pattern) { throw "$($file.Path) is a recovery marker: the store is not at rest" }
+        }
+    }
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($file in $files) {
+        if (Test-ToleratedSidecar $file.Name $file.Stream.Length) { continue }
+        $entries.Add([ordered]@{ role = $file.Role; name = $file.Name; bytes = $file.Stream.Length; sha256 = (Get-StreamSha256Hex $file.Stream) })
+    }
+    Write-FreezeRecord $record $Generation $AttemptId $true $entries -Replace
+    $script:GenerationFreeze.Complete = $true
+    $script:GenerationFreeze.Sha256 = Get-Sha256Hex $record
+    return $script:GenerationFreeze
+}
+
+function Exit-GenerationFreeze {
+    <# Releases every handle FREEZE keeps; idempotent. The record stays. #>
+    $freeze = Get-Variable -Name GenerationFreeze -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $freeze) { return }
+    foreach ($stream in @($freeze.Handles)) { try { $stream.Dispose() } catch { } }
+    $freeze.Handles.Clear()
+}
+
+function Get-FreezeComparison([string]$RecordPath, [string]$Source, [string]$Generation) {
+    <# What the freeze record proves about the outgoing generation now:
+       @{ State = PROVEN | DIFFER | NOT_PROVEN; Lines }. PROVEN: a complete
+       v1 record of $Generation and every file equal to it (tolerated
+       sidecars aside); DIFFER: a complete record and the listed files differ;
+       NOT_PROVEN: no record, an unreadable or incomplete one. #>
+    $lines = [System.Collections.Generic.List[string]]::new()
+    try {
+        $doc = [System.IO.File]::ReadAllText($RecordPath, $script:UTF8) | ConvertFrom-Json -AsHashtable
+    } catch {
+        $lines.Add("no readable freeze record at $RecordPath ($($_.Exception.Message))")
+        return @{ State = 'NOT_PROVEN'; Lines = $lines }
+    }
+    if ($doc -isnot [System.Collections.IDictionary] -or $doc['kind'] -cne $FREEZE_KIND -or $doc['generation'] -cne $Generation -or
+            $doc['complete'] -isnot [bool] -or $doc['files'] -isnot [System.Collections.IList]) {
+        $lines.Add("the freeze record $RecordPath is not a v1 record of $Generation")
+        return @{ State = 'NOT_PROVEN'; Lines = $lines }
+    }
+    if (-not $doc['complete']) {
+        $lines.Add("the freeze record $RecordPath is incomplete: it lists no hashed files")
+        return @{ State = 'NOT_PROVEN'; Lines = $lines }
+    }
+    $present = @{}
+    try {
+        foreach ($file in (Get-GenerationFiles $Source $Generation)) { $present["$($file.Role)/$($file.Name)".ToLowerInvariant()] = $file }
+    } catch {
+        $lines.Add("the outgoing generation cannot be listed: $($_.Exception.Message)")
+        return @{ State = 'NOT_PROVEN'; Lines = $lines }
+    }
+    foreach ($entry in $doc['files']) {
+        $key = "$($entry['role'])/$($entry['name'])".ToLowerInvariant()
+        $file = $present[$key]
+        $present.Remove($key)
+        if ($null -eq $file) { $lines.Add("$($entry['role'])/$($entry['name']): missing"); continue }
+        $bytes = (Get-Item -LiteralPath $file.Path -Force).Length
+        if ($bytes -ne [long]$entry['bytes']) { $lines.Add("$($entry['role'])/$($entry['name']): $bytes bytes, recorded $($entry['bytes'])"); continue }
+        $sha = Get-Sha256Hex $file.Path
+        if ($sha -cne $entry['sha256']) { $lines.Add("$($entry['role'])/$($entry['name']): sha256 $sha, recorded $($entry['sha256'])") }
+    }
+    foreach ($key in @($present.Keys | Sort-Object)) {
+        $file = $present[$key]
+        if (-not (Test-ToleratedSidecar $file.Name (Get-Item -LiteralPath $file.Path -Force).Length)) { $lines.Add("$($file.Role)/$($file.Name): not in the record") }
+    }
+    return @{ State = $(if ($lines.Count -gt 0) { 'DIFFER' } else { 'PROVEN' }); Lines = $lines }
 }
 
 function Get-OutgoingRoot([string]$ProdRootFull, $Journal) {

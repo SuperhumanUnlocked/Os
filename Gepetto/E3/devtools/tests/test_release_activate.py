@@ -3824,3 +3824,292 @@ class TestCutoverRefusals:
         result = run_script(TOOLS / "release-entry.ps1", prod.temp, "v9.9.9", "--source", str(src))
         _refused_untouched(prod, result, (None, None))
         assert "release: refused: the release entry expects '-ProdRoot <ProdRoot>' first" in result.stderr
+
+
+# --------------------------------------------------------------------------- #
+# BL-195 AP-4: FREEZE of the outgoing generation (capable candidates only)
+# --------------------------------------------------------------------------- #
+
+_CAPABILITY = Path("tools") / "release" / "store-generations.v1"
+_FREEZE_ATTEMPT = "20261126T000000Z-v2.0.0-0a1b2c3d"
+
+
+def _make_capable(release: Path) -> None:
+    """The capability file (never committed; only test trees carry it)."""
+    write(release / _CAPABILITY, "")
+
+
+def _tree_bytes(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+# The real Enter-GenerationFreeze in its own pwsh, holding its handles until
+# a line arrives on stdin; one JSON line says FROZEN (or ENDED and why).
+_FREEZE_HARNESS = """\
+$ErrorActionPreference = 'Stop'
+. '{common}'
+try {{
+    $f = Enter-GenerationFreeze '{prod}' '{source}' '{generation}' '{attempt}'
+    [Console]::Out.WriteLine((@{{ state = 'FROZEN'; record = $f.Path; sha256 = $f.Sha256; held = $f.Handles.Count }} | ConvertTo-Json -Compress))
+}} catch {{
+    $written = $null -ne $script:GenerationFreeze -and $script:GenerationFreeze.Written
+    [Console]::Out.WriteLine((@{{ state = 'ENDED'; error = $_.Exception.Message; written = $written }} | ConvertTo-Json -Compress))
+    Exit-GenerationFreeze
+    exit 0
+}}
+[void][Console]::In.ReadLine()
+Exit-GenerationFreeze
+[Console]::Out.WriteLine('RELEASED')
+"""
+
+
+@contextmanager
+def _frozen(prod_root: Path, source: Path, generation: str):
+    """A FREEZE held by its own pwsh while the block runs; released after it,
+    or ended by this test's handle on a hang."""
+    script = _FREEZE_HARNESS.format(common=COMMON, prod=prod_root, source=source, generation=generation,
+                                    attempt=_FREEZE_ATTEMPT)
+    process = subprocess.Popen([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=NO_WINDOW)
+    try:
+        answer = json.loads(process.stdout.readline())
+        yield answer
+        if answer["state"] == "FROZEN":
+            process.stdin.write("\n")
+            process.stdin.flush()
+            assert process.stdout.readline().strip() == "RELEASED"
+        process.communicate(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
+
+
+# A plain read-write open and write attempt by a separate process, optionally
+# started before the FREEZE and released by a file after it.
+_WRITER_ATTEMPT = """\
+import sqlite3, sys, time
+from pathlib import Path
+go = Path(sys.argv[2])
+deadline = time.monotonic() + 120
+while not go.exists():
+    if time.monotonic() > deadline:
+        sys.exit(98)
+    time.sleep(0.05)
+try:
+    con = sqlite3.connect(sys.argv[1], timeout=1)
+    con.execute("CREATE TABLE intruder (x)")
+    con.commit()
+    print("WROTE")
+except sqlite3.Error as error:
+    print(f"REFUSED {error}")
+"""
+
+
+def _freeze_state(tmp_path: Path, quiet_state: Path) -> tuple[Path, Path]:
+    """A scratch ProdRoot directory and a copy of the four production-shaped
+    stores (migrated by r1's own code, identity-stamped), with one restore
+    point and one pending payload: the base layout the flow freezes."""
+    prod_root, state = tmp_path / "prod", tmp_path / "state"
+    shutil.copytree(quiet_state, state)
+    snapshots = state / "registry" / "snapshots"
+    snapshots.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(state / "registry" / db_file_name("registry"))) as conn:
+        conn.execute("VACUUM INTO ?", (str(snapshots / "registry.20261126T000000Z.v1.manual.snapshot.db"),))
+    write(state / "access" / "pending_payloads" / "p-1.json", "{}")
+    write(state / "registry" / "operator-notes.txt", "not a store")
+    prod_root.mkdir()
+    return prod_root, state
+
+
+class TestGenerationFreeze:
+    """`Enter-GenerationFreeze` (release-common.ps1) in a real pwsh over real
+    stores: the record PowerShell writes, the handles it keeps, what they
+    exclude and what they still allow."""
+
+    def test_the_freeze_excludes_writers_admits_byte_readers_and_records_the_bytes(self, tmp_path, quiet_state):
+        from Gepetto.persistence import store_generation
+
+        prod_root, state = _freeze_state(tmp_path, quiet_state)
+        registry = state / "registry" / db_file_name("registry")
+        go = tmp_path / "go"
+        early = subprocess.Popen([sys.executable, "-c", _WRITER_ATTEMPT, str(registry), str(go)],
+                                 stdout=subprocess.PIPE, text=True, creationflags=NO_WINDOW)
+        try:
+            before = _tree_bytes(state)
+            with _frozen(prod_root, state, "base") as frozen:
+                assert frozen["state"] == "FROZEN", frozen
+                record_path = Path(frozen["record"])
+                assert record_path == prod_root / "release-ops" / "generation-frozen" / "base.json"
+                record = store_generation.read_freeze_record(record_path)     # (e) the Python reader accepts it
+                assert record.complete and record.generation == "base" and record.operation_kind == "release"
+                assert store_generation.frozen_integrity_problem(state, record) is None
+                assert sha(record_path) == frozen["sha256"]
+                names = {(f.role, f.name) for f in record.files}
+                assert ("registry", "snapshots/registry.20261126T000000Z.v1.manual.snapshot.db") in names
+                assert ("access", "pending_payloads/p-1.json") in names
+                assert not any(name.endswith("operator-notes.txt") for _role, name in names)
+                for item in record.files:                                         # (d) a byte reader reads all
+                    data = (state / item.role / item.name).read_bytes()
+                    assert len(data) == item.bytes and hashlib.sha256(data).hexdigest() == item.sha256
+                with closing(sqlite3.connect(registry, timeout=1)) as conn:      # (c) a writer opened now
+                    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                        conn.execute("CREATE TABLE intruder (x)")
+                go.touch()                                                         # (c) one started before
+                out, _ = early.communicate(timeout=120)
+                assert out.startswith("REFUSED"), out
+                after = _tree_bytes(state)
+                assert {k: after[k] for k in before} == before, "a held file changed"
+                for name in set(after) - set(before):   # what a read-only fallback open may leave
+                    assert name.endswith("-shm") or (name.endswith("-wal") and not after[name]), name
+        finally:
+            if early.poll() is None:
+                early.kill()
+                early.communicate()
+
+    @pytest.mark.parametrize("file,data,named", [
+        ("registry/registry.db-wal", b"x" * 32, "bytes of WAL: the store is not at rest"),
+        ("governance/governance.db-journal", b"", "is a rollback journal"),
+        ("access/recovery_breaker.access.json", b"{}", "is a recovery marker"),
+        ("assessment/PANIC_recovery.assessment.marker", b"", "is a recovery marker"),
+    ], ids=["wal", "journal", "breaker", "panic"])
+    def test_a_generation_that_is_not_at_rest_ends_the_freeze(self, tmp_path, quiet_state, file, data, named):
+        from Gepetto.persistence import store_generation
+
+        prod_root, state = _freeze_state(tmp_path, quiet_state)
+        write(state / file, data)
+        before = _tree_bytes(state)
+        with _frozen(prod_root, state, "base") as ended:
+            assert ended["state"] == "ENDED" and named in ended["error"], ended
+            assert ended["written"] is True
+        record = store_generation.read_freeze_record(prod_root / "release-ops" / "generation-frozen" / "base.json")
+        assert not record.complete and record.files == ()     # written first, never completed
+        assert _tree_bytes(state) == before, "no remedy is attempted"
+
+    def test_a_capable_open_of_a_frozen_generation_is_refused(self, tmp_path, monkeypatch):
+        """(b) The active, capable release opening its own generation once
+        FREEZE step 2 wrote the record: GENERATION_FROZEN, in-process."""
+        from Gepetto.persistence import store_generation
+        from Gepetto.persistence.tests.test_state_root import (
+            build_generation,
+            capable_release,
+        )
+
+        prod_root, state = tmp_path / "prod", tmp_path / "state"
+        capable_release(prod_root)
+        monkeypatch.setattr(sr, "_code_root", lambda: prod_root / "current")
+        monkeypatch.setattr(sr, "resolve_state_root", lambda **_: state)
+        mark_state_root(state)
+        generation = build_generation(state, "r1")
+        store = generation / "registry" / "registry.db"
+        assert sr.admit_state_path(store) is not None
+        with _frozen(prod_root, generation, "r1") as frozen:
+            assert frozen["state"] == "FROZEN", frozen
+            record = store_generation.read_freeze_record(Path(frozen["record"]))
+            assert store_generation.frozen_integrity_problem(generation, record) is None
+            with pytest.raises(sr.GenerationRefused) as caught:
+                sr.admit_state_path(store)
+            assert caught.value.code == sr.GENERATION_FROZEN
+
+
+def _capable_candidate(prod: Prod, store: Path, prepared: Path, *, stop_stub: bool = True) -> Path:
+    """`_candidate`, made capable; with `stop_stub`, r1's stop as `_run_leg4` runs it."""
+    candidate = _candidate(prod, store, prepared)
+    _make_capable(candidate)
+    if stop_stub:
+        write(prod.root / "releases" / "r1" / "Gepetto" / "EC" / "bootstrap" / "__main__.py", _OUTGOING_STOP)
+    return candidate
+
+
+def _freeze_record(prod: Prod) -> Path:
+    return prod.root / "release-ops" / "generation-frozen" / "base.json"
+
+
+class TestCapableAttemptEnd:
+    """A capable candidate's flow end to end: no restore-point rename, FREEZE
+    after the snapshots, the BUILD_STAGE_MISSING seam, and every way the end
+    before SWITCH leaves the frozen outgoing generation."""
+
+    def test_a_proven_freeze_is_thawed_and_production_may_restart(self, prod, store, source, prepared, tmp_path):
+        candidate = _capable_candidate(prod, store, prepared)
+        before = _tree_bytes(prod.state)
+        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t", "v2.0.0\n",
+                           env={"GEPETTO_STOP_REPORT": str(tmp_path / "t" / "stop-r1.json")})
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out = result.stdout
+        assert "is capable of store generations" in out
+        assert "[SNAPSHOTTED]" in out and out.index("[SNAPSHOTTED]") < out.index("[FROZEN] base (") < out.index("[REHEARSED]")
+        assert "[FAILED_AFTER_STOP] BUILD_STAGE_MISSING: the store generation of releases\\v2.0.0 cannot be built yet" in out
+        assert "    freeze     integrity proven: every file of the outgoing generation base equals its freeze record" in out
+        assert f"    freeze     thawed: {_freeze_record(prod)} removed" in out
+        assert f'    restart    & "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in out
+        assert "[cutover]" not in out and not _freeze_record(prod).exists()
+        receipt = _receipt(prod)
+        assert (receipt["terminal"], receipt["phase"]) == ("FAILED_AFTER_STOP", "REHEARSED")
+        assert receipt["generation"]["outgoing"] == "base" and len(receipt["generation"]["freeze_sha256"]) == 64
+        assert not _snapshots(prod) and all(item["path"].endswith(".manual.snapshot.db") for item in receipt["snapshots"])
+        seen = {item["what"]: item["value"] for item in receipt["observations"]}
+        assert seen["outgoing generation at the end"]["integrity"] == "PROVEN"
+        assert prod.junctions() == ("r1", None) and not prod.journal.exists() and not prod.release_lock.exists()
+        after = _tree_bytes(prod.state)
+        assert {k: v for k, v in after.items() if "/snapshots/" not in k and k in before} == {
+            k: v for k, v in before.items() if "/snapshots/" not in k}
+
+    def test_a_file_held_for_writing_ends_the_attempt_and_stays_frozen_when_declined(
+            self, prod, store, source, prepared, tmp_path):
+        """(a) An open read-write connection appears between the snapshots
+        and FREEZE: the attempt ends; the record was written but never
+        completed, so integrity is not proven; declined, it stays frozen and
+        no restart is offered."""
+        candidate = _capable_candidate(prod, store, prepared)
+        held = []
+
+        def hold() -> None:
+            connection = sqlite3.connect(prod.state / "registry" / db_file_name("registry"))
+            connection.execute("SELECT 1").fetchone()
+            held.append(connection)
+
+        try:
+            result = _flow_answering(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t",
+                                     [("[confirm]", None, "v2.0.0"), ("[freeze] folding", hold, None),
+                                      ("[freeze] thaw", None, "n")])
+        finally:
+            for connection in held:
+                connection.close()
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out = result.stdout
+        assert "is held for writing; the outgoing generation is not at rest" in result.stderr
+        assert "[FROZEN]" not in out and "[REHEARSED]" not in out
+        assert "    freeze     integrity not proven for the outgoing generation base:" in out
+        assert "is incomplete: it lists no hashed files" in out
+        assert "proven: every file" not in out
+        assert f"    frozen     the outgoing generation base stays frozen ({_freeze_record(prod)})" in out
+        assert "    restart    " not in out
+        assert _freeze_record(prod).exists()
+        assert json.loads(_freeze_record(prod).read_text(encoding="utf-8"))["complete"] is False
+        assert prod.junctions() == ("r1", None) and not prod.release_lock.exists()
+
+    def test_a_changed_generation_warns_and_thaws_only_on_yes(self, prod, store, source, prepared, tmp_path):
+        """A complete record whose files differ at the end: INTEGRITY WARNING
+        with the file, thawed on y, and only then the restart line. Seam
+        (`_run_seamed_flow`): the release of the handles also changes a file,
+        which no real process can do while they are held."""
+        candidate = _capable_candidate(prod, store, prepared, stop_stub=False)
+        registry = prod.state / "registry" / db_file_name("registry")
+        seam = ("function Exit-GenerationFreeze { foreach ($s in @($script:GenerationFreeze.Handles)) { $s.Dispose() }; "
+                "$script:GenerationFreeze.Handles.Clear(); "
+                "if (-not (Get-Variable -Name Changed -Scope Script -ErrorAction Ignore)) { $script:Changed = $true; "
+                f"[IO.File]::AppendAllText('{registry}', 'x') }} }};")
+        idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
+        result = _run_seamed_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t",
+                                  "v2.0.0\ny\n", idle, seam)
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        out = result.stdout
+        assert "    freeze     INTEGRITY WARNING: the outgoing generation base differs from its freeze record" in out
+        assert "    differs    registry/registry.db: " in out
+        assert f"    freeze     thawed: {_freeze_record(prod)} removed" in out
+        assert f'    restart    & "{prod.root / "gepetto.cmd"}" start   (current is unchanged: releases\\r1)' in out
+        assert not _freeze_record(prod).exists()
+        seen = {item["what"]: item["value"] for item in _receipt(prod)["observations"]}
+        assert (seen["outgoing generation at the end"]["integrity"], seen["outgoing generation at the end"]["thawed"]) == (
+            "DIFFER", True)

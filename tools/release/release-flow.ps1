@@ -33,6 +33,15 @@
       next boundary (before the confirmation, before the snapshots, before
       the cut-over, before release-migrate, before the start).
     * Nothing is restarted, retried, restored or switched back.
+    * A candidate capable of store generations (BL-195,
+      tools\release\store-generations.v1 in its tree) keeps its snapshots
+      where the producer wrote them and FREEZEs the outgoing generation
+      after them (Enter-OutgoingFreeze): the outgoing release folds its
+      stores, the freeze record is written, every file is held read-only
+      until the cut-over call, and the receipt binds the record. An end
+      before the cut-over thaws only a proven freeze, or on y
+      (Resolve-FreezeEnd); a frozen generation gets no restart line. Any
+      other candidate runs this flow exactly as before.
 
     Dot-sourced (`. release-flow.ps1 <args>`) it only defines its functions;
     `Invoke-ReleaseFlow` then runs it. Test seams for what a fixture cannot
@@ -159,6 +168,23 @@ finally:
     con.close()
 print(json.dumps({"integrity": result, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                   "bytes": path.stat().st_size}))
+'@
+
+# FREEZE step 1 (BL-195): every outgoing store folded by the OUTGOING
+# release's own checkpoint_wal (persistence _db, in every release since
+# v1.0.0), on its own interpreter. False for a WAL store SQLite could not
+# fold completely.
+$FOLD_SNIPPET = @'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from Gepetto.persistence import db_registry
+from Gepetto.persistence._db import checkpoint_wal
+out = {}
+for name in db_registry.DEFAULT_DB_REGISTRY:
+    db = Path(db_registry.DEFAULT_DB_REGISTRY[name].db_path)
+    out[name] = {"db": str(db), "folded": bool(checkpoint_wal(db))}
+print(json.dumps(out))
 '@
 
 function Assert-Absolute([string]$What, [string]$Path) {
@@ -315,6 +341,80 @@ function Get-RehearsalScratch($Stores, [string]$Name) {
 function Remove-Scratch([string]$Scratch) {
     Remove-Item -LiteralPath $Scratch -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $Scratch) { [Console]::Error.WriteLine("release: WARNING: the scratch $Scratch was not removed") }
+}
+
+function Enter-OutgoingFreeze($Stores) {
+    <# FREEZE of the outgoing generation (capable candidate only, BL-195),
+       after the snapshots: which generation (a capable outgoing tree: its
+       own generations\<id>; else the base layout), the fold on the outgoing
+       release's interpreter, then Enter-GenerationFreeze (record, handles,
+       at-rest checks, hashes, completed record) and, only then, the
+       receipt's generation block. Throws on every failure. #>
+    $outgoingCapable = Test-StoreGenerationsCapable $script:OutgoingFull
+    $roots = @(@(foreach ($name in $Stores.Keys) {
+        [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName([string]$Stores[$name].db))
+    }) | Select-Object -Unique)
+    if ($roots.Count -ne 1) { throw "the outgoing stores do not lie in one generation ($($roots -join ', '))" }
+    $source = $roots[0]
+    $generation = if ($outgoingCapable) { $script:CurrentId } else { $BASE_GENERATION }
+    if ($outgoingCapable -and ([System.IO.Path]::GetFileName($source) -cne $script:CurrentId -or
+            [System.IO.Path]::GetFileName([System.IO.Path]::GetDirectoryName($source)) -cne 'generations')) {
+        throw "the capable outgoing release releases\$($script:CurrentId) resolves its stores to $source, not to its own generation"
+    }
+    Write-Host "[freeze] folding the outgoing stores on $(Join-Path $script:OutgoingFull '.venv\Scripts\python.exe')"
+    $folded = Read-OutgoingJson 'the fold of the outgoing stores' $FOLD_SNIPPET @()
+    foreach ($name in $Stores.Keys) {
+        if ($folded -isnot [System.Collections.IDictionary] -or -not $folded.ContainsKey($name) -or $folded[$name]['folded'] -ne $true) {
+            throw "the outgoing $name store could not be folded completely: it is not at rest; nothing is frozen"
+        }
+    }
+    $freeze = Enter-GenerationFreeze $script:ProdFull $source $generation $script:Receipt.attempt_id
+    $script:Receipt['generation'] = [ordered]@{ outgoing = $generation; freeze_sha256 = $freeze.Sha256 }
+    Add-Observation 'outgoing generation frozen' ([ordered]@{ generation = $generation; record = $freeze.Path; files = $freeze.Handles.Count; sha256 = $freeze.Sha256 }) "release-common FREEZE on $source"
+    Save-Receipt
+    Write-Host "[FROZEN] $generation ($source): $($freeze.Handles.Count) file(s) held read-only, record $($freeze.Path) (sha256 $($freeze.Sha256))"
+}
+
+function Resolve-FreezeEnd {
+    <# An attempt that froze the outgoing generation and ends before the
+       cut-over call (BL-195): the handles are released, then the record is
+       compared with the files. PROVEN: thawed (the record removed) and said
+       so. DIFFER: INTEGRITY WARNING with every differing file, thawed only on
+       y. NOT_PROVEN (the record missing or incomplete): never called proven,
+       thawed only on y. $script:Thawed says whether the record is gone. #>
+    $freeze = $script:GenerationFreeze
+    if ($null -eq $freeze -or -not $freeze.Written -or $script:CutoverCalled) { return }
+    Exit-GenerationFreeze
+    $seen = Get-FreezeComparison $freeze.Path $freeze.Source $freeze.Generation
+    $thaw = $false
+    switch ($seen.State) {
+        'PROVEN' {
+            Write-Host "    freeze     integrity proven: every file of the outgoing generation $($freeze.Generation) equals its freeze record"
+            $thaw = $true
+        }
+        'DIFFER' {
+            Write-Host "    freeze     INTEGRITY WARNING: the outgoing generation $($freeze.Generation) differs from its freeze record $($freeze.Path):"
+            foreach ($line in $seen.Lines) { Write-Host "    differs    $line" }
+        }
+        default {
+            Write-Host "    freeze     integrity not proven for the outgoing generation $($freeze.Generation):"
+            foreach ($line in $seen.Lines) { Write-Host "    unproven   $line" }
+        }
+    }
+    if (-not $thaw) {
+        $reply = Read-Answer "[freeze] thaw the outgoing generation $($freeze.Generation) anyway (remove $($freeze.Path))? y/yes thaws, anything else keeps it frozen: "
+        $thaw = $null -ne $reply -and $reply -in 'y', 'yes'
+    }
+    if ($thaw) {
+        try {
+            if (Test-Path -LiteralPath $freeze.Path) { Remove-Item -LiteralPath $freeze.Path -Force -ErrorAction Stop }
+            $script:Thawed = $true
+            Write-Host "    freeze     thawed: $($freeze.Path) removed"
+        } catch {
+            Write-Host "    freeze     NOT thawed: $($freeze.Path) could not be removed ($($_.Exception.Message))"
+        }
+    }
+    Add-Observation 'outgoing generation at the end' ([ordered]@{ generation = $freeze.Generation; integrity = $seen.State; differences = @($seen.Lines); thawed = $script:Thawed }) "release-common freeze comparison on $($freeze.Source)"
 }
 
 function Get-ProductionAnswer {
@@ -547,6 +647,13 @@ function Write-StateBlock {
         return , $actions
     }
     if ($current -ceq $script:CurrentId -and ($null -eq $journal -or $journal.step -ceq 'done')) {
+        $freeze = $script:GenerationFreeze
+        if ($null -ne $freeze -and $freeze.Written -and -not $script:Thawed) {
+            # No restart of a frozen generation (BL-195): its record stays until thawed.
+            Write-Host "    frozen     the outgoing generation $($freeze.Generation) stays frozen ($($freeze.Path)); no restart before that record is removed"
+            $actions.Add("the outgoing generation $($freeze.Generation) stays frozen: $($freeze.Path)")
+            return , $actions
+        }
         Write-Host "    restart    $forwarder start   (current is unchanged: releases\$($script:CurrentId))"
         $actions.Add("$forwarder start")
         return , $actions
@@ -623,6 +730,7 @@ function Complete-Attempt([string]$Terminal, [string]$Detail) {
     if ($Terminal -in 'INCOMPLETE', 'FAILED_AFTER_STOP') {
         Write-Host "    diagnosis  $(if ($script:Diagnosis) { $script:Diagnosis } else { $Detail })"
     }
+    Resolve-FreezeEnd
     $actions = Write-StateBlock
     $proven = $script:IdentityProven -and $Terminal -in 'PASS', 'DEGRADED'
     if ($script:WindowOpened -and ($proven -or $script:StopState -eq 'NOT_RUN')) {
@@ -668,6 +776,10 @@ function Invoke-ReleaseFlow {
     $script:MigrationFailed = $false
     $script:ReceiptHalt = $null
     $script:ProdFull = $null
+    $script:Capable = $false
+    $script:GenerationFreeze = $null
+    $script:Thawed = $false
+    $script:CutoverCalled = $false
     try {
         # == leg 1: PREPARED =========================================================
         $script:ProdFull = Assert-Absolute 'ProdRoot' $ProdRoot
@@ -724,6 +836,10 @@ function Invoke-ReleaseFlow {
         }
         if ($identity.production) { Stop-Refused "the candidate reports production=True before any re-point; refusing" }
         Write-Host "[flow] release | OK | tag=$($identity.tag) | commit=$($identity.commit) | rehearsal=$($identity.rehearsal) | root=$($identity.root) | production=False"
+        # Store generations (BL-195) apply to a capable candidate only; any
+        # other candidate runs this flow exactly as before.
+        $script:Capable = Test-StoreGenerationsCapable $candidateFull
+        if ($script:Capable) { Write-Host "[flow] releases\$Tag is capable of store generations: the outgoing generation is frozen after the snapshots" }
         Add-Observation 'candidate identity before the cut-over' $identity "candidate state_root on $(Join-Path $candidateFull '.venv\Scripts\python.exe')"
         $confirmed = Read-OutgoingJson 'the snapshot retention check' $STORES_SNIPPET @()
         $prune = @(Format-Prune $confirmed)
@@ -889,6 +1005,19 @@ function Invoke-ReleaseFlow {
             $path = $Matches['path']
             $verified = Read-OutgoingJson "the verification of $path" $VERIFY_SNIPPET @($path)
             if ($verified.integrity -cne 'ok') { throw "snapshot $path failed integrity_check: $($verified.integrity)" }
+            if ($script:Capable) {
+                # A capable candidate keeps the snapshot where the producer
+                # wrote it: the frozen generation holds it as it is.
+                [void]$done.Add($name)
+                $script:Taken.Add("${name}: $path (integrity ok, $($verified.bytes) bytes, sha256 $($verified.sha256))")
+                $script:Receipt.snapshots.Add([ordered]@{
+                    db = $name; path = $path; integrity = $verified.integrity; bytes = $verified.bytes; sha256 = $verified.sha256
+                    source = "persistence snapshot + PRAGMA integrity_check on $($script:OutgoingFull)"; at = (Get-UtcStamp)
+                })
+                Save-Receipt
+                Write-Host "[snapshot] $($script:Taken[-1])"
+                continue
+            }
             # The verified snapshot leaves the manual pool, so no later manual
             # snapshot's retention can delete it. The rename never overwrites;
             # only the renamed file, proven again, goes into the receipt.
@@ -921,6 +1050,10 @@ function Invoke-ReleaseFlow {
 
         Set-Phase 'SNAPSHOTTED'
         Write-Host "[SNAPSHOTTED] tag=$Tag commit=$Commit"
+        # FREEZE (capable candidate only): from here the outgoing generation
+        # is frozen and held read-only; this flow opens no outgoing store with
+        # SQLite until it ends.
+        if ($script:Capable) { Enter-OutgoingFreeze $confirmed }
 
         # == the final rehearsal and the PL approvals, before the cut-over =========
         # The candidate's release-rehearse reads the receipt's snapshots as
@@ -1002,6 +1135,11 @@ function Invoke-ReleaseFlow {
             $script:Diagnosis = "the receipt check of releases\$Tag $what"
             exit (Complete-Attempt 'FAILED_AFTER_STOP' "the receipt does not carry what the final rehearsal returned; $unchanged")
         }
+        if ($script:Capable) {
+            # Temporary seam (BL-195 WO-4-A): the build stage follows in WO-4-B.
+            $script:Diagnosis = 'BUILD_STAGE_MISSING: this flow cannot yet build the candidate''s store generation'
+            exit (Complete-Attempt 'FAILED_AFTER_STOP' "BUILD_STAGE_MISSING: the store generation of releases\$Tag cannot be built yet; $unchanged")
+        }
 
         # == leg 3: the cut-over ===================================================
         # Every write of this stretch (each snapshot, SNAPSHOTTED, the
@@ -1015,6 +1153,10 @@ function Invoke-ReleaseFlow {
         $pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
         Set-LastCommand "$activate -Tag $Tag -Commit $Commit -ProdRoot $($script:ProdFull)" $candidateFull $null
         Save-Receipt
+        # The frozen generation's handles end immediately before the cut-over
+        # call; from it on, the end handling is the cut-over's.
+        Exit-GenerationFreeze
+        $script:CutoverCalled = $true
         Push-Location -LiteralPath $candidateFull
         try {
             & $pwsh -NoProfile -NonInteractive -File $activate -Tag $Tag -Commit $Commit -ProdRoot $script:ProdFull -ReleaseLock $lock.Token
@@ -1165,6 +1307,7 @@ function Invoke-ReleaseFlow {
         if ($script:ProdFull) { exit (Complete-Attempt $terminal $_.Exception.Message) }
         exit $(if ($refused) { $EXIT_REFUSED } else { $EXIT_FAILED })
     } finally {
+        Exit-GenerationFreeze
         if ($lock) { Remove-Item -LiteralPath $lock.Path -Force -ErrorAction SilentlyContinue }
     }
 }

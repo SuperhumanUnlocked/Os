@@ -11315,6 +11315,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/persistence/tests/test_state_admission.py",
     "Gepetto/persistence/tests/test_state_root.py"
    ]
