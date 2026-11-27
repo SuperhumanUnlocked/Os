@@ -61,6 +61,7 @@ $lock = $null
 try {
     $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
     if (-not (Test-Path -LiteralPath $prodFull -PathType Container)) { Stop-Refused "no ProdRoot at $prodFull" }
+    Assert-ToolTreeCapable
     if (-not $Resume -and $Tag -notmatch $SAFE_NAME) { Stop-Refused "release '$Tag' is not a safe release name ($SAFE_NAME)" }
     if ($Commit -and $Commit -cnotmatch $HEX40) { Stop-Refused "commit '$Commit' is not a full commit id" }
     $token = $ReleaseLock
@@ -87,7 +88,27 @@ try {
     if ($Commit -and ($manifest.tag -cne $Tag -or $manifest.commit -cne $Commit)) {
         Stop-Refused "release $Tag names $($manifest.tag) @ $($manifest.commit), expected $Tag @ $Commit"
     }
-    Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $token
+    # A capable target: its store generation is judged before the journal
+    # intent and its files are held to the fence. Inside a release attempt
+    # (the flow's lock token) it must be the attempt's own valid, unfrozen
+    # generation; outside one (the standalone cut-over) the target must
+    # have stores to return to.
+    $targetGeneration = ''
+    $standalone = -not $ReleaseLock
+    if ($standalone) {
+        $problem = Get-StandaloneTargetProblem $prodFull $Tag
+        if ($problem) { Stop-Refused $problem }
+    }
+    if (Test-StoreGenerationsCapable (Join-Path (Join-Path $prodFull 'releases') $Tag)) {
+        $targetGeneration = Get-GenerationDir (Get-StateRoot $prodFull) $Tag
+        if ($ReleaseLock) {
+            $problem = Get-AttemptTargetProblem $prodFull $Tag $token
+            if ($problem) { Stop-Refused $problem }
+            Write-Host "[target] the store generation $targetGeneration is this attempt's, valid, COMPLETE and not frozen"
+        }
+    }
+    Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $token $targetGeneration
+    $context = if ($standalone) { Enter-StandaloneCutover $prodFull 'activate' $Tag $current } else { $null }
 
     try {
         Start-Cutover $prodFull 'activate' $Tag $current
@@ -96,6 +117,7 @@ try {
         [Console]::Error.WriteLine("activate: the journal $(Get-JournalPath $prodFull) keeps the step; run any release tool again to finish it")
         exit $EXIT_FAILED
     }
+    if ($context) { Complete-StandaloneCutover $context }
     Write-Host "[done] current -> releases\$Tag$(if ($current) { "; previous -> releases\$current" })"
     Write-StartHint $prodFull
     exit $EXIT_OK
@@ -107,5 +129,6 @@ try {
     [Console]::Error.WriteLine("activate: FAILED: $($_.Exception.Message)")
     exit $EXIT_FAILED
 } finally {
+    Exit-GenerationFreeze
     if ($lock) { Remove-Item -LiteralPath $lock.Path -Force -ErrorAction SilentlyContinue }
 }

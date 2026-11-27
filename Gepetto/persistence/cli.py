@@ -7,8 +7,10 @@ Exit-code contract (the startup PowerShell preflight keys on this):
   ``3`` resilience-policy fallback engaged (policy file missing/invalid;
   safe fail-closed default in use). A store path the command may open that
   ``state_root.admit_state_path`` refuses is refused before dispatch with
-  exit ``1`` and a ``NOT_PRODUCTION_ROOT`` line; an admitted productive store
-  that is absent ends a handler with exit ``1`` and a ``STORE_MISSING`` line.
+  exit ``1`` and a refusal line carrying its code (``NOT_PRODUCTION_ROOT``,
+  or a store-generation code); ``release-build`` is admitted only by its own
+  build context; an admitted productive store that is absent ends a handler
+  with exit ``1`` and a ``STORE_MISSING`` line.
 
   - Expected schema version is dynamic, computed via
     ``MigrationRunner.discover_migrations()`` — the migration files on
@@ -25,6 +27,7 @@ import argparse
 import dataclasses
 import getpass
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -59,7 +62,6 @@ from Gepetto.persistence.migration_admission import (
     RELEASE_INSTRUCTION,
     RELEASE_MIGRATION_REQUIRED,
     AdmissionRefused,
-    authorize_release_migration,
     pending_from_copy,
 )
 from Gepetto.persistence.recovery import (
@@ -283,9 +285,10 @@ def _migrate_up_marked(spec: DbSpec, args: argparse.Namespace) -> int:
 
     Version, ``CODE_TOO_OLD`` and ``--dry-run`` come from
     ``pending_from_copy``; the live store is not opened. Pending work refuses
-    with the release instruction (only ``release-migrate`` migrates a
-    productive store). An absent store refuses ``STORE_MISSING`` through the
-    copy read, which ``main`` prints as a refusal line.
+    with the release instruction (a productive store is migrated only in a
+    release's own store generation, by ``release-build``). An absent store
+    refuses ``STORE_MISSING`` through the copy read, which ``main`` prints as
+    a refusal line.
     """
     pending = pending_from_copy(spec.db_path, spec.migrations_dir)
     if pending.version > pending.highest:
@@ -1064,10 +1067,8 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
 
 
 # ==========================================================================
-# Command: release-migrate (the release flow's one productive migration)
+# Release migrations: the build's step 4 (on a generation's target stores)
 # ==========================================================================
-
-RELEASE_MIGRATE_LABEL = "release-migrate"
 
 
 def _reached(spec: DbSpec) -> str:
@@ -1077,39 +1078,25 @@ def _reached(spec: DbSpec) -> str:
         return "v?"
 
 
-def cmd_release_migrate(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
-    """Authorize once for the whole release, then migrate, then add references.
-
-    ``authorize_release_migration`` decides for all registered stores at once
-    (lock, receipt, rehearsal records, targeted live re-checks, inputs,
-    live-vs-snapshot equivalence of the roles it writes); a refusal is raised
-    before any store is touched and ``main`` prints it. Only then are writable
-    toolings composed. Order: the migrations of every authorized role in
-    registry order (a role without versions skips the runner), then the
-    Governance ADDs, then the Registry ADDs (``reference_intake.run_reference_adds``,
-    production toolings, each ID guarded by its authority). The first failure
-    stops the run; every later migration and ID is reported UNTOUCHED. No
-    equivalence check runs after the first mutation. One stdout line per
-    role and per ID; exit 0 only when nothing failed.
-    """
-    label = RELEASE_MIGRATE_LABEL
-    authorities = authorize_release_migration(db_registry, args.release_lock)
-    if not authorities:
-        print(f"{label} | NO-OP | no productive store has pending migrations or reference ADDs")
-        return 0
+def _apply_authorities(label: str, db_registry: Mapping[str, DbSpec],
+                       authorities: Mapping[str, object], emit: Callable[[str], None]) -> bool:
+    """Run the authorized migrations, then the reference ADDs; whether anything
+    failed. The build's step 4, on the generation's target stores; ``emit``
+    receives each line. The first failure stops the run: every later
+    migration and ID is reported UNTOUCHED."""
     failed = False
     for name in db_registry:
         spec = db_registry[name]
         authority = authorities.get(name)
         if authority is None:
-            print(f"{label} | {name} | NO-OP | no pending migrations and no reference ADDs")
+            emit(f"{label} | {name} | NO-OP | no pending migrations and no reference ADDs")
             continue
         if not authority.versions:
             continue  # its change is ADDs only: they follow the migrations
         start = f"v{authority.versions[0] - 1}"
         planned = format_versions(authority.versions)
         if failed:
-            print(f"{label} | {name} | UNTOUCHED | {start} | pending {planned} not started")
+            emit(f"{label} | {name} | UNTOUCHED | {start} | pending {planned} not started")
             continue
         runner = MigrationRunner(
             spec.db_path, spec.migrations_dir,
@@ -1119,15 +1106,16 @@ def cmd_release_migrate(args: argparse.Namespace, db_registry: dict[str, DbSpec]
             applied = runner.migrate_up()
         except (MigrationError, SnapshotError, MarkedStateError, sqlite3.DatabaseError) as error:
             failed = True
-            print(f"{label} | {name} | FAILED | {start} -> {_reached(spec)} reached | "
-                  f"{type(error).__name__}: {error}")
+            emit(f"{label} | {name} | FAILED | {start} -> {_reached(spec)} reached | "
+                 f"{type(error).__name__}: {error}")
             continue
-        print(f"{label} | {name} | APPLIED | {start} -> v{applied[-1]} | {format_versions(applied)}")
-    return 1 if _release_adds(label, db_registry, authorities, failed) else 0
+        emit(f"{label} | {name} | APPLIED | {start} -> v{applied[-1]} | {format_versions(applied)}")
+    return _release_adds(label, db_registry, authorities, failed, emit)
 
 
 def _release_adds(label: str, db_registry: Mapping[str, DbSpec],
-                  authorities: Mapping[str, object], failed: bool) -> bool:
+                  authorities: Mapping[str, object], failed: bool,
+                  emit: Callable[[str], None]) -> bool:
     """Governance ADDs, then Registry ADDs; returns whether anything failed."""
     from Gepetto.persistence.reference_intake import (
         PRODUCTION_TOOLINGS,
@@ -1142,7 +1130,7 @@ def _release_adds(label: str, db_registry: Mapping[str, DbSpec],
             continue
         if failed:
             for item in added:
-                print(f"{label} | {role} | ADD | {item} | {UNTOUCHED}")
+                emit(f"{label} | {role} | ADD | {item} | {UNTOUCHED}")
             continue
         step = run_reference_adds(
             authority, added, governance_db=db_registry["governance"].db_path,
@@ -1150,12 +1138,140 @@ def _release_adds(label: str, db_registry: Mapping[str, DbSpec],
         )
         for outcome in step.outcomes:
             tail = f" | {outcome.code}: {outcome.text}" if outcome.code else ""
-            print(f"{label} | {role} | ADD | {outcome.id} | {outcome.status}{tail}")
+            emit(f"{label} | {role} | ADD | {outcome.id} | {outcome.status}{tail}")
         if step.failed:
             failed = True
             if all(o.code is None for o in step.outcomes):  # every ID added, the check after failed
-                print(f"{label} | {role} | FAILED | {step.failure}")
+                emit(f"{label} | {role} | FAILED | {step.failure}")
     return failed
+
+
+# ==========================================================================
+# Command: release-build (a capable candidate's store generation, before SWITCH)
+# ==========================================================================
+#
+# The candidate builds its own generation under the release lock, as a direct
+# child of the lock holder (``generation_build``): five checks open the
+# context, then the eight steps run. Steps 4-6 are the existing owners' code,
+# exactly as the migration runner, the start preflight and the snapshot
+# command call it, on the TARGET stores. The candidate is not the active
+# release, so the pre-dispatch admission guard does not run for it: its only
+# admission is build admission while its context is open.
+
+RELEASE_BUILD_LABEL = "release-build"
+_BUILD_SNAPSHOT_TAG = "generation"
+
+
+def _build_specs(context, db_registry: Mapping[str, DbSpec]) -> dict[str, DbSpec]:
+    """The generation roles' specs, each store inside ``context.target`` (an
+    original is never an argument of the runner)."""
+    from Gepetto.persistence.generation_build import BUILD_MIGRATION_FAILED, BuildFailed
+    from Gepetto.persistence.store_generation import GENERATION_ROLES
+
+    target = os.path.normcase(str(Path(context.target).resolve()))
+    specs = {}
+    for name in db_registry:
+        spec = db_registry[name]
+        if spec.db_role not in GENERATION_ROLES:
+            continue
+        path = os.path.normcase(str(Path(spec.db_path).resolve()))
+        if not path.startswith(target + os.sep):
+            raise BuildFailed(BUILD_MIGRATION_FAILED, 4, Path(spec.db_path),
+                              f"the {name} store is not inside the target {context.target}")
+        specs[name] = spec
+    return specs
+
+
+def build_steps(db_registry: Mapping[str, DbSpec] | None = None):
+    """Steps 4-6 of ``generation_build.build_generation`` over ``db_registry``
+    (default: the production registry, which resolves the candidate's
+    generation roles into its own generation)."""
+    from Gepetto.persistence.generation_build import BuildSteps
+    from Gepetto.persistence.migration_admission import authorize_build_migration
+
+    registry = _DEFAULT_DB_REGISTRY if db_registry is None else db_registry
+    label = "4 migrate"
+
+    def migrate(context, say) -> bool:
+        specs = _build_specs(context, registry)
+        authorities = authorize_build_migration(specs, context.lock_token, context.identity)
+        if not authorities:
+            say(f"{label} | NO-OP | no target store has pending migrations or reference ADDs")
+            return False
+        return _apply_authorities(label, specs, authorities, say)
+
+    def conform(context, say) -> list[str]:
+        specs = _build_specs(context, registry)
+        policy_result = load_resilience_policy()
+        if policy_result.source == "fallback":
+            return ["the resilience policy is unavailable (hardcoded fallback active)"]
+        findings = []
+        for name in sorted(specs):
+            spec = specs[name]
+            checks, ctx, cleanup = (), None, lambda: None
+            if spec.db_role == "governance" and spec.manifest_path is not None:
+                checks, ctx, cleanup = _startup_semantic(spec, specs)
+            try:
+                result = classify(
+                    spec.db_path, expected_version=_expected_version(spec),
+                    db_role=spec.db_role, schema_owner=spec.schema_owner,
+                    policy=policy_result.policy, db_name=spec.name,
+                    semantic_checks=checks, semantic_context=ctx,
+                )
+            finally:
+                cleanup()
+            say(f"5 conformity | {name} | {result.category.value}")
+            if result.category is not IntegrityCategory.OK:
+                findings.append(f"{name}: {result.failure_class or result.setup_state}: {result.detail}")
+        return findings
+
+    def snapshot(context, say) -> list[str]:
+        specs = _build_specs(context, registry)
+        missing = []
+        for name in sorted(specs):
+            spec = specs[name]
+            snap = produce_validated_snapshot(
+                db_path=spec.db_path, expected_version=_expected_version(spec),
+                db_role=spec.db_role, schema_owner=spec.schema_owner, db_name=spec.name,
+                tag=_BUILD_SNAPSHOT_TAG, reason=RELEASE_BUILD_LABEL,
+            )
+            if snap is None:
+                missing.append(name)
+            else:
+                say(f"6 snapshot | {name} | {snap.name}")
+        return missing
+
+    return BuildSteps(migrate=migrate, conform=conform, snapshot=snapshot)
+
+
+def cmd_release_build(args: argparse.Namespace, db_registry: Mapping[str, DbSpec]) -> int:
+    """Build this capable candidate's store generation (``generation_build``).
+
+    Opens the build context (its five checks refuse through ``main`` as a
+    ``REFUSED`` line, exit 1), runs the eight steps with one line each, closes
+    the context. A fault is one ``FAILED`` line naming its code and step, exit
+    1; the target then stays BUILDING. Exit 0 with a ``COMPLETE`` line. No
+    active-release requirement; a tree that is not capable is refused by the
+    context (``BUILD_IDENTITY_INVALID``).
+    """
+    from Gepetto.persistence.generation_build import (
+        build_generation,
+        open_build_context,
+    )
+
+    label = RELEASE_BUILD_LABEL
+    context = open_build_context(args.release_lock)
+    try:
+        record = build_generation(context, steps=build_steps(db_registry),
+                                  report=lambda line: print(f"{label} | {line}"))
+    except AdmissionRefused as error:
+        print(f"{label} | FAILED | {error.code} | {error.path} {error.detail}", file=sys.stderr)
+        return 1
+    finally:
+        context.close()
+    print(f"{label} | COMPLETE | {record.directory} | {len(record.files)} file(s) | "
+          f"built from {record.built_from}")
+    return 0
 
 
 # ==========================================================================
@@ -1168,12 +1284,11 @@ def _release_adds(label: str, db_registry: Mapping[str, DbSpec],
 # receipt's snapshots as files and works on copies in scratch. The last
 # stdout line is the machine result (one JSON object); every other line is
 # operator text: IDs, keys, portable and placement values, never a binding.
-# `release-receipt-check` (the candidate, before SWITCH) and
-# `release-store-check` (the way back), further below, share the exit codes.
+# `release-receipt-check` (the candidate, before SWITCH), further below, shares the exit codes.
 
 RELEASE_PREVIEW_LABEL = "release-preview"
 RELEASE_REHEARSE_LABEL = "release-rehearse"
-# Exit codes of the release-preview, -rehearse, -receipt-check and -store-check commands.
+# Exit codes of the release-preview, -rehearse and -receipt-check commands.
 RELEASE_CLEAN = 0      # nothing blocks (preview: WARN/INFO only; rehearse: PASS, APPROVAL_REQUIRED, NO-CHANGE)
 RELEASE_BLOCK = 1      # a definite block (preview) or a BLOCK record (rehearse)
 RELEASE_REFUSED = 3    # the command itself refused (bad input); no result but the refusal
@@ -1223,8 +1338,7 @@ def cmd_release_preview(args: argparse.Namespace, db_registry: Mapping[str, DbSp
     placement entry of an introduced ID, or an introduced client without
     authz role (each needed only if production needs the ADD; the rehearsal
     blocks then), a changed existing ID (a possible CONFLICT), a declared
-    intentional loss (asked after the rehearsal), an accepted shipped
-    outgoing artifact whose version label was waived; INFO -- introduced,
+    intentional loss (asked after the rehearsal); INFO -- introduced,
     changed and omitted IDs, the expected
     migrations per role, the device deployment of new profiles at the start.
     Opens no store, writes nothing. Exit 0 / 1 (a BLOCK) / 3 (refused).
@@ -1309,12 +1423,6 @@ def cmd_release_preview(args: argparse.Namespace, db_registry: Mapping[str, DbSp
                           ("omitted", diff.omitted)):
             if ids:
                 emit("INFO", role, f"{kind}: {', '.join(ids)}")
-        accepted = diff.outgoing_label_accepted
-        if accepted is not None:
-            emit("WARN", role, f"OUTGOING_VERSION_LABEL_ACCEPTED: the shipped {accepted.label} artifact "
-                               f"declares schema_version {accepted.declared_version}, its tree's migration "
-                               f"head is {accepted.tree_head} (sha256 {accepted.sha256}); only the version "
-                               "label is waived")
         def described(changes) -> str:
             return ", ".join(f"{c.column} ({c.kind}: {c.outgoing_class} -> {c.candidate_class})" for c in changes)
 
@@ -1588,111 +1696,6 @@ def cmd_release_receipt_check(args: argparse.Namespace, db_registry: Mapping[str
               "approval(s) as the rehearsal returned them")
     _emit_result({"command": label, "ok": not mismatches, "mismatches": mismatches})
     return RELEASE_BLOCK if mismatches else RELEASE_CLEAN
-
-
-RELEASE_STORE_CHECK_LABEL = "release-store-check"
-
-
-def _file_sha256(path: Path) -> str:
-    import hashlib
-
-    digest = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _snapshot_source_problem(spec: DbSpec, snapshot: Path, sha256: str) -> str | None:
-    """Why ``snapshot`` cannot be the restore source of ``spec``, or ``None``:
-    present, the receipt's sha256, ``integrity_check`` and the role's identity
-    stamp -- the last two on a byte copy outside the state root, so the
-    snapshot itself is never opened with SQLite."""
-    from contextlib import closing
-
-    from Gepetto.persistence.identity import verify_identity
-
-    if not snapshot.is_file():
-        return f"snapshot {snapshot} is missing"
-    actual = _file_sha256(snapshot)
-    if actual != sha256:
-        return f"snapshot {snapshot.name} has sha256 {actual}, the receipt names {sha256}"
-    with tempfile.TemporaryDirectory(prefix="gepetto-store-check-") as tmp:
-        copy = Path(tmp) / snapshot.name
-        shutil.copyfile(snapshot, copy)
-        try:
-            with closing(connect_read(copy)) as conn:
-                integrity = [str(r[0]) for r in conn.execute("PRAGMA integrity_check").fetchall()]
-        except sqlite3.DatabaseError as error:
-            return f"snapshot {snapshot.name} is not readable: {error}"
-        if integrity != ["ok"]:
-            return f"snapshot {snapshot.name} fails integrity_check: {'; '.join(integrity[:3])}"
-        identity = verify_identity(copy, expected_role=spec.db_role, expected_owner=spec.schema_owner)
-        if not identity.ok:
-            return (f"snapshot {snapshot.name} is not a {spec.db_role}/{spec.schema_owner} store "
-                    f"({identity.state.value}: {identity.reason})")
-    return None
-
-
-def _restored_store_problem(spec: DbSpec, sha256: str) -> str | None:
-    """Why the live store of ``spec`` is not its snapshot's bytes, or ``None``.
-    Reads the file's bytes only: no SQLite open, and a WAL beside it means the
-    file alone is not the store's content."""
-    db = Path(spec.db_path)
-    if not db.is_file():
-        return f"{db} is missing"
-    for suffix in ("-wal", "-journal"):
-        if db.with_name(db.name + suffix).exists():
-            return f"{db.name}{suffix} exists beside the store; its file bytes are not its content"
-    actual = _file_sha256(db)
-    if actual != sha256:
-        return f"{db.name} has sha256 {actual}, its snapshot {sha256}"
-    return None
-
-
-def cmd_release_store_check(args: argparse.Namespace, db_registry: Mapping[str, DbSpec]) -> int:
-    """The way back's two proofs over a release receipt's stop-state snapshots.
-
-    ``--sources`` (before the first restore): every registered role has one
-    snapshot in the receipt, present, with the receipt's sha256, passing
-    ``integrity_check`` and carrying the role's identity stamp (both on a byte
-    copy). ``--restored`` (after the restores): every live store file equals
-    its snapshot's sha256, with no ``-wal``/``-journal`` beside it. Opens no
-    live store with SQLite, writes nothing. One line
-    ``release-store-check | <db> | OK|FAIL | <detail>`` per role, a verdict
-    line, then one JSON line. Exit 0 every role passes, 1 one fails, 3 refused.
-    """
-    label = RELEASE_STORE_CHECK_LABEL
-    phase = "sources" if args.sources else "restored"
-    try:
-        receipt = json.loads(Path(args.receipt).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError) as error:
-        return _release_refusal(label, "RECEIPT_UNREADABLE", f"{args.receipt}: {error}")
-    entries = receipt.get("snapshots") if isinstance(receipt, dict) else None
-    if not isinstance(entries, list):
-        return _release_refusal(label, "RECEIPT_UNREADABLE", f"{args.receipt}: no snapshots list")
-    by_db: dict[str, list[dict]] = {}
-    for entry in entries:
-        if isinstance(entry, dict) and isinstance(entry.get("db"), str):
-            by_db.setdefault(entry["db"], []).append(entry)
-    roles = []
-    for name in db_registry:
-        found = by_db.get(name, [])
-        entry = found[0] if len(found) == 1 else None
-        if entry is None or not isinstance(entry.get("path"), str) or not isinstance(entry.get("sha256"), str):
-            problem = f"the receipt names {len(found)} usable snapshot(s) for {name}, expected one"
-        elif phase == "sources":
-            problem = _snapshot_source_problem(db_registry[name], Path(entry["path"]), entry["sha256"])
-        else:
-            problem = _restored_store_problem(db_registry[name], entry["sha256"])
-        ok = problem is None
-        detail = (f"{entry['path']} sha256 {entry['sha256']}" if ok else problem)
-        print(f"{label} | {name} | {'OK' if ok else 'FAIL'} | {detail}")
-        roles.append({"db": name, "ok": ok, "detail": detail})
-    passed = all(r["ok"] for r in roles)
-    print(f"{label} | VERDICT | {'PASS' if passed else 'FAIL'} | {phase}")
-    _emit_result({"command": label, "phase": phase, "passed": passed, "roles": roles})
-    return RELEASE_CLEAN if passed else RELEASE_BLOCK
 
 
 # ==========================================================================
@@ -2167,8 +2170,8 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         description=(
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
             "resilience-policy-check, export-baseline, recover, preflight, "
-            "release-identity, release-migrate, release-preview, release-rehearse, "
-            "release-receipt-check, release-store-check, lane-provision, "
+            "release-identity, release-build, release-preview, release-rehearse, "
+            "release-receipt-check, lane-provision, "
             "snapshot. "
             "Operates on system databases (Charter KR-18)."
         ),
@@ -2402,27 +2405,24 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         ),
     )
 
-    # --- release-migrate --------------------------------------------------
-    p_release_migrate = subparsers.add_parser(
-        RELEASE_MIGRATE_LABEL,
-        help="Migrate the productive stores of this release and add its "
-             "reference IDs (release flow only).",
+    # --- release-build ----------------------------------------------------
+    p_release_build = subparsers.add_parser(
+        RELEASE_BUILD_LABEL,
+        help="Build this capable candidate's store generation (release flow only).",
         description=(
-            "Authorize once against the release lock, its receipt and the "
-            "rehearsal records, re-check what the release depends on and "
-            "prove every store it writes equals its snapshot; then migrate "
-            "every pending store in registry order with a pre-migration "
-            "snapshot, then add the release's Governance clients, then its "
-            "Registry profiles. Stops at the first failure; one line per "
-            "store and per added ID. Exit 0 when nothing failed."
+            "Before SWITCH, under the release lock: copy the frozen source "
+            "into this release's own generation, migrate and add references "
+            "there, check conformity, take one snapshot per role, and record "
+            "it COMPLETE. One line per step; exit 0 COMPLETE, 1 refused or "
+            "failed (the generation then stays BUILDING)."
         ),
     )
-    p_release_migrate.add_argument(
+    p_release_build.add_argument(
         "--release-lock", required=True, metavar="TOKEN",
         help="The token of the release lock this run belongs to.",
     )
 
-    # --- release-preview / -rehearse / -receipt-check / -store-check -------
+    # --- release-preview / -rehearse / -receipt-check -----------------------
     p_preview = subparsers.add_parser(
         RELEASE_PREVIEW_LABEL,
         help="What this release would change, from the two release trees and the instance files.",
@@ -2465,21 +2465,6 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     p_receipt_check.add_argument("--receipt", required=True, metavar="FILE", help="The release receipt.")
     p_receipt_check.add_argument("--rehearsal-result", required=True, metavar="FILE",
                                  help="The JSON line release-rehearse printed last.")
-    p_store_check = subparsers.add_parser(
-        RELEASE_STORE_CHECK_LABEL,
-        help="The way back's proofs over a release receipt's stop-state snapshots.",
-        description=(
-            "--sources: every registered role's snapshot in the receipt is present, has "
-            "the receipt's sha256, passes integrity_check and carries the role's stamp. "
-            "--restored: every live store file equals its snapshot's sha256. Opens no "
-            "live store with SQLite, writes nothing. Exit 0 pass, 1 fail, 3 refused."
-        ),
-    )
-    p_store_check.add_argument("--receipt", required=True, metavar="FILE", help="The release receipt.")
-    phase = p_store_check.add_mutually_exclusive_group(required=True)
-    phase.add_argument("--sources", action="store_true", help="Prove the snapshots before the first restore.")
-    phase.add_argument("--restored", action="store_true", help="Prove each live store equals its snapshot.")
-
     # --- lane-provision ---------------------------------------------------
     p_lane = subparsers.add_parser(
         LANE_PROVISION_LABEL,
@@ -2572,11 +2557,10 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     p_recover.set_defaults(func=cmd_recover)
     p_preflight.set_defaults(func=cmd_preflight)
     p_release.set_defaults(func=cmd_release_identity)
-    p_release_migrate.set_defaults(func=cmd_release_migrate)
+    p_release_build.set_defaults(func=cmd_release_build)
     p_preview.set_defaults(func=cmd_release_preview)
     p_rehearse.set_defaults(func=cmd_release_rehearse)
     p_receipt_check.set_defaults(func=cmd_release_receipt_check)
-    p_store_check.set_defaults(func=cmd_release_store_check)
     p_lane.set_defaults(func=cmd_lane_provision)
     p_snapshot.set_defaults(func=cmd_snapshot)
     p_restore.set_defaults(func=cmd_restore)
@@ -2594,16 +2578,15 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
 # write-free: `connect_read` is an ordinary `sqlite3.connect` (no `mode=ro`),
 # and the last connection to a WAL DB folds the `-wal` into the file and
 # deletes the sidecars on close. `status` and every `--dry-run` are guarded
-# for that reason, not only the commands that mean to write. The four release
+# for that reason, not only the commands that mean to write. The three release
 # commands open no live store either: `release-preview` reads two release
 # trees and the instance files, `release-rehearse` reads the receipt's
 # snapshots as bytes and opens only its own copies in scratch (refused under a
-# productive marker by the rehearsal itself), `release-receipt-check` reads
-# JSON files, and `release-store-check` hashes store bytes and opens only byte
-# copies of the snapshots with SQLite.
+# productive marker by the rehearsal itself), and `release-receipt-check`
+# reads JSON files.
 WRITE_FREE_COMMANDS = frozenset({
     "release-identity", "resilience-policy-check", RELEASE_PREVIEW_LABEL, RELEASE_REHEARSE_LABEL,
-    RELEASE_RECEIPT_CHECK_LABEL, RELEASE_STORE_CHECK_LABEL,
+    RELEASE_RECEIPT_CHECK_LABEL,
 })
 
 
@@ -2639,7 +2622,7 @@ def admission_refusal(
     Guards the CLI before any handler runs; a direct library call is guarded
     by the framework opens themselves. Nothing is cached.
     """
-    if args.command in WRITE_FREE_COMMANDS:
+    if args.command in WRITE_FREE_COMMANDS or args.command == RELEASE_BUILD_LABEL:
         return None
     for path in touched_store_paths(args, db_registry):
         try:
@@ -2675,7 +2658,8 @@ def main(
         part for part in (args.command, getattr(args, "migrate_command", None))
         if part
     )
-    # One guard for every handler, before any store is touched.
+    # One guard for every handler, before any store is touched. release-build
+    # is admitted only by its own build context (opened by its handler).
     refusal = admission_refusal(args, registry)
     if refusal is not None:
         print(

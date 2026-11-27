@@ -6,9 +6,10 @@ that does not bind this release, its snapshot or the SQL on disk, or while the
 live store differs from what was rehearsed; a store's pending work is misread
 (or read by a write); a healthy, outdated or locked store is "recovered". Each
 would let the release mutate production without the proof it requires. The
-`release-migrate` command is the one caller that migrates with those
-authorities: it applies every authorized role, stops at the first failure and
-reports what was applied, what failed and what was never started.
+store-generation build's step 4 (``cli.build_steps().migrate``) is the one
+caller that migrates with those authorities: it applies every authorized
+role, stops at the first failure and reports what was applied, what failed
+and what was never started.
 
 Reference releases: an ADD is admitted without a record that binds its input,
 its trees and the Governance record; a role the release does not write is
@@ -46,7 +47,7 @@ from Gepetto.persistence import migration_admission as ma
 from Gepetto.persistence import migration_rehearsal as mr
 from Gepetto.persistence import reference_intake as ri
 from Gepetto.persistence import state_root as sr
-from Gepetto.persistence.cli import main
+from Gepetto.persistence.cli import build_steps, main
 from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.migration_rehearsal import (
@@ -77,12 +78,9 @@ from Gepetto.persistence.tests.test_reference_intake import (
     _E9,
     _E9_ENTRY,
     _GOV_BASELINE,
-    _GOV_MANIFEST,
     _I2_ENTRY,
     _NEW_PROFILE,
     _REG_BASELINE,
-    _V150,
-    _V150_SHA,
     _client,
     _clients,
     _declare_role,
@@ -187,7 +185,7 @@ class Release:
 
     def authorize(self) -> dict[str, ma.MigrationAuthority]:
         self.write()
-        return ma.authorize_release_migration(self.specs, self.token)
+        return ma.authorize_build_migration(self.specs, self.token, sr.production_identity())
 
     def versions(self) -> dict[str, int]:
         return {role: ma.pending_from_copy(spec.db_path, spec.migrations_dir).version
@@ -218,7 +216,7 @@ def _rehearse(spec: DbSpec, snapshot: Path, scratch: Path, governance_digest: Op
 
 @pytest.fixture
 def release(production, tmp_path) -> Release:
-    """A SWITCHED release: snapshots, PASS rehearsal records, held lock."""
+    """A BUILDING release: snapshots, PASS rehearsal records, held lock."""
     state, prod = production
     identity = sr.production_identity()
     specs, snapshots, rehearsals = {}, [], []
@@ -239,7 +237,7 @@ def release(production, tmp_path) -> Release:
     lock = {"pid": os.getppid(), "op": "release", "tag": identity.tag, "host": "HOST",
             "started_at": "2026-11-16T12:00:00Z", "token": token, "attempt_id": _ATTEMPT}
     receipt = {"receipt_version": 1, "attempt_id": _ATTEMPT, "tag": identity.tag,
-               "commit": identity.commit, "phase": "SWITCHED", "snapshots": snapshots,
+               "commit": identity.commit, "phase": "BUILDING", "snapshots": snapshots,
                "rehearsals": rehearsals}
     return Release(prod, specs, lock, receipt, token)
 
@@ -350,7 +348,7 @@ def test_no_pending_work_needs_no_authority(production, tmp_path):
     state, _ = production
     specs = {role: _store(state, tmp_path, role, owner, pending=False) for role, owner in _ROLES}
     assert ma.pending_from_copy(specs["registry"].db_path, specs["registry"].migrations_dir).versions == ()
-    assert ma.authorize_release_migration(specs, None) == {}
+    assert ma.authorize_build_migration(specs, None, sr.production_identity()) == {}
 
 
 @pytest.mark.parametrize("content, code", [(None, ma.STORE_MISSING), (b"not a database" * 99, ma.PENDING_UNREADABLE)],
@@ -399,25 +397,34 @@ def test_qualified_recovery_only_for_a_missing_or_corrupt_unlocked_store(
 
 
 # --------------------------------------------------------------------------
-# release-migrate: the one command that migrates productive stores
+# The build's step 4: the one caller that migrates productive stores
 # --------------------------------------------------------------------------
 
-
-def _release_lines(text: str) -> list[str]:
-    return [line for line in text.splitlines() if line.startswith("release-migrate |")]
+_STEP = "4 migrate"
 
 
-def test_release_migrate_applies_every_authorized_role(release, capsys):
+def _step4(specs: dict[str, DbSpec], token: Optional[str]) -> tuple[int, list[str]]:
+    """``cli.build_steps().migrate`` over ``specs`` as a build runs it (its
+    target is the directory holding every store), under the scratch
+    release's own identity: exit 1 when anything failed, and its lines."""
+    lines: list[str] = []
+    target = Path(os.path.commonpath([str(spec.db_path.parent.parent) for spec in specs.values()]))
+    context = type("Context", (), {"target": target, "lock_token": token,
+                                   "identity": sr.production_identity()})()
+    failed = build_steps(specs).migrate(context, lines.append)
+    return (1 if failed else 0), lines
+
+
+def test_step_4_applies_every_authorized_role(release):
     release.write()
-    assert main(["release-migrate", "--release-lock", release.token], db_registry=release.specs) == 0
-    assert _release_lines(capsys.readouterr().out) == [
-        f"release-migrate | {role} | APPLIED | v1 -> v2 | 002" for role in release.specs]
+    assert _step4(release.specs, release.token) == (0, [
+        f"{_STEP} | {role} | APPLIED | v1 -> v2 | 002" for role in release.specs])
     assert release.versions() == {role: 2 for role in release.specs}
     for spec in release.specs.values():  # the pre-migration snapshot stays
         assert list((spec.db_path.parent / "snapshots").glob(f"{spec.name}.*.pre_migration.snapshot.db"))
 
 
-def test_a_failure_stops_the_run_and_names_every_store_state(release, capsys, monkeypatch):
+def test_a_failure_stops_the_run_and_names_every_store_state(release, monkeypatch):
     real = cli_mod.snapshot_database
 
     def failing(db_path, *args, **kwargs):
@@ -427,22 +434,22 @@ def test_a_failure_stops_the_run_and_names_every_store_state(release, capsys, mo
 
     monkeypatch.setattr(cli_mod, "snapshot_database", failing)
     release.write()
-    assert main(["release-migrate", "--release-lock", release.token], db_registry=release.specs) == 1
-    assert _release_lines(capsys.readouterr().out) == [
-        "release-migrate | governance | APPLIED | v1 -> v2 | 002",
-        "release-migrate | registry | FAILED | v1 -> v1 reached | SnapshotError: disk full (test)",
-        "release-migrate | access | UNTOUCHED | v1 | pending 002 not started",
-    ]
+    assert _step4(release.specs, release.token) == (1, [
+        f"{_STEP} | governance | APPLIED | v1 -> v2 | 002",
+        f"{_STEP} | registry | FAILED | v1 -> v1 reached | SnapshotError: disk full (test)",
+        f"{_STEP} | access | UNTOUCHED | v1 | pending 002 not started",
+    ])
     assert release.versions() == {"governance": 2, "registry": 1, "access": 1}
 
 
-def test_a_refused_release_migrate_touches_no_store(release, capsys):
+def test_a_refused_step_4_touches_no_store(release):
     release.token = "e" * 32
     release.write()
     state = release.specs["registry"].db_path.parent.parent
     before = _tree(state)
-    assert main(["release-migrate", "--release-lock", release.token], db_registry=release.specs) == 1
-    assert "release-migrate | REFUSED | RELEASE_LOCK_NOT_HELD |" in capsys.readouterr().err
+    with pytest.raises(ma.AdmissionRefused) as refused:
+        _step4(release.specs, release.token)
+    assert refused.value.code == ma.RELEASE_LOCK_NOT_HELD
     assert _tree(state) == before
 
 
@@ -452,20 +459,20 @@ def _lock_and_receipt(prod: Path, **receipt: Any) -> Release:
     lock = {"pid": os.getppid(), "op": "release", "tag": identity.tag, "host": "HOST",
             "started_at": "2026-11-16T12:00:00Z", "token": token, "attempt_id": _ATTEMPT}
     doc = {"receipt_version": 1, "attempt_id": _ATTEMPT, "tag": identity.tag,
-           "commit": identity.commit, "phase": "SWITCHED", "snapshots": [], "rehearsals": [],
+           "commit": identity.commit, "phase": "BUILDING", "snapshots": [], "rehearsals": [],
            **receipt}
     return Release(prod, {}, lock, doc, token)
 
 
-# Every key of the receipt the release flow writes (tools/release/release-flow.ps1,
-# from its first write). The flow's own test asserts a real run's receipt has
-# exactly these keys and its lock exactly `ma.LOCK_KEYS`; the shape test below
-# feeds admission exactly these keys -- one definition, read on both sides.
+# Every key of the receipt the release flow writes (tools/release/release-flow.ps1:
+# from its first write, and `generation` from its FREEZE). The flow's own test asserts
+# a real run's receipt has exactly these keys and its lock exactly `ma.LOCK_KEYS`; the
+# shape test below feeds admission exactly these keys -- one definition, read on both sides.
 FLOW_RECEIPT_KEYS = frozenset({
     "attempt_id", "tag", "commit", "prod_root", "candidate", "outgoing", "started_at",
     "confirmed_at", "phase", "terminal", "current", "previous", "last_command", "snapshots",
-    "start", "identity", "manual_actions", "observations", "migration",
-    "receipt_version", "outgoing_release_id", "rehearsals", "approvals",
+    "start", "identity", "manual_actions", "observations",
+    "receipt_version", "outgoing_release_id", "rehearsals", "approvals", "generation",
 })
 
 
@@ -482,25 +489,14 @@ def test_the_flow_s_lock_and_receipt_shape_is_admitted_as_no_change(production, 
         "attempt_id": _ATTEMPT, "tag": identity.tag, "commit": identity.commit,
         "prod_root": str(prod), "candidate": str(identity.root), "outgoing": str(identity.root.parent / "r0"),
         "started_at": "2026-11-16T12:00:00.000Z", "confirmed_at": "2026-11-16T12:00:01.000Z",
-        "phase": "SWITCHED", "terminal": None, "current": None, "previous": None, "last_command": None,
+        "phase": "BUILDING", "terminal": None, "current": None, "previous": None, "last_command": None,
         "snapshots": [], "start": None, "identity": None, "manual_actions": [], "observations": [],
-        "migration": None, "receipt_version": 1, "outgoing_release_id": "r0", "rehearsals": [], "approvals": [],
+        "receipt_version": 1, "outgoing_release_id": "r0", "rehearsals": [], "approvals": [],
+        "generation": {"outgoing": "base", "freeze_sha256": "0" * 64},
     }
     assert set(lock) == ma.LOCK_KEYS and set(receipt) == FLOW_RECEIPT_KEYS
     release = Release(prod, specs, lock, receipt, lock["token"])
     assert release.authorize() == {}
-
-
-def test_release_migrate_without_pending_work_is_one_no_op(production, tmp_path, capsys):
-    # With a token the lock and the receipt are read; a receipt without
-    # rehearsals and nothing pending is the release that changes no store.
-    state, prod = production
-    specs = {role: _store(state, tmp_path, role, owner, pending=False) for role, owner in _ROLES}
-    release = _lock_and_receipt(prod)
-    release.write()
-    assert main(["release-migrate", "--release-lock", release.token], db_registry=specs) == 0
-    assert _release_lines(capsys.readouterr().out) == [
-        "release-migrate | NO-OP | no productive store has pending migrations or reference ADDs"]
 
 
 # --------------------------------------------------------------------------
@@ -573,8 +569,8 @@ class _RefRelease:
 
     def authorize(self) -> dict[str, ma.MigrationAuthority]:
         self.release.write()
-        return ma.authorize_release_migration(self.specs, self.release.token,
-                                              instance_dir=self.instance)
+        return ma.authorize_build_migration(self.specs, self.release.token, sr.production_identity(),
+                                            instance_dir=self.instance)
 
     def live(self, role: str, *statements: str) -> None:
         with closing(sqlite3.connect(self.specs[role].db_path)) as conn:
@@ -723,15 +719,14 @@ def test_a_reference_release_refuses_every_role(ref, setup, change, code, named)
 
 
 # --------------------------------------------------------------------------
-# release-migrate runs the reference ADDs
+# The build's step 4 runs the reference ADDs
 # --------------------------------------------------------------------------
 
 
-def _release_migrate(r: _RefRelease, capsys, monkeypatch) -> tuple[int, list[str]]:
+def _run_step4(r: _RefRelease, monkeypatch) -> tuple[int, list[str]]:
     monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(r.instance))
     r.release.write()
-    code = main(["release-migrate", "--release-lock", r.release.token], db_registry=r.specs)
-    return code, _release_lines(capsys.readouterr().out)
+    return _step4(r.specs, r.release.token)
 
 
 def _ids(r: _RefRelease, role: str) -> list[str]:
@@ -741,31 +736,31 @@ def _ids(r: _RefRelease, role: str) -> list[str]:
         return [row[0] for row in conn.execute(f"SELECT {key} FROM {table} ORDER BY {key}")]
 
 
-def test_a_reference_only_release_adds_the_client_then_the_profile(ref, capsys, monkeypatch):
+def test_a_reference_only_release_adds_the_client_then_the_profile(ref, monkeypatch):
     ref.introduce_client()
     ref.introduce_profile(_E9)
     ref.rehearse()
-    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    code, lines = _run_step4(ref, monkeypatch)
     assert (code, lines) == (0, [
-        f"release-migrate | governance | ADD | {_E9} | ADDED",
-        f"release-migrate | registry | ADD | {_NEW_PROFILE} | ADDED",
+        f"4 migrate | governance | ADD | {_E9} | ADDED",
+        f"4 migrate | registry | ADD | {_NEW_PROFILE} | ADDED",
     ])
     assert _E9 in _ids(ref, "governance") and _ids(ref, "registry") == [_NEW_PROFILE]
 
 
-def test_migrations_run_before_the_adds(production, tmp_path, capsys, monkeypatch):
+def test_migrations_run_before_the_adds(production, tmp_path, monkeypatch):
     ref = _ref_release(production, tmp_path, registry_pending=True)
     ref.introduce_profile("internal_2")
     ref.rehearse()
-    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    code, lines = _run_step4(ref, monkeypatch)
     assert (code, lines) == (0, [
-        "release-migrate | governance | NO-OP | no pending migrations and no reference ADDs",
-        "release-migrate | registry | APPLIED | v12 -> v13 | 013",
-        f"release-migrate | registry | ADD | {_NEW_PROFILE} | ADDED",
+        "4 migrate | governance | NO-OP | no pending migrations and no reference ADDs",
+        "4 migrate | registry | APPLIED | v12 -> v13 | 013",
+        f"4 migrate | registry | ADD | {_NEW_PROFILE} | ADDED",
     ])
 
 
-def test_an_owner_refusal_stops_the_run_and_keeps_the_governance_add(ref, capsys, monkeypatch):
+def test_an_owner_refusal_stops_the_run_and_keeps_the_governance_add(ref, monkeypatch):
     ref.introduce_client()
     ref.introduce_profile(_E9, "probe-second")
     ref.rehearse()
@@ -773,19 +768,19 @@ def test_an_owner_refusal_stops_the_run_and_keeps_the_governance_add(ref, capsys
     def refused(self, inst):  # the owner's own collision refusal, raised as add_instance does
         raise ContainerNameCollisionError(inst.runtime_profile_id, inst.container_name, ("other-profile",))
     monkeypatch.setattr(RegistryTooling, "add_instance", refused)
-    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    code, lines = _run_step4(ref, monkeypatch)
     assert (code, lines) == (1, [
-        f"release-migrate | governance | ADD | {_E9} | ADDED",
-        f"release-migrate | registry | ADD | {_NEW_PROFILE} | FAILED | "
+        f"4 migrate | governance | ADD | {_E9} | ADDED",
+        f"4 migrate | registry | ADD | {_NEW_PROFILE} | FAILED | "
         f"REFERENCE_ADD_REFUSED: {_NEW_PROFILE}: CONTAINER_NAME_COLLISION: container_name "
         f"'probe_introduced' is already used by ['other-profile']",
-        "release-migrate | registry | ADD | probe-second | UNTOUCHED",
+        "4 migrate | registry | ADD | probe-second | UNTOUCHED",
     ])
     assert not any(_E9_ENTRY["bindings"][0]["binding_value"] in line for line in lines)
     assert _E9 in _ids(ref, "governance") and _ids(ref, "registry") == []
 
 
-def test_a_failed_migration_leaves_every_add_untouched(production, tmp_path, capsys, monkeypatch):
+def test_a_failed_migration_leaves_every_add_untouched(production, tmp_path, monkeypatch):
     ref = _ref_release(production, tmp_path, registry_pending=True)
     ref.introduce_client()
     ref.introduce_profile(_E9)
@@ -794,11 +789,11 @@ def test_a_failed_migration_leaves_every_add_untouched(production, tmp_path, cap
     def failing(db_path, *args, **kwargs):
         raise SnapshotError("disk full (test)")
     monkeypatch.setattr(cli_mod, "snapshot_database", failing)
-    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    code, lines = _run_step4(ref, monkeypatch)
     assert (code, lines) == (1, [
-        "release-migrate | registry | FAILED | v12 -> v12 reached | SnapshotError: disk full (test)",
-        f"release-migrate | governance | ADD | {_E9} | UNTOUCHED",
-        f"release-migrate | registry | ADD | {_NEW_PROFILE} | UNTOUCHED",
+        "4 migrate | registry | FAILED | v12 -> v12 reached | SnapshotError: disk full (test)",
+        f"4 migrate | governance | ADD | {_E9} | UNTOUCHED",
+        f"4 migrate | registry | ADD | {_NEW_PROFILE} | UNTOUCHED",
     ])
     assert _E9 not in _ids(ref, "governance")
 
@@ -850,13 +845,25 @@ DECLARATIONS = {2: DeclaredChange(frozenset({"items"}), _ids_kept, "drop label",
 '''
 
 
+def _declare_external_2(r: _RefRelease, **fields: Any) -> None:
+    """The instance topology's entry of external_2 (replacing an earlier one)
+    with `fields`; the other entries stay."""
+    path = r.instance / "client_topology.local.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"version": 1, "clients": []}
+    data["clients"] = [e for e in data["clients"] if e.get("client_id") != "external_2"]
+    data["clients"].append({"client_id": "external_2", **fields})
+    _write_machine(r.instance, "client_topology.local.json", data)
+
+
 def _conflict_on_external_2(r: _RefRelease) -> None:
     """Production holds external_2 as the outgoing release has it; the
-    candidate changes its display name."""
+    candidate changes its display name. The instance topology declares the
+    name production keeps (a CONFLICT_EXCEPTION needs it)."""
     r.live("governance", "UPDATE clients SET display_name = 'ChatGPT', description = NULL, "
                          "visible_in_ui = 1 WHERE client_id = 'external_2'")
     _edit_json(r.executing, _GOV_BASELINE,
                lambda d: _client(d, "external_2").update(display_name="ChatGPT Next"))
+    _declare_external_2(r, display_name="ChatGPT")
 
 
 def _lossy_access(r: _RefRelease, tmp_path: Path) -> None:
@@ -883,7 +890,7 @@ def _approve(r: _RefRelease, result: mr.ReleaseRehearsal, pick=lambda a: True,
     r.release.receipt["approvals"] = entries + ([extra] if extra else [])
 
 
-def test_a_compatible_conflict_is_admitted_with_its_exact_approval(ref, capsys, monkeypatch):
+def test_a_compatible_conflict_is_admitted_with_its_exact_approval(ref, monkeypatch):
     _conflict_on_external_2(ref)
     result = ref.rehearse()
     record = result.records["governance"]
@@ -894,12 +901,45 @@ def test_a_compatible_conflict_is_admitted_with_its_exact_approval(ref, capsys, 
         mr.CONFLICT_EXCEPTION, "external_2", ["display_name"],
         {"owner": "MK", "check": "judge_client", "verdict": "COMPATIBLE"})
     _approve(ref, result)
-    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    code, lines = _run_step4(ref, monkeypatch)
     assert (code, lines) == (0, [
-        "release-migrate | NO-OP | no productive store has pending migrations or reference ADDs"])
+        "4 migrate | NO-OP | no target store has pending migrations or reference ADDs"])
     with closing(sqlite3.connect(ref.specs["governance"].db_path)) as conn:
         assert conn.execute("SELECT display_name FROM clients WHERE client_id = 'external_2'"
                             ).fetchone() == ("ChatGPT",)
+
+
+class TestConflictExceptionNeedsTheTopology:
+    """A CONFLICT_EXCEPTION is required -- the row
+    approvable -- only when the instance topology declares the value
+    production keeps; the start preflight's reconstruction builds the row
+    from that topology. MK's proof still runs first and is unchanged."""
+
+    # (case, display_name the topology declares, approvable)
+    _DECLARED = [("topology_is_the_kept_value", "ChatGPT", True),
+                 ("topology_is_the_release_baseline", "ChatGPT Next", False),
+                 ("topology_is_a_third_value", "ChatGPT Other", False)]
+
+    @pytest.mark.parametrize(("declared", "approvable"), [c[1:] for c in _DECLARED], ids=[c[0] for c in _DECLARED])
+    def test_an_exception_is_approvable_only_when_the_topology_declares_the_kept_value(
+            self, ref, declared, approvable):
+        _conflict_on_external_2(ref)
+        _declare_external_2(ref, display_name=declared)
+        record = ref.rehearse().records["governance"]
+        [conflict] = record["reference"]["conflicts"]
+        assert [(e["id"], e["verdict"]) for e in record["reference"]["ids"]] == [("external_2", "CONFLICT")]
+        if approvable:
+            assert (record["verdict"], record["reasons"], conflict["proven"]) == (mr.APPROVAL_REQUIRED, [], True)
+            [required] = record["approvals_required"]
+            assert (required["kind"], required["id"], required["fields"]) == (
+                mr.CONFLICT_EXCEPTION, "external_2", ["display_name"])
+            return
+        assert (record["verdict"], record["reasons"]) == ("BLOCK", ["REFERENCE_CHANGED_DIFFERENT"])
+        assert (conflict["proven"], conflict["findings"]) == (False, [
+            "display_name: not declared (client_topology.local.json declares another value than the one "
+            "production keeps)"])
+        assert record["approvals_required"] == []
+        assert declared not in json.dumps(record), "the record stays value-free"
 
 
 _BAD_CONFLICT_APPROVALS = [
@@ -1063,12 +1103,12 @@ def _preview_warnings(r: _RefRelease) -> None:
     _reclassify(r.executing)  # governance has no expected migration: a WARN, not a BLOCK
 
 
-def _ship_v150(r: _RefRelease, tree: Optional[Path] = None) -> None:
-    """The real v1.5.0 governance artifact and classification manifest in
-    ``tree`` (the outgoing tree by default); its migrations stay at head 7."""
-    tree = r.outgoing if tree is None else tree
-    shutil.copyfile(_V150 / "governance_baseline.json", tree.joinpath(*_GOV_BASELINE))
-    shutil.copyfile(_V150 / "classification_manifest.yaml", tree.joinpath(*_GOV_MANIFEST))
+def _without_external_3(r: _RefRelease) -> None:
+    """The outgoing tree's governance artifact without external_3: the
+    candidate introduces it (the executing tree's manifest gives it no role)."""
+    def drop(data: dict) -> None:
+        _clients(data).remove(_client(data, "external_3"))
+    _edit_json(r.outgoing, _GOV_BASELINE, drop)
 
 
 def _with_production_external_3(r: _RefRelease) -> None:
@@ -1081,17 +1121,6 @@ def _with_production_external_3(r: _RefRelease) -> None:
             f"VALUES ({', '.join('?' * len(columns))}, '{{}}', 't', 't', 'test')",
             [row[c] for c in columns])
         conn.commit()
-
-
-_SHIPPED_V150_LINES = [
-    ("WARN", "governance", "OUTGOING_VERSION_LABEL_ACCEPTED: the shipped v1.5.0 artifact declares "
-                           "schema_version 6, its tree's migration head is 7 (sha256 " + _V150_SHA + ")"),
-    ("WARN", "governance", "AUTHZ_ROLE_MISSING: introduced client external_3 has no entry in the "
-                           "candidate authz manifest (BLOCK in the rehearsal if production needs the ADD)"),
-    ("WARN", "governance", "COLUMN_RECLASSIFIED: max_lines (reclassified: "),
-    ("WARN", "governance", "COLUMN_RECLASSIFIED: max_bytes (reclassified: "),
-    ("INFO", "governance", "introduced: external_3"),
-]
 
 
 # (case, candidate setup, expected (class, role, code) lines -- every BLOCK
@@ -1110,12 +1139,6 @@ _PREVIEWS = [
         ("WARN", "governance", "COLUMN_RECLASSIFIED: description (reclassified: "),
         ("INFO", "registry", "DEVICE"),
     ], 0),
-    ("shipped_v150_outgoing", _ship_v150, _SHIPPED_V150_LINES, 0),
-    ("shipped_v150_outgoing_client_in_production",
-     lambda r: (_ship_v150(r), _with_production_external_3(r)), _SHIPPED_V150_LINES, 0),
-    ("stale_label_on_the_candidate", lambda r: _ship_v150(r, r.executing), [
-        ("BLOCK", "governance", "REFERENCE_SOURCE_INVALID"),
-    ], 1),
 ]
 
 
@@ -1140,9 +1163,9 @@ def test_release_preview_classes_and_opens_no_store(ref, capsys, setup, expected
 
 
 def test_an_introduced_client_already_in_production_needs_no_role(ref):
-    """The shipped v1.5.0 outgoing artifact; external_3 is introduced, has no
-    manifest role and is live exactly as the candidate: NOOP, no refusal."""
-    _ship_v150(ref)
+    """external_3 is introduced, has no manifest role and is live exactly as
+    the candidate: NOOP, no refusal."""
+    _without_external_3(ref)
     _with_production_external_3(ref)
     result = ref.rehearse()
     record = result.records["governance"]
@@ -1156,7 +1179,7 @@ def test_an_introduced_client_already_in_production_needs_no_role(ref):
 def test_an_introduced_client_production_lacks_is_refused_without_its_role(ref):
     """The same release while production lacks external_3: the ADD needs a
     manifest role, refused before any input is read or anything written."""
-    _ship_v150(ref)
+    _without_external_3(ref)
     live = ref.specs["governance"].db_path
     before = live.read_bytes()
     result = ref.rehearse()

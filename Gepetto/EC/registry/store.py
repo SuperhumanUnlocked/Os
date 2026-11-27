@@ -160,12 +160,16 @@ def _productive_refusal(db_path: Path) -> Optional[str]:
     """Why this code may not open ``db_path``, or ``None``.
 
     The verdict is `state_root.admit_state_path`'s; this only keeps the
-    registry's message for callers that already show it. Not cached: a marker
-    placed while the process runs counts from the next open.
+    registry's message for callers that already show it. A store-generation
+    refusal (`state_root.GenerationRefused`) is raised unchanged. Not cached:
+    a marker placed while the process runs counts from the next open.
     """
     try:
         admit_state_path(db_path)
     except MarkedStateRefused as refusal:
+        if refusal.code != NOT_PRODUCTION_ROOT:
+            # A GenerationRefused keeps its own code (a MarkedStateError: OPEN_REFUSALS callers still refuse).
+            raise
         marker = refusal.marker
         if refusal.reason is MarkedStateReason.INVALID_MARKER:
             return (

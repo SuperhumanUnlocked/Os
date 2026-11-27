@@ -12,7 +12,11 @@
     * the release fence: <ProdRoot>\release.lock, services stopped, no writer
       of this ProdRoot, no store file held;
     * the activation journal <ProdRoot>\activation.json and its recovery;
-    * the current / previous junctions.
+    * the current / previous junctions;
+    * store generations: the capability test, FREEZE of the outgoing
+      generation (freeze record v1, the held files, the comparison an
+      end before SWITCH reads), retirement, the standalone cut-over,
+      resume and thaw.
 
     JOURNAL: shape, steps and resume table in README.md ("activate,
     switch-back, resume"). Its key set is closed because sealed releases read
@@ -61,7 +65,8 @@ $OBSERVER_PROBE_COMMAND = 'Gepetto\Epoptis\dependency_reporting\Invoke-Observer.
 $OBSERVER_PORT_OFFSET = 820
 # probe's answers: 4 not running (the only pass), 0 running, 5 cannot tell, 2 refused.
 $OBSERVER_NOT_RUNNING = 4
-# The release flow's receipts beside releases\ (release-flow.ps1 writes them).
+# Beside releases\: the release flow's receipts, and the freeze
+# (generation-frozen\), cut-over (cutover-*.json) and thaw (thaw-*.json) records.
 $RECEIPT_DIR = 'release-ops'
 $SIDECARS = @('-wal', '-shm', '-journal')
 # Real command lines: start_tunnel.cmd runs `tunnel-client.exe run --mcp.command
@@ -439,7 +444,9 @@ print(json.dumps({"ports": ports, "services": services, "busy": busy, "lock": lo
 
 # The DbSpec paths and what the next `snapshot` will prune (snapshot._prune
 # keeps the newest `keep` per stem+tag; the CLI tags manual), and the release
-# restore points kept beside them (tag `release_<hex>`, never pruned).
+# restore points earlier releases left beside them (tag `release_<hex>`: one
+# per tag, so the retention never deletes one; they go with the base layout
+# when it is retired).
 $STORES_SNIPPET = @'
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -456,21 +463,6 @@ for name in db_registry.DEFAULT_DB_REGISTRY:
                  "release_points": len(kept), "release_bytes": sum(f.stat().st_size for f in kept)}
 print(json.dumps(out))
 '@
-
-# A stop-state snapshot leaves the manual pool under this tag plus the
-# attempt's 8 hex: `<stem>.<ts>.v<n>.release_<hex>.snapshot.db`. Every reader
-# finds snapshots by path or by `<stem>.*.snapshot.db`; only the manual
-# retention (`<stem>.*.manual.snapshot.db`) no longer matches it, and no
-# producer prunes this tag.
-$RESTORE_POINT_TAG = 'release_'
-
-function Get-RestorePointPath([string]$Path, [string]$AttemptId) {
-    $suffix = '.manual.snapshot.db'
-    if (-not $Path.EndsWith($suffix, [StringComparison]::Ordinal)) { throw "the snapshot $Path is not a manual snapshot" }
-    $hex = ($AttemptId -split '-')[-1]
-    if ($hex -notmatch '^[0-9a-f]{8}$') { throw "the attempt id $AttemptId carries no 8-hex suffix" }
-    return $Path.Substring(0, $Path.Length - $suffix.Length) + ".$RESTORE_POINT_TAG$hex.snapshot.db"
-}
 
 function Get-ToolRoot {
     return [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -679,8 +671,9 @@ function Set-ReleaseJunction([string]$ProdRootFull, [string]$Name, [string]$Id) 
 # --------------------------------------------------------------------------- #
 
 function New-AttemptId([string]$Name) {
-    <# `<yyyyMMddTHHmmssZ>-<name>-<8 hex>`: the release flow's receipt name, and
-       the attempt a lock without a receipt names. #>
+    <# `<yyyyMMddTHHmmssZ>-<name>-<8 hex>`: the release flow's receipt name,
+       the attempt a lock without a receipt names, and the id of a cut-over
+       or thaw record. #>
     $stamp = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
     return "$stamp-$Name-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 }
@@ -898,6 +891,1024 @@ function Get-HolderProblems($Stores, [switch]$AbsentIsFree) {
     return @($problems)
 }
 
+# --------------------------------------------------------------------------- #
+# Store generations: capability, FREEZE, end before SWITCH
+# --------------------------------------------------------------------------- #
+#
+# The same rules as persistence store_generation (tree_is_capable,
+# is_base_store, freeze record v1); the Python reader of a record this file
+# writes is store_generation.read_freeze_record.
+
+$CAPABILITY_RELATIVE = 'tools\release\store-generations.v1'
+$GENERATION_ROLES = @('access', 'assessment', 'governance', 'registry')
+$FREEZE_DIR = 'generation-frozen'
+$FREEZE_KIND = 'gepetto.generation-freeze'
+$BASE_GENERATION = 'base'
+$GENERATION_RECORD = 'generation.json'
+# Directly below <state root>\<role>\: what a pre-generation release wrote for
+# its store (store_generation.is_base_store).
+$ROLE_SUBDIRS = @{ registry = 'backups'; access = 'pending_payloads' }
+$BASE_PATTERNS = @('recovery_breaker.*.json', 'panic_recovery.*.marker')
+
+function Test-StoreGenerationsCapable([string]$ReleaseDir) {
+    <# True iff the tree carries the capability file. Fail closed, as
+       tree_is_capable: only a definite "no such entry" is absence. #>
+    $path = Join-Path $ReleaseDir $CAPABILITY_RELATIVE
+    try {
+        [void][System.IO.File]::GetAttributes($path)
+        return $true
+    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+        return $false
+    } catch {
+        return $true
+    }
+}
+
+function Get-FreezeRecordPath([string]$ProdRootFull, [string]$Generation) {
+    return Join-Path (Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) $FREEZE_DIR) "$Generation.json"
+}
+
+function Test-BaseStoreName([string]$Role, [string]$First) {
+    $name = $First.ToLowerInvariant()
+    foreach ($suffix in @('') + $SIDECARS) { if ($name -ceq "$Role.db$suffix") { return $true } }
+    if ($name -ceq 'snapshots' -or ($ROLE_SUBDIRS.ContainsKey($Role) -and $name -ceq $ROLE_SUBDIRS[$Role])) { return $true }
+    foreach ($pattern in $BASE_PATTERNS) { if ($name -like $pattern) { return $true } }
+    return $false
+}
+
+function Get-GenerationFiles([string]$Source, [string]$Generation) {
+    <# Every file of the outgoing generation as @{Role; Name; Path}: for `base`
+       the base-store entries of the four role directories under the state
+       root $Source; for a release id every file of the generation directory
+       $Source but its generation.json. Names are relative to the role
+       directory with forward slashes. A reparse point is an error. #>
+    $files = [System.Collections.Generic.List[object]]::new()
+    $walk = {
+        param([string]$Role, [string]$Directory, [string]$Prefix)
+        foreach ($item in @(Get-ChildItem -LiteralPath $Directory -Force -ErrorAction Stop)) {
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw "$($item.FullName) is a reparse point" }
+            $name = if ($Prefix) { "$Prefix/$($item.Name)" } else { $item.Name }
+            if ($item.PSIsContainer) { & $walk $Role $item.FullName $name } else {
+                $files.Add([pscustomobject]@{ Role = $Role; Name = $name; Path = $item.FullName })
+            }
+        }
+    }
+    foreach ($role in $GENERATION_ROLES) {
+        $dir = Join-Path $Source $role
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        foreach ($item in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)) {
+            if ($Generation -ceq $BASE_GENERATION -and -not (Test-BaseStoreName $role $item.Name)) { continue }
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw "$($item.FullName) is a reparse point" }
+            if ($item.PSIsContainer) { & $walk $role $item.FullName $item.Name } else {
+                $files.Add([pscustomobject]@{ Role = $role; Name = $item.Name; Path = $item.FullName })
+            }
+        }
+    }
+    if ($Generation -cne $BASE_GENERATION) {
+        foreach ($item in @(Get-ChildItem -LiteralPath $Source -Force -ErrorAction Stop)) {
+            if ($item.Name -ceq $GENERATION_RECORD -or ($item.PSIsContainer -and $item.Name -cin $GENERATION_ROLES)) { continue }
+            throw "$($item.FullName) is neither the generation record nor a role directory"
+        }
+    }
+    return , $files
+}
+
+function Test-ToleratedSidecar([string]$Name, [long]$Bytes) {
+    <# Not listed in a freeze record: SQLite's own sidecars of a store at rest. #>
+    $lower = $Name.ToLowerInvariant()
+    return $lower.EndsWith('-shm') -or ($lower.EndsWith('-wal') -and $Bytes -eq 0)
+}
+
+function Get-StreamSha256Hex([System.IO.Stream]$Stream) {
+    $Stream.Position = 0
+    return [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($Stream)).ToLowerInvariant()
+}
+
+function Write-FreezeRecord([string]$Path, [string]$Generation, [string]$AttemptId, [bool]$Complete, $Files, [switch]$Replace) {
+    $doc = [ordered]@{
+        kind = $FREEZE_KIND; schema_version = 1; generation = $Generation
+        operation = [ordered]@{ kind = $script:GenerationFreeze.OperationKind; id = $AttemptId }
+        frozen_at = $script:GenerationFreeze.FrozenAt; complete = $Complete
+        files = [System.Collections.Generic.List[object]]::new()
+    }
+    foreach ($file in $Files) { $doc.files.Add($file) }
+    Write-DurableFile $Path (($doc | ConvertTo-Json -Depth 8) + "`n") -Replace:$Replace
+}
+
+function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]$Generation, [string]$AttemptId,
+                                [string]$OperationKind = 'release', [switch]$AsFound, [switch]$ReplaceStale) {
+    <# FREEZE steps 2-5 on a folded outgoing generation (step 1, the fold, is
+       the caller's, on the outgoing release's interpreter):
+       2. the freeze record, complete=false and no files, written durably --
+          from here admission refuses the frozen generation;
+       3. every generation file opened read-only with share-read, the handles
+          kept: a file anyone holds for writing ends the attempt; while held,
+          nobody can write it and any byte reader can still read it;
+       4. at rest: a -wal with content, a -journal, a recovery breaker or a
+          PANIC marker ends the attempt; no remedy is attempted;
+       5. every file hashed through its own handle, the record completed
+          durably.
+       State in $script:GenerationFreeze (Path, Written, Complete, Sha256,
+       Handles, Source, Generation); Exit-GenerationFreeze releases the
+       handles. Throws on every failure; the record, once written, stays.
+       -OperationKind names the record's operation (release | cutover).
+       -AsFound (a standalone cut-over): step 4 is skipped --
+       every file, a -wal with content or a recovery marker included, is
+       recorded as found; a file held for writing still refuses. #>
+    $record = Get-FreezeRecordPath $ProdRootFull $Generation
+    $script:GenerationFreeze = [pscustomobject]@{
+        Path = $record; Written = $false; Complete = $false; Sha256 = $null; Generation = $Generation
+        Source = $Source; FrozenAt = (Get-UtcStamp); Handles = [System.Collections.Generic.List[System.IO.FileStream]]::new()
+        Files = @(); OperationKind = $OperationKind
+    }
+    $dir = [System.IO.Path]::GetDirectoryName($record)
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+    if ((Test-Path -LiteralPath $record) -and $ReplaceStale -and $Generation -ceq $BASE_GENERATION) {
+        # A pre-generation tool returned onto the base and left this record:
+        # stale. The confirmation named it; FREEZE replaces it.
+        Remove-Item -LiteralPath $record -Force -ErrorAction Stop
+        Write-Host "[freeze] the stale base freeze record $record is replaced"
+    }
+    if (Test-Path -LiteralPath $record) {
+        throw "the outgoing generation $Generation is already frozen ($record); this attempt froze nothing and removes nothing"
+    }
+    Write-FreezeRecord $record $Generation $AttemptId $false @()
+    $script:GenerationFreeze.Written = $true
+    $files = Get-GenerationFiles $Source $Generation
+    foreach ($file in $files) {
+        try {
+            $stream = [System.IO.File]::Open($file.Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        } catch [System.IO.IOException] {
+            if (($_.Exception.HResult -band 0xFFFF) -in $HELD_CODES) { throw "$($file.Path) is held for writing; the outgoing generation is not at rest" }
+            throw "$($file.Path) cannot be opened read-only ($($_.Exception.Message))"
+        }
+        $script:GenerationFreeze.Handles.Add($stream)
+        $file | Add-Member -NotePropertyName Stream -NotePropertyValue $stream
+    }
+    $script:GenerationFreeze.Files = @($files)
+    foreach ($file in $(if ($AsFound) { @() } else { $files })) {
+        $lower = $file.Name.ToLowerInvariant()
+        $leaf = ($lower -split '/')[-1]
+        if ($lower.EndsWith('-wal') -and $file.Stream.Length -gt 0) { throw "$($file.Path) holds $($file.Stream.Length) bytes of WAL: the store is not at rest" }
+        if ($lower.EndsWith('-journal')) { throw "$($file.Path) is a rollback journal: the store is not at rest" }
+        foreach ($pattern in $BASE_PATTERNS) {
+            if ($leaf -like $pattern) { throw "$($file.Path) is a recovery marker: the store is not at rest" }
+        }
+    }
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($file in $files) {
+        if (-not $AsFound -and (Test-ToleratedSidecar $file.Name $file.Stream.Length)) { continue }
+        $entries.Add([ordered]@{ role = $file.Role; name = $file.Name; bytes = $file.Stream.Length; sha256 = (Get-StreamSha256Hex $file.Stream) })
+    }
+    Write-FreezeRecord $record $Generation $AttemptId $true $entries -Replace
+    $script:GenerationFreeze.Complete = $true
+    $script:GenerationFreeze.Sha256 = Get-Sha256Hex $record
+    return $script:GenerationFreeze
+}
+
+function Get-HeldFreezeDifferences {
+    <# Frozen integrity of the outgoing generation through the handles FREEZE
+       keeps (before the cut-over): the record file is still the one
+       the receipt binds, every listed file is held and hashes to its entry
+       through its own handle, no held file outside the record is more than a
+       tolerated sidecar, and no file has appeared beside them. Returns the
+       differences (empty: frozen integrity holds). #>
+    $freeze = $script:GenerationFreeze
+    $lines = [System.Collections.Generic.List[string]]::new()
+    if ($null -eq $freeze -or -not $freeze.Complete -or $freeze.Handles.Count -eq 0) {
+        $lines.Add('the outgoing generation is not held by a complete FREEZE')
+        return [string[]]$lines
+    }
+    try {
+        if ((Get-Sha256Hex $freeze.Path) -cne $freeze.Sha256) { $lines.Add("the freeze record $($freeze.Path) changed") }
+        $doc = [System.IO.File]::ReadAllText($freeze.Path, $script:UTF8) | ConvertFrom-Json -AsHashtable
+    } catch {
+        $lines.Add("the freeze record $($freeze.Path) is unreadable ($($_.Exception.Message))")
+        return [string[]]$lines
+    }
+    $held = @{}
+    foreach ($file in $freeze.Files) { $held["$($file.Role)/$($file.Name)".ToLowerInvariant()] = $file }
+    foreach ($entry in @($doc['files'])) {
+        $key = "$($entry['role'])/$($entry['name'])".ToLowerInvariant()
+        $file = $held[$key]
+        $held.Remove($key)
+        if ($null -eq $file) { $lines.Add("$($entry['role'])/$($entry['name']): not held"); continue }
+        if ($file.Stream.Length -ne [long]$entry['bytes']) {
+            $lines.Add("$($entry['role'])/$($entry['name']): $($file.Stream.Length) bytes, recorded $($entry['bytes'])"); continue
+        }
+        $sha = Get-StreamSha256Hex $file.Stream
+        if ($sha -cne $entry['sha256']) { $lines.Add("$($entry['role'])/$($entry['name']): sha256 $sha, recorded $($entry['sha256'])") }
+    }
+    foreach ($key in @($held.Keys | Sort-Object)) {
+        $file = $held[$key]
+        if (-not (Test-ToleratedSidecar $file.Name $file.Stream.Length)) { $lines.Add("$($file.Role)/$($file.Name): held but not in the record") }
+    }
+    $paths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in $freeze.Files) { [void]$paths.Add($file.Path) }
+    try {
+        foreach ($file in (Get-GenerationFiles $freeze.Source $freeze.Generation)) {
+            if ($paths.Contains($file.Path)) { continue }
+            $bytes = (Get-Item -LiteralPath $file.Path -Force).Length
+            if (-not (Test-ToleratedSidecar $file.Name $bytes)) { $lines.Add("$($file.Role)/$($file.Name): appeared after FREEZE") }
+        }
+    } catch {
+        $lines.Add("the outgoing generation cannot be listed: $($_.Exception.Message)")
+    }
+    return [string[]]$lines
+}
+
+function Exit-GenerationFreeze {
+    <# Releases every handle FREEZE keeps; idempotent. The record stays. #>
+    $freeze = Get-Variable -Name GenerationFreeze -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $freeze) { return }
+    foreach ($stream in @($freeze.Handles)) { try { $stream.Dispose() } catch { } }
+    $freeze.Handles.Clear()
+}
+
+function Get-FreezeComparison([string]$RecordPath, [string]$Source, [string]$Generation) {
+    <# What the freeze record proves about the outgoing generation now:
+       @{ State = PROVEN | DIFFER | NOT_PROVEN; Lines }. PROVEN: a complete
+       v1 record of $Generation and every file equal to it (tolerated
+       sidecars aside); DIFFER: a complete record and the listed files differ;
+       NOT_PROVEN: no record, an unreadable or incomplete one. #>
+    $lines = [System.Collections.Generic.List[string]]::new()
+    try {
+        $doc = [System.IO.File]::ReadAllText($RecordPath, $script:UTF8) | ConvertFrom-Json -AsHashtable
+    } catch {
+        $lines.Add("no readable freeze record at $RecordPath ($($_.Exception.Message))")
+        return @{ State = 'NOT_PROVEN'; Lines = $lines }
+    }
+    if ($doc -isnot [System.Collections.IDictionary] -or $doc['kind'] -cne $FREEZE_KIND -or $doc['generation'] -cne $Generation -or
+            $doc['complete'] -isnot [bool] -or $doc['files'] -isnot [System.Collections.IList]) {
+        $lines.Add("the freeze record $RecordPath is not a v1 record of $Generation")
+        return @{ State = 'NOT_PROVEN'; Lines = $lines }
+    }
+    if (-not $doc['complete']) {
+        $lines.Add("the freeze record $RecordPath is incomplete: it lists no hashed files")
+        return @{ State = 'NOT_PROVEN'; Lines = $lines }
+    }
+    $present = @{}
+    try {
+        foreach ($file in (Get-GenerationFiles $Source $Generation)) { $present["$($file.Role)/$($file.Name)".ToLowerInvariant()] = $file }
+    } catch {
+        $lines.Add("the outgoing generation cannot be listed: $($_.Exception.Message)")
+        return @{ State = 'NOT_PROVEN'; Lines = $lines }
+    }
+    $differs = $false; $unreadable = $false
+    foreach ($entry in $doc['files']) {
+        $key = "$($entry['role'])/$($entry['name'])".ToLowerInvariant()
+        $file = $present[$key]
+        $present.Remove($key)
+        if ($null -eq $file) { $lines.Add("$($entry['role'])/$($entry['name']): missing"); $differs = $true; continue }
+        $bytes = (Get-Item -LiteralPath $file.Path -Force).Length
+        if ($bytes -ne [long]$entry['bytes']) { $lines.Add("$($entry['role'])/$($entry['name']): $bytes bytes, recorded $($entry['bytes'])"); $differs = $true; continue }
+        # A file that cannot be read proves nothing: integrity is then not
+        # proven, never equal.
+        $sha = try { Get-Sha256Hex $file.Path } catch { $null }
+        if ($null -eq $sha) { $lines.Add("$($entry['role'])/$($entry['name']): cannot be read"); $unreadable = $true; continue }
+        if ($sha -cne $entry['sha256']) { $lines.Add("$($entry['role'])/$($entry['name']): sha256 $sha, recorded $($entry['sha256'])"); $differs = $true }
+    }
+    foreach ($key in @($present.Keys | Sort-Object)) {
+        $file = $present[$key]
+        if (-not (Test-ToleratedSidecar $file.Name (Get-Item -LiteralPath $file.Path -Force).Length)) { $lines.Add("$($file.Role)/$($file.Name): not in the record"); $differs = $true }
+    }
+    $state = if ($differs) { 'DIFFER' } elseif ($unreadable) { 'NOT_PROVEN' } else { 'PROVEN' }
+    return @{ State = $state; Lines = $lines }
+}
+
+# --------------------------------------------------------------------------- #
+# Retirement: what a successful capable release leaves behind
+# --------------------------------------------------------------------------- #
+#
+# After a capable release, the ProdRoot keeps two trees and two generations:
+# `current` and `previous` (the base layout counts as one generation while
+# `previous` is pre-generation). Everything else of the release trees, the
+# store generations and their freeze records -- and the base stores once
+# `previous` is capable -- is listed before the confirmation and removed only
+# after the started release proved its identity, re-validated first.
+
+
+function Get-SealSids([string]$Release) {
+    <# The SIDs of the seal's explicit Deny ACEs on a release root; the current
+       account when they cannot be read. #>
+    try {
+        $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl([System.IO.DirectoryInfo]::new($Release))
+        return @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) |
+            Where-Object { $_.AccessControlType -eq 'Deny' } | ForEach-Object { $_.IdentityReference.Value } |
+            Select-Object -Unique)
+    } catch {
+        return @([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    }
+}
+
+function Get-RemoveCommand([string]$Release) {
+    <# The unseal-and-remove steps of an inactive release tree as one
+       command line (the SIDs: Get-SealSids). #>
+    $unseal = @(Get-SealSids $Release | ForEach-Object { "icacls `"$Release`" /remove:d *$_ /t" })
+    return (@($unseal) + "Remove-Item -LiteralPath `"$Release`" -Recurse -Force") -join '; '
+}
+
+function Get-RetireIdentity([string]$Path) {
+    <# What an item is beyond its path: a directory by its NTFS file id,
+       creation time and the sha256 of its manifest or generation record; a
+       file by its file id, creation and write times, size and sha256. A
+       directory replaced under the same name has another identity. #>
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    # The NTFS file id first: a creation time can be tunnelled to an entry
+    # recreated under the same name, an id cannot.
+    $id = @(& fsutil file queryfileid $item.FullName 2>$null) -join ''
+    $created = "$(if ($id -match '0x[0-9a-fA-F]+') { $Matches[0] } else { 'id?' });$($item.CreationTimeUtc.Ticks)"
+    if ($item.PSIsContainer) {
+        $marker = 'none'
+        foreach ($name in $MANIFEST_NAME, $GENERATION_RECORD) {
+            $file = Join-Path $Path $name
+            if (Test-Path -LiteralPath $file -PathType Leaf) { $marker = "${name}:$(Get-Sha256Hex $file)"; break }
+        }
+        return "dir;created=$created;$marker"
+    }
+    return "file;created=$created;written=$($item.LastWriteTimeUtc.Ticks);bytes=$($item.Length);sha256=$(Get-Sha256Hex $Path)"
+}
+
+function Get-ReceiptFiles([string]$ProdRootFull) {
+    <# The release flow's receipts in release-ops\: every *.json there except
+       the cut-over and thaw records (cutover-*.json, thaw-*.json), which no
+       receipt reader reads, readable or not. Any other file counts as a
+       receipt, so one that cannot be read still refuses where receipts must
+       be judged. #>
+    return @(Get-ChildItem -LiteralPath (Join-Path $ProdRootFull $RECEIPT_DIR) -Filter '*.json' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notlike 'cutover-*' -and $_.Name -notlike 'thaw-*' })
+}
+
+function Get-PendingRetirement([string]$ProdRootFull, [string]$ExcludeAttempt) {
+    <# The paths earlier attempts left RETENTION_PENDING (their receipts'
+       generation.retire.remaining), keyed by path with the attempt id. #>
+    $pending = @{}
+    foreach ($file in @(Get-ReceiptFiles $ProdRootFull)) {
+        if ($file.BaseName -ceq $ExcludeAttempt) { continue }
+        $doc = Read-JsonData $file.FullName
+        if ($doc -isnot [System.Collections.IDictionary] -or $doc['generation'] -isnot [System.Collections.IDictionary]) { continue }
+        $retire = $doc['generation']['retire']
+        if ($retire -isnot [System.Collections.IDictionary] -or $retire['state'] -cne 'RETENTION_PENDING') { continue }
+        foreach ($path in @($retire['remaining'])) { if ($path -is [string]) { $pending[$path.ToLowerInvariant()] = $file.BaseName } }
+    }
+    return $pending
+}
+
+function Get-SwitchedReleaseIds([string]$ProdRootFull) {
+    <# The release ids a readable receipt names as its candidate at a phase
+       of SWITCHED or later: each was made current by its release attempt. A
+       receipt survives a return with a pre-generation tool, which writes no
+       freeze record. A receipt that cannot be read names nothing. #>
+    $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in @(Get-ReceiptFiles $ProdRootFull)) {
+        $doc = Read-JsonData $file.FullName
+        if ($doc -isnot [System.Collections.IDictionary] -or -not (Test-Text $doc['candidate'])) { continue }
+        if ($SWITCHED_PHASES -ccontains $doc['phase']) {
+            [void]$ids.Add([System.IO.Path]::GetFileName(([string]$doc['candidate']).TrimEnd('\')))
+        }
+    }
+    return , $ids
+}
+
+function Get-RetirementPlan([string]$ProdRootFull, [string]$StateRoot, [string]$CandidateId, [string]$OutgoingId,
+                            [string]$ExcludeAttempt = '') {
+    <# The retirement list of a capable release from $OutgoingId to
+       $CandidateId, as items @{ Kind; Path; Release;
+       Marked; Pending; Identity }, sorted by path:
+       * the tree, generation and freeze record of every release that is
+         neither $CandidateId (the new current) nor $OutgoingId (the new
+         previous) -- a pre-generation tree only when the outgoing release
+         is capable;
+       * when the outgoing release is capable: every base-store entry of the
+         generation roles (Test-BaseStoreName, the closed list) and base.json;
+       Marked: a generation that was active after its build (its later
+       writes exist nowhere else): it has a freeze record, or a receipt
+       names its release at SWITCHED or later (Get-SwitchedReleaseIds; the
+       fact a pre-generation return leaves behind). Pending: the attempt that
+       left it RETENTION_PENDING. Never current, previous, a shared role, the
+       binding file, the marker or anything outside the closed list. #>
+    $keep = @($CandidateId, $OutgoingId)
+    $releases = Join-Path $ProdRootFull 'releases'
+    $generations = Join-Path $StateRoot 'generations'
+    $frozen = Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) $FREEZE_DIR
+    $outgoingCapable = Test-StoreGenerationsCapable (Join-Path $releases $OutgoingId)
+    $pending = Get-PendingRetirement $ProdRootFull $ExcludeAttempt
+    $switched = Get-SwitchedReleaseIds $ProdRootFull
+    $items = [System.Collections.Generic.List[object]]::new()
+    $add = {
+        param([string]$Kind, [string]$Path, [string]$Release, [bool]$Marked)
+        $items.Add([pscustomobject]@{ Kind = $Kind; Path = $Path; Release = $Release; Marked = $Marked
+                                     Pending = $pending[$Path.ToLowerInvariant()]; Identity = (Get-RetireIdentity $Path) })
+    }
+    $ids = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($dir in @(Get-ChildItem -LiteralPath $releases -Directory -Force -ErrorAction SilentlyContinue)) { [void]$ids.Add($dir.Name) }
+    foreach ($dir in @(Get-ChildItem -LiteralPath $generations -Directory -Force -ErrorAction SilentlyContinue)) { [void]$ids.Add($dir.Name) }
+    foreach ($file in @(Get-ChildItem -LiteralPath $frozen -Filter '*.json' -File -Force -ErrorAction SilentlyContinue)) {
+        if ($file.BaseName -cne $BASE_GENERATION) { [void]$ids.Add($file.BaseName) }
+    }
+    foreach ($id in $ids) {
+        if ($keep -icontains $id) { continue }
+        $tree = Join-Path $releases $id
+        $generation = Join-Path $generations $id
+        $record = Get-FreezeRecordPath $ProdRootFull $id
+        $treeExists = Test-Path -LiteralPath $tree -PathType Container
+        $capable = $treeExists -and (Test-StoreGenerationsCapable $tree)
+        $hasStores = (Test-Path -LiteralPath $generation) -or (Test-Path -LiteralPath $record)
+        # A pre-generation tree (no generation of its own) goes only once the
+        # outgoing release is capable: until then it may run the base layout.
+        if (-not $capable -and -not $hasStores -and -not $outgoingCapable) { continue }
+        if ($treeExists) { & $add 'tree' $tree $id $false }
+        if (Test-Path -LiteralPath $generation) {
+            & $add 'generation' $generation $id ((Test-Path -LiteralPath $record) -or $switched.Contains($id))
+        }
+        if (Test-Path -LiteralPath $record) { & $add 'record' $record $id $false }
+    }
+    if ($outgoingCapable) {
+        foreach ($role in $GENERATION_ROLES) {
+            $dir = Join-Path $StateRoot $role
+            foreach ($entry in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+                if (Test-BaseStoreName $role $entry.Name) { & $add 'base' $entry.FullName $BASE_GENERATION $false }
+            }
+        }
+        $baseRecord = Join-Path $frozen "$BASE_GENERATION.json"
+        if (Test-Path -LiteralPath $baseRecord -PathType Leaf) { & $add 'record' $baseRecord $BASE_GENERATION $false }
+    }
+    return , @($items | Sort-Object Path)
+}
+
+function Format-RetireItem($Item) {
+    $notes = @()
+    if ($Item.Marked) { $notes += 'was active after its build: its later writes exist nowhere else' }
+    if ($Item.Pending) { $notes += "left RETENTION_PENDING by $($Item.Pending)" }
+    return "$($Item.Kind) $($Item.Path)$(if ($notes) { " ($($notes -join '; '))" })"
+}
+
+function Test-RetireRoot($Item, [string]$ProdRootFull, [string]$StateRoot) {
+    <# The item's root is exactly where its kind lives: releases\<id>,
+       generations\<id>, generation-frozen\<id>.json, or a closed-list entry
+       directly under <state root>\<generation role>. #>
+    $full = [System.IO.Path]::GetFullPath($Item.Path).TrimEnd('\')
+    $parent = [System.IO.Path]::GetDirectoryName($full)
+    $leaf = [System.IO.Path]::GetFileName($full)
+    switch ($Item.Kind) {
+        'tree' { return $parent -ieq [System.IO.Path]::GetFullPath((Join-Path $ProdRootFull 'releases')).TrimEnd('\') }
+        'generation' { return $parent -ieq [System.IO.Path]::GetFullPath((Join-Path $StateRoot 'generations')).TrimEnd('\') }
+        'record' {
+            return $leaf.EndsWith('.json', [StringComparison]::OrdinalIgnoreCase) -and
+                $parent -ieq [System.IO.Path]::GetFullPath((Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) $FREEZE_DIR)).TrimEnd('\')
+        }
+        'base' {
+            $role = [System.IO.Path]::GetFileName($parent)
+            return ($GENERATION_ROLES -ccontains $role) -and
+                [System.IO.Path]::GetDirectoryName($parent) -ieq [System.IO.Path]::GetFullPath($StateRoot).TrimEnd('\') -and
+                (Test-BaseStoreName $role $leaf)
+        }
+    }
+    return $false
+}
+
+function Find-ReparseInside([string]$Path) {
+    <# The first reparse point at or below $Path, or $null. #>
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $item.FullName }
+    if (-not $item.PSIsContainer) { return $null }
+    $stack = [System.Collections.Generic.Stack[string]]::new()
+    $stack.Push($item.FullName)
+    while ($stack.Count -gt 0) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction Stop)) {
+            if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $child.FullName }
+            if ($child.PSIsContainer) { $stack.Push($child.FullName) }
+        }
+    }
+    return $null
+}
+
+function Invoke-Retirement([string]$ProdRootFull, [string]$StateRoot, $Confirmed, $Context) {
+    <# Removes the confirmed list after the identity proof.
+       Immediately before, re-validates: the release lock ($Context.Token),
+       current == $Context.Candidate, previous == $Context.Outgoing, the start
+       verdict, and the list recomputed now == the confirmed list, identities
+       included. Any mismatch deletes NOTHING. Per item: its root must be
+       where its kind lives and no reparse point may lie inside it, else it is
+       skipped; trees by the unseal-and-remove steps, generations
+       recursively, base entries one by one. A blocked deletion ends no
+       process and is not retried: the item stays. Returns @{ State = NONE |
+       DONE | RETENTION_PENDING; Removed; Remaining; Reasons }. #>
+    $confirmed = @($Confirmed)
+    $result = [ordered]@{ State = 'NONE'; Removed = [System.Collections.Generic.List[string]]::new()
+                          Remaining = [System.Collections.Generic.List[string]]::new()
+                          Reasons = [System.Collections.Generic.List[string]]::new() }
+    if ($confirmed.Count -eq 0) { return $result }
+    $refuse = {
+        param([string]$Why)
+        $result.Reasons.Add($Why)
+        foreach ($item in $confirmed) { $result.Remaining.Add($item.Path) }
+        $result.State = 'RETENTION_PENDING'
+        return $result
+    }
+    try { Assert-ReleaseLockHeld $ProdRootFull $Context.Token } catch { return (& $refuse "the release lock is not held: $($_.Exception.Message)") }
+    $current = try { Get-ReleaseJunction $ProdRootFull 'current' } catch { $null }
+    $previous = try { Get-ReleaseJunction $ProdRootFull 'previous' } catch { $null }
+    if ($current -cne $Context.Candidate -or $previous -cne $Context.Outgoing) {
+        return (& $refuse "current is $(Format-Pointer $current) and previous $(Format-Pointer $previous), not $($Context.Candidate) and $($Context.Outgoing)")
+    }
+    if ($Context.Verdict -cnotin 'READY', 'DEGRADED_USABLE') { return (& $refuse "the start verdict is $($Context.Verdict)") }
+    $now = try { Get-RetirementPlan $ProdRootFull $StateRoot $Context.Candidate $Context.Outgoing $Context.Attempt } catch {
+        return (& $refuse "the retirement list cannot be recomputed: $($_.Exception.Message)")
+    }
+    $key = { param($Item) "$($Item.Kind)|$($Item.Path.ToLowerInvariant())|$($Item.Identity)" }
+    $was = @($confirmed | ForEach-Object { & $key $_ } | Sort-Object)
+    $is = @($now | ForEach-Object { & $key $_ } | Sort-Object)
+    if (($was -join "`n") -cne ($is -join "`n")) {
+        return (& $refuse 'the retirement list changed since the confirmation (an item was added, removed or replaced)')
+    }
+    foreach ($item in $confirmed) {
+        if (-not (Test-RetireRoot $item $ProdRootFull $StateRoot)) {
+            $result.Remaining.Add($item.Path); $result.Reasons.Add("$($item.Path): not where a $($item.Kind) lives; skipped"); continue
+        }
+        $link = try { Find-ReparseInside $item.Path } catch { "unlistable ($($_.Exception.Message))" }
+        if ($link) {
+            $result.Remaining.Add($item.Path); $result.Reasons.Add("$($item.Path): a reparse point inside ($link); skipped"); continue
+        }
+        $errors = $null
+        if ($item.Kind -ceq 'tree') {
+            foreach ($sid in @(Get-SealSids $item.Path)) {
+                & icacls $item.Path /remove:d "*$sid" /t /q *> $null
+            }
+        }
+        Remove-Item -LiteralPath $item.Path -Recurse -Force -ErrorAction SilentlyContinue -ErrorVariable errors
+        if (Test-Path -LiteralPath $item.Path) {
+            $result.Remaining.Add($item.Path)
+            $why = if ($errors) { @($errors)[0].Exception.Message } else { 'still present' }
+            $result.Reasons.Add("$($item.Path): not removed ($why); no process was ended, nothing is retried")
+        } else {
+            $result.Removed.Add($item.Path)
+        }
+    }
+    $result.State = if ($result.Remaining.Count -gt 0) { 'RETENTION_PENDING' } else { 'DONE' }
+    return $result
+}
+
+function ConvertTo-RetireEntries($Items) {
+    return @(foreach ($item in @($Items)) {
+        [ordered]@{ kind = $item.Kind; path = $item.Path; release = $item.Release; identity = $item.Identity
+                    marked = [bool]$item.Marked; pending_from = $item.Pending }
+    })
+}
+
+# --------------------------------------------------------------------------- #
+# A target's store generation: the rules of state_root /
+# store_generation, read without Python
+# --------------------------------------------------------------------------- #
+
+$GENERATION_KIND = 'gepetto.store-generation'
+$GENERATION_KEYS = @('attempt_id', 'built_from', 'commit', 'completed_at', 'files', 'kind', 'release_id', 'schema_version', 'state')
+
+function Get-StateRoot([string]$ProdRootFull) {
+    <# The configured state root: paths.data_dir of
+       <ProdRoot>\instance\runtime.local.json (what state_root.resolve_state_root
+       answers for that instance), absolute. Refuses when it cannot be read. #>
+    $path = Join-Path (Join-Path $ProdRootFull 'instance') 'runtime.local.json'
+    $doc = Read-JsonData $path
+    $paths = if ($doc -is [System.Collections.IDictionary]) { $doc['paths'] } else { $null }
+    $dataDir = if ($paths -is [System.Collections.IDictionary]) { $paths['data_dir'] } else { $null }
+    if ($dataDir -isnot [string] -or -not $dataDir -or -not [System.IO.Path]::IsPathFullyQualified($dataDir)) {
+        Stop-Refused "the state root cannot be read: $path names no absolute paths.data_dir"
+    }
+    return [System.IO.Path]::GetFullPath($dataDir).TrimEnd('\', '/')
+}
+
+function Get-GenerationDir([string]$StateRoot, [string]$Id) {
+    <# <state root>\generations\<id> (state_root.generation_dir), a join. #>
+    return Join-Path (Join-Path $StateRoot 'generations') $Id
+}
+
+function Get-GenerationProblem([string]$StateRoot, [string]$ReleaseDir) {
+    <# Why the generation of the release tree $ReleaseDir is not usable, or
+       $null (store_generation.validity_problem): generation.json readable, a
+       JSON object with exactly the v1 keys, kind and schema_version 1,
+       release_id = the directory name = the tree's id, commit = the tree's
+       release.json commit, state COMPLETE, and each of the four role stores a
+       file. No sizes, no hashes. #>
+    $id = [System.IO.Path]::GetFileName($ReleaseDir.TrimEnd('\'))
+    $dir = Get-GenerationDir $StateRoot $id
+    $record = Join-Path $dir $GENERATION_RECORD
+    $doc = try { [System.IO.File]::ReadAllText($record, $script:UTF8) | ConvertFrom-Json -AsHashtable } catch { $null }
+    if ($doc -isnot [System.Collections.IDictionary]) { return "$record is missing, unreadable or not a JSON object" }
+    $keys = @($doc.Keys | Sort-Object) -join ','
+    if ($keys -cne ($GENERATION_KEYS -join ',')) { return "${record}: keys $keys, expected $($GENERATION_KEYS -join ',')" }
+    if ($doc['kind'] -cne $GENERATION_KIND) { return "${record}: kind $($doc['kind'])" }
+    if (($doc['schema_version'] -isnot [long] -and $doc['schema_version'] -isnot [int]) -or $doc['schema_version'] -ne 1) {
+        return "${record}: schema_version $($doc['schema_version']), expected 1"
+    }
+    if ($doc['release_id'] -cne $id) { return "${record}: release_id $($doc['release_id']), the generation is $id" }
+    $manifest = Read-JsonData (Join-Path $ReleaseDir $MANIFEST_NAME)
+    $commit = if ($manifest -is [System.Collections.IDictionary]) { $manifest['commit'] } else { $null }
+    if ($doc['commit'] -isnot [string] -or $doc['commit'] -cne $commit) { return "${record}: commit $($doc['commit']), the tree's manifest names $commit" }
+    if ($doc['state'] -cne 'COMPLETE') { return "${record}: state $($doc['state']), not COMPLETE" }
+    $absent = @(foreach ($role in $GENERATION_ROLES) {
+        $db = Join-Path (Join-Path $dir $role) "$role.db"
+        if (-not (Test-Path -LiteralPath $db -PathType Leaf)) { $db }
+    })
+    if ($absent.Count -gt 0) { return "store file(s) missing: $($absent -join ', ')" }
+    return $null
+}
+
+function Get-AttemptTargetProblem([string]$ProdRootFull, [string]$Id, [string]$LockToken) {
+    <# Activation of a capable target inside a release attempt (the flow's
+       lock token): its generation is valid, was built by THIS attempt (its
+       generation.json attempt_id is the lock's), and no freeze record of it
+       exists. $null when all hold, else why not. #>
+    $lock = Read-JsonData (Join-Path $ProdRootFull $RELEASE_LOCK_NAME)
+    if ($lock -isnot [System.Collections.IDictionary] -or [string]$lock['token'] -cne $LockToken) {
+        return 'the release lock does not carry the token this activation was given'
+    }
+    $state = Get-StateRoot $ProdRootFull
+    $release = Join-Path (Join-Path $ProdRootFull 'releases') $Id
+    $problem = Get-GenerationProblem $state $release
+    if ($problem) { return "the store generation of releases\$Id is not valid and COMPLETE: $problem" }
+    $doc = [System.IO.File]::ReadAllText((Join-Path (Get-GenerationDir $state $Id) $GENERATION_RECORD), $script:UTF8) | ConvertFrom-Json -AsHashtable
+    if ($doc['attempt_id'] -cne $lock['attempt_id']) {
+        return "the store generation of releases\$Id was built by attempt $($doc['attempt_id']), not by this attempt $($lock['attempt_id'])"
+    }
+    $record = Get-FreezeRecordPath $ProdRootFull $Id
+    if (Test-Path -LiteralPath $record) { return "the store generation of releases\$Id is frozen ($record)" }
+    return $null
+}
+
+function Get-GenerationHolderProblems([string]$Directory, [string]$Id) {
+    <# Every file of the generation at $Directory must be FREE (an exclusive
+       open succeeds); a file that is held refuses. Absent directory: none. #>
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return @() }
+    return @(foreach ($file in (Get-GenerationFiles $Directory $Id)) {
+        $hold = Get-FileHold $file.Path
+        if ($hold -cne 'FREE') { "$($file.Path) $hold" }
+    })
+}
+
+# --------------------------------------------------------------------------- #
+# The standalone cut-over of a capable tool tree: switch-back,
+# and activate outside a release attempt
+# --------------------------------------------------------------------------- #
+#
+# Order (the caller's lock, guard and fence around it):
+#   target requirement -> [fence, the caller's] -> FREEZE of the generation
+#   being left, as found -> frozen integrity of the target (y/n) -> potential
+#   data loss (y/n) -> cut-over record, durable -> journal intent -> pointers
+#   -> journal done -> thaw of the target -> handles released.
+# Content defects of the generation being left never block the return (no
+# fold, no at-rest refusal); write exclusion, the lock and the journalled
+# pointer move stay mandatory.
+
+function Assert-ToolTreeCapable {
+    <# The tree this tool runs from must carry the capability file:
+       every release tree built from this code does. One without it is
+       refused before anything is locked, read or changed. #>
+    $root = Get-ToolRoot
+    if (-not (Test-StoreGenerationsCapable $root)) {
+        Stop-Refused "the tool tree $root is not capable of store generations (no $CAPABILITY_RELATIVE in it): run the release tools of a release built from this code; nothing was changed"
+    }
+}
+
+function Get-CutoverSide([string]$ProdRootFull, [string]$StateRoot, [string]$Id) {
+    <# Where release $Id keeps its stores: @{ Id; Capable; Generation; Source }
+       -- its own generations\<id> when its tree is capable, else the base
+       layout (the state root, generation `base`). A tree whose tools\release
+       is gone (a way back without the candidate) cannot show
+       the capability file: its built generations\<id>\generation.json, which
+       only a capable release attempt writes, shows it instead. #>
+    $tree = Join-Path (Join-Path $ProdRootFull 'releases') $Id
+    $capable = [bool]$Id -and (Test-StoreGenerationsCapable $tree)
+    if ([bool]$Id -and -not $capable -and -not (Test-Path -LiteralPath (Join-Path $tree 'tools\release')) -and
+            (Test-Path -LiteralPath (Join-Path (Get-GenerationDir $StateRoot $Id) $GENERATION_RECORD) -PathType Leaf)) {
+        $capable = $true
+    }
+    if ($capable) { return @{ Id = $Id; Capable = $true; Generation = $Id; Source = (Get-GenerationDir $StateRoot $Id) } }
+    return @{ Id = $Id; Capable = $false; Generation = $BASE_GENERATION; Source = $StateRoot }
+}
+
+function Get-MissingBaseStores([string]$StateRoot) {
+    <# The base <role>.db files of the generation roles that are absent (callers wrap it in @(): none is $null). #>
+    return @(foreach ($role in $GENERATION_ROLES) {
+        $db = Join-Path (Join-Path $StateRoot $role) "$role.db"
+        if (-not (Test-Path -LiteralPath $db -PathType Leaf)) { $db }
+    })
+}
+
+function Get-StandaloneTargetProblem([string]$ProdRootFull, [string]$Target) {
+    <# A capable target needs a valid generation AND its freeze record
+       (it was active and was left); a pre-generation target needs the four
+       base <role>.db files AND base.json. Anything else: why not. #>
+    $state = Get-StateRoot $ProdRootFull
+    $side = Get-CutoverSide $ProdRootFull $state $Target
+    $record = Get-FreezeRecordPath $ProdRootFull $side.Generation
+    if ($side.Capable) {
+        $problem = Get-GenerationProblem $state (Join-Path (Join-Path $ProdRootFull 'releases') $Target)
+        if ($problem) { return "the store generation of releases\$Target is not valid and COMPLETE: $problem" }
+        if (-not (Test-Path -LiteralPath $record -PathType Leaf)) {
+            return "the store generation of releases\$Target has no freeze record ($record): it was never active and left"
+        }
+        return $null
+    }
+    $absent = @(Get-MissingBaseStores $state)
+    if ($absent.Count -gt 0) { return "the base stores of releases\$Target are missing: $($absent -join ', ')" }
+    if (-not (Test-Path -LiteralPath $record -PathType Leaf)) {
+        return "the base layout of releases\$Target has no freeze record ($record): it was never left by a capable release"
+    }
+    return $null
+}
+
+function Read-YesNo([string]$Prompt) {
+    <# One typed line; y or yes (any case) is yes, everything else -- an empty
+       line, end of input -- is no. #>
+    [Console]::Out.Write($Prompt)
+    $line = [Console]::In.ReadLine()
+    [Console]::Out.WriteLine()
+    return $null -ne $line -and $line.Trim() -in 'y', 'yes'
+}
+
+function Get-DataLossItems($LeftFreeze, $TargetSide) {
+    <# Every <role>.db and access pending payload that differs between the
+       generation being left (its freeze, hashed as found) and the target, or
+       exists on one side only: @{ Name; Why }. A target file that cannot be
+       read is "not verifiable", never unchanged. #>
+    $relevant = { param($Role, $Name) ($Name -ieq "$Role.db") -or ($Role -ceq 'access' -and $Name -like 'pending_payloads/*') }
+    $leftFiles = @{}
+    foreach ($file in $LeftFreeze.Files) {
+        if (& $relevant $file.Role $file.Name) { $leftFiles["$($file.Role)/$($file.Name)".ToLowerInvariant()] = $file }
+    }
+    $targetFiles = @{}
+    foreach ($file in (Get-GenerationFiles $TargetSide.Source $TargetSide.Generation)) {
+        if (& $relevant $file.Role $file.Name) { $targetFiles["$($file.Role)/$($file.Name)".ToLowerInvariant()] = $file }
+    }
+    $items = [System.Collections.Generic.List[object]]::new()
+    foreach ($key in @(@($leftFiles.Keys) + @($targetFiles.Keys) | Sort-Object -Unique)) {
+        $l = $leftFiles[$key]; $t = $targetFiles[$key]
+        $name = if ($l) { "$($l.Role)/$($l.Name)" } else { "$($t.Role)/$($t.Name)" }
+        if (-not $t) { $items.Add([pscustomobject]@{ Name = $name; Why = 'only in the generation being left' }); continue }
+        if (-not $l) { $items.Add([pscustomobject]@{ Name = $name; Why = 'only in the target' }); continue }
+        $leftSha = try { Get-StreamSha256Hex $l.Stream } catch { $null }
+        $targetSha = try { Get-Sha256Hex $t.Path } catch { $null }
+        if ($null -eq $leftSha -or $null -eq $targetSha) {
+            $items.Add([pscustomobject]@{ Name = $name; Why = 'not verifiable (a file cannot be read)' }); continue
+        }
+        if ($leftSha -cne $targetSha) { $items.Add([pscustomobject]@{ Name = $name; Why = 'differs' }) }
+    }
+    return [object[]]$items.ToArray()
+}
+
+function Get-FileEntries($Files, [switch]$ThroughHandles) {
+    return @(foreach ($file in $Files) {
+        $sha = try { if ($ThroughHandles) { Get-StreamSha256Hex $file.Stream } else { Get-Sha256Hex $file.Path } } catch { 'unreadable' }
+        $bytes = try { if ($ThroughHandles) { $file.Stream.Length } else { (Get-Item -LiteralPath $file.Path -Force).Length } } catch { -1 }
+        [ordered]@{ role = $file.Role; name = $file.Name; bytes = $bytes; sha256 = $sha }
+    })
+}
+
+function Enter-StandaloneCutover([string]$ProdRootFull, [string]$Op, [string]$Target, $OldCurrent) {
+    <# After the caller's lock, guard, target requirement and fence: FREEZE of
+       the generation being left (as found), the two questions and the
+       durable cut-over record. Returns the context Complete-StandaloneCutover
+       needs after the caller's Start-Cutover. A refusal before that (a held
+       file, a declined question) thaws the generation being left again and
+       releases the handles: nothing moved. #>
+    $state = Get-StateRoot $ProdRootFull
+    $leftSide = Get-CutoverSide $ProdRootFull $state $OldCurrent
+    $targetSide = Get-CutoverSide $ProdRootFull $state $Target
+    $targetRecord = Get-FreezeRecordPath $ProdRootFull $targetSide.Generation
+    $recordId = New-AttemptId $Op
+    $cutoverRecord = Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) "cutover-$recordId.json"
+    $ready = $false
+    try {
+        try {
+            $freeze = Enter-GenerationFreeze $ProdRootFull $leftSide.Source $leftSide.Generation $recordId -OperationKind 'cutover' -AsFound
+        } catch {
+            # A file held for writing (or one that cannot be opened) at this
+            # FREEZE is a refusal: nothing has moved yet, and the finally below
+            # thaws what this FREEZE wrote.
+            if (Test-Refused $_) { throw }
+            Stop-Refused "the generation being left, $($leftSide.Generation), cannot be frozen: $($_.Exception.Message); nothing was changed"
+        }
+        Write-Host "[freeze] the generation being left, $($leftSide.Generation) ($($leftSide.Source)): $($freeze.Handles.Count) file(s) held read-only and hashed as found; record $($freeze.Path)"
+        $integrity = Get-FreezeComparison $targetRecord $targetSide.Source $targetSide.Generation
+        $answers = [ordered]@{ integrity = $null; data_loss = $null }
+        $declined = $null
+        if ($integrity.State -ceq 'PROVEN') {
+            Write-Host "[target] integrity proven: every file of $($targetSide.Generation) equals its freeze record"
+            $answers.integrity = 'proven'
+        } else {
+            $label = if ($integrity.State -ceq 'DIFFER') { "INTEGRITY WARNING: $($targetSide.Generation) differs from its freeze record $targetRecord" } else { "integrity not proven for $($targetSide.Generation)" }
+            Write-Host "[target] $label"
+            foreach ($line in $integrity.Lines) { Write-Host "    $line" }
+            $yes = Read-YesNo "[target] switch to releases\$Target anyway? y/yes continues, anything else cancels: "
+            $answers.integrity = if ($yes) { 'y' } else { 'declined' }
+            if (-not $yes) { $declined = "the target's integrity was not accepted ($($integrity.State))" }
+        }
+        $loss = @()
+        if (-not $declined) {
+            $loss = @(Get-DataLossItems $freeze $targetSide)
+            if ($loss.Count -eq 0) {
+                Write-Host '[data] no store and no pending payload differs between the two generations'
+                $answers.data_loss = 'none'
+            } else {
+                Write-Host "[data] POTENTIAL DATA LOSS: what $($leftSide.Generation) holds and releases\$Target will not see:"
+                foreach ($item in $loss) { Write-Host "    $($item.Name): $($item.Why)" }
+                $yes = Read-YesNo "[data] accept the potential data loss and switch to releases\${Target}? y/yes continues, anything else cancels: "
+                $answers.data_loss = if ($yes) { 'y' } else { 'declined' }
+                if (-not $yes) { $declined = 'the potential data loss was not accepted' }
+            }
+        }
+        $doc = [ordered]@{
+            record_id = $recordId; operation = $Op; target = $Target; old_current = $OldCurrent
+            left = [ordered]@{ generation = $leftSide.Generation; freeze_record = $freeze.Path; files = @(Get-FileEntries $freeze.Files -ThroughHandles) }
+            target_side = [ordered]@{ generation = $targetSide.Generation; freeze_record = $targetRecord
+                                      freeze_sha256 = $(if (Test-Path -LiteralPath $targetRecord) { Get-Sha256Hex $targetRecord } else { $null })
+                                      files = @(Get-FileEntries (Get-GenerationFiles $targetSide.Source $targetSide.Generation)) }
+            potential_data_loss = @($loss | ForEach-Object { [ordered]@{ name = $_.Name; why = $_.Why } })
+            answers = $answers; outcome = $(if ($declined) { 'DECLINED' } else { 'CONFIRMED' }); written_at = (Get-UtcStamp)
+        }
+        $dir = [System.IO.Path]::GetDirectoryName($cutoverRecord)
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+        Write-DurableFile $cutoverRecord (($doc | ConvertTo-Json -Depth 8) + "`n")
+        Write-Host "[record] $cutoverRecord"
+        if ($declined) { Stop-Refused "$declined; nothing was switched, the generation being left is thawed again" }
+        $ready = $true
+        return @{ TargetRecord = $targetRecord; Target = $Target; Record = $cutoverRecord }
+    } finally {
+        if (-not $ready) {
+            # Nothing moved: the generation being left is thawed again.
+            $written = Get-Variable -Name GenerationFreeze -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+            Exit-GenerationFreeze
+            if ($null -ne $written -and $written.Written -and $written.Path) { Remove-Item -LiteralPath $written.Path -Force -ErrorAction SilentlyContinue }
+        }
+    }
+}
+
+function Complete-StandaloneCutover($Context) {
+    <# After the journal is done: the target's freeze record removed (thawed),
+       then the handles on the generation being left released. #>
+    try {
+        if (Test-Path -LiteralPath $Context.TargetRecord) {
+            Remove-Item -LiteralPath $Context.TargetRecord -Force -ErrorAction Stop
+            Write-Host "[thaw] $($Context.TargetRecord) removed: releases\$($Context.Target) opens its stores again"
+        }
+    } finally {
+        Exit-GenerationFreeze
+    }
+}
+
+# --------------------------------------------------------------------------- #
+# Resume and thaw of a capable tool tree
+# --------------------------------------------------------------------------- #
+#
+# Resume and thaw act only on durable approvals bound to their operation: a
+# cut-over record (release-ops\cutover-<id>.json) naming the very freeze
+# record that is present. No prompt is repeated for a consent already
+# recorded. A thaw decided by -Resume itself is written as a durable thaw
+# record (release-ops\thaw-<id>.json) before the freeze record is removed.
+
+function Find-CutoverRecord([string]$ProdRootFull, [string]$Op, [string]$Target, $OldCurrent, [string]$FreezeRecord) {
+    <# The confirmed cut-over record of exactly this operation (op, target,
+       old_current) that names $FreezeRecord as its target's freeze record,
+       with that record's present sha256; $null when there is none. #>
+    if (-not (Test-Path -LiteralPath $FreezeRecord -PathType Leaf)) { return $null }
+    $sha = Get-Sha256Hex $FreezeRecord
+    $full = [System.IO.Path]::GetFullPath($FreezeRecord)
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $ProdRootFull $RECEIPT_DIR) -Filter 'cutover-*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+        $doc = Read-JsonData $file.FullName
+        if ($doc -isnot [System.Collections.IDictionary] -or $doc['outcome'] -cne 'CONFIRMED') { continue }
+        if ($doc['operation'] -cne $Op -or $doc['target'] -cne $Target -or [string]$doc['old_current'] -cne [string]$OldCurrent) { continue }
+        $side = $doc['target_side']
+        if ($side -isnot [System.Collections.IDictionary] -or $side['freeze_sha256'] -cne $sha -or
+                [System.IO.Path]::GetFullPath([string]$side['freeze_record']) -ine $full) { continue }
+        return @{ Path = $file.FullName; Id = $doc['record_id'] }
+    }
+    return $null
+}
+
+function Invoke-Thaw([string]$ProdRootFull, [string]$FreezeRecord, [string]$Generation, [string]$Decision, $Detail) {
+    <# The thaw record, durable, then the freeze record removed. #>
+    $id = New-AttemptId 'thaw'
+    $path = Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) "thaw-$id.json"
+    $doc = [ordered]@{ thaw_id = $id; generation = $Generation; freeze_record = $FreezeRecord
+                       freeze_sha256 = (Get-Sha256Hex $FreezeRecord); decision = $Decision; detail = $Detail; at = (Get-UtcStamp) }
+    Write-DurableFile $path (($doc | ConvertTo-Json -Depth 6) + "`n")
+    Remove-Item -LiteralPath $FreezeRecord -Force -ErrorAction Stop
+    Write-Host "[thaw] $FreezeRecord removed ($Decision); thaw record $path"
+}
+
+function Assert-ResumeStores([string]$ProdRootFull, $Journal) {
+    <# The journal's target has stores to run on: a capable target a valid
+       generation, a pre-generation target its four base stores. #>
+    $state = Get-StateRoot $ProdRootFull
+    $side = Get-CutoverSide $ProdRootFull $state $Journal.target
+    if ($side.Capable) {
+        $problem = Get-GenerationProblem $state (Join-Path (Join-Path $ProdRootFull 'releases') $Journal.target)
+        if ($problem) {
+            Stop-Refused ("the interrupted $($Journal.op) -> $($Journal.target) is not finished: the store generation of " +
+                "releases\$($Journal.target) is not valid and COMPLETE: $problem; the journal and the pointers are left as they are")
+        }
+        return
+    }
+    $absent = @(Get-MissingBaseStores $state)
+    if ($absent.Count -gt 0) {
+        Stop-Refused ("the interrupted $($Journal.op) -> $($Journal.target) is not finished: the base stores are missing: " +
+            "$($absent -join ', '); the journal and the pointers are left as they are")
+    }
+}
+
+function Assert-ResumeFence([string]$ProdRootFull, $Journal, [string]$LockToken) {
+    <# The journal's target verified, then the fence on old_current, with
+       switch-back's emergency branch: a probe that did not run, in a failed
+       attempt proven on disk, opens the emergency proof from that attempt's
+       binding (the target then verified on its own interpreter). A capable
+       target's store generation is held to the fence as at a new cut-over:
+       every file of it free. #>
+    $side = Get-CutoverSide $ProdRootFull (Get-StateRoot $ProdRootFull) $Journal.target
+    $targetGeneration = if ($side.Capable) { $side.Source } else { '' }
+    $verified = $false
+    try {
+        Assert-ResumeTarget $ProdRootFull $Journal
+        $verified = $true
+        Assert-CutoverFence $ProdRootFull (Get-OutgoingRoot $ProdRootFull $Journal) $LockToken $targetGeneration
+    } catch {
+        if (-not (Test-ProbeNotRun $_)) { throw }
+        $failure = $_.Exception.Message
+        $case = Get-FailedAttemptCase $ProdRootFull $Journal.old_current $Journal.target -Resuming $Journal
+        if ($case.Problem) {
+            $detail = "$failure (no emergency proof: $($case.Problem))"
+            if (Test-Refused $_) { Stop-Refused $detail }
+            throw $detail
+        }
+        Write-Host "[fence] the probes of releases\$($Journal.old_current) did not run: $failure"
+        Write-Host "[fence] emergency proof: the failed attempt of releases\$($Journal.old_current), from its receipt $($case.Receipt)"
+        if (-not $verified) {
+            try {
+                [void](Assert-CutoverPreconditions $ProdRootFull $Journal.target -OwnReader)
+            } catch {
+                if (Test-Refused $_) { throw }
+                Stop-Refused "release $($Journal.target) cannot be verified on its own interpreter: $($_.Exception.Message)"
+            }
+        }
+        Assert-EmergencyFence $ProdRootFull $case $LockToken
+        if ($targetGeneration) {
+            $held = @(Get-GenerationHolderProblems $targetGeneration $Journal.target)
+            if ($held.Count -gt 0) { Stop-Refused "BLOCKED: not provably free: $($held -join '; ')" }
+        }
+    }
+}
+
+function Resolve-ResumedTarget([string]$ProdRootFull, $Journal) {
+    <# After a resumed journal: the target is thawed only on the cut-over
+       record of exactly this operation naming the freeze record present. #>
+    $state = Get-StateRoot $ProdRootFull
+    $side = Get-CutoverSide $ProdRootFull $state $Journal.target
+    $record = Get-FreezeRecordPath $ProdRootFull $side.Generation
+    if (-not (Test-Path -LiteralPath $record -PathType Leaf)) { return }
+    $match = Find-CutoverRecord $ProdRootFull $Journal.op $Journal.target $Journal.old_current $record
+    if ($match) {
+        Invoke-Thaw $ProdRootFull $record $side.Generation "the cut-over record $($match.Id)" ([ordered]@{ cutover_record = $match.Path })
+        return
+    }
+    Write-Host "[resume] releases\$($Journal.target) is current, but its store generation $($side.Generation) stays frozen ($record): no cut-over record of this $($Journal.op) names that freeze record. Run -Resume to decide."
+}
+
+function Resolve-FrozenCurrent([string]$ProdRootFull, $Journal) {
+    <# -Resume with nothing pending: the current generation is frozen. A
+       cut-over record of the journal's last completed operation naming the
+       present freeze record thaws it; otherwise its frozen integrity decides
+       (PROVEN thaws; DIFFER / NOT_PROVEN ask y/n). Each thaw is recorded
+       durably before the freeze record is removed. #>
+    $current = Get-ReleaseJunction $ProdRootFull 'current'
+    if (-not $current) { return }
+    $state = Get-StateRoot $ProdRootFull
+    $side = Get-CutoverSide $ProdRootFull $state $current
+    $record = Get-FreezeRecordPath $ProdRootFull $side.Generation
+    if (-not (Test-Path -LiteralPath $record -PathType Leaf)) { return }
+    Write-Host "[resume] the current store generation $($side.Generation) is frozen ($record)"
+    if ($Journal -and $Journal.target -ceq $current) {
+        $match = Find-CutoverRecord $ProdRootFull $Journal.op $Journal.target $Journal.old_current $record
+        if ($match) {
+            Invoke-Thaw $ProdRootFull $record $side.Generation "the cut-over record $($match.Id)" ([ordered]@{ cutover_record = $match.Path })
+            return
+        }
+    }
+    $seen = Get-FreezeComparison $record $side.Source $side.Generation
+    if ($seen.State -ceq 'PROVEN') {
+        Write-Host "[resume] integrity proven: every file of $($side.Generation) equals its freeze record"
+        Invoke-Thaw $ProdRootFull $record $side.Generation 'integrity proven' ([ordered]@{ integrity = 'PROVEN' })
+        return
+    }
+    $label = if ($seen.State -ceq 'DIFFER') { "INTEGRITY WARNING: $($side.Generation) differs from its freeze record" } else { "integrity not proven for $($side.Generation)" }
+    Write-Host "[resume] $label"
+    foreach ($line in $seen.Lines) { Write-Host "    $line" }
+    if (Read-YesNo "[resume] thaw $($side.Generation) anyway (remove $record)? y/yes thaws, anything else keeps it frozen: ") {
+        Invoke-Thaw $ProdRootFull $record $side.Generation 'y' ([ordered]@{ integrity = $seen.State; differences = @($seen.Lines) })
+    } else {
+        Write-Host "[resume] $($side.Generation) stays frozen ($record)"
+    }
+}
+
 function Get-OutgoingRoot([string]$ProdRootFull, $Journal) {
     <# The release production last ran on: a pending journal's old_current,
        else current. The tool's own root only when there is none (a first
@@ -927,12 +1938,14 @@ function Read-FenceJson([string]$What, [string]$CodeRoot, [string]$InstanceDir, 
     }
 }
 
-function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$LockToken) {
+function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$LockToken,
+                             [string]$TargetGeneration = '') {
     <# Everything that must hold immediately before a pointer changes, each
        failure a refusal that changed nothing: the release lock is this
        operation's, the instance is configured, no listener and no live
        lifecycle lock, no writer of this ProdRoot, no DbSpec file held (absent counts as free).
-       $CodeRoot answers the probes (Get-OutgoingRoot). #>
+       $CodeRoot answers the probes (Get-OutgoingRoot). $TargetGeneration (a
+       capable target's store generation): every file of it free too. #>
     Assert-ReleaseLockHeld $ProdRootFull $LockToken
     $instance = Join-Path $ProdRootFull 'instance'
     if (-not (Test-Path -LiteralPath (Join-Path $instance 'runtime.local.json') -PathType Leaf)) {
@@ -955,7 +1968,11 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
     }
     $stores = Read-FenceJson 'the store listing' $CodeRoot $instance $STORES_SNIPPET
     $held = @(Get-HolderProblems $stores -AbsentIsFree)
+    if ($TargetGeneration) {
+        $held += @(Get-GenerationHolderProblems $TargetGeneration ([System.IO.Path]::GetFileName($TargetGeneration)))
+    }
     if ($held.Count -gt 0) { Stop-Refused "BLOCKED: not provably free: $($held -join '; ')" }
+    if ($TargetGeneration) { Write-Host "[fence] the target's store generation ${TargetGeneration}: every file free" }
     Write-Host "[fence] services stopped (ports $($services.ports -join ', '); lock $($services.lock)); no writer (probes on $CodeRoot)"
     Write-Host "[fence] port observation made (by the $($services.observation.by))"
     foreach ($name in $stores.Keys) {
@@ -999,6 +2016,8 @@ function Assert-ObserverAbsent([int]$Port, [object[]]$Holders, [string]$Origin) 
 # --------------------------------------------------------------------------- #
 
 $BINDING_WHAT = 'candidate probes before the stop'
+# MIGRATING / MIGRATED: phases receipts of earlier flows (switch, then an
+# in-place migration) carry; such a receipt is still SWITCHED or later.
 $SWITCHED_PHASES = @('SWITCHED', 'MIGRATING', 'MIGRATED', 'STARTED', 'VERIFIED')
 $FAILED_TERMINALS = @('FAILED_AFTER_STOP', 'INCOMPLETE')
 
@@ -1040,12 +2059,14 @@ function Get-BindingProblem($Binding, [string]$ReleaseId) {
     return $null
 }
 
-function Get-FailedAttemptCase([string]$ProdRootFull, $Current, $Previous) {
+function Get-FailedAttemptCase([string]$ProdRootFull, $Current, $Previous, $Resuming = $null) {
     <# The qualified case, read as data only: `current` is release X whose
        manifest tag and commit equal the newest receipt R naming X; R reached
        SWITCHED or later and ended FAILED_AFTER_STOP or INCOMPLETE; `previous`
        is R's outgoing release; the journal is that activation, done; R binds
-       X's probes. Returns @{ Problem } or @{ Receipt; Binding; ReleaseDir }. #>
+       X's probes. Returns @{ Problem } or @{ Receipt; Binding; ReleaseDir }.
+       $Resuming (a capable tool tree's resume): the journal is the
+       interrupted switch-back X -> previous instead, any step but done. #>
     $no = { param($Why) return @{ Problem = $Why } }
     if (-not $Current) { return & $no 'there is no current release' }
     $releaseDir = Join-Path (Join-Path $ProdRootFull 'releases') $Current
@@ -1054,7 +2075,7 @@ function Get-FailedAttemptCase([string]$ProdRootFull, $Current, $Previous) {
         return & $no "releases\$Current\$MANIFEST_NAME names no tag and commit"
     }
     $dir = Join-Path $ProdRootFull $RECEIPT_DIR
-    $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+    $files = @(Get-ReceiptFiles $ProdRootFull | Sort-Object Name)
     $naming = @()
     foreach ($file in $files) {
         $doc = Read-JsonData $file.FullName
@@ -1078,7 +2099,12 @@ function Get-FailedAttemptCase([string]$ProdRootFull, $Current, $Previous) {
         return & $no "previous is $(Format-Pointer $Previous), $where names outgoing $($doc['outgoing_release_id'])"
     }
     $journal = Read-Journal $ProdRootFull
-    if ($null -eq $journal -or $journal.op -cne 'activate' -or $journal.target -cne $Current -or
+    if ($Resuming) {
+        if ($null -eq $journal -or $journal.op -cne 'switch-back' -or $journal.target -cne $Previous -or
+                $journal.old_current -cne $Current -or $journal.step -ceq 'done') {
+            return & $no "the journal is not the interrupted switch-back $Current -> $Previous"
+        }
+    } elseif ($null -eq $journal -or $journal.op -cne 'activate' -or $journal.target -cne $Current -or
             $journal.old_current -cne $Previous -or $journal.step -cne 'done') {
         return & $no "the journal is not the activation $Previous -> $Current, done"
     }
@@ -1109,8 +2135,10 @@ function Get-ProcessModulePaths([uint32]$Id) {
 function Get-EmergencyObservation($Binding, [string]$ReleaseDir, [string]$CurrentLink) {
     <# The emergency proof's four OS observations against a binding: bound
        listeners, the bound lifecycle lock, processes of the release (image,
-       command line or a loaded module under $ReleaseDir or $CurrentLink), and
-       the holder test of every bound store and sidecar. Judges nothing.
+       command line or a loaded module under $ReleaseDir, $CurrentLink or any
+       <ProdRoot>\releases\<id> beside it: a process started through a
+       release wrapper names its physical tree, never `current`), and the
+       holder test of every bound store and sidecar. Judges nothing.
        Throws when an observation cannot be made: an OS query that errors or
        answers nothing readable. #>
     try {
@@ -1151,11 +2179,29 @@ function Get-EmergencyObservation($Binding, [string]$ReleaseDir, [string]$Curren
     $own = [System.Collections.Generic.HashSet[uint32]]::new()
     $id = [uint32]$PID
     while ($byId.ContainsKey($id) -and $own.Add($id)) { $id = [uint32]$byId[$id].ParentProcessId }
-    $roots = @(foreach ($root in @($ReleaseDir, $CurrentLink)) {
+    $releases = Join-Path ([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($CurrentLink).TrimEnd('\'))) 'releases'
+    $roots = @(foreach ($root in @($ReleaseDir, $CurrentLink, $releases)) {
         $full = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
         "$full\"; "$($full.Replace('\', '/'))/"
     })
     $under = { param($Text) foreach ($root in $roots) { if ($Text -and $Text.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true } }; return $false }
+    # Which release a process of this ProdRoot really is: the
+    # releases\<id> its path or a module names, the release `current` names
+    # for a `current` spelling, else the release under proof.
+    $currentFull = [System.IO.Path]::GetFullPath($CurrentLink).TrimEnd('\')
+    $currentId = try { Get-ReleaseJunction ([System.IO.Path]::GetDirectoryName($currentFull)) 'current' } catch { $null }
+    $releasePattern = '(?i)' + [regex]::Escape("$([System.IO.Path]::GetFullPath($releases).TrimEnd('\'))\") + '(?<id>[^\\"\s]+)'
+    $releaseOf = {
+        param($Process)
+        $texts = @("$($Process.ExecutablePath) $($Process.CommandLine)") + @(Get-ProcessModulePaths ([uint32]$Process.ProcessId) | Where-Object { $_ })
+        foreach ($text in $texts) {
+            $normal = ([string]$text).Replace('/', '\')
+            $hit = [regex]::Match($normal, $releasePattern)
+            if ($hit.Success) { return $hit.Groups['id'].Value }
+            if ($currentId -and $normal.IndexOf("$currentFull\", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $currentId }
+        }
+        return [System.IO.Path]::GetFileName($ReleaseDir.TrimEnd('\'))
+    }
     $judge = {
         param($Process)
         $line = [string]$Process.CommandLine
@@ -1169,7 +2215,7 @@ function Get-EmergencyObservation($Binding, [string]$ReleaseDir, [string]$Curren
     $found = @(foreach ($process in $table) {
         if ($own.Contains([uint32]$process.ProcessId)) { continue }
         $kind = & $judge $process
-        if ($kind) { [pscustomobject]@{ Kind = $kind; Pid = [uint32]$process.ProcessId; Name = [string]$process.Name } }
+        if ($kind) { [pscustomobject]@{ Kind = $kind; Pid = [uint32]$process.ProcessId; Name = [string]$process.Name; Release = $(if ($kind -ceq 'release') { & $releaseOf $process }) } }
     })
     for ($round = 0; $round -lt 3 -and @($found | Where-Object Kind -eq 'unreadable').Count -gt 0; $round++) {
         Start-Sleep -Milliseconds 300
@@ -1180,7 +2226,7 @@ function Get-EmergencyObservation($Binding, [string]$ReleaseDir, [string]$Curren
                 Where-Object { [uint32]$_.ProcessId -eq $item.Pid }) | Select-Object -First 1
             if ($null -eq $now) { $item; continue }
             $kind = & $judge $now
-            if ($kind) { [pscustomobject]@{ Kind = $kind; Pid = $item.Pid; Name = [string]$now.Name } }
+            if ($kind) { [pscustomobject]@{ Kind = $kind; Pid = $item.Pid; Name = [string]$now.Name; Release = $(if ($kind -ceq 'release') { & $releaseOf $now }) } }
         })
     }
 
@@ -1204,8 +2250,15 @@ function Get-EmergencyProblem($Observation, [string]$ReleaseName) {
     }
     $running = @($Observation.Processes | Where-Object Kind -eq 'release')
     if ($running.Count -gt 0) {
-        $named = ($running | ForEach-Object { "$($_.Name) pid $($_.Pid)" }) -join '; '
-        return "BLOCKED: processes of $ReleaseName are running: $named; this tool never ends a process"
+        # Each process is named with the release it really belongs to.
+        $of = { param($Item) if ($Item.PSObject.Properties['Release'] -and $Item.Release) { "releases\$($Item.Release)" } else { $ReleaseName } }
+        $owners = @($running | ForEach-Object { & $of $_ } | Select-Object -Unique)
+        if ($owners.Count -eq 1) {
+            $named = ($running | ForEach-Object { "$($_.Name) pid $($_.Pid)" }) -join '; '
+            return "BLOCKED: processes of $($owners[0]) are running: $named; this tool never ends a process"
+        }
+        $named = ($running | ForEach-Object { "$($_.Name) pid $($_.Pid) ($(& $of $_))" }) -join '; '
+        return "BLOCKED: processes are running: $named; this tool never ends a process"
     }
     $unreadable = @($Observation.Processes | Where-Object Kind -eq 'unreadable')
     if ($unreadable.Count -gt 0) {
@@ -1282,7 +2335,7 @@ function Get-CutoverTargetProblem([string]$ProdRootFull, [string]$Target, [strin
     $dir = Join-Path $ProdRootFull $RECEIPT_DIR
     $unreadable = [System.Collections.Generic.List[string]]::new()
     $newest = $null
-    foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    foreach ($file in @(Get-ReceiptFiles $ProdRootFull | Sort-Object Name)) {
         if ($ExcludeAttempt -and [System.IO.Path]::GetFileNameWithoutExtension($file.Name) -ceq $ExcludeAttempt) { continue }
         $doc = Read-JsonData $file.FullName
         if ($null -eq $doc) { $unreadable.Add($file.FullName); continue }
@@ -1430,11 +2483,13 @@ function Assert-ResumableJournal([string]$ProdRootFull, $Journal, $Expected) {
 function Assert-ResumeTarget([string]$ProdRootFull, $Journal) {
     <# Finishing a journal makes its target current, so the target must pass
        what a new cut-over's target passes. "Already current" is not among
-       them: a current_done journal's target is current by design. #>
+       them: a current_done journal's target is current by design. A probe
+       that did not run is handed on to the emergency branch
+       (Assert-ResumeFence). #>
     try {
         [void](Assert-CutoverPreconditions $ProdRootFull $Journal.target)
     } catch {
-        if (-not (Test-Refused $_)) { throw }
+        if (-not (Test-Refused $_) -or (Test-ProbeNotRun $_)) { throw }
         Stop-Refused ("the interrupted $($Journal.op) -> $($Journal.target) (step $($Journal.step)) is not finished: " +
             "$($_.Exception.Message). $(Get-JournalPath $ProdRootFull) and the pointers are left as they are. Way out: " +
             "D:\Gepetto_PM\Core\Runbook.md, Golden Path: Release Roots (resume) -- repair or re-materialize " +
@@ -1448,15 +2503,23 @@ function Resume-Journal([string]$ProdRootFull, [string]$LockToken, $Expected, [s
        even when nothing is pending (-Resume). Returns the journal (or $null). #>
     $journal = Read-Journal $ProdRootFull
     $pending = $null -ne $journal -and $journal.step -cne 'done'
+    # A pending journal: the target's stores are checked, the fence on old_current
+    # has switch-back's emergency branch, and a thaw follows only a durable
+    # approval of its operation. No prompt, no new freeze record, no guard.
     if ($pending) {
         Assert-ResumableJournal $ProdRootFull $journal $Expected
-        Assert-ResumeTarget $ProdRootFull $journal
+        Assert-ResumeStores $ProdRootFull $journal
+        Assert-ResumeFence $ProdRootFull $journal $LockToken
+    } elseif ($Always) {
+        Assert-CutoverFence $ProdRootFull (Get-OutgoingRoot $ProdRootFull $journal) $LockToken
     }
-    if ($pending -or $Always) { Assert-CutoverFence $ProdRootFull (Get-OutgoingRoot $ProdRootFull $journal) $LockToken }
     if ($pending) {
         Write-Host "[resume] finishing the interrupted $($journal.op) -> $($journal.target) from step $($journal.step) ($(Get-JournalPath $ProdRootFull))"
         Complete-Journal $ProdRootFull $journal
         Write-Host "[resume] $($journal.op) -> $($journal.target) done"
+        Resolve-ResumedTarget $ProdRootFull $journal
+    } elseif ($Always) {
+        Resolve-FrozenCurrent $ProdRootFull $journal
     }
     return $journal
 }

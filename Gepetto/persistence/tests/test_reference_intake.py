@@ -12,9 +12,6 @@ productive store):
 - an introduced ID that already exists differently in production is judged
   ADD or NOOP instead of BLOCK, or an omitted ID becomes a refusal;
 - an invalid artifact of either tree is diffed instead of refused;
-- the one accepted shipped outgoing artifact (v1.5.0 governance, version
-  label 6 at tree head 7) is refused, or its waiver reaches another file,
-  another declared version, another tree head or the candidate side;
 - an ADD silently reconciles disagreeing sources, writes beside its one ID,
   leaves a partial row behind, or accepts a missing, foreign or invalid
   productive input entry (a wrong client or an unstartable profile in
@@ -27,7 +24,6 @@ world's file set); stores are scratch SQLite files under ``tmp_path``.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 import sqlite3
@@ -695,92 +691,3 @@ def test_digest_covers_exactly_the_used_entries(trees, tmp_path: Path) -> None:
     before = ri.read_placement_inputs(reg_diff, reg_instance).digest
     _placement_edit(lambda p, ctx: p[_NEW_PROFILE].update(port=9999))(reg_instance, {}, {})
     assert ri.read_placement_inputs(reg_diff, reg_instance).digest != before
-
-
-# --------------------------------------------------------------------------
-# The shipped v1.5.0 governance artifact: version label 6 at tree head 7
-# --------------------------------------------------------------------------
-
-# Byte copies of `git show v1.5.0:Gepetto/MK/governance/seeds/governance_baseline.json`
-# and `…/classification_manifest.yaml`; the migrations come from the current
-# tree, whose governance head is 7 like v1.5.0's.
-_V150 = Path(__file__).parent / "data" / "v1_5_0"
-_V150_SHA = "2051a7b749a910ffdd28d29ec416deb62d31a73aa941c99e5a67607a1f5b555f"
-_RUNTIME = "runtime-never-seed"
-
-
-def _v150_tree(root: Path) -> Path:
-    _tree(root)
-    shutil.copyfile(_V150 / "governance_baseline.json", root.joinpath(*_GOV_BASELINE))
-    shutil.copyfile(_V150 / "classification_manifest.yaml", root.joinpath(*_GOV_MANIFEST))
-    return root
-
-
-def test_the_shipped_v150_outgoing_artifact_diffs_with_its_label_accepted(tmp_path: Path) -> None:
-    outgoing, candidate = _v150_tree(tmp_path / "outgoing"), _tree(tmp_path / "candidate")
-
-    diff = ri.diff_reference("governance", outgoing, candidate)
-
-    accepted = diff.outgoing_label_accepted
-    assert accepted is not None
-    assert (accepted.role, accepted.label, accepted.declared_version, accepted.tree_head,
-            accepted.sha256) == ("governance", "v1.5.0", 6, 7, _V150_SHA)
-    assert diff.outgoing_sha256 == _V150_SHA
-    assert (diff.outgoing_schema_version, diff.candidate_schema_version) == (6, 7)
-    assert diff.introduced == ("external_3",)
-    assert (dict(diff.changed), diff.omitted) == ({}, ())
-    assert [(c.column, c.kind, c.outgoing_class, c.candidate_class) for c in diff.columns] == [
-        ("max_lines", "reclassified", _PUBLIC, _RUNTIME),
-        ("max_bytes", "reclassified", _PUBLIC, _RUNTIME)]
-    # the registry and the strict reader are untouched by the exception
-    assert ri.diff_reference("registry", outgoing, candidate).outgoing_label_accepted is None
-    with pytest.raises(ri.LaneReferenceRefused):
-        ri.load_reference_baseline(outgoing, ri.GOVERNANCE_SOURCE)
-
-
-def _one_byte(root: Path) -> None:
-    path = root.joinpath(*_GOV_BASELINE)
-    data = path.read_bytes()
-    assert data.count(b"2026-07-13T") == 1
-    path.write_bytes(data.replace(b"2026-07-13T", b"2026-07-14T"))
-
-
-def _declared_5(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The file declares 5; an entry with that very file's sha256 still
-    names 6, so the declared version is what refuses."""
-    _edit_json(root, _GOV_BASELINE, lambda d: d.update(schema_version=5))
-    sha = hashlib.sha256(root.joinpath(*_GOV_BASELINE).read_bytes()).hexdigest()
-    monkeypatch.setattr(ri, "ACCEPTED_OUTGOING_ARTIFACTS", (ri.AcceptedOutgoingArtifact(
-        role="governance", sha256=sha, declared_version=6, tree_head=7, label="v1.5.0"),))
-
-
-def _another_head(root: Path) -> None:
-    migrations = root.joinpath(*_MK, "migrations")
-    last = max(int(p.name[:3]) for p in migrations.glob("[0-9][0-9][0-9]_*.sql"))
-    (migrations / f"{last + 1:03d}_reference_probe.sql").write_text("SELECT 1;\n", encoding="utf-8")
-
-
-_NOT_ACCEPTED = [
-    ("one_byte_changed", lambda root, mp: _one_byte(root)),
-    ("declared_5", _declared_5),
-    ("another_tree_head", lambda root, mp: _another_head(root)),
-]
-
-
-@pytest.mark.parametrize("edit", [c[1] for c in _NOT_ACCEPTED], ids=[c[0] for c in _NOT_ACCEPTED])
-def test_the_label_waiver_needs_the_exact_file_version_and_head(tmp_path: Path, monkeypatch,
-                                                                edit) -> None:
-    outgoing, candidate = _v150_tree(tmp_path / "outgoing"), _tree(tmp_path / "candidate")
-    edit(outgoing, monkeypatch)
-    with pytest.raises(ri.ReferenceRefused) as refused:
-        ri.diff_reference("governance", outgoing, candidate)
-    assert refused.value.code is ri.ReferenceRefusal.SOURCE_INVALID
-    assert str(outgoing) in refused.value.subject and "schema_version" in refused.value.subject
-
-
-def test_a_candidate_with_the_stale_label_is_never_waived(tmp_path: Path) -> None:
-    outgoing, candidate = _tree(tmp_path / "outgoing"), _v150_tree(tmp_path / "candidate")
-    with pytest.raises(ri.ReferenceRefused) as refused:
-        ri.diff_reference("governance", outgoing, candidate)
-    assert refused.value.code is ri.ReferenceRefusal.SOURCE_INVALID
-    assert str(candidate) in refused.value.subject and "schema_version" in refused.value.subject

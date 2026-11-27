@@ -1,9 +1,9 @@
 # Persistence Framework — Fact Sheet
 
 **Component:** Gepetto.Persistence
-**Fact Sheet Version:** v1.12.0
-**Describes Code Version:** `fa212594`
-**Last Updated:** 2026-11-19
+**Fact Sheet Version:** v1.13.0
+**Describes Code Version:** `78051e25`
+**Last Updated:** 2026-11-27
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -22,7 +22,7 @@ Currently managed:
 | `access` | `access` / EC | `store_dir("access")/access.db` (+ `pending_payloads/` beside it) | `Gepetto/EC/file_service/migrations/` | — | — |
 | `assessment` | `assessment` / E3 | `store_dir("assessment")/assessment.db` — `boot_gate=False` | `Gepetto/E3/assessment/migrations/` | — | — |
 
-Every `db_path` is live state on the configured state root: productive `D:\Gepetto_State\<role>\<role>.db` (registry: `registry\registry.db`), dev lane `<BundleRoot>\var\data\<role>\<role>.db`. No module derives a DB path of its own; `DEFAULT_DB_REGISTRY[name].db_path` is the only address (`db_file_name(role)` gives the bare file name for scratch copies). Snapshots (`snapshots/`), the recovery breaker and panic marker, and the WAL sidecars sit beside the DB, so relocating a store means moving its directory.
+Every `db_path` is live state on the configured state root: productive `D:\Gepetto_State\<role>\<role>.db` (registry: `registry\registry.db`) for a release without store generations, `D:\Gepetto_State\generations\<release id>\<role>\<role>.db` for a capable one (*Store generations* below), dev lane `<BundleRoot>\var\data\<role>\<role>.db`. No module derives a DB path of its own; `DEFAULT_DB_REGISTRY[name].db_path` is the only address (`db_file_name(role)` gives the bare file name for scratch copies). Snapshots (`snapshots/`), the recovery breaker and panic marker, and the WAL sidecars sit beside the DB, so relocating a store means moving its directory.
 
 The DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: Mapping[str, DbSpec]` (public alias `DEFAULT_DB_REGISTRY`) — a neutral seam, because production code must never import the CLI (only `__main__.py` may; enforced by `tests/test_db_registry_guard.py`). It is a read-only `Mapping`: every spec is built on access, so its `db_path` comes from the state root resolved at that moment (cached against the path it was built from). Every consumer form works: `reg[name]`, `name in reg`, `sorted(reg)`, `reg.keys()`, passing it whole into `main(db_registry=...)`.
 
@@ -32,7 +32,7 @@ The DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: Mapping[str,
 - `preflight` (incl. `--dry-run`) only observes it and never lets it move the exit code — it is never part of the boot decision;
 - `stamp` without `--db` skips it; it is stamped only when named.
 
-The assessment CLI migrates a lane store on first use; a productive one is migrated only by a release (`release-migrate`), and the Assessment CLI refuses it with `RELEASE_MIGRATION_REQUIRED` while migrations are pending. A store without an identity stamp (`observed=unstamped`, e.g. one copied in from elsewhere): stamp it with `stamp --db assessment`, then take `snapshot --db assessment` — a snapshot without the identity stamp is never restore-eligible.
+The assessment CLI migrates a lane store on first use; a productive one is migrated only by a release, in its own store generation (`release-build`), and the Assessment CLI refuses it with `RELEASE_MIGRATION_REQUIRED` while migrations are pending. A store without an identity stamp (`observed=unstamped`, e.g. one copied in from elsewhere): stamp it with `stamp --db assessment`, then take `snapshot --db assessment` — a snapshot without the identity stamp is never restore-eligible.
 
 ### Configuration Boundary
 
@@ -48,7 +48,9 @@ and classification-manifest loading).
   `deploy-locks` (anything else raises — a typo never mints an empty store),
   plus `logs_dir()`, `epoptis_dir()`, `dist_dir()`, `registry_db_path()`,
   `registry_backups_dir()`, `registry_snapshots_dir()`,
-  `deployment_binding_path()`. All are pure joins; nothing is created.
+  `deployment_binding_path()`. All are pure joins; nothing is created. For
+  code with a store generation, `store_dir` puts the four generation roles
+  below `generations\<release id>\` (*Store generations* below).
   `load_config` is imported *inside* `resolve_state_root`, never at module
   scope, so `db_registry` and `EC/registry/store` stay import-light: importing
   them pulls in no config machinery (proved by
@@ -60,8 +62,9 @@ and classification-manifest loading).
   git and never from an environment variable:
   - `release_identity()` reads `release.json` (manifest v1, closed key set,
     40-hex `commit`) at the root holding the executing `Gepetto` package
-    (`Path(__file__).resolve()` — a `current` junction resolves to the real
-    release directory). No manifest → `None` (dev). A manifest that does not
+    (`Path(__file__).resolve()`, fixed once at import — a `current` junction
+    resolves to the real release directory, and a switch of `current` while
+    the process runs does not change it). No manifest → `None` (dev). A manifest that does not
     read as v1 raises `ReleaseManifestError`; the boot stops on it with exit 1,
     it never falls back to the dev reading.
   - `is_production_root()` / `production_identity()` = all of: a valid
@@ -143,33 +146,33 @@ python -m Gepetto.persistence <command> [options]
 | `release-preview --outgoing-root <dir> [--instance-dir <dir>]` | The candidate's store-free preview before STOP (Release preview, rehearsal and receipt check below). Exit 0 / 1 BLOCK / 3 refused. |
 | `release-rehearse --receipt <file> --outgoing-root <dir> --scratch-dir <dir> [--instance-dir <dir>]` | The candidate's final rehearsal over the receipt's snapshots (below). Exit 0 / 1 BLOCK / 3 refused. |
 | `release-receipt-check --receipt <file> --rehearsal-result <file>` | The candidate's proof, before the cut-over, that the written receipt carries the rehearsal's records and approvals unchanged (below). Exit 0 / 1 mismatch / 3 refused. |
-| `release-store-check --receipt <file> --sources\|--restored` | The way back's two proofs over a release receipt's stop-state snapshots (below). Write-free. Exit 0 / 1 a role fails / 3 refused. |
-| `release-migrate --release-lock <token>` | The release flow's one productive migration (Release migration below). It authorizes once for all registered stores, then migrates each pending store in registry order with its pre-migration snapshot, and stops at the first failure. Exit 0 when everything pending was applied, or nothing was pending (no lock read). Exit 1 on a refusal (nothing touched) or a failed store. |
+| `release-build --release-lock <token>` | The release flow's one productive migration, before SWITCH: builds the candidate's own store generation from the frozen outgoing stores, migrating and adding references there (Release build below). Exit 0 with a `COMPLETE` line; 1 refused (nothing written) or failed (the target stays BUILDING, or absent). |
 | `lane-provision --machine-config <absolute-dir> [--dry-run] [--reset-state]` | Build or resume the four stores of the lane this code runs from; see Lane provision below. `--reset-state` replaces Registry and Governance; see Lane state reset. Exit 0 when the lane ends COMPLETE or a dry run plans without refusal, 1 on any refusal or failed step, 2 on a usage error (e.g. no `--machine-config`). |
 | `resilience-policy-check [--policy-path PATH]` | Validate the MK resilience policy (default: canonical MK path). Exit 0 loaded and valid, 3 fallback engaged. |
 
-Exit codes: `0` success, `1` operational failure (and the productive-state refusal below), `2` argparse usage error, `3` resilience-policy fallback engaged (`preflight` live run, `resilience-policy-check`) or a refused release command (`release-preview`, `release-rehearse`, `release-receipt-check`, `release-store-check`).
+Exit codes: `0` success, `1` operational failure (and the productive-state refusal below), `2` argparse usage error, `3` resilience-policy fallback engaged (`preflight` live run, `resilience-policy-check`) or a refused release command (`release-preview`, `release-rehearse`, `release-receipt-check`).
 
 **Productive-state guard (`cli.admission_refusal`).** One check in `main()` runs after parsing and before any handler. The verdict is `state_root.admit_state_path`, the same predicate every framework open applies; the CLI only collects every store path the command may open (`touched_store_paths`):
-- the `--db` spec, or every registered DB when the command is given none (`status`, `stamp`, `preflight`, `release-migrate`, `lane-provision`);
+- the `--db` spec, or every registered DB when the command is given none (`status`, `stamp`, `preflight`, `lane-provision`);
 - the registry, when a governance DB is in scope (its semantic gate reads the registry);
 - the `restore --snapshot` file.
 
-If `admit_state_path` refuses any of those paths (invalid marker, executing code not `is_production_root()` i.e. not the active CURRENT, or a marked root that is not this release's configured state root), the command prints `<command> | REFUSED | NOT_PRODUCTION_ROOT | <path> <detail>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's release-manifest check. An admitted store a handler finds absent ends with `<command> | REFUSED | STORE_MISSING | <path> <detail>`, exit `1`; a marked store is created only by a qualified recovery's own replacement path (`recover`), and `migrate up` creates only unmarked stores.
+If `admit_state_path` refuses any of those paths (invalid marker, executing code not `is_production_root()` i.e. not the active CURRENT, or a marked root that is not this release's configured state root: `NOT_PRODUCTION_ROOT`; a store-generation rule: its own code, *Store generations* below), the command prints `<command> | REFUSED | <code> | <path> <detail>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's release-manifest check. An admitted store a handler finds absent ends with `<command> | REFUSED | STORE_MISSING | <path> <detail>`, exit `1`; a marked store is created only by a qualified recovery's own replacement path (`recover`), and `migrate up` creates only unmarked stores.
 - An invalid or unreadable marker still marks (fail closed).
 - The marker is checked first, so an unmarked dev or test root never reads a release manifest.
 - Nothing is cached.
 
 | Commands | Guard |
 |---|---|
-| `status`, `migrate up` (incl. `--dry-run`), `adopt`, `seed`, `stamp`, `export-baseline`, `recover` (incl. `--dry-run`), `preflight` (incl. `--dry-run`), `snapshot`, `restore` (incl. `--dry-run`), `release-migrate` (every registered store), `lane-provision` (every registered store) | guarded |
-| `release-identity`, `resilience-policy-check`, `release-preview`, `release-rehearse`, `release-receipt-check`, `release-store-check` | not guarded: they open no live store (the release commands read release trees, instance files, receipts and store files as files; the rehearsal opens only its scratch copies, the store check only byte copies of the snapshots) |
+| `status`, `migrate up` (incl. `--dry-run`), `adopt`, `seed`, `stamp`, `export-baseline`, `recover` (incl. `--dry-run`), `preflight` (incl. `--dry-run`), `snapshot`, `restore` (incl. `--dry-run`), `lane-provision` (every registered store) | guarded |
+| `release-identity`, `resilience-policy-check`, `release-preview`, `release-rehearse`, `release-receipt-check` | not guarded: they open no live store (the release commands read release trees, instance files, receipts and store files as files; the rehearsal opens only its scratch copies) |
+| `release-build` | not guarded here: admitted only by its own build context (`generation_build`) |
 
 The read paths are guarded too, because none of them is write-free on every store. On Windows their diagnosis of a store at rest with sidecars reads a copy (*Startup diagnosis*); on POSIX, and for every other read, it is a live open. `connect_read` is a plain `sqlite3.connect` with no `mode=ro`. The last connection to a WAL DB folds the `-wal` into the file and deletes the sidecars on close, and an open in an existing directory creates a missing DB file. `connect_read` is shared across MK, M2 and E3, so it is not made read-only here.
 
 **Limits:**
 - Library calls outside the CLI meet the same admission at every framework open (`_db._open` → `admit_state_path`). The guard adds only that a refusal happens before any handler.
-- Admission alone does not let a CURRENT migrate its marked stores. `MigrationRunner.migrate_up` on a marked path reads its pending work from a byte copy. It applies nothing without a `MigrationAuthority` from `migration_admission.authorize_release_migration` (re-checked before the hook), so only `release-migrate` inside a release migrates a productive store. A marked store is never created by a migration; the one exception is a `RecoveryAuthority` building its own replacement path.
+- Admission alone does not let a CURRENT migrate its marked stores. `MigrationRunner.migrate_up` on a marked path reads its pending work from a byte copy. It applies nothing without a `MigrationAuthority` from `migration_admission.authorize_build_migration` (re-checked before the hook), so only a release's `release-build` migrates a productive store, in its own store generation. A marked store is never created by a migration; the one exception is a `RecoveryAuthority` building its own replacement path.
 - Only marked roots are protected. A missing marker is no proof of a non-productive root.
 
 ### Library
@@ -186,7 +189,7 @@ from Gepetto.persistence.lane_provision import plan_lane_state, apply_lane_state
 from Gepetto.persistence.lane_reset import plan_lane_reset, reset_lane_state, LaneResetPlan, LaneResetRefused
 from Gepetto.persistence.store_compare import compare_stores, ChangeDeclaration, DeclaredChange, StoreCompareRefused
 from Gepetto.persistence.migration_rehearsal import rehearse_release, ReleaseRehearsal, rehearse_store, rehearse_role, prepare_rehearsal, apply_rehearsal, inspect_rehearsal, load_declarations, record_digest, RehearsalRefused
-from Gepetto.persistence.migration_admission import pending_from_copy, authorize_release_migration, authorize_qualified_recovery, MigrationAuthority, RecoveryAuthority, AdmissionRefused
+from Gepetto.persistence.migration_admission import pending_from_copy, authorize_build_migration, authorize_qualified_recovery, MigrationAuthority, RecoveryAuthority, AdmissionRefused
 from Gepetto.persistence.reference_intake import diff_reference, diff_authz, judge_store, typed_equal, read_topology_inputs, read_placement_inputs, introduced_without_role, add_governance_client, add_registry_profile, ReferenceDiff, RoleVerdicts, Verdict, ReferenceRefused
 ```
 
@@ -422,7 +425,7 @@ The module persists nothing; the rehearsal directory is removed afterwards unles
 3. Registry: `diff_reference`, `judge_store`, then (unless Governance is BLOCK → `GOVERNANCE_BLOCKED`) `read_placement_inputs` for the ADD IDs and each `ADD` through `add_registry_profile`; its client check therefore sees the Governance ADDs of the same rehearsal.
 4. After a role's ADDs: the store checks of `inspect_rehearsal`; `compare_stores(migrated.db, working.db)` with one declared change over the ADD tables (Governance `clients`, `client_bindings`; Registry `runtime_instances`) whose assertion holds only if every existing row is unchanged, every new row belongs to an added ID and every added ID has its row (else `REFERENCE_COMPARISON_BLOCK` / `_REFUSED`); a second `judge_store` in which every former ADD is NOOP (else `REPLAY_NOT_NOOP`).
 
-A `ReferenceRefused` records its code as the reason; a BLOCK verdict records `REFERENCE_INTRODUCED_DIFFERENT`. A CONFLICT is proven on the working copy under candidate code (`reference_intake.prove_conflict`): Governance asks MK `judge_client` with the client's role from the candidate `authz_manifest.json` (a missing role or an authorization flag the role does not permit is INCOMPATIBLE); Registry runs EC's write model, `check_generatable` and the container-name check on the row as stored (`lane_reference.prove_registry_row`). Not proven → `REFERENCE_CHANGED_DIFFERENT` (BLOCK); proven → no reason, the row is never written, its `ids` entry stays CONFLICT and one CONFLICT_EXCEPTION is required, with `proof` `{owner: MK, check: judge_client, verdict: COMPATIBLE}` or `{owner: EC, checks: [InstanceWriteModel, check_generatable, container_name_collisions], verdict: PASS}`. Any reason makes the role BLOCK. A step after a blocked migration does not run (`skipped: MIGRATION_BLOCK`).
+A `ReferenceRefused` records its code as the reason; a BLOCK verdict records `REFERENCE_INTRODUCED_DIFFERENT`. A CONFLICT is proven on the working copy under candidate code (`reference_intake.prove_conflict`): Governance asks MK `judge_client` with the client's role from the candidate `authz_manifest.json` (a missing role or an authorization flag the role does not permit is INCOMPATIBLE); Registry runs EC's write model, `check_generatable` and the container-name check on the row as stored (`lane_reference.prove_registry_row`). **Conflict-exception topology rule** (`migration_rehearsal._undeclared_by_topology`, Governance only, applied after the owner proof passed): a Governance CONFLICT is approvable only when `<instance_dir>\client_topology.local.json` is readable, its `clients` list holds exactly one entry whose `client_id` is the ID, and for every differing field that entry has the key with the value production keeps, of the same type (a stored integer `visible_in_ui` is compared as its boolean). The entry is not judged otherwise. Each field that fails is a value-free finding `<field>: not declared (client_topology.local.json…)` naming why: the reader's refusal code, `no entry for this client`, `the client is declared twice`, `has no such key for this client`, or `declares another value than the one production keeps`; any finding leaves the row unproven. The start preflight's reconstruction (MK C3), also run by the build's conformity step, builds the row from the candidate reference and that topology, so an undeclared kept value would be refused there as drift. Not proven → `REFERENCE_CHANGED_DIFFERENT` (BLOCK); proven → no reason, the row is never written, its `ids` entry stays CONFLICT and one CONFLICT_EXCEPTION is required, with `proof` `{owner: MK, check: judge_client, verdict: COMPATIBLE}` or `{owner: EC, checks: [InstanceWriteModel, check_generatable, container_name_collisions], verdict: PASS}`. Any reason makes the role BLOCK. A step after a blocked migration does not run (`skipped: MIGRATION_BLOCK`).
 
 `ReleaseRehearsal`: `records` (one version-2 record per role, in `snapshots` order), `verdicts` (`{"governance": (IdVerdict, …), "registry": (…)}` of the first judgement, for operator output, outside every digest), `verdict` (BLOCK if any role blocks, else APPROVAL_REQUIRED if any, else PASS).
 
@@ -436,12 +439,12 @@ A `ReferenceRefused` records its code as the reason; a BLOCK verdict records `RE
 
 ### Migration admission (`migration_admission`)
 
-Decides whether productive stores may be migrated or rebuilt. `MigrationRunner` and `release-migrate` use it, and `recovery.execute_recovery_plan` uses `authorize_qualified_recovery`. It never opens a live store: every store read is a byte copy (db plus `-wal`, never `-shm`) in a temp directory outside any productive marker, so the live file and its sidecars stay byte-identical. Its only inputs are `<ProdRoot>\release.lock`, the receipt that lock names, and the executing code's identity. Here `ProdRoot = production_identity().root.parent.parent`. It persists nothing and reads no environment variable.
+Decides whether productive stores may be migrated or rebuilt. `MigrationRunner` and the build's step 4 (`release-build`) use it, and `recovery.execute_recovery_plan` uses `authorize_qualified_recovery`. It never opens a live store: every store read is a byte copy (db plus `-wal`, never `-shm`) in a temp directory outside any productive marker, so the live file and its sidecars stay byte-identical. Its only inputs are `<ProdRoot>\release.lock`, the receipt that lock names, and the executing code's identity. Here `ProdRoot = <identity>.root.parent.parent`, the identity being the building candidate's own (its open `generation_build.BuildContext`). It persists nothing and reads no environment variable.
 
 | Function | Behaviour |
 |---|---|
 | `pending_from_copy(db_path, migrations_dir)` | `Pending(db_path, version, highest, versions)` from a copy. An absent or empty store refuses `STORE_MISSING` (migration never creates it; recovery applies). A copy that does not read, has no schema version, or meets non-contiguous migrations refuses `PENDING_UNREADABLE`, never "no work". |
-| `authorize_release_migration(specs, release_lock, *, scratch_dir=None, instance_dir=None)` | All-or-nothing; returns `{role: MigrationAuthority}` for the **MUTATED** roles only (a pending migration or at least one added ID). Every refusal comes before any authority exists. Order: (0) without a token: nothing pending → `{}`, pending → `RELEASE_MIGRATION_REQUIRED`. (1) **Lock** — always read with a token: closed key set `pid, op, tag, host, started_at, token, attempt_id`; `op == "release"`; `tag` = identity tag; `token` equal to the argument (a consistency binding, not a secret); `pid == os.getppid()`. (2) **Receipt** `<ProdRoot>\release-ops\<attempt_id>.json` — `receipt_version == 1`, same `attempt_id`, `tag` and `commit`, `phase` in `SWITCHED`/`MIGRATING`, lists `snapshots[{db, path, sha256}]` and `rehearsals[{db, record}]`; `outgoing_release_id` names the outgoing release by its directory id, the sibling of the executing one (`<ProdRoot>\releases\<outgoing_release_id>`; the release flow writes it from the first receipt write, with `receipt_version`, `rehearsals: []` and `approvals: []`), required when a reference artifact changed. No rehearsal and nothing pending → `{}`. (3) **Every marked role's record** — `record_version` 2 (exactly), recomputed `record_digest`, `role`, `store`, `source.sha256` = the receipt's snapshot entry, `candidate` = `{kind: release, commit, tag, rehearsal: false}`, migration versions = pending (none for a role without pending work), each file's `sha256` = disk, `declarations.sha256` = disk, `from_version` = live, `to_version` = code, verdict PASS with no `approvals_required`, or APPROVAL_REQUIRED with approvals and no reason (any other verdict, BLOCK above all, refuses all whatever the receipt carries); then **approvals** — the receipt's `approvals[]` must hold, for every required approval of every record, exactly one entry equal in every field to `approval_entry(required, record, attempt_id, tag, commit)` = the required item (kind, db and its binding) plus `attempt_id`, `tag`, `commit` and that record's `record_digest`; a missing or deviating entry is `APPROVAL_MISSING`, an entry no record requires (or a duplicate) `APPROVAL_NOT_REQUIRED`; an approval is added to the receipt, never to a record; then a non-null block for Governance and Registry (null for the others), `state` = MUTATED / DEPENDENCY / OBSERVED as the pending versions and added IDs say, and the Registry's `governance_record_digest` = the Governance record of the same receipt. (4) **Trees** — a reference role whose artifact is not unchanged: `diff_reference` over the outgoing and executing trees reproduces both artifact sha256 (Governance also `manifest_sha256`). (5) **Targeted live re-check** for such a role that is not MUTATED: `judge_store` on a live copy reproduces the block's `ids` (id, origin, verdict, differences digest); for each Registry dependency whose client Governance does not add while Governance is not MUTATED, the client's public row digest on a live copy equals `client_digest` (`REFERENCE_LIVE_DIFFERENT`, naming the IDs). Live drift elsewhere in a role the release does not write is never looked at. (6) **Inputs** — for each role with added IDs, the input reader on `instance_dir` (default `resolve_instance_dir()`) reproduces `input_digest` (`REFERENCE_INPUT_CHANGED`). (7) **Only then, equivalence** — for every MUTATED role, a copy of the snapshot (sha256 re-checked) and a copy of the live store must `compare_stores` PASS with nothing declared. One difference refuses all roles. |
+| `authorize_build_migration(specs, release_lock, identity, *, scratch_dir=None, instance_dir=None)` | For a store-generation build: `specs` are the build's TARGET stores, `identity` the building candidate's. All-or-nothing; returns `{role: MigrationAuthority}` for the **MUTATED** roles only (a pending migration or at least one added ID). Every refusal comes before any authority exists. Order: (0) without a token: nothing pending → `{}`, pending → `RELEASE_MIGRATION_REQUIRED`. (1) **Lock** — always read with a token: closed key set `pid, op, tag, host, started_at, token, attempt_id`; `op == "release"`; `tag` = identity tag; `token` equal to the argument (a consistency binding, not a secret); `pid == os.getppid()`. (2) **Receipt** `<ProdRoot>\release-ops\<attempt_id>.json` — `receipt_version == 1`, same `attempt_id`, `tag` and `commit`, `phase` `BUILDING`, lists `snapshots[{db, path, sha256}]` and `rehearsals[{db, record}]`; `outgoing_release_id` names the outgoing release by its directory id, the sibling of the executing one (`<ProdRoot>\releases\<outgoing_release_id>`; the release flow writes it from the first receipt write, with `receipt_version`, `rehearsals: []` and `approvals: []`), required when a reference artifact changed. No rehearsal and nothing pending → `{}`. (3) **Every marked role's record** — `record_version` 2 (exactly), recomputed `record_digest`, `role`, `store`, `source.sha256` = the receipt's snapshot entry, `candidate` = `{kind: release, commit, tag, rehearsal: false}`, migration versions = pending (none for a role without pending work), each file's `sha256` = disk, `declarations.sha256` = disk, `from_version` = live, `to_version` = code, verdict PASS with no `approvals_required`, or APPROVAL_REQUIRED with approvals and no reason (any other verdict, BLOCK above all, refuses all whatever the receipt carries); then **approvals** — the receipt's `approvals[]` must hold, for every required approval of every record, exactly one entry equal in every field to `approval_entry(required, record, attempt_id, tag, commit)` = the required item (kind, db and its binding) plus `attempt_id`, `tag`, `commit` and that record's `record_digest`; a missing or deviating entry is `APPROVAL_MISSING`, an entry no record requires (or a duplicate) `APPROVAL_NOT_REQUIRED`; an approval is added to the receipt, never to a record; then a non-null block for Governance and Registry (null for the others), `state` = MUTATED / DEPENDENCY / OBSERVED as the pending versions and added IDs say, and the Registry's `governance_record_digest` = the Governance record of the same receipt. (4) **Trees** — a reference role whose artifact is not unchanged: `diff_reference` over the outgoing and executing trees reproduces both artifact sha256 (Governance also `manifest_sha256`). (5) **Targeted live re-check** for such a role that is not MUTATED: `judge_store` on a live copy reproduces the block's `ids` (id, origin, verdict, differences digest); for each Registry dependency whose client Governance does not add while Governance is not MUTATED, the client's public row digest on a live copy equals `client_digest` (`REFERENCE_LIVE_DIFFERENT`, naming the IDs). Live drift elsewhere in a role the release does not write is never looked at. (6) **Inputs** — for each role with added IDs, the input reader on `instance_dir` (default `resolve_instance_dir()`) reproduces `input_digest` (`REFERENCE_INPUT_CHANGED`). (7) **Only then, equivalence** — for every MUTATED role, a copy of the snapshot (sha256 re-checked) and a copy of the store must `compare_stores` PASS with nothing declared. One difference refuses all roles. |
 | `MigrationAuthority` | One per MUTATED role. Bound to `db_path`, `versions` (possibly none), the migration files with their sha256, `attempt_id`, `record_digest`, the lock pid/token, and for ADDs `added_ids`, `input_digest`, `artifact` (outgoing, candidate sha256), `outgoing_root`, `candidate_root`, `instance_dir`. `covers(db_path, versions)`, `covers_ids(db_path, ids)` (exactly the added IDs); `recheck()` before use: the same lock holder and token, unchanged migration bytes, and with ADDs the same artifact sha256 and an input that still reproduces `input_digest`. |
 | `authorize_qualified_recovery(spec, failure_class)` | Only `missing_empty` (store absent or empty) or `file_header_corruption` (a copy fails `integrity_check`), only on the production root for an admitted marked store, never while `release.lock` exists. Returns a `RecoveryAuthority` whose `permits(path)` is true solely for its own not-yet-existing `<db>.rebuild-tmp.<hex>` beside the store. |
 
@@ -463,7 +466,7 @@ Called by `migration_rehearsal`, `migration_admission` and the `cli` release com
 
 | Step | Behaviour |
 |---|---|
-| `diff_reference(role, outgoing_root, candidate_root) -> ReferenceDiff` | `role` is `registry` (`registry_baseline.json`, ID `runtime_profile_id`) or `governance` (`governance_baseline.json`, ID `client_id`). Each artifact is validated against its own tree (`load_reference_baseline`) and must hold only portable SQLite values (no bool, list or object); the trees are read as files, no outgoing code is imported. **One exception, outgoing side only:** an artifact listed in `ACCEPTED_OUTGOING_ARTIFACTS` — today one entry, the governance baseline v1.5.0 shipped (sha256 `2051a7b7…`, declared `schema_version` 6, tree head 7) — is accepted when its sha256, its declared version and its tree's migration head all match the entry; only the version check is waived (role/owner, the column set against that tree's classification, row shape, unique keys and portable values stay checked), and `outgoing_label_accepted` names the entry. Anything else stays `REFERENCE_SOURCE_INVALID`; the candidate side and lane provisioning are never waived. Temporary: the entry is removed once v1.5.0 is neither `current` nor `previous`. Returns `introduced`, `changed` (`{id: fields}`), `omitted`, `columns` (`ColumnChange(column, outgoing_class, candidate_class)`, kind `added`/`removed`/`reclassified`, over the ID table's full class map), both artifacts' `sha256` and schema versions, and the candidate rows of the introduced and changed IDs. "Changed" compares only the columns public in both trees, so a schema step that adds, drops or reclassifies a column marks no ID changed. `unchanged` (no ID change, no column change, equal hashes) lets the caller skip the production comparison. |
+| `diff_reference(role, outgoing_root, candidate_root) -> ReferenceDiff` | `role` is `registry` (`registry_baseline.json`, ID `runtime_profile_id`) or `governance` (`governance_baseline.json`, ID `client_id`). Each artifact is validated against its own tree (`load_reference_baseline`) and must hold only portable SQLite values (no bool, list or object); the trees are read as files, no outgoing code is imported. Returns `introduced`, `changed` (`{id: fields}`), `omitted`, `columns` (`ColumnChange(column, outgoing_class, candidate_class)`, kind `added`/`removed`/`reclassified`, over the ID table's full class map), both artifacts' `sha256` and schema versions, and the candidate rows of the introduced and changed IDs. "Changed" compares only the columns public in both trees, so a schema step that adds, drops or reclassifies a column marks no ID changed. `unchanged` (no ID change, no column change, equal hashes) lets the caller skip the production comparison. |
 | `diff_authz(outgoing_root, candidate_root) -> AuthzDiff` | Introduced, changed (differing role fields) and omitted role keys of `authz_manifest.json`, plus both hashes. Report only: authorization flags are judged through the governance baseline columns; grants are runtime state (`runtime-never-seed`), never compared or applied. |
 | `judge_store(diff, store_copy) -> RoleVerdicts` | Projects the copy with the candidate manifest (`baseline.project_curated`, seedable-public) after checking that its table carries every candidate public column. Introduced: absent → `ADD`, identical → `NOOP`, different → `BLOCK`. Changed: identical to the candidate → `NOOP`, different or row absent → `CONFLICT`. Omitted → `REPORT`, never a refusal. Identity is over every candidate public column. |
 
@@ -471,7 +474,7 @@ Equality (`typed_equal`): `(type, value)`; a bool equals nothing, int ≠ float,
 
 `IdVerdict.line()` is the operator text: `REFERENCE_INTRODUCED_DIFFERENT: <role> <id>: <field> production=<v> candidate=<v>; …` for BLOCK, `REFERENCE_CHANGED_DIFFERENT: …; needs rehearsal PASS and PL exception` for CONFLICT, values as JSON capped at 120 characters. Only public columns are read, so no machine-local value appears. `RoleVerdicts.blocking` lists both kinds.
 
-`ReferenceRefused(code, subject, detail)`, raised before anything is returned: `REFERENCE_SOURCE_INVALID` (unknown role, an unreadable or invalid artifact of either tree — the accepted shipped outgoing artifact of `diff_reference` excepted; the subject names the tree and file), `REFERENCE_STORE_PRODUCTIVE` (a `productive_marker` above the store path, checked before any open), `REFERENCE_STORE_INVALID` (not a file, not SQLite, or missing the table or a candidate public column). The copy is opened with `connect_read`, so a WAL copy may be folded.
+`ReferenceRefused(code, subject, detail)`, raised before anything is returned: `REFERENCE_SOURCE_INVALID` (unknown role, an unreadable or invalid artifact of either tree; the subject names the tree and file), `REFERENCE_STORE_PRODUCTIVE` (a `productive_marker` above the store path, checked before any open), `REFERENCE_STORE_INVALID` (not a file, not SQLite, or missing the table or a candidate public column). The copy is opened with `connect_read`, so a WAL copy may be folded.
 
 Productive inputs (file reads only; `instance_dir` defaults to `config.loader.resolve_instance_dir()`; nothing introduced → empty input, no file read):
 
@@ -495,33 +498,139 @@ Every client a release introduces needs its own entry in the candidate authz man
 
 Operator text names IDs, keys, portable values and placement values; binding values never appear. Imports: `reference_intake` imports `MK/governance/tooling` (`NewClient`, `ClientCreationRefused`, `GovernanceTooling`), `MK/governance/store` (`MKStore`) and `EC/registry` `store` / `tooling` (`RegistryStore`, `RegistryTooling`) for `OwnerToolings`, and reaches every other MK and EC rule through `lane_reference`.
 
-### Release migration (`cli release-migrate`)
+### Store generations (`store_generation`, `state_root`)
 
-`python -m Gepetto.persistence release-migrate --release-lock <token>` is meant to run as a **direct child of the release flow's pwsh**: the lock's `pid` must be this process's parent. The productive-state guard first admits every registered store. Then `authorize_release_migration(DEFAULT_DB_REGISTRY, token)` decides once for all of them, because after the first mutation a live store no longer equals its snapshot, so a second authorization would refuse; no equivalence check runs after the first mutation. A refusal prints `release-migrate | REFUSED | <code> | <path> <detail>` to stderr, exits 1, and touches no store. Writable toolings are composed only after that. Order:
+A capable release keeps the four generation roles (`registry`, `governance`, `access`, `assessment`) of a marked state root in its own store generation. The other store roles (`log`, `epoptis`, `dist`, `deploy-locks`), the deployment binding file and the productive marker stay shared at the state root. `store_generation` defines layout, formats and checks (stdlib only, no `state_root` import); `state_root` resolves and admits; `generation_build` builds.
+
+**Layout and file ownership**
+
+| Path | Content | Written by |
+|---|---|---|
+| `<state root>\generations\<release id>\` | one generation; `<release id>` = the release's directory name under `releases\`: a single directory name, never `base` (`release_id_problem`) | `release-build` |
+| `…\<release id>\generation.json` | the generation record (format below) | `release-build`, atomically (`generation.json.tmp`, fsync, `os.replace`) |
+| `…\<release id>\<role>\` | `<role>.db`, `snapshots\`; `registry\backups\`; `access\pending_payloads\` | `release-build`, then the release that owns the generation |
+| `<state root>\<role>\` (base layout) | the stores of pre-generation releases | those releases |
+| `<ProdRoot>\release-ops\generation-frozen\<release id \| base>.json` | freeze record (format below); ProdRoot = the release root's `..\..` | the release flow (`tools/release/release-common.ps1`); no persistence code writes one |
+
+A release tree is **capable** iff `tools\release\store-generations.v1` exists in it (`tree_is_capable`; content not read, an entry that cannot be inspected counts as present).
+
+**`generation.json` v1** — a JSON object with exactly the keys `kind` (`"gepetto.store-generation"`), `schema_version` (integer `1`), `release_id`, `commit`, `built_from`, `attempt_id`, `state`, `completed_at`, `files`; an extra or missing key is a format mismatch. `state` is `BUILDING` or `COMPLETE`. `built_from` is the release id of the generation the build copied, or `base`; `bootstrap` is a further defined value (Limits below). `completed_at` is `null` while BUILDING and UTC `YYYY-MM-DDTHH:MM:SSZ` at COMPLETE. `files` is `[]` while BUILDING; at COMPLETE one `{role, name, bytes, sha256}` per file (`name` relative to the role directory, forward slashes).
+
+**Freeze record v1** — exactly `kind` (`"gepetto.generation-freeze"`), `schema_version` (`1`), `generation` (a release id or `base`), `operation` `{kind: release | cutover, id}`, `frozen_at` (ISO-8601), `complete` (boolean), `files` (`{role, name, bytes, sha256}`, no role file twice, case-insensitive; an incomplete record lists none). The flow writes it with `complete: false` first (presence already freezes) and completes it later. A receipt binds it by the sha256 of its file bytes (`file_sha256`).
+
+**Membership:**
+- A generation directory holds `generation.json` and files in the four role directories; any other file fails both integrity checks.
+- A base store (`is_base_store`, names case-insensitive, directly under `<state root>\<role>\`): `<role>.db` with its `-wal`, `-shm`, `-journal`; `snapshots\`; `registry\backups\`; `access\pending_payloads\`; `recovery_breaker.*.json`; `panic_recovery.*.marker`. Anything else in a base role directory is an operator file.
+- A freeze record lists every file of its generation but `generation.json` (release id), or every base-store file of the four role directories (`base`).
+- A COMPLETE `generation.json` lists every file below its role directories when build step 8 ran, the step-6 snapshots and any sidecar present then included.
+- A build copies only each role's `<role>.db` and the files under `access\pending_payloads\`; snapshots and registry backups start empty.
+
+In both integrity checks an unlisted `-shm` or empty `-wal` is tolerated; any other unlisted file, and a reparse point, is a finding.
+
+**Process binding.** A process runs from its physical release tree. `state_root` fixes the code root at import (`Path(__file__).resolve().parents[2]`). The wrappers `Gepetto\bin\gepetto.cmd` and `gepetto-mcp.cmd` start Python from the physical directory they lie in: if a component of their path is a junction or directory symlink (e.g. started as `<ProdRoot>\current\Gepetto\bin\…`), Windows PowerShell resolves every link on it; a failed resolution exits 2, never falling back to the textual path. `generation_id()` is the release root's directory name iff the code has a valid, non-rehearsal manifest, its tree is capable, and a productive marker (valid or not) lies at or above the state root; otherwise `None` and the code uses the base layout (dev checkout, rehearsal, pre-generation tree, unmarked root). It is not production-gated and not cached. `store_dir(role)` — and so every `DbSpec.db_path` and the registry resolvers — gives a generation role `generation_dir(<id>)\<role>` for code with an id, else `<state root>\<role>`.
+
+**Admission** (`state_root.admit_state_path`: every framework open and the CLI guard; everything re-read on every call). After the marker, production and configured-root checks, code with a generation id is held to its own generation. A refusal is a `GenerationRefused` (a `MarkedStateRefused` carrying its own code, never `NOT_PRODUCTION_ROOT`):
+
+| Code | Raised when the active capable release opens |
+|---|---|
+| `GENERATION_FROZEN` | a path in its own generation while `generation-frozen\<its id>.json` exists (presence decides: an empty, partial, damaged or uninspectable record freezes); checked first |
+| `GENERATION_INCOMPLETE` | a path in its own generation that fails validity (below): no record, BUILDING, another commit, a store file missing |
+| `FOREIGN_GENERATION` | a path in another generation or the `generations` directory itself; a base-store path of a generation role; a path that cannot be placed below the state root |
+
+Other paths (shared roles, operator files, the state root itself) are admitted. Code without a generation id gets none of these rules, so a freeze record never stops a pre-generation release.
+
+**Build admission** (`state_root._admit_build`). Code that is not the active release is admitted to a marked path only while a `generation_build.BuildContext` is open in the process (looked up in `sys.modules`, never imported): its `recheck()` passes, the marker's root is the configured state root, the path lies inside the context's target in both its resolved and its absolute spelling, the generation has no freeze record, and its `generation.json` reads BUILDING with this release's id and commit (`building_problem`). Otherwise `NOT_PRODUCTION_ROOT`, the reason appended as `; build admission: …`. Nothing else grants it.
+
+**Checks:**
+
+| Check | What | Run by |
+|---|---|---|
+| Validity (`validity_problem`) | `generation.json` v1 with exactly its keys; `release_id` = directory name = the expected id; `commit` = that tree's manifest commit; `state` COMPLETE; `<role>\<role>.db` present for all four roles. No sizes, no hashes. | admission of the active release; build check 4 on a capable outgoing generation; the release flow after the build |
+| Build integrity (`build_integrity_problem`) | a COMPLETE generation holds exactly the files its `files` lists, sizes and sha256 equal (membership tolerance above). Does not imply validity. | the release flow after the build (`tools/release/release-flow.ps1`) |
+| Frozen integrity (`frozen_integrity_problem`) | the source equals its freeze record: every listed file with its size and sha256; layout by `generation` (the state root's base stores, or the generation directory but `generation.json`) | `release-build` steps 1 and 7, which also refuse a listed `-journal` or non-empty `-wal` (a frozen source is at rest) |
+| Conformity | each target store classifies OK under the resilience policy (`startup_integrity.classify` with expected version, role and owner, and Governance's startup semantic checks) | `release-build` step 5, on its target only |
+
+Validity and both integrity checks read files and bytes only; no SQLite open.
+
+**Limits:**
+- There is no installer. Build check 4 needs `current` to name an outgoing release, so a fresh production root without `current` cannot get a first generation (`BUILD_SOURCE_INVALID`). `built_from` `bootstrap` (`BUILT_FROM_BOOTSTRAP`) is a reserved value no code writes.
+- A capable release that is active on a marked root without its own valid generation is refused `GENERATION_INCOMPLETE` on every generation-role store; it never falls back to the base layout.
+
+### Release build (`cli release-build`)
+
+`python -m Gepetto.persistence release-build --release-lock <token>` builds the executing candidate's own generation before SWITCH; it is the only productive migration. It runs on the candidate's code as a **direct child of the release flow's pwsh** (the lock's `pid` must be this process's parent). The pre-dispatch guard does not run for it; its only admission is its build context, one per process.
+
+**Preconditions** (`generation_build.open_build_context`, in order; every refusal is an `AdmissionRefused` before any write):
+
+| # | Code | Requires |
+|---|---|---|
+| 1 | `BUILD_IDENTITY_INVALID` | a valid, non-rehearsal manifest; the tree at `<ProdRoot>\releases\<id>`; capable; no `.git` at or above it; a resolvable state root outside it. Not the active release. |
+| — | `BUILD_CONTEXT_OPEN` | no build context already open in the process |
+| 2 | `RELEASE_LOCK_NOT_HELD` | a non-empty token; `<ProdRoot>\release.lock` with the closed key set, `op` release, the candidate's tag, the token, `pid` = parent, `attempt_id` a receipt name |
+| 3 | `RELEASE_RECEIPT_INVALID` / `GENERATION_FREEZE_INVALID` | the receipt `<ProdRoot>\release-ops\<attempt_id>.json`: version 1, attempt id, tag and commit, `phase` BUILDING, `snapshots` and `rehearsals` lists, and a `generation` block: `outgoing` (non-empty text), `freeze_sha256` (64 lowercase hex), optionally `candidate` `{id, state}` and `retire` (an object), both written by the flow and not read by a build. The freeze record of `outgoing` parses as v1, freezes `outgoing`, is `complete`, and its file sha256 equals `freeze_sha256`. |
+| 4 | `BUILD_SOURCE_INVALID` | `<ProdRoot>\current` resolves to another release of this ProdRoot whose directory id equals the receipt's `outgoing_release_id`. Capable outgoing tree: `outgoing` is its id, and its generation is valid against its own manifest; the source is that generation. Pre-generation outgoing tree: `outgoing` is `base`; the source is the state root. Never a fallback to base. |
+| 5 | `BUILD_TARGET_INVALID` | the target `<state root>\generations\<this release id>`: a valid id, parent the generations directory, absent; no reparse point below the state root on the target or on the source's `<role>\<role>.db` paths |
+
+`BuildContext.recheck()` re-proves the same lock holder and token, the receipt in phase BUILDING with the same generation block, and the freeze record's sha256; it runs before the build's writes and at every build admission, refusing with the codes of checks 2 and 3. `is_production_root()` stays false for the candidate throughout.
+
+**Eight steps** (`generation_build.build_generation`; a fault raises `BuildFailed(code, step)`):
+
+| Step | Action | Failure code |
+|---|---|---|
+| 1 | the source equals its freeze record (frozen integrity, at rest) | `BUILD_SOURCE_CHANGED` |
+| 2 | create the target (and `generations\` when absent); `generation.json` BUILDING, durably | `BUILD_TARGET_FAILED` (also: the target already exists); a directory this step created without a record is removed again |
+| 3 | create `snapshots\` per role, `registry\backups\`, an empty `access\pending_payloads\`; copy the recorded store files and payloads, each verified by size and sha256 | `BUILD_COPY_FAILED` |
+| 4 | migrations and reference ADDs on the target stores (below) | `BUILD_MIGRATION_FAILED`, or the admission refusal's own code |
+| 5 | conformity of the four target stores; a fallback resilience policy is a finding | `BUILD_NOT_CONFORMANT` |
+| 6 | one restore-eligible snapshot per role (`produce_validated_snapshot`, tag `generation`, reason `release-build`) | `BUILD_SNAPSHOT_FAILED` |
+| 7 | the source still equals its freeze record | `BUILD_SOURCE_CHANGED` |
+| 8 | fsync every file below the role directories; `generation.json` COMPLETE with `completed_at` and `files` | `BUILD_COMPLETE_FAILED` |
+
+Steps 4-6 are the owners' code (`cli.build_steps()`) on the target stores only; a generation-role store outside the target ends the build (`BUILD_MIGRATION_FAILED`). In those steps an `AdmissionRefused` keeps its own code and is attributed to the step; any other exception gets the step's code. A `recheck()` refusal ends the build with its own code. Nothing is cleaned up: the target stays BUILDING, which no active release opens. Nothing outside the target is written but `generations\` when absent.
+
+**Output and exit.** stdout:
+
+```
+release-build | 1 source | <n> file(s) equal the freeze record <file name>
+release-build | 2 target | <target> created, generation.json BUILDING
+release-build | 3 copy | <n> file(s) copied and verified
+release-build | 4 migrate | …                          (step 4 below)
+release-build | 5 conformity | <db> | <category>       (per store)
+release-build | 5 conformity | all four stores conform
+release-build | 6 snapshot | <db> | <snapshot file>   (per store)
+release-build | 6 snapshots | one restore-eligible snapshot per role
+release-build | 7 source | still equals the freeze record
+release-build | 8 complete | generation.json COMPLETE, <n> file(s)
+release-build | COMPLETE | <generation dir> | <n> file(s) | built from <release id | base>
+```
+
+Exit `0` with the `COMPLETE` line. Exit `1` otherwise, on stderr: a precondition refusal `release-build | REFUSED | <code> | <path> <detail>`; a build fault `release-build | FAILED | <code> | <path> step <n>: <detail>` (a `recheck()` refusal without `step <n>:`). Exit `2`: usage error (no `--release-lock`).
+
+**Step 4: migrations and reference ADDs** (`cli.build_steps().migrate`). It calls `authorize_build_migration` once, with the candidate's identity, for the generation roles' target stores (*Migration admission* above): after the first mutation a store no longer equals its snapshot, so a second authorization would refuse, and no equivalence check runs after it. A refusal ends the build before any target store is written; writable toolings are composed only after it. Order:
 
 1. **Migrations** — each authorized store with versions runs `MigrationRunner(..., pre_migration_hook=<pre_migration snapshot>, authority=<its authority>)` in registry order; an authority with an empty version list (ADDs only) skips the runner.
 2. **Governance ADDs**, then 3. **Registry ADDs** — `reference_intake.run_reference_adds(authority, authority.added_ids, ..., toolings=PRODUCTION_TOOLINGS)`.
 
-The first failure stops the run; every later migration and every later ID is UNTOUCHED.
+The first failure stops the step and the build; every later migration and every later ID is UNTOUCHED.
 
-**Guarded ADD step** (`run_reference_adds`): before anything is composed, the authority must be a `MigrationAuthority` whose `covers_ids` names exactly the IDs on the role's store, else `REFERENCE_ADD_NOT_AUTHORIZED` (raised, nothing written). It reads the diff of the authority's outgoing and executing trees and the productive input (the readers of rehearsal and admission), composes the owner tooling, and per ID runs `authority.recheck()` (lock, migration bytes, artifact sha256, input digest) and then the owner ADD (`add_governance_client` with actor `release-migrate`, `add_registry_profile`). The first failing ID stops the step, the rest are UNTOUCHED. After all IDs, `judge_store` on a byte copy of the live store must judge every added ID NOOP, else the role is FAILED (`REFERENCE_REPLAY_NOT_NOOP`).
+**Guarded ADD step** (`run_reference_adds`): before anything is composed, the authority must be a `MigrationAuthority` whose `covers_ids` names exactly the IDs on the role's store, else `REFERENCE_ADD_NOT_AUTHORIZED` (raised, nothing written). It reads the diff of the authority's outgoing and executing trees and the productive input (the readers of rehearsal and admission), composes the owner tooling, and per ID runs `authority.recheck()` (lock, migration bytes, artifact sha256, input digest) and then the owner ADD (`add_governance_client` with the audit actor `reference_intake.ADD_ACTOR` = `release-build`, `add_registry_profile`). The first failing ID stops the step, the rest are UNTOUCHED. After all IDs, `judge_store` on a byte copy of the store must judge every added ID NOOP, else the role is FAILED (`REFERENCE_REPLAY_NOT_NOOP`).
 
 **Owner toolings** (`reference_intake.OwnerToolings`, composition only; `reconcile_hook` is always `None`, so an ADD triggers no device action; the Registry store handle is closed by its context manager):
-- `PRODUCTION_TOOLINGS`: `GovernanceTooling` on the productive Governance store (no hook); `RegistryTooling` on the productive Registry store with `MKStore` of the productive Governance store (client check) and the registry auto-snapshot hook (`db_registry.make_auto_snapshot_hook`).
+- `PRODUCTION_TOOLINGS`: `GovernanceTooling` on the step's Governance store (no hook); `RegistryTooling` on its Registry store with `MKStore` of its Governance store (client check) and the registry auto-snapshot hook (`db_registry.make_auto_snapshot_hook`).
 - `REHEARSAL_TOOLINGS`: the same on scratch stores without any hook, so nothing writes a snapshot; `REHEARSAL_TOOLINGS.governance` and `REHEARSAL_TOOLINGS.registry` fit `rehearse_release`'s two factory parameters.
 
-stdout, one line per store and per ADD ID (exit 0 only when nothing FAILED):
+stdout, one line per store and per ADD ID (the build goes on only when nothing FAILED):
 
 ```
-release-migrate | NO-OP | no productive store has pending migrations or reference ADDs
-release-migrate | <db> | APPLIED | v<from> -> v<to> | <NNN, ...>
-release-migrate | <db> | NO-OP | no pending migrations and no reference ADDs
-release-migrate | <db> | FAILED | v<from> -> v<reached> reached | <ErrorType>: <detail>
-release-migrate | <db> | UNTOUCHED | v<from> | pending <NNN, ...> not started
-release-migrate | <db> | ADD | <id> | ADDED
-release-migrate | <db> | ADD | <id> | FAILED | <code>: <text>
-release-migrate | <db> | ADD | <id> | UNTOUCHED
-release-migrate | <db> | FAILED | REFERENCE_REPLAY_NOT_NOOP: <ids>      (after every ID was added)
+release-build | 4 migrate | NO-OP | no target store has pending migrations or reference ADDs
+release-build | 4 migrate | <db> | APPLIED | v<from> -> v<to> | <NNN, ...>
+release-build | 4 migrate | <db> | NO-OP | no pending migrations and no reference ADDs
+release-build | 4 migrate | <db> | FAILED | v<from> -> v<reached> reached | <ErrorType>: <detail>
+release-build | 4 migrate | <db> | UNTOUCHED | v<from> | pending <NNN, ...> not started
+release-build | 4 migrate | <db> | ADD | <id> | ADDED
+release-build | 4 migrate | <db> | ADD | <id> | FAILED | <code>: <text>
+release-build | 4 migrate | <db> | ADD | <id> | UNTOUCHED
+release-build | 4 migrate | <db> | FAILED | REFERENCE_REPLAY_NOT_NOOP: <ids>      (after every ID was added)
 ```
 
 `<text>` names IDs, fields, portable and placement values, never a binding value. A Registry ADD shows `<id>: <reason>`, rendered from the owner's typed refusal path (`reference_intake._owner_reason`), never passed-through text: `ValidationError: <field>: <msg>` (write model, without the input), `ClientFKError: <its sentence naming the client and its status>`, `CONTAINER_NAME_COLLISION: container_name '<name>' is already used by [<ids>]`, `IntegrityError: <SQLite constraint, columns only>`, otherwise the error class alone; before `add_instance`: `PLACEMENT_INVALID` / `REFERENCE_ADD_REFUSED` (`<id>.<field>: <msg>`) and `REFERENCE_ADD_NOT_GENERATABLE` (the generator's refusal with script names). A Governance refusal is MK's verdict (fields and reasons).
@@ -537,7 +646,7 @@ All three run on the **candidate's** code before SWITCH, as plain child processe
 | Class | Causes |
 |---|---|
 | BLOCK | a `ReferenceRefused` of either artifact (`REFERENCE_SOURCE_INVALID: <tree>: <file> …`); `CONTRACT_UNEXPLAINED` (a column new or gone on one side, for a role with no expected migration); `MIGRATION_UNDECLARED` (an expected migration without an entry in its `rehearsal_declarations.py`); `DECLARATION_INVALID`; `MIGRATIONS_UNREADABLE`; `CODE_OLDER_THAN_PRODUCTION` |
-| WARN | a topology (`TOPOLOGY_ENTRY_*`) or placement (`PLACEMENT_*`) refusal of an introduced ID, per ID — needed only if production needs the ADD; `AUTHZ_ROLE_MISSING` (an introduced client without its own role in the candidate authz manifest; BLOCK in the rehearsal if production needs the ADD); `OUTGOING_VERSION_LABEL_ACCEPTED` (the outgoing artifact is the accepted shipped one: label, declared version, tree head and sha256 printed; see `diff_reference`); `POSSIBLE_CONFLICT` (a changed existing ID); `COLUMN_RECLASSIFIED` (a column only reclassified between two classes with no expected migration; the rehearsal judges its data per ID); `INTENTIONAL_LOSS` (an expected migration declares one; its approval is asked after the rehearsal) |
+| WARN | a topology (`TOPOLOGY_ENTRY_*`) or placement (`PLACEMENT_*`) refusal of an introduced ID, per ID — needed only if production needs the ADD; `AUTHZ_ROLE_MISSING` (an introduced client without its own role in the candidate authz manifest; BLOCK in the rehearsal if production needs the ADD); `POSSIBLE_CONFLICT` (a changed existing ID); `COLUMN_RECLASSIFIED` (a column only reclassified between two classes with no expected migration; the rehearsal judges its data per ID); `INTENTIONAL_LOSS` (an expected migration declares one; its approval is asked after the rehearsal) |
 | INFO | `expected migrations: <NNN…> (v<outgoing> -> v<candidate>)` per registered role (the candidate's migrations against the same directory in the outgoing tree: production runs at the outgoing version); `introduced` / `changed` / `omitted` IDs per reference role; contract changes covered by expected migrations; `DEVICE` (a newly added profile is deployed to its device by the start after the release) |
 
 Result: `{"command": "release-preview", "counts": {BLOCK, WARN, INFO}, "changes_expected": bool, "expected_migrations": {role: [versions]}, "reference": {role: {introduced, changed, omitted, unchanged}}}`; `changes_expected` is false only with no expected migration and both artifacts unchanged.
@@ -568,8 +677,6 @@ Result: `{"command": "release-rehearse", "verdict": "NO-CHANGE" | "PASS" | "APPR
 | any other role, or a manifest-ruled role whose manifest (`DbSpec.manifest_path`) is absent or unreadable | — | every value |
 
 Withheld values print as `<withheld>`; any example field other than `key`, `row`, `before`, `after` and the `before_count` / `after_count` integers is withheld too. Session identifiers are shown (they are IDs, not credentials). Access's `pending_writes.preview` and `result_json` and `execution_results.payload_json` carry user content and are shown as such.
-
-**`release-store-check`** (`--receipt <file>` and exactly one of `--sources` / `--restored`) is the operator's proof on the way back after a release failed between the cut-over and a proven start (`tools/release/README.md`, *The way back*). Per registered role the receipt must name exactly one `snapshots[{db, path, sha256}]` entry. `--sources`, before the first restore: the snapshot file is present, has the receipt's sha256, and a byte copy of it (in the system temp, never the snapshot itself) passes `integrity_check` and carries the role's identity stamp. `--restored`, after the restores: the role's live store file (`DbSpec.db_path`) has the snapshot's sha256 and no `-wal` / `-journal` beside it; the live store is read as bytes only, never opened with SQLite. Lines `release-store-check | <db> | OK|FAIL | <detail>`, then `release-store-check | VERDICT | PASS|FAIL | sources|restored`, then the JSON `{"command", "phase", "passed", "roles"}`. Exit 0 every role passes, 1 one fails, 3 refused (`RECEIPT_UNREADABLE`: the receipt is unreadable or has no `snapshots` list; stderr `release-store-check | REFUSED | <code> | <detail>` plus the JSON refusal line). Not guarded (`WRITE_FREE_COMMANDS`); it writes nothing. It runs on the code of `current`: on the way back after a failed attempt that is the failed release's code (`tools/release/README.md`, *The way back*).
 
 **`release-receipt-check`** (`--receipt`, `--rehearsal-result` = a file holding the last line `release-rehearse` printed) proves, before the cut-over, that the receipt file the flow wrote carries what the rehearsal returned: every `rehearsals[].record` matches its `record_digest` (`RECORD_DIGEST`), `rehearsals` equals the result's `rehearsals` (`REHEARSALS_DIFFER`) and `approvals` equals the result's approval `entry` list (`APPROVALS_DIFFER`), each compared as canonical JSON, so a changed type, date or float is a difference. Refuses (3) unreadable inputs, a result that is not a `release-rehearse` answer, and a receipt of another tag or commit. Lines `release-receipt-check | OK | …` or `| MISMATCH | <code>: …`; result `{"command", "ok", "mismatches"}`; exit 0 equal, 1 a mismatch. Opens no store (write-free).
 
@@ -797,7 +904,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `runner.py` | `MigrationRunner` (`authority=` for marked paths), `Migration`, `MigrationError`, `select_versions`, `format_versions`, `_split_sql`, `_validate_sql`, `_SCHEMA_VERSION_DDL`. |
 | `store_compare.py` | `compare_stores()`, `ChangeDeclaration`, `DeclaredChange`, `StoreCompareRefused` — typed, read-only comparison of two store files. |
 | `migration_rehearsal.py` | `rehearse_release()`, `ReleaseRehearsal`, `rehearse_store()`, `rehearse_role()`, the prepare/apply/inspect steps, `load_declarations()`, `record_digest()`, `RehearsalRefused` — snapshot-copy rehearsal of a release (migrations, then Governance and Registry reference ADDs) and its version-2 verdict records. |
-| `migration_admission.py` | `pending_from_copy()`, `authorize_release_migration()`, `authorize_qualified_recovery()`, `MigrationAuthority`, `RecoveryAuthority`, `AdmissionRefused` — release-bound admission for productive migration and rebuild. |
+| `migration_admission.py` | `pending_from_copy()`, `authorize_build_migration()`, `authorize_qualified_recovery()`, `MigrationAuthority`, `RecoveryAuthority`, `AdmissionRefused` — release-bound admission for productive migration and rebuild. |
 | `bootstrap.py` | `check()`, `BootstrapState`, `BootstrapResult`. |
 | `adopt.py` | `adopt()`, `AdoptResult`, `AdoptError`, `AdoptAlreadyError`, `AdoptFingerprintError`. |
 | `seed.py` | `apply_seeds()`, `SeedError`, `SeedVersionMismatchError`, `SeedNonEmptyError`. |
@@ -810,7 +917,9 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `classification.py` | DB classification manifest: `load_manifest`, `parse_manifest`, `validate_manifest`. |
 | `baseline.py` | `export_baseline()`, `project_curated()`. |
 | `seed_validation.py` | Export validation gate: `validate_export()`, `GateFault`, semantic-check protocol. |
-| `state_root.py` | State-root resolvers, release identity, `is_production_root()`, `dev_checkout_refusal()`, `productive_marker()`. |
+| `state_root.py` | State-root resolvers (`generation_id()`, `generation_dir()`, `store_dir()`), release identity, `is_production_root()`, `dev_checkout_refusal()`, `productive_marker()`, `admit_state_path()` with `GenerationRefused` and build admission. |
+| `store_generation.py` | Store-generation layout, `generation.json` and freeze-record v1 formats, capability test, base-store list, `validity_problem()`, `building_problem()`, `freeze_problem()`, `build_integrity_problem()`, `frozen_integrity_problem()`. Stdlib only. |
+| `generation_build.py` | `open_build_context()`, `BuildContext`, `build_generation()`, `BuildSteps`, `BuildFailed`, `GenerationRecord` — a candidate's build of its own store generation. |
 | `lane_reference.py` | `load_lane_reference()`, `LaneReference`, `LaneReferenceRefused`, `LaneRefusal` — read-only composition of a dev lane's roster + machine input; public file-only loaders `load_reference_baseline()`, `load_reference_manifest()`, `ReferenceBaseline`, `ReferenceSource`; the Registry row proof `prove_registry_row()`. |
 | `reference_intake.py` | `diff_reference()`, `diff_authz()`, `judge_store()`, `typed_equal()`, `read_topology_inputs()`, `read_placement_inputs()`, `introduced_without_role()`, `add_governance_client()`, `add_registry_profile()`, `run_reference_adds()`, `prove_conflict()`, `OwnerToolings` (`PRODUCTION_TOOLINGS`, `REHEARSAL_TOOLINGS`), `ReferenceDiff`, `AuthzDiff`, `RoleVerdicts`, `IdVerdict`, `Verdict`, `TopologyInput`, `PlacementInput`, `ReferenceRefused` — reference-artifact diff of two release trees, per-ID verdicts against a store copy, the productive inputs of the introduced IDs and their ADD through the owners. |
 | `lane_provision.py` | `plan_lane_state()`, `LanePlan`, `LaneStateRefused`, `LaneStateRefusal` — write-free classification of a dev lane's four stores; `apply_lane_state()`, `LaneApplyResult`, `LaneApplyRefused`, `LaneApplyRefusal` — build or resume it through the owners' writers. |

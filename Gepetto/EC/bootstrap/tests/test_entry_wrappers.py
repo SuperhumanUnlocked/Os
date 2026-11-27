@@ -23,6 +23,7 @@ The MCP adapter supplies a real, non-productive exec target for passthrough.
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import shutil
 import subprocess
@@ -698,3 +699,239 @@ class TestOperatorWrapperReachesTheInterpreter:
         text = OPERATOR_WRAPPER.read_text()
         assert 'set "PYTHONPATH=%GEPETTO_REPO%"' in text
         assert 'set "GEPETTO_ROOT=' in text
+
+
+# --------------------------------------------------------------------------- #
+# A started process runs from its physical release tree
+# --------------------------------------------------------------------------- #
+
+RELEASE_COMMON = REPO_ROOT / "tools" / "release" / "release-common.ps1"
+_PERSISTENCE = REPO_ROOT / "Gepetto" / "persistence"
+
+# A stand-in entry module: stdlib only until released, so nothing of the tree
+# is imported before the pointer moves. It reports what the wrapper handed it,
+# waits for `go`, then makes its FIRST marked store access through the real
+# `state_root` of whichever tree its imports reach. The configured state root
+# is seeded (`_CACHE`), so no config is read: the binding is the subject.
+_BINDING_PROBE = r'''
+import ctypes, json, os, sys, time
+from pathlib import Path
+probe = Path(os.environ["PROBE_DIR"])
+kernel32 = ctypes.windll.kernel32
+kernel32.GetCommandLineW.restype = ctypes.c_wchar_p
+info = {
+    "pid": os.getpid(), "ppid": os.getppid(), "executable": sys.executable,
+    "command_line": kernel32.GetCommandLineW(),
+    "env": {key: os.environ.get(key) for key in ("GEPETTO_PYTHON", "PYTHONPATH", "GEPETTO_ROOT")},
+}
+staged = probe / f"{os.getpid()}.tmp"
+staged.write_text(json.dumps(info), encoding="utf-8")
+os.replace(staged, probe / f"{os.getpid()}.json")
+deadline = time.monotonic() + 60
+while not (probe / "go").exists():
+    if time.monotonic() > deadline:
+        sys.exit(98)
+    time.sleep(0.05)
+from Gepetto.persistence import state_root as sr
+sr._CACHE[None] = Path(os.environ["PROBE_STATE"])
+store = Path(os.environ["PROBE_STATE"]) / "registry" / "registry.db"
+try:
+    sr.admit_state_path(store)
+    verdict = "ADMITTED"
+except sr.MarkedStateRefused as refused:
+    verdict = f"{refused.code} {refused.reason.value}"
+print(f"CODE {sr.__file__}", file=sys.stderr)
+print(f"VERDICT {verdict}", file=sys.stderr)
+'''
+
+
+def _junction(link: Path, target: Path) -> None:
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                   check=True, capture_output=True, creationflags=NO_WINDOW)
+
+
+def _segments(text: str) -> set[str]:
+    return {part.lower() for part in text.replace("/", "\\").replace('"', "\\").split("\\")}
+
+
+@pytest.fixture
+def prod_root(tmp_path: Path):
+    """A scratch ProdRoot: releases r1 and r2, `current` -> r1, a marked state root.
+
+    Each release is production-shaped for the real `state_root`: a valid,
+    non-rehearsal manifest, no `.git` above it, the state root outside it.
+    The manifest's tag names this root, so its digest is no other case's and
+    the release fence of a concurrent case calls these roots `other`.
+    """
+    prod = tmp_path / "prod"
+    for release_id in ("r1", "r2"):
+        root = prod / "releases" / release_id
+        (root / "Gepetto" / "bin").mkdir(parents=True)
+        (root / "pyproject.toml").write_text("[project]\nname='release'\n")
+        for wrapper in (OPERATOR_WRAPPER, MCP_WRAPPER):
+            shutil.copyfile(wrapper, root / "Gepetto" / "bin" / wrapper.name)
+        scripts = root / ".venv" / "Scripts"
+        scripts.mkdir(parents=True)
+        shutil.copyfile(_LOCAL_INTERPRETER, scripts / "python.exe")
+        shutil.copyfile(_LOCAL_INTERPRETER.parents[1] / "pyvenv.cfg", root / ".venv" / "pyvenv.cfg")
+        _plant(root, _BINDING_PROBE)
+        persistence = root / "Gepetto" / "persistence"
+        persistence.mkdir()
+        (persistence / "__init__.py").touch()
+        for module in ("state_root.py", "store_generation.py"):
+            shutil.copyfile(_PERSISTENCE / module, persistence / module)
+        manifest = {
+            "schema_version": 1, "tag": f"bl195-binding {tmp_path.name}", "commit": "0" * 40,
+            "source_digest": "sha256:" + "a" * 64, "tree_digest": "sha256:" + "b" * 64,
+            "lock_digest": "sha256:" + "c" * 64, "python": "3.14", "uv_version": "0",
+            "materializer_version": "1", "caddy": {"version": "0", "sha256": "d" * 64},
+            "venv_digest": "sha256:" + "e" * 64, "rehearsal": False,
+            "materialized_at": "2026-11-25T00:00:00Z",
+        }
+        (root / "release.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert not any((p / ".git").exists() for p in (prod, *prod.parents)), "basetemp under a VCS tree"
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "gepetto-productive-state-root.json").write_text(
+        json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 1}), encoding="utf-8")
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    current = prod / "current"
+    _junction(current, prod / "releases" / "r1")
+    try:
+        yield prod, state, probe
+    finally:
+        os.rmdir(current)  # the junction only, never the release behind it
+
+
+def _start(wrapper: Path, state: Path, probe: Path) -> subprocess.Popen:
+    env = {k: v for k, v in os.environ.items() if k != "ACCESS_CLIENT_ID"}
+    env.update(PROBE_DIR=str(probe), PROBE_STATE=str(state))
+    with _quiet_error_mode():
+        return subprocess.Popen(
+            ["cmd.exe", "/c", str(wrapper)], env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, creationflags=NO_WINDOW,
+        )
+
+
+def _reported(process: subprocess.Popen, probe: Path) -> dict:
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and process.poll() is None:
+        reports = list(probe.glob("*.json"))
+        if reports:
+            return json.loads(reports[0].read_text(encoding="utf-8"))
+        time.sleep(0.05)
+    raise AssertionError(f"the probe never reported (exit {process.poll()})")
+
+
+@contextmanager
+def _bound_process(wrapper: Path, state: Path, probe: Path):
+    """A probe started through `wrapper`, released on exit; a hung one is
+    ended by its own PID tree, never by image name."""
+    for stale in probe.iterdir():
+        stale.unlink()
+    process = _start(wrapper, state, probe)
+    try:
+        yield process, _reported(process, probe)
+    finally:
+        if process.returncode is None:
+            (probe / "go").touch()
+            try:
+                process.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                               capture_output=True, creationflags=NO_WINDOW)
+                process.communicate()
+
+
+def _released(process: subprocess.Popen, probe: Path) -> str:
+    (probe / "go").touch()
+    stdout, stderr = process.communicate(timeout=60)
+    assert process.returncode == 0, stderr
+    assert stdout == "", f"stdout belongs to the MCP client: {stdout!r}"
+    return stderr
+
+
+def _repoint(prod: Path, release_id: str) -> None:
+    current = prod / "current"
+    os.rmdir(current)
+    _junction(current, prod / "releases" / release_id)
+
+
+@requires_local_interpreter
+class TestReleaseTreeBinding:
+    """A process started through `<ProdRoot>\\current` runs from the release that
+    `current` named at its start, whatever the pointer names later."""
+
+    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
+    def test_a_start_through_current_is_bound_to_its_physical_tree(self, prod_root, wrapper, name):
+        """Its environment and command line name r1, never `current`; after the
+        pointer moves to r2 its first marked store access is refused, because
+        every import comes from r1. Non-vacuity: the same probe started from
+        r2 by its releases path (no junction: values exactly as textual) is
+        admitted, so r2 is a valid production tree for the same probe."""
+        prod, state, probe = prod_root
+        r1, r2 = prod / "releases" / "r1", prod / "releases" / "r2"
+        with _bound_process(prod / "current" / "Gepetto" / "bin" / wrapper.name, state, probe) as (process, info):
+            assert info["env"] == {
+                "GEPETTO_PYTHON": str(r1 / INTERPRETER_FRAGMENT),
+                "PYTHONPATH": str(r1), "GEPETTO_ROOT": str(r1 / "Gepetto"),
+            }
+            for text in (info["executable"], info["command_line"], *info["env"].values()):
+                assert "current" not in _segments(text), text
+            _repoint(prod, "r2")
+            stderr = _released(process, probe)
+        assert f"CODE {r1 / 'Gepetto' / 'persistence' / 'state_root.py'}" in stderr
+        assert "VERDICT NOT_PRODUCTION_ROOT not_production" in stderr
+        with _bound_process(r2 / "Gepetto" / "bin" / wrapper.name, state, probe) as (control, info):
+            assert info["env"]["PYTHONPATH"] == str(r2)
+            stderr = _released(control, probe)
+        assert "VERDICT ADMITTED" in stderr
+
+    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
+    def test_an_unresolvable_link_refuses_and_never_falls_back(self, prod_root, wrapper, name):
+        """The resolving query cannot run (`for /f` starts it through COMSPEC,
+        which names no shell): exit 2, the reason on stderr, nothing on stdout,
+        nothing started. Not SystemRoot: without it cmd runs no batch at all."""
+        prod, state, probe = prod_root
+        env = {k: v for k, v in os.environ.items() if k.upper() not in ("ACCESS_CLIENT_ID", "COMSPEC")}
+        env.update(PROBE_DIR=str(probe), PROBE_STATE=str(state), COMSPEC=str(prod / "no-shell.exe"))
+        with _quiet_error_mode():
+            result = subprocess.run(
+                ["cmd.exe", "/c", str(prod / "current" / "Gepetto" / "bin" / wrapper.name)],
+                env=env, capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW,
+            )
+        assert result.returncode == ENTRY_CHECK_EXIT
+        assert f"{name}: cannot resolve the physical directory of this wrapper" in result.stderr
+        assert result.stdout == ""
+        assert not list(probe.glob("*.json")), "the entry module was started"
+
+    def test_the_release_fence_sees_both_spellings_after_a_switch(self, prod_root):
+        """The fence's process attribution (release-common.ps1): the wrapper's
+        `cmd.exe` names `current`, the interpreter it starts names
+        `releases\\r1`. After `current` moves to r2, all three are writers of
+        this ProdRoot, and the emergency observation for r2 sees the r1 ones."""
+        prod, state, probe = prod_root
+        with _bound_process(prod / "current" / "Gepetto" / "bin" / MCP_WRAPPER.name, state, probe) as (process, info):
+            _repoint(prod, "r2")
+            pids = [process.pid, info["ppid"], info["pid"]]
+            script = (
+                f". '{RELEASE_COMMON}'\n"
+                f"$pids = @({', '.join(map(str, pids))})\n"
+                "$launcher = Get-CimInstance Win32_Process -Filter \"ProcessId=$($pids[1])\"\n"
+                f"$writers = @(Get-RunningWriters '{prod}' | Where-Object {{ $pids -contains [int]$_.Pid }})\n"
+                f"$binding = @{{ services = @{{}}; lifecycle_lock = '{probe / 'no.lock'}'; stores = @{{}} }}\n"
+                f"$seen = Get-EmergencyObservation $binding '{prod / 'releases' / 'r2'}' '{prod / 'current'}'\n"
+                "[ordered]@{ launcher = \"$($launcher.ExecutablePath) $($launcher.CommandLine)\"\n"
+                "  writers = @($writers | ForEach-Object { [int]$_.Pid })\n"
+                "  seen = @($seen.Processes | Where-Object Kind -eq 'release' | ForEach-Object { [int]$_.Pid })\n"
+                "} | ConvertTo-Json -Compress\n"
+            )
+            fence = _run(["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command", script])
+            assert fence.returncode == 0, fence.stderr
+            _released(process, probe)
+        verdict = json.loads(fence.stdout)
+        assert "current" not in _segments(verdict["launcher"]), verdict["launcher"]
+        assert str(prod / "releases" / "r1") in verdict["launcher"]
+        assert sorted(verdict["writers"]) == sorted(pids)
+        assert set(pids[1:]) <= set(verdict["seen"])

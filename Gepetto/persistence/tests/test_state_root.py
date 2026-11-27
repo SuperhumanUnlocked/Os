@@ -8,6 +8,7 @@ tree. `test_both_former_derivations_agree` is the one that would have failed.
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import re
 import subprocess
@@ -17,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from Gepetto.persistence import state_root as sr
+from Gepetto.persistence import store_generation
 
 
 @pytest.fixture(autouse=True)
@@ -568,8 +570,10 @@ class TestReleaseIdentity:
             sr.release_identity(root=tmp_path / "rel")
 
     def test_the_default_root_is_the_executing_code(self):
-        """Anchored on this package's own location: `<root>/Gepetto/persistence`."""
+        """Anchored on this package's own location: `<root>/Gepetto/persistence`,
+        fixed once at import (a process stays the release it started as)."""
         assert sr._code_root() == Path(sr.__file__).resolve().parents[2]
+        assert sr._code_root() is sr._CODE_ROOT
 
 
 # Manifest v1 field rules: one row per field, each format class at least once
@@ -822,7 +826,9 @@ class TestNoGitOnTheProductionPath:
 @pytest.mark.tier_b
 class TestStorePathOracle:
     """BL-162 AC4: no production module outside `db_registry.py` constructs a
-    path to the governance, access or assessment store or to `pending_payloads`.
+    path to the governance, access or assessment store or to `pending_payloads`
+    (`store_generation.py` names the payload directory only in the
+    base-store list it refuses).
 
     AST, not grep: a string constant that IS such a path component (optionally
     with leading directories) is a construction; prose that merely names the
@@ -846,6 +852,10 @@ class TestStorePathOracle:
                 continue
             if path == gepetto / "persistence" / "db_registry.py":
                 continue                                # the one allowed holder
+            if path == gepetto / "persistence" / "store_generation.py":
+                # The base-store list names the payload directory to REFUSE it;
+                # its agreement with db_registry is pinned in TestBaseStoreNames.
+                continue
             yield gepetto, path
 
     def test_only_the_registry_constructs_store_paths(self):
@@ -1084,3 +1094,243 @@ class TestRegistryOpenGuard:
         with pytest.raises(self.store_mod.RegistryMissingError):
             self.store_mod.RegistryStore()
         assert _tree(marked) == [sr.PRODUCTIVE_MARKER_NAME]
+
+    def test_a_generation_refusal_keeps_its_own_code(self, tmp_path, monkeypatch):
+        """The registry does not flatten a generation refusal to
+        NOT_PRODUCTION_ROOT -- a capable active release asked for the base
+        registry is told FOREIGN_GENERATION, and its default open lands on its
+        own complete generation."""
+        prod = tmp_path / "prod"
+        capable_release(prod)
+        monkeypatch.setattr(sr, "_code_root", lambda: prod / "current")
+        marked = tmp_path / "prod-state"
+        mark_state_root(marked)
+        _set_ambient(marked)
+        base = self._db(marked / "registry" / "registry.db")
+        with pytest.raises(sr.GenerationRefused) as caught:
+            self.store_mod.RegistryStore(base)
+        assert caught.value.code == sr.FOREIGN_GENERATION
+        assert isinstance(caught.value, self.store_mod.OPEN_REFUSALS)
+        build_generation(marked)
+        with self.store_mod.RegistryStore() as store:
+            assert store.db_path == marked / "generations" / "r1" / "registry" / "registry.db"
+
+
+# ==========================================================================
+# Store generations: capability-gated resolution
+# ==========================================================================
+
+
+def capable_release(prod: Path, doc: object = None, *, release_id: str = "r1") -> Path:
+    """``active_release`` whose tree carries the store-generation capability file."""
+    root = active_release(prod, doc, release_id=release_id)
+    capability = root / store_generation.CAPABILITY_FILE
+    capability.parent.mkdir(parents=True, exist_ok=True)
+    capability.write_text("", encoding="utf-8")
+    return root
+
+
+def generation_doc(release_id: str = "r1", **overrides) -> dict:
+    """A valid, COMPLETE generation.json v1 for ``manifest_doc()``'s commit."""
+    doc = {
+        "kind": "gepetto.store-generation",
+        "schema_version": 1,
+        "release_id": release_id,
+        "commit": _COMMIT,
+        "built_from": "base",
+        "attempt_id": "20261125T000000Z-0a1b2c3d",
+        "state": "COMPLETE",
+        "completed_at": "2026-11-25T00:00:00Z",
+        "files": [],
+    }
+    doc.update(overrides)
+    return doc
+
+
+def build_generation(state: Path, release_id: str = "r1", doc: object = None,
+                     *, raw: str | None = None, roles=None) -> Path:
+    """``<state>/generations/<id>``: the record plus an empty file per role store."""
+    directory = state / "generations" / release_id
+    for role in sorted(store_generation.GENERATION_ROLES if roles is None else roles):
+        (directory / role).mkdir(parents=True, exist_ok=True)
+        (directory / role / f"{role}.db").write_bytes(b"")
+    directory.mkdir(parents=True, exist_ok=True)
+    text = raw if raw is not None else json.dumps(generation_doc(release_id) if doc is None else doc)
+    (directory / "generation.json").write_text(text, encoding="utf-8")
+    return directory
+
+
+class TestGenerationResolver:
+    """`store_dir` / `generation_id`: a generation only for a capable,
+    non-rehearsal release on a marked root; everything else as before."""
+
+    def _as_release(self, monkeypatch, tmp_path, *, capable=True, rehearsal=False,
+                    marked=True) -> Path:
+        prod = tmp_path / "prod"
+        make = capable_release if capable else active_release
+        make(prod, manifest_doc(rehearsal=rehearsal))
+        monkeypatch.setattr(sr, "_code_root", lambda: prod / "current")
+        state = tmp_path / "state"
+        state.mkdir()
+        if marked:
+            mark_state_root(state)
+        _set_ambient(state)
+        return state
+
+    @pytest.mark.parametrize("capable, rehearsal, marked, expected", [
+        pytest.param(True, False, True, "r1", id="capable-marked"),
+        pytest.param(False, False, True, None, id="not-capable"),
+        pytest.param(True, False, False, None, id="unmarked"),
+        pytest.param(True, True, True, None, id="rehearsal"),
+    ])
+    def test_the_generation_id_needs_capability_identity_and_marker(
+        self, tmp_path, monkeypatch, capable, rehearsal, marked, expected
+    ):
+        state = self._as_release(monkeypatch, tmp_path, capable=capable,
+                                 rehearsal=rehearsal, marked=marked)
+        assert sr.generation_id() == expected
+        home = state / "generations" / "r1" if expected else state
+        from Gepetto.persistence import db_registry
+
+        for role in sorted(sr.STORE_ROLES):
+            target = home if role in store_generation.GENERATION_ROLES else state
+            assert sr.store_dir(role) == target / role
+        assert sr.registry_db_path() == home / "registry" / "registry.db"
+        assert db_registry.DEFAULT_DB_REGISTRY["access"].db_path == home / "access" / "access.db"
+        assert sr.deployment_binding_path() == state / "deployment_targets.yaml"
+
+    def test_a_dev_checkout_or_a_damaged_manifest_has_no_generation(self, tmp_path, monkeypatch):
+        state = tmp_path / "state"
+        mark_state_root(state)
+        _set_ambient(state)
+        checkout = tmp_path / "checkout"
+        (checkout / store_generation.CAPABILITY_FILE).parent.mkdir(parents=True)
+        (checkout / store_generation.CAPABILITY_FILE).write_text("", encoding="utf-8")
+        monkeypatch.setattr(sr, "_code_root", lambda: checkout)
+        assert sr.generation_id() is None
+        (checkout / "release.json").write_text("{broken", encoding="utf-8")
+        assert sr.generation_id() is None
+        assert sr.store_dir("registry") == state / "registry"
+
+    def test_an_uninspectable_capability_file_is_capable(self, tmp_path, monkeypatch):
+        """Fail closed: a capability entry that cannot be inspected counts."""
+        state = self._as_release(monkeypatch, tmp_path, capable=False)
+        real = store_generation.os.lstat
+
+        def denied(path, *args, **kwargs):
+            if Path(path).name == store_generation.CAPABILITY_FILE.name:
+                raise PermissionError(13, "denied", str(path))
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(store_generation.os, "lstat", denied)
+        assert sr.store_dir("governance") == state / "generations" / "r1" / "governance"
+
+    @pytest.mark.parametrize("bad", ["", ".", "..", "a/b", "a\\b", "c:x", 7])
+    def test_a_generation_dir_is_one_name_below_generations(self, bad):
+        assert sr.generation_dir("v1.8.0") == sr.resolve_state_root() / "generations" / "v1.8.0"
+        with pytest.raises(ValueError):
+            sr.generation_dir(bad)
+
+
+class TestBaseStoreNames:
+    """The base-store list names what other modules create beside a store;
+    if a producer renames its file, a pre-generation store file would stop
+    being refused and a capable release could write into it."""
+
+    def test_the_base_store_list_names_the_producers_files(self, tmp_path):
+        from Gepetto.persistence import db_registry, recovery
+
+        _set_ambient(tmp_path / "state")
+        produced = {
+            "access": [db_registry.db_file_name("access"), db_registry.ACCESS_PAYLOAD_DIR_NAME],
+            "registry": [sr.registry_db_path().name, sr.registry_backups_dir().name,
+                         sr.registry_snapshots_dir().name],
+        }
+        for role in sorted(store_generation.GENERATION_ROLES):
+            db = tmp_path / "state" / role / db_registry.db_file_name(role)
+            produced.setdefault(role, []).extend([
+                db.name, db.name + "-wal", db.name + "-shm", db.name + "-journal",
+                recovery._breaker_path(db, role).name, recovery._panic_path(db, role).name,
+            ])
+        for role, names in produced.items():
+            for name in names:
+                assert store_generation.is_base_store(role, [name, "x"]), (role, name)
+        assert not store_generation.is_base_store("registry", ["notes.txt"])
+        assert not store_generation.is_base_store("registry", [])
+        assert not store_generation.is_base_store("log", ["registry.db"])
+
+
+def freeze_doc(**overrides) -> dict:
+    """A valid, complete freeze record v1 of the base layout."""
+    doc = {
+        "kind": "gepetto.generation-freeze", "schema_version": 1, "generation": "base",
+        "operation": {"kind": "release", "id": "20261126T000000Z-0a1b2c3d"},
+        "frozen_at": "2026-11-26T00:00:00Z", "complete": True,
+        "files": [{"role": "registry", "name": "registry.db", "bytes": 4096, "sha256": "a" * 64},
+                  {"role": "access", "name": "pending_payloads/p-1.json", "bytes": 0, "sha256": "b" * 64}],
+    }
+    doc.update(overrides)
+    return doc
+
+
+def _entry(**overrides) -> dict:
+    entry = {"role": "registry", "name": "registry.db", "bytes": 1, "sha256": "c" * 64}
+    entry.update(overrides)
+    return entry
+
+
+class TestFreezeRecord:
+    """The freeze-record format v1: what a reader of its content requires
+    (presence alone stays the freeze verdict, `freeze_problem`)."""
+
+    def test_a_complete_record_reads_with_its_files(self, tmp_path):
+        path = tmp_path / "base.json"
+        path.write_text(json.dumps(freeze_doc()), encoding="utf-8")
+        record = store_generation.read_freeze_record(path)
+        assert (record.generation, record.operation_kind, record.complete) == ("base", "release", True)
+        assert record.files[1] == store_generation.FileRecord("access", "pending_payloads/p-1.json", 0, "b" * 64)
+        assert store_generation.file_sha256(path) == hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def test_the_first_write_is_incomplete_and_lists_no_files(self):
+        record = store_generation.parse_freeze_record(
+            freeze_doc(generation="r1", complete=False, files=[], operation={"kind": "cutover", "id": "c1"}))
+        assert (record.generation, record.complete, record.files) == ("r1", False, ())
+
+    @pytest.mark.parametrize("doc,text", [
+        pytest.param(freeze_doc(extra=1), "unknown keys ['extra']", id="extra-key"),
+        pytest.param({k: v for k, v in freeze_doc().items() if k != "frozen_at"}, "missing keys", id="missing-key"),
+        pytest.param(freeze_doc(kind="gepetto.store-generation"), "kind", id="kind"),
+        pytest.param(freeze_doc(schema_version=True), "schema_version", id="version-bool"),
+        pytest.param(freeze_doc(generation="a/b"), "neither a release id", id="generation"),
+        pytest.param(freeze_doc(operation={"kind": "release"}), "operation must be", id="operation-keys"),
+        pytest.param(freeze_doc(operation={"kind": "switch", "id": "x"}), "operation kind", id="operation-kind"),
+        pytest.param(freeze_doc(frozen_at="yesterday"), "ISO-8601", id="frozen-at"),
+        pytest.param(freeze_doc(complete=1), "complete must be a boolean", id="complete"),
+        pytest.param(freeze_doc(complete=False), "an incomplete record lists no files", id="incomplete-with-files"),
+        pytest.param(freeze_doc(files=[_entry(), _entry(name="REGISTRY.db")]), "twice", id="duplicate"),
+        pytest.param(freeze_doc(files=[_entry(role="log")]), "not a generation role", id="role"),
+        pytest.param(freeze_doc(files=[_entry(name="snapshots\\x.db")]), "forward slashes", id="backslash"),
+        pytest.param(freeze_doc(files=[_entry(name="../registry.db")]), "'..'", id="escape"),
+        pytest.param(freeze_doc(files=[_entry(name="/registry.db")]), "forward slashes", id="absolute"),
+        pytest.param(freeze_doc(files=[_entry(bytes=True)]), "bytes", id="bytes-bool"),
+        pytest.param(freeze_doc(files=[_entry(sha256="C" * 64)]), "lowercase hex", id="sha-case"),
+        pytest.param(freeze_doc(files=[_entry(extra=1)]), "file entry keys", id="entry-keys"),
+    ])
+    def test_a_record_that_is_not_v1_is_refused_by_name(self, doc, text):
+        with pytest.raises(store_generation.FreezeRecordError) as caught:
+            store_generation.parse_freeze_record(doc)
+        assert text in str(caught.value), str(caught.value)
+
+    def test_an_unreadable_record_is_refused_with_its_path(self, tmp_path):
+        path = tmp_path / "r1.json"
+        path.write_bytes(b"{not json")
+        with pytest.raises(store_generation.FreezeRecordError, match="not valid JSON"):
+            store_generation.read_freeze_record(path)
+
+    def test_base_is_reserved_as_a_release_id(self):
+        """`base.json` is the base layout's freeze record: a release named
+        `base` would freeze into the same file, so it has no generation."""
+        for name in ("base", "BASE"):
+            assert "reserved" in store_generation.release_id_problem(name)
+        with pytest.raises(ValueError, match="reserved"):
+            sr.generation_dir("base")

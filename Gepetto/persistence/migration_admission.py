@@ -10,22 +10,23 @@ identity -- no second authority, nothing persisted, no environment read.
   from a copy. An absent store refuses ``STORE_MISSING`` (a missing store of an
   existing role is never created by migration; recovery rules apply); an
   unreadable copy refuses ``PENDING_UNREADABLE``, never "no work".
-* ``authorize_release_migration`` -- all-or-nothing for one release. With a
+* ``authorize_build_migration`` -- all-or-nothing for one release's
+  store-generation build, over the build's target stores. With a
   token it checks the lock (closed key set, ``op`` release, ``tag`` = identity,
   token equal, ``pid == os.getppid()``) and the receipt its ``attempt_id``
-  names (same tag and commit, migration phase). Then every marked role's
+  names (same tag and commit, phase BUILDING). Then every marked role's
   version-2 rehearsal record (role/store, source sha256, candidate, migration
   and declaration hashes, versions, ``record_digest``, verdict PASS, or
   APPROVAL_REQUIRED with each required approval matched once in the receipt), its
   reference block and role state, and the Registry's binding to the
   Governance record. A changed reference artifact must be reproduced from the
   outgoing and executing release trees; a role the release does not write
-  (not MUTATED) is re-checked on a live copy only where the release depends
-  on it; the productive input of every ADD must reproduce its digest. Only
-  then are copies of the MUTATED roles' live stores compared with their
-  bound snapshots (``compare_stores``, nothing declared). The result is one
-  ``MigrationAuthority`` per MUTATED role (its versions and ADD IDs), or a
-  refusal and no authority at all.
+  (not MUTATED) is re-checked on a copy of its target store only where the
+  release depends on it; the productive input of every ADD must reproduce its
+  digest. Only then are copies of the MUTATED roles' target stores compared
+  with their bound snapshots (``compare_stores``, nothing declared). The
+  result is one ``MigrationAuthority`` per MUTATED role (its versions and ADD
+  IDs), or a refusal and no authority at all.
 * ``authorize_qualified_recovery`` -- a missing or corrupt productive store on
   the production root, never while ``release.lock`` exists. Its authority
   names exactly one replacement path beside that store.
@@ -69,8 +70,18 @@ RECEIPT_DIR = "release-ops"
 LOCK_KEYS = frozenset({"pid", "op", "tag", "host", "started_at", "token", "attempt_id"})
 LOCK_OP = "release"
 RECEIPT_VERSION = 1
-# Receipt phases in which the flow migrates: after the cut-over, before start.
-MIGRATION_PHASES = frozenset({"SWITCHED", "MIGRATING"})
+# The one receipt phase in which stores are migrated: a store-generation
+# build, before SWITCH.
+BUILD_PHASES = frozenset({"BUILDING"})
+_BUILD_PURPOSE = "a store-generation build"
+# The receipt's optional `generation` block: which freeze record a build
+# copies from (a release id or "base") and that record file's sha256.
+RECEIPT_GENERATION_KEYS = frozenset({"outgoing", "freeze_sha256"})
+# Added by the flow, never read by a build: `candidate` once the build is done,
+# {"id": <release id>, "state": "COMPLETE"}; `retire`, the confirmed
+# retirement list and its outcome, an object.
+RECEIPT_GENERATION_OPTIONAL = frozenset({"candidate", "retire"})
+RECEIPT_CANDIDATE_KEYS = frozenset({"id", "state"})
 RECORD_VERSION = 2
 QUALIFIED_FAILURE_CLASSES = frozenset({"missing_empty", "file_header_corruption"})
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -247,6 +258,11 @@ def _read_lock(prod_root: Path, identity, token: Optional[str]) -> dict[str, Any
 
 
 def _read_receipt(prod_root: Path, identity, attempt_id: str) -> dict[str, Any]:
+    """The receipt the lock names, checked for ``identity`` in one of ``BUILD_PHASES``.
+
+    Keys it does not check are ignored (the `generation` block is read by
+    ``read_generation_block``).
+    """
     path = prod_root / RECEIPT_DIR / f"{attempt_id}.json"
     try:
         doc = _read_json(path)
@@ -262,13 +278,46 @@ def _read_receipt(prod_root: Path, identity, attempt_id: str) -> dict[str, Any]:
     elif doc.get("tag") != identity.tag or doc.get("commit") != identity.commit:
         problem = (f"names {doc.get('tag')!r} @ {doc.get('commit')!r}, this release is "
                    f"{identity.tag!r} @ {identity.commit!r}")
-    elif doc.get("phase") not in MIGRATION_PHASES:
-        problem = f"phase {doc.get('phase')!r}, migration needs one of {sorted(MIGRATION_PHASES)}"
+    elif doc.get("phase") not in BUILD_PHASES:
+        problem = f"phase {doc.get('phase')!r}, {_BUILD_PURPOSE} needs one of {sorted(BUILD_PHASES)}"
     elif not isinstance(doc.get("snapshots"), list) or not isinstance(doc.get("rehearsals"), list):
         problem = "snapshots and rehearsals must be lists"
     if problem:
         raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path, problem)
     return doc
+
+
+def read_generation_block(receipt: Mapping[str, Any], path: Path) -> dict[str, str]:
+    """The receipt's `generation` block, or ``RELEASE_RECEIPT_INVALID``.
+
+    ``RECEIPT_GENERATION_KEYS``, and at most ``RECEIPT_GENERATION_OPTIONAL``
+    besides: ``outgoing`` is non-empty text (a release id or "base", judged by
+    the build), ``freeze_sha256`` 64 lowercase hex, ``candidate`` (once the
+    flow recorded the built generation) an object with exactly
+    ``RECEIPT_CANDIDATE_KEYS``, ``retire`` an object. Read only by a
+    store-generation build.
+    """
+    block = receipt.get("generation")
+    keys = set(block) if isinstance(block, dict) else set()
+    if (not isinstance(block, dict) or not RECEIPT_GENERATION_KEYS <= keys
+            or not keys <= RECEIPT_GENERATION_KEYS | RECEIPT_GENERATION_OPTIONAL):
+        found = sorted(block) if isinstance(block, dict) else type(block).__name__
+        raise AdmissionRefused(
+            RELEASE_RECEIPT_INVALID, path,
+            f"generation block {found}, expected keys {sorted(RECEIPT_GENERATION_KEYS)}"
+            f" (optional {sorted(RECEIPT_GENERATION_OPTIONAL)})",
+        )
+    if "candidate" in block and (not isinstance(block["candidate"], dict)
+                                 or set(block["candidate"]) != RECEIPT_CANDIDATE_KEYS):
+        raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path,
+                               f"generation.candidate must be an object with exactly {sorted(RECEIPT_CANDIDATE_KEYS)}")
+    if "retire" in block and not isinstance(block["retire"], dict):
+        raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path, "generation.retire must be an object")
+    if not isinstance(block["outgoing"], str) or not block["outgoing"]:
+        raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path, "generation.outgoing must be non-empty text")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(block["freeze_sha256"])):
+        raise AdmissionRefused(RELEASE_RECEIPT_INVALID, path, "generation.freeze_sha256 must be 64 lowercase hex")
+    return dict(block)
 
 
 def _one(entries: list, role: str, path: Path, what: str) -> Optional[dict[str, Any]]:
@@ -690,15 +739,18 @@ def _check_live(bound: Mapping[str, _Bound], executing: Path, scratch_dir: Optio
                 )
 
 
-def authorize_release_migration(
-    specs: Mapping[str, "DbSpec"], release_lock: Optional[str], *,
+def authorize_build_migration(
+    specs: Mapping[str, "DbSpec"], release_lock: Optional[str], identity, *,
     scratch_dir: Optional[Path] = None, instance_dir: Optional[Path] = None,
 ) -> dict[str, MigrationAuthority]:
     """One authority per MUTATED role, or ``AdmissionRefused`` and none at all.
 
-    ``specs`` are the roles of this release (``DEFAULT_DB_REGISTRY`` in
-    production); unmarked stores are not productive and are skipped.
-    ``instance_dir`` holds the productive input files (default
+    For a store-generation build: ``identity`` is the building
+    candidate's own (from its open ``generation_build.BuildContext`` -- it is
+    not the active release), the receipt must be in phase BUILDING, and
+    ``specs`` name the build's TARGET stores; unmarked stores are not
+    productive and are skipped. The lock must be held by this process's
+    parent. ``instance_dir`` holds the productive input files (default
     ``config.loader.resolve_instance_dir()``). Order, every refusal before any
     authority exists:
 
@@ -712,13 +764,12 @@ def authorize_release_migration(
     3. A changed artifact is reproduced from the outgoing
        (``outgoing_release_id``, the directory id of the executing release's
        sibling in the ``releases`` directory) and executing trees.
-    4. Roles not MUTATED: targeted live re-checks (judged IDs, Registry ADD
-       clients) -- ``REFERENCE_LIVE_DIFFERENT``.
+    4. Roles not MUTATED: targeted re-checks on a copy of the target store
+       (judged IDs, Registry ADD clients) -- ``REFERENCE_LIVE_DIFFERENT``.
     5. Roles with added IDs: the productive input reproduces ``input_digest``
        -- ``REFERENCE_INPUT_CHANGED``.
-    6. MUTATED roles only: live store against its snapshot, nothing declared.
+    6. MUTATED roles only: the store against its snapshot, nothing declared.
     """
-    identity = _identity()
     prod_root = identity.root.parent.parent
     marked = []
     for name in sorted(specs):

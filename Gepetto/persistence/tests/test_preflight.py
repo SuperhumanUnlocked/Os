@@ -571,7 +571,6 @@ _GUARDED_ARGV = [
     ["snapshot", "--db", "registry"],
     ["restore", "--db", "registry", "--snapshot", "{snap}"],
     ["restore", "--db", "registry", "--snapshot", "{snap}", "--dry-run"],
-    ["release-migrate", "--release-lock", "token"],
 ]
 # The guard is one `admit_state_path` check in `main()`: what varies per command is
 # only the collected paths (every row of `_GUARDED_ARGV`), while the predicate's
@@ -582,7 +581,6 @@ _HANDLERS = (
     "cmd_status", "cmd_migrate_up", "cmd_adopt", "cmd_seed", "cmd_stamp",
     "cmd_resilience_policy_check", "cmd_export_baseline", "cmd_recover",
     "cmd_preflight", "cmd_release_identity", "cmd_snapshot", "cmd_restore",
-    "cmd_release_migrate",
 )
 
 

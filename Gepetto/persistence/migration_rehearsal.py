@@ -735,7 +735,7 @@ class _Step:
 
 
 def _plan(role: str, applied: AppliedRehearsal, outgoing_root: Path,
-          candidate_root: Path) -> _Step:
+          candidate_root: Path, instance_dir: Path) -> _Step:
     """Diff the artifacts and judge the migrated working copy; no write."""
     step = _Step(role)
     if applied.reasons:
@@ -751,22 +751,33 @@ def _plan(role: str, applied: AppliedRehearsal, outgoing_root: Path,
         return step
     for verdict in step.verdicts:
         if verdict.verdict is ri.Verdict.CONFLICT:
-            _prove_conflict(step, verdict, applied.prepared.working, candidate_root)
+            _prove_conflict(step, verdict, applied.prepared.working, candidate_root, instance_dir)
         elif verdict.code is not None:  # BLOCK is never excepted
             step.refuse(verdict.code.value)
     step.add_ids = tuple(v.id for v in step.verdicts if v.verdict is ri.Verdict.ADD)
     return step
 
 
-def _prove_conflict(step: _Step, verdict: ri.IdVerdict, working: Path, candidate_root: Path) -> None:
+def _prove_conflict(step: _Step, verdict: ri.IdVerdict, working: Path, candidate_root: Path,
+                    instance_dir: Path) -> None:
     """A CONFLICT row the owner proves valid under candidate code is not BLOCK:
     it stays as stored (never written), its ``ids`` entry stays CONFLICT, and
-    it requires one CONFLICT_EXCEPTION. Not proven: BLOCK as before."""
+    it requires one CONFLICT_EXCEPTION. Not proven: BLOCK as before.
+
+    A Governance row is proven only when, in addition, the instance topology
+    declares every kept value (``_undeclared_by_topology``): the start
+    preflight's reconstruction (MK C3, also the build's conformity step)
+    builds the row from the candidate reference and that topology, so a kept
+    value the topology does not declare would be refused there as drift."""
     try:
         proof, findings = ri.prove_conflict(step.diff, verdict, working, candidate_root)
     except ri.ReferenceRefused as refused:
         step.refuse(refused.code.value)
         return
+    if proof is not None and step.role == ri.GOVERNANCE_SOURCE.db_role:
+        findings = _undeclared_by_topology(verdict, instance_dir)
+        if findings:
+            proof = None
     step.conflicts.append({"id": verdict.id, "proven": proof is not None, "findings": list(findings)})
     if proof is None:
         step.refuse(verdict.code.value)
@@ -776,6 +787,43 @@ def _prove_conflict(step: _Step, verdict: ri.IdVerdict, working: Path, candidate
         "fields": [d.field for d in verdict.differences],
         "differences_digest": _differences_digest(verdict), "proof": proof,
     })
+
+
+# The topology echoes `visible_in_ui` as a JSON boolean; the store holds 0/1.
+_TOPOLOGY_BOOLEAN_FIELDS = frozenset({"visible_in_ui"})
+
+
+def _undeclared_by_topology(verdict: ri.IdVerdict, instance_dir: Path) -> tuple[str, ...]:
+    """The differing fields of a Governance CONFLICT whose kept (stored)
+    value the instance topology does not declare, as value-free findings.
+
+    Declared means: ``<instance_dir>/client_topology.local.json`` is readable
+    and holds exactly one entry for the ID, and that entry has the field
+    with the stored value (type included; ``visible_in_ui`` as its boolean).
+    A field the topology has no key for is never declared. Reads one file;
+    the entry is not judged otherwise (the ID is not introduced)."""
+    fields = [d.field for d in verdict.differences]
+    try:
+        clients = ri.read_topology_file(Path(instance_dir)).get("clients")
+    except ri.LaneReferenceRefused as refused:
+        return tuple(f"{name}: not declared ({ri.TOPOLOGY_FILE}: {refused.code.value})" for name in fields)
+    entries = [e for e in clients if isinstance(e, dict) and e.get("client_id") == verdict.id] \
+        if isinstance(clients, list) else []
+    if len(entries) != 1:
+        why = "no entry for this client" if not entries else "the client is declared twice"
+        return tuple(f"{name}: not declared ({ri.TOPOLOGY_FILE}: {why})" for name in fields)
+    entry = entries[0]
+    findings = []
+    for difference in verdict.differences:
+        kept = difference.store
+        if difference.field in _TOPOLOGY_BOOLEAN_FIELDS and isinstance(kept, int):
+            kept = bool(kept)
+        if difference.field not in entry:
+            findings.append(f"{difference.field}: not declared ({ri.TOPOLOGY_FILE} has no such key for this client)")
+        elif entry[difference.field] != kept or type(entry[difference.field]) is not type(kept):
+            findings.append(f"{difference.field}: not declared ({ri.TOPOLOGY_FILE} declares another value "
+                            "than the one production keeps)")
+    return tuple(findings)
 
 
 def _typed_rows(conn: sqlite3.Connection, table: str) -> tuple[list[str], collections.Counter]:
@@ -1012,10 +1060,10 @@ def rehearse_release(
         gov_working = prepared["governance"].working
         now = datetime.now(timezone.utc).isoformat()
 
-        gov = _plan("governance", applied["governance"], outgoing, candidate)
+        gov = _plan("governance", applied["governance"], outgoing, candidate, instance)
         _governance_adds(gov, gov_working, migrated["governance"], candidate, instance,
                          governance_tooling, actor, example_cap)
-        reg = _plan("registry", applied["registry"], outgoing, candidate)
+        reg = _plan("registry", applied["registry"], outgoing, candidate, instance)
 
         if applied["governance"].migrations or gov.add_ids:
             gov_state = MUTATED

@@ -195,7 +195,7 @@ Grant targets are classified **before any write** (`topology_apply.apply_topolog
 
 Expected governance version: 7. A store at an older version is `needs_migration` until it is migrated: a lane store by `python -m Gepetto.persistence migrate up --db governance` (snapshot first), a productive one only by a release (`GovernanceSchemaMismatch` then names the release instruction instead of `migrate up`).
 
-Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS). A productive store is migrated only by a release: its `release-migrate`, after the cut-over and before the start (`tools/release/README.md`, *Flow, migration*).
+Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS). A productive store is migrated only by a release: its `release-build`, before the cut-over, in the release's own store generation (persistence FACT_SHEET, *Release migration*).
 
 **Every new migration needs its owner declaration.** Beside the SQL files, `migrations/rehearsal_declarations.py` defines `DECLARATIONS = {<version>: DeclaredChange | (DeclaredChange, …)}` (persistence `store_compare.DeclaredChange`). An entry declares:
 - the **objects** the migration may change: tables, and every index or trigger it creates, drops or alters;
