@@ -444,8 +444,9 @@ print(json.dumps({"ports": ports, "services": services, "busy": busy, "lock": lo
 
 # The DbSpec paths and what the next `snapshot` will prune (snapshot._prune
 # keeps the newest `keep` per stem+tag; the CLI tags manual), and the release
-# restore points earlier releases left beside them (tag `release_<hex>`, never
-# pruned).
+# restore points earlier releases left beside them (tag `release_<hex>`: one
+# per tag, so the retention never deletes one; they go with the base layout
+# when it is retired).
 $STORES_SNIPPET = @'
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -1802,12 +1803,16 @@ function Assert-ResumeFence([string]$ProdRootFull, $Journal, [string]$LockToken)
     <# The journal's target verified, then the fence on old_current, with
        switch-back's emergency branch: a probe that did not run, in a failed
        attempt proven on disk, opens the emergency proof from that attempt's
-       binding (the target then verified on its own interpreter). #>
+       binding (the target then verified on its own interpreter). A capable
+       target's store generation is held to the fence as at a new cut-over:
+       every file of it free. #>
+    $side = Get-CutoverSide $ProdRootFull (Get-StateRoot $ProdRootFull) $Journal.target
+    $targetGeneration = if ($side.Capable) { $side.Source } else { '' }
     $verified = $false
     try {
         Assert-ResumeTarget $ProdRootFull $Journal
         $verified = $true
-        Assert-CutoverFence $ProdRootFull (Get-OutgoingRoot $ProdRootFull $Journal) $LockToken
+        Assert-CutoverFence $ProdRootFull (Get-OutgoingRoot $ProdRootFull $Journal) $LockToken $targetGeneration
     } catch {
         if (-not (Test-ProbeNotRun $_)) { throw }
         $failure = $_.Exception.Message
@@ -1828,6 +1833,10 @@ function Assert-ResumeFence([string]$ProdRootFull, $Journal, [string]$LockToken)
             }
         }
         Assert-EmergencyFence $ProdRootFull $case $LockToken
+        if ($targetGeneration) {
+            $held = @(Get-GenerationHolderProblems $targetGeneration $Journal.target)
+            if ($held.Count -gt 0) { Stop-Refused "BLOCKED: not provably free: $($held -join '; ')" }
+        }
     }
 }
 

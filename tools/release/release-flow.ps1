@@ -513,8 +513,7 @@ function Resolve-FreezeEnd {
         }
     }
     if (-not $thaw) {
-        $reply = Read-Answer "[freeze] thaw the outgoing generation $($freeze.Generation) anyway (remove $($freeze.Path))? y/yes thaws, anything else keeps it frozen: "
-        $thaw = $null -ne $reply -and $reply -in 'y', 'yes'
+        $thaw = Read-YesNo "[freeze] thaw the outgoing generation $($freeze.Generation) anyway (remove $($freeze.Path))? y/yes thaws, anything else keeps it frozen: "
     }
     if ($thaw) {
         try {
@@ -652,9 +651,12 @@ function Write-StateBlock {
     if ($current -ceq $script:CurrentId -and ($null -eq $journal -or $journal.step -ceq 'done')) {
         $freeze = $script:GenerationFreeze
         if ($null -ne $freeze -and $freeze.Written -and -not $script:Thawed) {
-            # No restart of a frozen generation: its record stays until thawed.
-            Write-Host "    frozen     the outgoing generation $($freeze.Generation) stays frozen ($($freeze.Path)); no restart before that record is removed"
-            $actions.Add("the outgoing generation $($freeze.Generation) stays frozen: $($freeze.Path)")
+            # No restart of a frozen generation: -Resume decides the thaw
+            # (integrity, or the operator's y) and records it first.
+            $resume = "pwsh -NoProfile -File `"$(Join-Path $script:CandidateFull 'tools\release\activate.ps1')`" -Resume -ProdRoot `"$($script:ProdFull)`""
+            Write-Host "    frozen     the outgoing generation $($freeze.Generation) stays frozen ($($freeze.Path)); no restart before it is thawed"
+            Write-Host "    thaw       $resume   (compares it with its freeze record, thaws on proven integrity or your y, records the thaw)"
+            $actions.Add("thaw the outgoing generation $($freeze.Generation): $resume")
             return , $actions
         }
         # The full start (Write-StartHint), never a bare `start`.
@@ -830,7 +832,7 @@ function Invoke-ReleaseFlow {
         if ($prune.Count -eq 0) { Write-Host '    prunes     (none: no existing restore point is deleted)' }
         foreach ($item in $prune) { Write-Host "    prunes     $item (oldest manual restore point; the snapshot retention deletes it)" }
         foreach ($store in $confirmed.Keys) {
-            Write-Host "    kept       ${store}: $([int]$confirmed[$store].release_points) release restore point(s), $([long]$confirmed[$store].release_bytes) bytes (outside the manual pool; never pruned until BL-195 decides retention)"
+            Write-Host "    kept       ${store}: $([int]$confirmed[$store].release_points) release restore point(s), $([long]$confirmed[$store].release_bytes) bytes (outside the manual pool: retention never deletes them; they go with the base layout when it is retired)"
         }
 
         # The candidate's preview: release trees and instance files only, no
@@ -1075,8 +1077,7 @@ function Invoke-ReleaseFlow {
                 $number = "$($index + 1)/$($approvals.Count)"
                 Write-Host "[approval $number] $($approval.kind) $($approval.db)"
                 foreach ($line in @($approval.text)) { Write-Host "    $line" }
-                $reply = Read-Answer "[approval $number] approve this $($approval.kind) for $($approval.db)? y/yes approves, anything else declines: "
-                $answer = if ($null -ne $reply -and $reply -in 'y', 'yes') { 'y' } else { 'declined' }
+                $answer = if (Read-YesNo "[approval $number] approve this $($approval.kind) for $($approval.db)? y/yes approves, anything else declines: ") { 'y' } else { 'declined' }
                 Add-Observation "PL approval $number" ([ordered]@{ kind = $approval.kind; db = $approval.db; answer = $answer }) 'typed at the console'
                 if ($answer -cne 'y') {
                     exit (Complete-Attempt 'CANCELLED' "approval $number ($($approval.kind) $($approval.db)) declined; no approval written, $unchanged")

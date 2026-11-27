@@ -10860,8 +10860,7 @@
   },
   "Gepetto/persistence/cli.py": {
    "production": [
-    "Gepetto/persistence/__main__.py",
-    "Gepetto/persistence/generation_build.py"
+    "Gepetto/persistence/__main__.py"
    ],
    "providers": [],
    "tests": [
@@ -10899,6 +10898,7 @@
     "Gepetto/MK/governance/store.py",
     "Gepetto/MK/governance/testing.py",
     "Gepetto/persistence/cli.py",
+    "Gepetto/persistence/generation_build.py",
     "Gepetto/persistence/lane_provision.py",
     "Gepetto/persistence/lane_reference.py",
     "Gepetto/persistence/lane_reset.py",

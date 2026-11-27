@@ -35,7 +35,7 @@ One context per process. ``BuildContext.recheck()`` re-proves the lock and the
 receipt before every write; build admission runs it at every admission.
 ``is_production_root`` stays False for the candidate throughout.
 
-``build_generation(context)`` then builds the generation in eight steps
+``build_generation(context, steps=...)`` then builds the generation in eight steps
 (see the build section below); ``cli release-build`` is its command.
 """
 from __future__ import annotations
@@ -52,6 +52,7 @@ from typing import Any, Optional
 
 from Gepetto.persistence import state_root as _state_root
 from Gepetto.persistence import store_generation as generation
+from Gepetto.persistence.db_registry import ACCESS_PAYLOAD_DIR_NAME
 from Gepetto.persistence.migration_admission import (
     LOCK_NAME,
     RECEIPT_DIR,
@@ -357,7 +358,7 @@ BUILD_COMPLETE_FAILED = "BUILD_COMPLETE_FAILED"
 # generation (generation.json, a -shm and an empty -wal aside); the build
 # copies only each role's store file and the access role's pending payloads.
 # Snapshots and registry backups start empty; nothing else is carried over.
-_PAYLOAD_DIR = ("access", "pending_payloads")
+_PAYLOAD_DIR = ("access", ACCESS_PAYLOAD_DIR_NAME)
 
 
 class BuildFailed(AdmissionRefused):
@@ -398,18 +399,14 @@ class BuildSteps:
     snapshot: Callable[[BuildContext, Callable[[str], None]], list]
 
 
-def build_generation(context: BuildContext, *, steps: Optional[BuildSteps] = None,
+def build_generation(context: BuildContext, *, steps: BuildSteps,
                      report: Optional[Callable[[str], None]] = None) -> GenerationRecord:
     """Build ``context.target`` from ``context.source`` (the eight steps above).
 
-    ``steps`` default to the release CLI's (``cli.build_steps()``); ``report``
-    receives one operator line per step. ``BuildFailed`` on any fault; a
-    ``recheck()`` refusal ends the build with its own code.
+    ``steps`` run steps 4-6 (the release CLI passes ``cli.build_steps()``);
+    ``report`` receives one operator line per step. ``BuildFailed`` on any
+    fault; a ``recheck()`` refusal ends the build with its own code.
     """
-    if steps is None:
-        from Gepetto.persistence.cli import build_steps
-
-        steps = build_steps()
     say = report if report is not None else (lambda _line: None)
     target = context.target
     try:

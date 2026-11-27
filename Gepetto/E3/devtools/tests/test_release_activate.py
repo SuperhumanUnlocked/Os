@@ -1759,14 +1759,16 @@ class TestActivationCycle:
         assert receipt["generation"]["candidate"] == {"id": "v2.0.0", "state": "COMPLETE"}
         assert seen["release-build"]["exit"] == 0
 
-    @pytest.mark.parametrize(("reply", "approved"), [("Y", True), ("", False)], ids=["Y", "empty-line"])
+    @pytest.mark.parametrize(("reply", "approved"), [("Y", True), (" y ", True), ("", False)],
+                             ids=["Y", "padded-y", "empty-line"])
     def test_each_required_approval_is_one_y_or_n_question(self, prod, store, source, prepared, tmp_path,
                                                           reply, approved):
         """Production holds external_2 as the outgoing release named it; the
         candidate renames it: a CONFLICT the owner proves, so the final
         rehearsal requires one CONFLICT_EXCEPTION. The flow shows its text
         and asks once. One approve row (`Y`: the short form, upper case) and
-        one decline row (an empty line: anything but y/yes declines). Approved:
+        one decline row (an empty line: anything but y/yes declines); a
+        padded " y " approves (the trimmed reader of the cut-over tools). Approved:
         the returned entry and the records go into the receipt, the real
         admission of the build accepts the exception on the marked state root
         (nothing to write: NO-OP), the release passes and its generation keeps
@@ -2009,6 +2011,24 @@ class TestInterruptedCutover:
         assert "[verify] release r2 intact" in result.stdout and "[verify] interpreter " in result.stdout
         assert prod.junctions() == ("r2", "r1")
         assert prod.journal_doc()["step"] == "done"
+
+    @_on_capable_releases
+    def test_a_resume_holds_the_target_generation_to_the_fence(self, prod):
+        """The interrupted activation r1 -> r2 (journal at intent): while a
+        process holds a store of r2's generation the resume is refused and
+        changes nothing; once the hold is released it finishes."""
+        prod.link("current", "r1")
+        prod.write_journal(step="intent")
+        before = prod.journal.read_bytes()
+        held = prod.state / "generations" / "r2" / "access" / db_file_name("access")
+        with open(held, "rb"):
+            refused = prod.run(ACTIVATE, "-Resume")
+        assert refused.returncode == EXIT_REFUSED, refused.stdout + refused.stderr
+        assert f"BLOCKED: not provably free: {held} HELD" in refused.stderr
+        assert prod.journal.read_bytes() == before and prod.junctions() == ("r1", None)
+        resumed = prod.run(ACTIVATE, "-Resume")
+        assert resumed.returncode == EXIT_OK, resumed.stdout + resumed.stderr
+        assert prod.journal_doc()["step"] == "done" and prod.junctions() == ("r2", "r1")
 
     @_on_capable_releases
     def test_resuming_a_finished_journal_changes_nothing(self, prod):
