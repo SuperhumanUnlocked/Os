@@ -1229,11 +1229,21 @@ function Get-RetireIdentity([string]$Path) {
     return "file;created=$created;written=$($item.LastWriteTimeUtc.Ticks);bytes=$($item.Length);sha256=$(Get-Sha256Hex $Path)"
 }
 
+function Get-ReceiptFiles([string]$ProdRootFull) {
+    <# The release flow's receipts in release-ops\: every *.json there except
+       the cut-over and thaw records (cutover-*.json, thaw-*.json), which no
+       receipt reader reads, readable or not. Any other file counts as a
+       receipt, so one that cannot be read still refuses where receipts must
+       be judged. #>
+    return @(Get-ChildItem -LiteralPath (Join-Path $ProdRootFull $RECEIPT_DIR) -Filter '*.json' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -notlike 'cutover-*' -and $_.Name -notlike 'thaw-*' })
+}
+
 function Get-PendingRetirement([string]$ProdRootFull, [string]$ExcludeAttempt) {
     <# The paths earlier attempts left RETENTION_PENDING (their receipts'
        generation.retire.remaining), keyed by path with the attempt id. #>
     $pending = @{}
-    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $ProdRootFull $RECEIPT_DIR) -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+    foreach ($file in @(Get-ReceiptFiles $ProdRootFull)) {
         if ($file.BaseName -ceq $ExcludeAttempt) { continue }
         $doc = Read-JsonData $file.FullName
         if ($doc -isnot [System.Collections.IDictionary] -or $doc['generation'] -isnot [System.Collections.IDictionary]) { continue }
@@ -1250,7 +1260,7 @@ function Get-SwitchedReleaseIds([string]$ProdRootFull) {
        receipt survives a return with a pre-generation tool, which writes no
        freeze record. A receipt that cannot be read names nothing. #>
     $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $ProdRootFull $RECEIPT_DIR) -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+    foreach ($file in @(Get-ReceiptFiles $ProdRootFull)) {
         $doc = Read-JsonData $file.FullName
         if ($doc -isnot [System.Collections.IDictionary] -or -not (Test-Text $doc['candidate'])) { continue }
         if ($SWITCHED_PHASES -ccontains $doc['phase']) {
@@ -1670,7 +1680,15 @@ function Enter-StandaloneCutover([string]$ProdRootFull, [string]$Op, [string]$Ta
     $cutoverRecord = Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) "cutover-$recordId.json"
     $ready = $false
     try {
-        $freeze = Enter-GenerationFreeze $ProdRootFull $leftSide.Source $leftSide.Generation $recordId -OperationKind 'cutover' -AsFound
+        try {
+            $freeze = Enter-GenerationFreeze $ProdRootFull $leftSide.Source $leftSide.Generation $recordId -OperationKind 'cutover' -AsFound
+        } catch {
+            # A file held for writing (or one that cannot be opened) at this
+            # FREEZE is a refusal: nothing has moved yet, and the finally below
+            # thaws what this FREEZE wrote.
+            if (Test-Refused $_) { throw }
+            Stop-Refused "the generation being left, $($leftSide.Generation), cannot be frozen: $($_.Exception.Message); nothing was changed"
+        }
         Write-Host "[freeze] the generation being left, $($leftSide.Generation) ($($leftSide.Source)): $($freeze.Handles.Count) file(s) held read-only and hashed as found; record $($freeze.Path)"
         $integrity = Get-FreezeComparison $targetRecord $targetSide.Source $targetSide.Generation
         $answers = [ordered]@{ integrity = $null; data_loss = $null }
@@ -2057,7 +2075,7 @@ function Get-FailedAttemptCase([string]$ProdRootFull, $Current, $Previous, $Resu
         return & $no "releases\$Current\$MANIFEST_NAME names no tag and commit"
     }
     $dir = Join-Path $ProdRootFull $RECEIPT_DIR
-    $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+    $files = @(Get-ReceiptFiles $ProdRootFull | Sort-Object Name)
     $naming = @()
     foreach ($file in $files) {
         $doc = Read-JsonData $file.FullName
@@ -2317,7 +2335,7 @@ function Get-CutoverTargetProblem([string]$ProdRootFull, [string]$Target, [strin
     $dir = Join-Path $ProdRootFull $RECEIPT_DIR
     $unreadable = [System.Collections.Generic.List[string]]::new()
     $newest = $null
-    foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    foreach ($file in @(Get-ReceiptFiles $ProdRootFull | Sort-Object Name)) {
         if ($ExcludeAttempt -and [System.IO.Path]::GetFileNameWithoutExtension($file.Name) -ceq $ExcludeAttempt) { continue }
         $doc = Read-JsonData $file.FullName
         if ($null -eq $doc) { $unreadable.Add($file.FullName); continue }

@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.Persistence
 **Fact Sheet Version:** v1.13.0
-**Describes Code Version:** `fa212594`
+**Describes Code Version:** `78051e25`
 **Last Updated:** 2026-11-27
 **Maintainer:** Mirko Kubin
 **Status:** Stable

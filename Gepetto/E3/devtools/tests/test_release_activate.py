@@ -2414,6 +2414,34 @@ class TestFailedReleaseGuard:
                         "so it is not made current")
 
     @_on_capable_releases(current="r2")
+    @pytest.mark.parametrize("check", ["guard", "emergency-proof"])
+    def test_records_that_cannot_be_read_are_no_receipts(self, prod, check):
+        """A cut-over record and a thaw record that cannot be read sit in
+        release-ops beside the receipts: neither blocks the failed-release
+        guard nor the emergency proof, which read receipts only."""
+        records = [prod.root / "release-ops" / f"{kind}-20261118T000000Z-{kind}-0a1b2c3d.json"
+                   for kind in ("cutover", "thaw")]
+        if check == "guard":
+            receipt = self._after_way_back(prod)
+            for record in records:
+                write(record, "{ cut off")
+            journal = prod.journal.read_bytes()
+            result = prod.run(SWITCH_BACK)
+            self._untouched(prod, result, journal, ("r1", "r2"),
+                            f"refused: release r2 is a failed release attempt: its receipt {receipt} ended "
+                            "FAILED_AFTER_STOP after the cut-over (phase STARTED)")
+            assert "cannot be read" not in result.stderr
+            return
+        receipt = _failed_attempt(prod)
+        for record in records:
+            write(record, "{ cut off")
+        (prod.root / "releases" / "r2" / ".venv" / "Scripts" / "python.exe").unlink()
+        result = _switch_back_from(prod)
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert f"[fence] emergency proof: the failed attempt of releases\\r2, from its receipt {receipt}" in result.stdout
+        assert prod.junctions() == ("r1", "r2")
+
+    @_on_capable_releases(current="r2")
     @pytest.mark.parametrize("receipt", ["unreadable", "pass", "before-switched"])
     def test_the_return_from_a_completed_activation_still_switches(self, prod, receipt):
         """current r2 activated from r1 (journal activate done): with a
@@ -4952,6 +4980,26 @@ class TestStandaloneCutover:
         assert "    assessment/assessment.db: cannot be read" in back.stdout
         assert "    assessment/assessment.db: not verifiable (a file cannot be read)" in back.stdout
         assert _cutover_records(prod)[-1]["answers"] == {"integrity": "y", "data_loss": "y"}
+
+    @_on_capable_releases(current="r2")
+    def test_a_file_held_for_writing_at_the_freeze_refuses_and_changes_nothing(self, prod):
+        """r2 -> r1 by r1's switch-back: a pending payload of r2's generation
+        (no store file, so the fence passes) is held for writing when the
+        generation being left is frozen. The return is refused (exit 2) and
+        names the file; pointers, journal and freeze records are unchanged,
+        and no cut-over record is written."""
+        prod.link("current", "r2")
+        prod.link("previous", "r1")
+        payload = prod.state / "generations" / "r2" / "access" / "pending_payloads" / "held.bin"
+        write(payload, b"payload")
+        before = _frozen_names(prod)
+        with open(payload, "r+b"):
+            result = prod.run(SWITCH_BACK)
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert (f"switch-back: refused: the generation being left, r2, cannot be frozen: {payload} is held "
+                "for writing; the outgoing generation is not at rest; nothing was changed") in result.stderr
+        assert prod.junctions() == ("r2", "r1") and not prod.journal.exists()
+        assert _frozen_names(prod) == before and not _cutover_records(prod)
 
     def test_a_left_generation_that_is_not_at_rest_does_not_block_the_return(
             self, prod, store, source, prepared, tmp_path):

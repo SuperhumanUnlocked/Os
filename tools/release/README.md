@@ -240,7 +240,8 @@ by any tool at its start or on `-Resume`).
 - **When it applies** (read as data, no Python of any release): `current` is release X — at a resumed
   switch-back the journal's `old_current` — and the target is `previous` — there the journal's
   `target`; X's `release.json` tag and commit equal the newest receipt in `release-ops\` naming X as
-  its candidate (every receipt there must parse, else which is newest is unknown); that receipt is
+  its candidate (every receipt there must parse, else which is newest is unknown; the cut-over and
+  thaw records `cutover-*.json` / `thaw-*.json` there are no receipts and are not read); that receipt is
   named by its `attempt_id`, is for this ProdRoot, reached `SWITCHED` or later (`SWITCHED`,
   `MIGRATING`, `MIGRATED`, `STARTED`, `VERIFIED`) and ended `FAILED_AFTER_STOP` or `INCOMPLETE`; the
   target is its `outgoing_release_id`; the journal is `activate` `target → X`, `done` — at a resumed
@@ -291,7 +292,8 @@ by any tool at its start or on `-Resume`).
 **A failed release is never a cut-over target.** After a way back `previous` names the
 failed release, so a second switch-back — or an `activate` naming it — would start the original
 fault again. Every **new** cut-over of `activate` and `switch-back` (never a `-Resume`, which only
-finishes what the journal says) reads `release-ops\*.json` as data before its preconditions, and the
+finishes what the journal says) reads the receipts in `release-ops\` (every `*.json` but `cutover-*` and
+`thaw-*`) as data before its preconditions, and the
 release flow applies the same rules to its candidate before the stop (its own attempt's receipt is
 not yet a verdict), so a refusal comes while production still runs (in the flow after the
 emergency-proof exercise, before the confirmation: `release: refused: <text>; nothing was stopped`,
@@ -429,9 +431,10 @@ own lock, and its target must have stores to return to.
      released; the side left stays frozen.
 - **Declined** (either question): the record is written with outcome DECLINED, then refused (exit 2,
   `…; nothing was switched, the generation being left is thawed again`): its freeze record is removed
-  and the handles released, nothing moved. A file held for writing at step 1 also removes that
-  freeze record and moves nothing, but ends as a failure (exit 1, `<tool>: FAILED: …`) and writes no
-  cut-over record.
+  and the handles released, nothing moved. A file held for writing at step 1 (or one that cannot be
+  opened) is refused the same way (exit 2, `<tool>: refused: the generation being left, <generation>,
+  cannot be frozen: <path> is held for writing; …; nothing was changed`): that freeze record is removed,
+  nothing moved, and no cut-over record is written.
 
 ## release: the host entry
 
