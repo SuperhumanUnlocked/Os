@@ -334,7 +334,7 @@ class TestHealthIsTruthful:
 
     @pytest.mark.parametrize("reason", ["GENERATION_FROZEN", "GENERATION_INCOMPLETE", "FOREIGN_GENERATION"])
     def test_a_generation_refusal_keeps_its_own_code(self, default_db, monkeypatch, caplog, reason):
-        """F195-05: the open guard raises a store-generation refusal unchanged;
+        """The open guard raises a store-generation refusal unchanged;
         /health reports its code, not REGISTRY_UNAVAILABLE."""
         from pathlib import Path
 

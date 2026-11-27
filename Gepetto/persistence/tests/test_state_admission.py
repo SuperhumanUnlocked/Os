@@ -150,6 +150,13 @@ def prod_release(prod: Path, release_id: str) -> Path:
     return root
 
 
+def _make_capable(root: Path) -> None:
+    """Give the release tree ``root`` the store-generation capability file."""
+    capability = root / store_generation.CAPABILITY_FILE
+    capability.parent.mkdir(parents=True, exist_ok=True)
+    capability.write_text("", encoding="utf-8")
+
+
 class TestFrameworkOpens:
 
     @pytest.mark.parametrize("connect", [connect_read, connect_write])
@@ -255,7 +262,7 @@ class TestProvisioningOpen:
 
 
 # ==========================================================================
-# Store generations (BL-195 AP-1): the active release of a capable tree
+# Store generations: the active release of a capable tree
 # ==========================================================================
 
 
@@ -414,12 +421,8 @@ class TestGenerationAdmission:
         prod = tmp_path / "prod"
         if make == "inactive":
             capable_release(prod)
-            other = prod / "releases" / "r2"
-            other.mkdir(parents=True)
-            (other / "release.json").write_text(json.dumps(manifest_doc()), encoding="utf-8")
-            capability = other / store_generation.CAPABILITY_FILE
-            capability.parent.mkdir(parents=True)
-            capability.write_text("", encoding="utf-8")
+            other = prod_release(prod, "r2")
+            _make_capable(other)
             monkeypatch.setattr(sr, "_code_root", lambda: other)
             gid = "r2"
         else:
@@ -447,7 +450,7 @@ class TestGenerationAdmission:
 
 
 # ==========================================================================
-# Build context and build admission (BL-195 AP-3)
+# Build context and build admission
 # ==========================================================================
 
 _TOKEN = "tok-0123"
@@ -464,22 +467,16 @@ class _Build:
         self.prod = tmp_path / "prod"
         self.outgoing = active_release(self.prod)
         if outgoing_capable:
-            self._capable(self.outgoing)
+            _make_capable(self.outgoing)
             build_generation(state, "r1")
         self.candidate = prod_release(self.prod, "r2")
-        self._capable(self.candidate)
+        _make_capable(self.candidate)
         mark_state_root(state)
         monkeypatch.setattr(sr, "_code_root", lambda: self.candidate)
         self.source_name = "r1" if outgoing_capable else store_generation.BASE_GENERATION
         self.record = self.freeze(self.source_name)
         self.lock()
         self.receipt()
-
-    @staticmethod
-    def _capable(root: Path) -> None:
-        capability = root / store_generation.CAPABILITY_FILE
-        capability.parent.mkdir(parents=True, exist_ok=True)
-        capability.write_text("", encoding="utf-8")
 
     def freeze(self, name: str, **overrides) -> Path:
         """The freeze record file ``<name>.json``; ``overrides`` edit its content."""
@@ -690,7 +687,7 @@ class TestBuildContext:
                                   "freeze_sha256": store_generation.file_sha256(scene.record)})
         _build_refused(scene, "BUILD_SOURCE_INVALID", "the source is the base layout")
 
-    def test_the_reserved_base_id_has_no_target(self, tmp_path, state, monkeypatch, builds):
+    def test_the_reserved_base_id_has_no_target(self, monkeypatch, builds):
         scene = builds()
         reserved = scene.prod / "releases" / "base"
         scene.candidate.rename(reserved)
@@ -702,7 +699,7 @@ class TestBuildContext:
         ({"id": "r2"}, False),
     ], ids=["recorded-candidate", "malformed-candidate"])
     def test_the_flow_s_candidate_entry_is_the_one_optional_block_key(self, builds, candidate, opens):
-        """BL-195 WO-4-B: the flow adds generation.candidate once the build is
+        """The flow adds generation.candidate once the build is
         done; the block still opens and re-checks with it, never with a
         malformed one."""
         from Gepetto.persistence import generation_build
@@ -721,7 +718,7 @@ class TestBuildContext:
         (["not", "an", "object"], False),
     ], ids=["retire-object", "retire-list"])
     def test_the_flow_s_retire_entry_is_an_optional_block_object(self, builds, retire, opens):
-        """BL-195 WO-4-C: the flow's generation.retire (the confirmed
+        """The flow's generation.retire (the confirmed
         retirement list) does not stop a build; a malformed one does."""
         from Gepetto.persistence import generation_build
 
@@ -788,7 +785,7 @@ class TestBuildAdmission:
                      "no longer holds", id="receipt-moved"),
     ])
     def test_the_own_generation_needs_building_unfrozen_and_a_holding_context(
-        self, builds, state, prepare, text,
+        self, builds, prepare, text,
     ):
         scene, _context = self._open(builds)
         prepare(scene)
@@ -797,7 +794,7 @@ class TestBuildAdmission:
 
 
 # ==========================================================================
-# The build (BL-195 AP-3, WO-3-B): build_generation, release-build
+# The build: build_generation, release-build
 # ==========================================================================
 
 _OWNERS = {"registry": "EC", "governance": "MK", "access": "EC", "assessment": "E3"}
@@ -1040,19 +1037,18 @@ class TestBuildGeneration:
         _ended(source, source.snapshot(), "BUILD_SNAPSHOT_FAILED", 6)
 
     def test_7_a_source_changed_during_the_build_ends_it(self, sources):
+        from Gepetto.persistence import cli
+        from Gepetto.persistence import generation_build as gb
+
         source = sources()
-        real = None
+        real = cli.build_steps(source.specs).snapshot
 
         def snapshot_then_change(context, say):
             missing = real(context, say)
             (source.root / "governance" / "governance.db").write_bytes(b"changed")
             return missing
 
-        from Gepetto.persistence import cli
-
-        real = cli.build_steps(source.specs).snapshot
         before = source.snapshot()
-        from Gepetto.persistence import generation_build as gb
 
         with pytest.raises(gb.BuildFailed) as caught:
             _build(source, snapshot=snapshot_then_change)
@@ -1089,7 +1085,7 @@ class TestIntegrity:
 
     def test_build_integrity_sees_any_change_after_complete(self, sources):
         source = sources()
-        record, _lines = _build(source)
+        _build(source)
         target = source.scene.target()
         assert store_generation.build_integrity_problem(target) is None
         (target / "access" / "pending_payloads" / "late.json").write_text("{}", encoding="utf-8")
@@ -1132,10 +1128,10 @@ class TestIntegrity:
 class TestReleaseBuildCommand:
     """`release-build`: one line per step, then one COMPLETE, FAILED or REFUSED line."""
 
-    def _main(self, source: _Source, capsys, command: str = "release-build"):
+    def _main(self, source: _Source, capsys):
         from Gepetto.persistence.cli import main
 
-        code = main([command, "--release-lock", _TOKEN], db_registry=source.specs)
+        code = main(["release-build", "--release-lock", _TOKEN], db_registry=source.specs)
         return code, capsys.readouterr()
 
     def test_a_complete_build_exits_0_with_one_line_per_step(self, sources, capsys):

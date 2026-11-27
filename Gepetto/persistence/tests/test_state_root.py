@@ -571,7 +571,7 @@ class TestReleaseIdentity:
 
     def test_the_default_root_is_the_executing_code(self):
         """Anchored on this package's own location: `<root>/Gepetto/persistence`,
-        fixed once at import (BL-195: a process stays the release it started as)."""
+        fixed once at import (a process stays the release it started as)."""
         assert sr._code_root() == Path(sr.__file__).resolve().parents[2]
         assert sr._code_root() is sr._CODE_ROOT
 
@@ -827,7 +827,7 @@ class TestNoGitOnTheProductionPath:
 class TestStorePathOracle:
     """BL-162 AC4: no production module outside `db_registry.py` constructs a
     path to the governance, access or assessment store or to `pending_payloads`
-    (BL-195: `store_generation.py` names the payload directory only in the
+    (`store_generation.py` names the payload directory only in the
     base-store list it refuses).
 
     AST, not grep: a string constant that IS such a path component (optionally
@@ -1096,7 +1096,7 @@ class TestRegistryOpenGuard:
         assert _tree(marked) == [sr.PRODUCTIVE_MARKER_NAME]
 
     def test_a_generation_refusal_keeps_its_own_code(self, tmp_path, monkeypatch):
-        """BL-195: the registry no longer flattens a generation refusal to
+        """The registry does not flatten a generation refusal to
         NOT_PRODUCTION_ROOT -- a capable active release asked for the base
         registry is told FOREIGN_GENERATION, and its default open lands on its
         own complete generation."""
@@ -1117,7 +1117,7 @@ class TestRegistryOpenGuard:
 
 
 # ==========================================================================
-# Store generations: capability-gated resolution (BL-195 AP-1)
+# Store generations: capability-gated resolution
 # ==========================================================================
 
 
@@ -1247,7 +1247,7 @@ class TestBaseStoreNames:
                          sr.registry_snapshots_dir().name],
         }
         for role in sorted(store_generation.GENERATION_ROLES):
-            db = tmp_path / "state" / role / db_file(role)
+            db = tmp_path / "state" / role / db_registry.db_file_name(role)
             produced.setdefault(role, []).extend([
                 db.name, db.name + "-wal", db.name + "-shm", db.name + "-journal",
                 recovery._breaker_path(db, role).name, recovery._panic_path(db, role).name,
@@ -1258,12 +1258,6 @@ class TestBaseStoreNames:
         assert not store_generation.is_base_store("registry", ["notes.txt"])
         assert not store_generation.is_base_store("registry", [])
         assert not store_generation.is_base_store("log", ["registry.db"])
-
-
-def db_file(role: str) -> str:
-    from Gepetto.persistence import db_registry
-
-    return db_registry.db_file_name(role)
 
 
 def freeze_doc(**overrides) -> dict:

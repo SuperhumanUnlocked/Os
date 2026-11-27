@@ -465,9 +465,9 @@ def _lock_and_receipt(prod: Path, **receipt: Any) -> Release:
 
 
 # Every key of the receipt the release flow writes (tools/release/release-flow.ps1:
-# from its first write, and `generation` from its FREEZE). The flow's own test asserts a real run's receipt has
-# exactly these keys and its lock exactly `ma.LOCK_KEYS`; the shape test below
-# feeds admission exactly these keys -- one definition, read on both sides.
+# from its first write, and `generation` from its FREEZE). The flow's own test asserts
+# a real run's receipt has exactly these keys and its lock exactly `ma.LOCK_KEYS`; the
+# shape test below feeds admission exactly these keys -- one definition, read on both sides.
 FLOW_RECEIPT_KEYS = frozenset({
     "attempt_id", "tag", "commit", "prod_root", "candidate", "outgoing", "started_at",
     "confirmed_at", "phase", "terminal", "current", "previous", "last_command", "snapshots",
@@ -723,7 +723,7 @@ def test_a_reference_release_refuses_every_role(ref, setup, change, code, named)
 # --------------------------------------------------------------------------
 
 
-def _release_migrate(r: _RefRelease, capsys, monkeypatch) -> tuple[int, list[str]]:
+def _run_step4(r: _RefRelease, monkeypatch) -> tuple[int, list[str]]:
     monkeypatch.setenv("GEPETTO_INSTANCE_DIR", str(r.instance))
     r.release.write()
     return _step4(r.specs, r.release.token)
@@ -736,11 +736,11 @@ def _ids(r: _RefRelease, role: str) -> list[str]:
         return [row[0] for row in conn.execute(f"SELECT {key} FROM {table} ORDER BY {key}")]
 
 
-def test_a_reference_only_release_adds_the_client_then_the_profile(ref, capsys, monkeypatch):
+def test_a_reference_only_release_adds_the_client_then_the_profile(ref, monkeypatch):
     ref.introduce_client()
     ref.introduce_profile(_E9)
     ref.rehearse()
-    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    code, lines = _run_step4(ref, monkeypatch)
     assert (code, lines) == (0, [
         f"4 migrate | governance | ADD | {_E9} | ADDED",
         f"4 migrate | registry | ADD | {_NEW_PROFILE} | ADDED",
@@ -748,11 +748,11 @@ def test_a_reference_only_release_adds_the_client_then_the_profile(ref, capsys, 
     assert _E9 in _ids(ref, "governance") and _ids(ref, "registry") == [_NEW_PROFILE]
 
 
-def test_migrations_run_before_the_adds(production, tmp_path, capsys, monkeypatch):
+def test_migrations_run_before_the_adds(production, tmp_path, monkeypatch):
     ref = _ref_release(production, tmp_path, registry_pending=True)
     ref.introduce_profile("internal_2")
     ref.rehearse()
-    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    code, lines = _run_step4(ref, monkeypatch)
     assert (code, lines) == (0, [
         "4 migrate | governance | NO-OP | no pending migrations and no reference ADDs",
         "4 migrate | registry | APPLIED | v12 -> v13 | 013",
@@ -760,7 +760,7 @@ def test_migrations_run_before_the_adds(production, tmp_path, capsys, monkeypatc
     ])
 
 
-def test_an_owner_refusal_stops_the_run_and_keeps_the_governance_add(ref, capsys, monkeypatch):
+def test_an_owner_refusal_stops_the_run_and_keeps_the_governance_add(ref, monkeypatch):
     ref.introduce_client()
     ref.introduce_profile(_E9, "probe-second")
     ref.rehearse()
@@ -768,7 +768,7 @@ def test_an_owner_refusal_stops_the_run_and_keeps_the_governance_add(ref, capsys
     def refused(self, inst):  # the owner's own collision refusal, raised as add_instance does
         raise ContainerNameCollisionError(inst.runtime_profile_id, inst.container_name, ("other-profile",))
     monkeypatch.setattr(RegistryTooling, "add_instance", refused)
-    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    code, lines = _run_step4(ref, monkeypatch)
     assert (code, lines) == (1, [
         f"4 migrate | governance | ADD | {_E9} | ADDED",
         f"4 migrate | registry | ADD | {_NEW_PROFILE} | FAILED | "
@@ -780,7 +780,7 @@ def test_an_owner_refusal_stops_the_run_and_keeps_the_governance_add(ref, capsys
     assert _E9 in _ids(ref, "governance") and _ids(ref, "registry") == []
 
 
-def test_a_failed_migration_leaves_every_add_untouched(production, tmp_path, capsys, monkeypatch):
+def test_a_failed_migration_leaves_every_add_untouched(production, tmp_path, monkeypatch):
     ref = _ref_release(production, tmp_path, registry_pending=True)
     ref.introduce_client()
     ref.introduce_profile(_E9)
@@ -789,7 +789,7 @@ def test_a_failed_migration_leaves_every_add_untouched(production, tmp_path, cap
     def failing(db_path, *args, **kwargs):
         raise SnapshotError("disk full (test)")
     monkeypatch.setattr(cli_mod, "snapshot_database", failing)
-    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    code, lines = _run_step4(ref, monkeypatch)
     assert (code, lines) == (1, [
         "4 migrate | registry | FAILED | v12 -> v12 reached | SnapshotError: disk full (test)",
         f"4 migrate | governance | ADD | {_E9} | UNTOUCHED",
@@ -858,7 +858,7 @@ def _declare_external_2(r: _RefRelease, **fields: Any) -> None:
 def _conflict_on_external_2(r: _RefRelease) -> None:
     """Production holds external_2 as the outgoing release has it; the
     candidate changes its display name. The instance topology declares the
-    name production keeps (a CONFLICT_EXCEPTION needs it, F195-19)."""
+    name production keeps (a CONFLICT_EXCEPTION needs it)."""
     r.live("governance", "UPDATE clients SET display_name = 'ChatGPT', description = NULL, "
                          "visible_in_ui = 1 WHERE client_id = 'external_2'")
     _edit_json(r.executing, _GOV_BASELINE,
@@ -890,7 +890,7 @@ def _approve(r: _RefRelease, result: mr.ReleaseRehearsal, pick=lambda a: True,
     r.release.receipt["approvals"] = entries + ([extra] if extra else [])
 
 
-def test_a_compatible_conflict_is_admitted_with_its_exact_approval(ref, capsys, monkeypatch):
+def test_a_compatible_conflict_is_admitted_with_its_exact_approval(ref, monkeypatch):
     _conflict_on_external_2(ref)
     result = ref.rehearse()
     record = result.records["governance"]
@@ -901,7 +901,7 @@ def test_a_compatible_conflict_is_admitted_with_its_exact_approval(ref, capsys, 
         mr.CONFLICT_EXCEPTION, "external_2", ["display_name"],
         {"owner": "MK", "check": "judge_client", "verdict": "COMPATIBLE"})
     _approve(ref, result)
-    code, lines = _release_migrate(ref, capsys, monkeypatch)
+    code, lines = _run_step4(ref, monkeypatch)
     assert (code, lines) == (0, [
         "4 migrate | NO-OP | no target store has pending migrations or reference ADDs"])
     with closing(sqlite3.connect(ref.specs["governance"].db_path)) as conn:
@@ -910,7 +910,7 @@ def test_a_compatible_conflict_is_admitted_with_its_exact_approval(ref, capsys, 
 
 
 class TestConflictExceptionNeedsTheTopology:
-    """F195-19 (Variant E): a CONFLICT_EXCEPTION is required -- the row
+    """A CONFLICT_EXCEPTION is required -- the row
     approvable -- only when the instance topology declares the value
     production keeps; the start preflight's reconstruction builds the row
     from that topology. MK's proof still runs first and is unchanged."""

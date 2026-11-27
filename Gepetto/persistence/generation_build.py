@@ -1,4 +1,4 @@
-"""The build context of a store generation (BL-195): who may build which one.
+"""The build context of a store generation: who may build which one.
 
 A candidate release builds its own store generation before it is current,
 under the release lock, as a direct child of the lock holder. It is not the
@@ -53,7 +53,6 @@ from typing import Any, Optional
 from Gepetto.persistence import state_root as _state_root
 from Gepetto.persistence import store_generation as generation
 from Gepetto.persistence.migration_admission import (
-    BUILD_PHASES,
     LOCK_NAME,
     RECEIPT_DIR,
     RELEASE_LOCK_NOT_HELD,
@@ -74,7 +73,6 @@ BUILD_CONTEXT_OPEN = "BUILD_CONTEXT_OPEN"
 
 _RELEASES_DIR_NAME = "releases"
 _CURRENT_LINK_NAME = "current"
-_PURPOSE = "a store-generation build"
 
 
 @dataclass(frozen=True)
@@ -116,8 +114,7 @@ class BuildContext:
             raise AdmissionRefused(RELEASE_LOCK_NOT_HELD, self.lock_path,
                                    "the lock changed since the build context was opened")
         prod_root = self.lock_path.parent
-        receipt = _read_receipt(prod_root, self.identity, self.attempt_id,
-                                phases=BUILD_PHASES, purpose=_PURPOSE)
+        receipt = _read_receipt(prod_root, self.identity, self.attempt_id)
         block = read_generation_block(receipt, self.receipt_path)
         if (block["outgoing"], block["freeze_sha256"]) != (self.outgoing, self.freeze_sha256):
             raise AdmissionRefused(RELEASE_RECEIPT_INVALID, self.receipt_path,
@@ -168,8 +165,7 @@ def open_build_context(release_lock: Optional[str]) -> BuildContext:
         raise AdmissionRefused(RELEASE_LOCK_NOT_HELD, lock_path, "no release lock token was given")
     lock = _read_lock(prod_root, identity, release_lock)
     receipt_path = prod_root / RECEIPT_DIR / f"{lock['attempt_id']}.json"
-    receipt = _read_receipt(prod_root, identity, lock["attempt_id"],
-                            phases=BUILD_PHASES, purpose=_PURPOSE)
+    receipt = _read_receipt(prod_root, identity, lock["attempt_id"])
     block = read_generation_block(receipt, receipt_path)
     record_path, record = _check_freeze(identity, block)
     state = _state_root.resolve_state_root().resolve()
@@ -328,7 +324,7 @@ def _check_target(identity: ReleaseIdentity, state: Path, source: Path) -> Path:
 
 
 # ==========================================================================
-# The build (WO-3-B): eight steps, ``recheck()`` before every write
+# The build: eight steps, ``recheck()`` before every write
 # ==========================================================================
 #
 # 1. source == freeze record (bytes only; never SQLite, never admission)
@@ -357,7 +353,7 @@ BUILD_NOT_CONFORMANT = "BUILD_NOT_CONFORMANT"
 BUILD_SNAPSHOT_FAILED = "BUILD_SNAPSHOT_FAILED"
 BUILD_COMPLETE_FAILED = "BUILD_COMPLETE_FAILED"
 
-# The one membership rule (BL-195): a freeze record lists every file of the
+# The one membership rule: a freeze record lists every file of the
 # generation (generation.json, a -shm and an empty -wal aside); the build
 # copies only each role's store file and the access role's pending payloads.
 # Snapshots and registry backups start empty; nothing else is carried over.

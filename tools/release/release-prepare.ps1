@@ -70,9 +70,6 @@ function Test-Within([string]$Path, [string]$Root) {
     return $full -ieq $base -or $full.StartsWith($base + '\', [System.StringComparison]::OrdinalIgnoreCase)
 }
 
-# Get-RemoveCommand (the unseal-and-remove steps of an inactive tree) lives in
-# release-common.ps1: the release flow's retirement runs the same steps.
-
 function Remove-WorkDir([string]$Path) {
     <# Never fatal: the work dir holds a disposable clone. A failure is named. #>
     if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return }

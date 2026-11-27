@@ -13,9 +13,10 @@
       of this ProdRoot, no store file held;
     * the activation journal <ProdRoot>\activation.json and its recovery;
     * the current / previous junctions;
-    * store generations (BL-195): the capability test and FREEZE of the
-      outgoing generation (freeze record v1, the held files, the
-      comparison an end before SWITCH reads).
+    * store generations: the capability test, FREEZE of the outgoing
+      generation (freeze record v1, the held files, the comparison an
+      end before SWITCH reads), retirement, the standalone cut-over,
+      resume and thaw.
 
     JOURNAL: shape, steps and resume table in README.md ("activate,
     switch-back, resume"). Its key set is closed because sealed releases read
@@ -64,7 +65,8 @@ $OBSERVER_PROBE_COMMAND = 'Gepetto\Epoptis\dependency_reporting\Invoke-Observer.
 $OBSERVER_PORT_OFFSET = 820
 # probe's answers: 4 not running (the only pass), 0 running, 5 cannot tell, 2 refused.
 $OBSERVER_NOT_RUNNING = 4
-# The release flow's receipts beside releases\ (release-flow.ps1 writes them).
+# Beside releases\: the release flow's receipts, and the freeze
+# (generation-frozen\), cut-over (cutover-*.json) and thaw (thaw-*.json) records.
 $RECEIPT_DIR = 'release-ops'
 $SIDECARS = @('-wal', '-shm', '-journal')
 # Real command lines: start_tunnel.cmd runs `tunnel-client.exe run --mcp.command
@@ -668,8 +670,9 @@ function Set-ReleaseJunction([string]$ProdRootFull, [string]$Name, [string]$Id) 
 # --------------------------------------------------------------------------- #
 
 function New-AttemptId([string]$Name) {
-    <# `<yyyyMMddTHHmmssZ>-<name>-<8 hex>`: the release flow's receipt name, and
-       the attempt a lock without a receipt names. #>
+    <# `<yyyyMMddTHHmmssZ>-<name>-<8 hex>`: the release flow's receipt name,
+       the attempt a lock without a receipt names, and the id of a cut-over
+       or thaw record. #>
     $stamp = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
     return "$stamp-$Name-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 }
@@ -888,7 +891,7 @@ function Get-HolderProblems($Stores, [switch]$AbsentIsFree) {
 }
 
 # --------------------------------------------------------------------------- #
-# Store generations (BL-195): capability, FREEZE, end before SWITCH
+# Store generations: capability, FREEZE, end before SWITCH
 # --------------------------------------------------------------------------- #
 #
 # The same rules as persistence store_generation (tree_is_capable,
@@ -1008,7 +1011,7 @@ function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]
        Handles, Source, Generation); Exit-GenerationFreeze releases the
        handles. Throws on every failure; the record, once written, stays.
        -OperationKind names the record's operation (release | cutover).
-       -AsFound (a standalone cut-over, BL-195 AP-5): step 4 is skipped --
+       -AsFound (a standalone cut-over): step 4 is skipped --
        every file, a -wal with content or a recovery marker included, is
        recorded as found; a file held for writing still refuses. #>
     $record = Get-FreezeRecordPath $ProdRootFull $Generation
@@ -1021,7 +1024,7 @@ function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir | Out-Null }
     if ((Test-Path -LiteralPath $record) -and $ReplaceStale -and $Generation -ceq $BASE_GENERATION) {
         # A pre-generation tool returned onto the base and left this record:
-        # stale (BL-195 AP-5). The confirmation named it; FREEZE replaces it.
+        # stale. The confirmation named it; FREEZE replaces it.
         Remove-Item -LiteralPath $record -Force -ErrorAction Stop
         Write-Host "[freeze] the stale base freeze record $record is replaced"
     }
@@ -1064,7 +1067,7 @@ function Enter-GenerationFreeze([string]$ProdRootFull, [string]$Source, [string]
 
 function Get-HeldFreezeDifferences {
     <# Frozen integrity of the outgoing generation through the handles FREEZE
-       keeps (BL-195, before the cut-over): the record file is still the one
+       keeps (before the cut-over): the record file is still the one
        the receipt binds, every listed file is held and hashes to its entry
        through its own handle, no held file outside the record is more than a
        tolerated sidecar, and no file has appeared beside them. Returns the
@@ -1159,7 +1162,7 @@ function Get-FreezeComparison([string]$RecordPath, [string]$Source, [string]$Gen
         $bytes = (Get-Item -LiteralPath $file.Path -Force).Length
         if ($bytes -ne [long]$entry['bytes']) { $lines.Add("$($entry['role'])/$($entry['name']): $bytes bytes, recorded $($entry['bytes'])"); $differs = $true; continue }
         # A file that cannot be read proves nothing: integrity is then not
-        # proven, never equal (BL-195 AP-5).
+        # proven, never equal.
         $sha = try { Get-Sha256Hex $file.Path } catch { $null }
         if ($null -eq $sha) { $lines.Add("$($entry['role'])/$($entry['name']): cannot be read"); $unreadable = $true; continue }
         if ($sha -cne $entry['sha256']) { $lines.Add("$($entry['role'])/$($entry['name']): sha256 $sha, recorded $($entry['sha256'])"); $differs = $true }
@@ -1173,7 +1176,7 @@ function Get-FreezeComparison([string]$RecordPath, [string]$Source, [string]$Gen
 }
 
 # --------------------------------------------------------------------------- #
-# Retirement (BL-195): what a successful capable release leaves behind
+# Retirement: what a successful capable release leaves behind
 # --------------------------------------------------------------------------- #
 #
 # After a capable release, the ProdRoot keeps two trees and two generations:
@@ -1183,7 +1186,6 @@ function Get-FreezeComparison([string]$RecordPath, [string]$Source, [string]$Gen
 # `previous` is capable -- is listed before the confirmation and removed only
 # after the started release proved its identity, re-validated first.
 
-$RETIRE_KINDS = @('tree', 'generation', 'record', 'base')
 
 function Get-SealSids([string]$Release) {
     <# The SIDs of the seal's explicit Deny ACEs on a release root; the current
@@ -1199,8 +1201,8 @@ function Get-SealSids([string]$Release) {
 }
 
 function Get-RemoveCommand([string]$Release) {
-    <# Unseal (the seal's explicit Deny ACEs, by the SIDs actually on the
-       root; the current account when they cannot be read), then delete. #>
+    <# The unseal-and-remove steps of an inactive release tree as one
+       command line (the SIDs: Get-SealSids). #>
     $unseal = @(Get-SealSids $Release | ForEach-Object { "icacls `"$Release`" /remove:d *$_ /t" })
     return (@($unseal) + "Remove-Item -LiteralPath `"$Release`" -Recurse -Force") -join '; '
 }
@@ -1245,7 +1247,7 @@ function Get-SwitchedReleaseIds([string]$ProdRootFull) {
     <# The release ids a readable receipt names as its candidate at a phase
        of SWITCHED or later: each was made current by its release attempt. A
        receipt survives a return with a pre-generation tool, which writes no
-       freeze record (F195-17). A receipt that cannot be read names nothing. #>
+       freeze record. A receipt that cannot be read names nothing. #>
     $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $ProdRootFull $RECEIPT_DIR) -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
         $doc = Read-JsonData $file.FullName
@@ -1260,7 +1262,7 @@ function Get-SwitchedReleaseIds([string]$ProdRootFull) {
 function Get-RetirementPlan([string]$ProdRootFull, [string]$StateRoot, [string]$CandidateId, [string]$OutgoingId,
                             [string]$ExcludeAttempt = '') {
     <# The retirement list of a capable release from $OutgoingId to
-       $CandidateId (MUST: BL-195 WO-4-C), as items @{ Kind; Path; Release;
+       $CandidateId, as items @{ Kind; Path; Release;
        Marked; Pending; Identity }, sorted by path:
        * the tree, generation and freeze record of every release that is
          neither $CandidateId (the new current) nor $OutgoingId (the new
@@ -1281,7 +1283,7 @@ function Get-RetirementPlan([string]$ProdRootFull, [string]$StateRoot, [string]$
     $outgoingCapable = Test-StoreGenerationsCapable (Join-Path $releases $OutgoingId)
     $pending = Get-PendingRetirement $ProdRootFull $ExcludeAttempt
     $switched = Get-SwitchedReleaseIds $ProdRootFull
-    $items =[System.Collections.Generic.List[object]]::new()
+    $items = [System.Collections.Generic.List[object]]::new()
     $add = {
         param([string]$Kind, [string]$Path, [string]$Release, [bool]$Marked)
         $items.Add([pscustomobject]@{ Kind = $Kind; Path = $Path; Release = $Release; Marked = $Marked
@@ -1297,7 +1299,7 @@ function Get-RetirementPlan([string]$ProdRootFull, [string]$StateRoot, [string]$
         if ($keep -icontains $id) { continue }
         $tree = Join-Path $releases $id
         $generation = Join-Path $generations $id
-        $record = Join-Path $frozen "$id.json"
+        $record = Get-FreezeRecordPath $ProdRootFull $id
         $treeExists = Test-Path -LiteralPath $tree -PathType Container
         $capable = $treeExists -and (Test-StoreGenerationsCapable $tree)
         $hasStores = (Test-Path -LiteralPath $generation) -or (Test-Path -LiteralPath $record)
@@ -1371,7 +1373,7 @@ function Find-ReparseInside([string]$Path) {
 }
 
 function Invoke-Retirement([string]$ProdRootFull, [string]$StateRoot, $Confirmed, $Context) {
-    <# Removes the confirmed list after the identity proof (BL-195 WO-4-C).
+    <# Removes the confirmed list after the identity proof.
        Immediately before, re-validates: the release lock ($Context.Token),
        current == $Context.Candidate, previous == $Context.Outgoing, the start
        verdict, and the list recomputed now == the confirmed list, identities
@@ -1444,7 +1446,7 @@ function ConvertTo-RetireEntries($Items) {
 }
 
 # --------------------------------------------------------------------------- #
-# A target's store generation (BL-195 AP-5): the rules of state_root /
+# A target's store generation: the rules of state_root /
 # store_generation, read without Python
 # --------------------------------------------------------------------------- #
 
@@ -1534,7 +1536,7 @@ function Get-GenerationHolderProblems([string]$Directory, [string]$Id) {
 }
 
 # --------------------------------------------------------------------------- #
-# The standalone cut-over of a capable tool tree (BL-195 AP-5): switch-back,
+# The standalone cut-over of a capable tool tree: switch-back,
 # and activate outside a release attempt
 # --------------------------------------------------------------------------- #
 #
@@ -1548,7 +1550,7 @@ function Get-GenerationHolderProblems([string]$Directory, [string]$Id) {
 # pointer move stay mandatory.
 
 function Assert-ToolTreeCapable {
-    <# The tree this tool runs from must carry the capability file (BL-195):
+    <# The tree this tool runs from must carry the capability file:
        every release tree built from this code does. One without it is
        refused before anything is locked, read or changed. #>
     $root = Get-ToolRoot
@@ -1561,21 +1563,29 @@ function Get-CutoverSide([string]$ProdRootFull, [string]$StateRoot, [string]$Id)
     <# Where release $Id keeps its stores: @{ Id; Capable; Generation; Source }
        -- its own generations\<id> when its tree is capable, else the base
        layout (the state root, generation `base`). A tree whose tools\release
-       is gone (a way back without the candidate, BL-195 AP-5) cannot show
+       is gone (a way back without the candidate) cannot show
        the capability file: its built generations\<id>\generation.json, which
        only a capable release attempt writes, shows it instead. #>
     $tree = Join-Path (Join-Path $ProdRootFull 'releases') $Id
     $capable = [bool]$Id -and (Test-StoreGenerationsCapable $tree)
     if ([bool]$Id -and -not $capable -and -not (Test-Path -LiteralPath (Join-Path $tree 'tools\release')) -and
-            (Test-Path -LiteralPath (Join-Path (Get-GenerationDir $StateRoot $Id) 'generation.json') -PathType Leaf)) {
+            (Test-Path -LiteralPath (Join-Path (Get-GenerationDir $StateRoot $Id) $GENERATION_RECORD) -PathType Leaf)) {
         $capable = $true
     }
     if ($capable) { return @{ Id = $Id; Capable = $true; Generation = $Id; Source = (Get-GenerationDir $StateRoot $Id) } }
     return @{ Id = $Id; Capable = $false; Generation = $BASE_GENERATION; Source = $StateRoot }
 }
 
+function Get-MissingBaseStores([string]$StateRoot) {
+    <# The base <role>.db files of the generation roles that are absent (callers wrap it in @(): none is $null). #>
+    return @(foreach ($role in $GENERATION_ROLES) {
+        $db = Join-Path (Join-Path $StateRoot $role) "$role.db"
+        if (-not (Test-Path -LiteralPath $db -PathType Leaf)) { $db }
+    })
+}
+
 function Get-StandaloneTargetProblem([string]$ProdRootFull, [string]$Target) {
-    <# MUST 1: a capable target needs a valid generation AND its freeze record
+    <# A capable target needs a valid generation AND its freeze record
        (it was active and was left); a pre-generation target needs the four
        base <role>.db files AND base.json. Anything else: why not. #>
     $state = Get-StateRoot $ProdRootFull
@@ -1589,10 +1599,7 @@ function Get-StandaloneTargetProblem([string]$ProdRootFull, [string]$Target) {
         }
         return $null
     }
-    $absent = @(foreach ($role in $GENERATION_ROLES) {
-        $db = Join-Path (Join-Path $state $role) "$role.db"
-        if (-not (Test-Path -LiteralPath $db -PathType Leaf)) { $db }
-    })
+    $absent = @(Get-MissingBaseStores $state)
     if ($absent.Count -gt 0) { return "the base stores of releases\$Target are missing: $($absent -join ', ')" }
     if (-not (Test-Path -LiteralPath $record -PathType Leaf)) {
         return "the base layout of releases\$Target has no freeze record ($record): it was never left by a capable release"
@@ -1732,7 +1739,7 @@ function Complete-StandaloneCutover($Context) {
 }
 
 # --------------------------------------------------------------------------- #
-# Resume and thaw of a capable tool tree (BL-195 AP-5, WO-5-C)
+# Resume and thaw of a capable tool tree
 # --------------------------------------------------------------------------- #
 #
 # Resume and thaw act only on durable approvals bound to their operation: a
@@ -1784,10 +1791,7 @@ function Assert-ResumeStores([string]$ProdRootFull, $Journal) {
         }
         return
     }
-    $absent = @(foreach ($role in $GENERATION_ROLES) {
-        $db = Join-Path (Join-Path $state $role) "$role.db"
-        if (-not (Test-Path -LiteralPath $db -PathType Leaf)) { $db }
-    })
+    $absent = @(Get-MissingBaseStores $state)
     if ($absent.Count -gt 0) {
         Stop-Refused ("the interrupted $($Journal.op) -> $($Journal.target) is not finished: the base stores are missing: " +
             "$($absent -join ', '); the journal and the pointers are left as they are")
@@ -1914,7 +1918,7 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
        operation's, the instance is configured, no listener and no live
        lifecycle lock, no writer of this ProdRoot, no DbSpec file held (absent counts as free).
        $CodeRoot answers the probes (Get-OutgoingRoot). $TargetGeneration (a
-       capable target's store generation, BL-195): every file of it free too. #>
+       capable target's store generation): every file of it free too. #>
     Assert-ReleaseLockHeld $ProdRootFull $LockToken
     $instance = Join-Path $ProdRootFull 'instance'
     if (-not (Test-Path -LiteralPath (Join-Path $instance 'runtime.local.json') -PathType Leaf)) {
@@ -1985,6 +1989,8 @@ function Assert-ObserverAbsent([int]$Port, [object[]]$Holders, [string]$Origin) 
 # --------------------------------------------------------------------------- #
 
 $BINDING_WHAT = 'candidate probes before the stop'
+# MIGRATING / MIGRATED: phases receipts of earlier flows (switch, then an
+# in-place migration) carry; such a receipt is still SWITCHED or later.
 $SWITCHED_PHASES = @('SWITCHED', 'MIGRATING', 'MIGRATED', 'STARTED', 'VERIFIED')
 $FAILED_TERMINALS = @('FAILED_AFTER_STOP', 'INCOMPLETE')
 
@@ -2032,7 +2038,7 @@ function Get-FailedAttemptCase([string]$ProdRootFull, $Current, $Previous, $Resu
        SWITCHED or later and ended FAILED_AFTER_STOP or INCOMPLETE; `previous`
        is R's outgoing release; the journal is that activation, done; R binds
        X's probes. Returns @{ Problem } or @{ Receipt; Binding; ReleaseDir }.
-       $Resuming (a capable tool tree's resume, BL-195): the journal is the
+       $Resuming (a capable tool tree's resume): the journal is the
        interrupted switch-back X -> previous instead, any step but done. #>
     $no = { param($Why) return @{ Problem = $Why } }
     if (-not $Current) { return & $no 'there is no current release' }
@@ -2152,7 +2158,7 @@ function Get-EmergencyObservation($Binding, [string]$ReleaseDir, [string]$Curren
         "$full\"; "$($full.Replace('\', '/'))/"
     })
     $under = { param($Text) foreach ($root in $roots) { if ($Text -and $Text.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true } }; return $false }
-    # Which release a process of this ProdRoot really is (BL-195): the
+    # Which release a process of this ProdRoot really is: the
     # releases\<id> its path or a module names, the release `current` names
     # for a `current` spelling, else the release under proof.
     $currentFull = [System.IO.Path]::GetFullPath($CurrentLink).TrimEnd('\')
@@ -2217,7 +2223,7 @@ function Get-EmergencyProblem($Observation, [string]$ReleaseName) {
     }
     $running = @($Observation.Processes | Where-Object Kind -eq 'release')
     if ($running.Count -gt 0) {
-        # Each process is named with the release it really belongs to (BL-195).
+        # Each process is named with the release it really belongs to.
         $of = { param($Item) if ($Item.PSObject.Properties['Release'] -and $Item.Release) { "releases\$($Item.Release)" } else { $ReleaseName } }
         $owners = @($running | ForEach-Object { & $of $_ } | Select-Object -Unique)
         if ($owners.Count -eq 1) {
@@ -2470,7 +2476,7 @@ function Resume-Journal([string]$ProdRootFull, [string]$LockToken, $Expected, [s
        even when nothing is pending (-Resume). Returns the journal (or $null). #>
     $journal = Read-Journal $ProdRootFull
     $pending = $null -ne $journal -and $journal.step -cne 'done'
-    # BL-195 AP-5: the target's stores are checked, the fence on old_current
+    # A pending journal: the target's stores are checked, the fence on old_current
     # has switch-back's emergency branch, and a thaw follows only a durable
     # approval of its operation. No prompt, no new freeze record, no guard.
     if ($pending) {

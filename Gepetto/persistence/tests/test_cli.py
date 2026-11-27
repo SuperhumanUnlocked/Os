@@ -240,11 +240,6 @@ def test_status_of_a_productive_store_gives_the_productive_instruction(productio
     assert "  recovery: python -m Gepetto.persistence restore --db access --snapshot <path>" in out
 
 
-def json_entry(receipt: Path, db: str) -> dict:
-    import json
-    return next(e for e in json.loads(receipt.read_text(encoding="utf-8"))["snapshots"] if e["db"] == db)
-
-
 def test_a_restore_one_migration_back_on_a_marked_root_puts_the_snapshot_bytes_back(
         production, tmp_path, capsys):  # noqa: F811
     """The operator's attended restore on a productive root: the live store
@@ -254,7 +249,6 @@ def test_a_restore_one_migration_back_on_a_marked_root_puts_the_snapshot_bytes_b
     (no downgrade). The snapshot outlives both restores (their `pre_restore`
     snapshots prune only their own tag)."""
     import hashlib
-    import json
     import shutil
 
     from Gepetto.persistence.identity import stamp_identity
@@ -266,15 +260,11 @@ def test_a_restore_one_migration_back_on_a_marked_root_puts_the_snapshot_bytes_b
     snapshot.parent.mkdir(parents=True)
     shutil.copyfile(built.db_path, snapshot)
     _write_sql_file(built.migrations_dir, 2, "more", "CREATE TABLE more (x INT);")
-    MigrationRunner(built.db_path, built.migrations_dir).migrate_up()   # the release's migration, unmarked
+    MigrationRunner(built.db_path, built.migrations_dir).migrate_up()   # one migration ahead, built unmarked
     live = state / "registry" / "registry.db"
     shutil.copyfile(built.db_path, live)
     specs = _registry(_spec("registry", live, built.migrations_dir, db_role="registry", schema_owner="EC"))
-    receipt = tmp_path / "receipt.json"
-    receipt.write_text(json.dumps({"snapshots": [{"db": "registry", "path": str(snapshot),
-                                                  "sha256": hashlib.sha256(snapshot.read_bytes()).hexdigest()}]}),
-                       encoding="utf-8")
-    sha = json_entry(receipt, "registry")["sha256"]
+    sha = hashlib.sha256(snapshot.read_bytes()).hexdigest()
     assert hashlib.sha256(live.read_bytes()).hexdigest() != sha
 
     assert main(["restore", "--db", "registry", "--snapshot", str(snapshot), "--allow-downgrade"],

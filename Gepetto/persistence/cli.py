@@ -7,8 +7,10 @@ Exit-code contract (the startup PowerShell preflight keys on this):
   ``3`` resilience-policy fallback engaged (policy file missing/invalid;
   safe fail-closed default in use). A store path the command may open that
   ``state_root.admit_state_path`` refuses is refused before dispatch with
-  exit ``1`` and a ``NOT_PRODUCTION_ROOT`` line; an admitted productive store
-  that is absent ends a handler with exit ``1`` and a ``STORE_MISSING`` line.
+  exit ``1`` and a refusal line carrying its code (``NOT_PRODUCTION_ROOT``,
+  or a store-generation code); ``release-build`` is admitted only by its own
+  build context; an admitted productive store that is absent ends a handler
+  with exit ``1`` and a ``STORE_MISSING`` line.
 
   - Expected schema version is dynamic, computed via
     ``MigrationRunner.discover_migrations()`` — the migration files on
@@ -284,8 +286,9 @@ def _migrate_up_marked(spec: DbSpec, args: argparse.Namespace) -> int:
     Version, ``CODE_TOO_OLD`` and ``--dry-run`` come from
     ``pending_from_copy``; the live store is not opened. Pending work refuses
     with the release instruction (a productive store is migrated only in a
-    release's own store generation, by ``release-build``). An absent store refuses ``STORE_MISSING`` through the
-    copy read, which ``main`` prints as a refusal line.
+    release's own store generation, by ``release-build``). An absent store
+    refuses ``STORE_MISSING`` through the copy read, which ``main`` prints as
+    a refusal line.
     """
     pending = pending_from_copy(spec.db_path, spec.migrations_dir)
     if pending.version > pending.highest:
@@ -1112,7 +1115,7 @@ def _apply_authorities(label: str, db_registry: Mapping[str, DbSpec],
 
 def _release_adds(label: str, db_registry: Mapping[str, DbSpec],
                   authorities: Mapping[str, object], failed: bool,
-                  emit: Callable[[str], None] = print) -> bool:
+                  emit: Callable[[str], None]) -> bool:
     """Governance ADDs, then Registry ADDs; returns whether anything failed."""
     from Gepetto.persistence.reference_intake import (
         PRODUCTION_TOOLINGS,
@@ -1151,9 +1154,9 @@ def _release_adds(label: str, db_registry: Mapping[str, DbSpec],
 # child of the lock holder (``generation_build``): five checks open the
 # context, then the eight steps run. Steps 4-6 are the existing owners' code,
 # exactly as the migration runner, the start preflight and the snapshot
-# command call it, on the TARGET stores. The candidate is not the active release, so
-# the pre-dispatch admission guard does not run for it: its only admission is
-# build admission while its context is open.
+# command call it, on the TARGET stores. The candidate is not the active
+# release, so the pre-dispatch admission guard does not run for it: its only
+# admission is build admission while its context is open.
 
 RELEASE_BUILD_LABEL = "release-build"
 _BUILD_SNAPSHOT_TAG = "generation"
@@ -1281,7 +1284,6 @@ def cmd_release_build(args: argparse.Namespace, db_registry: Mapping[str, DbSpec
 # receipt's snapshots as files and works on copies in scratch. The last
 # stdout line is the machine result (one JSON object); every other line is
 # operator text: IDs, keys, portable and placement values, never a binding.
-# `release-receipt-check` (the candidate, before SWITCH) and
 # `release-receipt-check` (the candidate, before SWITCH), further below, shares the exit codes.
 
 RELEASE_PREVIEW_LABEL = "release-preview"

@@ -5,8 +5,9 @@ Two rehearsal releases (r1, r2) and one candidate (v2.0.0) are materialized
 once per module from scratch repositories (`release_fixtures.py`) and copied
 into a fresh scratch ProdRoot for every case, beside a scratch instance whose
 six service ports (five configured, the Observer's derived as Caddy + 820) are
-free ports of this host and the four stores at their expected versions. The fence's probes and the snapshots run on the outgoing
-release's copy of this worktree's code, pointed at the scratch instance.
+free ports of this host and the four stores at their expected versions. The
+fence's probes and the snapshots run on the outgoing release's copy of this
+worktree's code, pointed at the scratch instance.
 `current` / `previous` are real junctions; the crash states are built with
 `mklink /J` exactly as an interruption at that point leaves them on disk.
 
@@ -38,6 +39,7 @@ import pytest
 
 from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixture
     ASSESSMENT,
+    CAPABILITY_FILE,
     DEFAULT_PROD_ROOT,
     EXIT_FAILED,
     EXIT_OK,
@@ -71,7 +73,6 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     venv_home,
     write,
 )
-from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.persistence import state_root as sr
 from Gepetto.persistence.db_registry import db_file_name
 from Gepetto.persistence.identity import stamp_identity
@@ -97,7 +98,7 @@ pytestmark = SKIP_UNLESS_TOOLING
 ACTIVATE = TOOLS / "activate.ps1"
 SWITCH_BACK = TOOLS / "switch-back.ps1"
 COMMON = TOOLS / "release-common.ps1"
-# The five configured service ports; the Epoptis Observer (BL-192 AP-8) is the
+# The five configured service ports; the Epoptis Observer is the
 # sixth service, its port derived as Caddy + 820 and never configured.
 CONFIGURED = ("access", "router", "m2", "workerbee", "caddy")
 SERVICES = (*CONFIGURED, "epoptis")
@@ -139,7 +140,7 @@ def store(tmp_path_factory) -> Path:
     # The checkout activate and switch-back run from (`Prod.run`): r2's tree,
     # outside every ProdRoot -- this worktree's tools/release, real code and a
     # venv for a first cut-over's probes, and the stand-in Observer lane
-    # command the fence probes with (WO-9-D, PL R3). This worktree's own lane
+    # command the fence probes with. This worktree's own lane
     # command would read the real machine file, which has no fixture port.
     shutil.copytree(prod / "releases" / "r2", base / TOOL_CHECKOUT)
     _make_capable(base / TOOL_CHECKOUT)   # a release tool runs only from a capable tree
@@ -160,9 +161,9 @@ def source(tmp_path_factory) -> Path:
     imports (PyYAML, pydantic, psutil), so its own venv lets its state_root resolve
     the state root and answer production, and runs its release-preview and
     release-rehearse. It carries the capability file (`capable=True`): every
-    candidate is capable of store generations, while r1, r2 and the tool
-    checkout stay pre-generation. The worktree is left dirty: neither change
-    may reach a release.
+    candidate is capable of store generations, while r1 and r2 stay
+    pre-generation (the tool checkout is made capable: `store`). The worktree
+    is left dirty: neither change may reach a release.
     """
     base = tmp_path_factory.mktemp("prepare-source")
     # The real code first, then the stub entry modules over it (the start must
@@ -231,16 +232,14 @@ def built(store, quiet_state, tmp_path_factory) -> Path:
     capable("r1")
     shutil.rmtree(releases / "r2")   # placed after the first flow: its retirement keeps current and previous
     world.link("current", "r0")
-    shutil.copyfile(store.parent / "gepetto.cmd", world.root / "gepetto.cmd")
-    write(world.root / "instance" / "gepetto.cmd.sha256", f"{sha(world.root / 'gepetto.cmd')}  gepetto.cmd\n")
+    _install_forwarder(world, store)
     _conformant_governance(world, releases / "r1", base)
     mark_state_root(world.state)
     for outgoing, rid in (("r0", "r1"), ("r1", "r2")):
         if rid == "r2":
             capable(rid)
         commit_id = json.loads((releases / rid / "release.json").read_text(encoding="utf-8"))["commit"]
-        result = _run_flow(world, releases / rid, commit_id, base / f"flow-{rid}", f"{rid}\n",
-                           **{"-Tag": rid, "-Outgoing": str(releases / outgoing)})
+        result = _run_next_flow(world, releases / rid, commit_id, outgoing, base / f"flow-{rid}")
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
     for rid in ("r1", "r2"):
         assert _generation_record(world, rid)["state"] == "COMPLETE"
@@ -590,27 +589,27 @@ def _tracked(*roots: str) -> dict[str, bytes]:
     return {path: (REPO_ROOT / path).read_bytes() for path in tracked if "/tests/" not in path}
 
 
-# What both commands the flow runs on the candidate before SWITCH
-# (release-preview, release-rehearse) import and read: persistence and config,
-# MK governance and EC registry (their tooling, reference artifacts,
-# classification and authz manifests), the profile contracts EC registry
-# imports, and the migration trees of all four stores -- plus the bootstrap
-# probes and lifecycle guard switch-back's fence runs on it after a failed
-# attempt. Its imports outside the standard library are PyYAML, pydantic and
+# What the commands the flow runs on the candidate before SWITCH
+# (release-preview, release-rehearse, release-build) import and read:
+# persistence and config, MK governance and EC registry (their tooling,
+# reference artifacts, classification and authz manifests), the profile
+# contracts EC registry imports, and the migration trees of all four stores --
+# plus the bootstrap probes and lifecycle guard switch-back's fence runs on it
+# after a failed attempt. Its imports outside the standard library are PyYAML, pydantic and
 # psutil, which the candidate locks.
 _REFERENCE_ROOTS = ("Gepetto/MK/governance", "Gepetto/EC/registry")
 # The real migration trees carry no owner declarations yet; the candidate
-# declares Access 006 (BL-084: nullable Move columns added to pending_writes,
-# no backfill) so a production still at v5 has a declared pending migration
-# to rehearse and apply.
+# declares Access 006 (nullable Move columns added to pending_writes, no
+# backfill) so a production still at v5 has a declared pending migration to
+# rehearse and build into its generation.
 _ACCESS_006 = '''
 from Gepetto.persistence.store_compare import DeclaredChange
 
 DECLARATIONS = {6: DeclaredChange(frozenset({"pending_writes"}), lambda before, after: [],
                                   "006_pending_move: nullable Move columns, no backfill")}
 '''
-# Assessment 007 (two new tables and one named index, no data): declared so a
-# case can hold Assessment one migration behind as well.
+# Assessment 007 (two new tables and one named index, no data): declared beside
+# Access, so both candidate migration trees carry declarations.
 _ASSESSMENT_007 = '''
 from Gepetto.persistence.store_compare import DeclaredChange
 
@@ -847,18 +846,6 @@ def _place_store(prod: Prod, role: str, built: Path) -> None:
     shutil.copyfile(built, target)
 
 
-def _governance_with(prod: Prod, tmp_path: Path, clients: list[str], *statements: str) -> None:
-    build = tmp_path / "gov-build"
-    build.mkdir()
-    gov = provision_test_governance_db(build, clients=clients)
-    stamp_identity(gov, db_role="governance", schema_owner="MK")
-    with closing(sqlite3.connect(gov)) as conn:
-        for statement in statements:
-            conn.execute(statement)
-        conn.commit()
-    _place_store(prod, "governance", gov)
-
-
 def _conflict_on_external_2(prod: Prod) -> None:
     """The live Governance store holds external_2 as the outgoing release's
     reference has it ("ChatGPT Old"); the candidate's reference names it
@@ -870,30 +857,21 @@ def _conflict_on_external_2(prod: Prod) -> None:
     _edit_outgoing_governance(prod, lambda d: _client(d, "external_2").update(display_name="ChatGPT Old"))
 
 
-# Per role: its migrations directory (relative to a release root) and owner.
-_ROLE_MIGRATIONS = {"access": ("Gepetto/EC/file_service/migrations", "EC"),
-                    "assessment": ("Gepetto/E3/assessment/migrations", "E3")}
-
-
-def _role_behind(prod: Prod, tmp_path: Path, role: str) -> int:
-    """Production one migration of `role` behind the candidate: the store at
+def _access_behind(prod: Prod, tmp_path: Path) -> int:
+    """Production one Access migration behind the candidate: the store at
     v<n-1>, and the outgoing r1 copy's code without migration <n> (an
     outgoing release snapshots only a store at its own version). Returns n."""
-    relative, owner = _ROLE_MIGRATIONS[role]
+    relative = "Gepetto/EC/file_service/migrations"
     migrations = REPO_ROOT / relative
     newest = max(int(path.name[:3]) for path in migrations.glob("[0-9][0-9][0-9]_*.sql"))
-    build = tmp_path / f"{role}-build" / db_file_name(role)
+    build = tmp_path / "access-build" / db_file_name("access")
     build.parent.mkdir()
     MigrationRunner(build, migrations).migrate_up(target=newest - 1)
-    stamp_identity(build, db_role=role, schema_owner=owner)
-    _place_store(prod, role, build)
+    stamp_identity(build, db_role="access", schema_owner="EC")
+    _place_store(prod, "access", build)
     for path in (prod.root / "releases" / "r1" / relative).glob(f"{newest:03d}_*.sql"):
         path.unlink()
     return newest
-
-
-def _access_behind(prod: Prod, tmp_path: Path) -> int:
-    return _role_behind(prod, tmp_path, "access")
 
 
 def _productive(prod: Prod) -> None:
@@ -920,8 +898,8 @@ def _live(prod: Prod, role: str, sql: str, generation: str | None = None) -> lis
 
 def _way_back(out: str) -> list[tuple[str, str]]:
     """The numbered steps of the last way-back block the end block printed,
-    each as (kind, command): stop, sources, restore:<db>, restored,
-    switch-back, status, preflight, start."""
+    each as (kind, command): stop, switch-back, status, preflight, start (any
+    other line: its command)."""
     lines = out.splitlines()
     first = max(i for i, line in enumerate(lines) if line.startswith("    way back   "))
     steps = []
@@ -930,9 +908,7 @@ def _way_back(out: str) -> list[tuple[str, str]]:
         if not found:
             break
         command = found.group(2)
-        restore = re.search(r" restore --db (\S+) ", command)
-        kind = ("sources" if "--sources" in command else "restored" if "--restored" in command
-                else f"restore:{restore.group(1)}" if restore else "switch-back" if "switch-back.ps1" in command
+        kind = ("switch-back" if "switch-back.ps1" in command
                 else "preflight" if "preflight --dry-run" in command else "status" if command.endswith(" status")
                 else "start" if command.endswith("start --release") else "stop" if command.endswith(" stop") else command)
         steps.append((kind, command))
@@ -1081,6 +1057,9 @@ def _ps_table(*processes: dict) -> str:
     return f"@({', '.join(records)})"
 
 
+_IDLE_TABLE = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
+
+
 def _run_seamed_flow(prod: Prod, candidate: Path, commit_id: str, temp: Path, answers: str,
                      table: str, seams: str = "") -> subprocess.CompletedProcess:
     """Seam: the flow dot-sourced (it then only defines its functions), the
@@ -1150,6 +1129,12 @@ def _bridged(prod: Prod, store: Path) -> str:
     """The state after the one-time bridge: `current` -> r1 (which ships the
     entry and the prepare stage), the forwarder installed and pinned."""
     prod.link("current", "r1")
+    return _install_forwarder(prod, store)
+
+
+def _install_forwarder(prod: Prod, store: Path) -> str:
+    """The forwarder copied from beside `store` into `prod`'s root and pinned
+    in its instance; returns its digest."""
     shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
     digest = sha(prod.root / "gepetto.cmd")
     write(prod.root / "instance" / "gepetto.cmd.sha256", f"{digest}  gepetto.cmd\n")
@@ -1353,7 +1338,7 @@ class TestActivationCycle:
         assert seen["env"] == {
             "GEPETTO_INSTANCE_DIR": str(prod.root / "instance"),
             "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONPATH": str(prod.root / "releases" / "r1"),   # the wrapper binds the physical tree (BL-195)
+            "PYTHONPATH": str(prod.root / "releases" / "r1"),   # the wrapper binds the physical tree
             "GEPETTO_ROOT": str(prod.root / "releases" / "r1" / "Gepetto"),
             "GEPETTO_REPO": None,
             "GEPETTO_FORWARD_ARGS": None,
@@ -2203,7 +2188,7 @@ class TestInterruptedCutover:
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.recovery")
 class TestEmergencyProof:
-    """F191-10 part 1: after a failed attempt of r2 whose own probes cannot
+    """After a failed attempt of r2 whose own probes cannot
     run, switch-back (r2's own copy, as the way back runs it) proves the
     fence's facts from the attempt's binding with PowerShell and OS reads,
     or refuses. Prod level, no flow run: the attempt's disk state is written
@@ -2361,7 +2346,7 @@ class TestEmergencyProof:
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
 class TestFailedReleaseGuard:
-    """F191-11 with the newest release's tools: a release a receipt proves
+    """With the newest release's tools: a release a receipt proves
     failed is never made current again by a new cut-over, and a receipt that
     cannot be read refuses a new cut-over -- except the return from a
     completed activation, which its journal proves."""
@@ -2456,7 +2441,7 @@ def _preview_blocks(prod: Prod, store, prepared) -> tuple[Path, str | None, dict
 
 
 def _probes_fault(fault: str):
-    """F191-10: the candidate's own bootstrap probes made unable to answer."""
+    """The candidate's own bootstrap probes made unable to answer."""
     def setup(prod: Prod, store, prepared) -> tuple[Path, str | None, dict]:
         candidate = _candidate(prod, store, prepared)
         probes = candidate / "Gepetto" / "EC" / "bootstrap" / "probes.py"
@@ -2467,12 +2452,11 @@ def _probes_fault(fault: str):
 
 def _listener_table_denied(prod: Prod, store, prepared) -> tuple[Path, str | None, dict]:
     """The emergency proof's listener table cannot be read (seam)."""
-    idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
-    return _candidate(prod, store, prepared), idle, {}
+    return _candidate(prod, store, prepared), _IDLE_TABLE, {}
 
 
 def _earlier_attempt_failed(prod: Prod, store, prepared) -> tuple[Path, str | None, dict]:
-    """F191-11: an earlier attempt of v2.0.0 ended FAILED_AFTER_STOP."""
+    """An earlier attempt of v2.0.0 ended FAILED_AFTER_STOP."""
     candidate = _candidate(prod, store, prepared)
     return candidate, None, {"earlier": _attempt_receipt(prod, "v2.0.0", "STARTED", "FAILED_AFTER_STOP")}
 
@@ -2494,7 +2478,7 @@ _BEFORE_THE_STOP = [
          "    services   NOT_RUN (not stopped by this run)"),
         ("[PREVIEWED]",), {"release preview": 1}, id="preview-blocks"),
     pytest.param(
-        _probes_fault("\nraise RuntimeError('this release cannot run its probes')\n"), "",
+        _probes_fault(_BROKEN_PROBES), "",
         "release: refused: the candidate's probe the port/lock proof did not answer: BLOCKED: "
         "the port/lock proof failed on {candidate} (exit 1); nothing was stopped", "PREVIEWED",
         ("[PREVIEWED]",), ("[probes] ",), {"candidate probes before the stop": None}, id="probe-cannot-run"),
@@ -2525,14 +2509,14 @@ _BEFORE_THE_STOP = [
 
 def _without_observer_fact(release: Path) -> None:
     """`release`'s own bootstrap code without the Observer fact: an outgoing
-    release older than BL-192 AP-8, whose service probes name no Observer port."""
+    release older than the Observer, whose service probes name no Observer port."""
     facts = release / "Gepetto" / "EC" / "bootstrap" / "facts.py"
     with facts.open("a", encoding="utf-8") as stream:
         stream.write('\nSERVICE_FACTS = tuple(fact for fact in SERVICE_FACTS if fact.identity != "epoptis")\n')
 
 
 def _observer_unaware(release: Path) -> None:
-    """`release` as one built before BL-192: no Observer lane command, no binary,
+    """`release` as one built before the Observer: no Observer lane command, no binary,
     no Observer fact -- its inventory recomputed, so it still verifies."""
     (release / OBSERVER_LANE_COMMAND).unlink()
     shutil.rmtree(release / "Gepetto" / "Epoptis" / "observer" / "bin")
@@ -2550,12 +2534,12 @@ def _listening(port: int):
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
 class TestObserverAbsenceProof:
-    """BL-192 AP-9 WO-9-D (Part B D1.2): no pointer moves unless the
+    """No pointer moves unless the
     instance's Observer is proven absent -- the `probe` of the lane command of
     the checkout the tool runs from answers "not running" for the Observer
     port (Caddy + 820) AND nothing listens on that port. The proof is
-    read-only (PL R1): activate and switch-back still stop nothing. Older
-    targets pass the same fence (R2). The stand-in lane command answers as
+    read-only: activate and switch-back still stop nothing. Older
+    targets pass the same fence. The stand-in lane command answers as
     the case sets it (`Prod.observer`), and records the port it was asked.
 
     Failure mechanism guarded: an Observer that runs without its listener is
@@ -2818,7 +2802,7 @@ class TestCutoverRefusals:
             "old-probe-witness-fails", "old-probe-quiet-passes"])
     @_on_capable_releases
     def test_a_port_observation_not_made_is_refused(self, prod, probe, fault, listen, named):
-        """F191-12 at the fence: the outgoing release's probe answers. Its
+        """At the fence: the outgoing release's probe answers. Its
         netstat failing is a refusal naming it, never "no listener". A probe
         older than the signal (production's v1.5.0, read from its tag) is
         judged by the witness read: a listener its blind netstat missed still
@@ -2869,7 +2853,7 @@ class TestCutoverRefusals:
     @_on_capable_releases
     @pytest.mark.parametrize("tool", ["activate", "switch-back"])
     def test_a_tool_tree_that_is_not_capable_is_refused_before_any_change(self, prod, tmp_path, tool):
-        """(BL-195 AP-6) Every tool tree of this code carries the capability
+        """Every tool tree of this code carries the capability
         file; a tool run from one without it refuses before it takes the
         lock, reads a journal or moves a pointer."""
         legacy = tmp_path / "legacy-tools"
@@ -3432,8 +3416,7 @@ class TestCutoverRefusals:
         candidate = _build_case(prod, store, prepared, tmp_path, stop_stub=False)
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         names = {"c": commit_id, "f": "f" * 40}
-        idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
-        result = _run_seamed_flow(prod, candidate, commit_id, tmp_path / "t", "v2.0.0\n", idle,
+        result = _run_seamed_flow(prod, candidate, commit_id, tmp_path / "t", "v2.0.0\n", _IDLE_TABLE,
                                   f"function Get-ProductionAnswer {{ {answer.format(**names)} }};")
         assert result.returncode == code, result.stdout + result.stderr
         out, forwarder = result.stdout, prod.root / "gepetto.cmd"
@@ -3715,10 +3698,10 @@ class TestCutoverRefusals:
 
 
 # --------------------------------------------------------------------------- #
-# BL-195 AP-4: FREEZE of the outgoing generation (capable candidates only)
+# FREEZE of the outgoing generation (capable candidates only)
 # --------------------------------------------------------------------------- #
 
-_CAPABILITY = Path("tools") / "release" / "store-generations.v1"
+_CAPABILITY = Path("tools") / "release" / CAPABILITY_FILE
 _FREEZE_ATTEMPT = "20261126T000000Z-v2.0.0-0a1b2c3d"
 
 
@@ -3824,11 +3807,11 @@ def _freeze_record(prod: Prod) -> Path:
 
 
 # --------------------------------------------------------------------------- #
-# BL-195 AP-4: BUILD, cut-over and start of a capable candidate
+# BUILD, cut-over and start of a capable candidate
 # --------------------------------------------------------------------------- #
 
 # The candidate's own interpreter, its code first, the scratch instance: the
-# active release admits and opens a store of its own generation (F195-11).
+# active release admits and opens a store of its own generation.
 _OPENS_ITS_GENERATION = """\
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -3857,6 +3840,18 @@ print(build_reconstruction_oracle(Path(sys.argv[2])).db_path)
 """
 
 
+def _release_python(prod: Prod, release: Path, temp: Path, script: str, *args: str) -> str:
+    """`script` on `release`'s own interpreter (-I -B), its tree as argv[1], the case's instance, no GEPETTO_ROOT;
+    returns the last stdout line."""
+    env = child_env(temp, GEPETTO_INSTANCE_DIR=str(prod.root / "instance"))
+    env.pop("GEPETTO_ROOT", None)
+    result = subprocess.run([str(release / ".venv" / "Scripts" / "python.exe"), "-I", "-B", "-c", script, str(release),
+                             *args], cwd=release, env=env, capture_output=True, text=True, timeout=300,
+                            creationflags=NO_WINDOW)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout.strip().splitlines()[-1]
+
+
 def _conformant_governance(prod: Prod, candidate: Path, tmp_path: Path) -> None:
     """Governance as the production chain builds it: the store the build's
     conformity -- the start preflight's governance leg, reconstruction
@@ -3864,13 +3859,7 @@ def _conformant_governance(prod: Prod, candidate: Path, tmp_path: Path) -> None:
     governance has no client rows and drifts."""
     build = tmp_path / "governance-chain"
     build.mkdir()
-    env = child_env(tmp_path, GEPETTO_INSTANCE_DIR=str(prod.root / "instance"))
-    env.pop("GEPETTO_ROOT", None)
-    result = subprocess.run([str(candidate / ".venv" / "Scripts" / "python.exe"), "-I", "-B", "-c",
-                             _GOVERNANCE_CHAIN, str(candidate), str(build)], cwd=candidate, env=env,
-                            capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
-    assert result.returncode == 0, result.stdout + result.stderr
-    governance = Path(result.stdout.strip().splitlines()[-1])
+    governance = Path(_release_python(prod, candidate, tmp_path, _GOVERNANCE_CHAIN, str(build)))
     stamp_identity(governance, db_role="governance", schema_owner="MK")
     _place_store(prod, "governance", governance)
 
@@ -3899,13 +3888,7 @@ def _generation_record(prod: Prod, rid: str) -> dict:
 
 
 def _candidate_opens(prod: Prod, candidate: Path, temp: Path) -> dict:
-    env = child_env(temp, GEPETTO_INSTANCE_DIR=str(prod.root / "instance"))
-    env.pop("GEPETTO_ROOT", None)
-    result = subprocess.run([str(candidate / ".venv" / "Scripts" / "python.exe"), "-I", "-B", "-c",
-                             _OPENS_ITS_GENERATION, str(candidate)], cwd=candidate, env=env, capture_output=True,
-                            text=True, timeout=300, creationflags=NO_WINDOW)
-    assert result.returncode == 0, result.stdout + result.stderr
-    return json.loads(result.stdout.strip().splitlines()[-1])
+    return json.loads(_release_python(prod, candidate, temp, _OPENS_ITS_GENERATION))
 
 
 def _ghost_client(prod: Prod, tmp_path: Path) -> None:
@@ -3926,7 +3909,7 @@ def _ghost_client(prod: Prod, tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# BL-195 AP-4: retirement after a successful capable release
+# Retirement after a successful capable release
 # --------------------------------------------------------------------------- #
 
 _RETIRE_ATTEMPT = "20261126T120000Z-v-cand-0a1b2c3d"
@@ -3971,7 +3954,7 @@ def _retire_layout(tmp_path: Path) -> tuple[Path, Path]:
     for rid in ("old", "base", "v-out"):
         write(prod / "release-ops" / "generation-frozen" / f"{rid}.json", json.dumps({"generation": rid}))
     mark_state_root(state)
-    for role in ("registry", "governance", "access", "assessment"):
+    for role in _DB_NAMES:
         write(state / role / db_file_name(role), f"base {role}".encode())
     write(state / "registry" / "snapshots" / "registry.1.manual.snapshot.db", b"snap")
     write(state / "registry" / "backups" / "registry.bak.db", b"backup")
@@ -4034,8 +4017,7 @@ _EXPECTED_RETIRE = {
 
 
 def _receipt_of(prod: Prod, tag: str) -> dict:
-    found = [json.loads(p.read_text(encoding="utf-8")) for p in (prod.root / "release-ops").glob("*.json")]
-    [doc] = [doc for doc in found if doc.get("tag") == tag]
+    [doc] = _receipts_of(prod, tag)
     return doc
 
 
@@ -4120,7 +4102,7 @@ class TestGenerationFreeze:
 
     def test_a_pre_generation_write_after_the_handles_are_released_is_shown_at_the_return(
             self, prod, store, source, prepared, tmp_path):
-        """(F195-15, the accepted residual: shown, not prevented) r1 -> v2.0.0;
+        """(The accepted residual: shown, not prevented) r1 -> v2.0.0;
         between the release of the freeze handles and the cut-over call, a
         process on r1's (pre-generation) interpreter writes the base with
         plain SQLite. The release still passes; the return to r1 by v2.0.0's
@@ -4185,27 +4167,26 @@ class TestGenerationFreeze:
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.recovery")
 class TestCapableAttemptEnd:
-    """A capable candidate's flow end to end: no restore-point rename, FREEZE
-    after the snapshots, an end before SWITCH (here: a build that cannot run on
+    """A capable candidate's flow end to end: the snapshots left in the manual
+    pool, FREEZE after them, an end before SWITCH (here: a build that cannot run on
     an unmarked root), and every way that end leaves the frozen outgoing
     generation."""
 
     def test_a_proven_freeze_is_thawed_and_production_may_restart(self, prod, store, source, prepared, tmp_path):
         candidate = _capable_candidate(prod, store, prepared)
         before = _tree_bytes(prod.state)
-        result = _run_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t", "v2.0.0\n",
-                           env={"GEPETTO_STOP_REPORT": str(tmp_path / "t" / "stop-r1.json")})
+        result = _run_capable(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t")
         assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
         out = result.stdout
         assert "is capable of store generations" in out
         assert "[SNAPSHOTTED]" in out and out.index("[SNAPSHOTTED]") < out.index("[FROZEN] base (") < out.index("[REHEARSED]")
-        # WO-4-B (ruled): the BUILD stage replaced the seam; on this unmarked root the build cannot place
-        # the candidate's stores in a generation and ends before SWITCH.
+        # On this unmarked root the build cannot place the candidate's stores in a generation and ends
+        # before SWITCH.
         assert "    | release-build | FAILED | " in out
         assert "[FAILED_AFTER_STOP] the store generation of releases\\v2.0.0 was not built and proven" in out
         assert "    freeze     integrity proven: every file of the outgoing generation base equals its freeze record" in out
         assert f"    freeze     thawed: {_freeze_record(prod)} removed" in out
-        # WO-4-B MUST 4 (ruled): a capable attempt names the full start (Write-StartHint), not a bare `start`.
+        # A capable attempt names the full start (Write-StartHint), not a bare `start`.
         assert "next (services are NOT started by this tool)" in out and "    restart    " not in out
         assert "[cutover]" not in out and not _freeze_record(prod).exists()
         receipt = _receipt(prod)
@@ -4264,15 +4245,14 @@ class TestCapableAttemptEnd:
                 "$script:GenerationFreeze.Handles.Clear(); "
                 "if (-not (Get-Variable -Name Changed -Scope Script -ErrorAction Ignore)) { $script:Changed = $true; "
                 f"[IO.File]::AppendAllText('{registry}', 'x') }} }};")
-        idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
         result = _run_seamed_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t",
-                                  "v2.0.0\ny\n", idle, seam)
+                                  "v2.0.0\ny\n", _IDLE_TABLE, seam)
         assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
         out = result.stdout
         assert "    freeze     INTEGRITY WARNING: the outgoing generation base differs from its freeze record" in out
         assert "    differs    registry/registry.db: " in out
         assert f"    freeze     thawed: {_freeze_record(prod)} removed" in out
-        # WO-4-B MUST 4 (ruled): the full start (Write-StartHint), not a bare `start`.
+        # The full start (Write-StartHint), not a bare `start`.
         assert "next (services are NOT started by this tool)" in out and "    restart    " not in out
         assert not _freeze_record(prod).exists()
         seen = {item["what"]: item["value"] for item in _receipt(prod)["observations"]}
@@ -4291,7 +4271,7 @@ class TestCapableBuild:
         """(a) Access one migration behind: the rehearsal records it, the
         build migrates the generation's copy, the flow switches and starts
         without a migration in place; the base stores stay byte for byte as
-        frozen, and the new release opens its own generation (F195-11)."""
+        frozen, and the new release opens its own generation."""
         from Gepetto.persistence import store_generation
 
         newest = _access_behind(prod, tmp_path)
@@ -4343,13 +4323,7 @@ class TestCapableBuild:
         assert (receipt["terminal"], receipt["phase"]) == ("FAILED_AFTER_STOP", "BUILDING")
         assert prod.junctions() == ("r1", None) and not prod.journal.exists() and not _freeze_record(prod).exists()
         # Thawed at the end, without -Resume: the outgoing release's own code opens its base again.
-        env = child_env(temp, GEPETTO_INSTANCE_DIR=str(prod.root / "instance"))
-        env.pop("GEPETTO_ROOT", None)
-        r1 = prod.root / "releases" / "r1"
-        opened = subprocess.run([str(r1 / ".venv" / "Scripts" / "python.exe"), "-I", "-B", "-c", _OPENS_ITS_BASE, str(r1)],
-                                cwd=r1, env=env, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
-        assert opened.returncode == 0, opened.stdout + opened.stderr
-        base = json.loads(opened.stdout.strip().splitlines()[-1])
+        base = json.loads(_release_python(prod, prod.root / "releases" / "r1", temp, _OPENS_ITS_BASE))
         assert base["admitted"] and Path(base["db"]) == prod.state / "access" / db_file_name("access")
 
     def test_an_outgoing_file_changed_before_the_switch_ends_the_attempt(
@@ -4366,9 +4340,8 @@ class TestCapableBuild:
                 "$f.Stream.Dispose(); [IO.File]::AppendAllText($f.Path, 'x'); "
                 "$f.Stream = [IO.File]::Open($f.Path, 'Open', 'Read', 'Read'); "
                 "$script:GenerationFreeze.Handles.Add($f.Stream); & $heldDifferences };")
-        idle = _ps_table({"ProcessId": 4100, "Name": "notepad.exe", "CommandLine": "notepad.exe"})
         result = _run_seamed_flow(prod, candidate, git(source, "rev-parse", "v2.0.0^{commit}"), tmp_path / "t",
-                                  "v2.0.0\ny\n", idle, seam)
+                                  "v2.0.0\ny\n", _IDLE_TABLE, seam)
         assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
         out = result.stdout
         assert "[BUILT] " in out and "[cutover]" not in out
@@ -4395,16 +4368,12 @@ class TestCapableBuild:
         first = _run_capable(prod, candidate, commit_id, tmp_path / "t1")
         assert first.returncode == EXIT_OK, first.stdout + first.stderr
         base_before = _tree_bytes(prod.state / "registry")
-        second_candidate = prod.root / "releases" / "v2.0.2"
-        _copy_release(prepared, second_candidate)
-        _rewrite_manifest(second_candidate, tag="v2.0.2")
-        _reseal_inventory(second_candidate)
+        second_candidate = _next_candidate(prod, prepared, "v2.0.2")
         for receipt in (prod.root / "release-ops").glob("*.json"):
             receipt.rename(receipt.with_suffix(".first"))
         temp = tmp_path / "t2"
         temp.mkdir()
-        result = _run_flow(prod, second_candidate, commit_id, temp, "v2.0.2\n",
-                           **{"-Tag": "v2.0.2", "-Outgoing": str(prod.root / "releases" / "v2.0.0")})
+        result = _run_next_flow(prod, second_candidate, commit_id, "v2.0.0", temp)
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         out = result.stdout
         assert f"[FROZEN] v2.0.0 ({prod.state / 'generations' / 'v2.0.0'}): " in out
@@ -4415,7 +4384,7 @@ class TestCapableBuild:
         frozen = prod.root / "release-ops" / "generation-frozen" / "v2.0.0.json"
         record = store_generation.read_freeze_record(frozen)
         assert store_generation.frozen_integrity_problem(prod.state / "generations" / "v2.0.0", record) is None
-        # WO-4-C (ruled): a capable outgoing retires the base layout after the proven start; it was
+        # A capable outgoing retires the base layout after the proven start; it was
         # never this build's source (built_from and the record above), and it is listed as retired.
         retired = {item["path"] for item in receipt["generation"]["retire"]["items"]}
         assert str(prod.state / "registry" / db_file_name("registry")) in retired
@@ -4425,7 +4394,7 @@ class TestCapableBuild:
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.integrity")
 class TestRecordMembershipContract:
-    """(MUST 5) The PowerShell base-store list and record membership
+    """The PowerShell base-store list and record membership
     (release-common.ps1) bind to persistence store_generation."""
 
     _NAMES = ["registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "REGISTRY.DB",
@@ -4467,7 +4436,7 @@ class TestRecordMembershipContract:
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.integrity")
 class TestCommittedCapabilityFile:
-    """(BL-195 AP-5A) The capability file is committed, so every release
+    """The capability file is committed, so every release
     materialized from this code is capable; a fixture repo carries it only
     when `build_repo(capable=True)` asks, and both readers then agree."""
 
@@ -4588,8 +4557,7 @@ class TestRetirementChain:
         second = _next_candidate(prod, prepared, "v2.0.2")
         held = open(prod.root / "releases" / "r2" / "Gepetto" / "core.py", "rb")
         try:
-            result = _run_flow(prod, second, commit_id, tmp_path / "t2", "v2.0.2\n",
-                               **{"-Tag": "v2.0.2", "-Outgoing": str(prod.root / "releases" / "v2.0.0")})
+            result = _run_next_flow(prod, second, commit_id, "v2.0.0", tmp_path / "t2")
         finally:
             held.close()
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
@@ -4611,8 +4579,7 @@ class TestRetirementChain:
         # (c) a third release retires the oldest capable release (tree, generation, record) and the
         # pending r2, which its confirmation lists: two trees and two generations remain.
         third = _next_candidate(prod, prepared, "v2.0.3")
-        result = _run_flow(prod, third, commit_id, tmp_path / "t3", "v2.0.3\n",
-                           **{"-Tag": "v2.0.3", "-Outgoing": str(prod.root / "releases" / "v2.0.2")})
+        result = _run_next_flow(prod, third, commit_id, "v2.0.2", tmp_path / "t3")
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         out = result.stdout
         attempt = receipt["attempt_id"]
@@ -4637,7 +4604,7 @@ class TestRetirementChain:
         _on_built_world(prod, store, "r1", "r2")
         written = _assessment_subject(prod.state / "generations" / "r1" / "assessment" / db_file_name("assessment"), "a")
         third, commit_id = _built_candidate(prod, "r3")
-        result = _run_built_flow(prod, third, commit_id, "r1", tmp_path / "t3")
+        result = _run_next_flow(prod, third, commit_id, "r1", tmp_path / "t3")
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         out = result.stdout
         for line in (f"    retire     tree {prod.root / 'releases' / 'r2'}",
@@ -4655,7 +4622,7 @@ class TestRetirementChain:
 
 
 # --------------------------------------------------------------------------- #
-# BL-195 AP-5: the target's store generation at activation
+# The target's store generation at activation
 # --------------------------------------------------------------------------- #
 
 _FLOW_ATTEMPT = "20261018T000000Z-r2-0a1b2c3d"   # `_flow_lock`'s attempt
@@ -4754,7 +4721,7 @@ def _generation_variants(prod: Path, state: Path) -> list[str]:
     for rid, overrides in variants.items():
         write(prod / "releases" / rid / "release.json", json.dumps({"commit": "c" * 40}))
         directory = state / "generations" / rid
-        for role in ("registry", "governance", "access", "assessment"):
+        for role in _DB_NAMES:
             if not (rid == "g-missing-store" and role == "access"):
                 write(directory / role / db_file_name(role), b"")
         if overrides is None:
@@ -4768,7 +4735,7 @@ def _generation_variants(prod: Path, state: Path) -> list[str]:
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.integrity")
 class TestGenerationRulesContract:
-    """(MUST 1) release-common's Get-StateRoot, generation path, freeze-record
+    """Release-common's Get-StateRoot, generation path, freeze-record
     path and Get-GenerationProblem bind to persistence state_root and
     store_generation for the same instance and trees."""
 
@@ -4797,7 +4764,7 @@ class TestGenerationRulesContract:
 
 
 # --------------------------------------------------------------------------- #
-# BL-195 AP-5: the standalone cut-over of a capable tool tree
+# The standalone cut-over of a capable tool tree
 # --------------------------------------------------------------------------- #
 
 # The old (pre-generation) release's own interpreter opens its base stores.
@@ -4879,13 +4846,7 @@ class TestStandaloneCutover:
         assert record["answers"] == {"integrity": "proven", "data_loss": "y"}
         assert record["target_side"]["freeze_sha256"] and record["left"]["files"] and record["target_side"]["files"]
         assert record["written_at"] <= prod.journal_doc()["started_at"], "the record precedes the journal intent"
-        env = child_env(tmp_path, GEPETTO_INSTANCE_DIR=str(prod.root / "instance"))
-        env.pop("GEPETTO_ROOT", None)
-        r1 = prod.root / "releases" / "r1"
-        opened = subprocess.run([str(r1 / ".venv" / "Scripts" / "python.exe"), "-I", "-B", "-c", _OPENS_ITS_BASE, str(r1)],
-                                cwd=r1, env=env, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
-        assert opened.returncode == 0, opened.stdout + opened.stderr
-        base = json.loads(opened.stdout.strip().splitlines()[-1])
+        base = json.loads(_release_python(prod, prod.root / "releases" / "r1", tmp_path, _OPENS_ITS_BASE))
         assert base["admitted"] and Path(base["db"]) == prod.state / "access" / db_file_name("access")
 
         again = _capable_tool(prod, "activate.ps1", tmp_path / "again", "y\n", "-Tag", "v2.0.0")
@@ -4992,7 +4953,7 @@ class TestStandaloneCutover:
 
 
 # --------------------------------------------------------------------------- #
-# BL-195 AP-5: resume, thaw and a way back without the candidate
+# Resume, thaw and a way back without the candidate
 # --------------------------------------------------------------------------- #
 
 # A run of a release tool ends hard (the process exits) the moment it would
@@ -5030,9 +4991,9 @@ def _seamed_tool(prod: Prod, release: str, tool: str, temp: Path, answers: str, 
                           creationflags=NO_WINDOW)
 
 
-def _tree_tool(prod: Prod, release: str, tool: str, temp: Path, answers: str, *args: str) -> subprocess.CompletedProcess:
+def _tree_tool(prod: Prod, release: str, tool: str, temp: Path, answers: str) -> subprocess.CompletedProcess:
     """A release tool of `release`'s own tree (as the way back runs it)."""
-    return _seamed_tool(prod, release, tool, temp, answers, "$null = 0", *args)
+    return _seamed_tool(prod, release, tool, temp, answers, "$null = 0")
 
 
 def _thaw_records(prod: Prod) -> list[dict]:
@@ -5040,14 +5001,7 @@ def _thaw_records(prod: Prod) -> list[dict]:
 
 
 def _admits(prod: Prod, rid: str, temp: Path) -> dict:
-    release = prod.root / "releases" / rid
-    env = child_env(temp, GEPETTO_INSTANCE_DIR=str(prod.root / "instance"))
-    env.pop("GEPETTO_ROOT", None)
-    result = subprocess.run([str(release / ".venv" / "Scripts" / "python.exe"), "-I", "-B", "-c", _ADMITS_ITS_STORE,
-                             str(release)], cwd=release, env=env, capture_output=True, text=True, timeout=300,
-                            creationflags=NO_WINDOW)
-    assert result.returncode == 0, result.stdout + result.stderr
-    return json.loads(result.stdout.strip().splitlines()[-1])
+    return json.loads(_release_python(prod, prod.root / "releases" / rid, temp, _ADMITS_ITS_STORE))
 
 
 def _interrupted_return(prod: Prod, tmp_path: Path) -> bytes:
@@ -5079,7 +5033,7 @@ def _failed_start(prod: Prod, candidate: Path, commit_id: str, temp: Path, tag: 
     assert prod.junctions() == (tag, outgoing)
 
 
-# The last commit before the capability file was committed (BL-195 AP-5A):
+# The last commit before the capability file was committed:
 # its release tools are those a pre-generation release carries.
 _PRE_GENERATION_TOOLS = "37fec3dc07632a96faadeb8d62916371ca59a8e6"
 
@@ -5122,8 +5076,7 @@ def _on_built_world(prod: Prod, store: Path, current: str, previous: str) -> Non
     pointers the product left (`built`) and the forwarder with its pin."""
     prod.link("current", current)
     prod.link("previous", previous)
-    shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
-    write(prod.root / "instance" / "gepetto.cmd.sha256", f"{sha(prod.root / 'gepetto.cmd')}  gepetto.cmd\n")
+    _install_forwarder(prod, store)
 
 
 def _built_candidate(prod: Prod, rid: str) -> tuple[Path, str]:
@@ -5136,7 +5089,7 @@ def _built_candidate(prod: Prod, rid: str) -> tuple[Path, str]:
     return release, json.loads((release / "release.json").read_text(encoding="utf-8"))["commit"]
 
 
-def _run_built_flow(prod: Prod, candidate: Path, commit_id: str, outgoing: str, temp: Path,
+def _run_next_flow(prod: Prod, candidate: Path, commit_id: str, outgoing: str, temp: Path,
                     answers: str | None = None) -> subprocess.CompletedProcess:
     return _run_flow(prod, candidate, commit_id, temp, answers or f"{candidate.name}\n",
                      **{"-Tag": candidate.name, "-Outgoing": str(prod.root / "releases" / outgoing)})
@@ -5229,16 +5182,8 @@ class TestResumeAndThaw:
         proves integrity, records the thaw, and v2.0.0 opens its stores."""
         commit_id = _first_capable_release(prod, store, source, prepared, tmp_path, migrate=False)
         second = _next_candidate(prod, prepared, "v2.0.2")
-        flow = second / "tools" / "release" / "release-flow.ps1"
-        temp = tmp_path / "t2"
-        temp.mkdir()
-        command = (f". '{flow}' -Tag v2.0.2 -Commit {commit_id} -ProdRoot '{prod.root}' -Candidate '{second}' "
-                   f"-Outgoing '{prod.root / 'releases' / 'v2.0.0'}'; "
-                   "function Invoke-CandidateBuild { [Environment]::Exit(9) }; Invoke-ReleaseFlow")
-        ended = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", command], cwd=REPO_ROOT,
-                               input="v2.0.2\n", capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW,
-                               env=child_env(temp, GEPETTO_FIXTURE_REPORT=str(temp / "stop.json"),
-                                             GEPETTO_FIXTURE_EXIT="0"))
+        ended = _seamed_flow(prod, second, "v2.0.2", commit_id, "v2.0.0", tmp_path / "t2", "v2.0.2\n",
+                             "function Invoke-CandidateBuild { [Environment]::Exit(9) }")
         assert ended.returncode == 9, ended.stdout + ended.stderr
         assert "[FROZEN] v2.0.0 (" in ended.stdout
         # base.json stays until a second capable release retires it (it is the side r1 left).
@@ -5320,7 +5265,7 @@ class TestFlowHardEnd:
         assert _frozen_names(prod) == ["r1.json"]
 
         stale = prod.state / "generations" / "r3"
-        again = _run_built_flow(prod, candidate, commit_id, "r2", tmp_path / "t2")
+        again = _run_next_flow(prod, candidate, commit_id, "r2", tmp_path / "t2")
         assert again.returncode == EXIT_OK, again.stdout + again.stderr
         out = again.stdout
         named = f"    stale      {stale} (COMPLETE, left by an earlier attempt; removed before the build)"
@@ -5357,7 +5302,7 @@ class TestFlowHardEnd:
         assert prod.junctions() == ("r3", "r2") and _frozen_names(prod) == ["r1.json", "r2.json"]
 
         fourth, _ = _built_candidate(prod, "r4")
-        result = _run_built_flow(prod, fourth, commit_id, "r3", tmp_path / "t2")
+        result = _run_next_flow(prod, fourth, commit_id, "r3", tmp_path / "t2")
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         out = result.stdout
         for rid in ("r1", "r2"):
@@ -5442,9 +5387,8 @@ class TestWayBackWithoutCandidate:
         record = store_generation.read_freeze_record(_freeze_record(prod))
         assert store_generation.frozen_integrity_problem(prod.state, record) is None
 
-        third = _next_candidate(prod, prepared, "v2.0.2")
-        result = _run_flow(prod, third, commit_id, tmp_path / "t2", "v2.0.2\n",
-                           env={"GEPETTO_STOP_REPORT": str(tmp_path / "t2" / "stop-r1.json")}, **{"-Tag": "v2.0.2"})
+        second = _next_candidate(prod, prepared, "v2.0.2")
+        result = _run_capable(prod, second, commit_id, tmp_path / "t2", "v2.0.2\n", **{"-Tag": "v2.0.2"})
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         out = result.stdout
         named = f"    stale      {_freeze_record(prod)} (a freeze record a pre-generation return left behind"
@@ -5457,7 +5401,7 @@ class TestWayBackWithoutCandidate:
 
     def test_a_generation_left_by_a_pre_generation_return_is_retired_as_was_active(
             self, prod, store, source, prepared, tmp_path):
-        """(F195-17, chain legacy -> Gen1 -> back with the pre-generation
+        """(Chain legacy -> Gen1 -> back with the pre-generation
         tools -> new release) r1 -> v2.0.0 passes; r1's own pre-generation
         switch-back returns and leaves no freeze record of v2.0.0, though it
         was active; the next release v2.0.2 lists v2.0.0's generation for
@@ -5471,9 +5415,8 @@ class TestWayBackWithoutCandidate:
         assert _frozen_names(prod) == ["base.json"], "a pre-generation tool writes no freeze record of v2.0.0"
         assert _receipt_of(prod, "v2.0.0")["terminal"] == "PASS"
 
-        third = _next_candidate(prod, prepared, "v2.0.2")
-        result = _run_flow(prod, third, commit_id, tmp_path / "t2", "v2.0.2\n",
-                           env={"GEPETTO_STOP_REPORT": str(tmp_path / "t2" / "stop-r1.json")}, **{"-Tag": "v2.0.2"})
+        second = _next_candidate(prod, prepared, "v2.0.2")
+        result = _run_capable(prod, second, commit_id, tmp_path / "t2", "v2.0.2\n", **{"-Tag": "v2.0.2"})
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         out = result.stdout
         listed = (f"    retire     generation {prod.state / 'generations' / 'v2.0.0'} (was active after its build: "
@@ -5486,15 +5429,14 @@ class TestWayBackWithoutCandidate:
         assert not (prod.state / "generations" / "v2.0.0").exists()
 
     def test_a_capable_outgoing_record_of_its_own_id_still_refuses(self, prod, store, source, prepared, tmp_path):
-        """(MUST 5) A capable outgoing whose own record already exists: the
+        """A capable outgoing whose own record already exists: the
         attempt still refuses (its own snapshot already refuses the frozen
         generation, before FREEZE); nothing is replaced."""
         commit_id = _first_capable_release(prod, store, source, prepared, tmp_path, migrate=False)
         own = prod.root / "release-ops" / "generation-frozen" / "v2.0.0.json"
         write(own, "{}")
         second = _next_candidate(prod, prepared, "v2.0.2")
-        result = _run_flow(prod, second, commit_id, tmp_path / "t2", "v2.0.2\n",
-                           **{"-Tag": "v2.0.2", "-Outgoing": str(prod.root / "releases" / "v2.0.0")})
+        result = _run_next_flow(prod, second, commit_id, "v2.0.0", tmp_path / "t2")
         assert result.returncode != EXIT_OK, result.stdout + result.stderr
         assert "snapshot | REFUSED | GENERATION_FROZEN | " in result.stderr
         assert f"{own} is present" in result.stderr

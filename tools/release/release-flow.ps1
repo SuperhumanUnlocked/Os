@@ -19,8 +19,8 @@
       action before SWITCH. Before SWITCH the candidate also proves that the
       receipt file carries the rehearsal's records and approvals unchanged
       (release-receipt-check).
-    * The candidate must be capable of store generations (BL-195,
-      tools\release\store-generations.v1 in its tree); one that is not is
+    * The candidate must be capable of store generations
+      (tools\release\store-generations.v1 in its tree); one that is not is
       refused before anything is stopped. It keeps its snapshots where the
       producer wrote them and FREEZEs the outgoing generation after them
       (Enter-OutgoingFreeze): the outgoing release folds its stores, the
@@ -162,7 +162,7 @@ print(json.dumps({"integrity": result, "sha256": hashlib.sha256(path.read_bytes(
                   "bytes": path.stat().st_size}))
 '@
 
-# FREEZE step 1 (BL-195): every outgoing store folded by the OUTGOING
+# FREEZE step 1: every outgoing store folded by the OUTGOING
 # release's own checkpoint_wal (persistence _db, in every release since
 # v1.0.0), on its own interpreter. False for a WAL store SQLite could not
 # fold completely.
@@ -179,7 +179,7 @@ for name in db_registry.DEFAULT_DB_REGISTRY:
 print(json.dumps(out))
 '@
 
-# BUILD step 4 (BL-195): the new generation's build integrity and validity,
+# BUILD step 4: the new generation's build integrity and validity,
 # judged by the CANDIDATE's own store_generation.
 $BUILD_INTEGRITY_SNIPPET = @'
 import json, sys
@@ -371,7 +371,7 @@ function Get-StaleCandidateGeneration([string]$StateRoot) {
        (BUILDING, or COMPLETE but never activated): @{ Path; State }, or
        $null. One that cannot be proven to be such a generation refuses
        before anything is stopped. #>
-    $path = Join-Path (Join-Path $StateRoot 'generations') $Tag
+    $path = Get-GenerationDir $StateRoot $Tag
     if (-not (Test-Path -LiteralPath $path)) { return $null }
     $item = Get-Item -LiteralPath $path -Force
     if (-not $item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
@@ -386,7 +386,7 @@ function Get-StaleCandidateGeneration([string]$StateRoot) {
 }
 
 function Invoke-CandidateBuild([string]$Token) {
-    <# BUILD (BL-195), after the receipt check and
+    <# BUILD, after the receipt check and
        before the cut-over, each state durable before the next: the stale
        generation removed, phase BUILDING, the candidate's release-build as a
        direct child of this pwsh (the lock holder), its build integrity,
@@ -417,7 +417,7 @@ function Invoke-CandidateBuild([string]$Token) {
     if ($run.Code -ne 0) {
         return $(if ($ended) { "release-build ended: $ended" } else { "release-build failed (exit $($run.Code)); see its lines" })
     }
-    $target = Join-Path (Join-Path $script:OutgoingLayout.StateRoot 'generations') $Tag
+    $target = Get-GenerationDir $script:OutgoingLayout.StateRoot $Tag
     $proof = Invoke-RootPython $script:CandidateFull $script:InstanceDir $BUILD_INTEGRITY_SNIPPET @($target, $Tag, $Commit)
     $answer = if ($proof.Code -eq 0 -and $proof.Lines.Count -gt 0) { try { ($proof.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable } catch { $null } } else { $null }
     if ($answer -isnot [System.Collections.IDictionary]) { return "the build integrity of $target could not be judged (exit $($proof.Code))" }
@@ -459,7 +459,7 @@ function Invoke-FlowRetirement([string]$Token, [string]$Verdict) {
 }
 
 function Enter-OutgoingFreeze($Stores) {
-    <# FREEZE of the outgoing generation (BL-195),
+    <# FREEZE of the outgoing generation,
        after the snapshots: which generation (a capable outgoing tree: its
        own generations\<id>; else the base layout), the fold on the outgoing
        release's interpreter, then Enter-GenerationFreeze (record, handles,
@@ -488,7 +488,7 @@ function Enter-OutgoingFreeze($Stores) {
 
 function Resolve-FreezeEnd {
     <# An attempt that froze the outgoing generation and ends before the
-       cut-over call (BL-195): the handles are released, then the record is
+       cut-over call: the handles are released, then the record is
        compared with the files. PROVEN: thawed (the record removed) and said
        so. DIFFER: INTEGRITY WARNING with every differing file, thawed only on
        y. NOT_PROVEN (the record missing or incomplete): never called proven,
@@ -602,7 +602,7 @@ function Write-WayBack([System.Collections.Generic.List[string]]$Actions, [switc
     $steps.Add(@("& `$GP -m Gepetto.persistence status", "now the outgoing release releases\$($script:CurrentId)"))
     $steps.Add(@("& `$GP -m Gepetto.persistence preflight --dry-run", 'every boot-gated store action=none'))
     $steps.Add(@("$forwarder start --release", "starts the outgoing release releases\$($script:CurrentId)"))
-    Write-Host "    way back   in the production operator shell (Runbook, Golden Path: Production operator shell; `$GP = `"$gp`"): the stores are unchanged, no restore"
+    Write-Host "    way back   in the production operator shell (Runbook, Golden Path: Production operator shell; `$GP = `"$gp`")"
     for ($index = 0; $index -lt $steps.Count; $index++) {
         $number = "$($index + 1)".PadRight(10)
         Write-Host "    $number $($steps[$index][0])   ($($steps[$index][1]))"
@@ -652,7 +652,7 @@ function Write-StateBlock {
     if ($current -ceq $script:CurrentId -and ($null -eq $journal -or $journal.step -ceq 'done')) {
         $freeze = $script:GenerationFreeze
         if ($null -ne $freeze -and $freeze.Written -and -not $script:Thawed) {
-            # No restart of a frozen generation (BL-195): its record stays until thawed.
+            # No restart of a frozen generation: its record stays until thawed.
             Write-Host "    frozen     the outgoing generation $($freeze.Generation) stays frozen ($($freeze.Path)); no restart before that record is removed"
             $actions.Add("the outgoing generation $($freeze.Generation) stays frozen: $($freeze.Path)")
             return , $actions
@@ -812,7 +812,7 @@ function Invoke-ReleaseFlow {
         }
         if ($identity.production) { Stop-Refused "the candidate reports production=True before any re-point; refusing" }
         Write-Host "[flow] release | OK | tag=$($identity.tag) | commit=$($identity.commit) | rehearsal=$($identity.rehearsal) | root=$($identity.root) | production=False"
-        # Store generations (BL-195) are the one flow: a candidate without
+        # Store generations are the one flow: a candidate without
         # the capability file is refused before anything is stopped.
         if (-not (Test-StoreGenerationsCapable $candidateFull)) {
             Stop-Refused "the candidate $candidateFull is not capable of store generations (no $CAPABILITY_RELATIVE in its tree): this flow migrates no store in place; nothing was stopped"
@@ -901,7 +901,7 @@ function Invoke-ReleaseFlow {
             Write-Host "    stale      $baseRecord (a freeze record a pre-generation return left behind; FREEZE replaces it)"
             $staleText += ", replacing the stale base freeze record $baseRecord"
         }
-        # What the release retires after a proven start (BL-195): this one
+        # What the release retires after a proven start: this one
         # confirmation covers it; there is no second prompt.
         $script:Retirement = Get-RetirementPlan $script:ProdFull $script:OutgoingLayout.StateRoot $Tag $script:CurrentId $script:Receipt.attempt_id
         foreach ($item in $script:Retirement) { Write-Host "    retire     $(Format-RetireItem $item)" }
@@ -989,7 +989,7 @@ function Invoke-ReleaseFlow {
         Write-Host "[quiet] every file of $(@($confirmed.Keys) -join ', ') opens exclusively; no sidecar is held"
 
         # Every write since the confirmation (STOP_ISSUED, STOPPED) must have
-        # landed before a restore point is made or pruned.
+        # landed before a snapshot is taken or one is pruned.
         Assert-ReceiptWritten 'no snapshot was taken, nothing was pruned or re-pointed'
         $made = "^(?<name>\S+): snapshot -> (?<path>.+) \(v\d+, restore-eligible\)$"
         $done = [System.Collections.Generic.HashSet[string]]::new()

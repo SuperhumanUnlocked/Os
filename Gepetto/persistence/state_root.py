@@ -22,7 +22,7 @@ Only ``resolve_state_root`` reads config; every path below is a join on its
 result, so the layout is one fact per path and cannot drift between a
 database and the backups beside it.
 
-Store generations (BL-195): code from a *capable* release tree (it carries
+Store generations: code from a *capable* release tree (it carries
 ``tools/release/store-generations.v1``, ``store_generation.tree_is_capable``)
 whose state root is marked keeps the four ``GENERATION_ROLES`` in its own
 generation, ``<state root>/generations/<release id>/<role>``; ``store_dir``
@@ -769,7 +769,7 @@ _BUILD_MODULE = "Gepetto.persistence.generation_build"
 
 
 def _admit_build(given: Path, marker: ProductiveMarker) -> Optional[str]:
-    """Build admission (BL-195) for code that is not the active release.
+    """Build admission for code that is not the active release.
 
     ``None`` admits ``given``: a build context (``generation_build``) is open
     in this process, its ``recheck()`` passes now, the marked root is the

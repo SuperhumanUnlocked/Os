@@ -702,7 +702,7 @@ class TestOperatorWrapperReachesTheInterpreter:
 
 
 # --------------------------------------------------------------------------- #
-# BL-195 -- a started process runs from its physical release tree
+# A started process runs from its physical release tree
 # --------------------------------------------------------------------------- #
 
 RELEASE_COMMON = REPO_ROOT / "tools" / "release" / "release-common.ps1"
@@ -761,7 +761,7 @@ def prod_root(tmp_path: Path):
     Each release is production-shaped for the real `state_root`: a valid,
     non-rehearsal manifest, no `.git` above it, the state root outside it.
     The manifest's tag names this root, so its digest is no other case's and
-    the release fence of a concurrent case calls these roots `other` (F190-05).
+    the release fence of a concurrent case calls these roots `other`.
     """
     prod = tmp_path / "prod"
     for release_id in ("r1", "r2"):
@@ -861,7 +861,7 @@ def _repoint(prod: Path, release_id: str) -> None:
 @requires_local_interpreter
 class TestReleaseTreeBinding:
     """A process started through `<ProdRoot>\\current` runs from the release that
-    `current` named at its start, whatever the pointer names later (BL-195)."""
+    `current` named at its start, whatever the pointer names later."""
 
     @pytest.mark.parametrize("wrapper,name", WRAPPERS)
     def test_a_start_through_current_is_bound_to_its_physical_tree(self, prod_root, wrapper, name):

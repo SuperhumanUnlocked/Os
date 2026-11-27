@@ -12,9 +12,6 @@ productive store):
 - an introduced ID that already exists differently in production is judged
   ADD or NOOP instead of BLOCK, or an omitted ID becomes a refusal;
 - an invalid artifact of either tree is diffed instead of refused;
-- the one accepted shipped outgoing artifact (v1.5.0 governance, version
-  label 6 at tree head 7) is refused, or its waiver reaches another file,
-  another declared version, another tree head or the candidate side;
 - an ADD silently reconciles disagreeing sources, writes beside its one ID,
   leaves a partial row behind, or accepts a missing, foreign or invalid
   productive input entry (a wrong client or an unstartable profile in

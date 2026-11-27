@@ -58,7 +58,7 @@ try {
     # never switched back into (a -Resume never gets here).
     $guard = Get-CutoverTargetProblem $prodFull $previous $current -SwitchBack
     if ($guard) { Stop-Refused $guard }
-    # BL-195: the target must have stores to return to, its generation's
+    # The target must have stores to return to, its generation's
     # files are held to the fence, the generation being left is frozen as
     # found, and the two questions are asked before the journal.
     $targetGeneration = ''

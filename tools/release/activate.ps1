@@ -88,13 +88,12 @@ try {
     if ($Commit -and ($manifest.tag -cne $Tag -or $manifest.commit -cne $Commit)) {
         Stop-Refused "release $Tag names $($manifest.tag) @ $($manifest.commit), expected $Tag @ $Commit"
     }
-    # A capable target (BL-195): its store generation is judged before the
-    # journal intent and its files are held to the fence. Inside a release
-    # attempt (the flow's lock token) it must be the attempt's own valid,
-    # unfrozen generation. A target that is not capable: as before.
+    # A capable target: its store generation is judged before the journal
+    # intent and its files are held to the fence. Inside a release attempt
+    # (the flow's lock token) it must be the attempt's own valid, unfrozen
+    # generation; outside one (the standalone cut-over) the target must
+    # have stores to return to.
     $targetGeneration = ''
-    # Outside a release attempt: the standalone cut-over (BL-195 AP-5) --
-    # the target must have stores to return to.
     $standalone = -not $ReleaseLock
     if ($standalone) {
         $problem = Get-StandaloneTargetProblem $prodFull $Tag

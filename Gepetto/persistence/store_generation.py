@@ -1,11 +1,12 @@
 """
-Store generations -- the one definition of a release-bound store set (BL-195).
+Store generations -- the one definition of a release-bound store set.
 
 A *capable* release keeps the four generation roles of a marked state root in
 its own generation, ``<state root>/generations/<release id>/<role>/``, instead
 of the shared ``<state root>/<role>/``. ``state_root`` resolves and admits that
-layout; this module only defines it, so the later builder and retirement steps
-read the same facts the resolver does:
+layout; this module only defines it, so the builder (``generation_build``),
+the release scripts and the retirement step read the same facts the resolver
+does:
 
 * the ``generation.json`` format (kind, schema version, closed key set,
   states, file entries);
@@ -19,8 +20,9 @@ Validity, build integrity and frozen integrity are three separate checks.
 Validity reads the record and checks that the store files exist -- no sizes,
 no hashes. A freeze record's presence is the freeze verdict; its content
 (``read_freeze_record``) is what a builder copying a frozen source requires.
-Build integrity (sizes and hashes of ``files`` against the stores) belongs to
-the builder.
+Build integrity (``build_integrity_problem``: the sizes and hashes of a
+COMPLETE generation's ``files``) is a check of its own; the release flow runs
+it.
 
 Stdlib only and no import of ``state_root``: ``state_root`` imports this
 module at module scope, and importing either must stay free of config.
@@ -245,8 +247,9 @@ def freeze_problem(record: Path) -> Optional[str]:
 #    "files": [{"role", "name", "bytes", "sha256"}, ...]}
 #
 # Closed key sets throughout. It is written first with complete=false and no
-# files (presence already freezes) and completed later; a later step writes it
-# from PowerShell. ``name`` is relative to the role directory, forward slashes.
+# files (presence already freezes) and completed later; the release flow writes
+# it from PowerShell (``tools/release/release-common.ps1``). ``name`` is
+# relative to the role directory, forward slashes.
 
 FREEZE_KIND = "gepetto.generation-freeze"
 FREEZE_SCHEMA_VERSION = 1
@@ -440,6 +443,24 @@ def _tolerated_extra(name: str, size: int) -> bool:
     return lowered.endswith("-shm") or (lowered.endswith("-wal") and size == 0)
 
 
+def _generation_store_files(directory: Path) -> tuple[list[tuple[str, str, Path]], Optional[str]]:
+    """Every file of the generation directory ``directory`` but its
+    ``generation.json``, as (role, name below the role directory, path); a
+    file outside a role directory, or a walk problem, is the problem."""
+    files, problem = _walk_files(directory)
+    if problem is not None:
+        return [], problem
+    present: list[tuple[str, str, Path]] = []
+    for name, path in files:
+        head, _, rest = name.partition("/")
+        if name == GENERATION_FILE_NAME:
+            continue
+        if head not in GENERATION_ROLES or not rest:
+            return [], f"{path} is neither the record nor a role store file"
+        present.append((head, rest, path))
+    return present, None
+
+
 def _walk_files(directory: Path) -> tuple[list[tuple[str, Path]], Optional[str]]:
     """Every file below ``directory`` as (relative name with '/', path); a
     reparse point or an unreadable entry is a problem, never skipped."""
@@ -514,16 +535,9 @@ def frozen_integrity_problem(source: Path, record: FreezeRecord) -> Optional[str
             present += [(role, name, path) for name, path in files
                         if is_base_store(role, name.split("/"))]
     else:
-        files, problem = _walk_files(source)
+        present, problem = _generation_store_files(source)
         if problem is not None:
             return problem
-        for name, path in files:
-            head, _, rest = name.partition("/")
-            if name == GENERATION_FILE_NAME:
-                continue
-            if head not in GENERATION_ROLES or not rest:
-                return f"{path} is neither the record nor a role store file"
-            present.append((head, rest, path))
     return _files_problem(present, record.files)
 
 
@@ -549,15 +563,7 @@ def build_integrity_problem(directory: Path) -> Optional[str]:
         expected = [FileRecord.from_dict(entry) for entry in data["files"]]
     except FreezeRecordError as error:
         return f"{record}: {error}"
-    files, problem = _walk_files(Path(directory))
+    present, problem = _generation_store_files(Path(directory))
     if problem is not None:
         return problem
-    present = []
-    for name, path in files:
-        head, _, rest = name.partition("/")
-        if name == GENERATION_FILE_NAME:
-            continue
-        if head not in GENERATION_ROLES or not rest:
-            return f"{path} is neither the record nor a role store file"
-        present.append((head, rest, path))
     return _files_problem(present, expected)

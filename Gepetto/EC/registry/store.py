@@ -168,8 +168,7 @@ def _productive_refusal(db_path: Path) -> Optional[str]:
         admit_state_path(db_path)
     except MarkedStateRefused as refusal:
         if refusal.code != NOT_PRODUCTION_ROOT:
-            # A store-generation refusal (BL-195) keeps its own code: it is a
-            # `MarkedStateError`, so `OPEN_REFUSALS` callers still refuse.
+            # A GenerationRefused keeps its own code (a MarkedStateError: OPEN_REFUSALS callers still refuse).
             raise
         marker = refusal.marker
         if refusal.reason is MarkedStateReason.INVALID_MARKER:
