@@ -442,7 +442,8 @@ print(json.dumps({"ports": ports, "services": services, "busy": busy, "lock": lo
 
 # The DbSpec paths and what the next `snapshot` will prune (snapshot._prune
 # keeps the newest `keep` per stem+tag; the CLI tags manual), and the release
-# restore points kept beside them (tag `release_<hex>`, never pruned).
+# restore points earlier releases left beside them (tag `release_<hex>`, never
+# pruned).
 $STORES_SNIPPET = @'
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -459,21 +460,6 @@ for name in db_registry.DEFAULT_DB_REGISTRY:
                  "release_points": len(kept), "release_bytes": sum(f.stat().st_size for f in kept)}
 print(json.dumps(out))
 '@
-
-# A stop-state snapshot leaves the manual pool under this tag plus the
-# attempt's 8 hex: `<stem>.<ts>.v<n>.release_<hex>.snapshot.db`. Every reader
-# finds snapshots by path or by `<stem>.*.snapshot.db`; only the manual
-# retention (`<stem>.*.manual.snapshot.db`) no longer matches it, and no
-# producer prunes this tag.
-$RESTORE_POINT_TAG = 'release_'
-
-function Get-RestorePointPath([string]$Path, [string]$AttemptId) {
-    $suffix = '.manual.snapshot.db'
-    if (-not $Path.EndsWith($suffix, [StringComparison]::Ordinal)) { throw "the snapshot $Path is not a manual snapshot" }
-    $hex = ($AttemptId -split '-')[-1]
-    if ($hex -notmatch '^[0-9a-f]{8}$') { throw "the attempt id $AttemptId carries no 8-hex suffix" }
-    return $Path.Substring(0, $Path.Length - $suffix.Length) + ".$RESTORE_POINT_TAG$hex.snapshot.db"
-}
 
 function Get-ToolRoot {
     return [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))

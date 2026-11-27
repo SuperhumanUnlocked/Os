@@ -29,7 +29,7 @@ Productive stores (a path under a productive-state-root marker):
   (``migration_admission.pending_from_copy``) before it opens the live store.
   No pending work is a no-op that opens nothing. Pending work needs a
   ``MigrationAuthority`` bound to this path and these versions (issued once per
-  release by ``authorize_release_migration``), re-checked right before the
+  release build by ``authorize_build_migration``), re-checked right before the
   hook; without it the runner refuses with nothing created, written,
   snapshotted or folded. An absent marked store is never created by a
   migration; the one exception is a ``RecoveryAuthority`` building its own

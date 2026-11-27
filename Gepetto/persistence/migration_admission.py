@@ -10,10 +10,11 @@ identity -- no second authority, nothing persisted, no environment read.
   from a copy. An absent store refuses ``STORE_MISSING`` (a missing store of an
   existing role is never created by migration; recovery rules apply); an
   unreadable copy refuses ``PENDING_UNREADABLE``, never "no work".
-* ``authorize_release_migration`` -- all-or-nothing for one release. With a
+* ``authorize_build_migration`` -- all-or-nothing for one release's
+  store-generation build (BL-195), over the build's target stores. With a
   token it checks the lock (closed key set, ``op`` release, ``tag`` = identity,
   token equal, ``pid == os.getppid()``) and the receipt its ``attempt_id``
-  names (same tag and commit, migration phase). Then every marked role's
+  names (same tag and commit, phase BUILDING). Then every marked role's
   version-2 rehearsal record (role/store, source sha256, candidate, migration
   and declaration hashes, versions, ``record_digest``, verdict PASS, or
   APPROVAL_REQUIRED with each required approval matched once in the receipt), its
@@ -69,9 +70,8 @@ RECEIPT_DIR = "release-ops"
 LOCK_KEYS = frozenset({"pid", "op", "tag", "host", "started_at", "token", "attempt_id"})
 LOCK_OP = "release"
 RECEIPT_VERSION = 1
-# Receipt phases in which the flow migrates: after the cut-over, before start.
-MIGRATION_PHASES = frozenset({"SWITCHED", "MIGRATING"})
-# A store-generation build (BL-195) runs in its own phase, before SWITCH.
+# The one receipt phase in which stores are migrated: a store-generation
+# build (BL-195), before SWITCH.
 BUILD_PHASES = frozenset({"BUILDING"})
 # The receipt's optional `generation` block: which freeze record a build
 # copies from (a release id or "base") and that record file's sha256.
@@ -257,12 +257,11 @@ def _read_lock(prod_root: Path, identity, token: Optional[str]) -> dict[str, Any
 
 
 def _read_receipt(prod_root: Path, identity, attempt_id: str, *,
-                  phases: frozenset[str] = MIGRATION_PHASES,
-                  purpose: str = "migration") -> dict[str, Any]:
+                  phases: frozenset[str], purpose: str) -> dict[str, Any]:
     """The receipt the lock names, checked for ``identity`` in one of ``phases``.
 
-    Keys it does not check are ignored, so a block added later (the
-    `generation` block) leaves release migration as it was.
+    Keys it does not check are ignored (the `generation` block is read by
+    ``read_generation_block``).
     """
     path = prod_root / RECEIPT_DIR / f"{attempt_id}.json"
     try:
@@ -740,15 +739,18 @@ def _check_live(bound: Mapping[str, _Bound], executing: Path, scratch_dir: Optio
                 )
 
 
-def authorize_release_migration(
-    specs: Mapping[str, "DbSpec"], release_lock: Optional[str], *,
+def authorize_build_migration(
+    specs: Mapping[str, "DbSpec"], release_lock: Optional[str], identity, *,
     scratch_dir: Optional[Path] = None, instance_dir: Optional[Path] = None,
 ) -> dict[str, MigrationAuthority]:
     """One authority per MUTATED role, or ``AdmissionRefused`` and none at all.
 
-    ``specs`` are the roles of this release (``DEFAULT_DB_REGISTRY`` in
-    production); unmarked stores are not productive and are skipped.
-    ``instance_dir`` holds the productive input files (default
+    For a store-generation build (BL-195): ``identity`` is the building
+    candidate's own (from its open ``generation_build.BuildContext`` -- it is
+    not the active release), the receipt must be in phase BUILDING, and
+    ``specs`` name the build's TARGET stores; unmarked stores are not
+    productive and are skipped. The lock must be held by this process's
+    parent. ``instance_dir`` holds the productive input files (default
     ``config.loader.resolve_instance_dir()``). Order, every refusal before any
     authority exists:
 
@@ -766,35 +768,9 @@ def authorize_release_migration(
        clients) -- ``REFERENCE_LIVE_DIFFERENT``.
     5. Roles with added IDs: the productive input reproduces ``input_digest``
        -- ``REFERENCE_INPUT_CHANGED``.
-    6. MUTATED roles only: live store against its snapshot, nothing declared.
+    6. MUTATED roles only: the store against its snapshot, nothing declared.
     """
-    return _authorize(specs, release_lock, _identity(), MIGRATION_PHASES, "migration",
-                      scratch_dir=scratch_dir, instance_dir=instance_dir)
-
-
-def authorize_build_migration(
-    specs: Mapping[str, "DbSpec"], release_lock: str, identity, *,
-    scratch_dir: Optional[Path] = None, instance_dir: Optional[Path] = None,
-) -> dict[str, MigrationAuthority]:
-    """``authorize_release_migration`` for a store-generation build (BL-195).
-
-    The same checks in the same order, with two differences only: the
-    identity is the building candidate's own (``identity``, from its open
-    ``generation_build.BuildContext`` -- it is not the active release), and
-    the receipt must be in phase BUILDING. ``specs`` name the build's TARGET
-    stores; the lock must be held by this process's parent as for a migration.
-    """
-    return _authorize(specs, release_lock, identity, BUILD_PHASES, "a store-generation build",
-                      scratch_dir=scratch_dir, instance_dir=instance_dir)
-
-
-def _authorize(
-    specs: Mapping[str, "DbSpec"], release_lock: Optional[str], identity,
-    phases: frozenset[str], purpose: str, *,
-    scratch_dir: Optional[Path], instance_dir: Optional[Path],
-) -> dict[str, MigrationAuthority]:
-    """The body of ``authorize_release_migration`` (see there) for ``identity``
-    and a receipt in one of ``phases``."""
+    phases, purpose = BUILD_PHASES, "a store-generation build"
     prod_root = identity.root.parent.parent
     marked = []
     for name in sorted(specs):

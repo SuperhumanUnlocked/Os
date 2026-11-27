@@ -11191,7 +11191,6 @@
    ],
    "providers": [],
    "tests": [
-    "Gepetto/E3/devtools/tests/test_release_activate.py",
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_lane_reset.py",
     "Gepetto/persistence/tests/test_migration_admission.py",

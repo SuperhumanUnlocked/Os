@@ -260,19 +260,12 @@ def _read_json(path: Path, code: LaneRefusal) -> Any:
         raise _refuse(code, path, f"unreadable or not JSON: {error}") from error
 
 
-def load_reference_baseline(repo_root: Path, source: ReferenceSource, *,
-                            accepted_label: tuple[int, int] | None = None) -> ReferenceBaseline:
+def load_reference_baseline(repo_root: Path, source: ReferenceSource) -> ReferenceBaseline:
     """Read and validate ``source``'s baseline of the tree at ``repo_root``.
 
     File reads only: the tree's migrations are listed, its classification
     manifest and baseline parsed; no code of that tree is imported or run.
     Refuses ``SOURCE_NOT_READY`` on any unreadable or invalid input.
-
-    ``accepted_label`` = ``(declared, head)`` waives the version check only:
-    the baseline may declare ``declared`` when the tree's migration head is
-    exactly ``head``. Every other check stays. Only ``reference_intake``
-    passes it, for a shipped outgoing artifact it has matched byte for byte;
-    the lane never does.
     """
     not_ready = LaneRefusal.SOURCE_NOT_READY
     owner_dir = source.dir(repo_root)
@@ -304,10 +297,7 @@ def load_reference_baseline(repo_root: Path, source: ReferenceSource, *,
             f"(db_role={data.get('db_role')!r}, schema_owner={data.get('schema_owner')!r})",
         )
     version = data.get("schema_version")
-    allowed = expected
-    if accepted_label is not None and accepted_label[1] == expected:
-        allowed = accepted_label[0]
-    if version != allowed or type(version) is not int:
+    if version != expected or type(version) is not int:
         raise _refuse(
             not_ready, f"{path}:schema_version",
             f"baseline {version!r}, code expects {expected}",

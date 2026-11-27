@@ -1110,10 +1110,10 @@ Version drift is refused by the boot gate, not by the services:
 - code behind the DB → `code_too_old`, also refused by `preflight`;
 - the services themselves do not check the version — one started outside the launcher runs against whatever schema it finds.
 
-**Productive application happens only inside a release:** the release flow runs the new
-release's `release-migrate` after the cut-over and before the start, under one authorization
-for its migrations and reference ADDs (`tools/release/README.md`, *Flow, migration*; persistence
-FACT_SHEET, *Release migration*). `migrate up` refuses a pending migration of a productive store
+**Productive application happens only inside a release:** before the cut-over, the new
+release's `release-build` migrates its own store generation, under one authorization for its
+migrations and reference ADDs (persistence FACT_SHEET, *Release migration*); the outgoing
+stores stay as they were frozen. `migrate up` refuses a pending migration of a productive store
 (`RELEASE_MIGRATION_REQUIRED`), and from code other than the active CURRENT the persistence CLI
 refuses every command on the marked state root (`NOT_PRODUCTION_ROOT`, exit 1).
 

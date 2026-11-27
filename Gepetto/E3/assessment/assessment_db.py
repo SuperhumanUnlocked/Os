@@ -10,8 +10,9 @@ the bootstrap state, the WAL connection helpers and `VACUUM INTO` snapshots.
 The DB is a `DEFAULT_DB_REGISTRY` member with `boot_gate=False`: persistence
 only observes it (`NOT_BOOT_GATED`), the boot never waits on it, and the
 assessment CLI migrates a lane store on first use. A productive store is
-migrated only by a release (`persistence release-migrate`): here it is judged
-from a byte copy and refused while migrations are pending.
+migrated only by a release, in its own store generation (`persistence
+release-build`): here it is judged from a byte copy and refused while
+migrations are pending.
 
 **Opening fails closed.** Every write first requires that:
 - the integrity check passes;
