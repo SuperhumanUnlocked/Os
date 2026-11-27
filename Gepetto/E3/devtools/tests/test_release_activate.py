@@ -5207,6 +5207,36 @@ class TestWayBackWithoutCandidate:
         assert _receipt_of(prod, "v2.0.2")["terminal"] == "PASS"
         assert prod.junctions() == ("v2.0.2", "r1")
 
+    def test_a_generation_left_by_a_pre_generation_return_is_retired_as_was_active(
+            self, prod, store, source, prepared, tmp_path):
+        """(F195-17, chain legacy -> Gen1 -> back with the pre-generation
+        tools -> new release) r1 -> v2.0.0 passes; r1's own pre-generation
+        switch-back returns and leaves no freeze record of v2.0.0, though it
+        was active; the next release v2.0.2 lists v2.0.0's generation for
+        retirement with the was-active notice, read from v2.0.0's receipt."""
+        commit_id = _first_capable_release(prod, store, source, prepared, tmp_path, migrate=False)
+        _pre_generation_tools(prod.root / "releases" / "r1")
+        _reseal_inventory(prod.root / "releases" / "r1")     # the case's own edits of its r1 copy
+        back = _tree_tool(prod, "r1", "switch-back.ps1", tmp_path / "back", "")
+        assert back.returncode == EXIT_OK, back.stdout + back.stderr
+        assert prod.junctions() == ("r1", "v2.0.0")
+        assert _frozen_names(prod) == ["base.json"], "a pre-generation tool writes no freeze record of v2.0.0"
+        assert _receipt_of(prod, "v2.0.0")["terminal"] == "PASS"
+
+        third = _next_candidate(prod, prepared, "v2.0.2")
+        result = _run_flow(prod, third, commit_id, tmp_path / "t2", "v2.0.2\n",
+                           env={"GEPETTO_STOP_REPORT": str(tmp_path / "t2" / "stop-r1.json")}, **{"-Tag": "v2.0.2"})
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        out = result.stdout
+        listed = (f"    retire     generation {prod.state / 'generations' / 'v2.0.0'} (was active after its build: "
+                  "its later writes exist nowhere else)")
+        assert listed in out and out.index(listed) < out.index("[confirm]"), [
+            line for line in out.splitlines() if "retire " in line]
+        assert f"    retire     tree {prod.root / 'releases' / 'v2.0.0'}" in out
+        assert _receipt_of(prod, "v2.0.2")["terminal"] == "PASS"
+        assert prod.junctions() == ("v2.0.2", "r1")
+        assert not (prod.state / "generations" / "v2.0.0").exists()
+
     def test_a_capable_outgoing_record_of_its_own_id_still_refuses(self, prod, store, source, prepared, tmp_path):
         """(MUST 5) A capable outgoing whose own record already exists: the
         attempt still refuses (its own snapshot already refuses the frozen

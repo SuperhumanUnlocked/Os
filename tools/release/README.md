@@ -510,7 +510,10 @@ each transition: `attempt_id`, `tag`, `commit`, `prod_root`, `candidate`, `outgo
 STOPPED → SNAPSHOTTED → REHEARSED → BUILDING → BUILT → SWITCHED → STARTED → VERIFIED), `terminal`, `current` / `previous` (read from the
 junctions at each write), `snapshots`, `last_command` (command, cwd, exit), `start` (exit, verdict,
 refused, recovery), `identity` (answer, proven, problem), `generation` (from the FREEZE:
-`outgoing`, `freeze_sha256`, the confirmed `retire` list and its outcome; after BUILT `candidate`),
+`outgoing`, `freeze_sha256`, the confirmed `retire` list and its outcome; after BUILT `candidate`;
+a listed generation is `marked` -- was active after its build, its later writes exist nowhere else --
+when it has a freeze record or a readable receipt names its release at SWITCHED or later, which also
+holds after a return with a pre-generation tool),
 `manual_actions`, `observations`, and — the
 fields persistence's release admission reads beside `attempt_id`, `tag`, `commit`, `phase` and
 `snapshots[{db, path, sha256, …}]` — `receipt_version` (`1`), `outgoing_release_id` (the outgoing

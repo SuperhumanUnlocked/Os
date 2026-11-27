@@ -1241,6 +1241,22 @@ function Get-PendingRetirement([string]$ProdRootFull, [string]$ExcludeAttempt) {
     return $pending
 }
 
+function Get-SwitchedReleaseIds([string]$ProdRootFull) {
+    <# The release ids a readable receipt names as its candidate at a phase
+       of SWITCHED or later: each was made current by its release attempt. A
+       receipt survives a return with a pre-generation tool, which writes no
+       freeze record (F195-17). A receipt that cannot be read names nothing. #>
+    $ids = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $ProdRootFull $RECEIPT_DIR) -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+        $doc = Read-JsonData $file.FullName
+        if ($doc -isnot [System.Collections.IDictionary] -or -not (Test-Text $doc['candidate'])) { continue }
+        if ($SWITCHED_PHASES -ccontains $doc['phase']) {
+            [void]$ids.Add([System.IO.Path]::GetFileName(([string]$doc['candidate']).TrimEnd('\')))
+        }
+    }
+    return , $ids
+}
+
 function Get-RetirementPlan([string]$ProdRootFull, [string]$StateRoot, [string]$CandidateId, [string]$OutgoingId,
                             [string]$ExcludeAttempt = '') {
     <# The retirement list of a capable release from $OutgoingId to
@@ -1252,8 +1268,10 @@ function Get-RetirementPlan([string]$ProdRootFull, [string]$StateRoot, [string]$
          is capable;
        * when the outgoing release is capable: every base-store entry of the
          generation roles (Test-BaseStoreName, the closed list) and base.json;
-       Marked: a generation with a freeze record (it was active after its
-       build; its later writes exist nowhere else). Pending: the attempt that
+       Marked: a generation that was active after its build (its later
+       writes exist nowhere else): it has a freeze record, or a receipt
+       names its release at SWITCHED or later (Get-SwitchedReleaseIds; the
+       fact a pre-generation return leaves behind). Pending: the attempt that
        left it RETENTION_PENDING. Never current, previous, a shared role, the
        binding file, the marker or anything outside the closed list. #>
     $keep = @($CandidateId, $OutgoingId)
@@ -1262,7 +1280,8 @@ function Get-RetirementPlan([string]$ProdRootFull, [string]$StateRoot, [string]$
     $frozen = Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) $FREEZE_DIR
     $outgoingCapable = Test-StoreGenerationsCapable (Join-Path $releases $OutgoingId)
     $pending = Get-PendingRetirement $ProdRootFull $ExcludeAttempt
-    $items = [System.Collections.Generic.List[object]]::new()
+    $switched = Get-SwitchedReleaseIds $ProdRootFull
+    $items =[System.Collections.Generic.List[object]]::new()
     $add = {
         param([string]$Kind, [string]$Path, [string]$Release, [bool]$Marked)
         $items.Add([pscustomobject]@{ Kind = $Kind; Path = $Path; Release = $Release; Marked = $Marked
@@ -1286,7 +1305,9 @@ function Get-RetirementPlan([string]$ProdRootFull, [string]$StateRoot, [string]$
         # outgoing release is capable: until then it may run the base layout.
         if (-not $capable -and -not $hasStores -and -not $outgoingCapable) { continue }
         if ($treeExists) { & $add 'tree' $tree $id $false }
-        if (Test-Path -LiteralPath $generation) { & $add 'generation' $generation $id (Test-Path -LiteralPath $record) }
+        if (Test-Path -LiteralPath $generation) {
+            & $add 'generation' $generation $id ((Test-Path -LiteralPath $record) -or $switched.Contains($id))
+        }
         if (Test-Path -LiteralPath $record) { & $add 'record' $record $id $false }
     }
     if ($outgoingCapable) {

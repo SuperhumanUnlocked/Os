@@ -845,13 +845,25 @@ DECLARATIONS = {2: DeclaredChange(frozenset({"items"}), _ids_kept, "drop label",
 '''
 
 
+def _declare_external_2(r: _RefRelease, **fields: Any) -> None:
+    """The instance topology's entry of external_2 (replacing an earlier one)
+    with `fields`; the other entries stay."""
+    path = r.instance / "client_topology.local.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"version": 1, "clients": []}
+    data["clients"] = [e for e in data["clients"] if e.get("client_id") != "external_2"]
+    data["clients"].append({"client_id": "external_2", **fields})
+    _write_machine(r.instance, "client_topology.local.json", data)
+
+
 def _conflict_on_external_2(r: _RefRelease) -> None:
     """Production holds external_2 as the outgoing release has it; the
-    candidate changes its display name."""
+    candidate changes its display name. The instance topology declares the
+    name production keeps (a CONFLICT_EXCEPTION needs it, F195-19)."""
     r.live("governance", "UPDATE clients SET display_name = 'ChatGPT', description = NULL, "
                          "visible_in_ui = 1 WHERE client_id = 'external_2'")
     _edit_json(r.executing, _GOV_BASELINE,
                lambda d: _client(d, "external_2").update(display_name="ChatGPT Next"))
+    _declare_external_2(r, display_name="ChatGPT")
 
 
 def _lossy_access(r: _RefRelease, tmp_path: Path) -> None:
@@ -895,6 +907,39 @@ def test_a_compatible_conflict_is_admitted_with_its_exact_approval(ref, capsys, 
     with closing(sqlite3.connect(ref.specs["governance"].db_path)) as conn:
         assert conn.execute("SELECT display_name FROM clients WHERE client_id = 'external_2'"
                             ).fetchone() == ("ChatGPT",)
+
+
+class TestConflictExceptionNeedsTheTopology:
+    """F195-19 (Variant E): a CONFLICT_EXCEPTION is required -- the row
+    approvable -- only when the instance topology declares the value
+    production keeps; the start preflight's reconstruction builds the row
+    from that topology. MK's proof still runs first and is unchanged."""
+
+    # (case, display_name the topology declares, approvable)
+    _DECLARED = [("topology_is_the_kept_value", "ChatGPT", True),
+                 ("topology_is_the_release_baseline", "ChatGPT Next", False),
+                 ("topology_is_a_third_value", "ChatGPT Other", False)]
+
+    @pytest.mark.parametrize(("declared", "approvable"), [c[1:] for c in _DECLARED], ids=[c[0] for c in _DECLARED])
+    def test_an_exception_is_approvable_only_when_the_topology_declares_the_kept_value(
+            self, ref, declared, approvable):
+        _conflict_on_external_2(ref)
+        _declare_external_2(ref, display_name=declared)
+        record = ref.rehearse().records["governance"]
+        [conflict] = record["reference"]["conflicts"]
+        assert [(e["id"], e["verdict"]) for e in record["reference"]["ids"]] == [("external_2", "CONFLICT")]
+        if approvable:
+            assert (record["verdict"], record["reasons"], conflict["proven"]) == (mr.APPROVAL_REQUIRED, [], True)
+            [required] = record["approvals_required"]
+            assert (required["kind"], required["id"], required["fields"]) == (
+                mr.CONFLICT_EXCEPTION, "external_2", ["display_name"])
+            return
+        assert (record["verdict"], record["reasons"]) == ("BLOCK", ["REFERENCE_CHANGED_DIFFERENT"])
+        assert (conflict["proven"], conflict["findings"]) == (False, [
+            "display_name: not declared (client_topology.local.json declares another value than the one "
+            "production keeps)"])
+        assert record["approvals_required"] == []
+        assert declared not in json.dumps(record), "the record stays value-free"
 
 
 _BAD_CONFLICT_APPROVALS = [
