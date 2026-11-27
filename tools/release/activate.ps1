@@ -61,6 +61,7 @@ $lock = $null
 try {
     $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
     if (-not (Test-Path -LiteralPath $prodFull -PathType Container)) { Stop-Refused "no ProdRoot at $prodFull" }
+    Assert-ToolTreeCapable
     if (-not $Resume -and $Tag -notmatch $SAFE_NAME) { Stop-Refused "release '$Tag' is not a safe release name ($SAFE_NAME)" }
     if ($Commit -and $Commit -cnotmatch $HEX40) { Stop-Refused "commit '$Commit' is not a full commit id" }
     $token = $ReleaseLock
@@ -92,9 +93,9 @@ try {
     # attempt (the flow's lock token) it must be the attempt's own valid,
     # unfrozen generation. A target that is not capable: as before.
     $targetGeneration = ''
-    # Outside a release attempt, from a capable tool tree: the standalone
-    # cut-over (BL-195 AP-5) -- the target must have stores to return to.
-    $standalone = -not $ReleaseLock -and (Test-ToolTreeCapable)
+    # Outside a release attempt: the standalone cut-over (BL-195 AP-5) --
+    # the target must have stores to return to.
+    $standalone = -not $ReleaseLock
     if ($standalone) {
         $problem = Get-StandaloneTargetProblem $prodFull $Tag
         if ($problem) { Stop-Refused $problem }

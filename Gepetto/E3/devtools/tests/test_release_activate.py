@@ -142,6 +142,7 @@ def store(tmp_path_factory) -> Path:
     # command the fence probes with (WO-9-D, PL R3). This worktree's own lane
     # command would read the real machine file, which has no fixture port.
     shutil.copytree(prod / "releases" / "r2", base / TOOL_CHECKOUT)
+    _make_capable(base / TOOL_CHECKOUT)   # a release tool runs only from a capable tree
     yield prod / "releases"
     for rid in ("r1", "r2"):
         unseal(prod / "releases" / rid)
@@ -200,6 +201,56 @@ def prepared(source, tmp_path_factory) -> Path:
     unseal(release)
     yield release
     unseal(release)
+
+
+@pytest.fixture(scope="module")
+def built(store, quiet_state, tmp_path_factory) -> Path:
+    """r1 and r2 capable of store generations, each generation built by the
+    product: a scratch production on r0 (a copy of the pre-generation r1)
+    runs the real flow r0 -> r1, then r1 -> r2, each with its release-build.
+    What the flows leave -- both release trees, the state root with both
+    generations under its productive marker, the freeze records -- is what
+    `prod` copies into a `capable_releases` case, with the freeze records of
+    either state: after the flows (current r2, r1 frozen) or after the real
+    standalone switch-back that follows (current r1, r2 frozen). Receipts,
+    journal and pointers stay behind: each case sets its own. No generation is placed by hand. Each tree's
+    manifest names its id as tag, as the flow requires, and is no rehearsal."""
+    base = tmp_path_factory.mktemp("built")
+    world = Prod(base, store, quiet_state)
+    releases = world.root / "releases"
+    _copy_release(store / "r1", releases / "r0")
+    _rewrite_manifest(releases / "r0", rehearsal=False)
+
+    def capable(rid: str) -> None:
+        if not (releases / rid).exists():
+            _copy_release(store / rid, releases / rid)
+        _make_capable(releases / rid)
+        _rewrite_manifest(releases / rid, tag=rid, rehearsal=False)
+        _reseal_inventory(releases / rid)
+
+    capable("r1")
+    shutil.rmtree(releases / "r2")   # placed after the first flow: its retirement keeps current and previous
+    world.link("current", "r0")
+    shutil.copyfile(store.parent / "gepetto.cmd", world.root / "gepetto.cmd")
+    write(world.root / "instance" / "gepetto.cmd.sha256", f"{sha(world.root / 'gepetto.cmd')}  gepetto.cmd\n")
+    _conformant_governance(world, releases / "r1", base)
+    mark_state_root(world.state)
+    for outgoing, rid in (("r0", "r1"), ("r1", "r2")):
+        if rid == "r2":
+            capable(rid)
+        commit_id = json.loads((releases / rid / "release.json").read_text(encoding="utf-8"))["commit"]
+        result = _run_flow(world, releases / rid, commit_id, base / f"flow-{rid}", f"{rid}\n",
+                           **{"-Tag": rid, "-Outgoing": str(releases / outgoing)})
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+    for rid in ("r1", "r2"):
+        assert _generation_record(world, rid)["state"] == "COMPLETE"
+    frozen = world.root / "release-ops" / "generation-frozen"
+    shutil.copytree(frozen, base / "frozen" / "r2")
+    back = world.run(SWITCH_BACK)   # the standalone return r2 -> r1: freezes r2, thaws r1
+    assert back.returncode == EXIT_OK, back.stdout + back.stderr
+    shutil.copytree(frozen, base / "frozen" / "r1")
+    shutil.copytree(releases / "r2", base / TOOL_CHECKOUT)
+    return base
 
 
 @pytest.fixture(scope="module")
@@ -361,8 +412,28 @@ class Prod:
         write(self.journal, json.dumps(doc))
 
 
+def _on_capable_releases(test=None, *, current: str = "r1"):
+    """Run the test on releases r1 and r2 capable of store generations, each
+    generation built by the product (`built`), instead of the pre-generation
+    r1 and r2 of `store`. `current`: which state the product left the world
+    in -- "r2" after the flows (r1 was left: its freeze record), "r1" after
+    the switch-back that followed (r2's). The case sets its own pointers."""
+    def apply(function):
+        function.capable_releases = current
+        return function
+    return apply if test is None else apply(test)
+
+
 @pytest.fixture
-def prod(tmp_path, store, quiet_state) -> Prod:
+def prod(request, tmp_path, store, quiet_state) -> Prod:
+    current = getattr(request.function, "capable_releases", None)
+    if current:
+        built = request.getfixturevalue("built")
+        capable = Prod(tmp_path, built / "prod" / "releases", built / "state")
+        # The freeze records the product left in that state (the generation
+        # that was active and left); receipts, journal and pointers stay behind.
+        shutil.copytree(built / "frozen" / current, capable.root / "release-ops" / "generation-frozen")
+        return capable
     return Prod(tmp_path, store, quiet_state)
 
 
@@ -451,8 +522,9 @@ def _failed_attempt(prod: Prod, *, phase: str = "MIGRATED", terminal: str = "FAI
     attempt = f"20261118T000000Z-{manifest['tag']}-0a1b2c3d"
     binding = {"release_id": bound, "read_at": "2026-11-18T00:00:00.000Z",
                "services": dict(sorted(prod.ports.items())), "lifecycle_lock": str(prod.lock),
-               "stores": {name: {"db": str(prod.state / name / f"{name}.db"),
-                                 "sidecars": [str(prod.state / name / f"{name}.db{s}") for s in ("-wal", "-shm", "-journal")]}
+               "stores": {name: {"db": str(_store_root(prod, "r2") / name / f"{name}.db"),
+                                 "sidecars": [str(_store_root(prod, "r2") / name / f"{name}.db{s}")
+                                              for s in ("-wal", "-shm", "-journal")]}
                           for name in _DB_NAMES},
                "sidecar_rule": "as the fence", "port_observation": "probe"}
     doc = {"attempt_id": attempt, "tag": manifest["tag"], "commit": manifest["commit"], "prod_root": str(prod.root),
@@ -464,6 +536,13 @@ def _failed_attempt(prod: Prod, *, phase: str = "MIGRATED", terminal: str = "FAI
     if receipt:
         write(path, json.dumps(doc))
     return path
+
+
+def _store_root(prod: Prod, rid: str) -> Path:
+    """Where release `rid` keeps its stores: its own generation when its tree
+    is capable, else the base layout."""
+    capable = (prod.root / "releases" / rid / _CAPABILITY).is_file()
+    return prod.state / "generations" / rid if capable else prod.state
 
 
 def _attempt_receipt(prod: Prod, rid: str, phase: str, terminal: str | None, stamp: str = "20261118T000000Z") -> Path:
@@ -1143,8 +1222,8 @@ def _assert_runs_its_assessment_world(prod: Prod, store: Path, rid: str) -> None
                                   creationflags=NO_WINDOW).stdout.strip())
     homes = [venv_home(release / ASSESSMENT / ".venv"), venv_home(release / ".venv")]
     assert homes[0] == homes[1] and homes[0].is_relative_to(managed)
-    tag = json.loads((release / "release.json").read_text(encoding="utf-8"))["tag"]
-    tagged = subprocess.run([GIT, "-C", str(store.parents[1] / "repo"), "cat-file", "blob", f"{tag}:{ASSESSMENT}/uv.lock"],
+    commit_id = json.loads((release / "release.json").read_text(encoding="utf-8"))["commit"]
+    tagged = subprocess.run([GIT, "-C", str(store.parents[1] / "repo"), "cat-file", "blob", f"{commit_id}:{ASSESSMENT}/uv.lock"],
                             capture_output=True, check=True, creationflags=NO_WINDOW).stdout
     assert sha(release / ASSESSMENT / "uv.lock") == hashlib.sha256(tagged).hexdigest()
 
@@ -1163,20 +1242,21 @@ def _work_dirs_gone(result: subprocess.CompletedProcess, temp: Path) -> None:
 
 @pytest.mark.gepetto_proof("dev.release_tooling.non_vacuity")
 class TestActivationCycle:
+    @_on_capable_releases
     def test_activate_activate_switch_back_activate(self, prod):
-        first = prod.activate("r1")
-        assert first.returncode == EXIT_OK, first.stdout + first.stderr
-        assert prod.junctions() == ("r1", None)  # first cut-over: previous stays absent
-        assert prod.journal_doc() | {"started_at": "", "updated_at": ""} == {
-            "op": "activate", "target": "r1", "old_current": None, "step": "done",
-            "started_at": "", "updated_at": "",
-        }
-        assert "previous stays absent (first cut-over)" in first.stdout
-
+        """From the state the product left (current r1, previous r2): activate
+        r2, switch back, activate r2 again. (A first cut-over, previous
+        absent: test_an_interrupted_first_cutover_leaves_previous_absent; a
+        capable target always was active and left.)"""
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
         second = prod.activate("r2")
         assert second.returncode == EXIT_OK, second.stdout + second.stderr
         assert prod.junctions() == ("r2", "r1")
-        assert prod.journal_doc()["old_current"] == "r1"
+        assert prod.journal_doc() | {"started_at": "", "updated_at": ""} == {
+            "op": "activate", "target": "r2", "old_current": "r1", "step": "done",
+            "started_at": "", "updated_at": "",
+        }
 
         back = prod.run(SWITCH_BACK)
         assert back.returncode == EXIT_OK, back.stdout + back.stderr
@@ -1189,15 +1269,21 @@ class TestActivationCycle:
         assert again.returncode == EXIT_OK, again.stdout + again.stderr
         assert prod.junctions() == ("r2", "r1")
 
+    @_on_capable_releases
     def test_every_leg_runs_the_active_releases_own_assessment_venv(self, prod, store):
-        for leg, rid in (("activate", "r1"), ("activate", "r2"), ("switch-back", "r1")):
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        for leg, rid in (("activate", "r2"), ("switch-back", "r1"), ("activate", "r2")):
             result = prod.activate(rid) if leg == "activate" else prod.run(SWITCH_BACK)
             assert result.returncode == EXIT_OK, result.stdout + result.stderr
             assert f"[verify] release {rid} intact" in result.stdout
             _assert_runs_its_assessment_world(prod, store, rid)
 
+    @_on_capable_releases
     def test_activate_prints_the_start_command_and_starts_nothing(self, prod):
-        result = prod.activate("r1")
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        result = prod.activate("r2")
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         _assert_guarded_start_hint(result.stdout, prod.root / "current" / "Gepetto" / "bin" / "gepetto.cmd")
         for port in prod.ports.values():
@@ -1858,26 +1944,43 @@ class TestActivationCycle:
         assert len(_snapshots(prod)) == 4
         assert prod.junctions() == ("v2.0.0", "r1")
 
+    @_on_capable_releases
     def test_a_prod_root_without_stores_switches_and_reports_them_absent(self, prod):
         """An absent store is held by nobody: the fence lets the switch pass and
         names each one ABSENT. The tool creates none, and says the switch is
-        not readiness."""
-        shutil.rmtree(prod.state)
-        result = prod.activate("r1")
-        assert result.returncode == EXIT_OK, result.stdout + result.stderr
-        assert prod.junctions() == ("r1", None)
+        not readiness. Here the stores of the generation production leaves
+        (r1's) are gone; the target's own generation must be valid, and the
+        operator accepts the potential data loss the cut-over names."""
+        left = _store_root(prod, "r1")
         for name in _DB_NAMES:
-            db = prod.state / name / f"{name}.db"
+            (left / name / f"{name}.db").unlink()
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        prod.temp.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                                 str(prod.tools / "tools" / "release" / "activate.ps1"), "-Tag", "r2",
+                                 "-ProdRoot", str(prod.root)], input="y\n", capture_output=True, text=True,
+                                env=child_env(prod.temp), timeout=600, creationflags=NO_WINDOW)
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert "[data] POTENTIAL DATA LOSS: what r1 holds and releases\\r2 will not see:" in result.stdout
+        for name in _DB_NAMES:
+            assert f"    {name}/{name}.db: only in the target" in result.stdout
+        assert prod.junctions() == ("r2", "r1")
+        for name in _DB_NAMES:
+            db = left / name / f"{name}.db"
             assert (f"[fence] store {name} {db} ABSENT (not created here; a switch proves nothing about readiness)"
                     in result.stdout), result.stdout
-        assert not prod.state.exists() or not list(prod.state.rglob("*.db")), "a cut-over never creates a store"
+        assert not any((left / name / f"{name}.db").exists() for name in _DB_NAMES), "a cut-over never creates a store"
 
+    @_on_capable_releases
     def test_a_stale_lifecycle_lock_does_not_block(self, prod):
         gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
                               capture_output=True, text=True, check=True).stdout.strip()
         write(prod.lock, json.dumps({"pid": int(gone), "run_id": "campaign:old", "started_at": "x",
                                      "start_marker": "x"}))
-        result = prod.activate("r1")
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        result = prod.activate("r2")
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         assert "; lock STALE)" in result.stdout
 
@@ -1908,6 +2011,7 @@ class TestInterruptedCutover:
         *(pytest.param("switch-back", *state.values, id=f"switch-back-{state.id}")
           for state in (_CRASH_STATES[0], _CRASH_STATES[4])),
     ])
+    @_on_capable_releases
     def test_any_tool_start_finishes_the_journal(self, prod, step, previous, current, tool):
         prod.link("previous", previous)
         prod.link("current", current)
@@ -1921,6 +2025,7 @@ class TestInterruptedCutover:
         assert prod.junctions() == ("r2", "r1")
         assert prod.journal_doc()["step"] == "done"
 
+    @_on_capable_releases
     def test_resuming_a_finished_journal_changes_nothing(self, prod):
         prod.link("previous", "r1")
         prod.link("current", "r2")
@@ -1931,6 +2036,7 @@ class TestInterruptedCutover:
         assert prod.junctions() == ("r2", "r1")
         assert prod.journal.read_bytes() == before
 
+    @_on_capable_releases
     def test_an_interrupted_first_cutover_leaves_previous_absent(self, prod):
         prod.write_journal(target="r1", old_current=None, step="intent")
         result = prod.activate("r2")  # recovery first, then the new activation
@@ -1945,6 +2051,7 @@ class TestInterruptedCutover:
         pytest.param("switch-back", {"step": "done", "target": "r1", "old_current": "r2"}, ("r1", "r2"),
                      id="switch-back-done"),
     ])
+    @_on_capable_releases
     def test_resume_without_a_pending_journal_runs_the_fence_and_changes_nothing(self, prod, journal, pointers, tool):
         prod.link("current", pointers[0])
         prod.link("previous", pointers[1])
@@ -1965,12 +2072,13 @@ class TestInterruptedCutover:
         pytest.param("activate", *_CRASH_STATES[0].values, id=f"activate-{_CRASH_STATES[0].id}"),
         pytest.param("switch-back", *_CRASH_STATES[6].values, id=f"switch-back-{_CRASH_STATES[6].id}"),
     ])
+    @_on_capable_releases
     def test_a_held_database_blocks_the_resume_and_moves_nothing(self, prod, step, previous, current, tool):
         prod.link("previous", previous)
         prod.link("current", current)
         prod.write_journal(step=step)
         before = prod.journal.read_bytes()
-        held = prod.state / "access" / "access.db"
+        held = _store_root(prod, "r1") / "access" / "access.db"   # old_current's stores
         with _held(held):
             result = prod.run(ACTIVATE if tool == "activate" else SWITCH_BACK, "-Resume")
         _blocked_untouched(prod, result, (current, previous), before)
@@ -1982,6 +2090,7 @@ class TestInterruptedCutover:
         assert f"(probes on {prod.root / 'releases' / 'r1'})" in held_free.stdout
         assert prod.junctions() == ("r2", "r1") and prod.journal_doc()["step"] == "done"
 
+    @_on_capable_releases
     @pytest.mark.parametrize("tool", ["activate", "switch-back"])
     def test_an_altered_target_is_never_made_current_by_a_resume(self, prod, tool):
         """Finishing a journal makes its target current: a changed file in it
@@ -2019,6 +2128,7 @@ class TestInterruptedCutover:
         assert prod.junctions() == ("r1", None) and prod.journal.read_bytes() == before
         assert not prod.release_lock.exists()
 
+    @_on_capable_releases
     @pytest.mark.parametrize("tool", ["activate"])
     def test_a_listed_writer_blocks_the_resume_and_moves_nothing(self, prod, tool):
         prod.link("current", "r1")
@@ -2065,17 +2175,20 @@ class TestInterruptedCutover:
         assert named.format(journal=prod.journal) in result.stderr, result.stderr
         assert "the journal is left as it is" in result.stderr
 
+    @_on_capable_releases
     def test_inside_a_release_operation_another_cut_over_is_foreign(self, prod):
         """The flow's activate (-Commit, -ReleaseLock) finishes only its own
         cut-over: a pending journal for another target, or for its target
         whose manifest is not Tag @ Commit, is refused and kept."""
         commit_id = json.loads((prod.root / "releases" / "r2" / "release.json").read_text(encoding="utf-8"))["commit"]
+        tags = {rid: json.loads((prod.root / "releases" / rid / "release.json").read_text(encoding="utf-8"))["tag"]
+                for rid in ("r1", "r2")}
         lock = _flow_lock(prod)
         for journal, pointers, commit_arg, named in (
             ({"target": "r1", "old_current": None}, (None, None), commit_id,
-             "foreign activation journal {journal} (activate -> r1 at step intent; releases\\r1 is v1.0.0 @ "),
+             f"foreign activation journal {{journal}} (activate -> r1 at step intent; releases\\r1 is {tags['r1']} @ "),
             ({}, ("r1", None), "e" * 40,
-             "foreign activation journal {journal} (activate -> r2 at step intent; releases\\r2 is v1.1.0 @ "),
+             f"foreign activation journal {{journal}} (activate -> r2 at step intent; releases\\r2 is {tags['r2']} @ "),
         ):
             prod.link("current", pointers[0])
             prod.write_journal(**journal)
@@ -2096,6 +2209,7 @@ class TestEmergencyProof:
     or refuses. Prod level, no flow run: the attempt's disk state is written
     as the flow leaves it (`_failed_attempt`)."""
 
+    @_on_capable_releases(current="r2")
     @pytest.mark.parametrize("interpreter", [True, False], ids=["probes-broken", "interpreter-removed"])
     def test_a_quiet_host_switches_back_on_the_emergency_proof(self, prod, interpreter):
         receipt = _failed_attempt(prod)
@@ -2150,7 +2264,7 @@ class TestEmergencyProof:
                 child.kill()
                 child.wait(timeout=30)
         elif case == "store-held":
-            db = prod.state / "registry" / "registry.db"
+            db = _store_root(prod, "r2") / "registry" / "registry.db"
             with _held(db):
                 yield "", f"BLOCKED: not provably free: {db} HELD", ()
         elif case == "process-table-throws":
@@ -2174,6 +2288,7 @@ class TestEmergencyProof:
                    "BLOCKED: the emergency proof cannot observe: the TCP listener table cannot be read "
                    "(listener table denied (seam))", ())
 
+    @_on_capable_releases(current="r2")
     @pytest.mark.parametrize("case", [
         "listener-on-a-bound-port", "process-of-the-failed-release", "store-held", "process-table-throws",
         "lifecycle-lock-held", "process-unreadable", "listener-table-unreadable"])
@@ -2199,6 +2314,7 @@ class TestEmergencyProof:
         if case in ("lifecycle-lock-held", "process-unreadable", "listener-table-unreadable"):
             assert "[fence] emergency proof (receipt" not in result.stdout
 
+    @_on_capable_releases(current="r2")
     def test_a_target_its_own_interpreter_cannot_read_is_refused(self, prod):
         """The failed release's interpreter is gone, so the target's manifest
         was not read on it either; the second way reads it on the target's
@@ -2220,6 +2336,7 @@ class TestEmergencyProof:
         ({"bound": None}, "holds 0 binding(s) 'candidate probes before the stop', not exactly one"),
         ({"bound": "r1"}, "the binding is for release 'r1', not r2"),
     ], ids=["no-receipt", "before-switched", "terminal-pass", "binding-missing", "binding-of-another-release"])
+    @_on_capable_releases(current="r2")
     def test_an_attempt_that_is_not_qualified_keeps_todays_refusal(self, prod, attempt, named):
         _failed_attempt(prod, **attempt)
         result = _switch_back_from(prod)
@@ -2228,6 +2345,7 @@ class TestEmergencyProof:
         assert named in result.stderr
         assert "[fence] emergency proof" not in result.stdout
 
+    @_on_capable_releases(current="r2")
     def test_probes_that_run_and_report_a_listener_never_reach_the_emergency_proof(self, prod):
         _failed_attempt(prod)
         probes = prod.root / "releases" / "r2" / "Gepetto" / "EC" / "bootstrap" / "probes.py"
@@ -2264,6 +2382,7 @@ class TestFailedReleaseGuard:
         assert prod.junctions() == pointers and prod.journal.read_bytes() == journal
         assert not prod.release_lock.exists()
 
+    @_on_capable_releases
     @pytest.mark.parametrize("tool", ["switch-back", "activate"])
     def test_a_failed_release_is_never_made_current_again(self, prod, tool):
         receipt = self._after_way_back(prod)
@@ -2274,6 +2393,7 @@ class TestFailedReleaseGuard:
                         "FAILED_AFTER_STOP after the cut-over (phase STARTED); a failed release is never made "
                         "current again; release a new tag instead")
 
+    @_on_capable_releases
     @pytest.mark.parametrize("tool", ["switch-back", "activate"])
     def test_an_unreadable_receipt_refuses_a_cut_over_it_cannot_judge(self, prod, tool):
         """After a way back the journal is a switch-back, not an activation:
@@ -2288,6 +2408,7 @@ class TestFailedReleaseGuard:
                         f"refused: the receipt {bad} cannot be read; whether release r2 failed cannot be judged, "
                         "so it is not made current")
 
+    @_on_capable_releases(current="r2")
     @pytest.mark.parametrize("receipt", ["unreadable", "pass", "before-switched"])
     def test_the_return_from_a_completed_activation_still_switches(self, prod, receipt):
         """current r2 activated from r1 (journal activate done): with a
@@ -2309,6 +2430,7 @@ class TestFailedReleaseGuard:
         assert ("[guard] 1 receipt(s) cannot be read; this is the return from the completed activation r1 -> r2"
                 in result.stdout) == (receipt == "unreadable")
 
+    @_on_capable_releases
     def test_a_pending_journal_resumes_beside_an_unreadable_receipt(self, prod):
         prod.link("current", "r1")
         prod.write_journal(op="activate", target="r2", old_current="r1", step="intent")
@@ -2451,6 +2573,7 @@ class TestObserverAbsenceProof:
         ("refused", "cannot be proven absent, the lane command refused: [BLOCKED] port {port}: "
                     "no instance in the stand-in machine file has this port"),
     ], ids=["running", "cannot-tell", "no-instance-entry"])
+    @_on_capable_releases
     def test_anything_but_not_running_refuses_before_any_pointer_moves(self, prod, tool, answer, named):
         prod.link("current", "r1")
         prod.link("previous", "r2")
@@ -2462,6 +2585,7 @@ class TestObserverAbsenceProof:
                 f"{prod.root / 'releases' / 'r1'}) {named.format(port=port)}") in result.stderr
         assert prod.probe_calls() == [f"probe {port} root={prod.tools}"], "the running tool's own lane command"
 
+    @_on_capable_releases
     @pytest.mark.parametrize("tool", ["activate", "switch-back"])
     def test_not_running_but_the_port_held_refuses(self, prod, tool):
         prod.link("current", "r1")
@@ -2472,6 +2596,7 @@ class TestObserverAbsenceProof:
         _blocked_untouched(prod, result, ("r1", "r2"), None)
         assert f"{tool}: refused: services are running: listener on port {port} (pid {os.getpid()})" in result.stderr
 
+    @_on_capable_releases
     @pytest.mark.parametrize("tool", ["activate", "switch-back"])
     def test_not_running_and_the_port_free_proceeds(self, prod, tool):
         prod.link("current", "r1")
@@ -2485,6 +2610,7 @@ class TestObserverAbsenceProof:
                 f"{prod.tools / OBSERVER_LANE_COMMAND.replace('/', os.sep)})") in result.stdout
         assert prod.probe_calls() == [f"probe {port} root={prod.tools}"]
 
+    @_on_capable_releases
     def test_an_outgoing_release_without_the_observer_fact_still_has_the_port_checked(self, prod):
         """r1's code names no Observer port: the fence derives Caddy + 820
         itself, asks the probe for it, and judges its listener."""
@@ -2503,6 +2629,7 @@ class TestObserverAbsenceProof:
         assert freed.returncode == EXIT_OK, freed.stdout + freed.stderr
         assert "Caddy port + 820, derived" in freed.stdout and prod.junctions() == ("r2", "r1")
 
+    @_on_capable_releases(current="r2")
     def test_switch_back_to_an_observer_unaware_target_proceeds_when_absent(self, prod):
         """R2 (H17): no old-target refusal. r1 has no lane command, no binary
         and no Observer fact; the proof is the running tool's and the outgoing
@@ -2517,6 +2644,7 @@ class TestObserverAbsenceProof:
         assert f"[fence] Observer absent: port {port} free" in result.stdout
         assert f"(the Observer fact of {prod.root / 'releases' / 'r2'};" in result.stdout
 
+    @_on_capable_releases(current="r2")
     def test_the_emergency_proof_refuses_a_running_observer(self, prod):
         """The emergency switch-back moves the pointer too: its proof from the
         failed attempt's binding asks the same probe (r2's own copy here)."""
@@ -2611,6 +2739,7 @@ class TestCutoverRefusals:
         (lambda rel: (rel / "Gepetto" / "EC" / "caddy" / "runtime" / "caddy.exe").write_bytes(b"MZ other"),
          "Gepetto/EC/caddy/runtime/caddy.exe: does not match caddy.sha256"),
     ], ids=["changed", "unlisted", "missing", "caddy"])
+    @_on_capable_releases
     def test_a_tampered_release_is_refused_naming_the_path(self, prod, tamper, named):
         prod.link("current", "r1")
         tamper(prod.root / "releases" / "r2")
@@ -2626,6 +2755,7 @@ class TestCutoverRefusals:
         (lambda venv: (venv / "Lib" / "site-packages" / "planted.py").write_bytes(b""),
          f"{ASSESSMENT}/.venv/Lib/site-packages/planted.py: in the release tree but not listed"),
     ], ids=["changed", "missing", "unlisted"])
+    @_on_capable_releases
     @pytest.mark.parametrize("tool", ["activate"])
     def test_a_tampered_assessment_venv_is_refused_naming_the_path(self, prod, tool, tamper, named):
         """The nested venv has no digest of its own: the tree listing is what guards it."""
@@ -2637,30 +2767,42 @@ class TestCutoverRefusals:
         _refused_untouched(prod, result, ("r1", "r2" if tool == "switch-back" else None))
         assert f"release r2 failed verification: {named}" in result.stderr
 
+    @_on_capable_releases
     def test_switch_back_without_a_previous_release_is_refused(self, prod):
         prod.link("current", "r1")
         result = prod.run(SWITCH_BACK)
         _refused_untouched(prod, result, ("r1", None))
         assert "there is no previous release to switch back to" in result.stderr
 
+    @_on_capable_releases
     def test_the_current_release_is_not_activated_again(self, prod):
         prod.link("current", "r1")
         result = prod.activate("r1")
         _refused_untouched(prod, result, ("r1", None))
         assert "release r1 is already current" in result.stderr
 
+    @_on_capable_releases
     def test_a_missing_instance_configuration_is_refused(self, prod):
-        (prod.root / "instance" / "runtime.local.json").unlink()
-        result = prod.activate("r1")
-        _refused_untouched(prod, result, (None, None))
-        assert "no instance configuration" in result.stderr
+        """Without the instance configuration the state root cannot be
+        resolved: the target's stores cannot be found, refused naming the
+        file before the fence."""
+        config = prod.root / "instance" / "runtime.local.json"
+        config.unlink()
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        result = prod.activate("r2")
+        _refused_untouched(prod, result, ("r1", "r2"))
+        assert f"activate: refused: the state root cannot be read: {config}" in result.stderr
 
+    @_on_capable_releases
     def test_a_listener_on_a_configured_port_is_refused(self, prod):
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", prod.ports["router"]))
             listener.listen()
-            result = prod.activate("r1")
-        _refused_untouched(prod, result, (None, None))
+            result = prod.activate("r2")
+        _refused_untouched(prod, result, ("r1", "r2"))
         assert f"services are running: listener on port {prod.ports['router']} (pid {os.getpid()})" in result.stderr
 
     @pytest.mark.parametrize("probe,fault,listen,named", [
@@ -2674,6 +2816,7 @@ class TestCutoverRefusals:
         ("v1.5.0", "", False, None),
     ], ids=["netstat-not-executable", "netstat-non-zero-exit", "old-probe-blind-witness-sees",
             "old-probe-witness-fails", "old-probe-quiet-passes"])
+    @_on_capable_releases
     def test_a_port_observation_not_made_is_refused(self, prod, probe, fault, listen, named):
         """F191-12 at the fence: the outgoing release's probe answers. Its
         netstat failing is a refusal naming it, never "no listener". A probe
@@ -2704,12 +2847,16 @@ class TestCutoverRefusals:
     @pytest.mark.parametrize("holder,verdict", [
         (lambda: {"pid": os.getpid(), "run_id": "campaign:live", "started_at": "x"}, "UNKNOWN"),
     ], ids=["unverifiable-live-holder"])
+    @_on_capable_releases
     def test_a_held_lifecycle_lock_is_refused(self, prod, holder, verdict):
         write(prod.lock, json.dumps(holder()))
-        result = prod.activate("r1")
-        _refused_untouched(prod, result, (None, None))
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        result = prod.activate("r2")
+        _refused_untouched(prod, result, ("r1", "r2"))
         assert f"a lifecycle lock is held ({verdict}): {prod.lock}" in result.stderr
 
+    @_on_capable_releases
     def test_an_interpreter_that_is_not_uv_managed_is_refused(self, prod):
         cfg = prod.root / "releases" / "r1" / ".venv" / "pyvenv.cfg"
         text = cfg.read_text(encoding="utf-8").splitlines()
@@ -2719,6 +2866,29 @@ class TestCutoverRefusals:
         _refused_untouched(prod, result, (None, None))
         assert "release r1 interpreter check failed" in result.stderr and "is not uv-managed" in result.stderr
 
+    @_on_capable_releases
+    @pytest.mark.parametrize("tool", ["activate", "switch-back"])
+    def test_a_tool_tree_that_is_not_capable_is_refused_before_any_change(self, prod, tmp_path, tool):
+        """(BL-195 AP-6) Every tool tree of this code carries the capability
+        file; a tool run from one without it refuses before it takes the
+        lock, reads a journal or moves a pointer."""
+        legacy = tmp_path / "legacy-tools"
+        shutil.copytree(prod.tools, legacy)
+        (legacy / _CAPABILITY).unlink()
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        prod.write_journal(step="previous_done")
+        journal = prod.journal.read_bytes()
+        script = legacy / "tools" / "release" / ("activate.ps1" if tool == "activate" else "switch-back.ps1")
+        result = run_script(script, prod.temp, *(["-Tag", "r2"] if tool == "activate" else []),
+                            "-ProdRoot", str(prod.root))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert (f"{tool}: refused: the tool tree {legacy} is not capable of store generations "
+                f"(no tools\\release\\store-generations.v1 in it)") in result.stderr
+        assert prod.junctions() == ("r1", "r2") and prod.journal.read_bytes() == journal
+        assert not prod.release_lock.exists()
+
+    @_on_capable_releases
     def test_a_missing_release_is_refused(self, prod):
         result = prod.activate("r9")
         _refused_untouched(prod, result, (None, None))
@@ -2726,13 +2896,14 @@ class TestCutoverRefusals:
 
     # -- the fence before a new cut-over (both tools: current r1, previous r2) --
 
+    @_on_capable_releases
     @pytest.mark.parametrize("tool,block", [("activate", "held-database"), ("switch-back", "listed-writer")],
                              ids=["activate-held-database", "switch-back-listed-writer"])
     def test_a_held_database_or_a_listed_writer_blocks_the_cutover(self, prod, block, tool):
         prod.link("current", "r1")
         prod.link("previous", "r2")
         args = (ACTIVATE, "-Tag", "r2") if tool == "activate" else (SWITCH_BACK,)
-        held = prod.state / "governance" / "governance.db"
+        held = _store_root(prod, "r1") / "governance" / "governance.db"   # the outgoing release's stores
         with (_held(held) if block == "held-database" else _bound_writer(prod)) as holder:
             result = prod.run(*args)
         _blocked_untouched(prod, result, ("r1", "r2"), None)
@@ -2758,12 +2929,14 @@ class TestCutoverRefusals:
         assert prod.junctions() == ("r1", None) and prod.journal.read_bytes() == journal
 
     @pytest.mark.parametrize("token,pid,accepted", [
-        ("f" * 32, None, True),
         ("e" * 32, None, False),
-    ], ids=["the-flow-s-lock", "other-token"])
+    ], ids=["other-token"])
+    @_on_capable_releases
     def test_a_handed_over_lock_must_be_this_operations(self, prod, token, pid, accepted):
         """activate -ReleaseLock takes no lock of its own: the one on disk must
-        carry that token and belong to its parent (here this test process)."""
+        carry that token and belong to its parent (here this test process).
+        (The accepted row -- the flow's own lock and its attempt's generation:
+        TestAttemptTargetGeneration::test_the_attempt_s_own_valid_generation_is_activated.)"""
         prod.link("current", "r1")
         lock = _flow_lock(prod, token, pid)
         result = prod.run(ACTIVATE, "-Tag", "r2", "-ReleaseLock", "f" * 32)
@@ -2773,7 +2946,7 @@ class TestCutoverRefusals:
             assert prod.junctions() == ("r2", "r1")
         else:
             _refused_untouched(prod, result, ("r1", None))
-            assert f"activate: refused: a release operation holds {prod.release_lock}" in result.stderr
+            assert "activate: refused: the release lock does not carry the token this activation was given" in result.stderr
 
     # -- the release entry: refused before any further action --------------------
 
@@ -4826,6 +4999,21 @@ def _failed_start(prod: Prod, candidate: Path, commit_id: str, temp: Path, tag: 
     assert prod.junctions() == (tag, outgoing)
 
 
+# The last commit before the capability file was committed (BL-195 AP-5A):
+# its release tools are those a pre-generation release carries.
+_PRE_GENERATION_TOOLS = "37fec3dc07632a96faadeb8d62916371ca59a8e6"
+
+
+def _pre_generation_tools(release: Path) -> None:
+    """`release`'s PowerShell tools as a pre-generation release carries them
+    (`_PRE_GENERATION_TOOLS`): this code refuses to run from a tree without
+    the capability file, which every pre-generation release is."""
+    names = git(REPO_ROOT, "ls-tree", "--name-only", _PRE_GENERATION_TOOLS, "tools/release/").splitlines()
+    for name in (n for n in names if n.endswith(".ps1")):
+        write(release / name, subprocess.run([GIT, "-C", str(REPO_ROOT), "show", f"{_PRE_GENERATION_TOOLS}:{name}"],
+                                             capture_output=True, check=True, creationflags=NO_WINDOW).stdout)
+
+
 def _without_tools_and_python(release: Path) -> None:
     shutil.rmtree(release / "tools" / "release")
     (release / ".venv" / "Scripts" / "python.exe").unlink()
@@ -4996,7 +5184,8 @@ class TestWayBackWithoutCandidate:
         _failed_start(prod, candidate, commit_id, tmp_path / "t1", "v2.0.0", "r1")
         stale = _freeze_record(prod).read_bytes()
         _without_tools_and_python(candidate)
-        _reseal_inventory(prod.root / "releases" / "r1")     # the case's own edit of its r1 copy
+        _pre_generation_tools(prod.root / "releases" / "r1")
+        _reseal_inventory(prod.root / "releases" / "r1")     # the case's own edits of its r1 copy
         back = _tree_tool(prod, "r1", "switch-back.ps1", tmp_path / "back", "")
         assert back.returncode == EXIT_OK, back.stdout + back.stderr
         assert "[fence] emergency proof: the failed attempt of releases\\v2.0.0, from its receipt " in back.stdout
@@ -5039,6 +5228,7 @@ class TestWayBackWithoutCandidate:
 class TestEmergencyAttribution:
     """(g) The emergency proof names the release a process really belongs to."""
 
+    @_on_capable_releases(current="r2")
     def test_a_process_of_another_release_is_named_with_that_release(self, prod):
         _failed_attempt(prod)
         base = Path(sys.base_prefix) / "python.exe"

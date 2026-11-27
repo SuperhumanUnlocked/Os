@@ -1526,9 +1526,14 @@ function Get-GenerationHolderProblems([string]$Directory, [string]$Id) {
 # fold, no at-rest refusal); write exclusion, the lock and the journalled
 # pointer move stay mandatory.
 
-function Test-ToolTreeCapable {
-    <# Whether the tree this tool runs from carries the capability file. #>
-    return Test-StoreGenerationsCapable (Get-ToolRoot)
+function Assert-ToolTreeCapable {
+    <# The tree this tool runs from must carry the capability file (BL-195):
+       every release tree built from this code does. One without it is
+       refused before anything is locked, read or changed. #>
+    $root = Get-ToolRoot
+    if (-not (Test-StoreGenerationsCapable $root)) {
+        Stop-Refused "the tool tree $root is not capable of store generations (no $CAPABILITY_RELATIVE in it): run the release tools of a release built from this code; nothing was changed"
+    }
 }
 
 function Get-CutoverSide([string]$ProdRootFull, [string]$StateRoot, [string]$Id) {
@@ -1775,7 +1780,7 @@ function Assert-ResumeFence([string]$ProdRootFull, $Journal, [string]$LockToken)
        binding (the target then verified on its own interpreter). #>
     $verified = $false
     try {
-        Assert-ResumeTarget $ProdRootFull $Journal -PassProbeNotRun
+        Assert-ResumeTarget $ProdRootFull $Journal
         $verified = $true
         Assert-CutoverFence $ProdRootFull (Get-OutgoingRoot $ProdRootFull $Journal) $LockToken
     } catch {
@@ -2421,14 +2426,16 @@ function Assert-ResumableJournal([string]$ProdRootFull, $Journal, $Expected) {
     }
 }
 
-function Assert-ResumeTarget([string]$ProdRootFull, $Journal, [switch]$PassProbeNotRun) {
+function Assert-ResumeTarget([string]$ProdRootFull, $Journal) {
     <# Finishing a journal makes its target current, so the target must pass
        what a new cut-over's target passes. "Already current" is not among
-       them: a current_done journal's target is current by design. #>
+       them: a current_done journal's target is current by design. A probe
+       that did not run is handed on to the emergency branch
+       (Assert-ResumeFence). #>
     try {
         [void](Assert-CutoverPreconditions $ProdRootFull $Journal.target)
     } catch {
-        if (-not (Test-Refused $_) -or ($PassProbeNotRun -and (Test-ProbeNotRun $_))) { throw }
+        if (-not (Test-Refused $_) -or (Test-ProbeNotRun $_)) { throw }
         Stop-Refused ("the interrupted $($Journal.op) -> $($Journal.target) (step $($Journal.step)) is not finished: " +
             "$($_.Exception.Message). $(Get-JournalPath $ProdRootFull) and the pointers are left as they are. Way out: " +
             "D:\Gepetto_PM\Core\Runbook.md, Golden Path: Release Roots (resume) -- repair or re-materialize " +
@@ -2442,26 +2449,22 @@ function Resume-Journal([string]$ProdRootFull, [string]$LockToken, $Expected, [s
        even when nothing is pending (-Resume). Returns the journal (or $null). #>
     $journal = Read-Journal $ProdRootFull
     $pending = $null -ne $journal -and $journal.step -cne 'done'
-    # A capable tool tree (BL-195 AP-5): the target's stores are checked, the
-    # fence on old_current has switch-back's emergency branch, and a thaw
-    # follows only a durable approval of its operation. No prompt, no new
-    # freeze record, no guard. Any other tool tree: as before.
-    $capable = Test-ToolTreeCapable
+    # BL-195 AP-5: the target's stores are checked, the fence on old_current
+    # has switch-back's emergency branch, and a thaw follows only a durable
+    # approval of its operation. No prompt, no new freeze record, no guard.
     if ($pending) {
         Assert-ResumableJournal $ProdRootFull $journal $Expected
-        if ($capable) { Assert-ResumeStores $ProdRootFull $journal } else { Assert-ResumeTarget $ProdRootFull $journal }
-    }
-    if ($pending -and $capable) {
+        Assert-ResumeStores $ProdRootFull $journal
         Assert-ResumeFence $ProdRootFull $journal $LockToken
-    } elseif ($pending -or $Always) {
+    } elseif ($Always) {
         Assert-CutoverFence $ProdRootFull (Get-OutgoingRoot $ProdRootFull $journal) $LockToken
     }
     if ($pending) {
         Write-Host "[resume] finishing the interrupted $($journal.op) -> $($journal.target) from step $($journal.step) ($(Get-JournalPath $ProdRootFull))"
         Complete-Journal $ProdRootFull $journal
         Write-Host "[resume] $($journal.op) -> $($journal.target) done"
-        if ($capable) { Resolve-ResumedTarget $ProdRootFull $journal }
-    } elseif ($Always -and $capable) {
+        Resolve-ResumedTarget $ProdRootFull $journal
+    } elseif ($Always) {
         Resolve-FrozenCurrent $ProdRootFull $journal
     }
     return $journal
