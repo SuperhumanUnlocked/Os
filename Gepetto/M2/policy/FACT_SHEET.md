@@ -19,7 +19,7 @@ M² is the sole permission authority for every governed capability call (Target 
 | `governance_bundle.py` | the Worker's per-task bundle: `permissions.allowed_tools` = the Worker client's projection, `limits` = the safety limits |
 | `worker_policy.py` | `evaluate_limits` (`max_turns`, `max_single_tool_result_chars`), `evaluate_loop_policy` (incl. `reason_map`) from `MK/policies/worker_policy.yaml` |
 
-Boundaries: MK owns policy data (`governance.db` `clients.grants`, see `MK/governance/FACT_SHEET.md`). EC declares what a capability is (catalog cluster, actions, channels, `special`) and executes it. M² decides and enforces. `capability_gate.py` imports no MK and no EC module at runtime: the MK store and the catalog manifest are injected (import-boundary baseline `tools/check_import_boundaries.py`).
+Boundaries: MK owns policy data (`governance.db` `clients.grants`, see `MK/governance/FACT_SHEET.md`). EC declares what a capability is (catalog cluster, actions, channels, `special`) and executes it. M² decides and enforces. `capability_gate.py` imports no MK and no EC module at runtime: the MK store and the catalog manifest are injected (import-boundary baseline `tools/check_import_boundaries.py`). MK's system-permission declaration reaches the gate the same way: through the injected store (`MKStore.code_declared_system_permissions()`), never by an import.
 
 ---
 
@@ -40,8 +40,16 @@ Every governed call, on every channel:
 - client viability: `unknown_client`, `unoccupied_slot`, `no_workspace_assigned`;
 - cluster from the descriptors, kind from the action→kind map;
 - mode = `client.grants[cluster][kind]`. Absent → `cluster_not_granted`.
+- for a **system cluster** (below) the mode comes from the MK declaration instead, and `client.grants` is not read.
 
 Containment failures (step 2) end the call before any approval state exists.
+
+**System permissions** (BL-194 B0-2a). MK declares some clusters as immutable policy (`MK/governance/system_permissions.py`; today `observer_control`: holder `internal_0`, `request_scan` and `configure_schedule` `auto`, channel `http`). `CapabilityProjection` reads the declaration once, at construction, from the store it holds (`system_grants_from_store` → `{cluster: SystemGrant}`).
+- For a system cluster the mode is the declared mode iff the client is the holder, the kind is declared and the composition's channel is the declared channel; otherwise `cluster_not_granted`. A stored `clients.grants` entry of the cluster neither allows nor denies.
+- The branch comes after kind resolution and client viability. It grants no client-wide privilege: the operator route's identity and governance checks run first, unchanged.
+- A declared mode is always `auto` (anything else invalidates the declaration), so a system permission is never pending and never needs a session. `authorize` recomputes the same decision through its fresh `precheck`.
+- Fail closed: a store whose declaration is unreadable (no accessor, an exception, not a tuple, an empty or non-`auto` kind map, a repeated cluster) grants nothing on any cluster, projects nothing and offers no grant vocabulary. `compose_capability_gate` logs one warning; the gate still starts.
+- Every gate composition holds an `MKStore`: HTTP and MCP through `OperationRouter.compose` (`access_service.mk_store`), the Worker projection through `caller_gate.governance_store()`.
 
 **`authorize`** re-reads MK, so a grant revoked or a root moved since the precheck is a denial. Its outcome by mode:
 
@@ -97,7 +105,9 @@ A grant change reaches an MCP tool list only when the client reconnects (new ada
 - A cluster whose actions route elsewhere passes its own map to `compose_capability_gate` (the test fixture: `{"tests": {"run": "run"}}`).
 - The gate decides with the actually routed action. A multi-action tool is projected when any of its actions is granted. The call is then checked per action: a read-only grant allows an `access_edit` dry run and denies the real edit.
 
-**Startup check.** `compose_capability_gate` lists grants naming an undeclared cluster or kind in one non-fatal warning. They are already fail-closed: a grant for an undeclared pair is never looked up.
+**Startup check.** `compose_capability_gate` lists grants naming an undeclared cluster or kind in one non-fatal warning. They are already fail-closed: a grant for an undeclared pair is never looked up. A stored entry of a system cluster is inert, so it is not reported.
+
+**Grant vocabulary.** `grant_vocabulary()` lists every declared cluster except a system cluster, which is policy and not grantable. The catalog view (`clusters()`, `declared_kinds`, the descriptors) stays complete.
 
 ---
 

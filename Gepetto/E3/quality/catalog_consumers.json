@@ -3931,6 +3931,7 @@
     "Gepetto/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py",
     "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py",
     "Gepetto/EC/file_service/tests/test_mcp_manifest_pilot.py",
+    "Gepetto/EC/file_service/tests/test_observer_control_governed.py",
     "Gepetto/EC/file_service/tests/test_schema_fingerprint.py",
     "Gepetto/EC/workerbee/tests/test_tool_schema.py",
     "Gepetto/M2/flow/tests/test_operation_router_skeleton.py",
@@ -8894,6 +8895,7 @@
     "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py",
     "Gepetto/EC/file_service/tests/test_client_settings.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
+    "Gepetto/EC/file_service/tests/test_observer_control_governed.py",
     "Gepetto/EC/workerbee/tests/test_bl077_ap3_profile_contract.py",
     "Gepetto/M2/flow/tests/test_confirmation_hub.py",
     "Gepetto/M2/flow/tests/test_operation_router_poll.py",
@@ -8924,6 +8926,7 @@
     "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py",
     "Gepetto/EC/file_service/tests/test_client_settings.py",
     "Gepetto/EC/file_service/tests/test_mcp_governance.py",
+    "Gepetto/EC/file_service/tests/test_observer_control_governed.py",
     "Gepetto/M2/flow/tests/test_confirmation_hub.py",
     "Gepetto/M2/flow/tests/test_operation_router_poll.py",
     "Gepetto/M2/flow/tests/test_operation_router_read.py",
@@ -9427,8 +9430,10 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/file_service/tests/test_observer_control_governed.py",
     "Gepetto/EC/router/tests/test_api_clients.py",
     "Gepetto/EC/router/tests/test_dto_factory.py",
+    "Gepetto/M2/policy/tests/test_capability_gate.py",
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_store.py",
     "Gepetto/MK/governance/tests/test_tooling.py"
@@ -9501,10 +9506,12 @@
   },
   "Gepetto/MK/governance/system_permissions.py": {
    "production": [
+    "Gepetto/MK/governance/store.py",
     "Gepetto/MK/governance/tooling.py"
    ],
    "providers": [],
    "tests": [
+    "Gepetto/MK/governance/tests/test_store.py",
     "Gepetto/MK/governance/tests/test_tooling.py"
    ]
   },

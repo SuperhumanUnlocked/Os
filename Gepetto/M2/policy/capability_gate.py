@@ -8,7 +8,7 @@ for a technically invalid call):
       (``unknown_client`` / ``unoccupied_slot`` / ``no_workspace_assigned``),
       cluster from the catalog descriptors, kind from the cluster's action ->
       kind map (``action_kinds``), mode from ``clients.grants[cluster][kind]``
-      (absent -> ``cluster_not_granted``).
+      (absent -> ``cluster_not_granted``) -- except for a system cluster (below).
   ``authorize(target)``  the FINAL authorization point. Always re-reads the
       client: a grant revoked or a root moved since the precheck is a denial
       (AC2a). ``auto`` -> ``Permit``; ``session`` -> the session gate of today
@@ -17,6 +17,18 @@ for a technically invalid call):
       ``GatePending`` (the caller stages the pending record). Approvals and
       polls re-enter here with the originating action and the requester's
       identity (``PendingRef`` / ``SessionGrantRef`` / ``PollRef``).
+
+System permissions (BL-194 B0-2a): a cluster MK declares as system policy
+(``MKStore.code_declared_system_permissions()``, read from the injected store
+once, at construction) is decided from that declaration alone: its declared
+mode (always ``auto``) iff the client is the declared holder, the kind is
+declared and the composition's channel is the declared channel; otherwise
+``cluster_not_granted``. ``clients.grants`` is never read for it -- a stored
+entry neither allows nor denies. The branch sits after kind resolution and
+client viability, so it grants no client-wide privilege. A store whose
+declaration cannot be read (no accessor, or not a valid declaration) fails
+closed: no cluster is granted, because no stored grant may be consulted for a
+cluster that might be a system one.
 
 Beside the gate, ``CapabilityProjection`` (BL-165 D3, AP-4) answers what a
 client may SEE per channel -- ``resolve_capabilities(client_id, channel)`` from
@@ -75,6 +87,8 @@ OUTCOME_APPROVED, OUTCOME_DENIED, OUTCOME_PENDING = "approved", "denied", "pendi
 TWO_PATH_ACTIONS = frozenset({"move"})
 
 SESSION_ANCHOR_PREFIX = "session:"
+
+_NOTHING_GRANTED: Mapping[str, str] = MappingProxyType({})
 
 
 class GateReason(str, Enum):
@@ -162,15 +176,57 @@ def registry_action_kinds(
     return kinds
 
 
+@dataclass(frozen=True)
+class SystemGrant:
+    """The gate's view of one MK system permission: who holds it, its kinds
+    with their (``auto``) modes, and the one channel it is exercised on."""
+
+    holder: str
+    kinds: Mapping[str, str]
+    channel: str
+
+
+def system_grants_from_store(store: Any) -> Optional[Mapping[str, SystemGrant]]:
+    """The MK system-permission declaration as ``{cluster: SystemGrant}``, read
+    through the store's ``code_declared_system_permissions()``; ``None`` when
+    it cannot be read or is not a valid declaration (no accessor, not a tuple,
+    a non-string id, an empty or non-``auto`` kind map, a repeated cluster).
+    Never raises: the caller fails closed on ``None``."""
+    try:
+        declared = store.code_declared_system_permissions()
+    except Exception:  # noqa: BLE001 - any failure to read is "unavailable"
+        return None
+    if not isinstance(declared, tuple):
+        return None
+    grants: dict[str, SystemGrant] = {}
+    for permission in declared:
+        cluster = getattr(permission, "cluster", None)
+        holder = getattr(permission, "holder", None)
+        channel = getattr(permission, "channel", None)
+        kinds = getattr(permission, "kinds", None)
+        if not all(isinstance(v, str) and v for v in (cluster, holder, channel)):
+            return None
+        if not isinstance(kinds, Mapping) or not kinds or cluster in grants:
+            return None
+        if not all(isinstance(k, str) and k and mode == MODE_AUTO for k, mode in kinds.items()):
+            return None
+        grants[cluster] = SystemGrant(holder, MappingProxyType(dict(kinds)), channel)
+    return MappingProxyType(grants)
+
+
 def grant_declaration_issues(
     clients: Iterable[Any],
     descriptors: Mapping[str, CapabilityDescriptor],
     action_kinds: Optional[Mapping[str, Mapping[str, str]]] = None,
+    system_clusters: frozenset[str] = frozenset(),
 ) -> list[str]:
     """AC7 startup check: every ``clients.grants`` cluster is declared and
     every kind is one its actions route with (``action_kinds``, default
     ``registry_action_kinds``). One line per offending entry; modes are
     already validated by MK on read (unreadable -> ``{}``).
+
+    A stored entry of a ``system_clusters`` cluster is inert (the gate never
+    reads it) and so is no grant problem: it is skipped.
 
     A declared cluster with no kind in ``action_kinds`` (its actions route
     outside ``REGISTRY`` and this composition does not inject its kinds, as
@@ -185,6 +241,8 @@ def grant_declaration_issues(
     issues: list[str] = []
     for client in clients:
         for cluster, granted in sorted(client.grants.items()):
+            if cluster in system_clusters:
+                continue
             if cluster not in kinds:
                 issues.append(f"{client.client_id}: cluster {cluster!r} is not declared")
                 continue
@@ -367,7 +425,9 @@ class CapabilityGate:
         denial = self._viability(client_id, client)
         if denial is not None:
             return denial
-        mode = client.grants.get(desc.cluster, {}).get(kind)
+        # The one grant read: the system declaration for a system cluster,
+        # else the client's stored grants (CapabilityProjection.granted).
+        mode = self._projection.granted(client, desc.cluster, channel).get(kind)
         if mode not in _MODES:
             return GateDenial(GateReason.CLUSTER_NOT_GRANTED, client_id, client.client_type)
         return Precheck(
@@ -551,12 +611,14 @@ class CapabilityGate:
         """What an operator can grant (concept D2/D5): every declared cluster
         with the action kinds its actions route with, and the grant modes --
         the same declarations ``precheck`` decides against, so an ops surface
-        renders and validates exactly the grantable pairs."""
+        renders and validates exactly the grantable pairs. A system cluster is
+        policy, not grantable, and is omitted; with an unreadable system
+        declaration nothing is grantable."""
         projection = self._projection
         return {
             "clusters": {
                 cluster: tuple(sorted(projection.declared_kinds(cluster)))
-                for cluster in projection.clusters()
+                for cluster in projection.grantable_clusters()
             },
             "modes": GRANT_MODES,
         }
@@ -565,8 +627,14 @@ class CapabilityGate:
         """AC7 over every client row (see ``grant_declaration_issues``)."""
         return grant_declaration_issues(
             self._store.list_clients(), self._descriptors,
-            self._projection.kind_map(),
+            self._projection.kind_map(), self._projection.system_clusters(),
         )
+
+    @property
+    def system_policy_available(self) -> bool:
+        """Whether the store's system-permission declaration was readable
+        (False: every capability is denied, fail closed)."""
+        return self._projection.system_grants is not None
 
 
 class CapabilityProjection:
@@ -584,7 +652,9 @@ class CapabilityProjection:
     Projection rule (frozen, PL 2026-10-02): a tool is projected on a channel
     it declares when at least one of its actions has a grant for that action's
     kind; a ``special`` tool (no actions: ``access_poll``) when the client
-    holds any grant in the tool's cluster.
+    holds any grant in the tool's cluster. "Grant" is ``granted``: for a
+    system cluster the MK declaration (holder + channel), never the stored
+    entry; with an unreadable declaration nothing.
     """
 
     def __init__(
@@ -600,6 +670,40 @@ class CapabilityProjection:
         self._kinds = MappingProxyType(
             {cluster: MappingProxyType(dict(by_action)) for cluster, by_action in kinds.items()}
         )
+        # Read once from the store this projection holds; the declaration is
+        # code (immutable), so there is nothing to re-read per call.
+        self._system = system_grants_from_store(store)
+
+    @property
+    def system_grants(self) -> Optional[Mapping[str, SystemGrant]]:
+        """``{cluster: SystemGrant}``; ``None`` when unreadable (fail closed)."""
+        return self._system
+
+    def system_clusters(self) -> frozenset[str]:
+        """The system clusters (empty when the declaration is unreadable)."""
+        return frozenset(self._system or ())
+
+    def grantable_clusters(self) -> tuple[str, ...]:
+        """The declared clusters an operator may grant, sorted: every one but
+        a system cluster; none when the system declaration is unreadable."""
+        if self._system is None:
+            return ()
+        return tuple(c for c in self.clusters() if c not in self._system)
+
+    def granted(self, client: Any, cluster: str, channel: str) -> Mapping[str, str]:
+        """``{kind: mode}`` the viable ``client`` holds in ``cluster`` on
+        ``channel``: for a system cluster its declared kinds iff ``client`` is
+        the holder and ``channel`` the declared channel (else nothing), with
+        ``client.grants`` never read; for any other cluster the stored grants.
+        Nothing at all when the system declaration is unreadable."""
+        if self._system is None:
+            return _NOTHING_GRANTED
+        system = self._system.get(cluster)
+        if system is not None:
+            if client.client_id == system.holder and channel == system.channel:
+                return system.kinds
+            return _NOTHING_GRANTED
+        return client.grants.get(cluster, _NOTHING_GRANTED)
 
     def kind_map(self) -> Mapping[str, Mapping[str, str]]:
         """``action_kinds[cluster] = {action: kind}`` for every cluster."""
@@ -629,7 +733,7 @@ class CapabilityProjection:
         for desc in self._descriptors.values():
             if channel not in desc.channels:
                 continue
-            granted = client.grants.get(desc.cluster, {})
+            granted = self.granted(client, desc.cluster, channel)
             if desc.special:
                 visible = any(mode in _MODES for mode in granted.values())
             else:
@@ -664,6 +768,11 @@ def compose_capability_gate(
         session_request_store=session_request_store, session_manager=session_manager,
         action_kinds=action_kinds,
     )
+    if not gate.system_policy_available:
+        logger.warning(
+            "capability gate: the store's system-permission declaration is "
+            "unreadable; every capability is denied (fail closed)"
+        )
     try:
         issues = gate.grant_issues()
     except Exception as e:  # noqa: BLE001 - diagnostic only, never fatal

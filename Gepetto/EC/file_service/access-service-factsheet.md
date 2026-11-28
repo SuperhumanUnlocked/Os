@@ -343,7 +343,7 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 
 ### Governed Observer actions: `observer_control` (BL-192 AP-6b)
 
-The Os page reaches the Observer only through S1, never through `/m2` and never browser → Observer: operator route → capability gate with the MK grant → the `observer_control` executor → the Observer's control pipe.
+The Os page reaches the Observer only through S1, never through `/m2` and never browser → Observer: operator route → capability gate with the MK system permission → the `observer_control` executor → the Observer's control pipe.
 
 - **Routes** (`adapters/http_endpoints_ops_observer.py`, mounted in both HTTP apps):
   - `POST /ops/observer/request-scan`, body `{scope, mode}`;
@@ -361,7 +361,7 @@ The Os page reaches the Observer only through S1, never through `/m2` and never 
 
 - **Composition** (`adapters/http_adapter.compose_http_router`): the HTTP composition registers the executor (Caddy port from the typed config) and injects its kinds (`ACTION_KINDS`: one kind per action, `request_scan` and `configure_schedule`) through `OperationRouter.compose(..., extra_action_kinds=)`. The MCP composition gets neither, so MCP decides these actions `unknown_action`.
 - **Exposure:** the catalog entries are on no channel (MCP and Worker: `not-exposed`) and have no fileops route; HTTP exposure is `operator-route`.
-- **Grant:** `internal_0` holds `observer_control` `{request_scan: auto, configure_schedule: auto}`: in a new database by the seed and the authz manifest, in an existing one by an operator grant. The Governance view renders the cluster from `grant_vocabulary` like `file_access`. A mode other than `auto` is refused by the generic route (`unsupported_action`, 409).
+- **Permission:** `observer_control` is an MK system permission (BL-194): `internal_0` may run `request_scan` and `configure_schedule` (`auto`) on the HTTP channel. The gate decides from the MK declaration only. A stored `clients.grants` entry, such as the one the seed still writes, neither allows nor denies. The cluster is not in `grant_vocabulary`, so `/ops/clients` grant writes for it answer 400 `undeclared_cluster`.
 
 **The executor** (`observer_control_executor.py`, `ObserverControlExecutor`):
 
