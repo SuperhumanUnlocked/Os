@@ -28,7 +28,9 @@ entry neither allows nor denies. The branch sits after kind resolution and
 client viability, so it grants no client-wide privilege. A store whose
 declaration cannot be read (no accessor, or not a valid declaration) fails
 closed: no cluster is granted, because no stored grant may be consulted for a
-cluster that might be a system one.
+cluster that might be a system one. A declaration with no permission at all
+is invalid too (it would turn a system cluster back into an ordinary one).
+``system_policy_reason`` names the failed check.
 
 Beside the gate, ``CapabilityProjection`` (BL-165 D3, AP-4) answers what a
 client may SEE per channel -- ``resolve_capabilities(client_id, channel)`` from
@@ -186,32 +188,60 @@ class SystemGrant:
     channel: str
 
 
-def system_grants_from_store(store: Any) -> Optional[Mapping[str, SystemGrant]]:
-    """The MK system-permission declaration as ``{cluster: SystemGrant}``, read
-    through the store's ``code_declared_system_permissions()``; ``None`` when
-    it cannot be read or is not a valid declaration (no accessor, not a tuple,
-    a non-string id, an empty or non-``auto`` kind map, a repeated cluster).
-    Never raises: the caller fails closed on ``None``."""
+_DECLARATION_ACCESSOR = "code_declared_system_permissions"
+
+
+def _is_id(value: object) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def read_system_grants(
+    store: Any,
+) -> tuple[Optional[Mapping[str, SystemGrant]], Optional[str]]:
+    """The MK system-permission declaration, read through the store's
+    ``code_declared_system_permissions()``: ``({cluster: SystemGrant}, None)``
+    when valid, else ``(None, reason)`` -- ``reason`` names the check that
+    failed (and the cluster, where one applies). Invalid: no accessor, the
+    accessor raises, not a tuple, no permission at all, a non-string id, an
+    empty or non-``auto`` kind map, a repeated cluster. Never raises: the
+    caller fails closed on ``None``."""
+    accessor = getattr(store, _DECLARATION_ACCESSOR, None)
+    if accessor is None:
+        return None, f"the store has no {_DECLARATION_ACCESSOR}()"
     try:
-        declared = store.code_declared_system_permissions()
-    except Exception:  # noqa: BLE001 - any failure to read is "unavailable"
-        return None
+        declared = accessor()
+    except Exception as e:  # noqa: BLE001 - any failure to read is "unavailable"
+        return None, f"{_DECLARATION_ACCESSOR}() raised {type(e).__name__}: {e}"
     if not isinstance(declared, tuple):
-        return None
+        return None, f"the declaration is a {type(declared).__name__}, not a tuple"
+    if not declared:
+        return None, "the declaration declares no system permission"
     grants: dict[str, SystemGrant] = {}
-    for permission in declared:
+    for index, permission in enumerate(declared):
         cluster = getattr(permission, "cluster", None)
-        holder = getattr(permission, "holder", None)
-        channel = getattr(permission, "channel", None)
+        if not _is_id(cluster):
+            return None, f"permission #{index} has no cluster id"
+        for name in ("holder", "channel"):
+            if not _is_id(getattr(permission, name, None)):
+                return None, f"cluster {cluster!r}: no {name}"
+        if cluster in grants:
+            return None, f"cluster {cluster!r} is declared twice"
         kinds = getattr(permission, "kinds", None)
-        if not all(isinstance(v, str) and v for v in (cluster, holder, channel)):
-            return None
-        if not isinstance(kinds, Mapping) or not kinds or cluster in grants:
-            return None
-        if not all(isinstance(k, str) and k and mode == MODE_AUTO for k, mode in kinds.items()):
-            return None
-        grants[cluster] = SystemGrant(holder, MappingProxyType(dict(kinds)), channel)
-    return MappingProxyType(grants)
+        if not isinstance(kinds, Mapping) or not kinds:
+            return None, f"cluster {cluster!r}: no kinds"
+        for kind, mode in kinds.items():
+            if not _is_id(kind):
+                return None, f"cluster {cluster!r}: a kind is not an id ({kind!r})"
+            if mode != MODE_AUTO:
+                return None, f"cluster {cluster!r}: kind {kind!r} has mode {mode!r}, not 'auto'"
+        grants[cluster] = SystemGrant(
+            permission.holder, MappingProxyType(dict(kinds)), permission.channel)
+    return MappingProxyType(grants), None
+
+
+def system_grants_from_store(store: Any) -> Optional[Mapping[str, SystemGrant]]:
+    """``read_system_grants`` without the reason: ``None`` when invalid."""
+    return read_system_grants(store)[0]
 
 
 def grant_declaration_issues(
@@ -636,6 +666,12 @@ class CapabilityGate:
         (False: every capability is denied, fail closed)."""
         return self._projection.system_grants is not None
 
+    @property
+    def system_policy_reason(self) -> Optional[str]:
+        """Why the declaration is unavailable (the failed check); ``None``
+        when it is available."""
+        return self._projection.system_policy_reason
+
 
 class CapabilityProjection:
     """What a client may SEE per channel (BL-165 D3) -- the one projection
@@ -672,12 +708,17 @@ class CapabilityProjection:
         )
         # Read once from the store this projection holds; the declaration is
         # code (immutable), so there is nothing to re-read per call.
-        self._system = system_grants_from_store(store)
+        self._system, self._system_reason = read_system_grants(store)
 
     @property
     def system_grants(self) -> Optional[Mapping[str, SystemGrant]]:
         """``{cluster: SystemGrant}``; ``None`` when unreadable (fail closed)."""
         return self._system
+
+    @property
+    def system_policy_reason(self) -> Optional[str]:
+        """The failed check when ``system_grants`` is ``None``, else ``None``."""
+        return self._system_reason
 
     def system_clusters(self) -> frozenset[str]:
         """The system clusters (empty when the declaration is unreadable)."""
@@ -771,7 +812,8 @@ def compose_capability_gate(
     if not gate.system_policy_available:
         logger.warning(
             "capability gate: the store's system-permission declaration is "
-            "unreadable; every capability is denied (fail closed)"
+            "unreadable (%s); every capability is denied (fail closed)",
+            gate.system_policy_reason,
         )
     try:
         issues = gate.grant_issues()

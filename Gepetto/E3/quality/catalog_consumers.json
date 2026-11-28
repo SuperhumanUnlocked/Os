@@ -9434,6 +9434,7 @@
     "Gepetto/EC/router/tests/test_api_clients.py",
     "Gepetto/EC/router/tests/test_dto_factory.py",
     "Gepetto/M2/policy/tests/test_capability_gate.py",
+    "Gepetto/M2/tests/test_execution_router.py",
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_store.py",
     "Gepetto/MK/governance/tests/test_tooling.py"

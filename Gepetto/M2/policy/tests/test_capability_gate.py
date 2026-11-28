@@ -473,7 +473,7 @@ def test_startup_check_failure_is_one_warning_not_a_crash(env, caplog):
 
 def test_the_gate_reads_the_declaration_from_its_store(env):
     gate = env["gate"]
-    assert gate.system_policy_available
+    assert gate.system_policy_available and gate.system_policy_reason is None
     assert dict(gate.projection.system_grants) == {
         "observer_control": cg.SystemGrant(
             holder="internal_0",
@@ -515,19 +515,29 @@ def _permission(**overrides):
     return type("P", (), fields)()
 
 
-@pytest.mark.parametrize("declared", [
-    pytest.param(_ABSENT, id="no-accessor"),
-    pytest.param(RuntimeError("policy gone"), id="accessor-raises"),
-    pytest.param([_permission()], id="not-a-tuple"),
-    pytest.param((_permission(kinds={"request_scan": "session"}),), id="non-auto-mode"),
-    pytest.param((_permission(kinds={}),), id="no-kinds"),
-    pytest.param((_permission(holder=None),), id="no-holder"),
-    pytest.param((_permission(), _permission()), id="repeated-cluster"),
+# (declaration the store hands out, the reason the gate names)
+@pytest.mark.parametrize("declared, reason", [
+    pytest.param(_ABSENT, "the store has no code_declared_system_permissions()",
+                 id="no-accessor"),
+    pytest.param(RuntimeError("policy gone"),
+                 "code_declared_system_permissions() raised RuntimeError: policy gone",
+                 id="accessor-raises"),
+    pytest.param([_permission()], "the declaration is a list, not a tuple", id="not-a-tuple"),
+    pytest.param((), "the declaration declares no system permission", id="empty"),
+    pytest.param((_permission(kinds={"request_scan": "session"}),),
+                 "cluster 'observer_control': kind 'request_scan' has mode 'session', not 'auto'",
+                 id="non-auto-mode"),
+    pytest.param((_permission(kinds={}),), "cluster 'observer_control': no kinds", id="no-kinds"),
+    pytest.param((_permission(holder=None),), "cluster 'observer_control': no holder",
+                 id="no-holder"),
+    pytest.param((_permission(), _permission()), "cluster 'observer_control' is declared twice",
+                 id="repeated-cluster"),
 ])
-def test_an_unreadable_declaration_fails_closed(env, caplog, declared):
+def test_an_unreadable_declaration_fails_closed(env, caplog, declared, reason):
     """No stored grant is consulted for a cluster that might be a system one:
-    with the declaration unreadable nothing is granted, projected or
-    grantable -- one warning, no start refusal."""
+    with the declaration unreadable -- an empty one included, which would make
+    observer_control an ordinary cluster again -- nothing is granted, projected
+    or grantable; one warning naming the failed check, no start refusal."""
     _set(env, A, "read", "auto")
     env["tooling"].set_workspace_root("internal_0", str(env["ws"]), actor="t")
     _store_grants(env["gov"], "internal_0", {
@@ -544,8 +554,9 @@ def test_an_unreadable_declaration_fails_closed(env, caplog, declared):
             manifest=MANIFEST, action_kinds=kinds,
         )
     assert not gate.system_policy_available
+    assert gate.system_policy_reason == reason
     assert [r.getMessage() for r in caplog.records if r.name == cg.__name__] == [
-        "capability gate: the store's system-permission declaration is unreadable; "
+        f"capability gate: the store's system-permission declaration is unreadable ({reason}); "
         "every capability is denied (fail closed)"]
     for client, action in ((A, "read"), ("internal_0", "read"), ("internal_0", "request_scan")):
         denial = gate.precheck(client, action, channel="http")
