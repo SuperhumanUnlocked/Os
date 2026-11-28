@@ -52,6 +52,7 @@ from .store import (
     require_existing_governance,
     require_governance_schema,
 )
+from .system_permissions import is_system_cluster
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +135,26 @@ class ClientCreationRefused(TopologyError):
         self.verdict = verdict
 
 
+# The reason a system-cluster grant entry is refused (a finding's reason and
+# the refusal's message).
+SYSTEM_MANAGED = "system-managed (system_permissions); no ordinary grant path writes it"
+
+
+class SystemClusterRefused(TopologyError):
+    """An ordinary grant path was handed an entry of a system cluster
+    (``system_permissions``); nothing was written. ``cluster`` names it."""
+
+    def __init__(self, cluster: str, *, operation: str):
+        super().__init__(f"{operation} refused: cluster {cluster!r} is {SYSTEM_MANAGED}")
+        self.cluster = cluster
+
+
+def refuse_system_cluster(cluster: object, *, operation: str) -> None:
+    """Raise ``SystemClusterRefused`` iff ``cluster`` is a system cluster."""
+    if is_system_cluster(cluster):
+        raise SystemClusterRefused(cast(str, cluster), operation=operation)
+
+
 # The Bootstrap-Admin slot: never created, cleared, deactivated or made visible
 # by the tooling (``clear_slot``, ``deactivate_client``, ``set_visible``).
 _BOOTSTRAP_SLOT = "internal_0"
@@ -183,7 +204,9 @@ def validate_new_client(client: NewClient, role: object) -> ClientVerdict:
     atomic-create invariant of ``create_client`` (``identity``), the setters'
     text rule, the role shape of ``authz_manifest.load_manifest``, and the
     flags against the role as C2 compares them. The Bootstrap-Admin slot is
-    never created here (it is the tooling's protected slot).
+    never created here (it is the tooling's protected slot). A role grant of
+    a system cluster (``system_permissions``) is a finding: no new client
+    receives one.
     """
     cid = client.client_id
     findings: list[ClientFinding] = []
@@ -218,6 +241,10 @@ def validate_new_client(client: NewClient, role: object) -> ClientVerdict:
         if not isinstance(value, bool):
             findings.append(ClientFinding(name, f"must be a bool, got {value!r}"))
     findings += _role_findings(cid, role, flags)
+    role_grants = role.get("grants") if isinstance(role, dict) else None
+    if isinstance(role_grants, dict):
+        findings += [ClientFinding(f"grants.{cluster}", SYSTEM_MANAGED)
+                     for cluster in role_grants if is_system_cluster(cluster)]
     verdict = ClientVerdictKind.CREATE_INVALID if findings else ClientVerdictKind.CREATE_VALID
     return ClientVerdict(cid, verdict, tuple(findings))
 
@@ -489,11 +516,13 @@ class GovernanceTooling:
         must be non-empty, unpadded strings. ``mode`` must be a ``GrantMode``
         member or value -- anything else raises ``ValueError`` before any read.
         Re-writing the current mode is idempotent but still stamps the audit
-        trail, like every other setter.
+        trail, like every other setter. A system cluster (``system_permissions``)
+        raises ``SystemClusterRefused`` before any read.
         """
         self._require_nonempty_actor(actor)
         _require_id(cluster, "cluster")
         _require_id(kind, "kind")
+        refuse_system_cluster(cluster, operation="set_grant")
         mode_value = GrantMode(mode).value
         self._require_existing_client(client_id)
 
@@ -518,11 +547,14 @@ class GovernanceTooling:
         absent cluster key always means "not granted". Every client's grants are
         revocable, ``internal_0`` included (BL-165 v1.2, PL R5): bootstrap
         self-lockout protection lives on ``governance_authorized`` /
-        ``registry_authorized``, not on capability grants.
+        ``registry_authorized``, not on capability grants. A system cluster
+        (``system_permissions``) is not a capability grant of the client: it
+        raises ``SystemClusterRefused`` before any read.
         """
         self._require_nonempty_actor(actor)
         _require_id(cluster, "cluster")
         _require_id(kind, "kind")
+        refuse_system_cluster(cluster, operation="revoke_grant")
         self._require_existing_client(client_id)
 
         def _revoke(grants: dict[str, dict[str, str]]) -> bool:
@@ -1041,9 +1073,10 @@ class GovernanceTooling:
     ) -> bool:
         """Read-modify-write of one client's ``grants`` under ``BEGIN IMMEDIATE``
         (no lost update against a concurrent writer). ``mutate`` edits a plain
-        copy and returns whether to write. Unreadable stored grants are
-        replaced -- a write repairs them; the store already treats them as not
-        granted."""
+        copy and returns whether to write, so every entry it does not touch,
+        a stored system-cluster entry included, is written back unchanged.
+        Unreadable stored grants are replaced -- a write repairs them; the store
+        already treats them as not granted."""
         with closing(open_governance(self._db_path, write=True)) as conn:
             try:
                 conn.execute("BEGIN IMMEDIATE")

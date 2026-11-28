@@ -29,6 +29,13 @@ Contract:
     starts (``classify_grant_slots`` + ``select_grant_targets``). An occupied
     client keeps its operator-granted runtime grants unless the operator asks
     for an explicit reset.
+  * A system cluster (``system_permissions``) is policy, never manifest intent:
+    a role granting one is refused (``SystemClusterRefused``) before any write
+    by ``apply_authz_manifest`` and by the topology plan. ``load_manifest``
+    itself still accepts such a role, because it also reads the manifests of
+    other trees (release handoff), whose history may carry one. A stored entry
+    of a system cluster is never revoked or rewritten here: apply only sets the
+    entries the manifest names.
 """
 from __future__ import annotations
 
@@ -37,11 +44,11 @@ from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Optional, cast
 
 from .models import GrantsParseError, grants_to_json, parse_grants
 from .store import MKStore
-from .tooling import GovernanceTooling
+from .tooling import GovernanceTooling, refuse_system_cluster
 
 # Tracked manifest sits beside this module.
 _MODULE_DIR = Path(__file__).resolve().parent
@@ -128,6 +135,15 @@ def validate_role(client_id: str, role: object) -> None:
         ) from e
 
 
+def refuse_system_grants(manifest: Mapping[str, object], *, operation: str) -> None:
+    """Raise ``SystemClusterRefused`` for the first role grant of a system
+    cluster (manifest order); reads and writes nothing. A role without
+    ``grants`` (an unvalidated caller dict) grants nothing."""
+    for role in cast(Mapping[str, Mapping[str, object]], manifest["roles"]).values():
+        for cluster in cast(Mapping[str, object], role.get(_GRANTS_KEY) or {}):
+            refuse_system_cluster(cluster, operation=operation)
+
+
 def role_columns(role: Mapping[str, object]) -> dict[str, bool]:
     """The authz column values a valid ``role`` declares (the C2 expectation:
     ``consistency_checks.RequiredRowCheck`` compares each column to it)."""
@@ -212,8 +228,10 @@ def apply_authz_manifest(
     the client is in ``grant_targets`` (computed by the caller before any write;
     this function never decides occupancy), through
     ``GovernanceTooling.set_grant`` per entry (mode overwritten, other grants
-    untouched, nothing revoked).
+    untouched, nothing revoked). A role grant of a system cluster raises
+    ``SystemClusterRefused`` before the first write.
     """
+    refuse_system_grants(manifest, operation="apply_authz_manifest")
     warnings: list[str] = []
     roles: dict = manifest["roles"]
 

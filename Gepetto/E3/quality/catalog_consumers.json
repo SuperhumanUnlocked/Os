@@ -9139,6 +9139,7 @@
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
     "Gepetto/MK/governance/store.py",
+    "Gepetto/MK/governance/system_permissions.py",
     "Gepetto/MK/governance/testing.py",
     "Gepetto/MK/governance/tooling.py",
     "Gepetto/MK/governance/topology_apply.py",
@@ -9245,6 +9246,7 @@
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
     "Gepetto/MK/governance/store.py",
+    "Gepetto/MK/governance/system_permissions.py",
     "Gepetto/MK/governance/testing.py",
     "Gepetto/MK/governance/tooling.py",
     "Gepetto/MK/governance/topology_apply.py",
@@ -9348,6 +9350,7 @@
     "Gepetto/MK/governance/tests/test_client_creation.py",
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/MK/governance/tests/test_reconstruction_sweep.py",
+    "Gepetto/MK/governance/tests/test_tooling.py",
     "Gepetto/MK/governance/tests/test_topology_apply.py",
     "Gepetto/MK/governance/tests/test_topology_plan.py"
    ]
@@ -9418,6 +9421,7 @@
     "Gepetto/MK/governance/cli.py",
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/store.py",
+    "Gepetto/MK/governance/system_permissions.py",
     "Gepetto/MK/governance/tooling.py",
     "Gepetto/MK/governance/topology_apply.py"
    ],
@@ -9493,6 +9497,15 @@
     "Gepetto/persistence/tests/test_lane_reset.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
     "Gepetto/persistence/tests/test_reference_intake.py"
+   ]
+  },
+  "Gepetto/MK/governance/system_permissions.py": {
+   "production": [
+    "Gepetto/MK/governance/tooling.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/MK/governance/tests/test_tooling.py"
    ]
   },
   "Gepetto/MK/governance/testing.py": {
@@ -9726,6 +9739,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/MK/governance/tests/test_tooling.py",
     "Gepetto/MK/governance/tests/test_topology_apply.py",
     "Gepetto/MK/governance/tests/test_topology_plan.py"
    ]
@@ -9741,6 +9755,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/MK/governance/tests/test_tooling.py",
     "Gepetto/MK/governance/tests/test_topology_apply.py",
     "Gepetto/MK/governance/tests/test_topology_local.py",
     "Gepetto/MK/governance/tests/test_topology_plan.py"
@@ -9988,6 +10003,7 @@
     "Gepetto/MK/governance/consistency_checks.py",
     "Gepetto/MK/governance/reconstruction_oracle.py",
     "Gepetto/MK/governance/store.py",
+    "Gepetto/MK/governance/system_permissions.py",
     "Gepetto/MK/governance/testing.py",
     "Gepetto/MK/governance/tooling.py",
     "Gepetto/MK/governance/topology_apply.py",
@@ -12038,6 +12054,7 @@
     "Gepetto/MK/governance/identity.py",
     "Gepetto/MK/governance/models.py",
     "Gepetto/MK/governance/store.py",
+    "Gepetto/MK/governance/system_permissions.py",
     "Gepetto/MK/governance/testing.py",
     "Gepetto/MK/governance/tooling.py",
     "Gepetto/MK/governance/topology_local.py",

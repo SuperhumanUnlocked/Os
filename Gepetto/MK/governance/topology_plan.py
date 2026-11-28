@@ -28,6 +28,7 @@ from .authz_manifest import (
     _BOOTSTRAP_PROTECTED,
     _GRANTS_KEY,
     _ROLE_TO_COLUMN,
+    refuse_system_grants,
 )
 from .identity import BindingKind, BindingSpec, LifecycleStatus
 from .topology_local import ClientTopology, TopologyClient
@@ -148,8 +149,11 @@ def build_topology_plan(
 
     Consumes already-parsed structures (the same objects apply loads) -- never
     reads a file or a store. Raises ``ValueError`` on a binding kind/status the
-    contract doesn't define.
+    contract doesn't define, and ``SystemClusterRefused`` (a ``ValueError``) on a
+    role grant of a system cluster (``system_permissions``): a system cluster is
+    never a grant intent.
     """
+    refuse_system_grants(authz_manifest, operation="build_topology_plan")
     clients = tuple(
         ClientProvision(
             client_id=c.client_id,

@@ -47,8 +47,10 @@ def _authz(db_path: Path, client_id: str) -> tuple[int, int, int]:
 
 
 _DEFAULT = {"file_access": {"read": "session", "write": "confirmation"}}
-# internal_0's manifest grants: the R3 default plus (BL-192 AP-6b) the Observer
-# control grants the operator UI acts with.
+# internal_0's stored grants after apply: the manifest's R3 default plus the
+# seed's Observer control entry (BL-192 AP-6b), inert history since BL-194 B0-1 --
+# a system cluster the manifest never names, so apply (reset included) neither
+# revokes nor rewrites it.
 _INTERNAL_0 = {**_DEFAULT, "observer_control": {"configure_schedule": "auto", "request_scan": "auto"}}
 
 

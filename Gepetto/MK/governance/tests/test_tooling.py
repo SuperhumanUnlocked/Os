@@ -9,11 +9,13 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
 from Gepetto.MK.governance import store as store_mod
 from Gepetto.MK.governance import tooling as tooling_mod
+from Gepetto.MK.governance.authz_manifest import apply_authz_manifest
 from Gepetto.MK.governance.identity import (
     BindingKind,
     BindingSpec,
@@ -22,6 +24,11 @@ from Gepetto.MK.governance.identity import (
 )
 from Gepetto.MK.governance.models import GrantMode
 from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.system_permissions import (
+    SYSTEM_PERMISSIONS,
+    SystemPermission,
+    is_system_cluster,
+)
 from Gepetto.MK.governance.tests.test_store import (
     entries,
     marked_governance,
@@ -30,9 +37,15 @@ from Gepetto.MK.governance.tests.test_store import (
 )
 from Gepetto.MK.governance.tooling import (
     _AUTHZ_FLAGS,
+    SYSTEM_MANAGED,
+    ClientCreationRefused,
     GovernanceTooling,
+    NewClient,
+    SystemClusterRefused,
     TopologyError,
 )
+from Gepetto.MK.governance.topology_apply import apply_topology
+from Gepetto.MK.governance.topology_local import ClientTopology
 from Gepetto.persistence import state_root
 from Gepetto.persistence.tests.test_state_root import mark_state_root
 
@@ -73,6 +86,9 @@ def read_row(seeded_db_path):
 # The R3 default (the retired flags at 0/0), as stored text and parsed.
 DEFAULT = {"file_access": {"read": "session", "write": "confirmation"}}
 DEFAULT_TEXT = '{"file_access":{"read":"session","write":"confirmation"}}'
+# The Observer control entry the seed gives internal_0 (BL-192 AP-6b): a system
+# cluster since BL-194 B0-1, kept as inert history.
+SEEDED_OBSERVER = {"configure_schedule": "auto", "request_scan": "auto"}
 
 
 def _grants(row: dict) -> dict:
@@ -189,7 +205,10 @@ class TestSetGrant:
 
     def test_internal_0_may_be_remoded(self, tooling, read_row):
         tooling.set_grant("internal_0", "file_access", "write", "auto", actor="op")
-        assert _grants(read_row("internal_0"))["file_access"]["write"] == "auto"
+        grants = _grants(read_row("internal_0"))
+        assert grants["file_access"]["write"] == "auto"
+        # The seed's system-cluster entry is inert history: kept as stored.
+        assert grants["observer_control"] == SEEDED_OBSERVER
 
     def test_unreadable_stored_grants_are_replaced(self, tooling, read_row, seeded_db_path):
         with closing(sqlite3.connect(seeded_db_path)) as conn:
@@ -227,6 +246,7 @@ class TestRevokeGrant:
         assert tooling.revoke_grant("internal_0", "file_access", "read", actor="op") is True
         after = read_row("internal_0")
         assert "read" not in _grants(after).get("file_access", {})
+        assert _grants(after)["observer_control"] == SEEDED_OBSERVER
         assert after["governance_authorized"] == before["governance_authorized"] == 1
         assert after["registry_authorized"] == before["registry_authorized"]
 
@@ -237,6 +257,71 @@ class TestRevokeGrant:
     def test_unknown_slot_rejected(self, tooling):
         with pytest.raises(TopologyError):
             tooling.revoke_grant("external_9", "file_access", "read", actor="op")
+
+
+# ==========================================================================
+# System permissions (BL-194 B0-1)
+# ==========================================================================
+
+# A role that grants nothing but the system cluster; its flags differ from the
+# fixture's internal_2 so a write before the refusal would show.
+_SYSTEM_ROLE = {"required": False, "worker": False, "governance": False, "registry": True,
+                "grants": {"observer_control": {"request_scan": "auto"}}}
+_SYSTEM_MANIFEST = {"version": 1, "roles": {"internal_2": _SYSTEM_ROLE}}
+
+
+def _store_rows(db) -> list[list[tuple]]:
+    with closing(sqlite3.connect(db)) as conn:
+        return [
+            conn.execute("SELECT * FROM clients ORDER BY client_id").fetchall(),
+            conn.execute("SELECT * FROM client_bindings ORDER BY client_id, binding_kind, "
+                         "binding_value").fetchall(),
+        ]
+
+
+def _create_new_client(db) -> None:
+    client = NewClient("external_9", ClientKind.EXTERNAL,
+                       (BindingSpec(BindingKind.PROCESS_ANCHOR, "a-e9"),),
+                       registry_authorized=True)
+    GovernanceTooling(db).create_new_client(client, _SYSTEM_ROLE, actor="op")
+
+
+class TestSystemPermissions:
+
+    def test_observer_control_is_the_one_system_permission(self):
+        assert SYSTEM_PERMISSIONS == (SystemPermission(
+            cluster="observer_control", holder="internal_0",
+            kinds={"configure_schedule": "auto", "request_scan": "auto"}, channel="http",
+        ),)
+        assert is_system_cluster("observer_control")
+        assert not is_system_cluster("file_access")
+
+    @pytest.mark.parametrize("write,refusal", [
+        (lambda db: GovernanceTooling(db).set_grant(
+            "internal_2", "observer_control", "request_scan", "auto", actor="op"),
+         SystemClusterRefused),
+        (lambda db: GovernanceTooling(db).revoke_grant(
+            "internal_0", "observer_control", "request_scan", actor="op"),
+         SystemClusterRefused),
+        (_create_new_client, ClientCreationRefused),
+        (lambda db: apply_authz_manifest(
+            _SYSTEM_MANIFEST, store=MKStore(db), tooling=GovernanceTooling(db),
+            grant_targets=frozenset({"internal_2"})),
+         SystemClusterRefused),
+        (lambda db: apply_topology(
+            ClientTopology(1, (), False, Path("client_topology.local.json")),
+            store=MKStore(db), tooling=GovernanceTooling(db), manifest=_SYSTEM_MANIFEST,
+            reset_grants=True),
+         SystemClusterRefused),
+    ], ids=["set_grant", "revoke_grant", "create_new_client", "apply_authz_manifest",
+            "apply_topology"])
+    def test_every_ordinary_writer_refuses_and_writes_nothing(
+            self, seeded_db_path, write, refusal):
+        before = _store_rows(seeded_db_path)
+        with pytest.raises(refusal) as exc:
+            write(seeded_db_path)
+        assert "observer_control" in str(exc.value) and SYSTEM_MANAGED in str(exc.value)
+        assert _store_rows(seeded_db_path) == before
 
 
 # ==========================================================================
