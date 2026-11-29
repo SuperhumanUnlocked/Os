@@ -1206,6 +1206,88 @@ async function withFetch(stub, fn) {
   try { return await fn(); } finally { globalThis.fetch = saved; }
 }
 
+test('BL202 AP-4a: Router release read uses only the paired base and forwards request controls and JSON', async () => {
+  const { RouterClient } = await smokeImport('../services/router-client.js');
+  const signal = new AbortController().signal;
+  const cases = [
+    [new RouterClient(), undefined, { kind: 'development', tag: null, rehearsal: null }],
+    [new RouterClient({ config: { clientId: 'c', services: { router: { primary: { baseUrl: '/router' } } } } }),
+      { signal }, { kind: 'release', tag: 'v1.8.0', rehearsal: true }],
+  ];
+  for (const [client, options, payload] of cases) {
+    const calls = [];
+    await withFetch(async (url, init) => {
+      calls.push([url, init]);
+      return { ok: true, json: async () => payload };
+    }, async () => {
+      assert.equal(calls.length, 0, 'construction makes no automatic request');
+      assert.equal(await client.getOsRelease(options), payload, 'successful JSON is returned unchanged');
+    });
+    assert.deepEqual(calls, [['/router/api/release', {
+      method: 'GET', headers: { 'Content-Type': 'application/json', 'X-Client-Id': client.clientId },
+      cache: 'no-store', redirect: 'error', signal: options?.signal,
+    }]]);
+  }
+  // Payload validation belongs to the future shell owner, not the transport.
+  const unvalidated = { legacy: 'not a D3 payload' };
+  await withFetch(async () => ({ ok: true, json: async () => unvalidated }), async () => {
+    assert.equal(await new RouterClient().getOsRelease(), unvalidated);
+  });
+});
+
+test('BL202 AP-4a: ineligible Router bases never fetch identity and retain other configured-base methods', async () => {
+  const { RouterClient } = await smokeImport('../services/router-client.js');
+  await withFetch(() => { assert.fail('ineligible identity read reached fetch'); }, async () => {
+    for (const baseUrl of ['https://foreign.example/router', '//foreign.example/router', '/router/',
+      '/Router', '/other', ' /router', '/router?x=1', '/router#x', 42]) {
+      const client = new RouterClient({ config: { services: { router: { primary: { baseUrl } } } } });
+      assert.deepEqual(await client.getOsRelease({ signal: new AbortController().signal }),
+        { kind: 'unknown', tag: null, rehearsal: null });
+    }
+    const client = new RouterClient();
+    client.baseUrl = '';
+    assert.deepEqual(await client.getOsRelease(), { kind: 'unknown', tag: null, rehearsal: null });
+  });
+  const client = new RouterClient({ config: { services: { router: { primary: { baseUrl: '/other' } } } } });
+  const calls = [];
+  await withFetch(async (url) => {
+    calls.push(url);
+    return { ok: true, json: async () => ({ status: 'healthy' }) };
+  }, async () => {
+    assert.deepEqual(await client.health(), { status: 'healthy' });
+    assert.deepEqual(await client.listModels(), { status: 'healthy' });
+  });
+  assert.deepEqual(calls, ['/other/api/health', '/other/api/models']);
+  assert.deepEqual(client.getRouterInfo(), { name: 'Router', contract: 'vnext' });
+});
+
+test('BL202 AP-4a: Router release HTTP, network, JSON and abort failures reject without retries', async () => {
+  const { RouterClient } = await smokeImport('../services/router-client.js');
+  const client = new RouterClient();
+  let calls = 0;
+  await withFetch(async () => {
+    calls += 1;
+    return { ok: false, status: 404, json: () => assert.fail('failed HTTP response was parsed') };
+  }, () => assert.rejects(client.getOsRelease(), /HTTP 404/));
+  const network = new TypeError('network unavailable');
+  const parsing = new SyntaxError('invalid JSON');
+  const abort = new DOMException('cancelled', 'AbortError');
+  const controller = new AbortController();
+  controller.abort();
+  for (const [failure, response, signal] of [
+    [network, null, undefined], [parsing, { ok: true, json: async () => { throw parsing; } }, undefined],
+    [abort, null, controller.signal],
+  ]) {
+    await withFetch(async (_url, init) => {
+      calls += 1;
+      assert.equal(init.signal, signal);
+      if (response) return response;
+      throw failure;
+    }, () => assert.rejects(client.getOsRelease({ signal }), (error) => error === failure));
+  }
+  assert.equal(calls, 4, 'one fetch per explicit call, no retries');
+});
+
 test('AP-4c-1 smoke: access-client exports its client and errors and requires config as before', async () => {
   const mod = await smokeImport('../services/access-client.js');
   const { GepettoApiClient } = await smokeImport('../services/api-client.js');

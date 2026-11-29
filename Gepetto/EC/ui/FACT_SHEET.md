@@ -312,9 +312,18 @@ offset below.
 | M2Client | `/m2` | the sole execution path: `execute`, `getExecuteResult` | `js/services/m2-client.js:29`, `:51`, `:121` |
 | HeavyClient | `/router` | Heavy load / stop / refresh / resolve-preview, Ollama lane; `_errorFromResponse` keeps an object `detail` as `.refusal` | `js/services/heavy-client.js:13`, `:44`, `:121`, `:141`, `:160` |
 | RuntimeClient | `/router` | profiles, profile token, heavy status, client status, `deployClientBundle`; no profile write transport | `js/services/runtime-client.js:24`, `:61`, `:101`, `:138`, `:199`; `Gepetto/EC/router/tests/test_runtime_launch_contract.py:66-69` |
-| RouterClient | `/router` | `GET /api/health` | `js/services/router-client.js:16`, `:51` |
+| RouterClient | `/router` | models, health and explicit own-release read | `js/services/router-client.js` |
 | AccessClient | `/access` | pending, sessions, client settings, workspace, `/health`; the two Observer actions `observerRequestScan` / `observerConfigureSchedule` (`POST /ops/observer/request-scan`, `/configure-schedule`), which answer `{httpStatus, body}` on 200, 403, 409, 503 and 500 alike and reject only on another status or no answer | `js/services/access-client.js` |
 | ObserverClient | `http://127.0.0.1:<page port + 820>` | the paired Observer's `/health` (handshake), `/current`, `/batch`, `/schedule`; GET only | `js/services/observer-client.js` |
+
+**Router release read** (`RouterClient.getOsRelease({signal} = {})`): only effective
+baseUrl exactly `/router` may request `GET /api/release`, through the existing
+request wrapper with `cache: 'no-store'`, `redirect: 'error'` and the caller's
+signal. Other bases return `{kind: 'unknown', tag: null, rehearsal: null}` without
+fetching identity. Successful JSON is returned unchanged; HTTP, network, parsing
+and abort failures reject. No automatic invocation, polling, retry, timer or
+persistence. Shell integration and strict payload/display validation are separate
+owners; health/models and their configured-base behavior remain unchanged.
 
 **Observer client rules** (`js/services/observer-client.js`; shapes: Observer FACT_SHEET, "Serving"):
 
