@@ -102,11 +102,11 @@ them. The schema is closed and typed:
   "production_context": { "tools_root": "D:\\Gepetto_Prod\\tools", "instance_root": "D:\\Gepetto_Prod\\instance" },
   "instances": {
     "production": { "port": 8900, "state_dir": "D:\\Gepetto_State\\epoptis\\observer",
-                    "launcher_root": "D:\\Gepetto_Prod\\current", "scratch_dir": "D:\\Temp\\epoptis-observer\\production\\collector" },
+                    "launcher_root": "D:\\Gepetto_Prod\\current", "scratch_dir": "D:\\Gepetto_State\\epoptis\\collector\\production" },
     "lane-1": { "port": 18900, "state_dir": "D:\\Gepetto_Os\\Gepetto\\var\\data\\epoptis\\observer",
-                "launcher_root": "D:\\Gepetto_Os", "scratch_dir": "D:\\Temp\\epoptis-observer\\lane-1\\collector" },
+                "launcher_root": "D:\\Gepetto_Os", "scratch_dir": "D:\\Gepetto_Local\\epoptis-observer\\d580e23db668\\collector" },
     "lane-2": { "port": 28900, "state_dir": "D:\\Gepetto_Os_Worktrees\\lane-2\\Gepetto\\var\\data\\epoptis\\observer",
-                "launcher_root": "D:\\Gepetto_Os_Worktrees\\lane-2", "scratch_dir": "D:\\Temp\\epoptis-observer\\lane-2\\collector" }
+                "launcher_root": "D:\\Gepetto_Os_Worktrees\\lane-2", "scratch_dir": "D:\\Gepetto_Local\\epoptis-observer\\93c1cf08dc25\\collector" }
   }
 }
 ```
@@ -124,6 +124,10 @@ them. The schema is closed and typed:
   `scratch_dir` holds the collector's attempt reports and shared cache; it is never a configured
   root, a `state_dir` or a `launcher_root` or inside one, never shared by two instances, and
   outside `Gepetto/var/data` (gate bracket). A top-level `launcher_root` is an unknown key.
+  On this host (BL-194 B0-E) a lane's is `D:\Gepetto_Local\epoptis-observer\<lane key>\collector`
+  (beside its `bin\` and `target\`, see the lane command), production's
+  `D:\Gepetto_State\epoptis\collector\production`; none lies under `D:\Temp`, which the
+  operator empties. The collector recreates a missing `scratch_dir` on every run.
 - The file is read once at start. There is no reload, overlay, environment override or
   fallback. The Observer neither imports nor reads `Gepetto/config`.
 
@@ -575,7 +579,7 @@ file.
 
 | | Lane (no `release.json` at the root) | Release (`release.json` at the root) |
 |---|---|---|
-| Binary and receipt | `<lane drive>\Temp\epoptis-observer\<12 hex>\x86_64-pc-windows-msvc\release\` | `<release>\Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json`, ordinary tree files listed in `release.files.sha256` |
+| Binary and receipt | `<machine-local root>\epoptis-observer\<12 hex>\bin\` (`D:\Gepetto_Local\...` by default) | `<release>\Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json`, ordinary tree files listed in `release.files.sha256` |
 | `build` | builds (below) | refused, exit 2: a sealed release never builds |
 | `check` / `probe` / `start` / `stop` / `rebuild-state` | the receipt checks below | the same, plus the receipt's `commit` = `release.json`'s `commit`; a refusal names "materialize it again", never `run: build` |
 
@@ -585,11 +589,22 @@ file.
   flags), `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-Clink-arg=/Brepro` (PL ruling H1; no path
   remapping), and `--offline --frozen --target x86_64-pc-windows-msvc`. Two clean builds of one
   commit on this host are byte-identical; the crate's own source paths are relative, dependency
-  paths under `CARGO_HOME` are embedded. The target directory is
-  `<lane drive>\Temp\epoptis-observer\<first 12 hex of sha256(lowercase lane root)>`, outside
-  the repository and short. The caller's environment is restored afterwards. It then writes
-  `epoptis-observer.receipt.json` beside `x86_64-pc-windows-msvc\release\epoptis-observer.exe`,
-  atomically, UTF-8 without BOM. The receipt has exactly these keys:
+  paths under `CARGO_HOME` are embedded. The lane's Observer lives under the machine-local
+  root, the directory that holds `machine-config` (the parent of `-Config`'s directory, so
+  `D:\Gepetto_Local` by default; in a lane `-Config` must lie in a directory named
+  `machine-config`, else every verb refuses with exit 2), in
+  `<machine-local root>\epoptis-observer\<lane key>\` with `<lane key>` = the first 12 hex of
+  sha256(lowercase lane root): `target\` is `CARGO_TARGET_DIR` (disposable, outside the
+  repository, short), `bin\` holds binary and receipt. Nothing lies under a temporary
+  directory (BL-194 B0-E). The caller's environment is restored afterwards. Only after cargo,
+  the lock check and `--version` succeed is the pair promoted: binary and receipt (atomic,
+  UTF-8 without BOM) are written to `bin.staging\`, `bin\` is moved to `bin.previous\`,
+  `bin.staging\` becomes `bin\` and `bin.previous\` is removed. A reader finds the previous
+  pair, no pair, or the new pair, never a mix; any failure before the promotion leaves the
+  previous pair untouched (a `bin\` whose binary still runs cannot be moved: the build fails
+  and keeps it); a failed second move puts the previous pair back. `binary_sha256` is that of
+  the promoted binary, checked again after the move. Every other verb reads only `bin\`: no
+  fallback to cargo's output or an old location. The receipt has exactly these keys:
   - `schema` (1), `crate`, `version` (the binary's `--version` output);
   - `commit` (HEAD) and `dirty`: any porcelain entry under `Gepetto/Epoptis/observer`;
   - `cargo_lock_sha256`, checked unchanged across the build, and `binary_sha256`;
@@ -600,7 +615,8 @@ file.
   checkout (`.git` at the root), on a malformed commit and with any verb other than `build`. It
   places the binary and a schema-1 receipt in the tree (`commit` = the given commit, `dirty` =
   false, `lane_root` = the release directory) and removes its target directory, which belongs to
-  that release root alone.
+  that release root alone: `<tree drive>\Temp\epoptis-observer\<12 hex of the tree root>`,
+  unchanged by B0-E, gone when the build ends; the form reads no machine file.
 - `check` starts and builds nothing: the instance selection and the receipt checks of `start`,
   then `[OK] check: instance=<id> port=<n> binary verified`, exit 0, or the refusal, exit 2.
   MainHost runs it before it opens the Observer pane.

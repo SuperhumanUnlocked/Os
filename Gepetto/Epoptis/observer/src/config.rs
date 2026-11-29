@@ -10,7 +10,7 @@
 //!     "port": 18900,
 //!     "state_dir": "D:\\Gepetto_Os\\Gepetto\\var\\data\\epoptis\\observer",
 //!     "launcher_root": "D:\\Gepetto_Os",
-//!     "scratch_dir": "D:\\Temp\\epoptis-observer\\lane-1\\collector" } }
+//!     "scratch_dir": "D:\\Gepetto_Local\\epoptis-observer\\d580e23db668\\collector" } }
 //! }
 //! ```
 //!

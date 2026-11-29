@@ -485,10 +485,28 @@ def _lc_run(root: Path, *args: str, path_prefix: Path | None = None,
     )
 
 
-def _lc_lane_out_dir(root: Path) -> Path:
+def _lc_lane_config(tmp_path: Path) -> Path:
+    """A machine file path under a scratch machine-local root (never read:
+    `-Instance` names the instance); its root holds the lane's Observer."""
+    return tmp_path / "local" / "machine-config" / "observer.local.json"
+
+
+def _lc_lane_dir(tmp_path: Path, root: Path) -> Path:
+    """`<machine-local root>\\epoptis-observer\\<lane key>` (BL-194 B0-E)."""
     key = hashlib.sha256(str(root).lower().encode("utf-8")).hexdigest()[:12]
-    return Path(os.path.splitdrive(str(root))[0] + "\\") / "Temp" / "epoptis-observer" / key / \
-        "x86_64-pc-windows-msvc" / "release"
+    return tmp_path / "local" / "epoptis-observer" / key
+
+
+def _lc_lane_pair(tmp_path: Path, root: Path, binary: bytes = b"lane observer\n") -> Path:
+    """The lane's bin\\ with a binary and the receipt naming it; returns bin\\."""
+    bin_dir = _lc_lane_dir(tmp_path, root) / "bin"
+    bin_dir.mkdir(parents=True)
+    tree_bin = root / "Gepetto" / "Epoptis" / "observer" / "bin"
+    (bin_dir / "epoptis-observer.exe").write_bytes(binary)
+    doc = json.loads((tree_bin / "epoptis-observer.receipt.json").read_text(encoding="utf-8"))
+    doc["binary_sha256"] = _lc_sha(binary)
+    (bin_dir / "epoptis-observer.receipt.json").write_text(json.dumps(doc), encoding="utf-8")
+    return bin_dir
 
 
 @_LC_SKIP_WINDOWS
@@ -541,13 +559,46 @@ class TestLaneCommandLaneMode:
     """Failure mechanism: release mode leaking into a lane (tree files found
     by a lane without release.json) would run a binary the lane never built."""
 
-    def test_a_lane_ignores_tree_files_and_looks_beside_cargos_output(self, tmp_path):
+    def test_a_lane_ignores_tree_files_and_looks_in_its_bin_directory(self, tmp_path):
         root = _lc_root(tmp_path, release=False)
-        out_dir = _lc_lane_out_dir(root)
-        assert not out_dir.exists()
-        result = _lc_run(root, "check", "-Instance", "lane-1")
+        bin_dir = _lc_lane_dir(tmp_path, root) / "bin"
+        assert not bin_dir.exists()
+        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", str(_lc_lane_config(tmp_path)))
         assert result.returncode == 2, result.stdout + result.stderr
-        assert f"no binary at {out_dir / 'epoptis-observer.exe'}; run: build" in result.stdout
+        assert f"no binary at {bin_dir / 'epoptis-observer.exe'}; run: build" in result.stdout
+
+    def test_check_needs_only_bin_not_the_build_target(self, tmp_path):
+        """Failure mechanism: a check that still looked into cargo's target
+        would fail once the disposable target is removed (BL-194 B0-E)."""
+        root = _lc_root(tmp_path, release=False)
+        bin_dir = _lc_lane_pair(tmp_path, root)
+        assert not (_lc_lane_dir(tmp_path, root) / "target").exists()
+        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", str(_lc_lane_config(tmp_path)))
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"[*] Observer: {bin_dir / 'epoptis-observer.exe'}" in result.stdout
+        assert "[OK] check: instance=lane-1 binary verified" in result.stdout
+
+    def test_a_failed_build_keeps_the_previous_pair(self, tmp_path):
+        """Failure mechanism: a build that wrote into bin\\ before it had a
+        verified binary would leave a broken or mismatched pair behind."""
+        root = _lc_root(tmp_path, release=False)
+        bin_dir = _lc_lane_pair(tmp_path, root)
+        before = {p.name: p.read_bytes() for p in bin_dir.iterdir()}
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        (tools / "rustc.cmd").write_text("@echo rustc 0.0.0-stand-in\r\n", encoding="ascii")
+        (tools / "cargo.cmd").write_text(
+            "@echo off\r\n"
+            'if "%1"=="-V" (echo cargo 0.0.0-stand-in& exit /b 0)\r\n'
+            "exit /b 101\r\n",
+            encoding="ascii",
+        )
+        result = _lc_run(root, "build", "-Config", str(_lc_lane_config(tmp_path)), path_prefix=tools)
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "[FAIL] cargo build exited 101" in result.stdout
+        assert f"[*] Target: {_lc_lane_dir(tmp_path, root) / 'target'}" in result.stdout
+        assert {p.name: p.read_bytes() for p in bin_dir.iterdir()} == before
+        assert sorted(p.name for p in _lc_lane_dir(tmp_path, root).iterdir()) == ["bin"]
 
 
 @_LC_SKIP_WINDOWS

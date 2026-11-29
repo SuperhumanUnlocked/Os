@@ -123,7 +123,7 @@ WORKERBEE_CMD = python_cmdline("Gepetto.EC.workerbee.http_adapter")
 M2_CMD = python_cmdline("Gepetto.M2.service")
 CADDY_CMD = r'"D:\repo\Gepetto\EC\caddy\runtime\caddy.exe" run --config D:\repo\Gepetto\EC\caddy\Caddyfile'
 EPOPTIS_CMD = (
-    r'"D:\Temp\epoptis-observer\0123456789ab\x86_64-pc-windows-msvc\release\epoptis-observer.exe"'
+    r'"D:\Gepetto_Local\epoptis-observer\0123456789ab\bin\epoptis-observer.exe"'
     r" run --config D:\Gepetto_Local\machine-config\observer.local.json --instance lane-1"
 )
 
