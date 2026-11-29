@@ -1551,40 +1551,23 @@ class TestHostGuard:
         body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
         return start["status"], json.loads(body)
 
-    # (Host header values, HTTP status, refusal reason or None = admitted)
-    @pytest.mark.parametrize("hosts, status, reason", [
-        (["127.0.0.1"], 200, None),
-        (["127.0.0.1:18100"], 200, None),
-        (["LOCALHOST:18080"], 200, None),
-        (["localhost"], 200, None),
-        (["[::1]"], 200, None),
-        (["[::1]:18080"], 200, None),
-        (["evil.example:18080"], 421, "host_not_allowed"),
-        (["192.168.50.104:18100"], 421, "host_not_allowed"),
-        (["MAINHOST"], 421, "host_not_allowed"),
-        (["127.0.0.1.evil.example"], 421, "host_not_allowed"),
-        (["localhost.evil.example:18080"], 421, "host_not_allowed"),
-        (["127.0.0.2"], 421, "host_not_allowed"),
-        (["[::2]"], 421, "host_not_allowed"),
-        ([], 400, "host_invalid"),
-        ([""], 400, "host_invalid"),
-        (["localhost:"], 400, "host_invalid"),
-        (["::1"], 400, "host_invalid"),
-        (["127.0.0.1", "evil.example"], 400, "host_invalid"),
-    ])
-    def test_only_a_local_host_name_reaches_the_app(self, hosts, status, reason):
-        got, body = self._asgi(hosts)
-        assert got == status, body
-        if reason is None:
-            # Admitted: the operator check, the gate and the executor ran (the
-            # body {} is refused by the executor, nothing is executed).
-            assert (body["status"], body["failure"]) == ("refused", "observer_request_invalid")
-        else:
-            assert body == {
-                "status": "denied", "reason": reason,
-                "host": hosts[0] if len(hosts) == 1 else None,
-                "allowed_hosts": _ALLOWED_HOSTS,
-            }
+    # The Host table lives once, with the shared guard
+    # (EC/contracts/tests/test_local_host.py); which served apps carry it
+    # outermost is bound in EC/bootstrap/tests/test_facts.py. Here: the Access
+    # app itself, on the operator route a rebinding page aims at.
+    def test_a_foreign_host_never_reaches_the_identity_check(self):
+        status, body = self._asgi(["evil.example:18100"])
+        assert status == 421
+        assert body == {
+            "status": "denied", "reason": "host_not_allowed",
+            "host": "evil.example:18100", "allowed_hosts": _ALLOWED_HOSTS,
+        }
+        # The same request with an allowed Host is admitted: the operator
+        # check, the gate and the executor ran (the body {} is refused by the
+        # executor, nothing is executed).
+        status, body = self._asgi(["127.0.0.1:18100"])
+        assert status == 200, body
+        assert (body["status"], body["failure"]) == ("refused", "observer_request_invalid")
 
     @pytest.mark.parametrize("host", _ALLOWED_HOSTS)
     def test_an_allowed_host_reaches_a_normal_route_as_before(self, host):
@@ -1595,22 +1578,3 @@ class TestHostGuard:
         )
         assert response.status_code == 200, response.text
         assert "Line 1" in response.json()["content"]
-
-    def test_the_production_app_admits_no_test_host(self):
-        from Gepetto.EC.file_service.adapters import http_adapter as _adapter
-
-        guards = [m for m in _adapter.app.user_middleware if m.cls is _adapter.LocalHostGuard]
-        assert len(guards) == 1 and guards[0].kwargs == {}
-        assert _adapter.ALLOWED_HOST_NAMES == tuple(_ALLOWED_HOSTS)
-        # Outermost: added last, so first in Starlette's middleware list.
-        assert _adapter.app.user_middleware[0].cls is _adapter.LocalHostGuard
-        # The production guard refuses the TestClient's host.
-        reached = []
-
-        async def inner(scope, receive, send):
-            reached.append(scope)
-
-        client = TestClient(_adapter.LocalHostGuard(inner))
-        response = client.get("/health")
-        assert (response.status_code, response.json()["host"]) == (421, "testserver")
-        assert reached == []

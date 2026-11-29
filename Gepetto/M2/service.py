@@ -38,6 +38,7 @@ from Gepetto.config.yaml_strict import strict_safe_load
 
 # Registry import (AD-3.8 amended — shared infra OK). Same package deployment
 # as M²; a missing module breaks imports elsewhere first, so no optional-import.
+from Gepetto.EC.contracts.local_host import LocalHostGuard
 from Gepetto.EC.registry.store import (
     OPEN_REFUSALS,
     RUNNING_STATUS,
@@ -540,6 +541,10 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+# The outermost layer: a foreign Host is refused (421) before any route runs
+# (BL-194 B0-2). M2 adds no other middleware; one added later must come
+# before this line, or the guard is no longer outermost.
+app.add_middleware(LocalHostGuard)
 
 
 async def _productive_refusal(_request: Request, error: Exception) -> JSONResponse:

@@ -218,7 +218,7 @@ def _marked_governance(monkeypatch, root):
 def _client():
     from fastapi.testclient import TestClient
 
-    return TestClient(service.app)
+    return TestClient(service.app, base_url="http://127.0.0.1")
 
 
 @pytest.mark.real_caller_gate

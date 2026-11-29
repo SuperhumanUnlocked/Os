@@ -173,6 +173,7 @@ configuration failure.
 - Dynamic `llm_endpoint` MUST be resolved from Registry per-request (fresh `RegistryStore` for WAL cross-process freshness)
 - Messages passthrough (S2 path): M² forwards `messages` as received; it neither filters keys nor truncates. The `{role, content}` sanitization and the 50 msgs / 100k chars truncation are the Workbench UI's (`EC/ui` ChatView `truncateHistory`), so they hold only for UI callers
 - Ollama is never a worker target — runtime `"ollama"` routes exclusively to S2 chat
+- HTTP MUST answer only the local host names: `Gepetto.EC.contracts.local_host.LocalHostGuard` (BL-194 B0-2), the outermost layer: a request whose `Host` host part is not exactly `127.0.0.1`, `localhost` or `[::1]` (case-insensitive, any port) gets 421 `host_not_allowed` (400 `host_invalid` for a missing, repeated or malformed `Host`) before any route runs; no test host is admitted. A middleware added later must be added before it, or the guard is no longer outermost (`EC/bootstrap/tests/test_facts.py` binds this). In-process tests address the app as `http://127.0.0.1`
 
 ---
 

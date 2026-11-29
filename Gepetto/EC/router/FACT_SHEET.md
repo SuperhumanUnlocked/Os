@@ -631,7 +631,10 @@ fixed chat paths (`/api/heavy/chat`, `/api/ollama/chat`,
 `M2/flow/execution_router.py`). This is the current exposure-safety contract,
 not a permanent network rule: authenticated non-local control is BL-107 (open).
 Nothing in the Router stands in front of this route — there is no authn or
-authz anywhere in it.
+authz anywhere in it. The one layer in front of every Router route is the
+local Host guard `Gepetto.EC.contracts.local_host.LocalHostGuard` (BL-194 B0-2), the outermost layer: a request whose `Host` host part is not exactly `127.0.0.1`, `localhost` or `[::1]` (case-insensitive, any port) gets 421 `host_not_allowed` (400 `host_invalid` for a missing, repeated or malformed `Host`) before any route runs; no test host is admitted; `create_app()` adds it after `CORSMiddleware`, so a
+foreign Host is refused before CORS answers (`EC/bootstrap/tests/test_facts.py`
+binds this). It stops DNS rebinding only; it is not authentication.
 
 #### Runtime control on the shared Spark is not production-gated
 

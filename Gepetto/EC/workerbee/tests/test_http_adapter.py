@@ -67,7 +67,7 @@ def client():
     """FastAPI TestClient with mocked startup state."""
     app.state.s1_base_url = "http://127.0.0.1:8100"
     app.state.vllm_base_url = "http://192.168.50.151:8001/v1"
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1")
 
 
 # Test #17: GET /health

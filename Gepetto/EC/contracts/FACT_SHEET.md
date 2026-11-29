@@ -18,6 +18,7 @@ A pure library with no service, no state and no I/O: the declarations every chan
 | `tool_failure_contract.py` | Failure classes, issue codes, remediation texts and the per-projection emission policy |
 | `governance_diagnostics.py`, `governance_vocab.py` | The governance diagnostic DTO and its value enums |
 | `containment.py`, `execution.py`, `executor_registry.py` | Containment evidence, the prepare/execute contract, and the action → executor map |
+| `local_host.py` | The local Host guard every HTTP service adds outermost (BL-194 B0-2, DNS rebinding): the closed name set `ALLOWED_HOST_NAMES` (`127.0.0.1`, `localhost`, `[::1]`), the `Host` parser `host_name()`, the ASGI class `LocalHostGuard` (421 `host_not_allowed` / 400 `host_invalid`, the body names the received host and the three names) and `TEST_CLIENT_HOST`, admitted only by the Access in-process factory `create_app()`. Standard library only, no state, no I/O of its own. Access, Router and Workerbee import it inside EC; M2's import is the one PL-certified M2→EC edge of the import-boundary baseline |
 
 Consumers (file service adapters, Worker, M2) import these values; they do not re-type them.
 
@@ -44,6 +45,7 @@ About 600 cases, about 14 s; most of that is `test_module_admission.py`.
 | Containment and execution invariants: an uncontained operation is never prepared, scope must match the client, the first failing endpoint wins, refusals name their endpoint | `test_containment.py`, `test_execution_contracts.py` |
 | Executor routing: a duplicate action is refused and the map stays unchanged; unregistration is by binding and identity | `test_executor_registry.py` |
 | A second, non-file executor shape is admitted, gated, executed, timed out (process tree killed) and removed through the production seams; a denial runs nothing | `test_module_admission.py` |
+| Only a local Host reaches an app: the Host table (allowed names with and without port, foreign, LAN IP, machine name, lookalikes, missing, repeated, malformed) with exact refusal bodies; the test host passes only a guard given it; Router, Workerbee and M2 refuse a foreign Host and answer their health route with an allowed one | `test_local_host.py` (which served apps carry the guard outermost: `EC/bootstrap/tests/test_facts.py::test_every_served_app_has_the_local_host_guard_outermost`) |
 
 ### Shape, vocabulary and text (a failure gives a wrong schema, text or classification, not a critical state)
 

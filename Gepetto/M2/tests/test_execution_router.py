@@ -119,7 +119,7 @@ def client():
     )
     mock_store.get_running_heavy_instance.return_value = _ri_worker()
     with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
-        yield TestClient(app)
+        yield TestClient(app, base_url="http://127.0.0.1")
 
 
 # ============================================================================
