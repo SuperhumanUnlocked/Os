@@ -45,8 +45,13 @@ export const BUILD_STALE_TEXT = 'The workbench was updated on the server — thi
 // The rail labels. Chat is "Chat" only (PL ruling, X-1): the device is named in
 // the Chat view's own header (F185-60), not in the rail.
 export const RAIL_TITLES = Object.freeze({
-  home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch',
-  guards: 'Epoptis Observer',
+  home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'Runtime Launcher',
+  guards: 'Observer Guards',
+});
+// Approved navigation captions, not a second domain capability/relationship model.
+const RAIL_CAPTIONS = Object.freeze({
+  home: 'The Organism', chat: 'Ergon Cheir', governance: 'Melissokómos',
+  'runtime-launch': 'Ergon Cheir', guards: 'Epóptis',
 });
 
 /** The rail and workspace order: Home first (E25), then the views (VIEW_IDS). */
@@ -78,10 +83,19 @@ export function sessionStartTarget(host) {
   return HOME_VIEW_ID;
 }
 
-// A rail button keeps its label as text AND as its accessible name and tooltip,
-// so the collapsed (icon-only) rail names every view (design §2).
-function _labelTab(tab, title) {
-  tab.textContent = title;
+// The primary label alone names the native button, including in icon-only mode.
+function _labelTab(tab, title, caption) {
+  const doc = tab.ownerDocument;
+  const label = doc.createElement('span');
+  label.className = 'os-rail-label';
+  label.setAttribute('aria-hidden', 'true');
+  for (const [className, text] of [['os-rail-primary', title], ['os-rail-caption', caption]]) {
+    const line = doc.createElement('span');
+    line.className = className;
+    line.textContent = text;
+    label.appendChild(line);
+  }
+  tab.appendChild(label);
   tab.setAttribute('aria-label', title);
   tab.title = title;
 }
@@ -224,7 +238,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
     tab.className = 'service-tab';
     tab.setAttribute('type', 'button');
     tab.setAttribute('data-panel-id', id);
-    _labelTab(tab, RAIL_TITLES[id]);
+    _labelTab(tab, RAIL_TITLES[id], RAIL_CAPTIONS[id]);
     tab.addEventListener('click', () => {
       if (!app) return;
       app.navigation.navigate(id).catch((err) => {

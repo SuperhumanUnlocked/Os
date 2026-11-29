@@ -36,6 +36,25 @@ not loaded code (for example `js/views/runtime/runtime-view.js:34-36`).
   tab order (`js/app/factories.js` `VIEW_IDS`); Home is registered by
   `entry.js` and comes first in the rail.
 
+### Architectural rail captions (BL-202 AP-2a)
+
+`entry.js::RAIL_TITLES`, `RAIL_CAPTIONS` and `_labelTab` render a structured
+two-line label within each existing native navigation button: Home / The Organism,
+Chat / Ergon Cheir, Governance / Melissokómos, Runtime Launcher / Ergon Cheir,
+Observer Guards / Epóptis. Primary text alone supplies aria-label and tooltip;
+the visible text wrapper is aria-hidden to avoid caption/count name duplication.
+These are presentation captions, not another domain capability model or lookup.
+
+`css/shell.css` uses Variant 14's 14px semibold primary, 12px restrained caption,
+2px line gap and 64px minimum row, through existing D5a tokens/components.
+The label flex item can shrink/wrap separately from the nonshrinking pending
+badge; badge semantics and collapsed icon-corner placement remain unchanged.
+Both explicit collapse and the existing 900px narrow-window rule hide the
+whole text wrapper; icons, primary accessible names and tooltips remain.
+224/64px rail widths, stored preference/toggle, view IDs/order, active state
+and the existing single navigation port are unchanged. No status/name reads.
+Actual spacing, text/badge containment and visual acceptance require browser review.
+
 ## 2. Composition
 
 ```
@@ -448,8 +467,8 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
 
 ## 16. Epoptis Observer view (BL-192 AP-7)
 
-One registered view, `guards`, reached from the rail line `Epoptis Observer`
-(`entry.js` `RAIL_TITLES`; no caption) and from the Home Organism Map's
+One registered view, `guards`, reached from the rail line `Observer Guards`
+(`entry.js` `RAIL_TITLES`/`RAIL_CAPTIONS`: Observer Guards / Epóptis) and from the Home Organism Map's
 Epóptis details (`views/home/domain-map.js` `DOMAINS` destination `guards`).
 The Guard view reads the paired Observer (GET only,
 `ObserverClient`) and offers two governed actions through S1 (`AccessClient`,

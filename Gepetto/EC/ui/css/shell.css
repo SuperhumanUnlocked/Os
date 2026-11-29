@@ -251,6 +251,14 @@ body {
   gap: var(--os-space-1);
 }
 
+/* Variant 14: prominent primary label above a restrained owner caption.
+ * The count remains a separate nonshrinking flex item, never over the text. */
+#service-tabs .service-tab { min-height: 64px; height: auto; padding-block: var(--os-space-3); }
+#service-tabs .os-rail-label { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; gap: 2px; }
+.os-rail-primary { font-size: var(--os-font-size); font-weight: var(--os-weight-semibold); line-height: 20px; }
+.os-rail-caption { font-size: var(--os-text-xs); font-weight: var(--os-weight-regular); line-height: 16px; color: var(--os-color-text-secondary); }
+.os-rail-primary, .os-rail-caption { white-space: normal; overflow-wrap: anywhere; }
+
 
 /* One stroke icon family, 20 px, drawn with currentColor (§6.1). */
 .os-rail-toggle::before,
@@ -286,7 +294,9 @@ body {
 }
 @media (max-width: 900px) {
   #service-tabs .service-tab { justify-content: center; padding: 0; font-size: 0; }
+  #service-tabs .os-rail-label { display: none; }
 }
+.os-shell[data-rail="collapsed"] #service-tabs .os-rail-label { display: none; }
 
 /* --- workspace (§2: fills the width, no 900 px cap; panes scroll) ---------
  * Its look is the shared elev-2 `.os-window` (X-2b-1); here only where it

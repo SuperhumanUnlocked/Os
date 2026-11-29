@@ -1395,7 +1395,15 @@ test('AP-4c-2 entry: boot renders the shell, mounts Chat and starts the one stor
     // X-3a: Home is the rail's first item; this host has no sessionStorage, so the
     // E25 rule cannot tell a new start and restores the last view (Chat) as before.
     assert.deepEqual(host.tabs.children.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch', 'guards']);
-    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['Home', 'Chat', 'Governance', 'RuntimeLaunch', 'Epoptis Observer'], 'X-1: the rail says "Chat" only');
+    assert.deepEqual(host.tabs.children.map((t) => {
+      const [label] = cvByClass(t, 'os-rail-label');
+      assert.equal(label.attributes['aria-hidden'], 'true', 'captions do not rename the button');
+      assert.equal(t.tagName, 'button');
+      assert.equal(t.attributes['aria-label'], label.children[0].textContent);
+      assert.equal(t.title, label.children[0].textContent);
+      return label.children.map((line) => line.textContent);
+    }), [['Home', 'The Organism'], ['Chat', 'Ergon Cheir'], ['Governance', 'Melissokómos'],
+      ['Runtime Launcher', 'Ergon Cheir'], ['Observer Guards', 'Epóptis']], 'approved two-line rail labels');
     const wrappers = host.content.children.filter((c) => c.className === 'panel-wrapper');
     assert.deepEqual(wrappers.map((w) => w.style.display), ['none', '', 'none', 'none', 'none'], 'only the active view shows');
     assert.ok(host.tabs.children[1].classList.contains('active'));
@@ -2304,8 +2312,8 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
 
     const tabs = by('service-tabs').children;
     assert.deepEqual(tabs.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch', 'guards']);
-    assert.deepEqual(tabs.map((t) => t.attributes['aria-label']), tabs.map((t) => t.textContent),
-      'each rail item keeps an accessible name');
+    assert.deepEqual(tabs.map((t) => t.attributes['aria-label']), tabs.map((t) => cvByClass(t, 'os-rail-primary')[0].textContent),
+      'each rail item keeps its primary accessible name independently of captions');
     assert.equal(by('service-content').children.filter((c) => c.className === 'panel-wrapper').length, 5);
 
     const calls = [];
@@ -3082,6 +3090,8 @@ test('AP-X-2b-1 status pill: one word per aggregate state from Router + Access o
   summary.emit({ ...SH_OK, pending: { completeness: 'unknown', text: '?', hidden: false } });
   assert.deepEqual([count.hidden, count.textContent, count.attributes['data-completeness']], [false, '?', 'unknown'],
     'unknown stays ?, never a 0');
+  summary.emit({ ...SH_OK, pending: { completeness: 'truncated', text: '100+', hidden: false } });
+  assert.deepEqual([count.hidden, count.textContent, count.attributes['data-completeness']], [false, '100+', 'truncated']);
   summary.emit({ ...SH_OK, pending: { completeness: 'complete', text: '0', hidden: true } });
   assert.equal(count.hidden, true);
   shell.dispose();
@@ -3498,8 +3508,8 @@ test('AP-X-1 I1: the Os avatar symbol is versioned at runtime with the config\'s
 
 test('AP-X-1 I7: the rail says "Chat" only, before and after the client name loads; no rename read', async () => {
   const { RAIL_TITLES } = await entryModule;
-  assert.deepEqual(RAIL_TITLES, { home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch',
-    guards: 'Epoptis Observer' });
+  assert.deepEqual(RAIL_TITLES, { home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'Runtime Launcher',
+    guards: 'Observer Guards' });
   const entry = fs.readFileSync(path.join(__dirname, '..', 'app', 'entry.js'), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
   assert.ok(!/getClientSettings|chatTitle|display_name/.test(entry), 'the post-load rename path is gone');
 });
