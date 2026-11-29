@@ -1,4 +1,4 @@
-// BL-202 AP-1b-3 Hybrid interaction / Variant 14 materials.
+// BL-202 AP-1b-4 responsive exploration / Variant 14 materials.
 // Semantic authority: Target_Architecture v2.7 §§3–11.
 // Availability lists registered UI destinations only, never domain maturity or health.
 const destination = (id, title, label, text) => Object.freeze({ id, title, label, text });
@@ -204,14 +204,14 @@ export function createDomainMap({ doc, navigate }) {
     map.appendChild(label);
   }
   // Both temporary surfaces are siblings of the scrolling viewport, never
-  // descendants of its clipped composition. CSS chooses a column or overlay.
+  // descendants of its clipped composition. CSS chooses a column or details only.
   const detail = make('section', 'os-card os-card-floating os-home-detail');
   detail.id = `${prefix}-detail`;
   detail.setAttribute('role', 'region');
   detail.setAttribute('aria-labelledby', `${prefix}-title`);
   detail.hidden = true;
   const detailHead = make('div', 'os-card-head');
-  const close = button('os-btn os-btn-secondary', 'Close details');
+  const close = button('os-btn os-btn-secondary', 'Return to map');
   const title = make('h2', 'os-card-title');
   title.id = `${prefix}-title`;
   title.setAttribute('tabindex', '-1');
@@ -271,7 +271,7 @@ export function createDomainMap({ doc, navigate }) {
   function fitPanel() {
     if (detail.hidden) return;
     const bounds = visibleBounds();
-    if (bounds) Object.assign(detail.style, { top: `${bounds.top}px`, maxHeight: `${bounds.height}px` });
+    if (bounds) detail.style.maxHeight = `${bounds.height}px`;
   }
   function positionFunctions() {
     // Layout reads only: clamp the anchored popover to the visible Home stage.
@@ -431,6 +431,11 @@ export function createDomainMap({ doc, navigate }) {
     if (d.id === 'ec') icon.appendChild(svg('circle', { cx: 15, cy: 16, r: 5 }));
     selectButton.appendChild(icon);
     selectButton.appendChild(make('span', '', d.title));
+    const information = svg('svg', { viewBox: '0 0 20 20', class: 'os-domain-information', 'aria-hidden': 'true', focusable: 'false' });
+    information.appendChild(svg('circle', { cx: 10, cy: 10, r: 8 }));
+    information.appendChild(svg('path', { d: 'M10 9v5M10 6v.5' }));
+    selectButton.appendChild(information);
+    selectButton.title = 'Explore domain information and architectural relationships';
     heading.appendChild(selectButton);
     node.appendChild(heading);
     if (d.identity) node.appendChild(make('div', 'os-domain-identity', d.identity));

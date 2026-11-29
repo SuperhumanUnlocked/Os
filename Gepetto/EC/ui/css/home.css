@@ -1,4 +1,4 @@
-/* BL-202 AP-1b-3. Variant 14 materials on the final Home composition.
+/* BL-202 AP-1b-4. Variant A: readable map and temporary information column.
  * Size containment measures the actual grid cell, including the existing rail.
  * Below the readable minimum the map scrolls; type never scales to zero.
  * Browser geometry is qualified separately; no shared shell layout is changed. */
@@ -148,6 +148,8 @@
 .os-domain-node[data-material="quiet"] .os-domain-icon { stroke: var(--os-home-icon-quiet); }
 .os-domain-node.os-domain-cordis .os-domain-icon, .os-domain-mk .os-domain-icon { stroke: var(--os-home-coral-light); }
 .os-domain-ec .os-domain-icon { width: 22px; height: 22px; }
+.os-domain-information { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--os-home-icon); stroke-width: 1.4; stroke-linecap: round; opacity: .7; }
+.os-domain-select:hover .os-domain-information, .os-domain-select:focus-visible .os-domain-information { opacity: 1; }
 .os-domain-identity { width: 84%; font: italic clamp(var(--os-text-sm), 1.12cqw, var(--os-text-lg))/1.18 var(--os-font-identity); color: var(--os-color-text); }
 .os-domain-node[data-material="quiet"] .os-domain-identity { color: var(--os-color-text-secondary); }
 .os-domain-strip {
@@ -177,15 +179,18 @@ button.os-domain-strip:focus-visible { outline: var(--os-focus-ring); outline-of
 .os-domain-ec .os-domain-strip { margin-top: 4px; }
 .os-domain-info { color: var(--os-color-text-secondary); border-color: var(--os-home-info-edge); background: var(--os-home-info-plane); }
 .os-home-map-hint { margin: var(--os-space-1) auto 0; padding-inline: 12px; color: var(--os-color-text-muted); font-size: var(--os-text-xs); line-height: var(--os-line-height); letter-spacing: .02em; }
-/* 64rem map + 24rem readable panel + 1rem gap = 89rem combined width.
- * Query the Home content width, so rail changes participate automatically. */
+/* Default: details alone, with the map mounted but outside presentation/focus.
+ * Never place the information surface over the architecture map. */
+.os-home-map-stage[data-panel-open="true"] > .os-home-map-viewport { display: none; }
 .os-home-detail {
-  position: absolute;
-  inset: 0 0 0 auto;
-  z-index: 2;
+  grid-area: 1 / 1;
+  position: sticky;
+  top: 0;
+  align-self: start;
   display: flex;
   flex-direction: column;
-  width: min(24rem, 100%);
+  min-width: 0;
+  height: 100%;
   max-height: 100%;
   min-height: 0;
   box-sizing: border-box;
@@ -193,7 +198,7 @@ button.os-domain-strip:focus-visible { outline: var(--os-focus-ring); outline-of
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.os-home-detail .os-card-head { flex: none; align-items: flex-start; }
+.os-home-detail .os-card-head { flex: none; align-items: flex-start; flex-wrap: wrap; }
 .os-home-detail .os-card-head > button { flex: none; }
 .os-home-detail-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .os-home-detail-body > h3 { font-size: var(--os-text-sm); margin: var(--os-space-4) 0 var(--os-space-2); }
@@ -215,9 +220,14 @@ button.os-domain-strip:focus-visible { outline: var(--os-focus-ring); outline-of
 }
 .os-home-function { width: 100%; max-width: none; font-size: var(--os-text-sm); }
 .os-home-detail[hidden], .os-home-functions[hidden] { display: none; }
-@container os-home-content (min-width: 89rem) {
-  .os-home-map-stage[data-panel-open="true"] { grid-template-columns: minmax(64rem, 1fr) 24rem; column-gap: 1rem; }
-  .os-home-detail { position: relative; inset: auto; grid-area: 1 / 2; width: auto; }
+/* Actual Home content width, not the browser/device width. Combined minima:
+ * 64rem existing map floor + 16rem prose/control panel + 1rem gap = 81rem.
+ * The panel grows with the workspace, capped at 22rem; the map gets the rest.
+ * Below the sum, details replace presentation of the map until explicit return. */
+@container os-home-content (min-width: 81rem) {
+  .os-home-map-stage[data-panel-open="true"] { grid-template-columns: minmax(64rem, 1fr) minmax(16rem, min(22rem, 22cqw, calc(100cqw - 65rem))); column-gap: 1rem; }
+  .os-home-map-stage[data-panel-open="true"] > .os-home-map-viewport { display: block; }
+  .os-home-detail { grid-area: 1 / 2; }
 }
 .os-home-footer { position: relative; isolation: isolate; min-height: 56px; }
 .os-home-wave {

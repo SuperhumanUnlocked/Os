@@ -3551,8 +3551,13 @@ test('BL-202 Home: every domain explains its boundaries; only evidenced destinat
     const [select] = cvByClass(cell, 'os-domain-select');
     const id = cell.attributes['data-domain'];
     assert.equal(select.tagName, 'button', 'native Enter/Space activation');
+    const [information] = cvFind(select, (n) => n.attributes.class === 'os-domain-information');
+    assert.deepEqual([information.tagName, information.attributes['aria-hidden'], information.attributes.focusable],
+      ['svg', 'true', 'false'], 'information affordance shares the accessible selection action');
+    assert.equal(cvFind(select, (n) => n.tagName === 'button').length, 1, 'no duplicate information action');
     select.dispatch('click');
     assert.equal(detail.hidden, false);
+    assert.equal(stage.attributes['data-panel-open'], 'true', 'opens the local detail presentation');
     assert.equal(select.attributes['aria-pressed'], 'true');
     assert.equal(title.focused > 0, true, 'details receive keyboard focus');
     assert.equal(cvFind(detail, (n) => n.tagName === 'button').length, 1, 'panel has close only, no destinations');
@@ -3593,9 +3598,11 @@ test('BL-202 Home: every domain explains its boundaries; only evidenced destinat
       'F202-02: related primary AND secondary paths are visible at full emphasis');
     const unrelatedSecondary = cvFind(root, (n) => n.attributes['data-primary'] === 'false' && n.attributes['data-related'] === 'false');
     assert.ok(unrelatedSecondary.every((n) => n.attributes['data-visible'] === 'false'), 'unrelated secondary paths stay hidden');
-    const close = cvFind(detail, (n) => n.tagName === 'button' && n.textContent === 'Close details')[0];
+    const close = cvFind(detail, (n) => n.tagName === 'button' && n.textContent === 'Return to map')[0];
     close.dispatch('click');
     assert.equal(detail.hidden, true);
+    assert.equal(stage.attributes['data-panel-open'], 'false', 'return restores full map allocation');
+    assert.equal(cvByClass(root, 'os-domain-map')[0], map, 'return keeps the original map mounted');
     assert.ok(cvFind(root, (n) => n.attributes['data-primary'] === 'false').every((n) => n.attributes['data-visible'] === 'false'),
       'clearing selection hides all secondary paths again');
     assert.ok(select.focused > 0, 'close returns focus to the invoking domain');

@@ -631,7 +631,7 @@ cluster `observer_control`).
   scrolls sideways.
 
 
-## 17. Home Organism Map (BL-202 AP-1a / AP-1b-1 / AP-1b-2 / AP-1b-3)
+## 17. Home Organism Map (BL-202 AP-1a / AP-1b-1 / AP-1b-2 / AP-1b-3 / AP-1b-4)
 
 `views/home/home-view.js` owns identity, map, details, footer and navigation
 lifecycle. Home has no status parameter, snapshot read, subscription, formatter,
@@ -656,7 +656,9 @@ incoming relations and outgoing relations. Exact canonical payloads and boundari
 including both CORDIS meanings, remain in DOMAINS/RELATIONSHIPS. The panel has a
 fixed close control and independently scrolling body, with no destination buttons
 or below-map detail row. Title focus prevents workspace scrolling; Close/Escape
-restore the invoking name/icon. The map stays mounted.
+restore the invoking name/icon. Each of the seven name buttons includes a
+restrained circle-information SVG, decorative within the existing accessible
+selection action (no additional keyboard stop). The map stays mounted.
 
 Function strips are independent: zero destinations is informational; one navigates
 directly; multiple opens one anchored chooser (EC: Chat and Runtime Launcher).
@@ -695,10 +697,23 @@ removes the competing selected-secondary opacity rule from F202-02.
 
 The Home-only outer grid has three rows: identity, content, reserved footer.
 Its content grid allocates the map/hint stage without a below-map detail row.
-At 89rem available Home width (64rem readable map + 24rem readable panel +
-1rem gap), an open panel uses a temporary side column; below that combined
-width it overlays the right side within Home. Closing removes the column.
-The width query is Home-local, so the existing rail participates automatically. Existing negative Home margins reclaim the workspace's
+Variant A uses the actual Home content width, including rail effects, to allocate
+an unobstructed complete map beside a flexible information panel. The combined
+minimum is derived from the retained 64rem map floor, 16rem prose/control panel
+minimum and 1rem gap (81rem). The panel grows toward 22% of available Home width,
+capped at 22rem and by the width remaining after map minimum and gap; the map
+gets the rest and retains proportional width/height fitting. No text minimum or
+coordinate geometry is reduced to fit the panel.
+
+Below that combined minimum, opening information presents details alone:
+the viewport is display:none, with the map DOM/selection still mounted, while
+the information panel occupies the local stage. It never overlays a visible map.
+The explicit Return to map action and Escape close details, restore the complete
+map allocation and return invoking focus. The same CSS query responds to resize
+and rail width changes without JavaScript presentation state or new observers.
+The panel is in grid flow with independent body scrolling and a sticky header
+surface; existing visible-bounds reads only cap its height, not overlay position.
+Existing negative Home margins reclaim the workspace's
 24px padding to a 1px inset; shared shell spacing/rail layout is unchanged.
 The remaining map cell is the CSS size container, so header, rail, shell
 margins/padding, hero and footer are already accounted for once; the panel
@@ -722,7 +737,8 @@ not measured browser
 geometry. PL/PM2 running-browser comparison/qualification remains mandatory.
 `js/panels/ui-behavior.test.js` adapts the former tile oracle to the real map:
 independent domain selection/direct and chooser navigation, grouped semantic
-authority boundaries, menu keyboard/dismissal/focus return and clipped-bounds
+authority boundaries, single-action information affordances, explicit map return,
+menu keyboard/dismissal/focus return and clipped-bounds
 arithmetic with synthetic rectangles (not a browser measurement),
 inactive/disposed interactions, no Home status consumer, preserved shared status
 and D5a. The existing
