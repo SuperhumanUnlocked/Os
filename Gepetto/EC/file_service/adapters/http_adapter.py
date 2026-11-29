@@ -3,6 +3,8 @@ HTTP adapter for Spark-based LLM filesystem access. Separate process,
 shared config, own AccessService instance.
 
 Security layers:
+0. Host guard (``LocalHostGuard``): only the local names 127.0.0.1,
+   localhost and [::1] reach the app (BL-194 B0-2b: DNS rebinding)
 1. IP allowlist (exact match, no CIDR)
 2. IP→client-id binding
 3. Per-client governance: the M2 capability gate (identity, grants,
@@ -10,9 +12,12 @@ Security layers:
 4. Write confirmation (pending unless the client's write grant is auto)
 """
 
+import json
+import re
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -34,6 +39,79 @@ from .http_endpoints_ops_clients import router as ops_clients_router
 from .http_endpoints_ops_observer import router as ops_observer_router
 from .http_endpoints_ops_pending import router as ops_pending_router
 from .http_endpoints_ops_sessions import router as ops_sessions_router
+
+# ---------------------------------------------------------------------------
+# Host guard (BL-194 B0-2b)
+# ---------------------------------------------------------------------------
+
+#: The only host names the Access app answers, compared case-insensitively
+#: with the host part of ``Host`` (any port). Closed: no wildcard, no
+#: suffix or substring match, nothing configurable widens it.
+ALLOWED_HOST_NAMES: tuple[str, ...] = ("127.0.0.1", "localhost", "[::1]")
+
+#: FastAPI TestClient's Host. Admitted only by the in-process test factory
+#: ``create_app`` (which is never served on a socket), never by ``app``.
+TEST_CLIENT_HOST = "testserver"
+
+# One host: a bracketed IPv6 literal or a name without ':' / brackets, then an
+# optional port of 1..5 digits. Anything else (an empty port, two colons, a
+# bare IPv6) is malformed.
+_HOST_HEADER = re.compile(r"(?P<name>\[[^\[\]]*\]|[^:\[\]]+)(?::(?P<port>[0-9]{1,5}))?")
+_SHOWN_HOST_MAX = 255
+
+
+def host_name(raw: str) -> str | None:
+    """The lower-cased host part of one ``Host`` value, or ``None`` when the
+    value is malformed (empty, bad port, unbracketed IPv6)."""
+    match = _HOST_HEADER.fullmatch(raw)
+    if match is None:
+        return None
+    port = match.group("port")
+    if port is not None and not 0 < int(port) <= 65535:
+        return None
+    return match.group("name").lower()
+
+
+class LocalHostGuard:
+    """Outermost ASGI layer of the Access app: an HTTP request whose ``Host``
+    is not exactly one of ``allowed`` (host part, case-insensitive, any port)
+    is refused before any other layer runs -- a web page that rebinds its own
+    name to 127.0.0.1 never reaches the identity check. A missing, repeated
+    or malformed ``Host`` -> 400; a foreign name -> 421 (Misdirected Request).
+    The body names the received host and ``ALLOWED_HOST_NAMES``.
+
+    The names are fixed. ``test_host`` is the in-process test seam only
+    (``create_app`` passes ``TEST_CLIENT_HOST``): admitted, never listed."""
+
+    def __init__(self, app: Any, *, test_host: str | None = None) -> None:
+        self.app = app
+        self._names = frozenset(
+            name.lower() for name in (*ALLOWED_HOST_NAMES, *((test_host,) if test_host else ())))
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        values = [v.decode("latin-1") for k, v in scope.get("headers", ()) if k == b"host"]
+        raw = values[0] if len(values) == 1 else None
+        name = host_name(raw) if raw is not None else None
+        if name is not None and name in self._names:
+            await self.app(scope, receive, send)
+            return
+        await self._refuse(send, raw, status=400 if name is None else 421)
+
+    async def _refuse(self, send: Any, raw: str | None, *, status: int) -> None:
+        body = json.dumps({
+            "status": "denied",
+            "reason": "host_not_allowed" if status == 421 else "host_invalid",
+            "host": raw[:_SHOWN_HOST_MAX] if raw is not None else None,
+            "allowed_hosts": list(ALLOWED_HOST_NAMES),
+        }).encode("utf-8")
+        await send({"type": "http.response.start", "status": status, "headers": [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode("ascii")),
+        ]})
+        await send({"type": "http.response.body", "body": body})
 
 
 def _access_bind() -> tuple[str, int]:
@@ -130,6 +208,10 @@ async def request_id_middleware(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
     return response
+
+
+# Added last, so it is the outermost layer: nothing runs for a foreign Host.
+app.add_middleware(LocalHostGuard)
 
 
 def _worker_self_workspace_root(request: Request) -> str | None:
@@ -296,6 +378,10 @@ def create_app(
         response.headers["X-Request-ID"] = request.state.request_id
         return response
     
+    # The production guard plus the TestClient's own host: this factory is
+    # the in-process test path and is never served on a socket.
+    new_app.add_middleware(LocalHostGuard, test_host=TEST_CLIENT_HOST)
+
     new_app.get("/health")(health)
     new_app.include_router(fileops_router)
 

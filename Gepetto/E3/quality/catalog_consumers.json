@@ -9512,6 +9512,8 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py",
+    "Gepetto/EC/file_service/tests/test_bl084_ap3_move_channels.py",
     "Gepetto/MK/governance/tests/test_store.py",
     "Gepetto/MK/governance/tests/test_tooling.py"
    ]

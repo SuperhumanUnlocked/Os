@@ -1506,3 +1506,111 @@ class TestNoPeerFailsClosed:
             "reason": "client address unavailable",
         }
         assert reached == {"allowlist": False, "downstream": False}
+
+
+# ============================================
+# BL-194 B0-2b: Host guard (DNS rebinding)
+# ============================================
+
+_ALLOWED_HOSTS = ["127.0.0.1", "localhost", "[::1]"]
+
+
+class TestHostGuard:
+    """Only the local names 127.0.0.1 / localhost / [::1] reach the Access
+    app: a page that rebinds its own name to 127.0.0.1 is refused before the
+    identity check."""
+
+    def setup_method(self):
+        _setup_http_adapter_case(self)
+
+    def teardown_method(self):
+        _teardown_http_adapter_case(self)
+
+    def _asgi(self, host_headers):
+        """One raw request to the app with exactly ``host_headers`` (the
+        TestClient always adds a Host, so missing/repeated go in raw)."""
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+            "method": "POST", "scheme": "http", "path": "/ops/observer/request-scan",
+            "raw_path": b"/ops/observer/request-scan", "query_string": b"",
+            "root_path": "", "client": TESTCLIENT_ADDR, "server": ("127.0.0.1", 18100),
+            "headers": [(b"host", h.encode("latin-1")) for h in host_headers] + [
+                (b"content-type", b"application/json"),
+                (b"x-access-client-id", b"internal_0")],
+        }
+        asyncio.run(self.app(scope, receive, send))
+        start = next(m for m in sent if m["type"] == "http.response.start")
+        body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+        return start["status"], json.loads(body)
+
+    # (Host header values, HTTP status, refusal reason or None = admitted)
+    @pytest.mark.parametrize("hosts, status, reason", [
+        (["127.0.0.1"], 200, None),
+        (["127.0.0.1:18100"], 200, None),
+        (["LOCALHOST:18080"], 200, None),
+        (["localhost"], 200, None),
+        (["[::1]"], 200, None),
+        (["[::1]:18080"], 200, None),
+        (["evil.example:18080"], 421, "host_not_allowed"),
+        (["192.168.50.104:18100"], 421, "host_not_allowed"),
+        (["MAINHOST"], 421, "host_not_allowed"),
+        (["127.0.0.1.evil.example"], 421, "host_not_allowed"),
+        (["localhost.evil.example:18080"], 421, "host_not_allowed"),
+        (["127.0.0.2"], 421, "host_not_allowed"),
+        (["[::2]"], 421, "host_not_allowed"),
+        ([], 400, "host_invalid"),
+        ([""], 400, "host_invalid"),
+        (["localhost:"], 400, "host_invalid"),
+        (["::1"], 400, "host_invalid"),
+        (["127.0.0.1", "evil.example"], 400, "host_invalid"),
+    ])
+    def test_only_a_local_host_name_reaches_the_app(self, hosts, status, reason):
+        got, body = self._asgi(hosts)
+        assert got == status, body
+        if reason is None:
+            # Admitted: the operator check, the gate and the executor ran (the
+            # body {} is refused by the executor, nothing is executed).
+            assert (body["status"], body["failure"]) == ("refused", "observer_request_invalid")
+        else:
+            assert body == {
+                "status": "denied", "reason": reason,
+                "host": hosts[0] if len(hosts) == 1 else None,
+                "allowed_hosts": _ALLOWED_HOSTS,
+            }
+
+    @pytest.mark.parametrize("host", _ALLOWED_HOSTS)
+    def test_an_allowed_host_reaches_a_normal_route_as_before(self, host):
+        client = TestClient(self.app, client=TESTCLIENT_ADDR, base_url=f"http://{host}:18100")
+        response = client.post(
+            "/access_read_preview",
+            json={"client_id": "internal_2", "path": "test.txt", "lines": 10},
+        )
+        assert response.status_code == 200, response.text
+        assert "Line 1" in response.json()["content"]
+
+    def test_the_production_app_admits_no_test_host(self):
+        from Gepetto.EC.file_service.adapters import http_adapter as _adapter
+
+        guards = [m for m in _adapter.app.user_middleware if m.cls is _adapter.LocalHostGuard]
+        assert len(guards) == 1 and guards[0].kwargs == {}
+        assert _adapter.ALLOWED_HOST_NAMES == tuple(_ALLOWED_HOSTS)
+        # Outermost: added last, so first in Starlette's middleware list.
+        assert _adapter.app.user_middleware[0].cls is _adapter.LocalHostGuard
+        # The production guard refuses the TestClient's host.
+        reached = []
+
+        async def inner(scope, receive, send):
+            reached.append(scope)
+
+        client = TestClient(_adapter.LocalHostGuard(inner))
+        response = client.get("/health")
+        assert (response.status_code, response.json()["host"]) == (421, "testserver")
+        assert reached == []

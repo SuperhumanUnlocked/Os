@@ -382,7 +382,7 @@ def test_the_route_does_not_stall_the_event_loop(tmp_path):
 
     async def scenario():
         transport = httpx2.ASGITransport(app=world.app, client=TESTCLIENT_ADDR)
-        async with httpx2.AsyncClient(transport=transport, base_url="http://s1") as client:
+        async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
             started = time.monotonic()
             slow = asyncio.create_task(client.post(
                 SCAN, json={"scope": "lane_1", "mode": "normal"},

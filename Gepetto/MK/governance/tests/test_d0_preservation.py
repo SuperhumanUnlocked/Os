@@ -241,14 +241,12 @@ def build_seed(seed: dict[str, Any], dest: Path) -> Pristine:
         want = json.loads(row["grants"])
         have_grants = {c: dict(k) for c, k in have.grants.items()}
         if have_grants != want:
-            for cluster, kinds in have_grants.items():
-                for kind in kinds:
-                    if kind not in want.get(cluster, {}):
-                        tooling.revoke_grant(cid, cluster, kind, actor=_SEED_ACTOR)
-            for cluster, kinds in want.items():
-                for kind, mode in kinds.items():
-                    if have_grants.get(cluster, {}).get(kind) != mode:
-                        tooling.set_grant(cid, cluster, kind, mode, actor=_SEED_ACTOR)
+            # The recorded column is written as recorded. The grant setters
+            # cannot reproduce it: the provisioned row may carry a system
+            # cluster (observer_control) that the D0 input predates, and
+            # every ordinary grant path refuses system clusters (BL-194 B0-1).
+            with closing(connect_write(gov)) as conn:
+                conn.execute("UPDATE clients SET grants = ? WHERE client_id = ?", (row["grants"], cid))
         for column in ("worker_authorized", "governance_authorized", "registry_authorized"):
             if getattr(have, column) != bool(row[column]):
                 tooling.set_authz_flag(cid, column, bool(row[column]), actor=_SEED_ACTOR)
