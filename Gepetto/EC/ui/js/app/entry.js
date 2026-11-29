@@ -289,13 +289,13 @@ export function bootWorkbench({ host = globalThis } = {}) {
   });
   statusSummary.mount(typeof doc.querySelector === 'function' ? doc.querySelector('header.global-header') : null);
 
-  // Home, over that same summary (X-3a): registered before the first navigation.
+  // Home has no status consumer; the shell and approval card retain the owner.
   const navigateLogged = (id) => app.navigation.navigate(id).catch((err) => {
     if (host.console && typeof host.console.error === 'function') {
       host.console.error(`[Gepetto UI] could not open ${id}:`, err);
     }
   });
-  app.navigation.register(HOME_VIEW_ID, () => createHomeView({ statusSummary, navigate: navigateLogged, config }),
+  app.navigation.register(HOME_VIEW_ID, () => createHomeView({ navigate: navigateLogged, config }),
     roots[HOME_VIEW_ID]);
 
   // The Os shell, once, over that same summary: rail + System / Actions.

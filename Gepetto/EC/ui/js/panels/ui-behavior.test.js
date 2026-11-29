@@ -1824,6 +1824,21 @@ test('AP-5a entry: one summary mounted into the header; Governance reads its liv
     assert.equal(h.access.className, 'status-dot offline');
     assert.deepEqual([h.badge.textContent, h.badge.style.display], ['1', 'inline']);
     assert.equal(count('/access/ops/pending?limit=100'), 1, 'the badge reads at the server cap');
+    // Home must not acquire its own summary reads/subscriptions; the app owner
+    // continues to drive Access and pending information while Home is active.
+    const summary = booted.statusSummary;
+    const getSnapshot = summary.getSnapshot;
+    const subscribe = summary.subscribe;
+    let homeReads = 0, homeSubscriptions = 0;
+    summary.getSnapshot = () => { homeReads += 1; return getSnapshot(); };
+    summary.subscribe = (fn) => { homeSubscriptions += 1; return subscribe(fn); };
+    await booted.app.navigation.navigate('home');
+    await settle();
+    assert.deepEqual([homeReads, homeSubscriptions], [0, 0], 'Home has no status consumer');
+    summary.getSnapshot = getSnapshot;
+    summary.subscribe = subscribe;
+    assert.equal(every(30000).length, 1);
+    assert.equal(every(10000).length, 1);
 
     host.routes['/access/health'] = [200, { status: 'healthy', service: 'Gepetto Access Service' }];
     every(30000)[0].fn();
@@ -3501,30 +3516,13 @@ test('AP-X-1 I6/I3: the dead avatar accent rule and the retired global read are 
 
 const homeModule = import(apUrl('views/home/home-view.js'));
 
-// A status summary double: getSnapshot + subscribe, and a push to its listeners.
-function homeSummary(snapshot) {
-  const listeners = new Set();
-  let snap = snapshot;
-  return {
-    listeners,
-    getSnapshot: () => snap,
-    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    push(next) { snap = next; Array.from(listeners).forEach((fn) => fn(next)); },
-  };
-}
-const HOME_UNKNOWN = {
-  router: { state: 'loading', reason: 'waiting for the first status read' },
-  access: { state: 'loading', reason: 'waiting for the first health read' },
-  pending: { completeness: 'unknown', text: '?', hidden: false },
-};
-
 test('BL-202 Home: every domain explains its boundaries; only evidenced destinations navigate, once, through the existing port', async () => {
   const { createHomeView, HOME_VIEW_ID } = await homeModule;
   const { RELATIONSHIPS } = await import(apUrl('views/home/domain-map.js'));
   const { root } = cvDom();
   const calls = [];
-  const summary = homeSummary(HOME_UNKNOWN);
-  const view = createHomeView({ statusSummary: summary, navigate: (id) => { calls.push(id); }, config: { uiBuild: 'b-1' } });
+  const view = createHomeView({ navigate: (id) => { calls.push(id); }, config: { uiBuild: 'b-1' },
+    get statusSummary() { throw new Error('Home must not read an app status port'); } });
   assert.equal(HOME_VIEW_ID, (await shellModule).HOME_TARGET);
   view.mount(root);
   view.mount(root);
@@ -3534,10 +3532,11 @@ test('BL-202 Home: every domain explains its boundaries; only evidenced destinat
   const [img] = cvFind(root, (n) => n.tagName === 'img');
   assert.deepEqual([img.attributes.src, img.attributes.alt, img.attributes.width, img.attributes.height],
     ['assets/os-wordmark@3x.png?v=b-1', 'Os', '144', '108']);
-  assert.equal(summary.listeners.size, 1, 'existing status subscription stays singular');
+  const [hero] = cvByClass(root, 'os-home-hero');
+  assert.deepEqual(hero.children.map((n) => n.tagName), ['h1', 'p'], 'identity contains only wordmark and caption');
+  assert.equal(cvFind(root, (n) => n.attributes.role === 'status').length, 0, 'no Home status presentation');
   const cells = cvByClass(root, 'os-domain-node');
   assert.deepEqual(cells.map((n) => n.attributes['data-domain']), ['cordis', 'mk', 'kalliope', 'epoptis', 'm2', 'e3', 'ec']);
-  assert.equal(cvByClass(root, 'os-home-tile').length, 0, 'the old tile renderer is gone');
   const [detail] = cvByClass(root, 'os-home-detail');
   const [title] = cvByClass(root, 'os-card-title');
   const allowed = { cordis: [], mk: ['governance'], kalliope: [], epoptis: ['guards'], m2: [], e3: [], ec: ['chat', 'runtime-launch'] };
@@ -3601,68 +3600,12 @@ test('BL-202 Home: every domain explains its boundaries; only evidenced destinat
   assert.equal(detail.hidden, false, 'reactivation restores interactions');
   view.dispose();
   view.dispose();
-  assert.equal(summary.listeners.size, 0);
   assert.ok(cvFind(root, (n) => n.tagName === 'button').every((n) => n.listenerCount('click') === 0), 'all mounted listeners released');
   for (const file of ['home-view.js', 'domain-map.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'views', 'home', file), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
     assert.ok(!/setInterval|setTimeout|fetch\(|accessClient|runtimeStore|localStorage|sessionStorage|window\.|globalThis/.test(src), 'no reads, timers, storage or service clients');
   }
 });
-test('AP-X-3a Home: the status line follows the summary snapshot in the shell\'s words; unknown is never green', async () => {
-  const { createHomeView, homeStatusLine } = await homeModule;
-  const shell = await shellModule;
-  const summary = homeSummary(HOME_UNKNOWN);
-  const { root } = cvDom();
-  const view = createHomeView({ statusSummary: summary, navigate: () => {} });
-  view.mount(root);
-  view.activate();
-  const line = () => {
-    const [system] = cvByClass(root, 'os-home-status-system');
-    const [access] = cvByClass(root, 'os-home-status-access');
-    const [pending] = cvByClass(root, 'os-home-status-pending');
-    return [system.attributes['data-status'], system.textContent, access.attributes['data-status'], access.textContent,
-      pending.textContent];
-  };
-  assert.deepEqual(line(), ['unknown', 'System Unknown', 'unknown', 'Access Unknown',
-    'Pending requests could not be read (?). Governance shows what is known.'], 'nothing read yet: unknown, not green');
-  assert.equal(summary.listeners.size, 1, 'one subscription while active');
-
-  const cases = [
-    [{ router: { state: 'online', reason: '' }, access: { state: 'online', reason: '' },
-      pending: { completeness: 'complete', text: '2', hidden: false } },
-    ['healthy', 'System Online', 'healthy', 'Access Healthy', '2 pending requests.']],
-    [{ router: { state: 'online', reason: '' }, access: { state: 'offline', reason: 'HTTP 502' },
-      pending: { completeness: 'possibly_truncated', text: '100', hidden: false } },
-    ['degraded', 'System Degraded', 'offline', 'Access Offline', 'At least 100 pending requests (N+).']],
-    [{ router: { state: 'online', reason: '' }, access: { state: 'loading', reason: '' },
-      pending: { completeness: 'complete', text: '0', hidden: true } },
-    ['unknown', 'System Unknown', 'unknown', 'Access Unknown', 'No pending requests.']],
-    [{ router: { state: 'offline', reason: 'stale' }, access: { state: 'offline', reason: 'down' },
-      pending: { completeness: 'unknown', text: '?', hidden: false } },
-    ['offline', 'System Offline', 'offline', 'Access Offline',
-      'Pending requests could not be read (?). Governance shows what is known.']],
-  ];
-  for (const [snap, want] of cases) {
-    summary.push(snap);
-    assert.deepEqual(line(), want);
-    // The same words the header pill and the popovers paint (shell.js).
-    assert.equal(`System ${shell.systemAggregate(snap).label}`, want[1]);
-    assert.equal(`Access ${shell.accessRow(snap.access).label}`, want[3]);
-    assert.equal(shell.actionsSummaryText(snap.pending), want[4]);
-    assert.deepEqual(homeStatusLine(snap).pending, want[4]);
-    if (want[0] !== 'healthy') assert.notEqual(line()[0], 'healthy', 'only a proven Online is green');
-  }
-
-  view.deactivate();
-  assert.equal(summary.listeners.size, 0, 'an inactive Home keeps no subscription');
-  summary.push(cases[0][0]);
-  assert.deepEqual(line()[1], 'System Offline', 'not repainted while inactive');
-  view.activate();
-  assert.deepEqual(line(), cases[0][1], 'activate repaints from getSnapshot()');
-  view.dispose();
-  assert.equal(summary.listeners.size, 0);
-});
-
 // Boot the real entry with a per-tab sessionStorage double (E25).
 async function homeBoot({ local, session, sessionThrows = false } = {}) {
   const { bootWorkbench } = await entryModule;

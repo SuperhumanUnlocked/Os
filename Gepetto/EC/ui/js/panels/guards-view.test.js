@@ -23,7 +23,6 @@ const pollerModule = load('views/guards/guards-poller.js');
 const viewModule = load('views/guards/guards-view.js');
 const actionsModule = load('views/guards/guards-actions.js');
 const accessModule = load('services/access-client.js');
-const homeModule = load('views/home/home-view.js');
 const governanceModule = load('views/governance/governance-view.js');
 
 const PAGE = { hostname: '127.0.0.1', port: '18080', origin: 'http://127.0.0.1:18080' };
@@ -752,18 +751,12 @@ let shortTimeOf = null;
 modelModule.then((m) => { shortTimeOf = m.shortTime; });
 const UPDATED = (iso) => `Updated ${shortTimeOf(iso)}`;
 
-test('Home: a tile "Epoptis Observer" like the others, in the rail order; opening the view shows its entry level', async () => {
-  const { HOME_TILES } = await homeModule;
-  assert.deepEqual(HOME_TILES.map((t) => [t.id, t.title]), [['chat', 'Chat'], ['governance', 'Governance'],
-    ['runtime-launch', 'Runtime'], ['guards', 'Epoptis Observer']], 'one tile per rail view, the rail order');
-  assert.ok(HOME_TILES.every((t) => typeof t.text === 'string' && t.text.length > 0), 'the same tile shape');
-  const { GUARDS_VIEW_ID } = await viewModule;
-  assert.equal(HOME_TILES[3].id, GUARDS_VIEW_ID, 'the tile navigates to this view');
+test('navigation back to Observer Guards opens its entry level', async () => {
   const { view, root } = await openView(ready());
   enter(root);
   view.deactivate();
   view.activate({ isCurrent: () => true });
-  assert.equal(view.getLevel(), 'entry', 'navigating to the view (Home tile or rail) opens the entry level');
+  assert.equal(view.getLevel(), 'entry', 'navigating back to Observer Guards opens the entry level');
   view.dispose();
 });
 
@@ -1210,12 +1203,6 @@ test('time: one short format in the browser locale, date and hour:minute, no sec
   assert.notEqual(shortTime(iso), new Date(iso).toLocaleString(), 'not the long form with seconds');
   assert.equal(shortTime(null), null);
   assert.equal(shortTime('garbage'), 'garbage');
-});
-
-test('Home: the Epoptis Observer tile text names the Organism', async () => {
-  const { HOME_TILES } = await homeModule;
-  assert.equal(HOME_TILES.find((t) => t.id === 'guards').text,
-    'Observes the Organism: structure, state, behavior and change.');
 });
 
 test('Dependency Guard: the figures are buttons that set the list filters; No deviations is not; time badges are uniform', async () => {

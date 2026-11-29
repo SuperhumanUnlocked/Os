@@ -1,10 +1,13 @@
-/* BL-202 AP-1b-1. Variant 14 materials on the accepted functional map.
+/* BL-202 AP-1b-2. Variant 14 materials on the final Home composition.
  * Size containment measures the actual grid cell, including the existing rail.
  * Below the readable minimum the map scrolls; type never scales to zero.
- * The AP-1a status line remains until AP-1b-2. Geometry is qualified separately. */
+ * Browser geometry is qualified separately; no shared shell layout is changed. */
 .os-home {
+  --os-home-map-min-width: 64rem;
+  --os-home-hint-block: calc(var(--os-line-height) + var(--os-space-1));
+  --os-home-map-min-height: calc(var(--os-home-map-min-width) * 620 / 1200 + var(--os-home-hint-block));
   display: grid;
-  grid-template-rows: auto minmax(35rem, 1fr) auto auto;
+  grid-template-rows: auto minmax(min-content, 1fr) auto;
   gap: var(--os-space-2);
   height: calc(100% + 2 * var(--os-space-6) - 2px);
   min-height: min-content;
@@ -36,28 +39,25 @@
   background: var(--os-home-caption-line);
 }
 .os-home-tagline::after { transform: scaleX(-1); }
-.os-home-status {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: var(--os-space-2) var(--os-space-3);
-  margin: var(--os-space-1) 0 0;
-  color: var(--os-color-text-secondary);
-  font-size: var(--os-font-size-meta);
+.os-home-content {
+  display: grid;
+  grid-template-rows: minmax(var(--os-home-map-min-height), 1fr) auto;
+  min-width: 0;
+  min-height: min-content;
 }
 .os-home-map-viewport {
   container-type: size;
   min-width: 0;
-  min-height: 35rem;
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
 .os-home-map-composition {
-  /* Reserve the hint inside the fitted composition, immediately after the map.
-   * Unused vertical space stays below both, never between them (F202-01). */
-  width: max(64rem, min(100cqw, calc((100cqh - 2rem) * 1.93548), 112.5rem));
-  margin: 6px auto 4px;
+  /* The outer grid has already deducted identity, details, footer and gaps.
+   * Reserve the hint once, with its explicit line height and margin below.
+   * No independent map-size cap: both actual available dimensions govern it. */
+  width: max(var(--os-home-map-min-width), min(100cqw, calc((100cqh - var(--os-home-hint-block)) * 1200 / 620)));
+  margin: 0 auto;
 }
 .os-domain-map {
   position: relative;
@@ -165,11 +165,11 @@ button.os-domain-strip:hover { background: var(--os-home-strip-hover); border-co
 button.os-domain-strip:focus-visible { outline: var(--os-focus-ring); outline-offset: var(--os-focus-offset); }
 .os-domain-ec .os-domain-strip { margin-top: 4px; }
 .os-domain-info { color: var(--os-color-text-secondary); border-color: var(--os-home-info-edge); background: var(--os-home-info-plane); }
-.os-home-map-hint { margin: 4px auto 0; padding-inline: 12px; color: var(--os-color-text-muted); font-size: var(--os-text-xs); letter-spacing: .02em; }
+.os-home-map-hint { margin: var(--os-space-1) auto 0; padding-inline: 12px; color: var(--os-color-text-muted); font-size: var(--os-text-xs); line-height: var(--os-line-height); letter-spacing: .02em; }
 .os-home-detail {
   position: relative;
   width: min(100%, 1120px);
-  margin-inline: auto;
+  margin: var(--os-space-2) auto 0;
   text-align: left;
   overflow-wrap: anywhere;
 }
