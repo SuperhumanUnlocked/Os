@@ -1,4 +1,4 @@
-/* BL-202 AP-1b-2. Variant 14 materials on the final Home composition.
+/* BL-202 AP-1b-3. Variant 14 materials on the final Home composition.
  * Size containment measures the actual grid cell, including the existing rail.
  * Below the readable minimum the map scrolls; type never scales to zero.
  * Browser geometry is qualified separately; no shared shell layout is changed. */
@@ -41,11 +41,22 @@
 .os-home-tagline::after { transform: scaleX(-1); }
 .os-home-content {
   display: grid;
-  grid-template-rows: minmax(var(--os-home-map-min-height), 1fr) auto;
+  container: os-home-content / inline-size;
+  grid-template-rows: minmax(var(--os-home-map-min-height), 1fr);
   min-width: 0;
   min-height: min-content;
 }
+.os-home-map-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  isolation: isolate;
+}
 .os-home-map-viewport {
+  grid-area: 1 / 1;
   container-type: size;
   min-width: 0;
   min-height: 0;
@@ -53,7 +64,7 @@
   overscroll-behavior: contain;
 }
 .os-home-map-composition {
-  /* The outer grid has already deducted identity, details, footer and gaps.
+  /* The outer grid has already deducted identity, footer and gaps.
    * Reserve the hint once, with its explicit line height and margin below.
    * No independent map-size cap: both actual available dimensions govern it. */
   width: max(var(--os-home-map-min-width), min(100cqw, calc((100cqh - var(--os-home-hint-block)) * 1200 / 620)));
@@ -166,18 +177,48 @@ button.os-domain-strip:focus-visible { outline: var(--os-focus-ring); outline-of
 .os-domain-ec .os-domain-strip { margin-top: 4px; }
 .os-domain-info { color: var(--os-color-text-secondary); border-color: var(--os-home-info-edge); background: var(--os-home-info-plane); }
 .os-home-map-hint { margin: var(--os-space-1) auto 0; padding-inline: 12px; color: var(--os-color-text-muted); font-size: var(--os-text-xs); line-height: var(--os-line-height); letter-spacing: .02em; }
+/* 64rem map + 24rem readable panel + 1rem gap = 89rem combined width.
+ * Query the Home content width, so rail changes participate automatically. */
 .os-home-detail {
-  position: relative;
-  width: min(100%, 1120px);
-  margin: var(--os-space-2) auto 0;
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: min(24rem, 100%);
+  max-height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
   text-align: left;
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
-.os-home-detail[hidden], .os-home-destination[hidden] { display: none; }
-.os-home-detail > button { float: right; margin: 0 0 var(--os-space-2) var(--os-space-3); }
+.os-home-detail .os-card-head { flex: none; align-items: flex-start; }
+.os-home-detail .os-card-head > button { flex: none; }
+.os-home-detail-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.os-home-detail-body > h3 { font-size: var(--os-text-sm); margin: var(--os-space-4) 0 var(--os-space-2); }
+.os-home-detail-body > h3:first-child { margin-top: 0; }
 .os-home-detail-identity { font-family: var(--os-font-identity); font-style: italic; }
-.os-home-relations { padding-left: var(--os-space-6); }
+.os-home-relations { padding-left: var(--os-space-4); }
 .os-home-relations li { margin-block: var(--os-space-2); }
+.os-home-functions {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: var(--os-space-2);
+  width: min(18rem, 100%);
+  max-height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  text-align: left;
+}
+.os-home-function { width: 100%; max-width: none; font-size: var(--os-text-sm); }
+.os-home-detail[hidden], .os-home-functions[hidden] { display: none; }
+@container os-home-content (min-width: 89rem) {
+  .os-home-map-stage[data-panel-open="true"] { grid-template-columns: minmax(64rem, 1fr) 24rem; column-gap: 1rem; }
+  .os-home-detail { position: relative; inset: auto; grid-area: 1 / 2; width: auto; }
+}
 .os-home-footer { position: relative; isolation: isolate; min-height: 56px; }
 .os-home-wave {
   position: absolute;
@@ -188,12 +229,13 @@ button.os-domain-strip:focus-visible { outline: var(--os-focus-ring); outline-of
   opacity: 0.5;
   pointer-events: none;
 }
-.os-home-credit { display: block; padding: var(--os-space-6) var(--os-space-3) var(--os-space-2); text-align: right; font: italic var(--os-text-xs) var(--os-font-identity); color: var(--os-color-text-secondary); }
+/* Reserve the lower wave's right-hand envelope, then center in the remaining
+ * band. Relative positioning uses the same band at normal and compact heights. */
+.os-home-credit { position: absolute; inset: 60% var(--os-space-3) 0; display: flex; align-items: center; justify-content: flex-end; text-align: right; font: italic var(--os-text-xs)/1 var(--os-font-identity); color: var(--os-color-text-secondary); }
 @media (max-height: 900px) {
   .os-home-wordmark { width: 108px; height: 81px; }
   .os-home-tagline { font-size: 21px; gap: 14px; }
   .os-home-footer { min-height: 32px; }
-  .os-home-credit { padding-top: var(--os-space-2); }
 }
 
 /* The header wordmark is the Home button (E25): no button chrome of its own;

@@ -1,4 +1,4 @@
-// Home (BL-202 AP-1b-2): identity, organism map, details and reserved wave.
+// Home (BL-202 AP-1b-2): identity, Hybrid organism map and reserved wave.
 // Navigation is the only behavior port; the app-owned status stays in the shell.
 
 import { createDomainMap } from './domain-map.js';
@@ -56,10 +56,9 @@ export function createHomeView({ navigate, config = {} } = {}) {
 
     domainMap = createDomainMap({ doc, navigate });
     const content = _make(doc, 'div', 'os-home-content');
-    content.appendChild(domainMap.viewport);
+    content.appendChild(domainMap.stage);
     domainMap.composition.appendChild(_make(doc, 'p', 'os-home-map-hint',
       'Select a domain for details and architectural relationships · Semantic flows, not live traffic'));
-    content.appendChild(domainMap.detail);
     home.appendChild(content);
     const footer = _make(doc, 'footer', 'os-home-footer');
     footer.appendChild(domainMap.footerWave);

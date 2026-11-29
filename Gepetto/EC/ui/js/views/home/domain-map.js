@@ -1,4 +1,4 @@
-// BL-202 AP-1a behavior / AP-1b-1 Variant 14 materials.
+// BL-202 AP-1b-3 Hybrid interaction / Variant 14 materials.
 // Semantic authority: Target_Architecture v2.7 §§3–11.
 // Availability lists registered UI destinations only, never domain maturity or health.
 const destination = (id, title, label, text) => Object.freeze({ id, title, label, text });
@@ -77,7 +77,7 @@ const ICONS = Object.freeze({
 });
 let instance = 0;
 
-/** One DOM map, no reads/timers/storage. Details are an inline, nonmodal region. */
+/** One mounted DOM map; independent domain exploration and function navigation. */
 export function createDomainMap({ doc, navigate }) {
   const prefix = `os-domain-map-${++instance}`;
   const handlers = [];
@@ -85,6 +85,7 @@ export function createDomainMap({ doc, navigate }) {
   const flows = [];
   let selected = null;
   let opener = null;
+  let functionOpener = null;
   let active = false;
   let disposed = false;
   const make = (tag, cls, text) => {
@@ -99,11 +100,16 @@ export function createDomainMap({ doc, navigate }) {
     if (text !== undefined) n.textContent = text;
     return n;
   };
-  const on = (n, type, fn) => { n.addEventListener(type, fn); handlers.push([n, type, fn]); };
+  const on = (n, type, fn, capture = false) => {
+    if (!n || typeof n.addEventListener !== 'function') return;
+    n.addEventListener(type, fn, capture); handlers.push([n, type, fn, capture]);
+  };
   const button = (cls, text) => { const n = make('button', cls, text); n.setAttribute('type', 'button'); return n; };
   const empty = (n) => { while (n.firstChild) n.removeChild(n.firstChild); };
 
+  const stage = make('div', 'os-home-map-stage');
   const viewport = make('div', 'os-home-map-viewport');
+  stage.appendChild(viewport);
   viewport.setAttribute('tabindex', '0');
   viewport.setAttribute('role', 'region');
   viewport.setAttribute('aria-label', 'Organism map; scroll when the window is below the readable minimum');
@@ -197,27 +203,159 @@ export function createDomainMap({ doc, navigate }) {
     label.appendChild(make('span', '', name));
     map.appendChild(label);
   }
-  const detail = make('section', 'os-card os-home-detail');
+  // Both temporary surfaces are siblings of the scrolling viewport, never
+  // descendants of its clipped composition. CSS chooses a column or overlay.
+  const detail = make('section', 'os-card os-card-floating os-home-detail');
   detail.id = `${prefix}-detail`;
   detail.setAttribute('role', 'region');
   detail.setAttribute('aria-labelledby', `${prefix}-title`);
   detail.hidden = true;
+  const detailHead = make('div', 'os-card-head');
   const close = button('os-btn os-btn-secondary', 'Close details');
   const title = make('h2', 'os-card-title');
   title.id = `${prefix}-title`;
   title.setAttribute('tabindex', '-1');
+  detailHead.appendChild(title);
+  detailHead.appendChild(close);
+  const detailBody = make('div', 'os-home-detail-body');
   const identity = make('p', 'os-home-detail-identity');
+  const responsibility = make('h3');
   const description = make('p');
-  const destinations = make('div', 'os-card-actions');
-  const relationsTitle = make('h3', '', 'Architectural relationships');
-  const list = make('ul', 'os-home-relations');
-  for (const n of [close, title, identity, description, destinations, relationsTitle, list]) detail.appendChild(n);
+  const incoming = make('ul', 'os-home-relations');
+  const outgoing = make('ul', 'os-home-relations');
+  for (const n of [make('h3', '', 'Identity and original meaning'), identity,
+    make('h3', '', 'Responsibility'), responsibility, description,
+    make('h3', '', 'Incoming Relations'), incoming,
+    make('h3', '', 'Outgoing Relations'), outgoing]) detailBody.appendChild(n);
+  detail.appendChild(detailHead);
+  detail.appendChild(detailBody);
+  stage.appendChild(detail);
 
+  const chooser = make('div', 'os-popover os-home-functions');
+  chooser.id = `${prefix}-functions`;
+  chooser.setAttribute('role', 'menu');
+  chooser.hidden = true;
+  stage.appendChild(chooser);
+  const contains = (parent, target) => {
+    for (let n = target; n; n = n.parentNode) if (n === parent) return true;
+    return false;
+  };
+  function closeFunctions(returnFocus) {
+    const previous = functionOpener;
+    if (previous) previous.setAttribute('aria-expanded', 'false');
+    functionOpener = null;
+    chooser.hidden = true;
+    if (returnFocus && active && previous) previous.focus();
+  }
+  function visibleBounds() {
+    if (!stage.getBoundingClientRect) return null;
+    const stageBox = stage.getBoundingClientRect();
+    let { left, top, right, bottom } = stageBox;
+    const host = doc.defaultView;
+    if (host) {
+      right = Math.min(right, host.innerWidth);
+      bottom = Math.min(bottom, host.innerHeight);
+      left = Math.max(0, left);
+      top = Math.max(0, top);
+      for (let n = stage.parentNode; n; n = n.parentNode) {
+        if (!n.getBoundingClientRect) continue;
+        const style = host.getComputedStyle(n);
+        const box = n.getBoundingClientRect();
+        if (/auto|scroll|hidden|clip/.test(style.overflowX)) { left = Math.max(left, box.left); right = Math.min(right, box.right); }
+        if (/auto|scroll|hidden|clip/.test(style.overflowY)) { top = Math.max(top, box.top); bottom = Math.min(bottom, box.bottom); }
+      }
+    }
+    return { left: left - stageBox.left, top: top - stageBox.top,
+      width: Math.max(0, right - left), height: Math.max(0, bottom - top), stageBox };
+  }
+  function fitPanel() {
+    if (detail.hidden) return;
+    const bounds = visibleBounds();
+    if (bounds) Object.assign(detail.style, { top: `${bounds.top}px`, maxHeight: `${bounds.height}px` });
+  }
+  function positionFunctions() {
+    // Layout reads only: clamp the anchored popover to the visible Home stage.
+    // In a tiny stage the popover itself scrolls; it never expands the workspace.
+    const bounds = visibleBounds();
+    if (!bounds) return;
+    Object.assign(chooser.style, { maxWidth: `${bounds.width}px`, maxHeight: `${bounds.height}px` });
+    const anchor = functionOpener.getBoundingClientRect();
+    const box = chooser.getBoundingClientRect();
+    const left = Math.max(bounds.left, Math.min(anchor.left - bounds.stageBox.left, bounds.left + bounds.width - box.width));
+    const below = anchor.bottom - bounds.stageBox.top;
+    const top = below + box.height <= bounds.top + bounds.height ? Math.max(bounds.top, below)
+      : Math.max(bounds.top, Math.min(anchor.top - bounds.stageBox.top - box.height, bounds.top + bounds.height - box.height));
+    Object.assign(chooser.style, { left: `${left}px`, top: `${top}px` });
+  }
+  function navigateTo(target) {
+    if (!active || disposed) return;
+    closeFunctions(false);
+    // The existing navigation owner retains tasks; Home never starts/replays one.
+    Promise.resolve(navigate(target.id)).catch(() => { /* caller owns diagnostics */ });
+  }
+  const destinationButtons = DOMAINS.flatMap((d) => d.destinations.length > 1
+    ? d.destinations.map((target) => {
+      const node = button('os-domain-strip os-home-function', target.label);
+      node.setAttribute('data-target', target.id);
+      node.setAttribute('role', 'menuitem');
+      on(node, 'click', () => {
+        if (chooser.hidden || !functionOpener || functionOpener !== nodes.get(d.id).strip) return;
+        navigateTo(target);
+      });
+      return { domainId: d.id, node };
+    }) : []);
+  function openFunctions(d, source, last = false) {
+    if (!active || disposed) return;
+    if (functionOpener === source) { closeFunctions(true); return; }
+    closeFunctions(false);
+    functionOpener = source;
+    empty(chooser);
+    for (const item of destinationButtons.filter((item) => item.domainId === d.id)) chooser.appendChild(item.node);
+    chooser.setAttribute('aria-label', `${d.title} functions`);
+    source.setAttribute('aria-expanded', 'true');
+    chooser.hidden = false;
+    positionFunctions();
+    const items = [...chooser.children];
+    items[last ? items.length - 1 : 0].focus({ preventScroll: true });
+  }
+  on(chooser, 'keydown', (event) => {
+    if (!active || chooser.hidden) return;
+    const items = [...chooser.children];
+    const index = items.indexOf(event.target);
+    let next;
+    if (event.key === 'ArrowDown') next = (index + 1) % items.length;
+    if (event.key === 'ArrowUp') next = (index + items.length - 1) % items.length;
+    if (event.key === 'Home') next = 0;
+    if (event.key === 'End') next = items.length - 1;
+    if (next !== undefined) { event.preventDefault(); items[next].focus({ preventScroll: true }); }
+    // Restore the trigger before native Tab advances past the closing menu.
+    if (event.key === 'Tab') closeFunctions(true);
+  });
+  on(stage, 'keydown', (event) => {
+    if (event.key !== 'Escape' || !active) return;
+    if (!chooser.hidden) { event.preventDefault(); closeFunctions(true); }
+    else if (!detail.hidden) { event.preventDefault(); clear(true); }
+  });
+  on(doc, 'pointerdown', (event) => {
+    if (!chooser.hidden && !contains(chooser, event.target) && !contains(functionOpener, event.target)) closeFunctions(false);
+  });
+  on(doc, 'focusin', (event) => {
+    if (!chooser.hidden && !contains(chooser, event.target) && !contains(functionOpener, event.target)) closeFunctions(false);
+  });
+  // A scrolled-away/resized anchor cannot leave a stale floating action surface.
+  on(viewport, 'scroll', () => closeFunctions(false));
+  on(doc.defaultView, 'resize', () => { closeFunctions(false); fitPanel(); });
+  on(doc, 'scroll', (event) => {
+    if (contains(chooser, event.target)) return;
+    closeFunctions(false);
+    fitPanel();
+  }, true);
   function clear(returnFocus) {
     const previous = opener;
     selected = null;
     opener = null;
     detail.hidden = true;
+    stage.setAttribute('data-panel-open', 'false');
     paintSelection();
     if (returnFocus && active && previous) previous.focus();
   }
@@ -241,43 +379,30 @@ export function createDomainMap({ doc, navigate }) {
   }
   function select(id, source) {
     if (!active || disposed) return;
+    closeFunctions(false);
     if (id === selected) { clear(true); return; }
     const d = DOMAINS.find((item) => item.id === id);
     selected = id;
     opener = source;
-    title.textContent = `${d.title} — ${d.role}`;
+    title.textContent = d.title;
     identity.textContent = `${d.fullName}. ${d.meaning}`;
+    responsibility.textContent = d.role;
     description.textContent = d.description;
-    empty(destinations);
-    // Destination listeners are attached once below via the fixed metadata set.
-    for (const { domainId, node } of destinationButtons) {
-      node.hidden = domainId !== id;
-      destinations.appendChild(node);
+    const name = (key) => DOMAINS.find((item) => item.id === key).title;
+    for (const [list, matches] of [[incoming, (edge) => edge.to === id], [outgoing, (edge) => edge.from === id]]) {
+      empty(list);
+      for (const edge of RELATIONSHIPS.filter(matches)) {
+        list.appendChild(make('li', '', `${name(edge.from)} → ${name(edge.to)}: ${edge.payload} ${edge.boundary}`));
+      }
+      if (!list.firstChild) list.appendChild(make('li', '', 'No canonical relationships in this direction.'));
     }
-    if (!d.destinations.length) destinations.appendChild(make('p', 'os-meta', 'No UI destination is currently exposed.'));
-    empty(list);
-    for (const edge of RELATIONSHIPS.filter((e) => e.from === id || e.to === id)) {
-      const name = (key) => DOMAINS.find((item) => item.id === key).title;
-      list.appendChild(make('li', '', `${name(edge.from)} → ${name(edge.to)}: ${edge.payload} ${edge.boundary}`));
-    }
+    stage.setAttribute('data-panel-open', 'true');
     detail.hidden = false;
+    fitPanel();
     paintSelection();
-    title.focus();
+    title.focus({ preventScroll: true });
   }
-  const destinationButtons = DOMAINS.flatMap((d) => d.destinations.map((target) => {
-    const node = button('os-btn os-btn-secondary os-home-destination', target.label);
-    node.setAttribute('data-target', target.id);
-    on(node, 'click', () => {
-      if (!active || disposed || selected !== d.id) return;
-      // The navigation owner retains tasks; Home never starts or replays one.
-      Promise.resolve(navigate(target.id)).catch(() => { /* caller owns navigation diagnostics */ });
-    });
-    return { domainId: d.id, node };
-  }));
   on(close, 'click', () => { if (active && !disposed) clear(true); });
-  on(detail, 'keydown', (event) => {
-    if (event.key === 'Escape' && active && !detail.hidden) { event.preventDefault(); clear(true); }
-  });
   for (const d of DOMAINS) {
     const node = make('article', `os-domain-node os-domain-${d.id}`);
     node.setAttribute('data-domain', d.id);
@@ -313,13 +438,24 @@ export function createDomainMap({ doc, navigate }) {
       : make('div', 'os-domain-strip os-domain-info', `${d.role}${d.id === 'm2' ? '' : ' ⊘'}`);
     if (d.destinations.length) {
       strip.setAttribute('aria-label', `${d.title}: available UI functions`);
-      strip.setAttribute('aria-controls', detail.id);
-      on(strip, 'click', () => select(d.id, strip));
+      if (d.destinations.length > 1) {
+        strip.setAttribute('aria-controls', chooser.id);
+        strip.setAttribute('aria-haspopup', 'menu');
+        strip.setAttribute('aria-expanded', 'false');
+        on(strip, 'click', () => openFunctions(d, strip));
+        on(strip, 'keydown', (event) => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (functionOpener === strip) closeFunctions(false);
+            openFunctions(d, strip, event.key === 'ArrowUp');
+          }
+        });
+      } else on(strip, 'click', () => navigateTo(d.destinations[0]));
     } else strip.title = 'Informational role; no UI destination';
     on(selectButton, 'click', () => select(d.id, selectButton));
     node.appendChild(strip);
     map.appendChild(node);
-    nodes.set(d.id, { node, select: selectButton });
+    nodes.set(d.id, { node, select: selectButton, strip });
   }
   paintSelection();
   const footerWave = svg('svg', { viewBox: '0 0 1200 130', preserveAspectRatio: 'none', class: 'os-home-wave', 'aria-hidden': 'true' });
@@ -328,15 +464,16 @@ export function createDomainMap({ doc, navigate }) {
   footerWave.appendChild(svg('path', { d: wavePath, fill: 'none', stroke: ref('lower-wave'), 'stroke-width': 2 }));
   footerWave.appendChild(svg('path', { d: 'M-20 118Q225 53 475 89T880 90T1220 41', fill: 'none', stroke: ref('lower-wave'), 'stroke-width': 1, opacity: .38 }));
   return {
-    viewport, composition, detail, footerWave,
+    stage, viewport, composition, footerWave,
     activate() { if (!disposed) active = true; },
-    deactivate() { active = false; clear(false); },
+    deactivate() { active = false; closeFunctions(false); clear(false); },
     dispose() {
       if (disposed) return;
       active = false;
+      closeFunctions(false);
       clear(false);
       disposed = true;
-      for (const [n, type, fn] of handlers) n.removeEventListener(type, fn);
+      for (const [n, type, fn, capture] of handlers) n.removeEventListener(type, fn, capture);
       handlers.length = 0;
     },
   };

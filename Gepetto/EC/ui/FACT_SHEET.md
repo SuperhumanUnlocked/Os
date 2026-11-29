@@ -631,7 +631,7 @@ cluster `observer_control`).
   scrolls sideways.
 
 
-## 17. Home Organism Map (BL-202 AP-1a / AP-1b-1 / AP-1b-2)
+## 17. Home Organism Map (BL-202 AP-1a / AP-1b-1 / AP-1b-2 / AP-1b-3)
 
 `views/home/home-view.js` owns identity, map, details, footer and navigation
 lifecycle. Home has no status parameter, snapshot read, subscription, formatter,
@@ -650,14 +650,31 @@ remains covered by its existing view oracle and actual Home navigation coverage.
 
 `createDomainMap` builds native DOM/SVG in one 1200 × 620 coordinate plane:
 six equal Tier-1 ovals, EC in the Tier-2 compartment, scoped SVG IDs and
-semantic labels. Selecting any domain highlights its relationships and opens
-an inline nonmodal detail region with full identity/meaning, role, available
-navigation buttons and a textual incoming/outgoing relationship list. Both
-CORDIS meanings are retained. Native buttons, title focus, Close/Escape focus
-return and inactive/disposed action guards are local to this view. Navigation
-uses the injected port once per destination invocation; no work is executed.
-Deactivate closes details without taking focus; dispose releases listeners.
-No new timer, service client, storage, dependency or ResizeObserver is used.
+semantic labels. Name/icon selection toggles relationships and a temporary
+nonmodal right-side information panel: identity/original meaning, responsibility,
+incoming relations and outgoing relations. Exact canonical payloads and boundaries,
+including both CORDIS meanings, remain in DOMAINS/RELATIONSHIPS. The panel has a
+fixed close control and independently scrolling body, with no destination buttons
+or below-map detail row. Title focus prevents workspace scrolling; Close/Escape
+restore the invoking name/icon. The map stays mounted.
+
+Function strips are independent: zero destinations is informational; one navigates
+directly; multiple opens one anchored chooser (EC: Chat and Runtime Launcher).
+The chooser contains function buttons only, using the same blue-outline strip
+language on the existing os-popover material. Grey remains informational.
+Opening/closing/navigating functions leaves relationship selection unchanged
+while Home stays active. Native buttons, ArrowUp/Down, Home/End, Tab, Escape,
+outside pointer/focus dismissal and visible focus support keyboard use.
+
+Both temporary surfaces are siblings of the scrolling viewport, so its clipping
+cannot hide them. Layout-only rectangle reads intersect the Home stage with the
+browser viewport and clipping ancestors. The chooser clamps/flips within those
+bounds; the panel's height is bounded to the visible workspace, with body scrolling.
+Viewport/ancestor scrolling or resize dismisses a stale chooser; scrolling inside
+the chooser remains available. Deactivation clears both transient states without
+taking focus; disposal removes element, document and resize listeners. Navigation
+uses the existing injected port once per invocation, never executes/replays work.
+No new status/network reads, poll, storage, dependency or ResizeObserver is used.
 
 `css/home.css` and the scoped SVG paint servers in `createDomainMap` adapt
 Variant 14's radial cell materials, bright/quiet three-stop rims, MK coral rim
@@ -677,11 +694,15 @@ secondary paths stay hidden and clearing/deactivating hides them again. This
 removes the competing selected-secondary opacity rule from F202-02.
 
 The Home-only outer grid has three rows: identity, content, reserved footer.
-Its content grid allocates map/hint and optional details without a gap for a
-hidden detail row. Existing negative Home margins reclaim the workspace's
+Its content grid allocates the map/hint stage without a below-map detail row.
+At 89rem available Home width (64rem readable map + 24rem readable panel +
+1rem gap), an open panel uses a temporary side column; below that combined
+width it overlays the right side within Home. Closing removes the column.
+The width query is Home-local, so the existing rail participates automatically. Existing negative Home margins reclaim the workspace's
 24px padding to a 1px inset; shared shell spacing/rail layout is unchanged.
 The remaining map cell is the CSS size container, so header, rail, shell
-margins/padding, hero, details and footer are already accounted for once.
+margins/padding, hero and footer are already accounted for once; the panel
+never adds vertical workspace height.
 
 `css/home.css` derives map width as max(readable minimum,
 min(actual container width, (actual container height - hint block) ×1200/620)).
@@ -693,10 +714,16 @@ minimum, map/workspace scrolling preserves content. No ResizeObserver is used.
 
 Materials, path/cell coordinates, type sizes and the original 144 ×108 PNG
 are preserved, including the short-window downscale and separate SVG wave/
-creator footer. These are source-level layout decisions, not measured browser
+creator footer. The right-aligned credit is vertically centered in the lower
+40% band beneath the right-hand wave envelope, using the same proportional
+alignment at the existing 56px normal / 32px compact footer reservations,
+instead of separate fixed top padding. These are source-level layout decisions,
+not measured browser
 geometry. PL/PM2 running-browser comparison/qualification remains mandatory.
 `js/panels/ui-behavior.test.js` adapts the former tile oracle to the real map:
-domain selection/detail navigation, semantic authority boundaries, focus return,
+independent domain selection/direct and chooser navigation, grouped semantic
+authority boundaries, menu keyboard/dismissal/focus return and clipped-bounds
+arithmetic with synthetic rectangles (not a browser measurement),
 inactive/disposed interactions, no Home status consumer, preserved shared status
 and D5a. The existing
 Home oracle also checks secondary-flow visibility state, and its CSS protection

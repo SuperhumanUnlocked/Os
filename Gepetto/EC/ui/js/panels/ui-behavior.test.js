@@ -3519,7 +3519,11 @@ const homeModule = import(apUrl('views/home/home-view.js'));
 test('BL-202 Home: every domain explains its boundaries; only evidenced destinations navigate, once, through the existing port', async () => {
   const { createHomeView, HOME_VIEW_ID } = await homeModule;
   const { RELATIONSHIPS } = await import(apUrl('views/home/domain-map.js'));
-  const { root } = cvDom();
+  const { root, doc } = cvDom();
+  const documentEvents = cvNode(doc, '#document');
+  doc.addEventListener = documentEvents.addEventListener.bind(documentEvents);
+  doc.removeEventListener = documentEvents.removeEventListener.bind(documentEvents);
+  doc.defaultView = cvNode(doc, '#window');
   const calls = [];
   const view = createHomeView({ navigate: (id) => { calls.push(id); }, config: { uiBuild: 'b-1' },
     get statusSummary() { throw new Error('Home must not read an app status port'); } });
@@ -3539,6 +3543,9 @@ test('BL-202 Home: every domain explains its boundaries; only evidenced destinat
   assert.deepEqual(cells.map((n) => n.attributes['data-domain']), ['cordis', 'mk', 'kalliope', 'epoptis', 'm2', 'e3', 'ec']);
   const [detail] = cvByClass(root, 'os-home-detail');
   const [title] = cvByClass(root, 'os-card-title');
+  const [chooser] = cvByClass(root, 'os-home-functions');
+  const [stage] = cvByClass(root, 'os-home-map-stage');
+  const [map] = cvByClass(root, 'os-domain-map');
   const allowed = { cordis: [], mk: ['governance'], kalliope: [], epoptis: ['guards'], m2: [], e3: [], ec: ['chat', 'runtime-launch'] };
   for (const cell of cells) {
     const [select] = cvByClass(cell, 'os-domain-select');
@@ -3548,12 +3555,31 @@ test('BL-202 Home: every domain explains its boundaries; only evidenced destinat
     assert.equal(detail.hidden, false);
     assert.equal(select.attributes['aria-pressed'], 'true');
     assert.equal(title.focused > 0, true, 'details receive keyboard focus');
-    const buttons = cvByClass(detail, 'os-home-destination').filter((n) => !n.hidden);
-    assert.deepEqual(buttons.map((n) => n.attributes['data-target']), allowed[id]);
+    assert.equal(cvFind(detail, (n) => n.tagName === 'button').length, 1, 'panel has close only, no destinations');
+    assert.deepEqual(cvByClass(detail, 'os-home-relations').map((list) => list.children.map(cvText)),
+      ['to', 'from'].map((direction) => RELATIONSHIPS.filter((e) => e[direction] === id).map((e) => {
+        const names = { cordis: 'CORDIS', mk: 'MK', kalliope: 'Kalliopē', epoptis: 'Epóptis', m2: 'M²', e3: 'E³', ec: 'EC' };
+        return `${names[e.from]} → ${names[e.to]}: ${e.payload} ${e.boundary}`;
+      })), 'incoming/outgoing retain exact payloads and boundaries');
+    const [strip] = cvByClass(cell, 'os-domain-strip');
     const before = calls.length;
-    for (const button of buttons) button.dispatch('click');
+    if (!allowed[id].length) assert.equal(strip.tagName, 'div', 'informational, no action');
+    else if (allowed[id].length === 1) {
+      strip.dispatch('click');
+      assert.deepEqual(calls.slice(before), allowed[id], 'single destination navigates directly once');
+    } else {
+      for (const target of allowed[id]) {
+        strip.dispatch('click');
+        assert.equal(chooser.hidden, false);
+        assert.equal(map.attributes['data-selection'], id, 'opening function chooser preserves selection');
+        assert.deepEqual(chooser.children.map((n) => n.attributes['data-target']), allowed[id]);
+        chooser.children.find((n) => n.attributes['data-target'] === target).dispatch('click');
+        assert.equal(chooser.hidden, true, 'navigation clears transient chooser');
+      }
+      assert.deepEqual(calls.slice(before), allowed[id], 'one navigation per chosen function');
+    }
+    assert.equal(map.attributes['data-selection'], id, 'function actions do not alter architectural selection');
     await cvFlush();
-    assert.deepEqual(calls.slice(before), allowed[id], 'one navigation per invocation');
     if (id === 'cordis') {
       assert.match(cvText(detail), /COherent Relational Dialectical Integrated System/);
       assert.match(cvText(detail), /cordis.*of the heart/);
@@ -3584,22 +3610,85 @@ test('BL-202 Home: every domain explains its boundaries; only evidenced destinat
   const [select] = cvByClass(cells[1], 'os-domain-select');
   select.dispatch('click');
   let prevented = false;
-  detail.dispatch('keydown', { key: 'Escape', preventDefault() { prevented = true; } });
+  stage.dispatch('keydown', { key: 'Escape', preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
   assert.equal(detail.hidden, true);
   select.dispatch('click');
-  const [destination] = cvByClass(detail, 'os-home-destination').filter((n) => !n.hidden);
+  const [ecStrip] = cvByClass(cells[6], 'os-domain-strip');
+  const [mkStrip] = cvByClass(cells[1], 'os-domain-strip');
+  const selection = map.attributes['data-selection'];
+  const key = (target, value, eventTarget) => target.dispatch('keydown', { key: value, target: eventTarget, preventDefault() {} });
+  // Synthetic rectangles exercise containment arithmetic, not browser layout.
+  stage.getBoundingClientRect = () => ({ left: 100, top: 100, right: 1100, bottom: 800, width: 1000, height: 700 });
+  root.getBoundingClientRect = () => ({ left: 100, top: 80, right: 1000, bottom: 650 });
+  root.style.overflowX = root.style.overflowY = 'auto';
+  doc.defaultView.getComputedStyle = (node) => node.style;
+  doc.defaultView.innerWidth = 1200;
+  doc.defaultView.innerHeight = 750;
+  ecStrip.getBoundingClientRect = () => ({ left: 950, top: 600, bottom: 640 });
+  chooser.getBoundingClientRect = () => ({ width: 280, height: 120 });
+  ecStrip.dispatch('click');
+  assert.deepEqual([chooser.style.left, chooser.style.top, chooser.style.maxWidth, chooser.style.maxHeight],
+    ['620px', '380px', '900px', '550px'], 'menu flips and clamps inside visible clipped Home');
+  const [chat, runtime] = chooser.children;
+  assert.ok(chat.focused > 0, 'first menu item receives focus');
+  key(chooser, 'ArrowDown', chat);
+  assert.ok(runtime.focused > 0, 'arrow keys move menu focus');
+  key(chooser, 'Home', runtime);
+  key(chooser, 'End', chat);
+  key(stage, 'Escape');
+  assert.equal(chooser.hidden, true);
+  assert.ok(ecStrip.focused > 0, 'Escape returns to function strip');
+  assert.equal(detail.hidden, false, 'chooser Escape does not close domain panel');
+  assert.equal(map.attributes['data-selection'], selection);
+  ecStrip.dispatch('click');
+  documentEvents.dispatch('pointerdown', { target: chat });
+  assert.equal(chooser.hidden, false, 'inside click keeps menu available');
+  documentEvents.dispatch('scroll', { target: chooser });
+  assert.equal(chooser.hidden, false, 'menu can scroll independently');
+  documentEvents.dispatch('pointerdown', { target: root });
+  assert.equal(chooser.hidden, true, 'outside pointer dismisses');
+  ecStrip.dispatch('click');
+  documentEvents.dispatch('focusin', { target: root });
+  assert.equal(chooser.hidden, true, 'focus leaving dismisses');
+  key(ecStrip, 'ArrowUp');
+  assert.equal(chooser.hidden, false, 'keyboard opens menu');
+  key(chooser, 'Tab', runtime);
+  assert.equal(chooser.hidden, true, 'Tab leaves menu naturally');
+  ecStrip.dispatch('click');
+  ecStrip.dispatch('click');
+  assert.equal(chooser.hidden, true, 'strip toggles menu closed');
+  ecStrip.dispatch('click');
+  cvByClass(root, 'os-home-map-viewport')[0].dispatch('scroll');
+  assert.equal(chooser.hidden, true, 'scrolled anchor dismisses');
+  ecStrip.dispatch('click');
+  doc.defaultView.dispatch('resize');
+  assert.equal(chooser.hidden, true, 'resized anchor dismisses');
+  assert.equal(detail.style.maxHeight, '550px', 'panel is bounded by visible workspace, not full scroll height');
+  assert.equal(map.attributes['data-selection'], selection, 'all menu dismissal paths preserve selection');
   const before = calls.length;
+  ecStrip.dispatch('click');
   view.deactivate();
-  destination.dispatch('click');
+  assert.equal(chooser.hidden, true);
+  chat.dispatch('click');
+  mkStrip.dispatch('click');
   select.dispatch('click');
   assert.equal(detail.hidden, true);
   assert.equal(calls.length, before, 'inactive view cannot navigate');
   view.activate();
   select.dispatch('click');
   assert.equal(detail.hidden, false, 'reactivation restores interactions');
+  select.dispatch('click');
+  assert.equal(detail.hidden, true, 'name toggles architectural selection');
+  assert.equal(cvByClass(root, 'os-domain-map')[0], map, 'map stays mounted');
+  ecStrip.dispatch('click');
   view.dispose();
   view.dispose();
+  assert.equal(chooser.hidden, true);
+  assert.equal(documentEvents.listenerCount('pointerdown'), 0);
+  assert.equal(documentEvents.listenerCount('focusin'), 0);
+  assert.equal(documentEvents.listenerCount('scroll'), 0);
+  assert.equal(doc.defaultView.listenerCount('resize'), 0);
   assert.ok(cvFind(root, (n) => n.tagName === 'button').every((n) => n.listenerCount('click') === 0), 'all mounted listeners released');
   for (const file of ['home-view.js', 'domain-map.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', 'views', 'home', file), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
