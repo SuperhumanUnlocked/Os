@@ -1,126 +1,163 @@
-/* Home (BL-185 AP-X-3a, PL ruling E25). Layout on tokens only (D5a): no
- * colour literal, no colour function, no gradient of its own; the waves are
- * the header's `--os-gradient-wave` token. Materiality (Design Delta §3, §5):
- * Home lies on the app background and its tiles are elev-1 cards (.os-card).
- */
-
-/* The plane: the app background over the workspace window's interior, 1 px
- * inside it so the window's steel contour still shows. The waves sit in the
- * lower band (bottom 34 %), under the tiles; the wordmark, tagline and status
- * line stay in the centred column above it, never over a wave. */
+/* BL-202 AP-1a. One map plane; the footer reserves wave space in normal flow.
+ * Size containment measures the actual grid cell, including the existing rail.
+ * Below the readable minimum the map scrolls; type never scales to zero.
+ * The AP-1a status line remains until AP-1b. Geometry is qualified separately. */
 .os-home {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--os-space-8);
-  min-height: calc(100% + 2 * var(--os-space-6) - 2px);
+  display: grid;
+  grid-template-rows: auto minmax(34rem, 1fr) auto auto auto;
+  gap: var(--os-space-2);
+  height: calc(100% + 2 * var(--os-space-6) - 2px);
+  min-height: min-content;
   margin: calc(1px - var(--os-space-6));
-  padding: var(--os-space-8) var(--os-space-6);
+  padding: var(--os-space-2) var(--os-space-3) 0;
   border-radius: var(--os-r-lg);
   background: var(--os-bg-app);
-  overflow: hidden;
   text-align: center;
 }
-
-/* Decoration: CSS only, opacity <= .5, no pointer events, no motion. */
-.os-home-wave {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 34%;
-  z-index: -1;
-  background: var(--os-gradient-wave);
-  opacity: 0.5;
-  pointer-events: none;
-}
-.os-home-wave-echo {
-  height: 22%;
-  transform: scaleX(-1);
-  opacity: 0.35;
-}
-
-.os-home-hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--os-space-3);
-}
-
-.os-home-title {
-  margin: 0;
-  line-height: 0;
-}
-
-/* The @3x asset at its native size: 144 x 108 px, never scaled up. */
+.os-home-hero { display: flex; flex-direction: column; align-items: center; gap: var(--os-space-1); }
+.os-home-title { margin: 0; line-height: 0; }
 .os-home-wordmark {
   display: block;
   width: 144px;
   height: 108px;
 }
-
 .os-home-tagline {
+  display: flex;
+  align-items: center;
+  gap: var(--os-space-4);
   margin: 0;
-  color: var(--os-color-text-secondary);
-  font-size: var(--os-text-md);
+  font: italic var(--os-text-xl)/1.2 var(--os-font-identity);
 }
-
-/* One compact line: the shell's System and Access words as shared badges,
- * then the Actions popover's pending sentence. */
+.os-home-tagline::before, .os-home-tagline::after {
+  content: "";
+  width: 46px;
+  height: 1px;
+  background: var(--os-edge-steel);
+}
 .os-home-status {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   justify-content: center;
+  align-items: center;
   gap: var(--os-space-2) var(--os-space-3);
-  margin: var(--os-space-2) 0 0;
+  margin: var(--os-space-1) 0 0;
   color: var(--os-color-text-secondary);
   font-size: var(--os-font-size-meta);
 }
-
-/* The entry tiles: one elev-1 card per rail view, four in a row, two on a
- * medium window, one column on a narrow one. */
-.os-home-tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--os-space-4);
-  width: min(100%, 1080px);
+.os-home-map-viewport {
+  container-type: size;
+  min-width: 0;
+  min-height: 34rem;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-@media (max-width: 1100px) {
-  .os-home-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.os-domain-map {
+  position: relative;
+  isolation: isolate;
+  width: max(64rem, min(100cqw, calc(100cqh * 1.93548), 112.5rem));
+  aspect-ratio: 1200 / 620;
+  margin: 0 auto;
+  container-type: inline-size;
 }
-@media (max-width: 760px) {
-  .os-home-tiles { grid-template-columns: minmax(0, 1fr); }
-}
-
-.os-home-tile {
+.os-map-flows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.os-map-frame { fill: var(--os-color-backdrop); fill-opacity: .46; stroke: var(--os-edge-steel); stroke-width: 1.5; }
+.os-map-circuit { fill: none; stroke: var(--os-color-accent); opacity: .18; }
+.os-map-arrow { fill: var(--os-color-link); }
+.os-map-flow-line { fill: none; stroke: var(--os-color-link); stroke-width: 2; stroke-linecap: round; }
+.os-map-flow[data-primary="false"] { opacity: 0; }
+.os-domain-map:not([data-selection=""]) .os-map-flow { opacity: .13; }
+.os-domain-map:not([data-selection=""]) .os-map-flow[data-primary="false"] { opacity: 0; }
+.os-domain-map .os-map-flow[data-related="true"] { opacity: 1; }
+.os-map-flow[data-related="true"] .os-map-flow-line { stroke-width: 3; }
+.os-map-flow[data-primary="false"] .os-map-flow-line { stroke-dasharray: 4 5; }
+.os-map-caption-path { fill: none; stroke: none; }
+.os-map-flow-caption { font: 14px var(--os-font-ui); fill: var(--os-color-text); text-anchor: middle; }
+.os-map-side-caption { text-anchor: start; }
+.os-map-tier { position: absolute; left: 4.5%; font-size: max(var(--os-text-xs), 1cqw); color: var(--os-color-text-secondary); }
+.os-map-tier-nervous { top: 4%; }
+.os-map-tier-executive { top: 75.6%; }
+.os-domain-node {
+  position: absolute;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
+  gap: var(--os-space-1);
+  /* Inline percentages refer to the map plane, not the oval itself. */
+  padding: var(--os-space-2) 1%;
+  border: 1px solid var(--os-edge-steel);
+  border-radius: 50%;
+  background: var(--os-gradient-raised);
+  box-shadow: var(--os-elev-1);
+  min-width: 0;
+}
+.os-domain-node[data-selected="true"] { border-color: var(--os-color-focus); box-shadow: var(--os-elev-active); }
+.os-domain-mk { border-color: var(--os-brand-coral); }
+.os-domain-ec { border-radius: 42% 48% 44% 46%; }
+.os-domain-heading { margin: 0; font-size: clamp(var(--os-text-xl), 1.85cqw, 30px); line-height: 1.12; }
+.os-domain-select {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: var(--os-space-2);
-  min-height: 112px;
   border: 0;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: box-shadow var(--os-motion-popover) var(--os-ease-out);
-}
-.os-home-tile:hover { box-shadow: var(--os-elev-active); }
-.os-home-tile:focus-visible {
-  outline: var(--os-focus-ring);
-  outline-offset: var(--os-focus-offset);
-}
-.os-home-tile-title {
+  padding: 0;
+  border-radius: var(--os-r-sm);
+  background: transparent;
   color: var(--os-color-text);
-  font-size: var(--os-text-lg);
+  font: inherit;
   font-weight: var(--os-weight-semibold);
+  cursor: pointer;
 }
-.os-home-tile-text {
-  color: var(--os-color-text-secondary);
-  font-size: var(--os-text-sm);
+.os-domain-select:hover { color: var(--os-color-link); }
+.os-domain-select:focus-visible { outline: var(--os-focus-ring); outline-offset: var(--os-focus-offset); }
+.os-domain-icon { width: 22px; height: 22px; fill: none; stroke: var(--os-color-link); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; flex: none; }
+.os-domain-cordis .os-domain-icon { stroke: var(--os-destructive); }
+.os-domain-identity { max-width: 86%; font: italic clamp(var(--os-text-sm), 1.12cqw, var(--os-text-lg))/1.18 var(--os-font-identity); color: var(--os-color-text); }
+.os-domain-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  max-width: 82%;
+  min-height: var(--os-control-height);
+  height: auto;
+  padding: var(--os-space-1) var(--os-space-2);
+  border-radius: var(--os-r-md);
+  font-size: max(var(--os-text-sm), 1.06cqw);
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.os-domain-info { color: var(--os-color-text-secondary); border: 1px solid var(--os-color-border); background: var(--os-color-hover); }
+.os-home-map-hint { margin: 0; color: var(--os-color-text-muted); font-size: var(--os-text-xs); }
+.os-home-detail {
+  position: relative;
+  width: min(100%, 1120px);
+  margin-inline: auto;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.os-home-detail[hidden], .os-home-destination[hidden] { display: none; }
+.os-home-detail > button { float: right; margin: 0 0 var(--os-space-2) var(--os-space-3); }
+.os-home-detail-identity { font-family: var(--os-font-identity); font-style: italic; }
+.os-home-relations { padding-left: var(--os-space-6); }
+.os-home-relations li { margin-block: var(--os-space-2); }
+.os-home-footer { position: relative; isolation: isolate; min-height: 56px; }
+.os-home-wave {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--os-gradient-wave);
+  opacity: 0.5;
+  pointer-events: none;
+}
+.os-home-wave-echo { transform: scaleX(-1); opacity: 0.35; }
+.os-home-credit { display: block; padding: var(--os-space-6) var(--os-space-3) var(--os-space-2); text-align: right; font: italic var(--os-text-xs) var(--os-font-identity); color: var(--os-color-text-secondary); }
+@media (max-height: 900px) {
+  .os-home-wordmark { width: 108px; height: 81px; }
+  .os-home-footer { min-height: 32px; }
+  .os-home-credit { padding-top: var(--os-space-2); }
 }
 
 /* The header wordmark is the Home button (E25): no button chrome of its own;
@@ -136,8 +173,4 @@
 /* The rail's Home item: the shell's one stroke icon family (shell.css). */
 #service-tabs .service-tab[data-panel-id="home"] {
   --os-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 11l8-7 8 7'/%3E%3Cpath d='M6 9.5V20h12V9.5'/%3E%3Cpath d='M10 20v-5h4v5'/%3E%3C/svg%3E");
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .os-home-tile { transition: none; }
 }

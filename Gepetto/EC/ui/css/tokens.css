@@ -45,6 +45,7 @@
   /* --- typography (§6.1) --- */
   --os-font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --os-font-mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --os-font-identity: Georgia, "Times New Roman", serif;
   --os-font-size: 14px;
   --os-line-height: 21px;
   --os-font-size-meta: 13px;

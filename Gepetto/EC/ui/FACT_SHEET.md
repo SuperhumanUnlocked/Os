@@ -284,10 +284,10 @@ offset below.
 
 | Suite | Loads | Source |
 |---|---|---|
-| `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
+| `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, views/home/{home-view,domain-map}, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
 | `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:15`, `:215` |
 | `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:12`, `:149-150`, `:276-277`, `:625` |
-| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome, AccessClient, Governance-mode, read-loop and port-contract tables; the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), the Home tile (rail order, opens the entry level), the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the Home tile text, the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the grant hint, PAUSED -> Recover, the unavailable page |
+| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome, AccessClient, Governance-mode, read-loop and port-contract tables; the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), the derived HOME_TILES compatibility projection (rail order, opens the entry level), the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the derived Home destination description, the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the grant hint, PAUSED -> Recover, the unavailable page |
 | `js/panels/runtime-launch-contract.test.js` (node) | views/runtime/runtime-view (import and source text), app/{navigation, factories, entry (text)}, `runtime-control-gating.js`, the services (store, heavy, api, router, runtime); reads `config.js` and `Gepetto/EC/caddy/Caddyfile` as text | `:18`, `:34`, `:201`, `:282-283`, `:357-434`, `:610-662`, `:711-716`, `:1480-1595`, `:1696` |
 | `tests/test_ui_external_consumer_ledger.py` (pytest) | `git grep`s `Gepetto/` and `tools/` for UI-byte readers outside this folder; each must be ledgered with a disposition and reason | `:23-24`, `:28-67`, `:70-85` |
 | `Gepetto/EC/router/tests/test_runtime_launch_contract.py` (pytest, `tier_b`) | reads 11 served files as text: `index.html`, `config/runtime_specs.v0.json`, `css/{runtime-launch,chat}.css`, `js/app/factories.js`, `js/views/{runtime/runtime-view,chat/chat-view}.js`, `js/services/{runtime-status-store,runtime-client,heavy-client}.js`, `js/panels/runtime-control-gating.js` | `:12`, `:15-19`, `:26-27`, `:82-87`, `:228-230` |
@@ -354,7 +354,7 @@ below is kept as history.
   never cancelled by navigation, New Chat or dispose
   (`js/views/chat/chat-session.js:4-10`).
 
-## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 59 files)
+## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 60 files)
 
 Every tracked file, sorted; regenerated from `git ls-files` (X-3c), never edited by hand.
 
@@ -415,6 +415,7 @@ Gepetto/EC/ui/js/views/guards/guards-actions.js
 Gepetto/EC/ui/js/views/guards/guards-model.js
 Gepetto/EC/ui/js/views/guards/guards-poller.js
 Gepetto/EC/ui/js/views/guards/guards-view.js
+Gepetto/EC/ui/js/views/home/domain-map.js
 Gepetto/EC/ui/js/views/home/home-view.js
 Gepetto/EC/ui/js/views/runtime/runtime-view.js
 Gepetto/EC/ui/tests/test_ui_external_consumer_ledger.py
@@ -448,11 +449,10 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
 ## 16. Epoptis Observer view (BL-192 AP-7)
 
 One registered view, `guards`, reached from the rail line `Epoptis Observer`
-(`entry.js` `RAIL_TITLES`; no caption) and from its Home tile (WO-7-I:
-`js/views/home/home-view.js` `HOME_TILES`, the shared `.os-home-tile`, one
-tile per rail view in the rail's order, text "Observes the Organism:
-structure, state, behavior and change." (WO-7-K); the tile navigates to
-`guards`, which opens at its entry level). It reads the paired Observer (GET only,
+(`entry.js` `RAIL_TITLES`; no caption) and from the Home Organism Map's
+Epóptis details (`views/home/domain-map.js` `DOMAINS` destination `guards`).
+`home-view.js` retains `HOME_TILES` only as a derived compatibility projection
+for the existing Guard consumer; Home renders no tiles. It reads the paired Observer (GET only,
 `ObserverClient`) and offers two governed actions through S1 (`AccessClient`,
 cluster `observer_control`).
 
@@ -632,6 +632,43 @@ cluster `observer_control`).
   scrolls sideways.
 
 
+## 17. Home Organism Map (BL-202 AP-1a)
+
+`views/home/home-view.js` retains `createHomeView`, the existing wordmark asset,
+status formatter/subscription and navigation lifecycle. AP-1b owns status-line
+retirement. `config.js` uiBuild is incremented with the served-file change.
+
+`views/home/domain-map.js` owns `DOMAINS` and `RELATIONSHIPS`: seven unique
+canonical identities, exact registered destinations (MK: governance; EC: chat,
+runtime-launch; Epoptis: guards), all sixteen directed semantic relationships,
+seven primary paths and explicit M² boundaries. Other domains are informational,
+not described as absent, immature or unhealthy. `HOME_TILES` is derived from
+this metadata solely for existing compatibility consumers, not rendered.
+
+`createDomainMap` builds native DOM/SVG in one 1200 × 620 coordinate plane:
+six equal Tier-1 ovals, EC in the Tier-2 compartment, scoped SVG IDs and
+semantic labels. Selecting any domain highlights its relationships and opens
+an inline nonmodal detail region with full identity/meaning, role, available
+navigation buttons and a textual incoming/outgoing relationship list. Both
+CORDIS meanings are retained. Native buttons, title focus, Close/Escape focus
+return and inactive/disposed action guards are local to this view. Navigation
+uses the injected port once per destination invocation; no work is executed.
+Deactivate closes details without taking focus; dispose releases listeners.
+No new timer, service client, storage, dependency or ResizeObserver is used.
+
+`css/home.css` uses the existing token/component language; the only added token
+is `--os-font-identity` in `css/tokens.css`. CSS size containment allocates the
+actual map grid cell after hero/status/footer. The shared aspect ratio fits
+width and height with a 64rem readable map-width floor and 34rem viewport-height
+floor, followed by scrolling rather than clipping. The original 144 × 108 PNG
+is downscaled on short windows. A separate footer reserves the decorative wave
+and discreet creator credit. These are implementation bounds, not measured
+visual acceptance; browser geometry/contrast qualification remains AP-1b/AP-5.
+
+`js/panels/ui-behavior.test.js` adapts the former tile oracle to the real map:
+domain selection/detail navigation, semantic authority boundaries, focus return,
+inactive/disposed interactions, retained status lifecycle and D5a. Existing
+navigation/task-continuity protections remain in that suite.
 ## Smoke Test
 
 ```powershell

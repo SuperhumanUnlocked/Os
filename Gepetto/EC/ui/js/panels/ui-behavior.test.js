@@ -767,6 +767,7 @@ function cvNode(doc, tag) {
 function cvDom() {
   const doc = {
     createElement(tag) { return cvNode(doc, tag); },
+    createElementNS(ns, tag) { return cvNode(doc, tag); },
     createTextNode(text) { const n = cvNode(doc, '#text'); n.textContent = text; return n; },
   };
   return { doc, root: cvNode(doc, 'main') };
@@ -3517,50 +3518,90 @@ const HOME_UNKNOWN = {
   pending: { completeness: 'unknown', text: '?', hidden: false },
 };
 
-test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line and one tile per rail view (BL-192 WO-7-I: + Epoptis Observer); each tile navigates once', async () => {
-  const { createHomeView, HOME_TILES, HOME_VIEW_ID } = await homeModule;
-  const { HOME_TARGET } = await shellModule;
-  assert.equal(HOME_VIEW_ID, 'home');
-  assert.equal(HOME_TARGET, HOME_VIEW_ID, 'the header button opens the same view id');
-  const { doc, root } = cvDom();
+test('BL-202 Home: every domain explains its boundaries; only evidenced destinations navigate, once, through the existing port', async () => {
+  const { createHomeView, HOME_VIEW_ID } = await homeModule;
+  const { RELATIONSHIPS } = await import(apUrl('views/home/domain-map.js'));
+  const { root } = cvDom();
   const calls = [];
-  const view = createHomeView({ statusSummary: homeSummary(HOME_UNKNOWN), navigate: (id) => { calls.push(id); }, config: { uiBuild: 'b-1' } });
+  const summary = homeSummary(HOME_UNKNOWN);
+  const view = createHomeView({ statusSummary: summary, navigate: (id) => { calls.push(id); }, config: { uiBuild: 'b-1' } });
+  assert.equal(HOME_VIEW_ID, (await shellModule).HOME_TARGET);
   view.mount(root);
   view.mount(root);
-  void doc;
-  assert.equal(cvByClass(root, 'os-home').length, 1, 'mounted once');
+  view.activate();
+  view.activate();
+  assert.equal(cvByClass(root, 'os-home').length, 1);
   const [img] = cvFind(root, (n) => n.tagName === 'img');
   assert.deepEqual([img.attributes.src, img.attributes.alt, img.attributes.width, img.attributes.height],
-    ['assets/os-wordmark@3x.png?v=b-1', 'Os', '144', '108'], 'the existing @3x asset at its native size, versioned');
-  assert.equal(cvFind(root, (n) => n.tagName === 'h1').length, 1, 'the wordmark is the page heading');
-  assert.deepEqual(cvByClass(root, 'os-home-wave').map((w) => w.attributes['aria-hidden']), ['true', 'true'], 'decoration only');
-
-  const tiles = cvByClass(root, 'os-home-tile');
-  assert.deepEqual(tiles.map((t) => [t.tagName, t.attributes.type, t.attributes['data-target'], cvText(t.children[0])]),
-    [['button', 'button', 'chat', 'Chat'], ['button', 'button', 'governance', 'Governance'],
-      ['button', 'button', 'runtime-launch', 'Runtime'], ['button', 'button', 'guards', 'Epoptis Observer']],
-    'four native buttons: Enter and Space click them');
-  assert.ok(tiles.every((t) => ` ${t.className} `.includes(' os-card ')), 'elev-1 tiles (the shared card)');
-  assert.deepEqual(HOME_TILES.map((t) => t.id), ['chat', 'governance', 'runtime-launch', 'guards'], 'in the rail order');
-  for (const [i, tile] of tiles.entries()) {
-    assert.equal(tile.listenerCount('click'), 1);
-    tile.dispatch('click');
+    ['assets/os-wordmark@3x.png?v=b-1', 'Os', '144', '108']);
+  assert.equal(summary.listeners.size, 1, 'existing status subscription stays singular');
+  const cells = cvByClass(root, 'os-domain-node');
+  assert.deepEqual(cells.map((n) => n.attributes['data-domain']), ['cordis', 'mk', 'kalliope', 'epoptis', 'm2', 'e3', 'ec']);
+  assert.equal(cvByClass(root, 'os-home-tile').length, 0, 'the old tile renderer is gone');
+  const [detail] = cvByClass(root, 'os-home-detail');
+  const [title] = cvByClass(root, 'os-card-title');
+  const allowed = { cordis: [], mk: ['governance'], kalliope: [], epoptis: ['guards'], m2: [], e3: [], ec: ['chat', 'runtime-launch'] };
+  for (const cell of cells) {
+    const [select] = cvByClass(cell, 'os-domain-select');
+    const id = cell.attributes['data-domain'];
+    assert.equal(select.tagName, 'button', 'native Enter/Space activation');
+    select.dispatch('click');
+    assert.equal(detail.hidden, false);
+    assert.equal(select.attributes['aria-pressed'], 'true');
+    assert.equal(title.focused > 0, true, 'details receive keyboard focus');
+    const buttons = cvByClass(detail, 'os-home-destination').filter((n) => !n.hidden);
+    assert.deepEqual(buttons.map((n) => n.attributes['data-target']), allowed[id]);
+    const before = calls.length;
+    for (const button of buttons) button.dispatch('click');
     await cvFlush();
-    assert.deepEqual(calls, HOME_TILES.slice(0, i + 1).map((t) => t.id), `${tile.attributes['data-target']}: one navigate`);
+    assert.deepEqual(calls.slice(before), allowed[id], 'one navigation per invocation');
+    if (id === 'cordis') {
+      assert.match(cvText(detail), /COherent Relational Dialectical Integrated System/);
+      assert.match(cvText(detail), /cordis.*of the heart/);
+      assert.match(cvText(detail), /M² Adaptive Membrane/);
+    }
+    if (id === 'ec') assert.match(cvText(detail), /M²-gated/);
+    const related = cvFind(root, (n) => n.attributes['data-related'] === 'true');
+    assert.ok(related.length > 0);
+    assert.ok(related.every((n) => n.attributes['data-from'] === id || n.attributes['data-to'] === id));
+    const close = cvFind(detail, (n) => n.tagName === 'button' && n.textContent === 'Close details')[0];
+    close.dispatch('click');
+    assert.equal(detail.hidden, true);
+    assert.ok(select.focused > 0, 'close returns focus to the invoking domain');
   }
-  const buttons = cvFind(root, (n) => n.tagName === 'button');
-  assert.equal(buttons.length, 4, 'informational: no action beyond the four tiles');
-
+  assert.equal(RELATIONSHIPS.length, 16);
+  assert.equal(RELATIONSHIPS.filter((e) => e.primary).length, 7);
+  assert.equal(RELATIONSHIPS.some((e) => e.from === 'mk' && e.to === 'ec'), false, 'no bypass execution authority');
+  assert.equal(new Set(RELATIONSHIPS.map((e) => `${e.from}:${e.to}`)).size, 16);
+  for (const edge of RELATIONSHIPS.filter((e) => (e.from === 'cordis' && e.to === 'e3') || (e.from === 'e3' && e.to === 'cordis') || (e.to === 'ec' && e.from !== 'm2'))) {
+    assert.match(edge.boundary, /M²/, 'protected semantic flows retain the membrane');
+  }
+  const [select] = cvByClass(cells[1], 'os-domain-select');
+  select.dispatch('click');
+  let prevented = false;
+  detail.dispatch('keydown', { key: 'Escape', preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(detail.hidden, true);
+  select.dispatch('click');
+  const [destination] = cvByClass(detail, 'os-home-destination').filter((n) => !n.hidden);
+  const before = calls.length;
+  view.deactivate();
+  destination.dispatch('click');
+  select.dispatch('click');
+  assert.equal(detail.hidden, true);
+  assert.equal(calls.length, before, 'inactive view cannot navigate');
   view.activate();
+  select.dispatch('click');
+  assert.equal(detail.hidden, false, 'reactivation restores interactions');
   view.dispose();
-  assert.ok(tiles.every((t) => t.listenerCount('click') === 0), 'dispose releases the tiles');
-  const src = fs.readFileSync(path.join(__dirname, '..', 'views', 'home', 'home-view.js'), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
-  assert.ok(!/setInterval|setTimeout|fetch\(|accessClient|runtimeStore|localStorage|sessionStorage|window\.|globalThis/.test(src),
-    'no read, timer, poll, storage or global of its own');
-  assert.deepEqual(src.match(/^import .* from '([^']+)';/gm),
-    ["import { accessRow, actionsSummaryText, systemAggregate } from '../../app/shell.js';"], 'worded by the shell only');
+  view.dispose();
+  assert.equal(summary.listeners.size, 0);
+  assert.ok(cvFind(root, (n) => n.tagName === 'button').every((n) => n.listenerCount('click') === 0), 'all mounted listeners released');
+  for (const file of ['home-view.js', 'domain-map.js']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'views', 'home', file), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
+    assert.ok(!/setInterval|setTimeout|fetch\(|accessClient|runtimeStore|localStorage|sessionStorage|window\.|globalThis/.test(src), 'no reads, timers, storage or service clients');
+  }
 });
-
 test('AP-X-3a Home: the status line follows the summary snapshot in the shell\'s words; unknown is never green', async () => {
   const { createHomeView, homeStatusLine } = await homeModule;
   const shell = await shellModule;
@@ -3754,7 +3795,7 @@ test('AP-X-3a D5a: nine sheets, all tokens-only; home.css lays out on the app ba
   }
   assert.match(rule('.os-home-wave'), /background: var\(--os-gradient-wave\);[\s\S]*pointer-events: none;/);
   assert.ok(!/animation|@keyframes/.test(home), 'no motion');
-  assert.match(home, /@media \(prefers-reduced-motion: reduce\) \{\s*\.os-home-tile \{ transition: none; \}/);
+
   assert.match(rule('.os-home-wordmark'), /width: 144px;\s*height: 108px;/, 'the 3x asset at native size, no upscaling');
   assert.match(home, /#service-tabs \.service-tab\[data-panel-id="home"\] \{\s*--os-icon: url\("data:image\/svg\+xml,/,
     'the rail item wears the shell\'s icon family');

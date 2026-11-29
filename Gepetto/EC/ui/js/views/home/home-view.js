@@ -1,13 +1,11 @@
-// Home (BL-185 AP-X-3a, PL ruling E25): the Os entry point. An elegant start,
-// not a dashboard: the large wordmark, one compact system line and the entry
-// tiles, one per rail view in the rail's order. It is informational only: the
-// tiles navigate and nothing else.
+// Home (BL-202 AP-1a): the seven-domain Organism Map, not a live dashboard.
+// AP-1b owns retirement of the compact status line; retain its exact behavior here.
 //
 // D2 view port (mount / activate / deactivate / dispose). Its only inputs are:
 //   - `statusSummary`, the app-owned status owner (status-summary.js). Home
 //     reads ONE getSnapshot() on activate and keeps ONE subscribe() while it is
 //     the active view; it starts no read, no timer and no poll of its own.
-//   - `navigate`, the navigation controller's port; a tile calls it once.
+//   - `navigate`, the navigation controller's port; a destination calls it once.
 //   - `config`, the one config, only for its `uiBuild` (the asset's `?v=`).
 // The status line is worded by the shell's own functions (app/shell.js:
 // systemAggregate, accessRow, actionsSummaryText), so it says exactly what the
@@ -16,17 +14,16 @@
 // Unknown is never shown as healthy: the badge takes the shell's status.
 
 import { accessRow, actionsSummaryText, systemAggregate } from '../../app/shell.js';
+import { DOMAINS, createDomainMap } from './domain-map.js';
 
 /** The view id (the rail's first item, E25). */
 export const HOME_VIEW_ID = 'home';
 
-/** The entry tiles: one per rail view, in the rail's order, described by what they do today. */
-export const HOME_TILES = Object.freeze([
-  Object.freeze({ id: 'chat', title: 'Chat', text: 'Ask the active model a question.' }),
-  Object.freeze({ id: 'governance', title: 'Governance', text: 'Approve or reject file requests and client sessions.' }),
-  Object.freeze({ id: 'runtime-launch', title: 'Runtime', text: 'Start or stop a runtime and choose its profile.' }),
-  Object.freeze({ id: 'guards', title: 'Epoptis Observer', text: 'Observes the Organism: structure, state, behavior and change.' }),
-]);
+// Compatibility projection for the existing Guard consumer; no tiles are rendered.
+// Destination semantics remain owned by DOMAINS, not a second Home inventory.
+const RAIL_ORDER = ['chat', 'governance', 'runtime-launch', 'guards'];
+export const HOME_TILES = Object.freeze(DOMAINS.flatMap((d) => d.destinations)
+  .slice().sort((a, b) => RAIL_ORDER.indexOf(a.id) - RAIL_ORDER.indexOf(b.id)));
 
 /** The wordmark: the existing @3x asset at its native size (144 x 108 px), never upscaled. */
 export const HOME_WORDMARK = Object.freeze({ path: 'assets/os-wordmark@3x.png', width: 144, height: 108 });
@@ -72,7 +69,7 @@ export function createHomeView({ statusSummary, navigate, config = {} } = {}) {
   if (typeof navigate !== 'function') throw new Error('createHomeView: navigate is required');
 
   const el = {};
-  const listeners = [];
+  let domainMap = null;
   let offSummary = null;
   let disposed = false;
 
@@ -81,11 +78,6 @@ export function createHomeView({ statusSummary, navigate, config = {} } = {}) {
     if (className) node.className = className;
     if (text !== undefined) node.textContent = text;
     return node;
-  }
-
-  function _on(node, type, fn) {
-    node.addEventListener(type, fn);
-    listeners.push([node, type, fn]);
   }
 
   function _paint(snapshot) {
@@ -104,13 +96,6 @@ export function createHomeView({ statusSummary, navigate, config = {} } = {}) {
     const home = _make(doc, 'section', 'os-home');
     home.setAttribute('aria-label', 'Home');
 
-    // Decoration: two CSS wave layers on the app background (home.css).
-    for (const layer of ['os-home-wave', 'os-home-wave os-home-wave-echo']) {
-      const wave = _make(doc, 'span', layer);
-      wave.setAttribute('aria-hidden', 'true');
-      home.appendChild(wave);
-    }
-
     const hero = _make(doc, 'div', 'os-home-hero');
     const title = _make(doc, 'h1', 'os-home-title');
     const img = _make(doc, 'img', 'os-home-wordmark');
@@ -120,7 +105,7 @@ export function createHomeView({ statusSummary, navigate, config = {} } = {}) {
     img.setAttribute('height', String(HOME_WORDMARK.height));
     title.appendChild(img);
     hero.appendChild(title);
-    hero.appendChild(_make(doc, 'p', 'os-home-tagline', 'Gepetto Workbench'));
+    hero.appendChild(_make(doc, 'p', 'os-home-tagline', 'The Organism'));
 
     const status = _make(doc, 'p', 'os-home-status');
     status.setAttribute('role', 'status');
@@ -134,21 +119,19 @@ export function createHomeView({ statusSummary, navigate, config = {} } = {}) {
     hero.appendChild(status);
     home.appendChild(hero);
 
-    const tiles = _make(doc, 'nav', 'os-home-tiles');
-    tiles.setAttribute('aria-label', 'Open a view');
-    el.tiles = HOME_TILES.map((tile) => {
-      const button = _make(doc, 'button', 'os-card os-home-tile');
-      button.setAttribute('type', 'button');
-      button.setAttribute('data-target', tile.id);
-      button.appendChild(_make(doc, 'span', 'os-home-tile-title', tile.title));
-      button.appendChild(_make(doc, 'span', 'os-home-tile-text', tile.text));
-      _on(button, 'click', () => {
-        Promise.resolve(navigate(tile.id)).catch(() => { /* navigation reports its own failure */ });
-      });
-      tiles.appendChild(button);
-      return button;
-    });
-    home.appendChild(tiles);
+    domainMap = createDomainMap({ doc, navigate });
+    home.appendChild(domainMap.viewport);
+    home.appendChild(_make(doc, 'p', 'os-home-map-hint',
+      'Select a domain for details and architectural relationships · Semantic flows, not live traffic'));
+    home.appendChild(domainMap.detail);
+    const footer = _make(doc, 'footer', 'os-home-footer');
+    for (const layer of ['os-home-wave', 'os-home-wave os-home-wave-echo']) {
+      const wave = _make(doc, 'span', layer);
+      wave.setAttribute('aria-hidden', 'true');
+      footer.appendChild(wave);
+    }
+    footer.appendChild(_make(doc, 'span', 'os-home-credit', 'Created by Gepetto’s Workbench'));
+    home.appendChild(footer);
 
     root.appendChild(home);
     el.root = home;
@@ -157,11 +140,13 @@ export function createHomeView({ statusSummary, navigate, config = {} } = {}) {
 
   function activate() {
     if (disposed) return;
+    if (domainMap) domainMap.activate();
     _paint(statusSummary.getSnapshot());
     if (!offSummary) offSummary = statusSummary.subscribe((snapshot) => { if (!disposed) _paint(snapshot); });
   }
 
   function deactivate() {
+    if (domainMap) domainMap.deactivate();
     if (offSummary) offSummary();
     offSummary = null;
   }
@@ -170,8 +155,7 @@ export function createHomeView({ statusSummary, navigate, config = {} } = {}) {
     if (disposed) return;
     deactivate();
     disposed = true;
-    listeners.forEach(([node, type, fn]) => node.removeEventListener(type, fn));
-    listeners.length = 0;
+    if (domainMap) domainMap.dispose();
   }
 
   return { mount, activate, deactivate, dispose };
