@@ -48,6 +48,7 @@ export const SHELL_IDS = Object.freeze({
   actionsSummary: 'actions-summary',
   openGovernance: 'actions-open-governance',
   homeLogo: 'home-logo',
+  backToOrganism: 'back-to-organism',
 });
 
 /** Home's view id (views/home/home-view.js HOME_VIEW_ID): the header wordmark opens it (X-3a, E25). */
@@ -402,12 +403,14 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
       }
     });
     // X-3a (E25): the wordmark is a native button, so Enter and Space click it.
-    _on(el.homeLogo, 'click', () => {
+    const goHome = () => {
       closePopover({ returnFocus: false });
       if (typeof navigate === 'function') {
         Promise.resolve(navigate(HOME_TARGET)).catch(() => { /* navigation reports its own failure */ });
       }
-    });
+    };
+    _on(el.homeLogo, 'click', goHome);
+    _on(el.backToOrganism, 'click', () => { if (!el.backToOrganism.hidden) goHome(); });
     _on(doc, 'keydown', (event) => {
       if (event && event.key === 'Escape' && open) closePopover();
     });

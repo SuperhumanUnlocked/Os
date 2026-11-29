@@ -55,6 +55,30 @@ whole text wrapper; icons, primary accessible names and tooltips remain.
 and the existing single navigation port are unchanged. No status/name reads.
 Actual spacing, text/badge containment and visual acceptance require browser review.
 
+### Explicit return to Organism (BL-202 AP-2b)
+
+`index.html` supplies the native `back-to-organism` header button, initially
+hidden/nonfocusable, with Back to Organism name/tooltip and decorative left arrow.
+`entry.js::paintShell` derives visibility from the existing active view: visible
+in Chat, Governance, Runtime Launcher and Observer Guards, hidden with tabindex -1
+on Home/no active function. Only when the disappearing action itself owns focus
+does painting Home focus the stable `home-logo`, with preventScroll.
+
+`shell.js::mount` binds both header buttons to the same local goHome handler and
+existing navigate(HOME_TARGET) port. Hidden return clicks are ignored; disposal
+removes both bindings. Existing Home deactivation clears selection/details/chooser,
+so returning always shows the complete unselected map, independent of entry origin.
+No navigation contract/history/context/storage/read/poll or task owner is added.
+
+`css/shell.css` places the shared secondary button within the existing actions
+group, leaving the brand and shrinking wave allocation available for AP-4 release
+identity beside the wordmark. At 1100px and below the new action shows only its
+arrow; the accessible name/tooltip remain. Shared focus tokens apply. Rail,
+System/Actions/approval, running tasks and view content are unchanged.
+The adapted real Entry/header integration oracle covers all four functions from
+both Home and rail, single Home navigation, closed selection/chooser, hidden-state
+guard, focus ownership and disposal. Actual header geometry requires browser review.
+
 ## 2. Composition
 
 ```

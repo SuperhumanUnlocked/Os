@@ -255,6 +255,15 @@ export function bootWorkbench({ host = globalThis } = {}) {
       roots[id].style.display = id === activeId ? '' : 'none';
       tabButtons[id].classList.toggle('active', id === activeId);
     }
+    const back = doc.getElementById('back-to-organism');
+    if (back) {
+      const hidden = !VIEW_IDS.includes(activeId);
+      const restoreFocus = hidden && activeId === HOME_VIEW_ID && doc.activeElement === back;
+      back.hidden = hidden;
+      back.setAttribute('tabindex', hidden ? '-1' : '0');
+      // Only the disappearing action's focus moves; unrelated navigation is quiet.
+      if (restoreFocus) doc.getElementById('home-logo')?.focus({ preventScroll: true });
+    }
   };
 
   try {

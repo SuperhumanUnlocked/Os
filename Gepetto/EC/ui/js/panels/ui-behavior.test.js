@@ -3801,11 +3801,17 @@ test('AP-X-3a header: the wordmark is the Home button (accessible name, native b
   const logo = cvNode(host.document, 'button');
   logo.id = 'home-logo';
   page.header.appendChild(logo);
+  const back = cvNode(host.document, 'button');
+  back.id = 'back-to-organism';
+  back.hidden = true;
+  page.header.appendChild(back);
+  logo.focus = () => { logo.focused += 1; host.document.activeElement = logo; };
   await withFetch((url, init) => host.fetch(url, init), async () => {
     const booted = bootWorkbench({ host });
     await booted.ready;
     await settle();
     assert.equal(booted.app.navigation.getActiveId(), 'chat');
+    assert.equal(back.hidden, false, 'reload directly into a function exposes return');
     const calls = [];
     const real = booted.app.navigation.navigate.bind(booted.app.navigation);
     booted.app.navigation.navigate = (id) => { calls.push(id); return real(id); };
@@ -3814,8 +3820,42 @@ test('AP-X-3a header: the wordmark is the Home button (accessible name, native b
     await settle();
     assert.deepEqual(calls, ['home'], 'one navigate');
     assert.equal(booted.app.navigation.getActiveId(), 'home');
+    assert.deepEqual([back.hidden, back.attributes.tabindex], [true, '-1']);
+    assert.equal(logo.focused, 0, 'ordinary wordmark navigation does not steal focus');
+    for (const origin of ['home', 'rail']) {
+      for (const [target, domain] of [['chat', 'ec'], ['governance', 'mk'], ['runtime-launch', 'ec'], ['guards', 'epoptis']]) {
+        const cell = cvFind(host.document.body, (n) => n.attributes['data-domain'] === domain)[0];
+        cvByClass(cell, 'os-domain-select')[0].dispatch('click');
+        const focusedBefore = logo.focused;
+        host.document.activeElement = logo;
+        if (origin === 'rail') {
+          host.document.getElementById('service-tabs').children.find((n) => n.attributes['data-panel-id'] === target).dispatch('click');
+        } else {
+          cvByClass(cell, 'os-domain-strip')[0].dispatch('click');
+          if (domain === 'ec') cvFind(host.document.body, (n) => n.attributes['data-target'] === target)[0].dispatch('click');
+        }
+        await settle();
+        assert.equal(booted.app.navigation.getActiveId(), target, `${origin} -> ${target}`);
+        assert.deepEqual([back.hidden, back.attributes.tabindex], [false, '0']);
+        assert.equal(logo.focused, focusedBefore, 'function entry does not move stable Home focus');
+        const before = calls.length;
+        host.document.activeElement = back;
+        back.dispatch('click');
+        await settle();
+        assert.deepEqual(calls.slice(before), ['home'], 'one return activation, one Home navigation');
+        assert.equal(booted.app.navigation.getActiveId(), 'home');
+        assert.deepEqual([back.hidden, back.attributes.tabindex], [true, '-1']);
+        assert.equal(host.document.activeElement, logo, 'hidden action returns focus to stable wordmark');
+        assert.equal(cvByClass(host.document.body, 'os-domain-map')[0].attributes['data-selection'], '');
+        assert.equal(cvByClass(host.document.body, 'os-home-detail')[0].hidden, true);
+        assert.equal(cvByClass(host.document.body, 'os-home-functions')[0].hidden, true);
+        back.dispatch('click');
+        assert.equal(calls.length, before + 1, 'hidden return cannot navigate');
+      }
+    }
     booted.dispose();
     assert.equal(logo.listenerCount('click'), 0, 'dispose unregisters it');
+    assert.equal(back.listenerCount('click'), 0, 'dispose unregisters return action');
     await settle();
   });
   const html = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
@@ -3825,6 +3865,11 @@ test('AP-X-3a header: the wordmark is the Home button (accessible name, native b
   assert.match(button, /id="home-logo"/);
   assert.match(button, /aria-label="Os: open Home"/, 'its accessible name says where it goes');
   assert.ok(!/tabindex="-1"|aria-disabled/.test(button), 'focusable and enabled');
+  const returnButton = (/<button\b[^>]*id="back-to-organism"[^>]*>/.exec(html) || [''])[0];
+  assert.match(returnButton, /type="button"/);
+  assert.match(returnButton, /aria-label="Back to Organism"/);
+  assert.match(returnButton, /title="Back to Organism"/);
+  assert.match(returnButton, /hidden/, 'initial markup is hidden until active view is known');
 });
 
 test('AP-X-3a D5a: nine sheets, all tokens-only; Home SVG waves stay decorative and flow visibility has no competing cascade', () => {
