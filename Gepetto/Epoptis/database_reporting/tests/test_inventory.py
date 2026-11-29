@@ -469,6 +469,34 @@ class TestImportFence:
                    for f, names in _imports(PACKAGE, skip="tests").items()}
         assert {f: n for f, n in foreign.items() if n} == {}
 
+    def test_database_reporting_uses_no_private_persistence_name(self):
+        """A private persistence module, name or attribute is no contract: only public names (WO-B1-2-C)."""
+
+        def private(dotted: str) -> bool:
+            return any(part.startswith("_") for part in dotted.split("."))
+
+        found = {}
+        for path in sorted(PACKAGE.rglob("*.py")):
+            if "tests" in path.relative_to(PACKAGE).parts:
+                continue
+            tree, bound, hits = ast.parse(path.read_text(encoding="utf-8")), set(), []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and not node.level and (node.module or "").startswith(PERSISTENCE):
+                    hits += [f"from {node.module} import {a.name}" for a in node.names
+                             if private(node.module) or private(a.name)]
+                    bound.update(a.asname or a.name for a in node.names)
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name.startswith(PERSISTENCE):
+                            hits += [f"import {alias.name}"] * private(alias.name)
+                            bound.add(alias.asname or alias.name.split(".")[0])
+            hits += [f"{node.value.id}.{node.attr}" for node in ast.walk(tree)
+                     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                     and node.value.id in bound and node.attr.startswith("_")]
+            if hits:
+                found[path.name] = hits
+        assert found == {}
+
     def test_dependency_reporting_imports_neither_persistence_nor_config(self):
         barred = (PERSISTENCE, CONFIG)
         hits = {f: sorted(n for n in names if n in barred or n.startswith(tuple(b + "." for b in barred)))

@@ -44,8 +44,8 @@ import grimp  # noqa: E402
 #   Gepetto.M2.service -> Gepetto.EC.contracts.local_host, the one local Host guard every
 #   HTTP service applies; Access, Router and Workerbee import it inside EC.
 # * cycles -- cross-domain cycles, printed against the baseline; never a failure.
-# `Gepetto/Epoptis` has no __init__.py, so grimp never scans it; Epoptis itself imports neither
-# persistence nor config (it reads its release manifest and paths locally).
+# `Gepetto/Epoptis` has no __init__.py, so grimp never scans it. Epoptis imports config nowhere;
+# only `Epoptis/database_reporting` imports persistence (PL ruling 2026-11-29), held by its own fence test.
 BASELINE = {"total": 151, "forbidden": 9, "cycles": 6,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 0, ("E3", "M2"): 1,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}

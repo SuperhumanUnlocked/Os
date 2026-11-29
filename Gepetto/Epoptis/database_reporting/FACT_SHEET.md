@@ -8,10 +8,15 @@ observes. Reading identity, integrity and backup evidence comes in later slices.
 - **AP B1-2, the acquisition seam** (`acquisition.py`): opens one inventoried
   store strictly read-only and hands a reader a read-only connection view inside
   one bounded read transaction. Readers: `snapshot_probe` (committed metadata)
-  and the schema reader of `conformity.py`; neither reads an operational row.
-- **AP B1-2, schema conformity** (`conformity.py`): compares each store's
+  and the store reader of `conformity.py` (schema, plus the reference
+  projection of registry and governance); none reads any other row or column.
+- **AP B1-2, store conformity** (`conformity.py`): compares each store's
   stamp, migration versions and normalized structure with what its own
   migration chain builds in scratch.
+- **AP B1-2, reference conformity** (`reference.py`): compares the
+  seedable-public projection of registry and governance with the own bound
+  reference artifact; binding only where an owner declaration requires
+  equality.
 
 ## Import rule (PL ruling 2026-11-29)
 
@@ -19,12 +24,16 @@ observes. Reading identity, integrity and backup evidence comes in later slices.
   `Gepetto.persistence`, nothing else.
 - The BL-162 rule "Epoptis imports neither persistence nor config" stays binding
   for `dependency_reporting`.
-- `tests/test_inventory.py::TestImportFence` holds both rules. It is needed
+- Only public persistence names: no underscore module, imported name or
+  attribute of a persistence import (WO-B1-2-C).
+- `tests/test_inventory.py::TestImportFence` holds all three rules. It is needed
   because `tools/check_import_boundaries.py` does not scan `Gepetto/Epoptis`.
 - `inventory.py` imports persistence inside `take_inventory`, not at module
   scope. A seam that cannot be imported raises `InventoryFailure`, never an
-  empty or conforming inventory. `conformity.py` imports persistence at module
-  scope: without persistence it does not import, so there is no result at all.
+  empty or conforming inventory. `conformity.py` and `reference.py` import
+  persistence at module scope: without persistence they do not import, so there
+  is no result at all. `reference.py` imports `lane_reference` and
+  `reference_intake`, which pull in MK, EC and config transitively.
 
 ## Contract
 
@@ -198,7 +207,8 @@ file identity.
 
     Any other pragma, and every write form (`name=value`), is refused.
   - `tables`, when given, are the only tables (and `pragma_*` functions) whose
-    columns may be read.
+    columns may be read; `columns` maps a table to the only columns of it that
+    may be read (any other column, `*` included, is refused).
   - The attached-database limit is 0.
   - Why: measured on SQLite 3.53.1, `ATTACH` under `mode=ro` + `query_only`
     still creates an empty file, and `PRAGMA query_only=OFF` is accepted.
@@ -254,14 +264,18 @@ The bound binds the extraction, not the shape of the result: a reader that nests
 its rows, or catches the cursor's exception and goes on, still fails with
 `result_too_large`.
 
-Measured need (synthetic stores built from the current chains, schema reader):
+Measured need (synthetic stores built from the current chains, holding the
+current baselines; the whole store acquisition, schema and reference):
 
 | Role | Rows fetched | Bytes fetched | Result bytes | Read time |
 |---|---|---|---|---|
-| `registry` (v13) | 146 | 9608 | 8615 | 13 ms |
-| `governance` (v7) | 69 | 5436 | 5664 | 2 ms |
+| `registry` (v13, 6 profiles) | 152 | 13725 | 13709 | 13 ms |
+| `governance` (v7, 5 clients) | 74 | 5905 | 6190 | 1 ms |
 | `access` (v6) | 154 | 10246 | 10311 | 2 ms |
 | `assessment` (v7) | 223 | 17463 | 17605 | 2 ms |
+
+One registry profile costs about 690 projected bytes: the byte bound holds about
+75 more profiles, the row bound about 850.
 
 **Cancellation.** A `threading.Event`:
 - set before the open, there is no open at all;
@@ -279,7 +293,7 @@ A busy wait is not interrupted; it ends within `BUSY_WAIT_S`.
 | `deadline_exceeded` | the query or total deadline passed |
 | `cancelled` | the event was set |
 | `identity_changed` | see Binding and identity |
-| `statement_refused` | a write, a transaction statement, a table outside `tables`, or any statement the authorizer does not admit |
+| `statement_refused` | a write, a transaction statement, a table outside `tables`, a column outside `columns`, or any statement the authorizer does not admit |
 | `transaction_lost` | the reader returned outside the seam's own transaction |
 | `result_too_large` | the extraction or the result passed a bound |
 | `reader_failed` | the reader raised, or its SQL failed (including `VACUUM` and a nested `BEGIN`, which SQLite refuses inside the transaction) |
@@ -288,10 +302,10 @@ Every failure releases the handle and carries no facts, so none can read as
 conformity. There is no "coordination denied" code: no coordination with the
 owning services is established.
 
-## Schema conformity (`conformity.py`)
+## Store conformity (`conformity.py`)
 
-`check_schema(inventory, role, *, bounds=BOUNDS, cancel=None) -> StoreConformity`.
-`check_schemas(inventory, ...)` gives one per declared subject, in inventory
+`check_store(inventory, role, *, bounds=BOUNDS, cancel=None) -> StoreConformity`.
+`check_stores(inventory, ...)` gives one per declared subject, in inventory
 order.
 
 **Expected.**
@@ -309,11 +323,12 @@ order.
 
 **Observed.** One acquisition per store, with `tables` = `SCHEMA_TABLES`
 (`sqlite_master`, `_schema_version`, `_sys_metadata` and the four `pragma_*`
-functions). It reads:
-- the stamp (`identity._read_stamp`);
+functions), plus for registry and governance the reference table restricted to
+its projected columns. It reads:
+- the stamp (`identity.read_stamp`);
 - the applied versions (`_schema_version.version`);
 - `encoding`, `user_version`, `application_id`;
-- the structure via `store_compare._schema`:
+- the structure via `store_compare.schema_objects`:
   - every table with its columns (type, NOT NULL, default, primary-key
     position, hidden), its foreign keys and its stored SQL (CHECK, UNIQUE,
     COLLATE, options);
@@ -321,11 +336,13 @@ functions). It reads:
   - every view and trigger with its stored SQL;
   - `_schema_version` and `_sys_metadata` included.
 
-No operational row is read: the seam refuses any other table.
+- for registry and governance, the reference projection (below).
+
+No other operational row or column is read: the seam refuses it.
 
 **Comparison** runs after the acquisition, outside its transaction:
-- `store_compare`'s object facts; `_altered` names the aspects of a changed
-  object;
+- `store_compare`'s object facts; `object_alteration` names the aspects of a
+  changed object;
 - `sqlite_sequence` is skipped, as in `store_compare`;
 - the stamp with `identity`'s states: `ok`, `unstamped`, `divergent`.
 
@@ -341,8 +358,10 @@ path.
 `observed_version`, `version` (`equal` | `behind` | `ahead` | `unversioned`),
 `compared_to_version`, `identity`, `differences`, `truncated` (differences
 beyond `MAX_DIFFERENCES` = 64, not listed), `unknown` (`UnknownReason`),
-`detail`, and the acquisition's `fetched_rows`, `fetched_bytes`, `result_bytes`
-and `duration_s`.
+`detail`, `reference` (`ReferenceConformity`, below), `extraction_truncated`
+(a bound stopped the extraction: the store is then UNKNOWN, schema and
+reference alike, never a partial verdict), and the acquisition's
+`fetched_rows`, `fetched_bytes`, `result_bytes` and `duration_s`.
 
 **`Difference`:** `kind`, `name`, `change` (`missing` | `extra` | `changed`),
 `aspects`.
@@ -369,6 +388,77 @@ and `duration_s`.
 | `acquisition_failed` | the acquisition failed; `detail` starts with its `FailureCode` |
 | `observation_invalid` | `_schema_version` holds a version that is not an integer |
 
+## Reference conformity (`reference.py`)
+
+The owners' projection (approved concept B1-D3); this package keeps no list of
+tables, keys, columns or IDs.
+
+**Source.** `lane_reference.REGISTRY_SOURCE` (`runtime_instances` by
+`runtime_profile_id`) and `GOVERNANCE_SOURCE` (`clients` by `client_id`).
+Access and assessment declare none: `not_declared`, no artifact.
+
+**Artifact.** The source's baseline in the own bound tree, the inventory's
+`source_root`:
+- it must resolve inside that tree (`artifact_not_own` otherwise);
+- `reference_intake.load_portable_baseline` validates it against the tree's
+  migrations and classification manifest, with portable values only;
+- `artifact_sha256` names the bytes compared.
+
+**Projection.** The classification manifest's `seedable-public` columns of the
+one durable-curated table. Everything else is never selected, and the seam's
+`tables` and `columns` refuse it:
+- registry local placement (`seedable-local`), runtime status and timestamps,
+  and `runtime_desired_state`;
+- governance grants, limits, audit, `workspace_root` and `client_bindings`.
+
+The reader first checks the columns against the schema read in the same
+transaction (SQLite reads an unknown double-quoted column as a string literal).
+A missing one is `store_lacks_projection`.
+
+**Comparison**, outside the transaction, with `reference_intake.differing_fields`
+(`typed_equal`). It reports missing keys (in the artifact, not the store), extra
+keys and changed field names per key: identifiers and field names only, never a
+value.
+
+**Policy.** Seedable-public defines the projection, not a duty to be equal.
+
+| Owner declaration found | Effect |
+|---|---|
+| MK C2 `consistency_checks.RequiredRowCheck`: every `authz_manifest.json` role with `required: true` exists as a client with `authz_manifest.role_columns(role)` (via `lane_reference.authz_role_columns`) | **binding**: those clients (`binding_keys`) and those columns (`binding_fields`) against the own baseline give `conforms` or `drift` (PL ruling 2026-11-29); when the baseline itself disagrees with the authz manifest there, `evidence_disagrees` |
+| EC registry FACT_SHEET: a curated write never refreshes the git baseline; it lags until an operator exports it | registry: nothing binding |
+| persistence lane provisioning: a COMPLETE lane "is not compared with the reference's rows" | no steady-state duty to equal the reference |
+| persistence release admission: live drift outside the IDs a release writes "is never looked at" | the same |
+| MK C3 `ReconstructionDriftCheck` | compares with the reconstruction oracle, not the artifact: not used |
+
+Every difference outside the binding subset is informational.
+
+**`ReferenceConformity`:**
+- `role`, `status`, `declarations` (the binding ones);
+- `table`, `key`, `artifact` (relative to the own tree), `artifact_sha256`;
+- `binding_keys`, `binding_fields`;
+- `binding_differences` (`<key>: missing` or `<key>.<field>`);
+- `missing_keys`, `extra_keys`;
+- `changed` (`ChangedKey(key, fields, binding)`);
+- `truncated` (keys beyond `MAX_KEYS` = 64 per list);
+- `unknown` (`ReferenceUnknown`), `detail`.
+
+| `status` | When |
+|---|---|
+| `conforms` | the binding subset is equal (other differences may be listed, informational) |
+| `drift` | a binding key is missing, or a binding field of it differs |
+| `not_declared` | no owner declaration requires equality: differences informational only |
+| `unknown` | required evidence missing or invalid, or the store not (completely) read |
+
+| `ReferenceUnknown` | When |
+|---|---|
+| `not_observed` | the store acquisition did not happen or failed (a bound exceeded included) |
+| `artifact_invalid` | the baseline is missing, unreadable or invalid against its own tree |
+| `artifact_not_own` | the baseline resolves outside the own bound tree |
+| `table_not_curated` | the table is not durable-curated with a public key in the own manifest |
+| `authz_manifest_invalid` | governance: the own authz manifest does not load |
+| `evidence_disagrees` | governance: the baseline disagrees with the authz manifest on the binding subset |
+| `store_lacks_projection` | the store's table lacks a projected column |
+
 ## Limits
 
 - **The inventory reads metadata only.** No `sqlite3` connection, no read of
@@ -385,15 +475,17 @@ and `duration_s`.
   `state_root.resolve_state_root` is memoized per process (persistence
   contract: the state root does not move while a process runs). A changed
   config under a running process is not seen.
-- **Persistence private names.** The schema reader uses `store_compare._schema`,
-  `_altered`, `_DATABASE_PROPERTIES`, `_SEQUENCE_TABLE` and
-  `identity._read_stamp`. They take a connection and have no public equivalent.
+- **Public persistence names only.** `store_compare.schema_objects`,
+  `object_alteration`, `DATABASE_PROPERTIES` and `SEQUENCE_TABLE`;
+  `identity.read_stamp`; `reference_intake.load_portable_baseline` and
+  `differing_fields`; `lane_reference.authz_role_columns`; `connect_read` from
+  the package. These are aliases of the objects persistence uses itself.
 - **Non-recursive.** Subdirectories are named, never entered. Databases inside
   them (for example a scratch directory under a role) are outside coverage.
   Directories of the state root that hold no declared store are not entered.
 - **Reparse points** are reported, never followed.
 - **Not interpreted.** Integrity and backup evidence are not interpreted yet
-  (later slices). Reference data (registry, governance) is not projected yet.
+  (later slices).
 - **Tracked `*.db` files.** A development identity follows git's view of the
   tree. A tracked `*.db` file would be read by `git diff`; the repository tracks
   none.

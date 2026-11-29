@@ -16,7 +16,8 @@ hands ``reader`` a ``ReadConnection`` inside one bounded read transaction:
   CTEs and exactly the pragmas in ``READ_PRAGMAS`` / ``SCHEMA_PRAGMAS`` in
   their read form) and the attached-database limit is 0, because
   ``query_only`` alone lets ``ATTACH`` create a file and ``PRAGMA
-  query_only=OFF`` through. ``tables`` narrows the table reads further;
+  query_only=OFF`` through. ``tables`` narrows the table reads further, and
+  ``columns`` the column reads of a listed table;
 * transaction control stays here: ``BEGIN`` and ``ROLLBACK`` are this
   module's; while the reader runs the authorizer refuses every transaction
   statement and savepoint, and afterwards the connection must still be inside
@@ -36,7 +37,8 @@ hands ``reader`` a ``ReadConnection`` inside one bounded read transaction:
 Every failure is an ``AcquisitionFailed`` with a ``FailureCode``; none of them
 carries facts, so none can read as conformity. The handle is closed on every
 path. Readers in this package: ``snapshot_probe`` (committed metadata) and
-``conformity``'s schema reader; neither reads an operational row.
+``conformity``'s store reader (schema and reference projection); neither reads
+any other row or column.
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ import time
 from dataclasses import dataclass, fields
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, Mapping, Optional
 
 from . import inventory as _inventory
 
@@ -196,14 +198,16 @@ Reader = Callable[[ReadConnection], Any]
 
 def acquire(inventory: _inventory.Inventory, role: str, reader: Reader, *,
             bounds: Bounds = BOUNDS, cancel: Optional[threading.Event] = None,
-            tables: Optional[frozenset[str]] = None) -> Acquisition:
+            tables: Optional[frozenset[str]] = None,
+            columns: Optional[Mapping[str, frozenset[str]]] = None) -> Acquisition:
     """Run ``reader`` on ``role``'s store in one bounded read-only transaction.
 
     ``bounds`` may only be tighter than ``BOUNDS``. ``cancel``, when set,
     stops the acquisition before the open or at the next progress check.
     ``tables``, when given, are the only tables (case-insensitive; the
     ``pragma_*`` table-valued functions count as tables) whose columns the
-    reader may read.
+    reader may read; ``columns`` maps a table to the only columns of it the
+    reader may read (any other column, ``*`` included, is refused).
     """
     _check_bounds(bounds)
     subject = _target(inventory, role)
@@ -219,7 +223,8 @@ def acquire(inventory: _inventory.Inventory, role: str, reader: Reader, *,
     start = time.monotonic()
     watch = _Watch(cancel, start + bounds.total_deadline_s)
     budget = _Budget(bounds)
-    guard = _Authorizer(None if tables is None else frozenset(t.lower() for t in tables))
+    guard = _Authorizer(None if tables is None else frozenset(t.lower() for t in tables),
+                        {t.lower(): frozenset(c.lower() for c in cs) for t, cs in (columns or {}).items()})
     connection: Optional[sqlite3.Connection] = None
     failure: Optional[AcquisitionFailed] = None
     result: Any = None
@@ -406,8 +411,8 @@ class _Authorizer:
 
     _READS = frozenset({sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE})
 
-    def __init__(self, tables: Optional[frozenset[str]]) -> None:
-        self.tables, self.in_control = tables, False
+    def __init__(self, tables: Optional[frozenset[str]], columns: Mapping[str, frozenset[str]]) -> None:
+        self.tables, self.columns, self.in_control = tables, columns, False
 
     def control(self) -> "_Authorizer":
         return self
@@ -423,9 +428,13 @@ class _Authorizer:
         if action in self._READS:
             return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_READ:
-            if self.tables is None or (arg1 or "").lower() in self.tables:
-                return sqlite3.SQLITE_OK
-            return sqlite3.SQLITE_DENY
+            table = (arg1 or "").lower()
+            if self.tables is not None and table not in self.tables:
+                return sqlite3.SQLITE_DENY
+            allowed = self.columns.get(table)
+            if allowed is not None and (arg2 or "").lower() not in allowed:
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
         if action == sqlite3.SQLITE_TRANSACTION:
             return sqlite3.SQLITE_OK if self.in_control else sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_PRAGMA:

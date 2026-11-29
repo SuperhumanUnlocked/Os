@@ -770,3 +770,20 @@ def compare_stores(
             "changes": changes_out,
             "tables": tables,
         }
+
+
+# ==========================================================================
+# Public names of the connection-taking schema reads (BL-194 AP B1-2)
+# ==========================================================================
+# For a reader that holds its own read-only connection (Epoptis
+# database_reporting): the same objects, so the same behaviour as the
+# comparison above.
+
+#: The database properties a comparison reads (``PRAGMA <name>``).
+DATABASE_PROPERTIES = _DATABASE_PROPERTIES
+#: The table SQLite creates for AUTOINCREMENT; its schema is not compared.
+SEQUENCE_TABLE = _SEQUENCE_TABLE
+#: ``schema_objects(conn)``: name -> facts of every schema object but ``sqlite_stat*``.
+schema_objects = _schema
+#: ``object_alteration(before, after)``: the aspects (and column changes) of one altered object.
+object_alteration = _altered

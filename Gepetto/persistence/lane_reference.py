@@ -7,8 +7,10 @@ calls their public validators, and EC never imports MK through it.
 Read-only by contract: it opens no store, writes no file and reads no
 environment variable of its own (``GEPETTO_INSTANCE_DIR`` reaches it only
 through ``config.loader.instance_dir_override``, via ``resolve_topology_path``).
-Only ``lane_provision``, ``lane_reset`` and ``reference_intake`` import it, so
-``import Gepetto.persistence`` never pulls MK or EC in through this file. The
+Only ``lane_provision``, ``lane_reset``, ``reference_intake`` and Epoptis
+``database_reporting`` import it, so ``import Gepetto.persistence`` never pulls MK
+or EC in through this file. ``authz_role_columns`` re-exports MK's C2
+expectation for that reader, which imports persistence but not MK. The
 baseline and authz loaders are public for ``reference_intake``, which points
 them at another release tree, and so are the per-entry topology and placement
 rules (``compose_topology_client``, ``check_placement_entry``,
@@ -41,6 +43,7 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.tooling import InstanceWriteModel
 from Gepetto.MK.governance.authz_manifest import ManifestError
 from Gepetto.MK.governance.authz_manifest import load_manifest as load_authz_manifest
+from Gepetto.MK.governance.authz_manifest import role_columns as authz_role_columns
 from Gepetto.MK.governance.identity import (
     BindingKind,
     BindingSpec,
@@ -729,6 +732,7 @@ __all__ = [
     "ReferenceSource",
     "TOPOLOGY_FILE",
     "authz_manifest_path",
+    "authz_role_columns",
     "check_placement_entry",
     "check_row_generatable",
     "compose_registry_row",

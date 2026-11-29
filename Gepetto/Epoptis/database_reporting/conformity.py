@@ -1,7 +1,8 @@
-"""Schema and version conformity of the inventoried stores (BL-194 AP B1-2).
+"""Schema, version and reference conformity of the inventoried stores (BL-194 AP B1-2).
 
-``check_schema(inventory, role)`` answers whether ``role``'s store has the
-schema its own migration chain declares:
+``check_store(inventory, role)`` answers whether ``role``'s store has the
+schema its own migration chain declares, and how its reference projection
+stands against the own bound reference artifact (``reference``):
 
 * *expected*: the role's chain (``DbSpec.migrations_dir``) applied by the
   owner's ``MigrationRunner`` to a scratch database in a fresh temporary
@@ -11,16 +12,19 @@ schema its own migration chain declares:
   edited migration file is a new key. Seeds are not applied: they carry rows,
   not structure;
 * *observed*: one ``acquisition.acquire`` per store. The reader reads the
-  stamp (``identity._read_stamp``), the applied migration versions
+  stamp (``identity.read_stamp``), the applied migration versions
   (``_schema_version.version``), the database properties and the normalized
-  structure (``store_compare._schema``: every table with its columns,
+  structure (``store_compare.schema_objects``: every table with its columns,
   defaults, constraints and foreign keys, every index with its flags and key
   columns, every view and trigger with its stored SQL, ``_schema_version``
-  and ``_sys_metadata`` included) -- and, enforced by the seam's ``tables``,
-  no other table: no operational row is read;
+  and ``_sys_metadata`` included); for registry and governance, in the same
+  acquisition, the reference projection (``reference.read``). Enforced by
+  the seam's ``tables`` and ``columns``, nothing else: no other operational
+  row or column is read;
 * the comparison runs after the acquisition, outside its transaction, with
-  ``store_compare``'s object facts and ``_altered`` aspects; the stamp with
-  ``identity``'s states (ok / unstamped / divergent).
+  ``store_compare``'s object facts and ``object_alteration`` aspects; the
+  stamp with ``identity``'s states (ok / unstamped / divergent); the
+  reference with ``reference.compare``.
 
 A store behind its declaration is compared with the chain at its own version
 (a clean but old store shows no structural difference); one ahead, or without
@@ -30,7 +34,9 @@ reopens a path.
 
 ``Conformity.UNKNOWN`` whenever the answer cannot be established -- an
 unacquirable subject, an invalid or changed declaration, a chain that does not
-build, a failed or refused acquisition -- never ``CONFORMING``.
+build, a failed or refused acquisition -- never ``CONFORMING``. A bound
+exceeded is UNKNOWN for the whole store, schema and reference alike, with
+``extraction_truncated`` set: never a partial verdict.
 """
 
 from __future__ import annotations
@@ -45,14 +51,15 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Optional
 
+from Gepetto.persistence import connect_read
 from Gepetto.persistence import identity as _identity
 from Gepetto.persistence import store_compare as _compare
-from Gepetto.persistence._db import connect_read
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.state_root import productive_marker
 
 from . import acquisition as _acquisition
 from . import inventory as _inventory
+from . import reference as _reference
 
 #: Differences listed per store; the rest are counted in ``truncated``.
 MAX_DIFFERENCES = 64
@@ -124,25 +131,32 @@ class StoreConformity:
     truncated: int                     # differences not listed (beyond MAX_DIFFERENCES)
     unknown: Optional[UnknownReason]
     detail: str
+    #: The reference part: registry and governance against the own bound artifact.
+    reference: Optional[_reference.ReferenceConformity] = None
+    #: True when a bound stopped the extraction (the store is then UNKNOWN).
+    extraction_truncated: bool = False
     fetched_rows: Optional[int] = None
     fetched_bytes: Optional[int] = None
     result_bytes: Optional[int] = None
     duration_s: Optional[float] = None
 
 
-def check_schema(inventory: _inventory.Inventory, role: str, *,
-                 bounds: _acquisition.Bounds = _acquisition.BOUNDS,
-                 cancel: Optional[threading.Event] = None) -> StoreConformity:
+def check_store(inventory: _inventory.Inventory, role: str, *,
+                bounds: _acquisition.Bounds = _acquisition.BOUNDS,
+                cancel: Optional[threading.Event] = None) -> StoreConformity:
     """The conformity of ``role``'s store (module docstring)."""
     subject = next((s for s in getattr(inventory, "subjects", ()) if s.role == role), None)
     declared = subject.declaration.expected_version if subject is not None and subject.declaration else None
+    projection: Any = None
 
     def unknown(reason: UnknownReason, detail: str, **facts: Any) -> StoreConformity:
+        referenced = (_reference.not_observed(projection, detail) if projection is not None
+                      else _reference.unobserved(role, detail))
         return StoreConformity(
             role=role, path=subject.canonical_path if subject is not None else None,
             conformity=Conformity.UNKNOWN, declared_version=declared, observed_version=None, version=None,
             compared_to_version=None, identity=None, differences=(), truncated=0, unknown=reason,
-            detail=detail, **facts)
+            detail=detail, reference=referenced, **facts)
 
     if (not _inventory.issued(inventory) or subject is None
             or subject.classification is not _inventory.Classification.EXPECTED_PRESENT):
@@ -161,12 +175,22 @@ def check_schema(inventory: _inventory.Inventory, role: str, *,
     except _Unknown as error:
         return unknown(error.reason, error.detail)
 
+    projection = _reference.prepare(inventory, role)
+    tables, columns = _reference.readable(projection)
+
+    def reader(connection: _acquisition.ReadConnection) -> dict[str, Any]:
+        observed = _read_schema(connection)
+        if isinstance(projection, _reference.Projection):
+            observed["reference"] = _reference.read(connection, projection, observed["objects"])
+        return observed
+
     try:
-        acquired = _acquisition.acquire(inventory, role, _read_schema, bounds=bounds, cancel=cancel,
-                                        tables=SCHEMA_TABLES)
+        acquired = _acquisition.acquire(inventory, role, reader, bounds=bounds, cancel=cancel,
+                                        tables=SCHEMA_TABLES | tables, columns=columns)
     except _acquisition.AcquisitionFailed as error:
         return unknown(UnknownReason.ACQUISITION_FAILED, f"{error.code.value}: {error.detail}",
-                       duration_s=error.duration_s)
+                       duration_s=error.duration_s,
+                       extraction_truncated=error.code is _acquisition.FailureCode.RESULT_TOO_LARGE)
     facts = dict(fetched_rows=acquired.fetched_rows, fetched_bytes=acquired.fetched_bytes,
                  result_bytes=acquired.result_bytes, duration_s=acquired.duration_s)
 
@@ -202,6 +226,8 @@ def check_schema(inventory: _inventory.Inventory, role: str, *,
         differences.append(Difference("identity", "_sys_metadata", Change.CHANGED, (state.value,)))
     conforming = relation is VersionRelation.EQUAL and not differences
     listed = tuple(differences[:MAX_DIFFERENCES])
+    referenced = (_reference.compare(projection, observed["reference"])
+                  if isinstance(projection, _reference.Projection) else projection)
     return StoreConformity(
         role=role, path=subject.canonical_path,
         conformity=Conformity.CONFORMING if conforming else Conformity.NONCONFORMING,
@@ -209,16 +235,16 @@ def check_schema(inventory: _inventory.Inventory, role: str, *,
         compared_to_version=reference.version, identity=state.value, differences=listed,
         truncated=len(differences) - len(listed), unknown=None,
         detail="conforming" if conforming else f"{len(differences)} difference(s), version {relation.value}",
-        **facts)
+        reference=referenced, **facts)
 
 
-def check_schemas(inventory: _inventory.Inventory, *,
-                  bounds: _acquisition.Bounds = _acquisition.BOUNDS,
-                  cancel: Optional[threading.Event] = None) -> tuple[StoreConformity, ...]:
-    """``check_schema`` for every declared subject, in inventory order."""
+def check_stores(inventory: _inventory.Inventory, *,
+                 bounds: _acquisition.Bounds = _acquisition.BOUNDS,
+                 cancel: Optional[threading.Event] = None) -> tuple[StoreConformity, ...]:
+    """``check_store`` for every declared subject, in inventory order."""
     roles = [s.role for s in getattr(inventory, "subjects", ())
              if s.role is not None and s.classification is not _inventory.Classification.UNDECLARED]
-    return tuple(check_schema(inventory, role, bounds=bounds, cancel=cancel) for role in roles)
+    return tuple(check_store(inventory, role, bounds=bounds, cancel=cancel) for role in roles)
 
 
 # --------------------------------------------------------------------------
@@ -228,13 +254,13 @@ def check_schemas(inventory: _inventory.Inventory, *,
 
 def _read_schema(connection: _acquisition.ReadConnection) -> dict[str, Any]:
     properties = {name: connection.execute(f"PRAGMA {name}").fetchone()[0]
-                  for name in _compare._DATABASE_PROPERTIES}
-    objects = _compare._schema(connection)
+                  for name in _compare.DATABASE_PROPERTIES}
+    objects = _compare.schema_objects(connection)
     versions = None
     if objects.get(_compare.SCHEMA_VERSION_TABLE, {}).get("type") == "table":
         versions = [row[0] for row in connection.execute(
             f'SELECT version FROM "{_compare.SCHEMA_VERSION_TABLE}" ORDER BY version')]
-    stamp = _identity._read_stamp(connection)
+    stamp = _identity.read_stamp(connection)
     return {"properties": properties, "objects": objects, "versions": versions,
             "stamp": list(stamp) if stamp is not None else None}
 
@@ -315,8 +341,8 @@ class _Chain:
                 with closing(connect_read(database)) as connection:
                     connection.execute("BEGIN")
                     properties = {name: connection.execute(f"PRAGMA {name}").fetchone()[0]
-                                  for name in _compare._DATABASE_PROPERTIES}
-                    objects = _compare._schema(connection)
+                                  for name in _compare.DATABASE_PROPERTIES}
+                    objects = _compare.schema_objects(connection)
                     versions = tuple(row[0] for row in connection.execute(
                         f'SELECT version FROM "{_compare.SCHEMA_VERSION_TABLE}" ORDER BY version'))
                     connection.execute("ROLLBACK")
@@ -346,7 +372,7 @@ def _differences(expected: _Schema, observed: dict[str, Any]) -> list[Difference
             found.append(Difference("property", name, Change.CHANGED))
     theirs = observed["objects"]
     for name in sorted(set(expected.objects) | set(theirs)):
-        if name == _compare._SEQUENCE_TABLE:
+        if name == _compare.SEQUENCE_TABLE:
             continue        # created by SQLite itself (store_compare compares its rows, not its schema)
         mine, seen = expected.objects.get(name), theirs.get(name)
         if seen is None:
@@ -354,7 +380,7 @@ def _differences(expected: _Schema, observed: dict[str, Any]) -> list[Difference
         elif mine is None:
             found.append(Difference(seen["type"], name, Change.EXTRA))
         elif mine != seen:
-            altered = _compare._altered(mine, seen)
+            altered = _compare.object_alteration(mine, seen)
             aspects = list(altered["aspects"]) + [f"column:{c['column']}" for c in altered.get("columns", ())]
             found.append(Difference(seen["type"], name, Change.CHANGED, tuple(aspects)))
     versions = observed["versions"]

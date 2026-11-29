@@ -7835,7 +7835,8 @@
   "Gepetto/Epoptis/database_reporting/__init__.py": {
    "production": [
     "Gepetto/Epoptis/database_reporting/acquisition.py",
-    "Gepetto/Epoptis/database_reporting/conformity.py"
+    "Gepetto/Epoptis/database_reporting/conformity.py",
+    "Gepetto/Epoptis/database_reporting/reference.py"
    ],
    "providers": [],
    "tests": [
@@ -7845,7 +7846,8 @@
   },
   "Gepetto/Epoptis/database_reporting/acquisition.py": {
    "production": [
-    "Gepetto/Epoptis/database_reporting/conformity.py"
+    "Gepetto/Epoptis/database_reporting/conformity.py",
+    "Gepetto/Epoptis/database_reporting/reference.py"
    ],
    "providers": [],
    "tests": [
@@ -7863,12 +7865,22 @@
   "Gepetto/Epoptis/database_reporting/inventory.py": {
    "production": [
     "Gepetto/Epoptis/database_reporting/acquisition.py",
-    "Gepetto/Epoptis/database_reporting/conformity.py"
+    "Gepetto/Epoptis/database_reporting/conformity.py",
+    "Gepetto/Epoptis/database_reporting/reference.py"
    ],
    "providers": [],
    "tests": [
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
     "Gepetto/Epoptis/database_reporting/tests/test_inventory.py"
+   ]
+  },
+  "Gepetto/Epoptis/database_reporting/reference.py": {
+   "production": [
+    "Gepetto/Epoptis/database_reporting/conformity.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_conformity.py"
    ]
   },
   "Gepetto/Epoptis/database_reporting/tests/__init__.py": {
@@ -10064,6 +10076,7 @@
     "Gepetto/Epoptis/database_reporting/acquisition.py",
     "Gepetto/Epoptis/database_reporting/conformity.py",
     "Gepetto/Epoptis/database_reporting/inventory.py",
+    "Gepetto/Epoptis/database_reporting/reference.py",
     "Gepetto/Epoptis/dependency_reporting/adapters.py",
     "Gepetto/Epoptis/dependency_reporting/capabilities.py",
     "Gepetto/Epoptis/dependency_reporting/declarations.py",
@@ -10765,6 +10778,7 @@
     "Gepetto/EC/router/service.py",
     "Gepetto/Epoptis/database_reporting/conformity.py",
     "Gepetto/Epoptis/database_reporting/inventory.py",
+    "Gepetto/Epoptis/database_reporting/reference.py",
     "Gepetto/M2/caller_gate.py",
     "Gepetto/M2/flow/stores/sqlite_pending_store.py",
     "Gepetto/M2/flow/stores/sqlite_result_store.py",
@@ -10894,7 +10908,6 @@
   },
   "Gepetto/persistence/_db.py": {
    "production": [
-    "Gepetto/Epoptis/database_reporting/conformity.py",
     "Gepetto/persistence/__init__.py",
     "Gepetto/persistence/adopt.py",
     "Gepetto/persistence/baseline.py",
@@ -11129,6 +11142,7 @@
   },
   "Gepetto/persistence/lane_reference.py": {
    "production": [
+    "Gepetto/Epoptis/database_reporting/reference.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/lane_provision.py",
     "Gepetto/persistence/lane_reset.py",
@@ -11196,6 +11210,7 @@
   },
   "Gepetto/persistence/reference_intake.py": {
    "production": [
+    "Gepetto/Epoptis/database_reporting/reference.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/migration_admission.py",
     "Gepetto/persistence/migration_rehearsal.py"
