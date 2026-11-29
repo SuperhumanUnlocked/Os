@@ -628,7 +628,9 @@ class TestAcquisition:
         *((s, acq.FailureCode.STATEMENT_REFUSED) for s in (
             "INSERT INTO t VALUES (9)", "CREATE TABLE u(y)", "PRAGMA user_version=5",
             "PRAGMA journal_mode=DELETE", "PRAGMA wal_checkpoint(TRUNCATE)", "PRAGMA query_only=OFF",
-            "ATTACH DATABASE 'attached.db' AS other")),
+            "ATTACH DATABASE 'attached.db' AS other",
+            # Only the listed pragmas, only in their read form.
+            "PRAGMA integrity_check", "PRAGMA table_info(t)", "PRAGMA table_xinfo")),
         # SQLite itself refuses VACUUM inside the read transaction, before any authorizer.
         ("VACUUM", acq.FailureCode.READER_FAILED),
     ])
@@ -769,8 +771,100 @@ class TestAcquisition:
         with pytest.raises(ValueError):
             acq.acquire(inventory, "registry", acq.snapshot_probe, bounds=acq.Bounds(total_deadline_s=60))
 
-    def test_a_result_beyond_the_bounds_is_discarded(self, wal_lane):
+    @pytest.mark.parametrize("reader", [
+        # Rows fetched one by one into a nested result: the bound stops the fetch, not the deadline.
+        lambda c: {"rows": [{"n": row[0]} for row in c.execute(_ENDLESS)]},
+        lambda c: c.execute("SELECT zeroblob(70000)").fetchone(),           # one row, too many bytes
+        lambda c: _swallowing(c),                                            # the reader catches the stop
+        lambda c: "x" * (acq.MAX_RESULT_BYTES + 1),                          # nothing fetched, result too large
+    ], ids=["rows", "bytes", "swallowed", "result"])
+    def test_the_bounds_stop_the_extraction(self, wal_lane, reader):
         inventory = _inventory(wal_lane)
         with pytest.raises(acq.AcquisitionFailed) as failed:
-            acquired(wal_lane, inventory, "registry", lambda c: list(range(acq.MAX_RESULT_ROWS + 1)))
+            acquired(wal_lane, inventory, "registry", reader)
         assert failed.value.code is acq.FailureCode.RESULT_TOO_LARGE
+        assert failed.value.duration_s < acq.QUERY_DEADLINE_S
+        assert _released(wal_lane.registry)
+
+    @pytest.mark.parametrize("statement, code", [
+        *((s, acq.FailureCode.STATEMENT_REFUSED) for s in (
+            "COMMIT", "END", "ROLLBACK", "SAVEPOINT s", "RELEASE s", "<commit()>")),
+        # SQLite itself refuses a nested BEGIN, before any authorizer.
+        ("BEGIN", acq.FailureCode.READER_FAILED),
+    ])
+    def test_a_reader_cannot_end_or_restart_the_transaction(self, wal_lane, statement, code):
+        inventory = _inventory(wal_lane)
+
+        def reader(connection):
+            if statement == "<commit()>":           # past the read connection, at the sqlite3 API
+                connection._connection.commit()
+            else:
+                connection.execute(statement).fetchall()
+            return "read on"
+
+        with pytest.raises(acq.AcquisitionFailed) as failed:
+            acquired(wal_lane, inventory, "registry", reader)
+        assert failed.value.code is code
+        assert not hasattr(acq.ReadConnection, "commit")
+
+    def test_a_reader_returning_outside_the_transaction_discards_the_facts(self, wal_lane):
+        inventory = _inventory(wal_lane)
+
+        def reader(connection):                     # even past the authorizer
+            connection._connection.set_authorizer(None)
+            connection.execute("COMMIT")
+            return "read on"
+
+        with pytest.raises(acq.AcquisitionFailed) as failed:
+            acquired(wal_lane, inventory, "registry", reader)
+        assert failed.value.code is acq.FailureCode.TRANSACTION_LOST
+
+    @pytest.mark.parametrize("when, arrange", [
+        ("before-the-open", "_frozen"), ("before-the-open", "_inactive"), ("before-the-open", "_building"),
+        ("before-the-open", "_redeclared"),
+        ("during-the-read", "_frozen"), ("during-the-read", "_inactive"),
+    ])
+    def test_a_binding_change_discards_the_facts(self, production, when, arrange):
+        """File identity unchanged: only the re-applied binding checks see it."""
+        _sqlite(production.state / "generations" / "v9" / "registry" / "registry.db")
+        inventory = observed(production, "production")
+
+        def change():
+            if arrange == "_redeclared":     # every check passes, but the registry now declares another file
+                resolve, build = db_registry._SPEC_SOURCES["registry"]
+                moved = lambda path: dataclasses.replace(build(path), db_path=path.with_name("moved.db"))  # noqa: E731
+                production.monkeypatch.setitem(db_registry._SPEC_SOURCES, "registry", (resolve, moved))
+                production.monkeypatch.setattr(db_registry, "_SPEC_CACHE", {})
+            else:
+                getattr(TestGenerationLayout, arrange)(production)
+        if when == "before-the-open":
+            change()
+
+        def reader(connection):
+            if when == "during-the-read":
+                change()
+            return acq.snapshot_probe(connection)
+
+        with pytest.raises(acq.AcquisitionFailed) as failed:
+            acquired(production, inventory, "registry", reader)
+        assert failed.value.code is acq.FailureCode.BINDING_CHANGED
+        # Before the open means no open at all: no duration was measured.
+        assert (failed.value.duration_s is None) is (when == "before-the-open")
+
+    def test_the_binding_recheck_passes_on_an_unchanged_target(self, production):
+        inventory = observed(production, "production")
+        assert inv.verify_binding(inventory) is None
+        with pytest.raises(inv.InventoryRefused) as refused:
+            inv.verify_binding(dataclasses.replace(inventory))
+        assert refused.value.code is inv.RefusalCode.BINDING_CHANGED
+
+
+_ENDLESS = "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT n FROM r"
+
+
+def _swallowing(connection):
+    try:
+        connection.execute(_ENDLESS).fetchall()
+    except acq.AcquisitionFailed:
+        pass
+    return "nothing to see"

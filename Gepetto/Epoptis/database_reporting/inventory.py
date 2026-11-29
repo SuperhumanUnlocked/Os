@@ -26,6 +26,9 @@ a foreign or aliased root, a reparse point on a directory the discovery would
 list, an inactive release, a frozen or incomplete store generation. A
 persistence seam that cannot be imported or resolved is an
 ``InventoryFailure`` -- never an empty or conforming inventory.
+
+``verify_binding(inventory)`` re-applies the same binding checks to an issued
+inventory, for the acquisition and the publication step.
 """
 
 from __future__ import annotations
@@ -113,6 +116,9 @@ class RefusalCode(StrEnum):
     GENERATION_INCOMPLETE = "GENERATION_INCOMPLETE"
     DECLARED_PATH_FOREIGN = "DECLARED_PATH_FOREIGN"
     SOURCE_UNIDENTIFIED = "SOURCE_UNIDENTIFIED"
+    #: ``verify_binding``: every check passes, but they bind another target
+    #: than the inventory names (or the inventory is not one this process issued).
+    BINDING_CHANGED = "BINDING_CHANGED"
 
 
 class InventoryRefused(RuntimeError):
@@ -282,6 +288,8 @@ def take_inventory(environment_id: str, *, machine_config: str | Path) -> Invent
     plan = _bind(environment_id, roots, seam)
     result = _discover(plan, seam)
     _ISSUED[id(result)] = result
+    _MACHINE[id(result)] = Path(machine_config)
+    weakref.finalize(result, _MACHINE.pop, id(result), None)
     return result
 
 
@@ -289,12 +297,60 @@ def take_inventory(environment_id: str, *, machine_config: str | Path) -> Invent
 # acquisition seam opens only subjects of one of these, so no caller-built
 # Inventory (or path) reaches a database.
 _ISSUED: "weakref.WeakValueDictionary[int, Inventory]" = weakref.WeakValueDictionary()
+# The machine file each one was bound from, for ``verify_binding``.
+_MACHINE: dict[int, Path] = {}
 
 
 def issued(inventory: object) -> bool:
     """True iff ``inventory`` is one ``take_inventory`` returned in this process."""
     # By identity: an equal, separately built Inventory is not issued.
     return isinstance(inventory, Inventory) and _ISSUED.get(id(inventory)) is inventory
+
+
+def verify_binding(inventory: Inventory) -> None:
+    """Re-apply ``take_inventory``'s binding checks to an issued inventory.
+
+    The same code path as the inventory itself (``_checked``): the machine
+    file it was bound from is read again, and own root, active release, state
+    root, productive marker, store generation, freeze record, COMPLETE record
+    and every declared store path are checked again. Returns ``None`` iff all
+    still pass and still bind what ``inventory`` names. Raises the
+    ``InventoryRefused`` of the check that now refuses, ``BINDING_CHANGED``
+    when they pass but bind something else, or ``InventoryFailure``. Lists no
+    state directory and reads no database. The development source content
+    (``SourceIdentity.content_digest``) is not recomputed: it is the code's
+    identity, not part of the binding; a release's manifest identity is.
+    """
+    machine = _MACHINE.get(id(inventory)) if issued(inventory) else None
+    if machine is None:
+        raise InventoryRefused(RefusalCode.BINDING_CHANGED, "not an inventory take_inventory issued")
+    binding = inventory.binding
+    seam = _Seam.load()
+    checked = _checked(binding.environment_id, environment_roots(machine), seam)
+    changed = [
+        name for name, then, now in (
+            ("kind", binding.kind, checked.kind),
+            ("source root", _key(binding.source_root), _key(checked.own)),
+            ("state root", _key(binding.state_root), _key(checked.state)),
+            ("active store root", _key(binding.active_store_root), _key(checked.active)),
+            ("release", binding.release_id, checked.release.root.name if checked.release is not None else None),
+            ("generation", binding.generation_id, checked.generation),
+            ("productive marker", binding.productive_marker and _key(binding.productive_marker),
+             checked.marker and _key(checked.marker.path)),
+        ) if then != now
+    ]
+    if checked.release is not None and _release_source(checked.release) != binding.source:
+        changed.append("release manifest identity")
+    named = {s.role: _key(s.canonical_path) for s in inventory.subjects
+             if s.declaration is not None and s.classification is not Classification.UNDECLARED}
+    for item in checked.expected:
+        if item.spec is not None and named.get(item.spec.db_role) != _key(item.spec.db_path):
+            changed.append(f"declared path of {item.spec.db_role}")
+    if changed:
+        raise InventoryRefused(
+            RefusalCode.BINDING_CHANGED,
+            f"{binding.environment_id!r} no longer binds what the inventory names: {', '.join(changed)}",
+        )
 
 
 def environment_roots(machine_config: str | Path) -> dict[str, Path]:
@@ -350,6 +406,21 @@ class _Expected:
 
 
 @dataclass(frozen=True)
+class _Checked:
+    """What the binding checks established, before the source is identified."""
+
+    kind: TargetKind
+    own: Path
+    state: Path
+    active: Path
+    release: Any                    # ReleaseIdentity, or None in a development tree
+    generation: Optional[str]
+    marker: Any                     # ProductiveMarker, or None
+    expected: tuple[_Expected, ...]
+    generations_dir: Optional[Path]
+
+
+@dataclass(frozen=True)
 class _Plan:
     binding: TargetBinding
     expected: tuple[_Expected, ...]
@@ -376,6 +447,25 @@ def _is_reparse(info: os.stat_result) -> bool:
 
 
 def _bind(environment_id: str, roots: Mapping[str, Path], seam: _Seam) -> _Plan:
+    checked = _checked(environment_id, roots, seam)
+    release, marker = checked.release, checked.marker
+    source = _release_source(release) if release is not None else _development_source(checked.own)
+    binding = TargetBinding(
+        environment_id=environment_id,
+        kind=checked.kind,
+        source_root=checked.own,
+        source=source,
+        state_root=checked.state,
+        active_store_root=checked.active,
+        release_id=release.root.name if release is not None else None,
+        generation_id=checked.generation,
+        productive_marker=marker.path if marker is not None else None,
+    )
+    return _Plan(binding=binding, expected=checked.expected, generations_dir=checked.generations_dir)
+
+
+def _checked(environment_id: str, roots: Mapping[str, Path], seam: _Seam) -> _Checked:
+    """Every binding check (``take_inventory`` and ``verify_binding`` alike)."""
     sr, generations = seam.state_root, seam.store_generation
     own = Path(sr.release_manifest_path().parent)          # resolved code root
 
@@ -518,19 +608,8 @@ def _bind(environment_id: str, roots: Mapping[str, Path], seam: _Seam) -> _Plan:
                 RefusalCode.REPARSE_ESCAPE, f"{directory} is a reparse point; the discovery never follows one",
             )
 
-    source = _release_source(release) if release is not None else _development_source(own)
-    binding = TargetBinding(
-        environment_id=environment_id,
-        kind=kind,
-        source_root=own,
-        source=source,
-        state_root=state,
-        active_store_root=active,
-        release_id=release.root.name if release is not None else None,
-        generation_id=generation,
-        productive_marker=marker.path if marker is not None else None,
-    )
-    return _Plan(binding=binding, expected=expected, generations_dir=generations_dir)
+    return _Checked(kind=kind, own=own, state=state, active=active, release=release, generation=generation,
+                    marker=marker, expected=expected, generations_dir=generations_dir)
 
 
 def _expected(role: str, registry: Any) -> _Expected:

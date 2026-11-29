@@ -6,9 +6,12 @@ observes. Reading identity, integrity and backup evidence comes in later slices.
   target binding and one subject per managed SQLite store, from file-system
   metadata only. It opens no database.
 - **AP B1-2, the acquisition seam** (`acquisition.py`): opens one inventoried
-  store strictly read-only and hands a reader the connection inside one bounded
-  read transaction. Its only reader so far is `snapshot_probe`, which reads
-  committed metadata and no operational rows.
+  store strictly read-only and hands a reader a read-only connection view inside
+  one bounded read transaction. Readers: `snapshot_probe` (committed metadata)
+  and the schema reader of `conformity.py`; neither reads an operational row.
+- **AP B1-2, schema conformity** (`conformity.py`): compares each store's
+  stamp, migration versions and normalized structure with what its own
+  migration chain builds in scratch.
 
 ## Import rule (PL ruling 2026-11-29)
 
@@ -18,9 +21,10 @@ observes. Reading identity, integrity and backup evidence comes in later slices.
   for `dependency_reporting`.
 - `tests/test_inventory.py::TestImportFence` holds both rules. It is needed
   because `tools/check_import_boundaries.py` does not scan `Gepetto/Epoptis`.
-- Persistence is imported inside `take_inventory`, not at module scope. A seam
-  that cannot be imported raises `InventoryFailure`, never an empty or
-  conforming inventory.
+- `inventory.py` imports persistence inside `take_inventory`, not at module
+  scope. A seam that cannot be imported raises `InventoryFailure`, never an
+  empty or conforming inventory. `conformity.py` imports persistence at module
+  scope: without persistence it does not import, so there is no result at all.
 
 ## Contract
 
@@ -134,36 +138,79 @@ Every refusal comes before any directory of the state root is listed.
 | `GENERATION_INCOMPLETE` | the own generation's record is not a valid COMPLETE one (`store_generation.complete_record_problem`): BUILDING, damaged, another id or commit |
 | `DECLARED_PATH_FOREIGN` | a declared path that is not `<role dir>/<file>` of the active store area |
 | `SOURCE_UNIDENTIFIED` | git fails, or reads another repository |
+| `BINDING_CHANGED` | `verify_binding` only: every check passes but binds another target, or the inventory was not issued |
 
 A store file missing from a generation whose record is valid and COMPLETE is not
 a refusal. It is reported per store: `expected_missing` plus
 `generation_store_missing`. Admission (`validity_problem`) still refuses that
 whole generation; the inventory observes and opens nothing.
 
+### Binding recheck (`verify_binding`)
+
+`inventory.verify_binding(inventory) -> None` re-applies `take_inventory`'s
+binding checks to an issued inventory. It runs the same code (`_checked`), on the
+machine file the inventory was bound from:
+- own root, active release, state root, productive marker;
+- store generation, freeze record, COMPLETE record;
+- every declared store path.
+
+It raises the refusal of the check that now fails. When all checks pass but bind
+otherwise (another release or generation, another declared path, another release
+manifest identity), it raises `BINDING_CHANGED`. It lists no state directory and
+reads no database.
+
+A development tree's content digest is not recomputed: that is the code's
+identity, not the binding. The acquisition calls `verify_binding` before the
+open and after the close; the publication step is meant to call it too. The
+general operating admission (`admit_state_path`) is not consulted (PM decision
+2026-11-29).
+
 ## Acquisition (`acquisition.py`)
 
-`acquire(inventory, role, reader, *, bounds=BOUNDS, cancel=None) -> Acquisition`,
+`acquire(inventory, role, reader, *, bounds=BOUNDS, cancel=None, tables=None) -> Acquisition`,
 or `AcquisitionFailed` (`code: FailureCode`, `detail`, `duration_s`).
 
 **Target.** Only the `expected_present` subject for `role` of an inventory that
 `take_inventory` issued in this process (checked by identity, so an equal copy
 does not pass). There is no path argument.
 
-**Identity.** The subject's volume serial and file index are checked:
-- before the open, against the inventory;
-- after the close, against the pre-open check.
+**Binding and identity**, both before the open and after the close:
+- `verify_binding` (above); a refusal is `binding_changed`;
+- the subject's volume serial and file index: before the open against the
+  inventory, after the close against the pre-open check. A mismatch, or a file
+  that is no longer a regular file, is `identity_changed`.
 
-A mismatch, or a file that is no longer a regular file, is `identity_changed`,
-and the facts are discarded.
+Either way the facts are discarded. A freeze, a switched release or a moved
+declaration with an unchanged file is caught by the binding recheck, not by the
+file identity.
 
 **Open and read.**
 - The URI `file:...?mode=ro` with `PRAGMA query_only=ON`.
 - Hardening on top of those two:
-  - An authorizer admits only SELECT, table reads, functions, recursive CTEs,
-    BEGIN/ROLLBACK, and the no-argument form of `READ_PRAGMAS`.
+  - An authorizer admits only SELECT, table reads, functions, recursive CTEs
+    and exactly these pragmas, each one used by a reader of this package:
+    - with no argument (`READ_PRAGMAS`): `application_id`, `encoding`,
+      `freelist_count`, `journal_mode`, `page_count`, `page_size`,
+      `schema_version`, `user_version`;
+    - with one schema-object argument (`SCHEMA_PRAGMAS`, the table-valued
+      `pragma_<name>(?)` reads): `foreign_key_list`, `index_list`,
+      `index_xinfo`, `table_xinfo`.
+
+    Any other pragma, and every write form (`name=value`), is refused.
+  - `tables`, when given, are the only tables (and `pragma_*` functions) whose
+    columns may be read.
   - The attached-database limit is 0.
   - Why: measured on SQLite 3.53.1, `ATTACH` under `mode=ro` + `query_only`
     still creates an empty file, and `PRAGMA query_only=OFF` is accepted.
+- **Transaction control stays with `acquire`.** It issues `BEGIN` and `ROLLBACK`
+  itself. While the reader runs, the authorizer refuses every transaction
+  statement and savepoint (`COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`);
+  SQLite itself refuses a nested `BEGIN`. After the reader, the connection must
+  still be inside that transaction, else `transaction_lost`.
+- **The reader gets a `ReadConnection`,** not the `sqlite3.Connection`. It has
+  `execute` only, and its `ReadCursor` has `fetchone`, `fetchmany`, `fetchall`
+  and iteration. There is no commit, rollback, close, script, authorizer or
+  progress-handler call.
 - One deferred `BEGIN`, the reader, `ROLLBACK`, close: one bounded read
   transaction per physical database, no hold, no retry.
 
@@ -182,8 +229,9 @@ already treats both as sidecars of a store at rest (`store_generation`, build
 integrity).
 
 **`Acquisition`:** `role`, `path`, `identity` (`PhysicalIdentity` before the
-open), `result`, `result_rows`, `result_bytes`, `duration_s` (open through
-close), `bounds`.
+open), `result`, `fetched_rows` and `fetched_bytes` (everything the reader
+fetched), `result_bytes` (the result as canonical JSON), `duration_s` (open
+through close), `bounds`.
 
 **`snapshot_probe` result:** `journal_mode`, `page_size`, `page_count`,
 `freelist_count`, `schema_version`, `user_version`, `application_id`,
@@ -198,9 +246,22 @@ may only tighten them.
 | `BUSY_WAIT_S` | 0.25 s | SQLite's busy timeout; measured wait about 0.45 s at 0.1 s, because of SQLite's sleep granularity |
 | `QUERY_DEADLINE_S` | 2.0 s | progress handler, from BEGIN |
 | `TOTAL_DEADLINE_S` | 3.0 s | progress handler from the open, plus a check after the close |
-| `MAX_RESULT_ROWS` | 1000 | after the reader returns |
-| `MAX_RESULT_BYTES` | 65536 | canonical JSON of the result, after the reader returns |
+| `MAX_RESULT_ROWS` | 1000 | the cursors: every fetched row of every statement counts, and the fetch stops past the bound |
+| `MAX_RESULT_BYTES` | 65536 | the cursors, over the fetched cell payload (text as UTF-8, blob as is, a number 8, NULL 0); then once more over the result as canonical JSON |
 | `PROGRESS_STEPS` | 1000 | VM steps between two deadline/cancellation checks |
+
+The bound binds the extraction, not the shape of the result: a reader that nests
+its rows, or catches the cursor's exception and goes on, still fails with
+`result_too_large`.
+
+Measured need (synthetic stores built from the current chains, schema reader):
+
+| Role | Rows fetched | Bytes fetched | Result bytes | Read time |
+|---|---|---|---|---|
+| `registry` (v13) | 146 | 9608 | 8615 | 13 ms |
+| `governance` (v7) | 69 | 5436 | 5664 | 2 ms |
+| `access` (v6) | 154 | 10246 | 10311 | 2 ms |
+| `assessment` (v7) | 223 | 17463 | 17605 | 2 ms |
 
 **Cancellation.** A `threading.Event`:
 - set before the open, there is no open at all;
@@ -211,36 +272,128 @@ A busy wait is not interrupted; it ends within `BUSY_WAIT_S`.
 | `FailureCode` | When |
 |---|---|
 | `not_acquirable` | not an issued inventory, no single subject for the role, or not `expected_present` |
+| `binding_changed` | `verify_binding` refuses, before the open or after the close |
 | `missing` | the file is absent; SQLite's `mode=ro` does not create it |
 | `unreadable` | cannot be opened (held exclusively, `-shm` unusable) or is not a database |
 | `busy` | a lock outlasts the busy wait |
 | `deadline_exceeded` | the query or total deadline passed |
 | `cancelled` | the event was set |
-| `identity_changed` | see Identity |
-| `statement_refused` | a write or any statement the authorizer does not admit |
-| `result_too_large` | rows or bytes over the bound |
-| `reader_failed` | the reader raised, or its SQL failed (including `VACUUM`, which SQLite refuses inside the transaction) |
+| `identity_changed` | see Binding and identity |
+| `statement_refused` | a write, a transaction statement, a table outside `tables`, or any statement the authorizer does not admit |
+| `transaction_lost` | the reader returned outside the seam's own transaction |
+| `result_too_large` | the extraction or the result passed a bound |
+| `reader_failed` | the reader raised, or its SQL failed (including `VACUUM` and a nested `BEGIN`, which SQLite refuses inside the transaction) |
 
 Every failure releases the handle and carries no facts, so none can read as
 conformity. There is no "coordination denied" code: no coordination with the
 owning services is established.
+
+## Schema conformity (`conformity.py`)
+
+`check_schema(inventory, role, *, bounds=BOUNDS, cancel=None) -> StoreConformity`.
+`check_schemas(inventory, ...)` gives one per declared subject, in inventory
+order.
+
+**Expected.**
+- The role's own chain (`DbSpec.migrations_dir`), applied by `MigrationRunner`
+  to a scratch database, then stamped by `identity.stamp_identity` with the
+  declared role and owner: what a provisioned store is.
+- The scratch database is in a fresh `tempfile.mkdtemp` directory. That
+  directory is refused if it lies under a productive marker, the state root or
+  the source tree, and it is removed afterwards. Nothing is written to the source
+  tree or under a state root.
+- Seeds are not applied: they carry rows, not structure.
+- Cached per process by (role, declaration digest, chain digest, version). The
+  chain digest covers every migration file's name and bytes, so an edited
+  migration is a new key.
+
+**Observed.** One acquisition per store, with `tables` = `SCHEMA_TABLES`
+(`sqlite_master`, `_schema_version`, `_sys_metadata` and the four `pragma_*`
+functions). It reads:
+- the stamp (`identity._read_stamp`);
+- the applied versions (`_schema_version.version`);
+- `encoding`, `user_version`, `application_id`;
+- the structure via `store_compare._schema`:
+  - every table with its columns (type, NOT NULL, default, primary-key
+    position, hidden), its foreign keys and its stored SQL (CHECK, UNIQUE,
+    COLLATE, options);
+  - every index with its flags and key columns;
+  - every view and trigger with its stored SQL;
+  - `_schema_version` and `_sys_metadata` included.
+
+No operational row is read: the seam refuses any other table.
+
+**Comparison** runs after the acquisition, outside its transaction:
+- `store_compare`'s object facts; `_altered` names the aspects of a changed
+  object;
+- `sqlite_sequence` is skipped, as in `store_compare`;
+- the stamp with `identity`'s states: `ok`, `unstamped`, `divergent`.
+
+The reference version:
+- A store behind its declaration is compared with the chain at its own version,
+  so a clean old store shows only the version.
+- A store ahead, or without versions, is compared with the declared head.
+
+Every persistence call on the store's read takes a connection; none reopens a
+path.
+
+**`StoreConformity`:** `role`, `path`, `conformity`, `declared_version`,
+`observed_version`, `version` (`equal` | `behind` | `ahead` | `unversioned`),
+`compared_to_version`, `identity`, `differences`, `truncated` (differences
+beyond `MAX_DIFFERENCES` = 64, not listed), `unknown` (`UnknownReason`),
+`detail`, and the acquisition's `fetched_rows`, `fetched_bytes`, `result_bytes`
+and `duration_s`.
+
+**`Difference`:** `kind`, `name`, `change` (`missing` | `extra` | `changed`),
+`aspects`.
+- `kind` is `table`, `index`, `view`, `trigger`, `property`, `versions` or
+  `identity`.
+- `aspects` holds:
+  - the `store_compare` aspects (`sql`, `columns`, `foreign_keys`, `flags`,
+    `key_columns`), plus `column:<name>` per changed column;
+  - `missing:<v>`, `extra:<v>` or `duplicate` for versions;
+  - the identity state.
+
+| `conformity` | When |
+|---|---|
+| `conforming` | version `equal`, identity `ok`, no difference |
+| `nonconforming` | anything observed differs, same-version drift included |
+| `unknown` | the answer could not be established (`unknown` says why) |
+
+| `UnknownReason` | When |
+|---|---|
+| `not_acquirable` | not an `expected_present` subject of an issued inventory |
+| `declaration_invalid` | the declaration has a problem, or the chain cannot be listed or read |
+| `declaration_changed` | the registry declares otherwise than at the inventory |
+| `expected_unbuildable` | the chain does not build to the version, or the scratch location is not admissible |
+| `acquisition_failed` | the acquisition failed; `detail` starts with its `FailureCode` |
+| `observation_invalid` | `_schema_version` holds a version that is not an integer |
 
 ## Limits
 
 - **The inventory reads metadata only.** No `sqlite3` connection, no read of
   database content, nothing written. A present file is not proved to be a
   database, and an undeclared candidate's engine is not asserted.
-- **The acquisition has been proven only on synthetic databases.** No real
-  store has been opened, until PL accepts numeric limits.
-- **The reader is in-package code.** It receives the connection itself, so the
-  protections hold against its SQL, not against a reader that removes the
-  authorizer or the limit.
+- **The acquisition and the conformity have been proven only on synthetic
+  databases.** No real store has been opened, until PL accepts numeric limits.
+- **The reader is in-package code.** The `ReadConnection` withholds the
+  connection API, but it is not a sandbox: Python code that reaches its private
+  attribute can remove the authorizer. The protections hold against a reader's
+  SQL. The transaction post-check still catches a reader that ends the
+  transaction that way.
+- **The binding recheck sees the state root as this process resolved it.**
+  `state_root.resolve_state_root` is memoized per process (persistence
+  contract: the state root does not move while a process runs). A changed
+  config under a running process is not seen.
+- **Persistence private names.** The schema reader uses `store_compare._schema`,
+  `_altered`, `_DATABASE_PROPERTIES`, `_SEQUENCE_TABLE` and
+  `identity._read_stamp`. They take a connection and have no public equivalent.
 - **Non-recursive.** Subdirectories are named, never entered. Databases inside
   them (for example a scratch directory under a role) are outside coverage.
   Directories of the state root that hold no declared store are not entered.
 - **Reparse points** are reported, never followed.
-- **Not interpreted.** Integrity, schema state and backup evidence are not
-  interpreted yet (B1-2b readers, later slices).
+- **Not interpreted.** Integrity and backup evidence are not interpreted yet
+  (later slices). Reference data (registry, governance) is not projected yet.
 - **Tracked `*.db` files.** A development identity follows git's view of the
   tree. A tracked `*.db` file would be read by `git diff`; the repository tracks
   none.
