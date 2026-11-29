@@ -3564,9 +3564,15 @@ test('BL-202 Home: every domain explains its boundaries; only evidenced destinat
     const related = cvFind(root, (n) => n.attributes['data-related'] === 'true');
     assert.ok(related.length > 0);
     assert.ok(related.every((n) => n.attributes['data-from'] === id || n.attributes['data-to'] === id));
+    assert.ok(related.every((n) => n.attributes['data-visible'] === 'true' && n.attributes['data-muted'] === 'false'),
+      'F202-02: related primary AND secondary paths are visible at full emphasis');
+    const unrelatedSecondary = cvFind(root, (n) => n.attributes['data-primary'] === 'false' && n.attributes['data-related'] === 'false');
+    assert.ok(unrelatedSecondary.every((n) => n.attributes['data-visible'] === 'false'), 'unrelated secondary paths stay hidden');
     const close = cvFind(detail, (n) => n.tagName === 'button' && n.textContent === 'Close details')[0];
     close.dispatch('click');
     assert.equal(detail.hidden, true);
+    assert.ok(cvFind(root, (n) => n.attributes['data-primary'] === 'false').every((n) => n.attributes['data-visible'] === 'false'),
+      'clearing selection hides all secondary paths again');
     assert.ok(select.focused > 0, 'close returns focus to the invoking domain');
   }
   assert.equal(RELATIONSHIPS.length, 16);
@@ -3772,7 +3778,7 @@ test('AP-X-3a header: the wordmark is the Home button (accessible name, native b
   assert.ok(!/tabindex="-1"|aria-disabled/.test(button), 'focusable and enabled');
 });
 
-test('AP-X-3a D5a: nine sheets, all tokens-only; home.css lays out on the app background, waves are the token (<= .5, no pointer, no motion)', () => {
+test('AP-X-3a D5a: nine sheets, all tokens-only; Home SVG waves stay decorative and flow visibility has no competing cascade', () => {
   const ui = path.join(__dirname, '..', '..');
   const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
   const linked = [...html.matchAll(/<link rel="stylesheet" href="css\/([^"?]+)\?v=[^"]+">/g)].map((m) => m[1]);
@@ -3789,11 +3795,22 @@ test('AP-X-3a D5a: nine sheets, all tokens-only; home.css lays out on the app ba
   const home = fs.readFileSync(path.join(dir, 'home.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = (sel) => { const at = home.indexOf(`${sel} {`); assert.ok(at >= 0, sel); return home.slice(at, home.indexOf('}', at)); };
   assert.match(rule('.os-home'), /background: var\(--os-bg-app\);/, 'Home lies on the app background');
-  for (const sel of ['.os-home-wave', '.os-home-wave-echo']) {
+  for (const sel of ['.os-home-wave']) {
     const opacity = Number((/opacity: ([\d.]+);/.exec(rule(sel)) || [])[1]);
     assert.ok(opacity > 0 && opacity <= 0.5, `${sel} opacity ${opacity}`);
   }
-  assert.match(rule('.os-home-wave'), /background: var\(--os-gradient-wave\);[\s\S]*pointer-events: none;/);
+  assert.match(rule('.os-home-wave'), /pointer-events: none;/);
+  // F202-02 was a CSS specificity defect: checking data-related alone missed it.
+  // These two disjoint state rules are the only rules that hide/dim flow groups.
+  const visibility = [...home.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selector, body]) => /\.os-map-flow(?=[\s.:[>]|$)/.test(selector) && /(?:opacity|display)\s*:/.test(body))
+    .map(([, selector, body]) => [selector.trim(), body.trim()]);
+  assert.deepEqual(visibility, [
+    ['.os-map-flow[data-visible="false"]', 'display: none;'],
+    ['.os-map-flow[data-muted="true"]', 'opacity: .13;'],
+  ], 'no higher-specificity selected-secondary hiding rule');
+  const source = fs.readFileSync(path.join(ui, 'js/views/home/domain-map.js'), 'utf8');
+  assert.equal(/#[0-9a-f]{3,8}\b/i.test(source), false, 'SVG colors also come from tokens');
   assert.ok(!/animation|@keyframes/.test(home), 'no motion');
 
   assert.match(rule('.os-home-wordmark'), /width: 144px;\s*height: 108px;/, 'the 3x asset at native size, no upscaling');

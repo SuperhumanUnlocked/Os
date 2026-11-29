@@ -1,4 +1,5 @@
-// BL-202 AP-1a. Semantic authority: Target_Architecture v2.7 §§3–11.
+// BL-202 AP-1a behavior / AP-1b-1 Variant 14 materials.
+// Semantic authority: Target_Architecture v2.7 §§3–11.
 // Availability lists registered UI destinations only, never domain maturity or health.
 const destination = (id, title, label, text) => Object.freeze({ id, title, label, text });
 const domain = (id, title, identity, fullName, meaning, role, description, destinations = []) =>
@@ -72,7 +73,7 @@ const ICONS = Object.freeze({
   epoptis: 'M2 16s5-8 14-8 14 8 14 8-5 8-14 8S2 16 2 16Z M20 16a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
   m2: 'm2 10 14-8 14 8-14 8Z M2 16l14 8 14-8M2 22l14 8 14-8',
   e3: 'M16 16C9 2 2 9 2 16s7 14 14 0 14-14 14 0-7 14-14 0Z',
-  ec: 'M6 6h20v20H6Z M11 1v5m10-5v5M11 26v5m10-5v5M1 11h5m-5 10h5m20-10h5m-5 10h5M12 12h8v8h-8Z',
+  ec: 'm13 2 6 0 1 4 4 2 4-1 3 5-3 3v4l3 3-3 5-4-1-4 2-1 4h-6l-1-4-4-2-4 1-3-5 3-3v-4l-3-3 3-5 4 1 4-2Z',
 });
 let instance = 0;
 
@@ -108,20 +109,68 @@ export function createDomainMap({ doc, navigate }) {
   viewport.setAttribute('aria-label', 'Organism map; scroll when the window is below the readable minimum');
   const map = make('section', 'os-domain-map');
   map.setAttribute('aria-label', 'Seven domains of the Organism');
-  viewport.appendChild(map);
+  // Map and hint occupy one fitted composition, not separate outer grid rows.
+  const composition = make('div', 'os-home-map-composition');
+  composition.appendChild(map);
+  viewport.appendChild(composition);
   const plane = svg('svg', { viewBox: '0 0 1200 620', class: 'os-map-flows', 'aria-hidden': 'true' });
   const defs = svg('defs');
-  const marker = svg('marker', { id: `${prefix}-arrow`, markerWidth: 6, markerHeight: 6, refX: 6, refY: 3, orient: 'auto' });
-  marker.appendChild(svg('path', { d: 'M0 0 6 3 0 6Z', class: 'os-map-arrow' }));
-  defs.appendChild(marker);
-  plane.appendChild(defs);
-  for (const [y, height] of [[16, 405], [452, 159]]) {
-    plane.appendChild(svg('rect', { x: 32, y, width: 1136, height, rx: 22, class: 'os-map-frame' }));
+  const ref = (name) => `url(#${prefix}-${name})`;
+  // Variant 14's paint servers, shared by all cells. Palette values remain in
+  // tokens.css; IDs remain local even when two Home instances share a document.
+  const gradient = (tag, name, attrs, stops) => {
+    const g = svg(tag, { id: `${prefix}-${name}`, ...attrs });
+    for (const [offset, token, opacity = 1] of stops) {
+      g.appendChild(svg('stop', { offset, 'stop-color': `var(--os-home-${token})`, 'stop-opacity': opacity }));
+    }
+    defs.appendChild(g);
+  };
+  const blur = (name, deviation, inset, width = 1200, height = 620) => {
+    // Explicit user-space bounds also light purely horizontal/vertical paths:
+    // an objectBoundingBox filter has an empty region on a zero-height/width line.
+    const f = svg('filter', { id: `${prefix}-${name}`, filterUnits: 'userSpaceOnUse',
+      x: -width * inset / 100, y: -height * inset / 100,
+      width: width * (1 + inset / 50), height: height * (1 + inset / 50) });
+    f.appendChild(svg('feGaussianBlur', { stdDeviation: deviation }));
+    defs.appendChild(f);
+  };
+  blur('soft-light', 4, 50);
+  blur('cell-halo', 5, 30, 300, 220);
+  blur('wave-blur', 8, 50, 1200, 130);
+  gradient('radialGradient', 'membrane', {}, [[0, 'membrane-light', .52], [.74, 'membrane-mid', .46], [1, 'cell-low', .24]]);
+  gradient('linearGradient', 'membrane-rim', { x1: 0, y1: 0, x2: 1, y2: 1 },
+    [[0, 'membrane-rim-light', .65], [.48, 'blue', .18], [1, 'coral-light', .42]]);
+  gradient('linearGradient', 'machine', { x1: 0, y1: 0, x2: 0, y2: 1 }, [[0, 'machine-light', .64], [1, 'membrane-mid', .36]]);
+  for (const quiet of [false, true]) {
+    gradient('radialGradient', quiet ? 'cell-quiet' : 'cell', { cx: .37, cy: .22, r: .87 },
+      [[0, quiet ? 'cell-quiet-light' : 'cell-light'], [.62, 'cell-mid'], [1, 'cell-low']]);
+    gradient('linearGradient', quiet ? 'rim-quiet' : 'rim', { x1: 0, y1: 0, x2: .85, y2: 1 },
+      [[0, 'rim-light', quiet ? .52 : .95], [.44, 'blue', quiet ? .4 : .75], [1, 'blue', .24]]);
   }
+  gradient('linearGradient', 'rim-mk', { x1: 0, y1: 0, x2: .85, y2: 1 },
+    [[0, 'coral-rim', .95], [.44, 'coral', .75], [1, 'blue', .24]]);
+  gradient('linearGradient', 'lower-wave', {},
+    [[0, 'blue', .1], [.3, 'blue'], [.64, 'blue', .4], [.88, 'coral'], [1, 'coral', .35]]);
+  const grid = svg('pattern', { id: `${prefix}-technical`, width: 22, height: 22, patternUnits: 'userSpaceOnUse' });
+  grid.appendChild(svg('path', { d: 'M22 0H0V22', class: 'os-map-grid-line' }));
+  defs.appendChild(grid);
+  for (const tone of ['blue', 'coral', 'permission', 'secondary']) {
+    const marker = svg('marker', { id: `${prefix}-arrow-${tone}`, markerWidth: 6, markerHeight: 6, refX: 6, refY: 3, orient: 'auto' });
+    marker.appendChild(svg('path', { d: 'M0 0 6 3 0 6Z', class: `os-map-arrow os-map-arrow-${tone}` }));
+    defs.appendChild(marker);
+  }
+  plane.appendChild(defs);
+  plane.appendChild(svg('rect', { x: 32, y: 16, width: 1136, height: 405, rx: 22, fill: ref('membrane'), stroke: ref('membrane-rim'), 'stroke-width': 1.5 }));
+  plane.appendChild(svg('path', { d: 'M55 25H1144', class: 'os-map-membrane-light', filter: ref('soft-light') }));
+  const machinePath = 'M32 471Q32 452 52 452H1147Q1168 452 1168 471V591Q1168 611 1147 611H52Q32 611 32 591Z';
+  plane.appendChild(svg('path', { d: machinePath, fill: ref('machine'), class: 'os-map-machine-rim' }));
+  plane.appendChild(svg('path', { d: machinePath, fill: ref('technical') }));
   plane.appendChild(svg('path', { d: 'M61 502H134l24 14h188M852 516h188l24-14h75M60 585h104l20-10h167M849 575h168l20 10h102', class: 'os-map-circuit' }));
   RELATIONSHIPS.forEach((edge, index) => {
-    const g = svg('g', { class: 'os-map-flow', 'data-primary': edge.primary, 'data-from': edge.from, 'data-to': edge.to });
-    g.appendChild(svg('path', { d: edge.path, class: 'os-map-flow-line', 'marker-end': `url(#${prefix}-arrow)` }));
+    const tone = !edge.primary ? 'secondary' : edge.from === 'mk' ? 'coral' : edge.from === 'm2' ? 'permission' : 'blue';
+    const g = svg('g', { class: 'os-map-flow', 'data-tone': tone, 'data-primary': edge.primary, 'data-from': edge.from, 'data-to': edge.to });
+    g.appendChild(svg('path', { d: edge.path, class: 'os-map-flow-halo', filter: ref('soft-light') }));
+    g.appendChild(svg('path', { d: edge.path, class: 'os-map-flow-line', 'marker-end': ref(`arrow-${tone}`) }));
     if (edge.primary) {
       const [x, y] = edge.caption;
       if (x) {
@@ -142,8 +191,11 @@ export function createDomainMap({ doc, navigate }) {
     flows.push([g, edge]);
   });
   map.appendChild(plane);
-  for (const [cls, text] of [['nervous', 'Tier 1 · Nervous System'], ['executive', 'Tier 2 · Executive Body']]) {
-    map.appendChild(make('div', `os-map-tier os-map-tier-${cls}`, text));
+  for (const [cls, tier, name] of [['nervous', 'Tier 1', 'Nervous System'], ['executive', 'Tier 2', 'Executive Body']]) {
+    const label = make('div', `os-map-tier os-map-tier-${cls}`);
+    label.appendChild(make('b', '', tier));
+    label.appendChild(make('span', '', name));
+    map.appendChild(label);
   }
   const detail = make('section', 'os-card os-home-detail');
   detail.id = `${prefix}-detail`;
@@ -171,12 +223,21 @@ export function createDomainMap({ doc, navigate }) {
   }
   function paintSelection() {
     map.setAttribute('data-selection', selected || '');
+    const neighbors = new Set(RELATIONSHIPS.filter((e) => e.from === selected || e.to === selected)
+      .flatMap((e) => [e.from, e.to]));
     for (const [id, n] of nodes) {
       n.select.setAttribute('aria-pressed', String(id === selected));
       n.select.setAttribute('aria-expanded', String(id === selected));
       n.node.setAttribute('data-selected', String(id === selected));
+      n.node.setAttribute('data-muted', String(Boolean(selected) && !neighbors.has(id)));
     }
-    for (const [g, edge] of flows) g.setAttribute('data-related', String(edge.from === selected || edge.to === selected));
+    for (const [g, edge] of flows) {
+      const related = edge.from === selected || edge.to === selected;
+      g.setAttribute('data-related', String(related));
+      // F202-02: one visibility state, rather than competing opacity selectors.
+      g.setAttribute('data-visible', String(edge.primary || related));
+      g.setAttribute('data-muted', String(Boolean(selected) && !related));
+    }
   }
   function select(id, source) {
     if (!active || disposed) return;
@@ -220,8 +281,20 @@ export function createDomainMap({ doc, navigate }) {
   for (const d of DOMAINS) {
     const node = make('article', `os-domain-node os-domain-${d.id}`);
     node.setAttribute('data-domain', d.id);
+    const quiet = ['cordis', 'kalliope', 'e3'].includes(d.id);
+    node.setAttribute('data-material', quiet ? 'quiet' : 'standard');
     const [x, y, w, h] = POSITIONS[d.id];
     Object.assign(node.style, { left: `${x / 12}%`, top: `${y / 6.2}%`, width: `${w / 12}%`, height: `${h / 6.2}%` });
+    const bubble = svg('svg', { viewBox: '0 0 300 220', preserveAspectRatio: 'none', class: 'os-domain-material', 'aria-hidden': 'true' });
+    const shape = d.id === 'ec' ? 'path' : 'ellipse';
+    const geometry = d.id === 'ec'
+      ? { d: 'M10 114C5 65 47 26 117 13C193 0 274 25 288 76C310 132 271 181 208 199C146 219 64 204 31 170C17 157 10 137 10 114Z' }
+      : { cx: 150, cy: 110, rx: 146, ry: 106 };
+    bubble.appendChild(svg(shape, { ...geometry, class: 'os-domain-halo', fill: 'none',
+      'stroke-width': d.id === 'ec' ? 6 : 5, opacity: d.id === 'ec' ? .38 : .25, filter: ref('cell-halo') }));
+    bubble.appendChild(svg(shape, { ...geometry, fill: ref(quiet ? 'cell-quiet' : 'cell'),
+      stroke: ref(d.id === 'mk' ? 'rim-mk' : quiet ? 'rim-quiet' : 'rim'), 'stroke-width': 1.4, 'vector-effect': 'non-scaling-stroke' }));
+    node.appendChild(bubble);
     const heading = make('h2', 'os-domain-heading');
     const selectButton = button('os-domain-select');
     selectButton.setAttribute('aria-controls', detail.id);
@@ -229,13 +302,14 @@ export function createDomainMap({ doc, navigate }) {
     selectButton.setAttribute('aria-pressed', 'false');
     selectButton.setAttribute('aria-label', `${d.title}: domain details and architectural relationships`);
     const icon = svg('svg', { viewBox: '0 0 32 32', class: 'os-domain-icon', 'aria-hidden': 'true' });
-    icon.appendChild(svg('path', { d: ICONS[d.id] }));
+    icon.appendChild(svg('path', { d: ICONS[d.id], ...(d.id === 'ec' ? { transform: 'translate(1 1) scale(.91)' } : {}) }));
+    if (d.id === 'ec') icon.appendChild(svg('circle', { cx: 15, cy: 16, r: 5 }));
     selectButton.appendChild(icon);
     selectButton.appendChild(make('span', '', d.title));
     heading.appendChild(selectButton);
     node.appendChild(heading);
     if (d.identity) node.appendChild(make('div', 'os-domain-identity', d.identity));
-    const strip = d.destinations.length ? button('os-btn os-btn-secondary os-domain-strip', `${d.role} ›`)
+    const strip = d.destinations.length ? button('os-domain-strip', `${d.role} ›`)
       : make('div', 'os-domain-strip os-domain-info', `${d.role}${d.id === 'm2' ? '' : ' ⊘'}`);
     if (d.destinations.length) {
       strip.setAttribute('aria-label', `${d.title}: available UI functions`);
@@ -248,8 +322,13 @@ export function createDomainMap({ doc, navigate }) {
     nodes.set(d.id, { node, select: selectButton });
   }
   paintSelection();
+  const footerWave = svg('svg', { viewBox: '0 0 1200 130', preserveAspectRatio: 'none', class: 'os-home-wave', 'aria-hidden': 'true' });
+  const wavePath = 'M-20 105Q225 16 475 72T880 71T1220 24';
+  footerWave.appendChild(svg('path', { d: wavePath, fill: 'none', stroke: ref('lower-wave'), 'stroke-width': 12, filter: ref('wave-blur'), opacity: .4 }));
+  footerWave.appendChild(svg('path', { d: wavePath, fill: 'none', stroke: ref('lower-wave'), 'stroke-width': 2 }));
+  footerWave.appendChild(svg('path', { d: 'M-20 118Q225 53 475 89T880 90T1220 41', fill: 'none', stroke: ref('lower-wave'), 'stroke-width': 1, opacity: .38 }));
   return {
-    viewport, detail,
+    viewport, composition, detail, footerWave,
     activate() { if (!disposed) active = true; },
     deactivate() { active = false; clear(false); },
     dispose() {

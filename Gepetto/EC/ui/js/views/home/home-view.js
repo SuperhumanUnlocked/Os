@@ -1,5 +1,5 @@
 // Home (BL-202 AP-1a): the seven-domain Organism Map, not a live dashboard.
-// AP-1b owns retirement of the compact status line; retain its exact behavior here.
+// AP-1b-2 owns retirement of the compact status line; retain its exact behavior here.
 //
 // D2 view port (mount / activate / deactivate / dispose). Its only inputs are:
 //   - `statusSummary`, the app-owned status owner (status-summary.js). Home
@@ -121,15 +121,11 @@ export function createHomeView({ statusSummary, navigate, config = {} } = {}) {
 
     domainMap = createDomainMap({ doc, navigate });
     home.appendChild(domainMap.viewport);
-    home.appendChild(_make(doc, 'p', 'os-home-map-hint',
+    domainMap.composition.appendChild(_make(doc, 'p', 'os-home-map-hint',
       'Select a domain for details and architectural relationships · Semantic flows, not live traffic'));
     home.appendChild(domainMap.detail);
     const footer = _make(doc, 'footer', 'os-home-footer');
-    for (const layer of ['os-home-wave', 'os-home-wave os-home-wave-echo']) {
-      const wave = _make(doc, 'span', layer);
-      wave.setAttribute('aria-hidden', 'true');
-      footer.appendChild(wave);
-    }
+    footer.appendChild(domainMap.footerWave);
     footer.appendChild(_make(doc, 'span', 'os-home-credit', 'Created by Gepetto’s Workbench'));
     home.appendChild(footer);
 

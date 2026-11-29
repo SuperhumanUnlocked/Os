@@ -632,10 +632,10 @@ cluster `observer_control`).
   scrolls sideways.
 
 
-## 17. Home Organism Map (BL-202 AP-1a)
+## 17. Home Organism Map (BL-202 AP-1a / AP-1b-1)
 
 `views/home/home-view.js` retains `createHomeView`, the existing wordmark asset,
-status formatter/subscription and navigation lifecycle. AP-1b owns status-line
+status formatter/subscription and navigation lifecycle. AP-1b-2 owns status-line
 retirement. `config.js` uiBuild is incremented with the served-file change.
 
 `views/home/domain-map.js` owns `DOMAINS` and `RELATIONSHIPS`: seven unique
@@ -656,18 +656,39 @@ uses the injected port once per destination invocation; no work is executed.
 Deactivate closes details without taking focus; dispose releases listeners.
 No new timer, service client, storage, dependency or ResizeObserver is used.
 
-`css/home.css` uses the existing token/component language; the only added token
-is `--os-font-identity` in `css/tokens.css`. CSS size containment allocates the
-actual map grid cell after hero/status/footer. The shared aspect ratio fits
-width and height with a 64rem readable map-width floor and 34rem viewport-height
-floor, followed by scrolling rather than clipping. The original 144 × 108 PNG
-is downscaled on short windows. A separate footer reserves the decorative wave
-and discreet creator credit. These are implementation bounds, not measured
-visual acceptance; browser geometry/contrast qualification remains AP-1b/AP-5.
+`css/home.css` and the scoped SVG paint servers in `createDomainMap` adapt
+Variant 14's radial cell materials, bright/quiet three-stop rims, MK coral rim
+and halo, radial Nervous System membrane/gradient rim/soft top light, Executive
+Body linear material/22-unit technical grid and circuit lines. Shared material
+and blur definitions are reused across cells. Flows retain their semantic data
+and curved captions, with blue/coral/permission/secondary colors, matching
+arrowheads and Gaussian-blurred halos. Home-specific palette/strip tokens are
+added in `css/tokens.css`; existing shared token values are unchanged. Function
+strips use the reference's gradient, thin rim and distinct informational tint
+rather than generic shared button material. Native buttons/focus stay intact.
+
+`paintSelection` sets separate `data-visible` and `data-muted` states on flow
+groups. Only `[data-visible="false"]` hides a group; only `[data-muted="true"]`
+dims it. Related secondary paths become visible at full emphasis; unrelated
+secondary paths stay hidden and clearing/deactivating hides them again. This
+removes the competing selected-secondary opacity rule from F202-02.
+
+CSS size containment allocates the actual map cell after hero/status/footer.
+The map and its hint are adjacent in `os-home-map-composition`, eliminating the
+unused grid band between them (F202-01). Shared aspect ratio, 64rem readable
+map-width floor and 35rem viewport-height floor allow scrolling below minima.
+The original 144 × 108 PNG downscales on short windows. A separate footer uses
+the reference's blue/coral SVG lower-wave curves and blur with discreet creator
+credit. These are implementation bounds, not measured visual acceptance.
+PL/PM2 comparison against Variant 14 is still required before AP-1b-2; final
+responsive qualification follows status removal. No service start/browser
+qualification is part of this implementation delivery.
 
 `js/panels/ui-behavior.test.js` adapts the former tile oracle to the real map:
 domain selection/detail navigation, semantic authority boundaries, focus return,
-inactive/disposed interactions, retained status lifecycle and D5a. Existing
+inactive/disposed interactions, retained status lifecycle and D5a. The existing
+Home oracle also checks secondary-flow visibility state, and its CSS protection
+detects competing group display/opacity rules. Existing
 navigation/task-continuity protections remain in that suite.
 ## Smoke Test
 
