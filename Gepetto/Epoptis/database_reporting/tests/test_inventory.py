@@ -1,28 +1,39 @@
-"""The database inventory on synthetic trees: what it names, what it refuses.
+"""The database inventory and the read-only acquisition on synthetic trees.
 
 Every tree is built under ``tmp_path``; the persistence seam is pointed at it
 through ``state_root._code_root`` and the memoized state-root resolution
 (``state_root._CACHE``), so no test resolves the real configuration, the
-real state root or a lane's ``var/data``. Each inventory runs under guards
-that fail on a ``sqlite3`` connection or on an ``open`` of a database file,
-and the state tree's names, sizes and modification times are compared
-before and after: the inventory opens no database and writes nothing.
+real state root or a lane's ``var/data``.
+
+Guards: each inventory runs under ``observed`` -- any ``sqlite3`` connection
+or ``open`` of a database file fails the test, and the state tree's names,
+sizes and modification times are compared before and after. Each acquisition
+runs under ``acquired`` -- ``sqlite3.connect`` is admitted only when the
+acquisition module itself calls it with a ``mode=ro`` URI, no ``open`` of a
+database file is admitted, the bytes of every main database and ``-wal`` are
+compared before and after, and nothing else in the tree may change except
+SQLite's own ``-shm`` and an empty ``-wal`` it creates.
 """
 
 from __future__ import annotations
 
 import ast
 import builtins
+import dataclasses
+import hashlib
 import io
 import json
 import os
 import sqlite3
 import subprocess
 import sys
+import threading
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
+from Gepetto.Epoptis.database_reporting import acquisition as acq
 from Gepetto.Epoptis.database_reporting import inventory as inv
 from Gepetto.persistence import db_registry
 from Gepetto.persistence import state_root as sr
@@ -410,6 +421,18 @@ class TestGenerationLayout:
             observed(production, "production")
         assert refused.value.code is code
 
+    def test_a_complete_generation_missing_one_store_is_reported_per_store(self, production):
+        missing = production.state / "generations" / "v9" / "access" / "access.db"
+        missing.unlink()
+
+        result = observed(production, "production")
+
+        classes = {s.role: s.classification for s in result.subjects}
+        assert classes.pop("access") is inv.Classification.EXPECTED_MISSING
+        assert set(classes.values()) == {inv.Classification.EXPECTED_PRESENT}
+        assert [(d.code, d.paths) for d in result.deviations] == [
+            (inv.DeviationCode.GENERATION_STORE_MISSING, (missing,))]
+
 
 def _imports(package: Path, *, skip: str | None = None) -> dict[str, set[str]]:
     """file -> absolute module names it imports (relative imports resolve to the package)."""
@@ -459,3 +482,295 @@ class TestImportFence:
             monkeypatch.delattr(package, name, raising=False)
         with pytest.raises(inv.InventoryFailure):
             lane.take("lane_1")
+
+
+# ==========================================================================
+# Acquisition (BL-194 AP B1-2): strictly read-only, on synthetic SQLite files
+# ==========================================================================
+
+_SIDECARS = ("-wal", "-shm", "-journal")
+
+
+def _sqlite(path: Path, *, mode: str = "wal") -> Path:
+    """A real database at ``path`` (replacing whatever was there), closed."""
+    path.unlink(missing_ok=True)
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute(f"PRAGMA journal_mode={mode}")
+        connection.execute("CREATE TABLE t(x)")
+        connection.execute("INSERT INTO t VALUES (1)")
+    return path
+
+
+def _bytes_of(path: Path | None) -> dict[str, str]:
+    """sha256 of the main database and its -wal, when present and not empty."""
+    found = {}
+    if path is None:
+        return found
+    for candidate in (path, Path(str(path) + "-wal")):
+        if candidate.is_file() and candidate.stat().st_size:
+            found[candidate.name] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+    return found
+
+
+def _rest(root: Path) -> dict[str, object]:
+    """The tree but SQLite's own -shm and an empty -wal; directories by presence
+    (creating a sidecar moves its directory's mtime)."""
+    found: dict[str, object] = {}
+    for current, dirs, files in os.walk(root):
+        for name in dirs:
+            found[str(Path(current, name).relative_to(root))] = "directory"
+        for name in files:
+            info = os.lstat(Path(current, name))
+            if name.endswith("-shm") or (name.endswith("-wal") and info.st_size == 0):
+                continue
+            found[str(Path(current, name).relative_to(root))] = (info.st_size, info.st_mtime_ns)
+    return found
+
+
+def acquired(instance: Instance, inventory: inv.Inventory, role: str, reader=acq.snapshot_probe, *,
+             writer_active: bool = False, readable: bool = True, **kwargs):
+    """``acquire`` under the seam guards (module docstring).
+
+    ``writer_active``: the test's own writer commits during the read, so the
+    store's bytes legitimately change; only the rest of the tree is compared.
+    ``readable``: False while the test itself holds the store exclusively.
+    """
+    real_connect, real_open = sqlite3.connect, io.open
+    target = next((s.canonical_path for s in inventory.subjects if s.role == role), None)
+
+    def seam_only(database, *args, **kw):
+        caller = sys._getframe(1).f_globals.get("__name__")
+        uri = os.fspath(database)
+        if caller != acq.__name__ or not kw.get("uri") or not uri.endswith("?mode=ro"):
+            raise AssertionError(f"sqlite3.connect({uri!r}) from {caller}")
+        if "immutable" in uri or "nolock" in uri:
+            raise AssertionError(uri)
+        return real_connect(database, *args, **kw)
+
+    def guarded_open(file, *args, **kw):
+        if isinstance(file, (str, os.PathLike)) and os.fspath(file).lower().endswith(
+                inv.DATABASE_SUFFIXES + _SIDECARS):
+            raise AssertionError(f"open({file!r})")
+        return real_open(file, *args, **kw)
+
+    rest, content = _rest(instance.state), _bytes_of(target) if readable else None
+    if writer_active:
+        rest = {k: v for k, v in rest.items() if not Path(k).name.startswith(target.name)}
+    try:
+        with pytest.MonkeyPatch.context() as guard:
+            guard.setattr(sqlite3, "connect", seam_only)
+            guard.setattr(builtins, "open", guarded_open)
+            guard.setattr(io, "open", guarded_open)
+            return acq.acquire(inventory, role, reader, **kwargs)
+    finally:
+        after = _rest(instance.state)
+        if writer_active:
+            after = {k: v for k, v in after.items() if not Path(k).name.startswith(target.name)}
+        elif readable:
+            assert _bytes_of(target) == content
+        assert after == rest
+
+
+def _released(path: Path) -> bool:
+    """A file Windows can rename is held open by no handle that denies it."""
+    moved = path.with_name(path.name + ".moved")
+    os.rename(path, moved)
+    os.rename(moved, path)
+    return True
+
+
+_FOREVER = "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r) SELECT count(*) FROM r"
+
+
+@pytest.fixture
+def wal_lane(lane):
+    """The lane with a real WAL registry database (closed, no sidecars)."""
+    lane.registry = _sqlite(lane.state / "registry" / "registry.db")
+    return lane
+
+
+def _inventory(instance: Instance) -> inv.Inventory:
+    return observed(instance, "lane_1")
+
+
+class TestAcquisition:
+    def test_the_probe_reads_one_committed_snapshot_while_a_writer_commits(self, wal_lane):
+        inventory = _inventory(wal_lane)
+        with closing(sqlite3.connect(wal_lane.registry, isolation_level=None)) as writer:
+            writer.execute("INSERT INTO t VALUES (2)")                 # a non-empty -wal exists
+
+            def reader(connection):
+                first = acq.snapshot_probe(connection)
+                writer.execute("CREATE TABLE committed_meanwhile(y)")  # commits while the read is open
+                return first, acq.snapshot_probe(connection)
+
+            result = acquired(wal_lane, inventory, "registry", reader, writer_active=True)
+            first, second = result.result
+            assert first == second and first["snapshot_stable"] is True
+            assert (first["journal_mode"], first["schema_objects"]) == ("wal", 1)
+            after = acquired(wal_lane, inventory, "registry").result
+            assert after["schema_objects"] == 2 and after["schema_version"] > first["schema_version"]
+        assert 0 < result.duration_s < acq.TOTAL_DEADLINE_S
+        assert result.identity.file_id == wal_lane.subject(inventory, "registry").physical.file_id
+        assert _released(wal_lane.registry)
+
+    def test_uncommitted_data_is_invisible(self, wal_lane):
+        inventory = _inventory(wal_lane)
+        with closing(sqlite3.connect(wal_lane.registry, isolation_level=None)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute("CREATE TABLE uncommitted(y)")
+            try:
+                assert acquired(wal_lane, inventory, "registry").result["schema_objects"] == 1
+            finally:
+                writer.execute("ROLLBACK")
+
+    @pytest.mark.parametrize("statement, code", [
+        *((s, acq.FailureCode.STATEMENT_REFUSED) for s in (
+            "INSERT INTO t VALUES (9)", "CREATE TABLE u(y)", "PRAGMA user_version=5",
+            "PRAGMA journal_mode=DELETE", "PRAGMA wal_checkpoint(TRUNCATE)", "PRAGMA query_only=OFF",
+            "ATTACH DATABASE 'attached.db' AS other")),
+        # SQLite itself refuses VACUUM inside the read transaction, before any authorizer.
+        ("VACUUM", acq.FailureCode.READER_FAILED),
+    ])
+    def test_every_write_attempt_is_refused(self, wal_lane, tmp_path, monkeypatch, statement, code):
+        monkeypatch.chdir(tmp_path)
+        inventory = _inventory(wal_lane)
+        with closing(sqlite3.connect(wal_lane.registry, isolation_level=None)) as writer:
+            writer.execute("INSERT INTO t VALUES (2)")
+            with pytest.raises(acq.AcquisitionFailed) as failed:
+                acquired(wal_lane, inventory, "registry", lambda c: c.execute(statement).fetchall())
+        assert failed.value.code is code
+        assert not (tmp_path / "attached.db").exists()
+        assert _released(wal_lane.registry)
+
+    def test_a_missing_database_is_not_created(self, wal_lane):
+        inventory = _inventory(wal_lane)
+        wal_lane.registry.unlink()
+        with pytest.raises(acq.AcquisitionFailed) as failed:
+            acquired(wal_lane, inventory, "registry")
+        assert failed.value.code is acq.FailureCode.MISSING
+        assert not any(Path(str(wal_lane.registry) + s).exists() for s in ("",) + _SIDECARS)
+
+    @pytest.mark.parametrize("shm, outcome", [
+        ("absent", None),
+        ("read-only", None),
+        ("directory", acq.FailureCode.UNREADABLE),
+    ])
+    def test_missing_or_inaccessible_shm(self, wal_lane, shm, outcome):
+        sidecar = Path(str(wal_lane.registry) + "-shm")
+        if shm == "read-only":
+            sidecar.write_bytes(b"")
+            sidecar.chmod(0o444)
+        elif shm == "directory":
+            sidecar.mkdir()
+        inventory = _inventory(wal_lane)
+        try:
+            if outcome is None:
+                assert acquired(wal_lane, inventory, "registry").result["journal_mode"] == "wal"
+            else:
+                with pytest.raises(acq.AcquisitionFailed) as failed:
+                    acquired(wal_lane, inventory, "registry")
+                assert failed.value.code is outcome
+        finally:
+            if shm == "read-only":
+                sidecar.chmod(0o666)
+        assert _released(wal_lane.registry)
+
+    @pytest.mark.parametrize("fault", ["held-exclusively", "not-a-database"])
+    def test_an_inaccessible_database_is_unreadable(self, wal_lane, fault):
+        if fault == "not-a-database":
+            wal_lane.registry.unlink()
+            _store(wal_lane.registry.parent, "registry.db", b"not a database " * 64)
+        inventory = _inventory(wal_lane)
+        handle = None
+        if fault == "held-exclusively":
+            import _winapi
+
+            handle = _winapi.CreateFile(str(wal_lane.registry), 0x80000000, 0, 0, 3, 0, 0)  # read, no sharing
+        try:
+            with pytest.raises(acq.AcquisitionFailed) as failed:
+                acquired(wal_lane, inventory, "registry", readable=handle is None)
+        finally:
+            if handle is not None:
+                _winapi.CloseHandle(handle)
+        assert failed.value.code is acq.FailureCode.UNREADABLE
+
+    def test_an_identity_change_before_the_open_or_after_the_close_discards_the_facts(self, wal_lane, monkeypatch):
+        inventory = _inventory(wal_lane)
+        replacement = _sqlite(wal_lane.state / "registry" / "replacement.sqlite")
+        os.replace(replacement, wal_lane.registry)
+        with pytest.raises(acq.AcquisitionFailed) as before:
+            acquired(wal_lane, inventory, "registry")
+        assert before.value.code is acq.FailureCode.IDENTITY_CHANGED
+
+        inventory = _inventory(wal_lane)
+        real, calls = acq._identity, []
+
+        def second_differs(path, **kwargs):
+            seen = real(path, **kwargs)
+            calls.append(seen)
+            return seen if len(calls) == 1 else dataclasses.replace(seen, file_id=seen.file_id + 1)
+
+        monkeypatch.setattr(acq, "_identity", second_differs)
+        with pytest.raises(acq.AcquisitionFailed) as after:
+            acquired(wal_lane, inventory, "registry")
+        assert after.value.code is acq.FailureCode.IDENTITY_CHANGED and len(calls) == 2
+
+    def test_a_deadline_interrupts_and_releases_the_handle(self, wal_lane):
+        inventory = _inventory(wal_lane)
+        bounds = acq.Bounds(query_deadline_s=0.2)
+        with pytest.raises(acq.AcquisitionFailed) as failed:
+            acquired(wal_lane, inventory, "registry", lambda c: c.execute(_FOREVER).fetchone(), bounds=bounds)
+        assert failed.value.code is acq.FailureCode.DEADLINE_EXCEEDED
+        assert 0.2 <= failed.value.duration_s < acq.TOTAL_DEADLINE_S
+        assert _released(wal_lane.registry)
+
+    def test_a_locked_database_is_busy_within_the_busy_bound(self, wal_lane):
+        _sqlite(wal_lane.registry, mode="delete")
+        inventory = _inventory(wal_lane)
+        with closing(sqlite3.connect(wal_lane.registry, isolation_level=None)) as writer:
+            writer.execute("BEGIN EXCLUSIVE")
+            writer.execute("INSERT INTO t VALUES (2)")
+            try:
+                with pytest.raises(acq.AcquisitionFailed) as failed:
+                    acquired(wal_lane, inventory, "registry")
+            finally:
+                writer.execute("ROLLBACK")
+        assert failed.value.code is acq.FailureCode.BUSY
+        assert failed.value.duration_s < acq.TOTAL_DEADLINE_S
+
+    @pytest.mark.parametrize("when", ["before-the-open", "during-the-read"])
+    def test_cancellation_stops_and_releases(self, wal_lane, when):
+        inventory = _inventory(wal_lane)
+        cancel = threading.Event()
+        if when == "before-the-open":
+            cancel.set()
+        timer = threading.Timer(0.1, cancel.set)
+        timer.start()
+        try:
+            with pytest.raises(acq.AcquisitionFailed) as failed:
+                acquired(wal_lane, inventory, "registry", lambda c: c.execute(_FOREVER).fetchone(), cancel=cancel)
+        finally:
+            timer.cancel()
+        assert failed.value.code is acq.FailureCode.CANCELLED
+        # Cancelled before the open means no open at all: no duration was measured.
+        assert (failed.value.duration_s is None) is (when == "before-the-open")
+        assert _released(wal_lane.registry)
+
+    def test_only_an_issued_inventorys_present_subject_is_acquirable(self, wal_lane):
+        inventory = _inventory(wal_lane)
+        forged = dataclasses.replace(inventory)
+        (wal_lane.state / "access" / "access.db").unlink()
+        missing = _inventory(wal_lane)
+        for target, role in ((forged, "registry"), (inventory, "no-such-role"), (missing, "access")):
+            with pytest.raises(acq.AcquisitionFailed) as failed:
+                acquired(wal_lane, target, role)
+            assert failed.value.code is acq.FailureCode.NOT_ACQUIRABLE
+        with pytest.raises(ValueError):
+            acq.acquire(inventory, "registry", acq.snapshot_probe, bounds=acq.Bounds(total_deadline_s=60))
+
+    def test_a_result_beyond_the_bounds_is_discarded(self, wal_lane):
+        inventory = _inventory(wal_lane)
+        with pytest.raises(acq.AcquisitionFailed) as failed:
+            acquired(wal_lane, inventory, "registry", lambda c: list(range(acq.MAX_RESULT_ROWS + 1)))
+        assert failed.value.code is acq.FailureCode.RESULT_TOO_LARGE

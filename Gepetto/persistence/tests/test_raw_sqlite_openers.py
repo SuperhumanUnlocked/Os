@@ -27,6 +27,7 @@ ALLOWED: dict[tuple[str, str], int] = {
     ("E3/assessment/ec_handoff.py", "backup source: read-only WAL snapshot (mode=ro/immutable)"): 1,
     ("E3/assessment/ec_handoff.py", "backup target: scratch copy"): 1,
     ("EC/registry/consistency_scan.py", "live registry counterpart: existence-checked read-only open (mode=ro)"): 1,
+    ("Epoptis/database_reporting/acquisition.py", "Database Guard acquisition: inventoried subject, mode=ro + query_only + authorizer"): 1,
     ("EC/registry/consistency_scan.py", "reconstruction oracle: scratch read"): 1,
     ("EC/registry/store.py", "RegistryStore open, mode=rw unless create=True"): 1,
     ("M2/identity/stores/_sqlite_conn.py", "access.db runtime open (identity, pending, result stores): unmarked path"): 1,

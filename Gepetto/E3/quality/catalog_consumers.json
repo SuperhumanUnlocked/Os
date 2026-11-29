@@ -7833,6 +7833,15 @@
    ]
   },
   "Gepetto/Epoptis/database_reporting/__init__.py": {
+   "production": [
+    "Gepetto/Epoptis/database_reporting/acquisition.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_inventory.py"
+   ]
+  },
+  "Gepetto/Epoptis/database_reporting/acquisition.py": {
    "production": [],
    "providers": [],
    "tests": [
@@ -7840,7 +7849,9 @@
    ]
   },
   "Gepetto/Epoptis/database_reporting/inventory.py": {
-   "production": [],
+   "production": [
+    "Gepetto/Epoptis/database_reporting/acquisition.py"
+   ],
    "providers": [],
    "tests": [
     "Gepetto/Epoptis/database_reporting/tests/test_inventory.py"
@@ -10027,6 +10038,7 @@
     "Gepetto/EC/workerbee/tool_result_projection.py",
     "Gepetto/EC/workerbee/tool_schema.py",
     "Gepetto/EC/workerbee/worker_loop.py",
+    "Gepetto/Epoptis/database_reporting/acquisition.py",
     "Gepetto/Epoptis/database_reporting/inventory.py",
     "Gepetto/Epoptis/dependency_reporting/adapters.py",
     "Gepetto/Epoptis/dependency_reporting/capabilities.py",

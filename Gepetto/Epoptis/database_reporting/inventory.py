@@ -35,6 +35,7 @@ import json
 import os
 import stat
 import subprocess
+import weakref
 from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum, StrEnum
 from pathlib import Path
@@ -92,6 +93,7 @@ class DeviationCode(StrEnum):
     ALIAS = "alias"                                    # two candidates, one physical file
     ROLE_CONFLICT = "role_conflict"                    # one physical file, two declared roles
     IDENTITY_CONFLICT = "identity_conflict"            # one file id, differing size or mtime
+    GENERATION_STORE_MISSING = "generation_store_missing"  # a COMPLETE generation lacks a store file
 
 
 class RefusalCode(StrEnum):
@@ -278,7 +280,21 @@ def take_inventory(environment_id: str, *, machine_config: str | Path) -> Invent
     seam = _Seam.load()
     roots = environment_roots(machine_config)
     plan = _bind(environment_id, roots, seam)
-    return _discover(plan, seam)
+    result = _discover(plan, seam)
+    _ISSUED[id(result)] = result
+    return result
+
+
+# Inventories this process produced through ``take_inventory``. The
+# acquisition seam opens only subjects of one of these, so no caller-built
+# Inventory (or path) reaches a database.
+_ISSUED: "weakref.WeakValueDictionary[int, Inventory]" = weakref.WeakValueDictionary()
+
+
+def issued(inventory: object) -> bool:
+    """True iff ``inventory`` is one ``take_inventory`` returned in this process."""
+    # By identity: an equal, separately built Inventory is not issued.
+    return isinstance(inventory, Inventory) and _ISSUED.get(id(inventory)) is inventory
 
 
 def environment_roots(machine_config: str | Path) -> dict[str, Path]:
@@ -464,10 +480,13 @@ def _bind(environment_id: str, roots: Mapping[str, Path], seam: _Seam) -> _Plan:
         frozen = generations.freeze_problem(generations.freeze_record_path(release.root, generation))
         if frozen is not None:
             raise InventoryRefused(RefusalCode.GENERATION_FROZEN, f"store generation {generation!r}: {frozen}")
-        problem = generations.validity_problem(active, release_id=generation, commit=release.commit)
+        # The record only: a store file missing from a COMPLETE generation is a
+        # per-store finding (expected_missing plus a deviation), not a refusal.
+        problem = generations.complete_record_problem(active, release_id=generation, commit=release.commit)
         if problem is not None:
             raise InventoryRefused(
-                RefusalCode.GENERATION_INCOMPLETE, f"store generation {generation!r} is not valid and COMPLETE: {problem}",
+                RefusalCode.GENERATION_INCOMPLETE,
+                f"store generation {generation!r} has no valid COMPLETE record: {problem}",
             )
         generations_dir = state / generations.GENERATIONS_DIR_NAME
 
@@ -796,7 +815,12 @@ def _discover(plan: _Plan, seam: _Seam) -> Inventory:
     # The live role directories, one level each, in registry order.
     expected_subjects: list[tuple[Subject, Optional[_Entry]]] = []
     for item in plan.expected:
-        expected_subjects.append(_role(item, seam, out))
+        subject, entry = _role(item, seam, out)
+        if binding.generation_id is not None and subject.classification is Classification.EXPECTED_MISSING:
+            out.deviate(DeviationCode.GENERATION_STORE_MISSING, (subject.canonical_path,),
+                        f"store generation {binding.generation_id!r} has a COMPLETE record but no "
+                        f"{subject.canonical_path.name}")
+        expected_subjects.append((subject, entry))
 
     subjects = _merge(expected_subjects, out)
     limits = (
