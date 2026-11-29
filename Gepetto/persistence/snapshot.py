@@ -28,6 +28,8 @@ from Gepetto.persistence._db import connect_read
 
 _DEFAULT_KEEP = 10
 _SNAPSHOT_SUFFIX = ".snapshot.db"
+#: Public name of the snapshot file suffix (BL-194 AP B1-3), unchanged value.
+SNAPSHOT_SUFFIX = _SNAPSHOT_SUFFIX
 
 
 class SnapshotError(RuntimeError):

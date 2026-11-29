@@ -7835,11 +7835,13 @@
   "Gepetto/Epoptis/database_reporting/__init__.py": {
    "production": [
     "Gepetto/Epoptis/database_reporting/acquisition.py",
+    "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/Epoptis/database_reporting/conformity.py",
     "Gepetto/Epoptis/database_reporting/reference.py"
    ],
    "providers": [],
    "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
     "Gepetto/Epoptis/database_reporting/tests/test_inventory.py"
    ]
@@ -7855,21 +7857,33 @@
     "Gepetto/Epoptis/database_reporting/tests/test_inventory.py"
    ]
   },
+  "Gepetto/Epoptis/database_reporting/backup.py": {
+   "production": [
+    "Gepetto/Epoptis/database_reporting/conformity.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py"
+   ]
+  },
   "Gepetto/Epoptis/database_reporting/conformity.py": {
    "production": [],
    "providers": [],
    "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py"
    ]
   },
   "Gepetto/Epoptis/database_reporting/inventory.py": {
    "production": [
     "Gepetto/Epoptis/database_reporting/acquisition.py",
+    "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/Epoptis/database_reporting/conformity.py",
     "Gepetto/Epoptis/database_reporting/reference.py"
    ],
    "providers": [],
    "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
     "Gepetto/Epoptis/database_reporting/tests/test_inventory.py"
    ]
@@ -7887,18 +7901,27 @@
    "production": [],
    "providers": [],
    "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py"
    ]
+  },
+  "Gepetto/Epoptis/database_reporting/tests/test_backup.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
   },
   "Gepetto/Epoptis/database_reporting/tests/test_conformity.py": {
    "production": [],
    "providers": [],
-   "tests": []
+   "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py"
+   ]
   },
   "Gepetto/Epoptis/database_reporting/tests/test_inventory.py": {
    "production": [],
    "providers": [],
    "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py"
    ]
   },
@@ -10074,6 +10097,7 @@
     "Gepetto/EC/workerbee/tool_schema.py",
     "Gepetto/EC/workerbee/worker_loop.py",
     "Gepetto/Epoptis/database_reporting/acquisition.py",
+    "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/Epoptis/database_reporting/conformity.py",
     "Gepetto/Epoptis/database_reporting/inventory.py",
     "Gepetto/Epoptis/database_reporting/reference.py",
@@ -10437,6 +10461,7 @@
     "Gepetto/EC/workerbee/tests/test_tool_schema.py",
     "Gepetto/EC/workerbee/tests/test_turn_degeneration.py",
     "Gepetto/EC/workerbee/tests/test_worker_loop.py",
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
     "Gepetto/Epoptis/database_reporting/tests/test_inventory.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
@@ -10776,6 +10801,7 @@
     "Gepetto/EC/registry/consistency_scan.py",
     "Gepetto/EC/registry/store.py",
     "Gepetto/EC/router/service.py",
+    "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/Epoptis/database_reporting/conformity.py",
     "Gepetto/Epoptis/database_reporting/inventory.py",
     "Gepetto/Epoptis/database_reporting/reference.py",
@@ -10846,6 +10872,7 @@
     "Gepetto/EC/registry/tests/test_migration_013.py",
     "Gepetto/EC/registry/tests/test_store.py",
     "Gepetto/EC/router/tests/test_client_deploy.py",
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
     "Gepetto/Epoptis/database_reporting/tests/test_inventory.py",
     "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
@@ -11030,6 +11057,7 @@
     "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
     "Gepetto/EC/registry/cli.py",
     "Gepetto/EC/router/service.py",
+    "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/Epoptis/database_reporting/inventory.py",
     "Gepetto/M2/caller_gate.py",
     "Gepetto/M2/identity/stores/_sqlite_conn.py",
@@ -11057,6 +11085,7 @@
     "Gepetto/EC/file_service/tests/test_persistence_bootstrap.py",
     "Gepetto/EC/registry/tests/test_cli.py",
     "Gepetto/EC/registry/tests/test_migration_013.py",
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
     "Gepetto/Epoptis/database_reporting/tests/test_inventory.py",
     "Gepetto/M2/identity/tests/test_session_request_store.py",
@@ -11165,6 +11194,7 @@
   },
   "Gepetto/persistence/migration_admission.py": {
    "production": [
+    "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/generation_build.py",
     "Gepetto/persistence/recovery.py",
@@ -11199,6 +11229,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_boot_semantic_emission.py",
     "Gepetto/persistence/tests/test_lane_reset.py",
@@ -11329,6 +11360,7 @@
   "Gepetto/persistence/snapshot.py": {
    "production": [
     "Gepetto/E3/assessment/assessment_db.py",
+    "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/lane_reset.py",
     "Gepetto/persistence/recovery.py",
@@ -11336,6 +11368,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/MK/governance/tests/test_migration_007_rehearsal.py",
     "Gepetto/persistence/tests/test_lane_reset.py",
     "Gepetto/persistence/tests/test_migration_admission.py",
@@ -11353,6 +11386,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/persistence/tests/test_snapshot.py"
    ]
   },
@@ -11382,6 +11416,7 @@
     "Gepetto/EC/file_service/adapters/mcp_http_entry.py",
     "Gepetto/EC/profiles/reconcile.py",
     "Gepetto/EC/registry/store.py",
+    "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/Epoptis/database_reporting/conformity.py",
     "Gepetto/Epoptis/database_reporting/inventory.py",
     "Gepetto/M2/caller_gate.py",
@@ -11456,12 +11491,14 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/persistence/tests/test_migration_rehearsal.py",
     "Gepetto/persistence/tests/test_store_compare.py"
    ]
   },
   "Gepetto/persistence/store_generation.py": {
    "production": [
+    "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/Epoptis/database_reporting/inventory.py",
     "Gepetto/persistence/cli.py",
     "Gepetto/persistence/generation_build.py",
@@ -12700,6 +12737,7 @@
      "Gepetto/EC/workerbee/tests/test_tool_schema.py",
      "Gepetto/EC/workerbee/tests/test_turn_degeneration.py",
      "Gepetto/EC/workerbee/tests/test_worker_loop.py",
+     "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
      "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
      "Gepetto/Epoptis/database_reporting/tests/test_inventory.py",
      "Gepetto/Epoptis/dependency_reporting/tests/conftest.py",

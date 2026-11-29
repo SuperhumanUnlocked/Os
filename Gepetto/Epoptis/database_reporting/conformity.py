@@ -37,10 +37,15 @@ unacquirable subject, an invalid or changed declaration, a chain that does not
 build, a failed or refused acquisition -- never ``CONFORMING``. A bound
 exceeded is UNKNOWN for the whole store, schema and reference alike, with
 ``extraction_truncated`` set: never a partial verdict.
+
+Every result also carries ``health`` (reachable and readable, from the
+inventory and the acquisition only) and ``backup`` (``backup.observe``: the
+owners' backup and recovery evidence, file metadata and records only).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import shutil
 import tempfile
@@ -58,6 +63,7 @@ from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.state_root import productive_marker
 
 from . import acquisition as _acquisition
+from . import backup as _backup
 from . import inventory as _inventory
 from . import reference as _reference
 
@@ -135,16 +141,47 @@ class StoreConformity:
     reference: Optional[_reference.ReferenceConformity] = None
     #: True when a bound stopped the extraction (the store is then UNKNOWN).
     extraction_truncated: bool = False
+    #: Reachable and readable, from the inventory and the acquisition only: no integrity verdict.
+    health: Optional["StoreHealth"] = None
+    #: Backup and recovery evidence (``backup.observe``): file metadata and records only.
+    backup: Optional[_backup.BackupEvidence] = None
     fetched_rows: Optional[int] = None
     fetched_bytes: Optional[int] = None
     result_bytes: Optional[int] = None
     duration_s: Optional[float] = None
 
 
+@dataclass(frozen=True)
+class StoreHealth:
+    """Basic health, derived from the inventory and the acquisition outcome only."""
+
+    reachable: bool                  # the inventory classified the store expected_present
+    readable: Optional[bool]         # the acquisition succeeded; None when it was not attempted
+    detail: str
+
+
 def check_store(inventory: _inventory.Inventory, role: str, *,
                 bounds: _acquisition.Bounds = _acquisition.BOUNDS,
                 cancel: Optional[threading.Event] = None) -> StoreConformity:
-    """The conformity of ``role``'s store (module docstring)."""
+    """The conformity of ``role``'s store (module docstring), with its health and backup evidence."""
+    result = _check(inventory, role, bounds=bounds, cancel=cancel)
+    subject = next((s for s in getattr(inventory, "subjects", ()) if s.role == role), None)
+    reachable = (_inventory.issued(inventory) and subject is not None
+                 and subject.classification is _inventory.Classification.EXPECTED_PRESENT)
+    if result.unknown is UnknownReason.ACQUISITION_FAILED:
+        health = StoreHealth(reachable, False, result.detail)
+    elif result.fetched_rows is not None:
+        health = StoreHealth(reachable, True, "read")
+    else:
+        health = StoreHealth(reachable, None,
+                             subject.classification.value if subject is not None and not reachable
+                             else f"not read: {result.unknown.value if result.unknown else 'not attempted'}")
+    evidence = _backup.observe(inventory, role) if _inventory.issued(inventory) else None
+    return dataclasses.replace(result, health=health, backup=evidence)
+
+
+def _check(inventory: _inventory.Inventory, role: str, *,
+           bounds: _acquisition.Bounds, cancel: Optional[threading.Event]) -> StoreConformity:
     subject = next((s for s in getattr(inventory, "subjects", ()) if s.role == role), None)
     declared = subject.declaration.expected_version if subject is not None and subject.declaration else None
     projection: Any = None

@@ -17,6 +17,9 @@ observes. Reading identity, integrity and backup evidence comes in later slices.
   seedable-public projection of registry and governance with the own bound
   reference artifact; binding only where an owner declaration requires
   equality.
+- **AP B1-3, backup and recovery evidence** (`backup.py`): per store, the
+  snapshots, exports, retained generations and receipt records the owners'
+  own locations hold, from file metadata and records only; plus basic health.
 
 ## Import rule (PL ruling 2026-11-29)
 
@@ -459,13 +462,116 @@ Every difference outside the binding subset is informational.
 | `evidence_disagrees` | governance: the baseline disagrees with the authz manifest on the binding subset |
 | `store_lacks_projection` | the store's table lacks a projected column |
 
+## Backup and recovery evidence (`backup.py`)
+
+`observe(inventory, role, *, now=None) -> BackupEvidence`. `check_store` calls
+it for every store, also one it could not read; its result is
+`StoreConformity.backup`.
+
+**Read.** File metadata and existing records only, after `verify_binding` (a
+changed binding reads nothing):
+- **Database snapshots:** `<role dir>/snapshots/<stem>.<UTC>.v<n>.<tag>.snapshot.db`
+  (persistence `snapshot_database`; tags `manual`, `auto`, `pre_migration`,
+  `pre_restore`). Scope: the whole database by `VACUUM INTO`, nothing beside it.
+  Time: the name's UTC stamp (persistence's own recency basis), never the mtime.
+- **Partial exports** (registry only): `<registry dir>/backups/registry_<YYYYmmdd>_<HHMMSS>_<operation>.json`
+  (EC registry tooling, before destructive operations). Scope: the
+  `runtime_instances` rows only.
+- **Retained store generations** (production): every other
+  `generations/<id>` directory, its `generation.json` state and whether it holds
+  this store. Reported apart (`retained_generations`); a generation is not a
+  backup and is never counted.
+- **Release receipts** (production): `<ProdRoot>/release-ops/*.json`, newest 64.
+  Each snapshot entry of this store (`db`, `path`, `integrity`, `bytes`,
+  `sha256`, `at`) is the only bound integrity record there is.
+
+**Never:** open an artifact as a database; run a snapshot, restore,
+revalidation or recovery entry point, `integrity_check`, `quick_check` or
+`foreign_key_check`; read an export's rows; write.
+
+**Integrity of an artifact:**
+
+| `Integrity` | When |
+|---|---|
+| `recorded_ok` | a receipt of this ProdRoot records `integrity: ok` with a sha256 for exactly this file; `integrity_source` names the receipt, its `at`, the recorded integrity and sha256 |
+| `recorded_not_ok` | such a receipt records anything else |
+| `unverified` | no record states it. Its producer verified it when writing it, but nothing records that, and recovery defines validity as revalidation at restore time. Optional evidence, unverified |
+| `unknown` | a receipt that may state it could not be read, or its entry is malformed |
+
+`restore_evidence` is always "none recorded": no owner persists a restore record.
+
+**Policy** (PL ruling 2026-11-29): no owner declaration requires an artifact to
+exist, at any age or count, so `policy` is `not_declared` for every store and a
+missing artifact is no deviation. No age threshold, no RPO. Count and age prove
+neither integrity nor a restore.
+
+Declarations found (`DECLARATIONS`):
+- persistence `snapshot` / `snapshot_producer`: best-effort restore points,
+  verified when written, no persisted integrity record;
+- persistence `recovery`: validity is revalidation at restore time; restore arms
+  per role; no restore record;
+- EC registry tooling: exports before destructive operations only;
+- release flow: snapshots before a cut-over, recorded in the attempt's receipt
+  (a release-time duty, not a standing one);
+- MK resilience policy and the capability matrix: no RPO, age, count or
+  retention minimum.
+
+**Foreign, never counted** (`foreign`):
+- a location or file reached through a link, or not a regular file;
+- a receipt of another ProdRoot;
+- a receipt entry outside this store's own snapshot location (another
+  generation, the base store, another root);
+- a generation reached through a link.
+
+**Adjuncts not covered:** for access, a present `pending_payloads` directory
+is named in `adjuncts_not_covered`; it is in no database snapshot and is not
+assumed to be.
+
+**`BackupEvidence`:**
+- `role`, `policy`, `declarations`, `observed_at`;
+- the binding: `environment_id`, `active_store_root`, `generation_id`;
+- `locations` (`Location` per kind), `adjuncts_not_covered`;
+- `retained_generations` / `retained_truncated`;
+- `foreign` / `foreign_truncated`;
+- `receipts` (`ReceiptEvidence`: `state` not_applicable | read |
+  partly_unreadable | unreadable | absent, `read`, `problems`,
+  `recorded_missing` = recorded snapshots of the own location that no longer
+  exist);
+- `restore_evidence`, `detail`.
+
+**`Location`:**
+- `kind` (`database_snapshot` | `partial_export`), `scope`, `path` (relative to
+  the active store root);
+- `state` (`present` | `empty` | `absent` | `unreadable` | `foreign`);
+- `count`, `newest_time`, `newest_age_s`;
+- `artifacts` (newest first, at most `MAX_LISTED` = 64), `truncated`;
+- `unrecognized` (other entries, not counted), `detail`.
+
+**`Artifact`:** `kind`, `name`, `path`, `time`, `age_s`, `size`, `label` (tag or
+operation), `schema_version`, `integrity`, `integrity_source`.
+
+**Bounds:**
+- at most 10,000 entries per location (more: `unreadable`, nothing counted);
+- 64 receipts read;
+- records over 1 MiB, or reached through a link, are not read.
+
+## Store health
+
+`StoreConformity.health` is a `StoreHealth`:
+- `reachable`: the inventory classified the store `expected_present`;
+- `readable`: the acquisition succeeded (`False` with the failure in `detail`;
+  `None` when it was not attempted).
+
+It is derived from those two only: no integrity verdict.
+
 ## Limits
 
 - **The inventory reads metadata only.** No `sqlite3` connection, no read of
   database content, nothing written. A present file is not proved to be a
   database, and an undeclared candidate's engine is not asserted.
-- **The acquisition and the conformity have been proven only on synthetic
-  databases.** No real store has been opened, until PL accepts numeric limits.
+- **Real stores.** Lane 1's own four stores were read once (WO-B1-2-E, PL
+  admission after PL accepted the bounds); everything else is proven on synthetic
+  databases. The backup evidence has been proven on synthetic trees only.
 - **The reader is in-package code.** The `ReadConnection` withholds the
   connection API, but it is not a sandbox: Python code that reaches its private
   attribute can remove the authorizer. The protections hold against a reader's
@@ -478,14 +584,20 @@ Every difference outside the binding subset is informational.
 - **Public persistence names only.** `store_compare.schema_objects`,
   `object_alteration`, `DATABASE_PROPERTIES` and `SEQUENCE_TABLE`;
   `identity.read_stamp`; `reference_intake.load_portable_baseline` and
-  `differing_fields`; `lane_reference.authz_role_columns`; `connect_read` from
-  the package. These are aliases of the objects persistence uses itself.
+  `differing_fields`; `lane_reference.authz_role_columns`;
+  `state_root.SNAPSHOTS_DIR_NAME` and `BACKUPS_DIR_NAME`;
+  `snapshot.SNAPSHOT_SUFFIX`; `connect_read` from the package. These are aliases
+  of the objects persistence uses itself.
+- **Two owner name schemes are restated here.** The snapshot name's fields
+  (snapshot.py's scheme) and EC registry tooling's export name (`_BACKUP_NAME_RE`
+  there, which EC-free code cannot import) are parsed in `backup.py`. A changed
+  scheme makes artifacts `unrecognized`, never counted.
 - **Non-recursive.** Subdirectories are named, never entered. Databases inside
   them (for example a scratch directory under a role) are outside coverage.
   Directories of the state root that hold no declared store are not entered.
 - **Reparse points** are reported, never followed.
-- **Not interpreted.** Integrity and backup evidence are not interpreted yet
-  (later slices).
+- **Not interpreted.** No integrity verdict on a store or an artifact; backup
+  evidence is reported, never judged against an age or count.
 - **Tracked `*.db` files.** A development identity follows git's view of the
   tree. A tracked `*.db` file would be read by `git diff`; the repository tracks
   none.
