@@ -18,10 +18,12 @@
 //! when it is not running, exit 5 when it did not end within [`STOP_WAIT`].
 //! `rebuild-state --config <path> --instance <id>` is the operator verb that
 //! writes a fresh, empty, unpaused generation and exits 0.
-//! `set-schedule --config <path> --instance <id> --guard <world> --environment
+//! `set-schedule --config <path> --instance <id> --guard <world|database> --environment
 //! <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>` sets one
 //! schedule entry and exits 0; an unknown guard, environment (`development`
-//! included) or cadence exits 2.
+//! included) or cadence exits 2; so does `database` for any environment but the
+//! instance's own, and for the own one while database schedules are not
+//! enabled (`control::DATABASE_SCHEDULES_ENABLED`).
 //! An invalid configuration exits 1 before anything is started; a state
 //! directory held by another live Observer exits 3; a state file operation that
 //! fails exits 1. Any other invocation prints the usage line and exits 2.
@@ -136,9 +138,9 @@ fn main() -> ExitCode {
                  | {NAME} stop --config <path> --instance <id> \
                  | {NAME} control --config <path> --instance <id> --action <status|request_scan|configure_schedule> \
                  [--scope <production|lane_1|lane_2|development|all>] [--mode <normal|recovery>] \
-                 [--cadence <No|Daily|Weekly|Monthly>] [--guard <world>] \
+                 [--cadence <No|Daily|Weekly|Monthly>] [--guard <world|dependency|database>] \
                  | {NAME} rebuild-state --config <path> --instance <id> \
-                 | {NAME} set-schedule --config <path> --instance <id> --guard <world> \
+                 | {NAME} set-schedule --config <path> --instance <id> --guard <world|database> \
                  --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>"
             );
             ExitCode::from(EXIT_USAGE)
@@ -365,7 +367,8 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         Some(Box::new(collector)),
         Box::new(probe),
     );
-    let mut runner = Runner::new(store, source, coordinator, Box::new(SystemLocalClock));
+    let mut runner = Runner::new(store, source, coordinator, Box::new(SystemLocalClock))
+        .with_own_environment(control::own_environment(&roots, &config.launcher_root));
     let mut recheck = runner.start_recheck(Timestamp::now());
     recheck.extend(runner.queue_initial_collections(Timestamp::now()));
 
@@ -725,7 +728,23 @@ fn set_schedule(
             config.path.display()
         ));
     }
-    if !worlds().contains(&guard) {
+    if guard == control::DATABASE_GUARD {
+        let roots = RootSet::new(configured_roots(&config.roots), None);
+        let own = control::own_environment(&roots, &config.launcher_root);
+        if own != Some(env) {
+            return refuse(format!(
+                "the {guard} guard schedules only this instance's own environment ({}); \
+                 --environment {environment} is refused",
+                own.map_or("none", RootKey::as_str)
+            ));
+        }
+        if !control::DATABASE_SCHEDULES_ENABLED {
+            return refuse(format!(
+                "{guard} schedules of {environment} are not enabled in this build; \
+                 schedule.json is not written"
+            ));
+        }
+    } else if !worlds().contains(&guard) {
         return refuse(format!(
             "--guard {guard:?} is not one of {}",
             worlds().join(", ")

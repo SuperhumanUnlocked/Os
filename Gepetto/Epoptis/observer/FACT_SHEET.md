@@ -77,11 +77,11 @@ lane command starts an instance in the foreground of any terminal.
 | `epoptis-observer stop --config <path> --instance <id>` | Opens the instance's stop event (never creates it), sets it, and waits until the instance is gone (its state lock released), at most 30 s. Prints `stop <id>: stopped`. | 0 |
 | `stop`, no instance running (no event; also when `state_dir` does not exist) | `stop <id>: not running (no Observer holds <state_dir>)` on stderr; no event is created or left behind. | 4 |
 | `stop`, the instance did not end within 30 s | `stop <id>: signalled, but it did not end within 30 s` on stderr. | 5 |
-| `epoptis-observer control --config <path> --instance <id> --action <status\|request_scan\|configure_schedule> [--scope <production\|lane_1\|lane_2\|development\|all>] [--mode <normal\|recovery>] [--cadence <No\|Daily\|Weekly\|Monthly>] [--guard <world>]` | Reads the instance's `start_id` with a `status` request, sends one request (`action_id` `cli-<ms>-<pid>`, the given fields; `--mode` defaults to `normal` for `request_scan`) and prints the answer as one JSON line on stdout. | 0 for `OK`, `QUEUED`, `SCHEDULED`, `RECOVERED`; 6 `BUSY`; 7 `REFUSED` |
+| `epoptis-observer control --config <path> --instance <id> --action <status\|request_scan\|configure_schedule> [--scope <production\|lane_1\|lane_2\|development\|all>] [--mode <normal\|recovery>] [--cadence <No\|Daily\|Weekly\|Monthly>] [--guard <world\|dependency\|database>]` | Reads the instance's `start_id` with a `status` request, sends one request (`action_id` `cli-<ms>-<pid>`, the given fields; `--mode` defaults to `normal` for `request_scan`) and prints the answer as one JSON line on stdout. | 0 for `OK`, `QUEUED`, `SCHEDULED`, `RECOVERED`; 6 `BUSY`; 7 `REFUSED` |
 | `control`, no instance running (no pipe, or no `state_dir`) | `control <id>: not running (no control pipe for <state_dir>)` on stderr. | 4 |
 | `epoptis-observer rebuild-state --config <path> --instance <id>` | The operator verb that clears a pause: writes a fresh, empty, unpaused `current.json` (numbered after the previous generation when that one is a loadable document of this instance, else 1), resets `schedule.json` to its default only when that file is not loadable, prints what it wrote and what pause it cleared. | 0 |
-| `epoptis-observer set-schedule --config <path> --instance <id> --guard <world> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets the schedule entry of (guard, environment): the cadence; `last_due` to the latest slot before now, so it is first due at the next slot; `catchup` on; `last_run` kept. Prints `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
-| `set-schedule` with `--environment development` (Development is no scope), another unknown environment, an environment whose root is `null`, a guard that is not a watch-table world, or another cadence | `set-schedule refused: <reason>` on stderr; nothing written. | 2 |
+| `epoptis-observer set-schedule --config <path> --instance <id> --guard <world\|database> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets the schedule entry of (guard, environment): the cadence; `last_due` to the latest slot before now, so it is first due at the next slot; `catchup` on; `last_run` kept. Prints `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
+| `set-schedule` with `--environment development` (Development is no scope), another unknown environment, an environment whose root is `null`, a guard that is not a watch-table world or `database`, or another cadence; `database` for any environment but the instance's own (`… only this instance's own environment (<own\|none>) …`), and for the own one while database schedules are not enabled (`database schedules of <own> are not enabled in this build; schedule.json is not written`) | `set-schedule refused: <reason>` on stderr; nothing written. | 2 |
 | any verb, invalid configuration | One refusal line on stderr (below); no start fact, no runtime, nothing started. | 1 |
 | any verb, a state file operation failed | One `observer state failed: <action> <path>: <error>` line on stderr. | 1 |
 | any verb, the state directory is held by another live Observer, `rebuild-state` or `set-schedule` | `observer state refused: <dir>: another live Observer holds it (<mutex name>)` on stderr; nothing touched. | 3 |
@@ -448,6 +448,16 @@ Per (guard, physical environment), from its `schedule.json` entry; checked every
 | `Weekly` | every Sunday 03:00 |
 | `Monthly` | day 1 of every month 03:00 |
 
+- A `database` entry is due only for the own environment and only while database schedules
+  are enabled (`control::DATABASE_SCHEDULES_ENABLED`, see Control intake); otherwise it is
+  skipped, never queued or advanced.
+- **v1.8.0 and older (WO-B1-4-B proof).** Such a binary treats a `database` entry as a
+  Dependency scope: due, it queues `database@<env>`, its collector turns the key into a batch of
+  `<env>`'s Dependency subjects without dequeuing the key, so batches of `<env>` follow each
+  other until the process stops (every operator scan `BUSY`; no `database` subject is written;
+  the Dependency entries still run and record `last_run`). Its `set-schedule` refuses the guard,
+  `configure_schedule` refuses it `UNKNOWN_GUARD`, `all` leaves it, and `rebuild-state` keeps it.
+  This build never writes such an entry.
 - A scope is due when its latest slot at or before now is later than `last_due`. Only that
   latest slot counts, so after downtime over several slots at most ONE missed run is caught
   up, and only with `catchup` set; without it the missed slot is recorded as passed and
@@ -548,7 +558,7 @@ A running instance creates the manual-reset event `Local\epoptis-observer-stop-<
 | `scope` | `production` \| `lane_1` \| `lane_2` \| `development` (= `lane_1` + `lane_2`, never a fourth target) \| `all` (every configured root of the instance, in the order `production`, `lane_1`, `lane_2`) | `request_scan`, `configure_schedule` |
 | `mode` | `normal` \| `recovery` | `request_scan` |
 | `cadence` | `No` \| `Daily` \| `Weekly` \| `Monthly` | `configure_schedule` |
-| `guard` | a watch-table world of every target of the scope (≤ 64 printable ASCII) | optional, `configure_schedule` only |
+| `guard` | `configure_schedule`: a watch-table world of every target of the scope, or `database`; `request_scan`: `dependency` or `database` (another value → `UNKNOWN_GUARD`, on the pipe thread); ≤ 64 printable ASCII | optional (`request_scan`, `configure_schedule`) |
 
 A field the action does not take is `UNEXPECTED_FIELD`.
 
@@ -556,7 +566,7 @@ A field the action does not take is `UNEXPECTED_FIELD`.
 - `action_id`: echoed, `null` when none was readable.
 - `start_id` and `instance`: this process's.
 - `outcome`: `OK` \| `QUEUED` \| `BUSY` \| `SCHEDULED` \| `RECOVERED` \| `REFUSED`.
-- `reason`: `null`, or `MALFORMED` \| `UNKNOWN_FIELD` \| `MISSING_FIELD` \| `UNEXPECTED_FIELD` \| `INVALID_VALUE` \| `WRONG_INSTANCE` \| `NOT_CONFIGURED` \| `UNKNOWN_GUARD` \| `PAUSED` \| `NOT_PAUSED` \| `BATCH_ACTIVE` (with `BUSY`) \| `STORE_FAILED` \| `SHUTTING_DOWN` \| `OVERLOADED` \| `NO_ANSWER`.
+- `reason`: `null`, or `MALFORMED` \| `UNKNOWN_FIELD` \| `MISSING_FIELD` \| `UNEXPECTED_FIELD` \| `INVALID_VALUE` \| `WRONG_INSTANCE` \| `NOT_CONFIGURED` \| `UNKNOWN_GUARD` \| `FOREIGN_SCOPE` \| `GUARD_NOT_ENABLED` \| `PAUSED` \| `NOT_PAUSED` \| `BATCH_ACTIVE` (with `BUSY`) \| `STORE_FAILED` \| `SHUTTING_DOWN` \| `OVERLOADED` \| `NO_ANSWER`.
 - `detail`: a human sentence or `null`.
 - `targets`: `[{target}]` for `OK` (the configured targets), `QUEUED` and `RECOVERED` (every configured target); `[{target, next_due}]` for `SCHEDULED` (`next_due` `null` for `No`).
 
@@ -568,6 +578,32 @@ A field the action does not take is `UNEXPECTED_FIELD`.
 | `request_scan` `normal` | Every target of the scope must be a configured root (else `NOT_CONFIGURED`, nothing done). Paused → `REFUSED PAUSED` (a normal scan never clears a pause). Any batch active, queued or waiting → `BUSY BATCH_ACTIVE`, nothing queued. Else every target is queued (`MANUAL`, one batch each, sequential) → `QUEUED`. |
 | `request_scan` `recovery` | Only while paused (else `REFUSED NOT_PAUSED`). In-process, under the lock the instance holds, the same transition `rebuild-state` performs (`Store::rebuild`: a fresh unpaused generation, `schedule.json` reset only when unloadable), committed; then every configured target is queued once, as a start after `rebuild-state` does → `RECOVERED`. The only request that clears a pause. |
 | `configure_schedule` | Paused → `REFUSED PAUSED`. Else one `schedule.json` commit for every (guard, target) key of the scope (the given guard, or every world of each target), with the CLI semantics: the cadence, `last_due` = the latest slot before now, `catchup` on, `last_run` kept → `SCHEDULED` with `next_due`. |
+
+**Guard selector (BL-194 B1-D5, WO-B1-4-B).** Without `guard`, or with `dependency` on a scan,
+every rule above is unchanged (the Dependency behaviour of every scope). `database` names the
+Database Guard, whose one subject is `database@<own>`: `<own>` is the instance's **own
+environment**, the configured root that equals its `launcher_root` (compared case-insensitively,
+either separator, no trailing separator; `control::own_environment`, set once at start from the
+configuration, never from a request). A database request (scan, recovery or schedule) is checked
+in this order:
+
+1. no own environment (the launcher is no configured root) → `REFUSED NOT_CONFIGURED`;
+2. a scope other than `all` or the own one (`development`, another root, configured or not) →
+   `REFUSED FOREIGN_SCOPE`; `all` maps to the own environment only;
+3. the switch of the request's kind is `false` in this build → `REFUSED GUARD_NOT_ENABLED`
+   (`database scans of <own> are not enabled …; nothing queued` or `database schedules of <own>
+   are not enabled …; schedule.json is not written`); `current.json` is not written either.
+   Two switches (PM1, WO-B1-4-B): `control::DATABASE_SCANS_ENABLED` (a scan or recovery with
+   guard `database`; B1-4c sets it with the launch) and `control::DATABASE_SCHEDULES_ENABLED`
+   (`configure_schedule` / `set-schedule` with guard `database`, and whether a `database` entry
+   is ever due); schedules stay off until PL has ruled on the v1.8.0 rollback loop (Schedule).
+
+Behind the switches (tests only in this build) the same rules queue `database@<own>` (`MANUAL`)
+and write the one `schedule.json` entry `(database, <own>)`; each switch opens only its own kind.
+A `database` entry in `schedule.json` is never due while schedules are off (whatever the scan
+switch), nor for another environment: it is neither queued nor advanced (`Runner::schedulable`). `configure_schedule` without a guard, and `all`,
+still mean the worlds only. The gate (MK system policy, M² capability gate) decides
+`request_scan` / `configure_schedule` as before: a guard value is no action kind.
 
 A repeated `action_id` within 600 s (at most 256 remembered, oldest dropped) returns the first answer again and has no second effect. That holds for every request that reached the run loop, BUSY and refusals there included, so a retry needs a new id. Requests refused on the pipe thread (parse, `WRONG_INSTANCE`) are not remembered.
 

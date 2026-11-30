@@ -531,6 +531,11 @@ _CATALOG: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "enum": _OBSERVER_MODES,
             },
+            # BL-194: "", "dependency" or "database"; the Observer judges it.
+            "guard": {
+                "type": "string",
+                "default": "",
+            },
         },
         "required": ["scope", "mode"],
         "mcp_docstring": "Request one Observer scan of a scope through the operator route.",

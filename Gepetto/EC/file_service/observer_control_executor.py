@@ -6,13 +6,17 @@ only the S1 HTTP composition registers this executor and injects
 ``ACTION_KINDS``; the routes are ``adapters/http_endpoints_ops_observer``.
 
 Two actions, both on the generic route (``auto`` mode only):
-  ``request_scan``       payload ``{scope, mode}``
+  ``request_scan``       payload ``{scope, mode[, guard]}``
   ``configure_schedule`` payload ``{scope, cadence[, guard]}``
 ``scope`` is ``production`` | ``lane_1`` | ``lane_2`` | ``development`` |
 ``all`` (every configured environment; the Observer resolves it); ``mode``
 ``normal`` | ``recovery``; ``cadence`` ``No`` | ``Daily`` | ``Weekly`` |
 ``Monthly``. Any other key (an instance id included) is refused in ``prepare``.
-The scope is passed to the Observer unchanged.
+The scope is passed to the Observer unchanged, and so is ``guard``: on a scan
+``dependency`` or ``database`` (BL-194), on a schedule a world or ``database``;
+the Observer judges it (``UNKNOWN_GUARD``, ``FOREIGN_SCOPE``,
+``GUARD_NOT_ENABLED`` come back as ``observer_refused``). A guard value adds no
+action kind: the gate decides ``request_scan`` / ``configure_schedule`` as before.
 
 Target binding, on every ``execute`` -- the caller never names an instance:
   1. Observer port = this instance's Caddy port (``services.caddy.port`` of the
@@ -416,10 +420,11 @@ def _refused(failure: FailureReason, **payload: Any) -> ExecutionResult:
 
 def validate(action: str, params: object) -> tuple[ObserverRequest | None, str]:
     """The closed payload of ``action``, or ``(None, why)``. An empty ``guard``
-    is the same as none (every world of the scope)."""
+    is the same as none (a scan: Dependency; a schedule: every world of the
+    scope)."""
     if not isinstance(params, Mapping):
         return None, "the payload must be an object"
-    allowed = {"scope", "mode"} if action == REQUEST_SCAN else {"scope", "cadence", "guard"}
+    allowed = {"scope", "mode", "guard"} if action == REQUEST_SCAN else {"scope", "cadence", "guard"}
     required = {"scope", "mode"} if action == REQUEST_SCAN else {"scope", "cadence"}
     unknown = sorted(str(key) for key in params if key not in allowed)
     if unknown:
@@ -430,15 +435,15 @@ def validate(action: str, params: object) -> tuple[ObserverRequest | None, str]:
     scope = params["scope"]
     if not isinstance(scope, str) or scope not in SCOPES:
         return None, f"scope {scope!r} is not one of {sorted(SCOPES)}"
+    guard = params.get("guard") or None
+    if guard is not None and (not isinstance(guard, str) or not _GUARD.fullmatch(guard)):
+        return None, "guard must be 1..64 printable ASCII characters"
     if action == REQUEST_SCAN:
         mode = params["mode"]
         if not isinstance(mode, str) or mode not in MODES:
             return None, f"mode {mode!r} is not one of {sorted(MODES)}"
-        return ObserverRequest(action=action, scope=scope, mode=mode), ""
+        return ObserverRequest(action=action, scope=scope, mode=mode, guard=guard), ""
     cadence = params["cadence"]
     if not isinstance(cadence, str) or cadence not in CADENCES:
         return None, f"cadence {cadence!r} is not one of {sorted(CADENCES)}"
-    guard = params.get("guard") or None
-    if guard is not None and (not isinstance(guard, str) or not _GUARD.fullmatch(guard)):
-        return None, "guard must be 1..64 printable ASCII characters"
     return ObserverRequest(action=action, scope=scope, cadence=cadence, guard=guard), ""

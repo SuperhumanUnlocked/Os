@@ -9,7 +9,7 @@ use crate::console::{LineKind, RateLimiter};
 use crate::coordinator::{Coordinator, Notice, Trigger};
 use crate::schedule::{self, LocalClock};
 use crate::state::Store;
-use crate::state::model::{Cadence, StaleCode, SubjectKey};
+use crate::state::model::{Cadence, ScheduleEntry, StaleCode, SubjectKey};
 use crate::timestamp::Timestamp;
 
 /// Watch coverage: scopes and roots, distinct directories watched / absent /
@@ -30,6 +30,12 @@ pub struct Runner {
     pub coordinator: Coordinator,
     lines: RateLimiter,
     clock: Box<dyn LocalClock>,
+    /// The database guard's only environment ([`crate::control::own_environment`]).
+    own: Option<RootKey>,
+    /// [`crate::control::DATABASE_SCANS_ENABLED`]; tests may set it.
+    database_scans: bool,
+    /// [`crate::control::DATABASE_SCHEDULES_ENABLED`]; tests may set it.
+    database_schedules: bool,
 }
 
 impl Runner {
@@ -45,7 +51,98 @@ impl Runner {
             coordinator,
             lines: RateLimiter::new(RateLimiter::INTERVAL),
             clock,
+            own: None,
+            database_scans: crate::control::DATABASE_SCANS_ENABLED,
+            database_schedules: crate::control::DATABASE_SCHEDULES_ENABLED,
         }
+    }
+
+    /// This instance's own environment, from its own configuration: the only
+    /// target of the database guard. Without one every database request is
+    /// refused `NOT_CONFIGURED`.
+    #[must_use]
+    pub fn with_own_environment(mut self, own: Option<RootKey>) -> Self {
+        self.own = own;
+        self
+    }
+
+    pub fn own_environment(&self) -> Option<RootKey> {
+        self.own
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_database_switches(&mut self, scans: bool, schedules: bool) {
+        self.database_scans = scans;
+        self.database_schedules = schedules;
+    }
+
+    /// Whether `entry` of `schedule.json` may come due: every Dependency
+    /// entry; a database entry only for the own environment and only while
+    /// database schedules are enabled (never queued, never advanced otherwise).
+    fn schedulable(&self, entry: &ScheduleEntry) -> bool {
+        entry.guard_id != crate::control::DATABASE_GUARD
+            || (self.database_schedules
+                && self.own.map(RootKey::as_str) == Some(entry.physical_environment_id.as_str()))
+    }
+
+    /// A database request's target: the own environment when the scope is
+    /// `all` or names it, and only while the switch of the request's kind is
+    /// on (a schedule: schedules; a scan or recovery: scans); else the refusal
+    /// (NOT_CONFIGURED, FOREIGN_SCOPE, then GUARD_NOT_ENABLED).
+    #[expect(
+        clippy::result_large_err,
+        reason = "the refusal is the answer itself, built and sent once per request"
+    )]
+    fn database_target(
+        &self,
+        request: &crate::control::Request,
+        me: &crate::control::Instance,
+    ) -> Result<RootKey, crate::control::Answer> {
+        use crate::control::{Action, DATABASE_GUARD, Reason, Scope};
+        let id = Some(request.action_id.as_str());
+        let Some(own) = self.own else {
+            return Err(me.refuse(
+                id,
+                Reason::NotConfigured,
+                "this instance's launcher_root is none of its configured roots: the database guard has no own environment",
+            ));
+        };
+        let fits = match request.scope {
+            Some(Scope::All) => true,
+            Some(scope) => scope.targets(&[]) == [own],
+            None => false,
+        };
+        if !fits {
+            return Err(me.refuse(
+                id,
+                Reason::ForeignScope,
+                &format!(
+                    "the {DATABASE_GUARD} guard observes only this instance's own environment {}; scope {} is refused",
+                    own.as_str(),
+                    request.scope.map_or_else(|| "none".to_string(), |s| wire(&s))
+                ),
+            ));
+        }
+        let (enabled, kind, effect) = if request.action == Action::ConfigureSchedule {
+            (
+                self.database_schedules,
+                "schedules",
+                "schedule.json is not written",
+            )
+        } else {
+            (self.database_scans, "scans", "nothing queued")
+        };
+        if !enabled {
+            return Err(me.refuse(
+                id,
+                Reason::GuardNotEnabled,
+                &format!(
+                    "{DATABASE_GUARD} {kind} of {} are not enabled in this build; {effect}",
+                    own.as_str()
+                ),
+            ));
+        }
+        Ok(own)
     }
 
     /// The watch summary for the start facts.
@@ -100,11 +197,16 @@ impl Runner {
     pub fn schedule_view(&self, now: Timestamp) -> Option<Vec<crate::serve::ScheduleView>> {
         self.store.projection().schedule.as_ref()?;
         let roots = self.source.roots();
+        let own = self.own.filter(|_| self.database_schedules);
         let mut view: Vec<crate::serve::ScheduleView> = RootKey::ALL
             .into_iter()
             .filter(|env| roots.root(*env).is_some())
             .flat_map(|env| {
-                roots.worlds(env).into_iter().map(move |world| {
+                let mut guards = roots.worlds(env);
+                if own == Some(env) {
+                    guards.push(crate::control::DATABASE_GUARD);
+                }
+                guards.into_iter().map(move |world| {
                     let entry = self.store.schedule_entry(world, env.as_str());
                     crate::serve::ScheduleView {
                         next_due: schedule::next_slot(entry.cadence, now, &*self.clock),
@@ -165,7 +267,13 @@ impl Runner {
         let roots = self.source.roots().clone();
         let configured: Vec<RootKey> = roots.roots.iter().map(|(key, _)| *key).collect();
         let mut lines = Vec::new();
+        let database = request.action != Action::Status
+            && request.guard.as_deref() == Some(crate::control::DATABASE_GUARD);
         let targets = match request.scope {
+            _ if database => match self.database_target(request, me) {
+                Ok(own) => vec![own],
+                Err(answer) => return (answer, lines),
+            },
             None => configured.clone(),
             Some(scope) => {
                 let targets = scope.targets(&configured);
@@ -212,9 +320,14 @@ impl Runner {
                     }
                 } else {
                     for target in &targets {
-                        if let Some(world) = roots.worlds(*target).first() {
+                        let guard = if database {
+                            Some(crate::control::DATABASE_GUARD)
+                        } else {
+                            roots.worlds(*target).first().copied()
+                        };
+                        if let Some(world) = guard {
                             let key = SubjectKey {
-                                guard: (*world).to_string(),
+                                guard: world.to_string(),
                                 physical_id: target.as_str().to_string(),
                             };
                             let notices =
@@ -261,6 +374,7 @@ impl Runner {
                 for target in &targets {
                     let worlds = roots.worlds(*target);
                     let guards: Vec<&str> = match &request.guard {
+                        _ if database => vec![crate::control::DATABASE_GUARD],
                         Some(guard) if worlds.contains(&guard.as_str()) => vec![guard.as_str()],
                         Some(guard) => {
                             refusal = Some(format!(
@@ -455,7 +569,13 @@ impl Runner {
         let (Some(schedule), None) = (&projection.schedule, &projection.pause) else {
             return Vec::new();
         };
-        let due = schedule::due(&schedule.entries, now, &*self.clock, schedule::GRACE);
+        let entries: Vec<ScheduleEntry> = schedule
+            .entries
+            .iter()
+            .filter(|entry| self.schedulable(entry))
+            .cloned()
+            .collect();
+        let due = schedule::due(&entries, now, &*self.clock, schedule::GRACE);
         if due.is_empty() {
             return Vec::new();
         }
@@ -693,5 +813,327 @@ mod tests {
         assert!(record_runs(&mut store, &[completed(&key)], now).is_none());
         let schedule = store.projection().schedule.clone().expect("schedule");
         assert_eq!(schedule.entries[0].last_run, Some(now));
+    }
+
+    // --- the database guard's control and schedule (BL-194 B1-4-B) ---------
+
+    use super::Runner;
+    use crate::change::{ChangeSource, RootKey, RootSet, Timing};
+    use crate::control::{Action, Answer, Instance, Mode, Outcome, Reason, Request, Scope};
+    use crate::coordinator::{Coordinator, CoordinatorTiming, FsMutationProbe};
+    use crate::schedule::FixedOffset;
+
+    const NOW: &str = "2026-11-24T12:00:00.000Z";
+
+    struct Lab {
+        _dir: tempfile::TempDir,
+        state: std::path::PathBuf,
+        runner: Runner,
+    }
+
+    /// A runner over two scratch lanes (no collector), its own environment `own`.
+    fn new_lab(own: Option<RootKey>) -> Lab {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let one = dir.path().join("lane-1");
+        let two = dir.path().join("lane-2");
+        let state = dir.path().join("state");
+        for path in [&one, &two, &state] {
+            std::fs::create_dir_all(path).expect("dir");
+        }
+        let roots = RootSet::new(vec![(RootKey::Lane1, one), (RootKey::Lane2, two)], None);
+        let now = Timestamp::parse(NOW).expect("time");
+        let (store, _) = Store::open(&state, "lane-1", FreshnessPolicy::RULED, now).expect("open");
+        let source = ChangeSource::start(&roots, Timing::DEFAULT).expect("watches");
+        let probe = FsMutationProbe {
+            roots,
+            launcher_dirs: Vec::new(),
+            settle: FsMutationProbe::SETTLE,
+            recent: FsMutationProbe::RECENT,
+        };
+        let coordinator =
+            Coordinator::new("host", CoordinatorTiming::DEFAULT, None, Box::new(probe));
+        let runner = Runner::new(store, source, coordinator, Box::new(FixedOffset(0)))
+            .with_own_environment(own);
+        Lab {
+            _dir: dir,
+            state,
+            runner,
+        }
+    }
+
+    fn me() -> Instance {
+        Instance {
+            instance: "lane-1".into(),
+            start_id: "1-1".into(),
+        }
+    }
+
+    fn request(action: Action, scope: Scope, guard: Option<&str>) -> Request {
+        Request {
+            action_id: "t1".into(),
+            start_id: Some("1-1".into()),
+            action,
+            scope: Some(scope),
+            mode: (action == Action::RequestScan).then_some(Mode::Normal),
+            cadence: (action == Action::ConfigureSchedule).then_some(Cadence::Daily),
+            guard: guard.map(str::to_string),
+        }
+    }
+
+    fn apply(lab: &mut Lab, request: &Request) -> Answer {
+        let now = Timestamp::parse(NOW).expect("time");
+        lab.runner.apply_control(request, &me(), now).0
+    }
+
+    /// Every database request is checked against the instance's own
+    /// environment (taken from its configuration, never from the request) and,
+    /// while its switch is off, refused GUARD_NOT_ENABLED: nothing is
+    /// queued, `schedule.json` and `current.json` are never written.
+    #[test]
+    fn a_database_request_is_own_environment_only_and_refused_until_enabled() {
+        use Action::{ConfigureSchedule as Sched, RequestScan as Scan};
+        let mut lab = new_lab(Some(RootKey::Lane1));
+        let mut recovery = request(Scan, Scope::Lane1, Some("database"));
+        recovery.mode = Some(Mode::Recovery);
+        let table: Vec<(&str, Request, Reason)> = vec![
+            (
+                "scan own",
+                request(Scan, Scope::Lane1, Some("database")),
+                Reason::GuardNotEnabled,
+            ),
+            (
+                "scan all = own",
+                request(Scan, Scope::All, Some("database")),
+                Reason::GuardNotEnabled,
+            ),
+            ("recovery own", recovery, Reason::GuardNotEnabled),
+            (
+                "scan other lane",
+                request(Scan, Scope::Lane2, Some("database")),
+                Reason::ForeignScope,
+            ),
+            (
+                "scan development",
+                request(Scan, Scope::Development, Some("database")),
+                Reason::ForeignScope,
+            ),
+            (
+                "scan production (unconfigured)",
+                request(Scan, Scope::Production, Some("database")),
+                Reason::ForeignScope,
+            ),
+            (
+                "schedule own",
+                request(Sched, Scope::Lane1, Some("database")),
+                Reason::GuardNotEnabled,
+            ),
+            (
+                "schedule all = own",
+                request(Sched, Scope::All, Some("database")),
+                Reason::GuardNotEnabled,
+            ),
+            (
+                "schedule other lane",
+                request(Sched, Scope::Lane2, Some("database")),
+                Reason::ForeignScope,
+            ),
+            (
+                "schedule development",
+                request(Sched, Scope::Development, Some("database")),
+                Reason::ForeignScope,
+            ),
+        ];
+        for (case, request, reason) in &table {
+            let answer = apply(&mut lab, request);
+            assert_eq!(
+                (answer.outcome, answer.reason, answer.targets.len()),
+                (Outcome::Refused, Some(*reason), 0),
+                "{case}: {answer:?}"
+            );
+        }
+        assert!(lab.runner.coordinator.queued().is_empty(), "nothing queued");
+        assert!(
+            !lab.state.join(SCHEDULE_FILE).exists(),
+            "schedule.json not written"
+        );
+        assert!(
+            !lab.state.join("current.json").exists(),
+            "current.json not written"
+        );
+
+        let mut unbound = new_lab(None);
+        let answer = apply(&mut unbound, &request(Scan, Scope::All, Some("database")));
+        assert_eq!(answer.reason, Some(Reason::NotConfigured), "{answer:?}");
+
+        // The explicit Dependency selector is today's scan of the scope.
+        let answer = apply(&mut lab, &request(Scan, Scope::Lane2, Some("dependency")));
+        assert_eq!(answer.outcome, Outcome::Queued, "{answer:?}");
+        let queued: Vec<String> = lab
+            .runner
+            .coordinator
+            .queued()
+            .iter()
+            .map(|(k, _)| k.to_string())
+            .collect();
+        assert_eq!(queued.len(), 1, "{queued:?}");
+        assert!(
+            queued[0].ends_with("@lane_2") && !queued[0].starts_with("database"),
+            "{queued:?}"
+        );
+    }
+
+    /// Each switch opens only its own kind (scans can be enabled while
+    /// schedules stay off), and behind it the same rules queue and schedule the
+    /// own environment's database subject only (B1-4c dispatches it).
+    #[test]
+    fn each_switch_opens_only_its_kind_and_names_only_the_own_subject() {
+        let mut lab = new_lab(Some(RootKey::Lane1));
+        lab.runner.set_database_switches(true, false);
+
+        let scan = apply(
+            &mut lab,
+            &request(Action::RequestScan, Scope::All, Some("database")),
+        );
+        assert_eq!(
+            (scan.outcome, scan.targets.len()),
+            (Outcome::Queued, 1),
+            "{scan:?}"
+        );
+        assert_eq!(scan.targets[0].target, "lane_1");
+        let queued: Vec<SubjectKey> = lab
+            .runner
+            .coordinator
+            .queued()
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(
+            queued,
+            [SubjectKey {
+                guard: "database".into(),
+                physical_id: "lane_1".into()
+            }]
+        );
+
+        let refused = apply(
+            &mut lab,
+            &request(Action::ConfigureSchedule, Scope::All, Some("database")),
+        );
+        assert_eq!(
+            refused.reason,
+            Some(Reason::GuardNotEnabled),
+            "schedules stay off: {refused:?}"
+        );
+        assert!(
+            !lab.state.join(SCHEDULE_FILE).exists(),
+            "schedule.json not written"
+        );
+
+        lab.runner.set_database_switches(false, true);
+        let refused = apply(
+            &mut lab,
+            &request(Action::RequestScan, Scope::Lane1, Some("database")),
+        );
+        assert_eq!(
+            refused.reason,
+            Some(Reason::GuardNotEnabled),
+            "scans off: {refused:?}"
+        );
+        let scheduled = apply(
+            &mut lab,
+            &request(Action::ConfigureSchedule, Scope::All, Some("database")),
+        );
+        assert_eq!(scheduled.outcome, Outcome::Scheduled, "{scheduled:?}");
+        let schedule = lab
+            .runner
+            .store
+            .projection()
+            .schedule
+            .clone()
+            .expect("schedule");
+        let keys: Vec<(&str, &str, Cadence)> = schedule
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.guard_id.as_str(),
+                    e.physical_environment_id.as_str(),
+                    e.cadence,
+                )
+            })
+            .collect();
+        assert_eq!(keys, [("database", "lane_1", Cadence::Daily)]);
+    }
+
+    /// A database entry in `schedule.json` (written by a later build, or by
+    /// hand) is never due while database schedules are off (whatever the scan
+    /// switch says), nor for a foreign environment: it is neither queued nor
+    /// advanced; the Dependency entry beside it runs as before.
+    #[test]
+    fn a_database_schedule_entry_is_never_due_while_schedules_are_off() {
+        let mut lab = new_lab(Some(RootKey::Lane1));
+        let world = lab.runner.source.roots().worlds(RootKey::Lane1)[0];
+        let past = Timestamp::parse("2026-11-01T03:00:00.000Z").expect("time");
+        let entry = |guard: &str, env: &str| ScheduleEntry {
+            cadence: Cadence::Daily,
+            last_due: Some(past),
+            catchup: true,
+            ..ScheduleEntry::default_for(guard, env)
+        };
+        lab.runner
+            .store
+            .set_schedule_entries(vec![
+                entry("database", "lane_1"),
+                entry("database", "lane_2"),
+                entry(world, "lane_1"),
+            ])
+            .expect("schedule");
+
+        for (scans, schedules) in [(false, false), (true, false), (false, true)] {
+            lab.runner.set_database_switches(scans, schedules);
+            let now = Timestamp::parse(NOW).expect("time");
+            lab.runner.check_schedule(now);
+            let queued: Vec<String> = lab
+                .runner
+                .coordinator
+                .queued()
+                .iter()
+                .map(|(k, _)| k.to_string())
+                .collect();
+            let schedule = lab
+                .runner
+                .store
+                .projection()
+                .schedule
+                .clone()
+                .expect("schedule");
+            let last_due = |guard: &str, env: &str| {
+                schedule
+                    .entries
+                    .iter()
+                    .find(|e| e.guard_id == guard && e.physical_environment_id == env)
+                    .and_then(|e| e.last_due)
+            };
+            assert_eq!(
+                last_due("database", "lane_2"),
+                Some(past),
+                "foreign: never due"
+            );
+            if schedules {
+                assert!(queued.iter().any(|k| k == "database@lane_1"), "{queued:?}");
+                assert!(last_due("database", "lane_1") > Some(past));
+            } else {
+                assert_eq!(
+                    queued,
+                    [format!("{world}@lane_1")],
+                    "only the Dependency entry"
+                );
+                assert_eq!(last_due("database", "lane_1"), Some(past), "not advanced");
+                assert!(
+                    last_due(world, "lane_1") > Some(past),
+                    "the Dependency entry advanced"
+                );
+            }
+        }
     }
 }

@@ -377,6 +377,44 @@ def test_mcp_and_worker_never_reach_the_actions(tmp_path):
     assert world.health.calls == 0 and world.pipe.requests == []
 
 
+def test_a_guard_value_leaves_the_gate_decision_unchanged(tmp_path):
+    """BL-194 B1-4-B: a guard (``dependency``, ``database``) adds no action
+    kind. internal_0 over http is admitted whatever its stored entry holds, and
+    the guard reaches the pipe unchanged; every other client and every other
+    channel is refused exactly as without one."""
+    worker = SlotActivation(slot="internal_2", display_name="Spark", worker_authorized=True)
+    external = SlotActivation(slot="external_1", display_name="Claude", governance_authorized=True)
+    bodies = [
+        (SCAN, "request_scan", {"scope": "lane_1", "mode": "normal", "guard": "database"}),
+        (SCAN, "request_scan", {"scope": "all", "mode": "recovery", "guard": "database"}),
+        (SCAN, "request_scan", {"scope": "lane_2", "mode": "normal", "guard": "dependency"}),
+        (SCHEDULE, "configure_schedule", {"scope": "all", "cadence": "Daily", "guard": "database"}),
+    ]
+    for stored in (None, {"request_scan": "session", "configure_schedule": "confirmation"}, {}):
+        case = "none" if stored is None else ("empty" if not stored else "contradicting")
+        world = World(tmp_path / case, activations=[worker, external],
+                      clients=("internal_2", "external_1"))
+        world.store_observer("internal_0", stored)
+        for client in ("internal_2", "external_1"):
+            world.store_observer(client, {"request_scan": "auto", "configure_schedule": "auto"})
+        router = world.app.state.operation_router
+        for route, action, body in bodies:
+            reply = world.post(route, body)
+            assert (reply.status_code, reply.json()["status"]) == (200, "success"), (case, body)
+            sent = world.pipe.requests[-1]
+            assert sent["guard"] == body["guard"] and sent["scope"] == body["scope"], (case, sent)
+            for client in ("internal_2", "external_1"):
+                routed = router.route_capability(client, action, dict(body), "http")
+                assert (routed.outcome, routed.reason) == ("denied", "cluster_not_granted"), (
+                    case, client, body)
+            for channel in ("mcp", "worker", "approval", "poll"):
+                routed = router.route_capability("internal_0", action, dict(body), channel)
+                assert (routed.outcome, routed.reason) == ("denied", "cluster_not_granted"), (
+                    case, channel, body)
+        assert len(world.pipe.requests) == len(bodies), case
+        assert world.health.calls == len(bodies), case
+
+
 def test_the_route_does_not_stall_the_event_loop(tmp_path):
     world = World(tmp_path, pipe=Pipe("QUEUED", delay=1.0))
 

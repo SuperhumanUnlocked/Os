@@ -32,9 +32,9 @@ fn every_other_invocation_exits_two_with_usage() {
          | {name} stop --config <path> --instance <id> \
          | {name} control --config <path> --instance <id> --action <status|request_scan|configure_schedule> \
          [--scope <production|lane_1|lane_2|development|all>] [--mode <normal|recovery>] \
-         [--cadence <No|Daily|Weekly|Monthly>] [--guard <world>] \
+         [--cadence <No|Daily|Weekly|Monthly>] [--guard <world|dependency|database>] \
          | {name} rebuild-state --config <path> --instance <id> \
-         | {name} set-schedule --config <path> --instance <id> --guard <world> \
+         | {name} set-schedule --config <path> --instance <id> --guard <world|database> \
          --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>\n",
         name = env!("CARGO_PKG_NAME")
     );
@@ -356,7 +356,9 @@ fn run_records_a_hint_once_and_ignores_churn() {
 
 /// `set-schedule` writes one entry; an environment that is no scope
 /// (`development`), a root that is not configured, an unknown guard or
-/// cadence exit 2 and write nothing; while a live Observer holds the state
+/// cadence exit 2 and write nothing; so does the database guard: for any
+/// environment but the instance's own (its launcher root), and for the own one
+/// while database schedules are not enabled; while a live Observer holds the state
 /// directory it exits 3.
 #[test]
 fn set_schedule_writes_one_entry_and_refuses_what_is_no_scope() {
@@ -403,6 +405,12 @@ fn set_schedule_writes_one_entry_and_refuses_what_is_no_scope() {
             "Hourly",
             "is not No, Daily, Weekly or Monthly",
         ),
+        (
+            "database",
+            "lane_1",
+            "Daily",
+            "only this instance's own environment (none)",
+        ),
     ] {
         let refused = set(guard, environment, cadence);
         assert_eq!(
@@ -445,6 +453,47 @@ fn set_schedule_writes_one_entry_and_refuses_what_is_no_scope() {
     let locked = set("uv-world-root", "lane_1", "Daily");
     assert_eq!(locked.status.code(), Some(3));
     drop(running);
+
+    // An instance that runs from its lane: the database guard names only it.
+    let other = scratch.path().join("other-lane");
+    std::fs::create_dir_all(&other).unwrap();
+    let own_state = scratch.path().join("own-state");
+    let own_config = scratch.path().join("observer.own.json");
+    let document = serde_json::json!({
+        "roots": { "production": null, "lane_1": lane, "lane_2": other },
+        "instances": { "lane-1": {
+            "port": free_port(), "state_dir": own_state,
+            "launcher_root": lane, "scratch_dir": scratch.path().join("collector-own")
+        } }
+    });
+    std::fs::write(&own_config, document.to_string()).unwrap();
+    for (environment, reason) in [
+        (
+            "lane_2",
+            "only this instance's own environment (lane_1); --environment lane_2",
+        ),
+        ("lane_1", "database schedules of lane_1 are not enabled"),
+    ] {
+        let refused = observer(&[
+            "set-schedule",
+            "--config",
+            own_config.to_str().unwrap(),
+            "--instance",
+            "lane-1",
+            "--guard",
+            "database",
+            "--environment",
+            environment,
+            "--cadence",
+            "Daily",
+        ]);
+        assert_eq!(refused.status.code(), Some(2), "{environment}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains(reason),
+            "{reason}"
+        );
+    }
+    assert!(!own_state.join("schedule.json").exists(), "nothing written");
 }
 
 /// [`launcher`] with a stand-in Reporter that sleeps: a collection it starts
@@ -1322,6 +1371,19 @@ fn control_schedule_writes_every_key_of_the_scope() {
             &serde_json::json!("REFUSED"),
             &serde_json::json!("UNKNOWN_GUARD")
         )
+    );
+    assert_eq!(std::fs::read(state.join("schedule.json")).unwrap(), bytes);
+
+    // The database guard over the pipe: this instance runs from no configured
+    // root, so it has no own environment; nothing is written.
+    let database = schedule("c5", "all", "Daily", Some("database"));
+    assert_eq!(
+        (&database["outcome"], &database["reason"]),
+        (
+            &serde_json::json!("REFUSED"),
+            &serde_json::json!("NOT_CONFIGURED")
+        ),
+        "{database}"
     );
     assert_eq!(std::fs::read(state.join("schedule.json")).unwrap(), bytes);
 }
