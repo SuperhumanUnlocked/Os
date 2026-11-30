@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** `98870408` (uiBuild `2026-11-24.2`)
+**Describes Code Version:** BL-202 AP-7A2 (uiBuild `2026-11-30.3`)
 **Last Updated:** 2026-11-30
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,10 +79,10 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-11-30.2`; the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-11-30.3`; the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
-no permanent cosmetic-only test is introduced. View-local composition, Governance
-Master-Detail and Runtime slot selection are subsequent slices, not this foundation.
+no permanent cosmetic-only test is introduced. Governance Master-Detail is described
+below; Runtime slot selection remains separate from this shared foundation.
 
 ### Explicit return to Organism (BL-202 AP-2b)
 
@@ -183,8 +183,8 @@ The three pure helpers are ES modules passed in as ports:
 | 4 s | store hydrate timeout at boot (the poll starts whatever hydrate answered) | once | `js/app/factories.js:27`, `:197-200` |
 | 30 s | Access health → Access dot | tab visible (a hidden tick skips the read; becoming visible reads at once) | `js/app/status-summary.js:29`, `:255-256`, `:311`, `:315` |
 | 10 s | pending badge: write list at `PENDING_WRITE_LIMIT` + session requests | tab visible, as above | `js/app/status-summary.js:30`, `:271-272`, `:312` |
-| 2 s | Governance pending list | Governance active, Access not offline, tab visible | `js/views/governance/governance-view.js:37`, `:1045-1057` |
-| 30 s | Governance sessions | Governance active, Access not offline | `js/views/governance/governance-view.js:38`, `:1058` |
+| 2 s | Governance pending list | Governance active, Access not offline, tab visible | `js/views/governance/governance-view.js` `GOVERNANCE_PENDING_POLL_MS`, `_goOnline` |
+| 30 s | Governance sessions | Governance active, Access not offline | `js/views/governance/governance-view.js` `GOVERNANCE_SESSIONS_POLL_MS`, `_goOnline` |
 | 5 s / 2 s | Epoptis Observer view (both levels, one loop): Observer `/health` handshake + `/batch`; 2 s while a batch is active, queued or waiting; `/current` and `/schedule` when the generation or the Observer process changed, `/schedule` also every 60 s | The view active, tab visible (a hidden tick asks nothing and ends the chain; becoming visible ticks at once); released in `deactivate`. After a QUEUED or RECOVERED action the next tick moves to 2 s at once (`hurry`); after SCHEDULED a tick reads `/schedule` at once (`refreshSchedule`) | `js/views/guards/guards-poller.js` `HEALTH_IDLE_MS`, `HEALTH_BUSY_MS`, `SCHEDULE_REFRESH_MS` |
 | 2 s | Chat recovery read (`resumePending`) | Chat active, a send pending and not in flight; a pending entry older than 5 min resolves as expired | `js/views/chat/chat-view.js:22`, `:778-780`; `js/views/chat/chat-session.js:30` |
 
@@ -213,7 +213,50 @@ The three pure helpers are ES modules passed in as ports:
 | Pending badge | the shared wording `formatPendingBadge` (`N` / `N+` / `?`); hidden only when both sources are complete and the total is 0 (`isPendingBadgeHidden`). A click opens Governance | `js/shared/pending-contract.js:67-103`; `js/app/status-summary.js:114-126`; `js/app/entry.js:225-231` |
 
 Governance shows the same count wording, a complete empty list included
-(`0`) (`js/views/governance/governance-view.js:413-440`).
+(`0`) (`js/views/governance/governance-view.js` `_summaryText`, `getPendingSummary`).
+
+### Governance activity and selected-client settings (BL-202 AP-7A2)
+
+`js/views/governance/governance-view.js` `mount`, `openActivity`, `_modal` render
+compact global Pending Requests and Active Sessions summaries. Existing detail nodes
+move between a hidden parking region and an accessible, labelled dialog; opening or
+closing adds no reads, polls or action handlers. Escape/backdrop/Close dismiss;
+Tab stays within rendered controls; close restores focus, and deactivate closes all
+view-owned dialogs without cancelling authorized operations. Dispose releases timers,
+overlays and delegated listeners. Modal/scroll geometry still requires browser review.
+
+`renderPendingList` groups by exact originating client_id while retaining each
+request's existing cardKey and DOM node; typed outcomes/markers and authoritative-kind
+reconciliation still decide removal. `renderSessions` groups full session information
+by client_id and retains client-scoped revoke. Neither global activity source is
+filtered by the independently selected settings client or settings eligibility.
+Pending remains N/N+/? with incomplete-read explanations; sessions N/?; unavailable
+reads never fabricate an empty complete count. Existing 2s/30s timers and owners remain.
+
+`refreshClientSettings`, `renderClientSettings` maintain one bounded independently
+scrollable list and one detail surface. Eligibility is is_bound && visible_in_ui,
+with no ID blacklist; name and unique client_id are shown. Selection survives
+refresh/reorder while eligible, falls back to the first eligible returned client,
+and handles empty/unavailable reads. The complete vocabulary, auto-only constraints,
+root preview/apply and explicit target IDs remain authoritative.
+
+`handleGrantChange`, `handleRevokeSession` and `showWorkspaceRootChangeModal` latch
+operations by their original client/pair, never by current selection. Selection
+does not cancel, repeat or redirect work. Grant pending/outcome state survives
+selection/re-entry; newer settings reads and operation revisions fence stale results.
+Root Apply requires the current matching preview; edited, obsolete or closed previews
+cannot enable another target. Late successful root/revoke operations re-read through
+the current activation; disposed views perform no late DOM work. Feedback retains
+its existing bounded lifetime. Shared pending/runtime owners and backend policy do
+not change.
+
+`css/governance.css` composes AP-7A1 shared materials/components; its 48rem container
+query reads actual workspace width, stacking summaries/Master-Detail when needed.
+The client list and dialog body scroll independently, including wide session tables.
+`js/panels/reconcile-pending.test.js` extends existing functional fixtures for
+identity eligibility, selection stability, grouped global truth, keyed node retention,
+read/timer independence, focus/dismissal, late operations and matching-preview refusal.
+The existing UI behavior/D5a and asset-parity oracle remains unchanged and applicable.
 
 ## 7. Runtime view rules
 
