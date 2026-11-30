@@ -80,6 +80,20 @@ body {
   min-width: 0;
 }
 
+/* Keep the exact identity readable by keyboard/scroll, without taking space
+ * from the logo or fixed actions. The accessible name and title retain it all. */
+.os-release-identity {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: clamp(5rem, 20vw, 22rem);
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  font-size: var(--os-text-xs);
+  line-height: var(--os-line-height);
+  color: var(--os-color-text-secondary);
+}
+
 /* The wordmark (X-2b-0b): 36 px tall, as wide as its image, vertically
  * centred in the header. Its glow is inside the image's own padding, so the
  * slot never clips it (no overflow rule, no fixed width). */

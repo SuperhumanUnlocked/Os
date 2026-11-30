@@ -326,6 +326,8 @@ export function bootWorkbench({ host = globalThis } = {}) {
     doc,
     storage,
     statusSummary,
+    routerClient: app.services.routerClient,
+    platform,
     navigate: (id) => app.navigation.navigate(id).catch((err) => {
       if (host.console && typeof host.console.error === 'function') {
         host.console.error(`[Gepetto UI] could not open ${id}:`, err);

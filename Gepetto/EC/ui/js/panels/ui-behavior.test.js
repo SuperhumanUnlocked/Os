@@ -2157,6 +2157,7 @@ function shellPage() {
   header.className = 'global-header os-header';
   header.querySelector = (sel) => cvFind(header, (n) => `#${n.id}` === sel)[0] || null;
   shell.appendChild(header);
+  node(header, 'os-release-identity', 'span');
   const systemTrigger = node(header, 'system-trigger', 'button');
   node(systemTrigger, 'system-label', 'span');
   const actionsTrigger = node(header, 'actions-trigger', 'button');
@@ -2201,6 +2202,131 @@ const SH_OK = Object.freeze({
   runtime: { state: 'offline', reason: 'no runtime is active' },
   access: { state: 'online', reason: '' },
   pending: { completeness: 'complete', text: '0', hidden: true },
+});
+
+async function releaseShellFixture({ request, markup = true, label = true } = {}) {
+  const { createShell } = await shellModule;
+  const page = shellPage();
+  if (!label) page.header.removeChild(page.byId('os-release-identity'));
+  const gate = deferred();
+  const timers = new Map();
+  const cleared = [];
+  const calls = [];
+  const platform = {
+    setTimeout(fn, ms) { const id = timers.size; timers.set(id, { fn, ms }); return id; },
+    clearTimeout(id) { cleared.push(id); timers.delete(id); },
+  };
+  const summary = shellSummaryFake(SH_OK);
+  const shell = createShell({ doc: markup ? page.doc : { getElementById: () => null },
+    storage: bootStorage(), statusSummary: summary, platform,
+    routerClient: { getOsRelease(options) { calls.push(options); return request ? request(options) : gate.promise; } },
+  });
+  return { shell, page, gate, timers, cleared, calls, summary };
+}
+
+test('BL202 AP-4b release label: closed D3 mapping, exact tags, Unicode code-point limit and unsafe refusal', async () => {
+  const release = (tag, rehearsal = false) => ({ kind: 'release', tag, rehearsal });
+  const cases = [
+    [release('v1.8.0'), 'v1.8.0'], [release(' exact tag ', true), ' exact tag  · Rehearsal'],
+    [release('<b>literal</b>'), '<b>literal</b>'],
+    [release('😀'.repeat(128)), '😀'.repeat(128)],
+    [{ kind: 'development', tag: null, rehearsal: null }, 'DEV'],
+    [{ kind: 'unknown', tag: null, rehearsal: null }, 'Unknown'],
+  ];
+  const invalid = [null, undefined, [], 'v1.8.0', {},
+    { kind: 'release', tag: 'x' }, { ...release('x'), extra: null },
+    { ...release('x'), rehearsal: 'false' }, { ...release('x'), rehearsal: null },
+    release(''), release('   '), release(123), release('😀'.repeat(129)),
+    { kind: 'development', tag: 'DEV', rehearsal: null },
+    { kind: 'development', tag: null, rehearsal: false },
+    { kind: 'unknown', tag: null, rehearsal: false }, { kind: 'other', tag: null, rehearsal: null },
+    Object.assign(Object.create({ kind: 'release' }), { tag: 'x', rehearsal: false }),
+    { ...release('x'), [Symbol('extra')]: true },
+    ...['\u0000', '\n', '\u007f', '\u0085', '\u00ad', '\u200d', '\u202e', '\u2066', '\ufeff', '\u{e0001}']
+      .map((control) => release(`v1${control}tag`)),
+  ];
+  for (const [payload, expected] of [...cases, ...invalid.map((body) => [body, 'Unknown'])]) {
+    const f = await releaseShellFixture();
+    f.shell.mount();
+    assert.equal(f.page.byId('os-release-identity').textContent, 'Unknown');
+    f.gate.resolve(payload);
+    await settle();
+    const node = f.page.byId('os-release-identity');
+    assert.equal(node.textContent, expected);
+    assert.equal(node.title, expected, 'full exact label remains available');
+    assert.equal(node.attributes['aria-label'], `Os release identity: ${expected}`);
+    assert.equal(f.timers.size, 0, 'settlement clears even timer ID zero');
+    f.shell.dispose();
+  }
+});
+
+test('BL202 AP-4b release lifecycle: a queued deadline after settlement cannot replace the identity', async () => {
+  const f = await releaseShellFixture();
+  f.shell.mount();
+  const timeout = [...f.timers.values()][0].fn;
+  f.gate.resolve({ kind: 'development', tag: null, rehearsal: null });
+  await settle();
+  timeout();
+  assert.equal(f.page.byId('os-release-identity').textContent, 'DEV');
+  assert.equal(f.calls[0].signal.aborted, false);
+  f.shell.dispose();
+});
+
+test('BL202 AP-4b release lifecycle: mount is nonblocking and once, status remains live, timeout aborts and ignores late results', async () => {
+  const f = await releaseShellFixture();
+  assert.equal(f.shell.mount(), undefined, 'mount does not await the unresolved read');
+  f.shell.mount();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].signal.aborted, false);
+  assert.deepEqual([...f.timers.values()].map((t) => t.ms), [4000]);
+  assert.deepEqual([f.summary.reads, f.summary.subscribes], [1, 1]);
+  f.summary.emit({ ...SH_OK, access: { state: 'offline', reason: 'not available' } });
+  assert.equal(f.page.byId('system-label').textContent, 'Degraded', 'unsettled identity does not block status');
+  const timeout = [...f.timers.values()][0].fn;
+  timeout();
+  assert.equal(f.calls[0].signal.aborted, true);
+  assert.equal(f.timers.size, 0);
+  f.gate.resolve({ kind: 'release', tag: 'late', rehearsal: false });
+  await settle();
+  assert.equal(f.page.byId('os-release-identity').textContent, 'Unknown');
+  assert.equal(f.calls.length, 1, 'no retry after timeout/status changes');
+  f.shell.dispose();
+});
+
+test('BL202 AP-4b release lifecycle: rejection, synchronous failure, disposal and missing markup fail closed', async () => {
+  for (const request of [() => Promise.reject(new Error('no route')),
+    () => { throw new Error('synchronous transport failure'); }]) {
+    const f = await releaseShellFixture({ request });
+    f.shell.mount();
+    await settle();
+    assert.equal(f.page.byId('os-release-identity').textContent, 'Unknown');
+    assert.equal(f.timers.size, 0);
+    f.shell.dispose();
+  }
+  for (const rejectLate of [false, true]) {
+    const f = await releaseShellFixture();
+    f.shell.mount();
+    const timeout = [...f.timers.values()][0].fn;
+    f.shell.dispose();
+    f.shell.dispose();
+    assert.equal(f.calls[0].signal.aborted, true);
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.summary.listeners.size, 0);
+    timeout(); // already-queued callback must be harmless after disposal
+    if (rejectLate) f.gate.reject(new Error('late rejection'));
+    else f.gate.resolve({ kind: 'development', tag: null, rehearsal: null });
+    await settle();
+    f.shell.mount();
+    assert.equal(f.page.byId('os-release-identity').textContent, 'Unknown');
+    assert.equal(f.calls.length, 1);
+  }
+  for (const options of [{ markup: false }, { label: false }]) {
+    const f = await releaseShellFixture(options);
+    f.shell.mount();
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.timers.size, 0);
+    f.shell.dispose();
+  }
 });
 
 test('AP-5b shell: System is OK only when Router AND Access are proven healthy; unknown is never green', async () => {
@@ -2370,6 +2496,7 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
   host.document.body.removeChild(host.content);
   host.document.querySelector = (sel) => (sel === 'header.global-header' ? page.header : null);
   host.routes['/access/health'] = [200, {}];          // a 200 that is not the Access body
+  host.routes['/router/api/release'] = [200, { kind: 'release', tag: 'fixture-release', rehearsal: true }];
   host.routes['/access/ops/pending'] = [200, ssWrites(0)];
   host.routes['/access/ops/sessions/requests'] = [200, ssSessions(0)];
   await withFetch((url, init) => host.fetch(url, init), async () => {
@@ -2383,6 +2510,7 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
     assert.equal(by('access-reason').textContent, 'unexpected health body: not the Access service');
     assert.equal(by('runtime-state').textContent, 'Stopped');
     assert.equal(by('actions-summary').textContent, 'No pending requests.');
+    assert.equal(by('os-release-identity').textContent, 'fixture-release · Rehearsal', 'Entry passes its real RouterClient');
     const every = (ms) => Array.from(host.intervals.values()).filter((t) => t.ms === ms);
     assert.deepEqual([every(30000).length, every(10000).length], [1, 1], 'no poll was added');
 
@@ -2410,6 +2538,8 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
     assert.deepEqual(calls, ['runtime-launch', 'governance'], '"Open Governance" navigates once');
     assert.equal(by('actions-popover').hidden, true, 'and closes the popover');
     assert.equal(by('pending-badge').listenerCount('click'), 0, 'the badge has no click of its own');
+    assert.equal(by('os-release-identity').textContent, 'fixture-release · Rehearsal', 'header survives view changes');
+    assert.equal(host.fetched.filter(([, url]) => url === '/router/api/release').length, 1, 'no navigation/status-triggered release read');
 
     booted.dispose();
     assert.equal((host.docListeners.get('keydown') || new Set()).size, 0, 'dispose unregisters the shell');
@@ -3501,7 +3631,13 @@ test('AP-X-2b-0b header: the wordmark image carries the name (alt "Os", 1x/2x/3x
   const srcset = (/\bsrcset="([^"]+)"/.exec(img) || [])[1] || '';
   assert.deepEqual(srcset.split(',').map((s) => s.trim().replace(/\?v=[^ ]+/, '')),
     ['assets/os-wordmark@1x.png 1x', 'assets/os-wordmark@2x.png 2x', 'assets/os-wordmark@3x.png 3x'], 'a 3-entry srcset');
-  const text = brand.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').trim();
+  const identity = brand.match(/<span id="os-release-identity"[\s\S]*?<\/span>/g) || [];
+  assert.equal(identity.length, 1, 'one persistent release label beside the wordmark');
+  assert.match(identity[0], /tabindex="0"/);
+  assert.match(identity[0], /aria-live="polite"/);
+  assert.match(identity[0], /aria-label="Os release identity: Unknown"/);
+  assert.match(identity[0], />Unknown<\/span>/, 'unread identity starts Unknown');
+  const text = brand.replace(identity[0], '').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').trim();
   assert.equal(text, '', 'no "Os" text label beside the wordmark');
   assert.ok(!/os-name/.test(html), 'the old text label is gone');
   assert.ok(!/class="os-logo-slot"[^>]*aria-hidden/.test(brand), 'the slot is no longer decorative: the image names it');

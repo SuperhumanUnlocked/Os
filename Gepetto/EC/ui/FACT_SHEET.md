@@ -71,8 +71,7 @@ so returning always shows the complete unselected map, independent of entry orig
 No navigation contract/history/context/storage/read/poll or task owner is added.
 
 `css/shell.css` places the shared secondary button within the existing actions
-group, leaving the brand and shrinking wave allocation available for AP-4 release
-identity beside the wordmark. At 1100px and below the new action shows only its
+group, alongside the independent release identity in the brand. At 1100px and below the action shows only its
 arrow; the accessible name/tooltip remain. Shared focus tokens apply. Rail,
 System/Actions/approval, running tasks and view content are unchanged.
 The adapted real Entry/header integration oracle covers all four functions from
@@ -324,6 +323,22 @@ fetching identity. Successful JSON is returned unchanged; HTTP, network, parsing
 and abort failures reject. No automatic invocation, polling, retry, timer or
 persistence. Shell integration and strict payload/display validation are separate
 owners; health/models and their configured-base behavior remain unchanged.
+
+**Persistent release label** (`js/app/shell.js`, `entry.js`, `index.html`,
+`css/shell.css`): Entry passes its existing RouterClient and platform timers.
+The shell starts one nonblocking read on first mount only when shell and label
+markup exist, initially Unknown. A 4000 ms deadline aborts; settlement clears
+the deadline; disposal aborts/clears and all late completions are ignored.
+Closed own fields kind/tag/rehearsal are required. Release tags are nonblank,
+at most 128 Unicode code points, without Cc/Cf characters, with a strict boolean
+rehearsal flag. Exact tags are displayed unchanged, with ` · Rehearsal` when true.
+Development and unknown require null tag/rehearsal and map to DEV/Unknown.
+Invalid payloads, transport failures and timeout remain Unknown. Rendering uses
+textContent; full identity stays in the accessible name/title and in a bounded,
+keyboard-focusable horizontal scroll area beside the logo across views. No
+status/poll/store/navigation coupling or persisted identity. Reload reads again;
+the existing uiBuild stale notice remains independent. Browser fit is qualified
+separately from DOM tests.
 
 **Observer client rules** (`js/services/observer-client.js`; shapes: Observer FACT_SHEET, "Serving"):
 
