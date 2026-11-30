@@ -82,8 +82,9 @@ pub const DATABASE_GUARD: &str = crate::state::model::DATABASE_GUARD;
 pub const DEPENDENCY_SELECTOR: &str = "dependency";
 /// Switch of database **scans** (`request_scan` with guard `database`, normal
 /// and recovery): while `false` a valid one is refused `GUARD_NOT_ENABLED` and
-/// nothing is queued. B1-4c sets it together with the launch.
-pub const DATABASE_SCANS_ENABLED: bool = false;
+/// nothing is queued. Set in B1-4c together with the launch
+/// (`collector::database`); it also enables the start collection.
+pub const DATABASE_SCANS_ENABLED: bool = true;
 /// Switch of database **schedules** (`configure_schedule` and `set-schedule`
 /// with guard `database`, and whether a `database` entry of `schedule.json` is
 /// ever due): while `false` a valid one is refused `GUARD_NOT_ENABLED`,

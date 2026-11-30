@@ -19,6 +19,7 @@
 //!   close) and the Observer's death end the job. Descendants are tracked (the
 //!   safety net and the measurement): each run line names how many there were
 //!   and, by image, any that were outside the job when first seen.
+pub mod database;
 pub mod job;
 pub mod launcher;
 pub mod mapping;
@@ -171,63 +172,12 @@ impl ReporterCollector {
         attempt: &Path,
         environment: &[(String, String)],
     ) -> Result<PathBuf, String> {
-        let root = &self.settings.launcher_root;
-        let venv = root.join(launcher::VENV_DIR);
-        if !venv.is_dir() {
-            return Err(format!(
-                "precondition 64 (launcher FAIL-CLOSED 64): no environment at {}",
-                venv.display()
-            ));
-        }
-        let python = launcher::interpreter(root);
-        if !python.is_file() {
-            return Err(format!(
-                "precondition 65 (launcher FAIL-CLOSED 65): {} exists but the interpreter {} does not",
-                venv.display(),
-                python.display()
-            ));
-        }
-        let out = File::create(attempt.join("preflight-stdout.txt"))
-            .map_err(|e| format!("preflight stdout: {e}"))?;
-        let err = File::create(attempt.join("preflight-stderr.txt"))
-            .map_err(|e| format!("preflight stderr: {e}"))?;
-        let line = format!("{} -c \"import {}\"", quote(&python), launcher::MODULE);
-        let mut job = Job::spawn(&line, root, environment, &out, &err).map_err(|e| {
-            format!(
-                "precondition 66 (launcher FAIL-CLOSED 66): cannot start {}: {e}",
-                python.display()
-            )
-        })?;
-        let code = job.wait(PREFLIGHT_TIMEOUT);
-        job.terminate();
-        match code {
-            Some(0) => Ok(python),
-            Some(code) => {
-                let text = std::fs::read_to_string(attempt.join("preflight-stderr.txt"))
-                    .unwrap_or_default();
-                let last = text
-                    .lines()
-                    .rev()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                Err(format!(
-                    "precondition 66 (launcher FAIL-CLOSED 66): {} cannot run {} (exit {code}){}",
-                    python.display(),
-                    launcher::MODULE,
-                    if last.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {last}")
-                    }
-                ))
-            }
-            None => Err(format!(
-                "precondition 66 (launcher FAIL-CLOSED 66): the import preflight did not finish within {} s",
-                PREFLIGHT_TIMEOUT.as_secs()
-            )),
-        }
+        preflight(
+            &self.settings.launcher_root,
+            launcher::MODULE,
+            attempt,
+            environment,
+        )
     }
 
     fn launch(&mut self, selection: &[SubjectKey]) -> Result<(), String> {
@@ -399,6 +349,72 @@ impl ReporterCollector {
         ));
         self.last_attempt = Some(running.attempt.clone());
         self.last_stats = Some(stats);
+    }
+}
+
+/// The launcher's checks 64, 65 and 66 for `module`, in its order (shared by
+/// the Reporter and the database collector); the interpreter.
+fn preflight(
+    root: &Path,
+    module: &str,
+    attempt: &Path,
+    environment: &[(String, String)],
+) -> Result<PathBuf, String> {
+    let venv = root.join(launcher::VENV_DIR);
+    if !venv.is_dir() {
+        return Err(format!(
+            "precondition 64 (launcher FAIL-CLOSED 64): no environment at {}",
+            venv.display()
+        ));
+    }
+    let python = launcher::interpreter(root);
+    if !python.is_file() {
+        return Err(format!(
+            "precondition 65 (launcher FAIL-CLOSED 65): {} exists but the interpreter {} does not",
+            venv.display(),
+            python.display()
+        ));
+    }
+    let out = File::create(attempt.join("preflight-stdout.txt"))
+        .map_err(|e| format!("preflight stdout: {e}"))?;
+    let err = File::create(attempt.join("preflight-stderr.txt"))
+        .map_err(|e| format!("preflight stderr: {e}"))?;
+    let line = format!("{} -c \"import {}\"", quote(&python), module);
+    let mut job = Job::spawn(&line, root, environment, &out, &err).map_err(|e| {
+        format!(
+            "precondition 66 (launcher FAIL-CLOSED 66): cannot start {}: {e}",
+            python.display()
+        )
+    })?;
+    let code = job.wait(PREFLIGHT_TIMEOUT);
+    job.terminate();
+    match code {
+        Some(0) => Ok(python),
+        Some(code) => {
+            let text =
+                std::fs::read_to_string(attempt.join("preflight-stderr.txt")).unwrap_or_default();
+            let last = text
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            Err(format!(
+                "precondition 66 (launcher FAIL-CLOSED 66): {} cannot run {} (exit {code}){}",
+                python.display(),
+                module,
+                if last.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {last}")
+                }
+            ))
+        }
+        None => Err(format!(
+            "precondition 66 (launcher FAIL-CLOSED 66): the import preflight did not finish within {} s",
+            PREFLIGHT_TIMEOUT.as_secs()
+        )),
     }
 }
 

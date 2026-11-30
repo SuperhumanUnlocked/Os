@@ -45,7 +45,15 @@ pub fn interpreter(launcher_root: &Path) -> PathBuf {
 /// The Observer's environment minus [`REMOVED_VARIABLES`] (names compared
 /// case-insensitively, as Windows does), plus [`SET_VARIABLE`].
 pub fn environment() -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = std::env::vars_os()
+    environment_from(std::env::vars_os())
+}
+
+/// [`environment`] of the given variables (`ambient`: the Observer's own).
+pub fn environment_from(
+    ambient: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = ambient
+        .into_iter()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .filter(|(name, _)| {
             !REMOVED_VARIABLES

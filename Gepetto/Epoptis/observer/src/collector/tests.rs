@@ -1363,3 +1363,41 @@ fn a_database_result_is_rejected_whole_or_refused_without_facts() {
     assert_eq!(error.code, ObserverErrorCode::CollectionFailed);
     assert!(error.detail.contains("GENERATION_FROZEN"));
 }
+
+/// The database subject shares its environment id with the Dependency
+/// subjects, yet a succeeded database collection never stands in for the
+/// target's Dependency collection: the target still gets its start collection.
+#[test]
+fn a_collected_database_subject_does_not_suppress_the_dependency_start_collection() {
+    let roots = RootSet::new(
+        vec![(RootKey::Lane1, PathBuf::from(r"D:\Gepetto_Os"))],
+        None,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let now = Timestamp::parse("2026-11-30T12:23:00.000Z").unwrap();
+    let mut store = Store::open(dir.path(), "lane-1", FreshnessPolicy::RULED, now)
+        .unwrap()
+        .0;
+    let key = SubjectKey {
+        guard: "database".into(),
+        physical_id: "lane_1".into(),
+    };
+    store.begin(&[mapping::descriptor(&key, "h")], now).unwrap();
+    let document =
+        report::database::parse(DATABASE_FIXTURE.as_bytes(), &database_expected()).unwrap();
+    store
+        .complete(
+            &[(key.clone(), mapping::database_outcome(&document, now))],
+            now,
+        )
+        .unwrap();
+    let current = store.projection().current.clone().unwrap();
+    assert!(current.subject(&key).unwrap().last_success_at.is_some());
+
+    let initial = crate::runner::initial_targets(&store, &roots);
+    assert_eq!(
+        initial.iter().map(|k| k.to_string()).collect::<Vec<_>>(),
+        ["uv-world-root@lane_1"],
+        "the Dependency target is still never collected"
+    );
+}

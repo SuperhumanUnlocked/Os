@@ -341,6 +341,28 @@ def _reparse_role_directory(lane, tmp_path):
     _junction(governance, escaped)
 
 
+class TestMachineFile:
+    """The Observer passes its own configuration file, whose ``roots`` may hold
+    ``null`` for an environment not on this machine (BL-194 B1-4c)."""
+
+    def test_a_null_root_is_an_absent_environment_not_a_refused_file(self, lane):
+        lane.machine.write_text(json.dumps({"roots": {"production": None, "lane_1": str(lane.code),
+                                                      "lane_2": None}}), encoding="utf-8")
+
+        assert lane.take("lane_1").binding.environment_id == "lane_1"
+        with pytest.raises(inv.InventoryRefused) as refused:
+            lane.take("lane_2")
+        assert refused.value.code is inv.RefusalCode.UNKNOWN_ENVIRONMENT
+
+    @pytest.mark.parametrize("roots", [{}, {"lane_1": 7}, {"lane_1": ""}, {"": "D:\\x"}, ["lane_1"]])
+    def test_anything_else_is_a_refused_machine_file(self, lane, roots):
+        lane.machine.write_text(json.dumps({"roots": roots}), encoding="utf-8")
+
+        with pytest.raises(inv.InventoryRefused) as refused:
+            lane.take("lane_1")
+        assert refused.value.code is inv.RefusalCode.MACHINE_CONFIG
+
+
 class TestRefusals:
     """Each refusal comes before any directory of the state root is listed."""
 

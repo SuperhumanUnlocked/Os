@@ -354,7 +354,12 @@ def verify_binding(inventory: Inventory) -> None:
 
 
 def environment_roots(machine_config: str | Path) -> dict[str, Path]:
-    """The machine file's ``roots``: environment id -> root. Only that key is read."""
+    """The machine file's ``roots``: environment id -> root. Only that key is read.
+
+    A ``null`` root is an environment that does not exist on this machine, as
+    the Observer's configuration (its launcher passes that file) declares it:
+    it is left out, so binding it is ``UNKNOWN_ENVIRONMENT``.
+    """
     path = Path(machine_config)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -362,12 +367,13 @@ def environment_roots(machine_config: str | Path) -> dict[str, Path]:
         raise InventoryRefused(RefusalCode.MACHINE_CONFIG, f"{path} is unreadable ({error})") from error
     roots = data.get("roots") if isinstance(data, dict) else None
     if (not isinstance(roots, dict) or not roots
-            or not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in roots.items())):
+            or not all(isinstance(k, str) and k and (v is None or (isinstance(v, str) and v))
+                       for k, v in roots.items())):
         raise InventoryRefused(
             RefusalCode.MACHINE_CONFIG,
-            f"{path}: 'roots' must be a non-empty object of environment id -> root path",
+            f"{path}: 'roots' must be a non-empty object of environment id -> root path or null",
         )
-    return {key: Path(value) for key, value in roots.items()}
+    return {key: Path(value) for key, value in roots.items() if value is not None}
 
 
 # ==========================================================================

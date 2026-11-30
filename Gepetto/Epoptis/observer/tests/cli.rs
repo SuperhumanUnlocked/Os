@@ -128,6 +128,11 @@ impl Running {
     }
 
     fn start_as(config: &Path, instance: &str) -> Self {
+        Self::start_with(config, instance, &[])
+    }
+
+    /// As `start_as`, with extra environment variables for the Observer.
+    fn start_with(config: &Path, instance: &str, environment: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_epoptis-observer"))
             .args([
                 "run",
@@ -136,6 +141,7 @@ impl Running {
                 "--instance",
                 instance,
             ])
+            .envs(environment.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -1480,4 +1486,259 @@ fn control_recovery_is_the_only_way_out_of_a_pause() {
         serde_json::json!({"action": "request_scan", "mode": "recovery"}),
     );
     assert_eq!(again["reason"], "NOT_PAUSED");
+}
+
+// --- the database collector (BL-194 B1-4c) ---------------------------------
+
+const DATABASE_FIXTURE: &str = include_str!("../src/collector/fixtures/database-result.json");
+
+/// Python of the stand-in database collector: `probe()` records what the
+/// child received, `document()` writes a valid result from the fixture.
+const DATABASE_PRELUDE: &str = r#"import json, os, subprocess, sys, time
+from datetime import datetime, timezone
+A = {}
+for i in range(1, len(sys.argv) - 1):
+    if sys.argv[i].startswith("--"):
+        A[sys.argv[i]] = sys.argv[i + 1]
+OUT = A["--output-dir"]
+HERE = os.path.dirname(os.path.abspath(__file__))
+def now():
+    return datetime.now(timezone.utc).isoformat()
+def probe(**extra):
+    env = {k: v for k, v in os.environ.items() if k.upper().startswith("GEPETTO_")}
+    json.dump({"env": env, "pid": os.getpid(), **extra}, open(os.path.join(OUT, "probe.json"), "w"))
+def document():
+    d = json.load(open(os.path.join(HERE, "fixture.json"), encoding="utf-8"))
+    d["started_at"] = now()
+    d["environment_id"] = d["binding"]["environment_id"] = A["--environment"]
+    d["binding"]["source_root"] = os.path.dirname(os.environ["GEPETTO_ROOT"])
+    for s in d["stores"]:
+        s["observed_at"] = now()
+    d["finished_at"] = now()
+    open(os.path.join(OUT, "database-result.json"), "w", encoding="utf-8").write(json.dumps(d))
+"#;
+
+/// A lane whose root is its own launcher (so it is the instance's own
+/// environment): the failing stand-in Reporter and a stand-in database
+/// collector whose `__main__` runs `main`; plus a second lane root.
+fn own_lane(base: &Path, main: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let root = failing_launcher(base);
+    for package in [
+        r"Gepetto\Epoptis\database_reporting",
+        r"Gepetto\persistence",
+    ] {
+        std::fs::create_dir_all(root.join(package)).unwrap();
+        std::fs::write(root.join(package).join("__init__.py"), "").unwrap();
+    }
+    let package = root.join(r"Gepetto\Epoptis\database_reporting");
+    std::fs::write(package.join("fixture.json"), DATABASE_FIXTURE).unwrap();
+    std::fs::write(
+        package.join("__main__.py"),
+        format!("{DATABASE_PRELUDE}{main}\n"),
+    )
+    .unwrap();
+    let other = base.join("lane-2");
+    std::fs::create_dir_all(&other).unwrap();
+    (root, other)
+}
+
+/// Ambient values that would bind another instance.
+const POISON: [(&str, &str); 2] = [
+    ("GEPETTO_ROOT", r"D:\Gepetto_Prod\current"),
+    ("GEPETTO_INSTANCE_DIR", r"D:\Gepetto_Prod\instance"),
+];
+
+fn probe_of(scratch: &Path) -> serde_json::Value {
+    let end = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < end {
+        let found = std::fs::read_dir(scratch)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with("db-attempt-") {
+                    std::fs::read(e.path().join(r"out\probe.json")).ok()
+                } else {
+                    None
+                }
+            });
+        if let Some(bytes) = found
+            && let Ok(value) = serde_json::from_slice(&bytes)
+        {
+            return value;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("no probe under {}", scratch.display());
+}
+
+fn database_subject(port: u16) -> Option<serde_json::Value> {
+    let (_, body) = get(port, "/current?guard=database");
+    body["current"]["subjects"].as_array()?.first().cloned()
+}
+
+/// Until `ready` holds for the database subject (at most 60 s).
+fn database_until(port: u16, ready: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+    let end = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < end {
+        if let Some(subject) = database_subject(port)
+            && ready(&subject)
+        {
+            return subject;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    panic!("database subject never ready: {:?}", database_subject(port));
+}
+
+fn idle(port: u16) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < end {
+        let collector = &get(port, "/health").1["collector"];
+        if collector == &serde_json::json!({"active": false, "queued": 0, "waiting": 0}) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    panic!("never idle");
+}
+
+/// The own database subject is collected at start; under poisoned ambient
+/// `GEPETTO_*` values the child receives only the own root and instance
+/// directory; a manual scan of `lane_1` with guard `database` collects it
+/// again; one of `lane_2` is refused; the Dependency subjects of both targets
+/// are collected beside it.
+#[test]
+fn the_own_database_subject_is_collected_at_start_and_on_a_manual_scan() {
+    let base = tempfile::tempdir().unwrap();
+    let (root, other) = own_lane(base.path(), "probe()\ndocument()\nsys.exit(0)");
+    let port = free_port();
+    let config = config_with(
+        base.path(),
+        &[("lane-1", port)],
+        Some(&root),
+        Some(&other),
+        &root,
+    );
+    let state = base.path().join("state-lane-1");
+    let running = Running::start_with(&config, "lane-1", &POISON);
+    assert!(
+        running
+            .facts
+            .contains("--environment lane_1 (own environment; deadline 120 s;")
+            && running
+                .facts
+                .contains("database@lane_1 was never collected: initial collection queued"),
+        "{}",
+        running.facts
+    );
+
+    let first = database_until(port, |s| s["last_success_at"].is_string());
+    let roles: Vec<&str> = first["database_rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["access", "assessment", "governance", "registry"]);
+    let probe = probe_of(&base.path().join("collector-lane-1"));
+    assert_eq!(
+        probe["env"],
+        serde_json::json!({
+            "GEPETTO_ROOT": root.join("Gepetto").display().to_string(),
+            "GEPETTO_INSTANCE_DIR": root.join(r"Gepetto\config").display().to_string(),
+        }),
+        "the ambient values never reach the child"
+    );
+
+    idle(port);
+    let sid = start_id_of(&state);
+    let scan = |id: &str, scope: &str| {
+        ask(
+            &state,
+            serde_json::json!({"action_id": id, "start_id": sid, "action": "request_scan",
+                               "scope": scope, "mode": "normal", "guard": "database"}),
+        )
+    };
+    let queued = scan("d1", "lane_1");
+    assert_eq!(queued["outcome"], "QUEUED", "{queued}");
+    let again = database_until(port, |s| s["last_success_at"] != first["last_success_at"]);
+    assert!(again["last_success_at"].as_str() > first["last_success_at"].as_str());
+    idle(port);
+    let foreign = scan("d2", "lane_2");
+    assert_eq!(
+        (&foreign["outcome"], &foreign["reason"]),
+        (
+            &serde_json::json!("REFUSED"),
+            &serde_json::json!("FOREIGN_SCOPE")
+        )
+    );
+    let (_, current) = get(port, "/current");
+    let dependency: Vec<String> = current["current"]["subjects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["guard"] != "database")
+        .map(|s| {
+            format!(
+                "{}@{}",
+                s["guard"].as_str().unwrap(),
+                s["physical_id"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert!(
+        dependency.iter().any(|s| s == "uv-world-root@lane_1")
+            && dependency.iter().any(|s| s == "uv-world-root@lane_2"),
+        "both targets' Dependency subjects were collected: {dependency:?}"
+    );
+    drop(running);
+}
+
+/// `stop` during a database collection ends the collector and its child and
+/// records the subject ATTEMPT_INTERRUPTED.
+#[test]
+fn stop_during_a_database_collection_ends_its_tree() {
+    let base = tempfile::tempdir().unwrap();
+    let main = "child = subprocess.Popen(['ping', '-n', '120', '127.0.0.1'], stdout=subprocess.DEVNULL)\nprobe(child=child.pid)\ntime.sleep(120)";
+    let (root, other) = own_lane(base.path(), main);
+    let port = free_port();
+    let config = config_with(
+        base.path(),
+        &[("lane-1", port)],
+        Some(&root),
+        Some(&other),
+        &root,
+    );
+    let mut running = Running::start(&config);
+    let probe = probe_of(&base.path().join("collector-lane-1"));
+    let pids = [
+        probe["pid"].as_u64().unwrap() as u32,
+        probe["child"].as_u64().unwrap() as u32,
+    ];
+    assert!(pids.iter().all(|pid| is_alive(*pid)), "the tree runs");
+
+    let stopped = stop(&config, "lane-1");
+    assert_eq!(stopped.status.code(), Some(0), "{stopped:?}");
+    assert_eq!(running.exit_within(Duration::from_secs(30)), Some(0));
+    let end = Instant::now() + Duration::from_secs(10);
+    while pids.iter().any(|pid| is_alive(*pid)) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        !pids.iter().any(|pid| is_alive(*pid)),
+        "the collector's tree ended"
+    );
+    let current: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(base.path().join(r"state-lane-1\current.json")).unwrap(),
+    )
+    .unwrap();
+    let subject = current["subjects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["guard"] == "database")
+        .expect("the database subject");
+    assert_eq!(subject["error"]["code"], "ATTEMPT_INTERRUPTED", "{subject}");
 }

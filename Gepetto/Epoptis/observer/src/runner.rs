@@ -701,7 +701,13 @@ pub fn initial_targets(store: &Store, roots: &crate::change::RootSet) -> Vec<Sub
             !current
                 .subjects
                 .iter()
-                .any(|s| s.physical_id == env.as_str() && s.last_success_at.is_some())
+                // A database subject shares the environment id; only the
+                // Dependency subjects say whether the target was collected.
+                .any(|s| {
+                    s.guard != crate::control::DATABASE_GUARD
+                        && s.physical_id == env.as_str()
+                        && s.last_success_at.is_some()
+                })
         })
         .filter_map(|(env, _)| {
             roots.worlds(*env).first().map(|world| SubjectKey {
@@ -893,6 +899,8 @@ mod tests {
     fn a_database_request_is_own_environment_only_and_refused_until_enabled() {
         use Action::{ConfigureSchedule as Sched, RequestScan as Scan};
         let mut lab = new_lab(Some(RootKey::Lane1));
+        // Both switches off, whatever this build ships (B1-4c enables scans).
+        lab.runner.set_database_switches(false, false);
         let mut recovery = request(Scan, Scope::Lane1, Some("database"));
         recovery.mode = Some(Mode::Recovery);
         let table: Vec<(&str, Request, Reason)> = vec![

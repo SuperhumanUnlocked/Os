@@ -49,7 +49,11 @@ observes. Reading identity, integrity and backup evidence comes in later slices.
 
 - **`machine_config`** is the machine file whose `roots` object binds
   environment ids to roots (`observer.local.json`: `production`, `lane_1`,
-  `lane_2`). Only `roots` is read.
+  `lane_2`). Only `roots` is read. A `null` root is an environment not on this
+  machine (the Observer's configuration allows it): it is left out, and binding
+  it is `UNKNOWN_ENVIRONMENT`; anything else that is not a non-empty path
+  string refuses the file (`MACHINE_CONFIG`). The Observer passes its own
+  configuration file (BL-194 B1-4c).
 - **Own instance only.** The id must be bound, and its root must resolve to the
   root of the running code (`state_root.release_manifest_path().parent`).
   - A release is bound through its `current` pointer.
@@ -610,6 +614,12 @@ It is derived from those two only: no integrity verdict.
 REFUSED document was written); 4 a failure (a FAILED document was written when
 the directory took one; an oversized or unwritable result is replaced by a
 FAILED document). The acquisition bounds are unchanged.
+
+**Launched by the Observer** (BL-194 B1-4c): `collector::database` runs this
+entry for its own environment from `<launcher_root>\.venv`, cwd `launcher_root`,
+with every ambient `GEPETTO_*` removed and `GEPETTO_ROOT=<root>\Gepetto`,
+`GEPETTO_INSTANCE_DIR` = the own instance directory set; deadline 120 s (see the
+Observer's FACT_SHEET). Measured on Lane 1's real stores: about 1 s.
 
 `tests/test_result.py` runs the entry in process on synthetic lanes and keeps
 the Observer's fixture (`observer/src/collector/fixtures/database-result.json`)

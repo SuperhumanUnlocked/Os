@@ -49,9 +49,12 @@ use epoptis_observer::stop::{StopEvent, Stopped};
 use epoptis_observer::{control, port_contract};
 
 use epoptis_observer::change::{ChangeSource, RootSet, Timing, configured_roots};
+use epoptis_observer::collector::database::{self, DatabaseCollector, DatabaseSettings, Dispatch};
 use epoptis_observer::collector::{ReporterCollector, Settings, launcher};
 use epoptis_observer::config;
-use epoptis_observer::coordinator::{Coordinator, CoordinatorTiming, FsMutationProbe};
+use epoptis_observer::coordinator::{
+    Collector, Coordinator, CoordinatorTiming, FsMutationProbe, Trigger,
+};
 use epoptis_observer::runner::Runner;
 use epoptis_observer::schedule::{self, SystemLocalClock};
 use epoptis_observer::state::freshness::FreshnessPolicy;
@@ -361,16 +364,27 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     };
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".into());
     let collector = ReporterCollector::new(settings.clone());
+    let own = control::own_environment(&roots, &config.launcher_root);
+    let database_settings = database_settings(&config, &roots, own);
+    let dispatch = Dispatch::new(
+        Box::new(collector),
+        database_settings
+            .clone()
+            .map(|s| Box::new(DatabaseCollector::new(s)) as Box<dyn Collector>),
+    );
     let coordinator = Coordinator::new(
         &host,
         CoordinatorTiming::DEFAULT,
-        Some(Box::new(collector)),
+        Some(Box::new(dispatch)),
         Box::new(probe),
     );
     let mut runner = Runner::new(store, source, coordinator, Box::new(SystemLocalClock))
-        .with_own_environment(control::own_environment(&roots, &config.launcher_root));
+        .with_own_environment(own);
     let mut recheck = runner.start_recheck(Timestamp::now());
     recheck.extend(runner.queue_initial_collections(Timestamp::now()));
+    if let Some(database) = &database_settings {
+        recheck.extend(queue_initial_database(&mut runner, &database.key()));
+    }
 
     event(&format!("{NAME} {VERSION} start"));
     event(&format!("  instance {}", config.instance));
@@ -448,6 +462,23 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         settings.deadline.as_secs(),
         settings.scratch_dir.display()
     ));
+    event(&match &database_settings {
+        Some(db) => format!(
+            "  database {} -m {} --environment {} (own environment; deadline {} s; {}={}, {}={})",
+            launcher::interpreter(&db.launcher_root).display(),
+            database::MODULE,
+            db.own.as_str(),
+            db.deadline.as_secs(),
+            database::ROOT_VARIABLE,
+            db.bundle_root().display(),
+            database::INSTANCE_DIR_VARIABLE,
+            db.instance_dir.display()
+        ),
+        None if !control::DATABASE_SCANS_ENABLED => {
+            "  database not enabled in this build".to_string()
+        }
+        None => "  database none: this instance's launcher_root is no configured root".to_string(),
+    });
     for line in recheck {
         event(&line);
     }
@@ -609,6 +640,61 @@ fn control(
         Some("BUSY") => ExitCode::from(EXIT_BUSY),
         _ => ExitCode::from(EXIT_REFUSED),
     }
+}
+
+/// The database collector's settings, all from the Observer's own
+/// configuration; `None` without an own environment or while database scans
+/// are not enabled.
+fn database_settings(
+    config: &config::Config,
+    roots: &RootSet,
+    own: Option<epoptis_observer::change::RootKey>,
+) -> Option<DatabaseSettings> {
+    let own = own.filter(|_| control::DATABASE_SCANS_ENABLED)?;
+    let own_root = roots.root(own)?.to_path_buf();
+    let instance_root = config
+        .production_context
+        .as_ref()
+        .map(|c| c.instance_root.as_path());
+    Some(DatabaseSettings {
+        launcher_root: config.launcher_root.clone(),
+        scratch_dir: config.scratch_dir.clone(),
+        own,
+        instance_dir: DatabaseSettings::instance_dir(own, &own_root, instance_root),
+        own_root,
+        machine_config: std::path::absolute(&config.path).unwrap_or_else(|_| config.path.clone()),
+        deadline: database::DEADLINE,
+    })
+}
+
+/// The first collection of the own database subject: queued once at start
+/// when it was never collected successfully (as `queue_initial_collections`
+/// does for the Dependency targets).
+fn queue_initial_database(
+    runner: &mut Runner,
+    key: &epoptis_observer::state::model::SubjectKey,
+) -> Vec<String> {
+    let collected = {
+        let projection = runner.store.projection();
+        let Some(current) = projection.current.as_ref() else {
+            return Vec::new();
+        };
+        current
+            .subject(key)
+            .is_some_and(|s| s.last_success_at.is_some())
+    };
+    if collected {
+        return Vec::new();
+    }
+    let now = Timestamp::now();
+    let mut out = vec![format!(
+        "  queue    {key} was never collected: initial collection queued"
+    )];
+    let notices = runner
+        .coordinator
+        .enqueue(&runner.store, key, Trigger::Manual, now);
+    out.extend(runner.render(notices, Instant::now()));
+    out
 }
 
 /// `stop`: set the instance's stop event and wait until it is gone.
