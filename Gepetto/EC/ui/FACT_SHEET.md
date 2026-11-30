@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-202 AP-7A3/A4 (uiBuild `2026-11-30.4`)
+**Describes Code Version:** BL-202 AP-7B (uiBuild `2026-11-30.5`)
 **Last Updated:** 2026-11-30
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-11-30.4`; the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-11-30.5`; the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -930,6 +930,8 @@ AP-7A2 master-detail behavior. The shell header permits native horizontal
 scrolling when necessary; icons, PNGs, navigation and status owners are unchanged.
 
 Shared refinements reuse canonical tokens and add only Focus-field and reading
-radius tokens. Home source, geometry and material definitions are unchanged.
+radius tokens. Pressed shared buttons retain their normal 1px displacement;
+under prefers-reduced-motion: reduce, components.css suppresses that transform
+while retaining nonmoving pressed, focus, disabled and busy feedback. Home source, geometry and material definitions are unchanged.
 Source/Node checks do not establish measured browser geometry, contrast or visual
 acceptance; PL running-browser review remains required at Checkpoint I.

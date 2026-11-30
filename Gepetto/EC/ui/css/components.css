@@ -1124,6 +1124,7 @@ textarea.os-input { resize: vertical; }
 
 @media (prefers-reduced-motion: reduce) {
   .os-btn { transition: none; }
+  .os-btn:active:not(:disabled) { transform: none; }
   .os-card.os-card-button { transition: none; }
   .os-input,
   .os-select,

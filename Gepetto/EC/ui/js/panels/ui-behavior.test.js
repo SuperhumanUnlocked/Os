@@ -2571,6 +2571,10 @@ test('AP-5b shell CSS: the five B references, no online font, rail 224/64, full-
   assert.match(rm, /\.os-shell \{ transition: none; \}/);
   assert.match(rm, /\.os-popover \{ animation: none; \}/);
   assert.match(tokens, /@media \(prefers-reduced-motion: reduce\)[\s\S]*--os-motion-rail: 0ms;/);
+  const components = fs.readFileSync(path.join(ui, 'css', 'components.css'), 'utf8');
+  const reducedComponents = components.slice(components.lastIndexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(components.slice(0, components.indexOf('@media (prefers-reduced-motion: reduce)')), /\.os-btn:active:not\(:disabled\) \{ transform: translateY\(1px\); \}/, 'normal press displacement remains');
+  assert.match(reducedComponents, /\.os-btn:active:not\(:disabled\) \{ transform: none; \}/, 'reduced motion suppresses positional press feedback');
   assert.ok(html.indexOf('href="css/tokens.css?') < html.indexOf('href="css/base.css?'), 'tokens load first');
   assert.ok(html.indexOf('<header') < html.indexOf('<nav') && html.indexOf('<nav') < html.indexOf('<main'),
     'Tab order: header, rail, workspace');
