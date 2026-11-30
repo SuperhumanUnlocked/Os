@@ -3075,7 +3075,8 @@ test('AP-7 D5a: governance.css is layout on tokens; the view wears only shared c
   // F185-47: exactly one wrapper-height rule, in the shell.
   const cssDir = path.join(ui, 'css');
   const wrapperRules = fs.readdirSync(cssDir).filter((n) => n.endsWith('.css'))
-    .flatMap((n) => (fs.readFileSync(path.join(cssDir, n), 'utf8').match(/\.panel-wrapper[^{]*\{[^}]*height:/g) || []).map(() => n));
+    .flatMap((n) => [...fs.readFileSync(path.join(cssDir, n), 'utf8').matchAll(/\.panel-wrapper[^{]*\{([^}]*)\}/g)]
+      .filter(([, body]) => /(?:^|;)\s*height:/.test(body)).map(() => n));
   assert.deepEqual(wrapperRules, ['shell.css']);
 });
 
@@ -3391,7 +3392,9 @@ test('AP-X-2b-1 D5a: every sheet but tokens.css has 0 hex, 0 !important, no colo
   assert.match(html, /<main class="os-workspace os-window" id="service-content">/);
   const shellCss = fs.readFileSync(path.join(dir, 'shell.css'), 'utf8');
   assert.match(shellCss, /\.os-shell \{[^}]*background: var\(--os-bg-app\);/, 'the app background is behind everything');
-  assert.match(shellCss, /\.os-rail \.os-btn\.active \{[^}]*background: var\(--os-gradient-panel\);/);
+  assert.match(shellCss, /\.os-rail \.os-btn\.active \{[^}]*background: var\(--os-material-rail\);[^}]*box-shadow: var\(--os-material-rail-shadow\);/);
+  assert.match(tokens, /--os-material-rail-shadow:[^;]*inset 3px 0 0 var\(--os-color-accent\);/,
+    'Organic Continuity keeps the solid accent selection indicator');
 });
 
 test('AP-X-2b-1 wave: CSS only, between brand and actions, opacity <= .5, no pointer events, no motion', () => {

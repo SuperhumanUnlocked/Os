@@ -404,9 +404,9 @@
 .os-select {
   min-height: var(--os-control-height);
   padding: var(--os-space-2) var(--os-space-3);
-  /* Subtle but >= 3:1 as a control boundary (WCAG 1.4.11): 3.14:1 on the
-   * surface, 3.83:1 on the input fill. */
-  border: 1px solid color-mix(in srgb, var(--os-color-text) 40%, var(--os-color-surface));
+  /* Home retains the original boundary; task/decision contexts strengthen
+   * it against the lit task plane without changing semantic or focus states. */
+  border: 1px solid var(--os-field-boundary);
   border-radius: var(--os-r-md);
   background: var(--os-color-backdrop);
   color: var(--os-color-text);
@@ -1130,4 +1130,53 @@ textarea.os-input { resize: vertical; }
   .os-btn[aria-busy="true"]::after { animation: none; }
   .os-spinner { animation: none; }
   .os-toast { animation: none; }
+}
+
+/* Expression follows existing view/overlay ownership, not a selectable theme.
+ * Home keeps the root palette, geometry and every shared component value,
+ * including its detail card and function chooser. No global type/size reset. */
+.panel-wrapper:not([data-panel-id="home"]) {
+  --os-gradient-panel: var(--os-material-task);
+  --os-gradient-raised: var(--os-material-task);
+  --os-gradient-primary: var(--os-material-primary);
+  --os-color-backdrop: var(--os-material-field);
+  --os-field-boundary: var(--os-material-field-boundary);
+  --os-elev-1: var(--os-material-task-shadow);
+  --os-radius-card: var(--os-radius-task);
+  --os-font-size: var(--os-type-workspace);
+  --os-font-size-heading: var(--os-type-workspace-title);
+  font-size: var(--os-font-size);
+  line-height: var(--os-leading-workspace);
+  scrollbar-color: var(--os-material-scroll-thumb) transparent;
+}
+
+/* Nested groups do not repeat the outer task membrane or its drop shadow. */
+.panel-wrapper:not([data-panel-id="home"]) :is(.os-section, .os-card) :is(.os-section, .os-card) {
+  --os-gradient-panel: var(--os-material-group);
+  --os-gradient-raised: var(--os-material-group);
+  --os-elev-1: var(--os-material-group-shadow);
+  --os-radius-card: var(--os-r-lg);
+}
+
+.panel-wrapper:not([data-panel-id="home"]) .os-view-title {
+  letter-spacing: var(--os-tracking-workspace-title);
+}
+
+/* Chat, inputs and decisions are the quiet Focus level. Keep the existing
+ * control boundaries, semantic colours and original state/focus rules intact. */
+.panel-wrapper[data-panel-id="chat"] {
+  --os-gradient-panel: var(--os-material-composer);
+  --os-gradient-raised: var(--os-material-focus);
+  --os-color-surface: var(--os-material-reply-base);
+  --os-color-raised: var(--os-material-user);
+  --os-elev-1: var(--os-material-group-shadow);
+  --os-radius-card: var(--os-r-lg);
+}
+.os-card-floating:not(.os-home-detail),
+.os-popover:not(.os-home-functions),
+.os-toast {
+  --os-gradient-raised: var(--os-material-decision);
+  --os-gradient-primary: var(--os-material-primary);
+  --os-color-backdrop: var(--os-material-decision-field);
+  --os-field-boundary: var(--os-material-field-boundary);
 }

@@ -3,7 +3,7 @@
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
 **Describes Code Version:** `98870408` (uiBuild `2026-11-24.2`)
-**Last Updated:** 2026-11-24
+**Last Updated:** 2026-11-30
 **Maintainer:** Mirko Kubin
 **Status:** Active
 
@@ -54,6 +54,35 @@ whole text wrapper; icons, primary accessible names and tooltips remain.
 224/64px rail widths, stored preference/toggle, view IDs/order, active state
 and the existing single navigation port are unchanged. No status/name reads.
 Actual spacing, text/badge containment and visual acceptance require browser review.
+
+### Organic Continuity shared foundation (BL-202 AP-7A1)
+
+`css/tokens.css:153-185` owns task, group, decision, workspace and Focus
+materials, task geometry/type and the strengthened field boundary. The original
+root palette/type/geometry/motion and Home material values remain unchanged.
+`css/components.css:1135-1182` binds these through the existing component tokens:
+non-Home wrappers receive moderate radial task planes, soft depth, 18px cards
+and 15px/1.55 body text with 24px view titles; nested groups lose repeated
+illumination/drop shadows. Chat and decision surfaces are quiet/opaque. Input
+boundaries retain their original Home value and become stronger in task and
+decision contexts (`css/components.css` `.os-input, .os-select`). Existing state,
+focus, disabled/busy, semantic glyph and native scroll rules remain authoritative.
+No theme picker, new controller or mock logic is shipped.
+
+`css/shell.css:58`, `:222-225`, `:346-354` apply the restrained header wash,
+radial rail selection and workspace/Chat canvas materials. The existing active
+rail class is read by CSS `:has()`; Entry remains the sole active-view owner.
+Home receives neither the wrapper context nor the new workspace canvas. Its
+detail card and function chooser are explicitly excluded from overlay contexts;
+the shared component rules retain the original Home values. Home renderer/CSS,
+shell bounds, rail widths/collapse, original header glyph masks and PNGs are
+unchanged. CSS relational-selector rendering, actual contrast and geometry need
+running-browser qualification; Node/source checks do not measure them.
+
+`config.js:33` carries uiBuild `2026-11-30.2`; the fourteen existing index asset
+queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
+no permanent cosmetic-only test is introduced. View-local composition, Governance
+Master-Detail and Runtime slot selection are subsequent slices, not this foundation.
 
 ### Explicit return to Organism (BL-202 AP-2b)
 

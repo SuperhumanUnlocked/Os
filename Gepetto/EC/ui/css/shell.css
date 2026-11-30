@@ -55,7 +55,7 @@ body {
   gap: var(--os-space-4);
   height: var(--os-header-height);
   padding: 0 var(--os-space-4);
-  background: transparent;           /* the app plane shows through */
+  background: var(--os-material-header);
   position: relative;
   z-index: 20;
 }
@@ -220,8 +220,8 @@ body {
 /* The active view (X-2b-1): the panel surface with a steel edge and the
  * accent bar (the bar is the >= 3:1 indicator; the surface alone is not). */
 .os-rail .os-btn.active {
-  background: var(--os-gradient-panel);
-  box-shadow: var(--os-elev-active), inset 3px 0 0 var(--os-color-accent);
+  background: var(--os-material-rail);
+  box-shadow: var(--os-material-rail-shadow);
   color: var(--os-color-text);
 }
 
@@ -341,6 +341,16 @@ body {
 .os-workspace > .panel-wrapper {
   min-width: 0;
   height: 100%;
+}
+
+/* The existing active rail item is the presentation authority; :has() reads
+ * that state without another JS owner or coupling to inline display strings.
+ * Home retains its exact workspace background, padding and available bounds. */
+.os-shell:has(#service-tabs .service-tab.active:not([data-panel-id="home"])) .os-workspace {
+  background: var(--os-material-workspace);
+}
+.os-shell:has(#service-tabs .service-tab.active[data-panel-id="chat"]) .os-workspace {
+  background: var(--os-material-focus);
 }
 
 /* --- Actions list (AP-5c: the observed requests, pending first) ------------
