@@ -735,6 +735,8 @@ class RtNode {
     this.title = '';
   }
   get firstChild() { return this.childNodes[0] || null; }
+  focus() { this.ownerDocument.activeElement = this; }
+  contains(node) { for (let n = node; n; n = n.parentNode) if (n === this) return true; return false; }
   get nextSibling() {
     if (!this.parentNode) return null;
     const list = this.parentNode.childNodes;
@@ -870,11 +872,13 @@ function rtTimers() {
   const pending = new Map();
   let next = 1;
   const intervals = [];
+  let clock = 1000;
   return {
     setTimeout: (fn, ms) => { const id = next++; pending.set(id, { fn, ms }); return id; },
     clearTimeout: (id) => { pending.delete(id); },
     setInterval: (fn, ms) => { intervals.push(ms); return next++; },
-    now: () => 1000,
+    now: () => clock,
+    advance(ms) { clock += ms; },
     pending: () => [...pending.values()].map(t => t.ms),
     intervals,
     flush(ms) {
@@ -935,7 +939,7 @@ test('runtime view: the store snapshot drives lamp, state, title, active profile
   await f.activate();
   assert.ok(f.byId('rtl-accordion-internal_2'), 'internal slot rendered');
   assert.strictEqual(f.byId('rtl-accordion-external_1'), null, 'external clients host no runtime');
-  assert.strictEqual(f.byId('rtl-title-internal_2').textContent, 'I2 Spark');
+  assert.strictEqual(f.byId('rtl-title-internal_2').textContent, 'Spark · internal_2');
   assert.strictEqual(rtByClass(f.root, 'state-text')[0].textContent, 'Stopped');
   assert.match(rtByClass(f.root, 'runtime-lamp')[0].className, /lamp-off/);
 
@@ -945,7 +949,7 @@ test('runtime view: the store snapshot drives lamp, state, title, active profile
   f.store.emit();
   assert.match(rtByClass(f.root, 'runtime-lamp')[0].className, /lamp-ready/);
   assert.strictEqual(rtByClass(f.root, 'state-text')[0].textContent, 'Ready');
-  assert.strictEqual(f.byId('rtl-title-internal_2').textContent, 'I2 Spark · vLLM');
+  assert.strictEqual(f.byId('rtl-title-internal_2').textContent, 'Spark · internal_2 · vLLM');
   assert.strictEqual(rtByClass(f.root, 'profile-value')[0].textContent, 'Alpha');
   const axis = f.byId('control-axis-internal_2-vllm');
   assert.strictEqual(rtByClass(axis, 'control-state')[0].textContent, 'UNRESOLVED');
@@ -1116,7 +1120,7 @@ function rtDeferred() {
   return { promise, resolve, reject };
 }
 
-async function rt2Fixture({ confirm = () => true, ensureProfiles = null } = {}) {
+async function rt2Fixture({ confirm = () => true, ensureProfiles = null, clients = null } = {}) {
   const { createRuntimeView } = await rtViewModule;
   const store = rtStoreFake();
   store.reloads = 0;
@@ -1152,10 +1156,12 @@ async function rt2Fixture({ confirm = () => true, ensureProfiles = null } = {}) 
   };
   const runtimeClient = { deployClientBundle: transport('deployClientBundle') };
   const access = {
-    calls: 0,
+    calls: 0, error: null,
+    clients: clients || [{ client_id: 'internal_2', display_name: 'Spark', is_bound: true, visible_in_ui: true }],
     async getClientSettings() {
       access.calls += 1;
-      return { clients: [{ client_id: 'internal_2', display_name: 'Spark', is_bound: true, visible_in_ui: true }] };
+      if (access.error) throw access.error;
+      return { clients: access.clients.map(c => ({ ...c })) };
     },
   };
   const params = [{ id: 'kv_cache_budget', label: 'KV Cache Budget' }];
@@ -1179,6 +1185,109 @@ async function rt2Fixture({ confirm = () => true, ensureProfiles = null } = {}) 
   f.validate = async () => { heavy.requests.forEach(r => r.resolve(rtOk())); await rtSettle(); };
   return f;
 }
+
+// D9: changing the rendered slot must not become a transport/state owner.
+async function rtMultiFixture(count = 2) {
+  const clients = Array.from({ length: count }, (_, i) => ({ client_id: `internal_${i + 2}`,
+    display_name: 'Same runtime client', is_bound: true, visible_in_ui: true }));
+  clients.push({ client_id: 'internal_0', is_bound: true, visible_in_ui: false },
+    { client_id: 'internal_unbound', is_bound: false, visible_in_ui: true },
+    { client_id: 'external_1', is_bound: true, visible_in_ui: true });
+  const f = await rt2Fixture({ clients });
+  f.store.profiles = clients.filter(c => c.client_id.startsWith('internal_') && c.is_bound && c.visible_in_ui)
+    .map(c => ({ profile_id: `p-${c.client_id}`, client_id: c.client_id, runtime: 'vllm',
+      model_display_name: 'Same model', model_id: `model-${c.client_id}`, kv_cache_budget_ui_max: .85 }));
+  f.selectClient = (id) => { const node = f.byId('runtime-client-select'); node.value = id; rtFire(node, 'change', true); };
+  f.refreshClients = async () => { f.click('runtime-refresh-clients'); await rtSettle(); };
+  return f;
+}
+
+test('D9 one selected detail for one/two/ten eligible slots; identity selection causes no reads, mutations or commands', async () => {
+  for (const count of [1, 2, 10]) {
+    const f = await rtMultiFixture(count); await f.activate(); await f.validate();
+    const selector = f.byId('runtime-client-select');
+    assert.strictEqual(selector.childNodes.length, count);
+    for (const option of selector.childNodes) assert.ok(option.textContent.includes(option.value));
+    assert.strictEqual(rtByClass(f.root, 'runtime-card').length, 1);
+    const before = JSON.stringify([f.store.calls, f.calls, f.access.calls, f.heavy.requests.length, f.store.pokes]);
+    const last = `internal_${count + 1}`;
+    f.selectClient(last);
+    assert.strictEqual(rtByClass(f.root, 'runtime-card').length, 1);
+    assert.strictEqual(f.byId('runtime-client-select').value, last);
+    if (count > 1) assert.strictEqual(f.doc.activeElement, f.byId('runtime-client-select'));
+    assert.ok(f.byId(`rtl-title-${last}`).textContent.includes(last));
+    assert.strictEqual(JSON.stringify([f.store.calls, f.calls, f.access.calls, f.heavy.requests.length, f.store.pokes]), before);
+    f.view.dispose();
+  }
+});
+
+test('D9 refresh/reorder preserves identity; removal/empty/unavailable recover without runtime actions', async () => {
+  const f = await rtMultiFixture(); await f.activate(); f.selectClient('internal_3');
+  f.access.clients.reverse(); await f.refreshClients();
+  assert.strictEqual(f.byId('runtime-client-select').value, 'internal_3');
+  f.access.clients = f.access.clients.filter(c => c.client_id !== 'internal_3'); await f.refreshClients();
+  assert.strictEqual(f.byId('runtime-client-select').value, 'internal_2');
+  f.access.error = new Error('unavailable'); await f.refreshClients();
+  assert.strictEqual(f.byId('runtime-client-select').disabled, true);
+  assert.match(f.root.textContent, /Client slots could not be read/);
+  assert.strictEqual(rtByClass(f.root, 'runtime-card').length, 0);
+  f.access.error = null; f.access.clients = []; await f.refreshClients();
+  assert.match(f.root.textContent, /No bound, visible internal/);
+  f.access.clients = [{ client_id: 'internal_0', display_name: 'Metadata eligible', is_bound: true, visible_in_ui: true }];
+  await f.refreshClients(); assert.strictEqual(f.byId('runtime-client-select').value, 'internal_0');
+  assert.deepStrictEqual(f.calls, []); f.view.dispose();
+});
+
+test('D9 offscreen previews, profile fallback, readiness persistence and overrides process every slot', async () => {
+  const f = await rtMultiFixture(); await f.activate(); await f.validate();
+  const kv = f.byId('internal_2-vllm-kv_cache_budget'); kv.value = '.7'; rtFire(kv, 'change', true);
+  f.selectClient('internal_3'); f.timers.flush(300); await rtSettle();
+  const preview = f.heavy.requests.at(-1); assert.strictEqual(preview.profileId, 'p-internal_2');
+  assert.deepStrictEqual(preview.overrides, { kv_cache_budget: .7 });
+  preview.resolve({ ...rtOk(), ui_schema: { constraints: { kv_cache_budget: { allowed: [.5] } } } }); await rtSettle();
+  assert.ok(f.store.calls.some(c => c[0] === 'setOverrides' && c[1] === 'internal_2' && Object.keys(c[3]).length === 0),
+    'an offscreen invalid override is cleared by the same validation rule');
+  f.selectClient('internal_2'); assert.strictEqual(f.byId('internal_2-vllm-kv_cache_budget').value, '');
+  f.store.runtime.internal_3 = { vllm: { state: 'READY', profile: 'p-internal_3' } }; f.store.emit();
+  assert.ok(f.store.calls.some(c => c[0] === 'setLastSuccess' && c[1] === 'internal_3'));
+  assert.strictEqual(f.view.getActiveModelId('internal_3'), 'model-internal_3');
+  f.store.profiles = f.store.profiles.filter(p => p.client_id !== 'internal_3').concat({ profile_id: 'replacement', client_id: 'internal_3', runtime: 'vllm', kv_cache_budget_ui_max: .85 });
+  f.store.runtime.internal_3 = { vllm: { state: 'OFF', profile: null } }; f.store.emit();
+  assert.ok(f.store.calls.some(c => c[0] === 'setSelectedProfile' && c[1] === 'internal_3' && c[3] === 'replacement'));
+  f.selectClient('internal_3'); assert.strictEqual(f.byId('profile-select-internal_3-vllm').value, 'replacement');
+  f.view.dispose();
+});
+
+test('D9 global command latch and typed late feedback remain with origin after selection and metadata removal', async () => {
+  const f = await rtMultiFixture(); await f.activate(); await f.validate();
+  f.click('btn-start-internal_2-vllm'); f.selectClient('internal_3');
+  assert.strictEqual(f.byId('btn-start-internal_3-vllm').disabled, true);
+  f.click('btn-start-internal_3-vllm'); assert.deepStrictEqual(f.calls, [['load','p-internal_2',null]]);
+  f.pending.load.resolve({ status: 'accepted' }); await rtSettle();
+  assert.match(f.byId('runtime-operation-status').textContent, /internal_2.*Loading p-internal_2/);
+  assert.strictEqual(f.feedback(), null, 'another client receives no inline outcome');
+  f.selectClient('internal_2'); assert.strictEqual(f.feedback().dataset.outcome, 'in_progress');
+  f.click('btn-redeploy-internal_2');
+  f.access.clients = f.access.clients.filter(c => c.client_id !== 'internal_2'); await f.refreshClients();
+  assert.strictEqual(f.byId('runtime-client-select').value, 'internal_3');
+  f.pending.deployClientBundle.resolve({ ok: true, status: 'SYNCED', clients: [{ client_id: 'internal_2', status: 'ACTIVATED' }] }); await rtSettle();
+  assert.strictEqual(f.store.reloads, 1);
+  assert.match(f.byId('runtime-operation-status').textContent, /internal_2.*Redeploy converged/);
+  assert.strictEqual(f.feedback(), null);
+  f.store.heavy.canStart = false; f.store.emit(); f.click('btn-start-internal_3-vllm');
+  assert.strictEqual(f.calls.length, 2, 'backend refusal is preserved after a slot switch');
+  f.view.dispose();
+});
+
+test('D9 a late command survives re-entry without repainting a different slot or losing its outcome', async () => {
+  const f = await rtMultiFixture(); await f.activate(); await f.validate();
+  f.click('btn-start-internal_2-vllm'); f.view.deactivate(); await f.activate(); f.selectClient('internal_3');
+  f.pending.load.resolve({ status: 'accepted' }); await rtSettle();
+  assert.strictEqual(f.feedback(), null); assert.match(f.byId('runtime-operation-status').textContent, /internal_2/);
+  f.selectClient('internal_2'); assert.match(f.feedback().textContent, /Loading p-internal_2/);
+  f.view.dispose(); assert.deepStrictEqual(f.timers.pending(), []);
+  assert.strictEqual(f.store.activeSubscriptions(), 0);
+});
 
 test('runtime view: Start calls heavyClient.load once, disables while in flight, re-enables on settle', async () => {
   const f = await rt2Fixture();
@@ -2421,15 +2530,13 @@ test('F152-26 the profile-change notice stays while the imbalance persists', asy
   const shown = notice();
   assert.ok(shown, 'the notice was posted');
 
-  // Never cleared before ordinary feedback would have been. The view copies its
-  // platform at creation, so the notice is aged through its own shownAt stamp
-  // (the fixture clock reads 1000) -- the stamp the original drove explicitly.
-  shown.dataset.shownAt = String(1000 - 7999);
+  // Age real view-owned state through its injected clock, independently of DOM.
+  f.timers.advance(7999);
   f.store.emit();
   assert.strictEqual(notice(), shown);
 
   // Imbalance persists -> it stays, however long ago it appeared.
-  shown.dataset.shownAt = String(1000 - 600000);
+  f.timers.advance(600000);
   f.store.profiles = [{ ...mismatch }];
   f.store.emit();
   assert.strictEqual(notice(), shown, 'the notice was dropped while the mismatch remains');

@@ -79,6 +79,9 @@
 .gov-client-option code { font: var(--os-text-xs)/1.4 var(--os-font-mono); }
 .gov-client-option[aria-pressed="true"] { background: var(--os-color-accent-soft); box-shadow: var(--os-material-rail-shadow); }
 .gov-selected-settings { min-width: 0; }
+.gov-selected-settings > .gov-client { background: transparent; box-shadow: none; padding: var(--os-space-3) 0 0; }
+.gov-selected-settings .gov-client-name { font-family: var(--os-font-identity); font-style: italic; font-weight: var(--os-weight-regular); }
+.gov-selected-settings .gov-cluster { background: var(--os-material-group); box-shadow: var(--os-material-group-shadow); }
 
 /* The section glyphs (shared .os-section-icon draws them): requests = a tray,
  * sessions = a key, clients = sliders. Inline masks, no file. */

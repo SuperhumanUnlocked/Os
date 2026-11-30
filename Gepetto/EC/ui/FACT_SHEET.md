@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-202 AP-7A2 (uiBuild `2026-11-30.3`)
+**Describes Code Version:** BL-202 AP-7A3/A4 (uiBuild `2026-11-30.4`)
 **Last Updated:** 2026-11-30
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-11-30.3`; the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-11-30.4`; the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -900,3 +900,36 @@ Gepetto\bin\gepetto.cmd start
 | 5 | Start/Stop | lamp transitions; Start refused for an undeployed profile |
 | 6 | Governance | pending requests, sessions, client settings |
 | 7 | Pending badge | count / `N+` / `?`; click opens Governance |
+
+### Organic Continuity completion (BL-202 AP-7A3/A4)
+
+Runtime Launcher renders one native client selector and one selected detail
+surface. Eligibility remains bound, visible internal slots. Options and detail
+headings show the display name and unique slot ID; selection is stable by slot
+identity across refresh/reordering. Explicit metadata refresh supports removal,
+empty, unavailable and recovered states without runtime commands.
+
+`runtime-view.js` keeps profile, override, deployment and readiness processing
+across all eligible slots, independently of the selected DOM refs.
+`_stabilizeSlotSelection` owns local presentation selection; `_refreshClients`
+refreshes metadata without another poller. Selection paints cached state and
+never starts/stops/redeploys or writes runtime preferences.
+`feedbackState`, `showFeedback` and `_paintCachedFeedback` retain origin-keyed
+outcomes across selection and re-entry. A global status identifies the originating
+slot and runtime, including late outcomes when its detail is absent. Nonsticky
+feedback retains the existing eight-second lifetime; disposal clears timers and
+subscriptions. Existing global transport latches, Heavy/resource admission,
+store polling, typed outcomes and command targets remain authoritative.
+
+Chat retains its renderer/session owner and reading column, using quieter shared
+Focus surfaces, a rounded-card composer, a bounded 72px draft (44px in short
+windows), and a wrapping budget/Send row. Guards retains its renderer/actions,
+with container-responsive hierarchy and an opaque sticky table header; the
+760px readable table can scroll. Governance refinements are CSS-only, retaining
+AP-7A2 master-detail behavior. The shell header permits native horizontal
+scrolling when necessary; icons, PNGs, navigation and status owners are unchanged.
+
+Shared refinements reuse canonical tokens and add only Focus-field and reading
+radius tokens. Home source, geometry and material definitions are unchanged.
+Source/Node checks do not establish measured browser geometry, contrast or visual
+acceptance; PL running-browser review remains required at Checkpoint I.

@@ -730,7 +730,7 @@ function cvNode(doc, tag) {
   const listeners = new Map();
   return {
     tagName: tag, ownerDocument: doc, id: '', className: '', textContent: '', innerHTML: '',
-    value: '', disabled: false, placeholder: '', title: '', selected: false, style: {},
+    value: '', disabled: false, placeholder: '', title: '', selected: false, style: {}, dataset: {},
     attributes: {}, children: [], parentNode: null, scrollTop: 0, scrollHeight: 0, focused: 0,
     classList: {
       toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
@@ -3509,7 +3509,8 @@ test('AP-X-2b-2 chat: English budget label and help (F185-72); the composer is t
   assert.ok(tint && Number(tint[1]) >= 92, 'E18: a light tint (>= 92 % panel), calm on long replies');
   assert.match(rule(components, '.os-prose-code'), /background: var\(--os-color-backdrop\);/, 'code keeps its own surface');
   assert.match(rule(components, '.os-avatar'), /width: var\(--os-logo-size\);[\s\S]*border-radius: 50%;/);
-  assert.match(rule(components, '.os-composer'), /border-radius: var\(--os-r-full\);/);
+  assert.match(rule(components, '.os-composer'), /border-radius: var\(--os-r-lg\);/,
+    'Organic Continuity: bounded reading/composer surface, shared geometry');
   assert.match(components, /\.os-composer:focus-within \{[^}]*var\(--os-focus-glow\)/, 'the pill shows the field\'s focus');
   assert.match(components, /\.os-btn\[data-glyph\] \{ font-size: 0; \}/);
   assert.ok(!/\[data-role="assistant"\] \{\s*padding-left: var\(--os-space-4\);\s*box-shadow: inset 2px/.test(components),

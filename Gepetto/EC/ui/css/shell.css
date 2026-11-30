@@ -48,6 +48,8 @@ body {
 /* --- header (§2: 60 px, the Os wordmark, status pill + bell + icons) -------- */
 
 .os-header {
+  overflow-x: auto;
+  scrollbar-width: thin;
   grid-area: header;
   display: flex;
   align-items: center;
