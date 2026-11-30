@@ -1355,12 +1355,21 @@ test('runtime view: failures carry status and reason; a 409 is a refusal with it
   const f = await rt2Fixture();
   await f.activate();
   await f.validate();
+  const accordion = f.byId('rtl-accordion-internal_2');
+  accordion.open = false;
   f.click('btn-start-internal_2-vllm');
   f.pending.load.reject(Object.assign(new Error('Load failed'), { status: 409, detail: 'the scope is unresolved' }));
   await rtSettle();
   assert.strictEqual(f.feedback().dataset.outcome, 'refused');
   assert.strictEqual(f.feedback().textContent, 'Start refused: the scope is unresolved');
   assert.match(f.feedback().className, /feedback-warning/);
+  assert.strictEqual(accordion.open, true, 'refusal opens its originating accordion');
+  const profile = f.byId('profile-select-internal_2-vllm').parentNode;
+  assert.strictEqual(profile.nextSibling, f.feedback(), 'feedback follows profile selection in the body');
+  assert.ok(rtByClass(accordion, 'runtime-card-body')[0].contains(f.feedback()));
+  for (const buttons of rtByClass(accordion, 'runtime-buttons')) {
+    assert.ok(!buttons.contains(f.feedback()), 'refusal is outside every Start/control button row');
+  }
   f.click('btn-stop-internal_2-vllm');
   f.pending.stop.reject(Object.assign(new Error('boom'), { status: 500 }));
   await rtSettle();
