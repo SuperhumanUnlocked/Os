@@ -493,7 +493,14 @@ impl Collector for ReporterCollector {
             _ => "collected".to_string(),
         };
         self.finish(running, Some(exit), &verdict);
-        Some(outcomes)
+        // Delivered on the next poll (F194-09): the Coordinator commits with
+        // the time its tick began, and a row's facts carry the row's
+        // `observed_at`; a result handed over on the poll that evaluated it
+        // could post-date that tick and be refused whole. The next tick's
+        // time is taken after this evaluation. A shutdown before then records
+        // the subjects by the interruption rule (`Coordinator::abort`).
+        self.finished = Some(outcomes);
+        None
     }
 
     fn committed(&mut self) {

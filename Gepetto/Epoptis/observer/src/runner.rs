@@ -523,10 +523,14 @@ impl Runner {
                 .enqueue(&self.store, &key, Trigger::Manual, now);
             out.extend(self.render(notices, Instant::now()));
         }
-        if let Some(key) = self.initial_database(&roots) {
-            out.push(format!(
-                "  queue    {key} was never collected: initial collection queued"
-            ));
+        if let Some((key, collected)) = self.start_database(&roots) {
+            out.push(if collected {
+                format!(
+                    "  queue    {key} start collection queued (at every start; the last observation stays published until it commits)"
+                )
+            } else {
+                format!("  queue    {key} was never collected: initial collection queued")
+            });
             let notices = self
                 .coordinator
                 .enqueue(&self.store, &key, Trigger::Manual, now);
@@ -535,12 +539,20 @@ impl Runner {
         out
     }
 
-    /// The own database subject when it was never collected successfully and
-    /// database scans are enabled (its own batch: `collector::database::Dispatch`).
-    fn initial_database(&self, roots: &crate::change::RootSet) -> Option<SubjectKey> {
+    /// The own database subject, queued at every start of an unpaused store
+    /// (PL ruling 2026-11-30: a store file replaced while the Observer was down
+    /// must not stay reported as current), and at a recovery; with whether it
+    /// was collected before. None while paused, without an own environment or
+    /// with database scans disabled. It runs as its own batch
+    /// (`collector::database::Dispatch`); a due schedule or a hint meanwhile
+    /// coalesces with it (the queue and `Runner::check_schedule`).
+    fn start_database(&self, roots: &crate::change::RootSet) -> Option<(SubjectKey, bool)> {
         let own = self.own.filter(|_| self.database_scans)?;
         roots.root(own)?;
         let projection = self.store.projection();
+        if projection.pause.is_some() {
+            return None;
+        }
         let current = projection.current.as_ref()?;
         let key = SubjectKey {
             guard: crate::control::DATABASE_GUARD.into(),
@@ -549,7 +561,7 @@ impl Runner {
         let collected = current
             .subject(&key)
             .is_some_and(|s| s.last_success_at.is_some());
-        (!collected).then_some(key)
+        Some((key, collected))
     }
 
     /// Shutdown: end a running collection without leaving its attempt RUNNING.
@@ -1783,6 +1795,296 @@ mod tests {
                 .last_due
                 > Some(past),
             "advanced"
+        );
+    }
+
+    // --- the start rule (WO-B1-4-E) -----------------------------------------
+
+    /// Commit an observed Dependency subject `uv-world-root@<env>`.
+    fn commit_dependency(lab: &mut Lab, env: &str, now: Timestamp) {
+        use crate::state::batch::{ObservedFacts, Outcome, SubjectDescriptor};
+        use crate::state::model::{Conformity, Fact, FactSource, SourceKind};
+        let key = SubjectKey {
+            guard: "uv-world-root".into(),
+            physical_id: env.into(),
+        };
+        let fact = |kind| {
+            Some(Fact {
+                value: "1.0".into(),
+                source: FactSource {
+                    kind,
+                    reference: "double".into(),
+                },
+                as_of: now,
+            })
+        };
+        lab.runner
+            .store
+            .begin(
+                &[SubjectDescriptor {
+                    key: key.clone(),
+                    host_id: "host".into(),
+                    environment_aliases: vec![env.into()],
+                    client_refs: None,
+                }],
+                now,
+            )
+            .unwrap();
+        lab.runner
+            .store
+            .complete(
+                &[(
+                    key,
+                    Outcome::Observed(ObservedFacts {
+                        installed: fact(SourceKind::LocalInspection),
+                        declared: fact(SourceKind::Declaration),
+                        latest: None,
+                        conformity: Conformity::Conforms,
+                        source_identity: None,
+                        rows: Vec::new(),
+                        world_checks: None,
+                        database_rows: Vec::new(),
+                    }),
+                )],
+                now,
+            )
+            .unwrap();
+    }
+
+    fn queued_keys(lab: &Lab) -> Vec<String> {
+        lab.runner
+            .coordinator
+            .queued()
+            .iter()
+            .map(|(k, _)| k.to_string())
+            .collect()
+    }
+
+    /// Every start of an unpaused store queues `database@<own>`, collected
+    /// before or not; a Dependency target is queued only when it was never
+    /// collected (lane_1 collected: not queued; lane_2 never: queued). While
+    /// the start collection runs, the earlier database result stays published.
+    #[test]
+    fn every_start_queues_the_database_subject_and_dependency_only_when_never_collected() {
+        let mut lab = new_lab(Some(RootKey::Lane1));
+        let roots = lab.runner.source.roots().clone();
+        lab.runner.coordinator = Coordinator::new(
+            "host",
+            CoordinatorTiming::DEFAULT,
+            Some(Box::new(Hold)),
+            Box::new(FsMutationProbe {
+                roots,
+                launcher_dirs: Vec::new(),
+                settle: std::time::Duration::ZERO,
+                recent: std::time::Duration::ZERO,
+            }),
+        );
+        let now = Timestamp::parse(NOW).expect("time");
+        let data = lab
+            .runner
+            .source
+            .roots()
+            .root(RootKey::Lane1)
+            .unwrap()
+            .join(r"Gepetto\var\data");
+        commit_database(&mut lab, &data, now);
+        commit_dependency(&mut lab, "lane_1", now);
+
+        let lines = lab.runner.queue_initial_collections(now);
+
+        let mut queued = queued_keys(&lab);
+        queued.sort();
+        assert_eq!(
+            queued,
+            ["database@lane_1", "uv-world-root@lane_2"],
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains(
+                "database@lane_1 start collection queued (at every start; the last observation stays published until it commits)"
+            )),
+            "{lines:?}"
+        );
+        lab.runner.coordinator.tick(&mut lab.runner.store, now);
+        let current = lab.runner.store.projection().current.clone().unwrap();
+        let database = current
+            .subjects
+            .iter()
+            .find(|s| s.guard == "database")
+            .unwrap();
+        assert!(
+            lab.runner.coordinator.is_running(&SubjectKey {
+                guard: "database".into(),
+                physical_id: "lane_1".into()
+            }),
+            "the start collection runs"
+        );
+        assert!(database.last_success_at.is_some(), "still published");
+        assert_eq!(database.database_rows.len(), 2, "still published");
+    }
+
+    /// A paused store queues nothing at start: a durable pause (an attempt
+    /// left RUNNING by a killed writer) and an unloadable `current.json`.
+    #[test]
+    fn a_paused_store_queues_no_start_collection() {
+        let durable = new_lab_with(Some(RootKey::Lane1), |state| {
+            let now = Timestamp::parse(NOW).expect("time");
+            let (mut store, _) =
+                Store::open(state, "lane-1", FreshnessPolicy::RULED, now).expect("open");
+            store
+                .begin(
+                    &[crate::state::batch::SubjectDescriptor {
+                        key: SubjectKey {
+                            guard: "database".into(),
+                            physical_id: "lane_1".into(),
+                        },
+                        host_id: "host".into(),
+                        environment_aliases: vec!["lane_1".into()],
+                        client_refs: None,
+                    }],
+                    now,
+                )
+                .expect("a RUNNING attempt");
+        });
+        let corrupt = new_lab_with(Some(RootKey::Lane1), |state| {
+            std::fs::write(state.join(crate::state::CURRENT_FILE), b"{").unwrap();
+        });
+        for (case, mut lab) in [("durable pause", durable), ("unloadable", corrupt)] {
+            assert!(lab.runner.store.projection().pause.is_some(), "{case}");
+            let now = Timestamp::parse(NOW).expect("time");
+            lab.runner.queue_initial_collections(now);
+            assert!(
+                !queued_keys(&lab).iter().any(|k| k.starts_with("database@")),
+                "{case}: {:?}",
+                queued_keys(&lab)
+            );
+        }
+    }
+
+    /// The Dispatch with a recording double per kind; the database double
+    /// answers every key not observed once released (enough for counting).
+    #[derive(Clone, Default)]
+    struct Count {
+        starts: std::sync::Arc<std::sync::Mutex<Vec<Vec<SubjectKey>>>>,
+        selected: std::sync::Arc<std::sync::Mutex<Vec<SubjectKey>>>,
+    }
+    impl crate::coordinator::Collector for Count {
+        fn start(&mut self, selection: &[crate::state::batch::SubjectDescriptor]) {
+            let keys: Vec<SubjectKey> = selection.iter().map(|d| d.key.clone()).collect();
+            self.starts.lock().unwrap().push(keys.clone());
+            *self.selected.lock().unwrap() = keys;
+        }
+        fn poll(
+            &mut self,
+            _current: Option<&crate::state::model::Current>,
+        ) -> Option<Vec<(SubjectKey, crate::state::batch::Outcome)>> {
+            let keys = std::mem::take(&mut *self.selected.lock().unwrap());
+            (!keys.is_empty()).then(|| {
+                keys.into_iter()
+                    .map(|key| {
+                        let error = crate::state::model::ObserverError::new(
+                            crate::state::model::ObserverErrorCode::CollectionFailed,
+                            "double",
+                            Timestamp::parse(NOW).expect("time"),
+                        );
+                        (key, crate::state::batch::Outcome::Unobserved(error))
+                    })
+                    .collect()
+            })
+        }
+    }
+
+    /// An already collected database subject and a due database schedule at
+    /// start give exactly one database collection: the start collection runs
+    /// when the schedule comes due and serves its slot (`last_due` advanced,
+    /// `last_run` recorded). With a change hint at start as well (it holds the
+    /// key queued for the quiet window) it is still exactly one.
+    #[test]
+    fn a_collected_subject_a_due_schedule_and_a_hint_at_start_give_one_collection() {
+        for with_hint in [false, true] {
+            one_collection_at_start(with_hint);
+        }
+    }
+
+    fn one_collection_at_start(with_hint: bool) {
+        use crate::collector::database::Dispatch;
+        let mut lab = new_lab(Some(RootKey::Lane1));
+        lab.runner.set_database_switches(true, true);
+        let (dependency, database) = (Count::default(), Count::default());
+        let roots = lab.runner.source.roots().clone();
+        lab.runner.coordinator = Coordinator::new(
+            "host",
+            CoordinatorTiming::DEFAULT,
+            Some(Box::new(Dispatch::new(
+                Box::new(dependency.clone()),
+                Some(Box::new(database.clone())),
+            ))),
+            Box::new(FsMutationProbe {
+                roots,
+                launcher_dirs: Vec::new(),
+                settle: std::time::Duration::ZERO,
+                recent: std::time::Duration::ZERO,
+            }),
+        );
+        let now = Timestamp::parse(NOW).expect("time");
+        let data = lab
+            .runner
+            .source
+            .roots()
+            .root(RootKey::Lane1)
+            .unwrap()
+            .join(r"Gepetto\var\data");
+        commit_database(&mut lab, &data, now);
+        let past = Timestamp::parse("2026-11-01T03:00:00.000Z").expect("time");
+        lab.runner
+            .store
+            .set_database_schedule_entries(vec![ScheduleEntry {
+                cadence: Cadence::Daily,
+                last_due: Some(past),
+                catchup: true,
+                ..ScheduleEntry::default_for("database", "lane_1")
+            }])
+            .unwrap();
+        let key = SubjectKey {
+            guard: "database".into(),
+            physical_id: "lane_1".into(),
+        };
+
+        // The start: the start collection (and a hint from the start), then steps.
+        lab.runner.queue_initial_collections(now);
+        if with_hint {
+            lab.runner.coordinator.hint(
+                &mut lab.runner.store,
+                &key,
+                crate::state::model::StaleCode::ChangeHint,
+                "registry.db",
+                now,
+            );
+        }
+        for _ in 0..6 {
+            lab.runner.step(std::time::Instant::now(), now);
+        }
+
+        let database_starts: Vec<Vec<SubjectKey>> = database.starts.lock().unwrap().clone();
+        assert_eq!(
+            database_starts,
+            [vec![key.clone()]],
+            "exactly one database collection (hint: {with_hint})"
+        );
+        let entry = lab
+            .runner
+            .store
+            .database_schedule_entry("database", "lane_1");
+        assert!(entry.last_due > Some(past), "the slot was served");
+        assert!(entry.last_run.is_some(), "recorded by the one collection");
+        assert!(
+            dependency
+                .starts
+                .lock()
+                .unwrap()
+                .iter()
+                .flatten()
+                .all(|k| k.guard != "database")
         );
     }
 }

@@ -1892,3 +1892,47 @@ fn an_unloadable_database_schedule_is_reported_and_repaired_by_a_verb() {
     assert_eq!(again.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&again.stdout).contains("is LOADED; nothing to repair"));
 }
+
+/// Every start collects the own database subject, collected before or not
+/// (WO-B1-4-E): a second start logs the start collection and publishes a
+/// newer observation.
+#[test]
+fn every_start_collects_the_own_database_subject_again() {
+    let base = tempfile::tempdir().unwrap();
+    let (root, other) = own_lane(base.path(), "probe()\ndocument()\nsys.exit(0)");
+    let port = free_port();
+    let config = config_with(
+        base.path(),
+        &[("lane-1", port)],
+        Some(&root),
+        Some(&other),
+        &root,
+    );
+    let first = {
+        let mut running = Running::start(&config);
+        assert!(
+            running
+                .facts
+                .contains("database@lane_1 was never collected: initial collection queued"),
+            "{}",
+            running.facts
+        );
+        let first =
+            database_until(port, |s| s["last_success_at"].is_string())["last_success_at"].clone();
+        idle(port);
+        assert_eq!(stop(&config, "lane-1").status.code(), Some(0));
+        assert_eq!(running.exit_within(Duration::from_secs(30)), Some(0));
+        first
+    };
+    let running = Running::start(&config);
+    assert!(
+        running.facts.contains(
+            "database@lane_1 start collection queued (at every start; the last observation stays published until it commits)"
+        ),
+        "{}",
+        running.facts
+    );
+    let again = database_until(port, |s| s["last_success_at"] != first);
+    assert!(again["last_success_at"].as_str() > first.as_str());
+    drop(running);
+}

@@ -28,6 +28,22 @@ fn fixture(root: &str, at: &str) -> String {
         .replace("__ROOT__", &root.replace('\\', "\\\\"))
 }
 
+/// `text` with every row's `observed_at` set to `at`.
+fn observed_at(text: &str, at: &str) -> String {
+    const KEY: &str = "\"observed_at\": \"";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(KEY) {
+        let value = start + KEY.len();
+        let end = value + rest[value..].find('"').expect("closing quote");
+        out.push_str(&rest[..value]);
+        out.push_str(at);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn iso(at: Timestamp) -> String {
     format!("{}000+00:00", at.to_string().trim_end_matches('Z'))
 }
@@ -546,8 +562,10 @@ fn one_commit_holds_every_state_and_host_rows_stay_once() {
     let roots = production();
     let started = Timestamp::now();
     let at = iso(started);
+    // The rows observed at this run's start: the fixture's own observation
+    // times (2026-11-22) passed the 8-day upstream expiry on 2026-11-30.
     let doc = parse(
-        fixture(r"D:\Prod\current", &at).as_bytes(),
+        observed_at(&fixture(r"D:\Prod\current", &at), &at).as_bytes(),
         &Expected {
             root: r"D:\Prod\current",
             started,
@@ -1402,24 +1420,19 @@ fn a_collected_database_subject_does_not_suppress_the_dependency_start_collectio
     );
 }
 
-/// F194-09 (read-only finding, Reporter behaviour unchanged; WO-B1-4-D 10c).
-///
-/// The Coordinator commits a batch with the time its tick began
-/// (`Coordinator::tick(store, now)` → `finish(…, now)` → `Store::complete(…,
-/// now)`), and `ReporterCollector::poll` returns the outcomes on the same poll
-/// that sees the exit. A Reporter row's facts carry the row's `observed_at` as
-/// `as_of` (`mapping::subject_outcome`), and qualification refuses an `as_of`
-/// after the commit time. So a result whose rows were observed after the tick
-/// began, and whose process exited before that tick's poll, is refused whole.
-///
-/// Deterministic double of that window: the tick time is taken before a
-/// stand-in Reporter writes its result with the current time as every
-/// `observed_at`. This pins today's behaviour: every subject of the target is
-/// recorded `COLLECTION_FAILED` "collector outcome refused … is after …".
-/// When the Reporter is made to deliver on the next poll (as the database
-/// collector does), this test is expected to change.
-#[test]
-fn f194_09_a_reporter_result_observed_after_the_tick_began_is_refused_whole() {
+/// A Reporter run whose rows are observed "now", in a Coordinator over a real
+/// store, the batch started; returns what the tests below drive.
+struct RaceRig {
+    _target: tempfile::TempDir,
+    _launcher: tempfile::TempDir,
+    scratch: tempfile::TempDir,
+    _state: tempfile::TempDir,
+    store: Store,
+    coordinator: crate::coordinator::Coordinator,
+    root: SubjectKey,
+}
+
+fn race_rig() -> RaceRig {
     use crate::coordinator::{Coordinator, CoordinatorTiming, MutationProbe, Probe, Trigger};
 
     struct Stable;
@@ -1441,8 +1454,8 @@ fn f194_09_a_reporter_result_observed_after_the_tick_began_is_refused_whole() {
     let launcher = stand_in("", &main);
     let scratch = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
-    let tick = Timestamp::now();
-    let mut store = Store::open(state.path(), "lane-1", FreshnessPolicy::RULED, tick)
+    let start = Timestamp::now();
+    let mut store = Store::open(state.path(), "lane-1", FreshnessPolicy::RULED, start)
         .unwrap()
         .0;
     let collector = ReporterCollector::new(settings(
@@ -1461,24 +1474,112 @@ fn f194_09_a_reporter_result_observed_after_the_tick_began_is_refused_whole() {
         guard: "uv-world-root".into(),
         physical_id: "lane_1".into(),
     };
-    coordinator.enqueue(&store, &root, Trigger::Manual, tick);
-    coordinator.tick(&mut store, tick);
+    coordinator.enqueue(&store, &root, Trigger::Manual, start);
+    coordinator.tick(&mut store, start);
     assert!(coordinator.is_active());
-
-    // Every later tick still carries the time taken before the run wrote.
-    let end = Instant::now() + Duration::from_secs(60);
-    while coordinator.is_active() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(100));
-        coordinator.tick(&mut store, tick);
+    RaceRig {
+        _target: target,
+        _launcher: launcher,
+        scratch,
+        _state: state,
+        store,
+        coordinator,
+        root,
     }
-    let current = store.projection().current.clone().unwrap();
-    let subject = current.subject(&root).expect("the root world");
-    let error = subject.error.as_ref().expect("refused, not observed");
-    assert_eq!(error.code, ObserverErrorCode::CollectionFailed, "{error:?}");
+}
+
+impl RaceRig {
+    /// The time a run-loop step takes before the Reporter writes, returned
+    /// once the Reporter has written its result and exited.
+    fn step_time_before_the_write(&self) -> Timestamp {
+        let before = Timestamp::now();
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let written = std::fs::read_dir(self.scratch.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|e| e.path().join(r"reports\latest.json").is_file());
+            if written || Instant::now() > end {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Let the stand-in exit after its write.
+        std::thread::sleep(Duration::from_millis(1_000));
+        before
+    }
+}
+
+/// F194-09, pinned (WO-B1-4-E; refused whole before): the tick that sees the
+/// Reporter's exit began before the Reporter wrote its rows (their
+/// `observed_at` is after that tick's time). That tick evaluates the result
+/// and delivers nothing; the next tick, whose time is taken after the
+/// evaluation as the run loop takes it, delivers it and commits: accepted,
+/// observed, no error.
+#[test]
+fn f194_09_a_reporter_result_observed_after_the_tick_began_is_delivered_on_the_next_tick() {
+    let mut rig = race_rig();
+    let before = rig.step_time_before_the_write();
+
+    let evaluating = rig.coordinator.tick(&mut rig.store, before);
     assert!(
-        error.detail.starts_with("collector outcome refused:") && error.detail.contains("is after"),
-        "{}",
-        error.detail
+        !evaluating
+            .iter()
+            .any(|n| matches!(n, crate::coordinator::Notice::BatchCompleted { .. })),
+        "evaluated, not delivered: {evaluating:?}"
     );
-    assert!(subject.last_success_at.is_none());
+    assert!(rig.coordinator.is_active());
+    let delivering = rig.coordinator.tick(&mut rig.store, Timestamp::now());
+    assert!(
+        delivering
+            .iter()
+            .any(|n| matches!(n, crate::coordinator::Notice::BatchCompleted { .. })),
+        "{delivering:?}"
+    );
+
+    let current = rig.store.projection().current.clone().unwrap();
+    let subject = current.subject(&rig.root).expect("the root world");
+    assert!(subject.error.is_none(), "{:?}", subject.error);
+    assert!(subject.last_success_at.is_some());
+    assert!(
+        subject
+            .installed
+            .as_ref()
+            .is_none_or(|fact| fact.as_of > before),
+        "the rows were observed after the evaluating tick began"
+    );
+}
+
+/// A stop between the evaluation and the delivery loses nothing silently:
+/// the held result is not committed and every subject of the batch is
+/// recorded by the interruption rule (`Coordinator::abort`:
+/// `ATTEMPT_INTERRUPTED`), and the attempt is closed (FAILED, as every
+/// interrupted batch's), never left RUNNING.
+#[test]
+fn a_stop_between_evaluation_and_delivery_records_the_interruption() {
+    use crate::state::model::AttemptOutcome;
+    let mut rig = race_rig();
+    let before = rig.step_time_before_the_write();
+    rig.coordinator.tick(&mut rig.store, before);
+    assert!(rig.coordinator.is_active(), "evaluated, held");
+
+    let notices = rig
+        .coordinator
+        .abort(&mut rig.store, "stop", Timestamp::now());
+    assert!(
+        notices
+            .iter()
+            .any(|n| matches!(n, crate::coordinator::Notice::BatchCompleted { .. })),
+        "{notices:?}"
+    );
+    let current = rig.store.projection().current.clone().unwrap();
+    let attempt = current.last_attempt.as_ref().expect("the attempt");
+    assert_eq!(attempt.outcome, AttemptOutcome::Failed);
+    let error = current
+        .subject(&rig.root)
+        .and_then(|s| s.error.as_ref())
+        .expect("recorded");
+    assert_eq!(error.code, ObserverErrorCode::AttemptInterrupted);
+    assert!(!rig.coordinator.is_active());
 }
