@@ -42,23 +42,22 @@
 // section header, name the classic files retired in AP-9a (251d37ed). They are
 // history for the line map, not code this page loads.
 
-// (retired AP-9a) runtime-launch-panel.js:31.
 export const RUNTIME_OPTIONS = ['vllm', 'tensorrt', 'ollama'];
 const HEAVY_RUNTIMES = ['vllm', 'tensorrt'];
-// (retired AP-9a) runtime-launch-overrides.js:16, :18.
+
 const PREVIEW_WITHOUT_SPEC_STATES = ['NOT_GENERATABLE', 'NOT_DEPLOYED'];
 const CANONICAL_OVERRIDE_KEYS = ['kv_cache_budget'];
-// (retired AP-9a) runtime-launch-panel.js:1103-1105; runtime-launch-overrides.js:145.
+
 export const RUNTIME_FEEDBACK_MS = 8000;
 export const RUNTIME_OVERRIDE_DEBOUNCE_MS = 300;
-// (retired AP-9a) runtime-launch-renderer.js:483.
+
 const REDEPLOY_BASE_TITLE = "Ship this client's whole profile bundle to its device";
 // (retired AP-9a) runtime-launch-panel.js:945-950 (the only confirmed action today).
 export const REDEPLOY_CONFIRM_TEXT = (slot) => `Redeploy the WHOLE profile bundle of ${slot} to its device?\n\n`
   + 'Every profile this client owns is regenerated and shipped as one '
   + 'bundle, replacing what the device holds. This is not a single-profile '
   + 'deploy and there is no per-profile option.';
-// (retired AP-9a) runtime-launch-panel.js:1024-1027.
+
 export const LISTING_RELOAD_FAILED_TEXT = 'The profile list could not be reloaded, so the deploy states below '
   + 'may be out of date. Press Refresh to try again.';
 // New wording (F185-20e ratified: a rejected ensureProfiles() is said, not swallowed).
@@ -225,7 +224,6 @@ function _hostPlatform() {
 
 // --- PURE helpers (transcribed) -------------------------------------------
 
-/** (retired AP-9a) runtime-launch-panel.js:337-343. */
 export function mapProfiles(dtos) {
   return (dtos || []).map(dto => ({
     ...dto,
@@ -234,20 +232,11 @@ export function mapProfiles(dtos) {
   }));
 }
 
-/** (retired AP-9a) runtime-launch-panel.js:1606-1612. */
-export function toSlotPrefix(slotId) {
-  if (typeof slotId !== 'string') return '?';
-  const m = slotId.match(/^(internal|external)_(\d+)$/);
-  if (!m) return slotId;
-  return `${m[1] === 'internal' ? 'I' : 'E'}${m[2]}`;
-}
 
-/** (retired AP-9a) runtime-launch-panel.js:1614-1616. */
 export function runtimeLabel(rt) {
   return rt === 'vllm' ? 'vLLM' : rt === 'tensorrt' ? 'TensorRT' : 'Ollama';
 }
 
-/** (retired AP-9a) runtime-launch-panel.js:1618-1645. */
 export function smartStateText(state) {
   switch (state.state) {
     // F185-78 (X-1): a stopped runtime is information, not a failure; the
@@ -272,7 +261,6 @@ export function smartStateText(state) {
   }
 }
 
-/** (retired AP-9a) runtime-launch-panel.js:1884-1898. */
 // The shared status shapes (components.css: healthy ● / pending ○ / stale ring /
 // offline ■ / unknown ◇ / info ▬), the same vocabulary as the System popover.
 const LAMP_STATUS = {
@@ -301,7 +289,6 @@ export function lampClass(state) {
   }
 }
 
-/** (retired AP-9a) runtime-launch-renderer.js:446-466. */
 export function activeProfileLabel(profileId, dto) {
   const id = profileId === null || profileId === undefined ? '' : String(profileId).trim();
   if (id === '(loading...)') return id;
@@ -316,7 +303,6 @@ export function activeProfileLabel(profileId, dto) {
   return parts.join(' · ');
 }
 
-/** (retired AP-9a) runtime-launch-renderer.js:472-480. */
 export function activeProfileTitle(dto) {
   const clean = (v) => (v === null || v === undefined ? '' : String(v).trim());
   const build = dto ? clean(dto.runtime_version) : '';
@@ -325,7 +311,6 @@ export function activeProfileTitle(dto) {
     .filter(Boolean).join(' · ');
 }
 
-/** (retired AP-9a) runtime-launch-overrides.js:27-41. */
 export function buildKvCacheBudgetChoices(ceiling, agentAllowed) {
   const cap = Number(ceiling);
   const allowed = Array.isArray(agentAllowed)
@@ -373,7 +358,6 @@ export function profileOptions(profiles, selectedProfile, runtimeId) {
   });
 }
 
-/** (retired AP-9a) runtime-launch-renderer.js:268-279. */
 export function controlReadinessText(control, readiness) {
   const c = control ? String(control) : 'UNKNOWN';
   const r = readiness ? String(readiness) : 'UNKNOWN';
@@ -461,7 +445,6 @@ export function classifyBundleSignal(profiles, slot) {
   };
 }
 
-/** (retired AP-9a) runtime-launch-panel.js:332-335. */
 function _deployValue(state) {
   if (state === null || state === undefined) return 'no deploy axis';
   return String(state);
@@ -519,7 +502,6 @@ export function profileChangeMessages(change, slots) {
   return out;
 }
 
-/** (retired AP-9a) runtime-launch-panel.js:687-709. */
 export function commandFailureText(verb, error) {
   const detail = error && error.detail ? error.detail : null;
   if (error && error.status === 409) {
@@ -1092,7 +1074,6 @@ export function createRuntimeView({
     _paintCachedFeedback();
   }
 
-
   function _say(slot, rt, o) {
     showFeedback(slot, rt, o.level, o.text, o.title || '', { outcome: o.kind });
   }
@@ -1107,7 +1088,6 @@ export function createRuntimeView({
       if (entry.sticky && p.now() - entry.shownAt >= RUNTIME_FEEDBACK_MS && !_profileImbalance(entry.slot)) _expireFeedback(entry);
     }
   }
-
 
   function _announceProfileChange() {                        // :228-247 (build marker: app/entry.js)
     if (typeof store.getProfileChange !== 'function') return;
@@ -1821,10 +1801,6 @@ export function createRuntimeView({
     if (_active() && rendered) _updateButtonStates();      // disabled + '…' while in flight
   }
 
-  function _end(name) {
-    busy.delete(name);
-    if (_active() && rendered) _updateButtonStates();      // re-enabled on settle
-  }
 
   /**
    * Run one command: gate first, then exactly one call, typed outcome, settle.

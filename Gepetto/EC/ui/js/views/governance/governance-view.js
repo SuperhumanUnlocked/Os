@@ -1,7 +1,6 @@
 // No fetch, no storage, no window/document globals. Final-path Governance view (D2 port).
 //
-// WHY: the classic panel this view replaced ((retired AP-9a)
-// (retired AP-9a) panels/governance-panel.js) trusted HTTP success. It asked for 200 rows from
+// WHY: HTTP success alone is insufficient. A previous implementation asked for 200 rows from
 // an endpoint that caps at 100 and treated the capped list as complete
 // (F185-01), dropped a card the moment approve/reject answered 2xx whatever
 // the typed outcome said (F185-02), showed a gate refusal or a 404 as
@@ -18,8 +17,8 @@
 //     is marked, never removed by the action itself, and the re-read decides;
 //   - an unconfirmed outcome is worded from HTTP status + reason, never as
 //     success.
-// Timers start synchronously on a current activation and every await
-// re-checks isCurrent() before touching DOM, state or timers. PendingReconcile
+// Timers start synchronously on a current activation; asynchronous reads
+// guard that activation, while authorized outcomes survive tab changes. PendingReconcile
 // (the panels/reconcile-pending.js ES module) comes in as a port, passed by
 // app/factories.js; clients, timers, clock, confirm and the Access status come
 // in as ports too.
@@ -44,14 +43,12 @@ import {
 import { outcomeMarker, OUTCOME_BADGE_STATUS } from '../../shared/outcome-wording.js';
 import { classifyWriteAction, classifySessionAction } from './action-outcomes.js';
 
-// (retired AP-9a) governance-panel.js:87-96.
 export const GOVERNANCE_PENDING_POLL_MS = 2000;
 export const GOVERNANCE_SESSIONS_POLL_MS = 30000;
-// (retired AP-9a) governance-panel.js:1135, :924.
+
 const TOAST_MS = 3000;
 const GRANT_FEEDBACK_MS = 8000;
 
-// (retired AP-9a) governance-panel.js:677-682.
 export const GRANT_MODE_LABELS = {
   '': 'Not granted',
   auto: 'Auto',
@@ -83,7 +80,6 @@ export function grantModeOptions(cluster, modes, current = '') {
   return offered;
 }
 
-// (retired AP-9a) governance-panel.js:690-695.
 export function grantModeHelp(ttl) {
   const session = ttl
     ? `Session = an operator-approved session (valid ${ttl})`
@@ -282,10 +278,6 @@ export function createGovernanceView({
     if (node && node.parentNode) node.parentNode.removeChild(node);
   }
 
-  function _clear(node) {
-    while (node.firstChild) node.removeChild(node.firstChild);
-  }
-
   function formatTime(isoString) {
     // (retired AP-9a) governance-panel.js:1091-1102 (clock from the platform).
     if (!isoString) return '-';
@@ -298,7 +290,6 @@ export function createGovernanceView({
   }
 
   function formatDate(dateStr) {
-    // (retired AP-9a) governance-panel.js:1104-1113.
     if (!dateStr) return '-';
     const date = new Date(dateStr);
     if (isNaN(date.getTime())) return dateStr;
@@ -306,7 +297,6 @@ export function createGovernanceView({
   }
 
   function showToast(message, type = 'success') {
-    // (retired AP-9a) governance-panel.js:1125-1136.
     overlays.forEach((node) => { if (node.id === 'toast') { _detach(node); overlays.delete(node); } });
     const toast = _el('div', { id: 'toast', className: 'os-toast', text: message });
     _setData(toast, 'status', type === 'success' ? 'healthy' : 'offline');
@@ -405,7 +395,6 @@ export function createGovernanceView({
     el.content.appendChild(clients.section);
     el.root.appendChild(el.content);
 
-    // (retired AP-9a) governance-panel.js:150-156.
     el.offline = _el('div', { className: 'governance-content' });
     const offlineLine = _el('p', {
       className: 'governance-error os-callout', text: 'Access Service is offline. Governance panel unavailable.',
@@ -416,7 +405,6 @@ export function createGovernanceView({
     el.root.appendChild(el.offline);
     root.appendChild(el.root);
 
-    // (retired AP-9a) governance-panel.js:59-83, :194-197: view-owned listeners.
     _on(el.refresh, 'click', () => { refreshPending(); });
     _on(el.pendingOpen, 'click', () => openActivity('pending'));
     _on(el.sessionsOpen, 'click', () => openActivity('sessions'));
@@ -706,7 +694,7 @@ export function createGovernanceView({
   }
 
   function handlePreview(key) {
-    // (retired AP-9a) governance-panel.js:539-548: the staged projection, no fetch.
+
     const item = cards.get(key);
     if (!item) return;
     showPreviewModal(item.preview, item.id, item.summary, item.preview_truncated);
@@ -783,9 +771,7 @@ export function createGovernanceView({
     show(); dismiss.focus?.();
   }
 
-
   function showPreviewModal(content, requestId, targetPath, truncated) {
-    // (retired AP-9a) governance-panel.js:550-595.
     const { modal, close, show } = _modal('preview-modal');
     modal.innerHTML = `
       <div class="preview-modal-content os-card os-card-floating">
@@ -852,7 +838,6 @@ export function createGovernanceView({
       setSessionContent('<p class="os-callout" data-status="offline">Error loading sessions</p>');
     }
   }
-
 
   function _paintSessionsCount(text, completeness) {
     el.sessionsCount.textContent = text;
@@ -925,7 +910,6 @@ export function createGovernanceView({
     if (restoreFocus) Array.from(el.clients.querySelectorAll?.('[data-select-client]') || [])
       .find((n) => n.dataset.selectClient === selectedClientId)?.focus?.({ preventScroll: true });
   }
-
 
   function renderClientCard(client, vocabulary) {
     const slot = client.client_id;

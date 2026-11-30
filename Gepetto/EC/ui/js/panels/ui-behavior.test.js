@@ -3479,7 +3479,7 @@ test('AP-X-2b-2 chat: Copy and Send are glyph icon buttons whose words stay thei
   assert.deepEqual(f.timers.copied, ['done']);
 });
 
-test('AP-X-2b-2 chat: English budget label and help (F185-72); the composer is the shared pill; no new storage, read or timer', async () => {
+test('AP-X-2b-2 chat: English budget label and help (F185-72); the composer is the shared Focus surface; no new storage, read or timer', async () => {
   const f = await chatViewFixture();
   f.view.mount(f.dom.root);
   f.view.activate({ isCurrent: () => true });

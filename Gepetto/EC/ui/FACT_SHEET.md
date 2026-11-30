@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-202 AP-7B (uiBuild `2026-11-30.5`)
+**Describes Code Version:** BL-202 AP-X-4 (uiBuild `2026-11-30.6`)
 **Last Updated:** 2026-11-30
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-11-30.5`; the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-11-30.6`; the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -893,10 +893,10 @@ Gepetto\bin\gepetto.cmd start
 
 | # | Test | Expected |
 |---|------|----------|
-| 1 | Open Workbench | three tabs, no boot-error line, zero console errors |
+| 1 | Open Workbench | five navigation entries, no boot-error line, zero console errors |
 | 2 | Chat | send through M2, the response renders with telemetry |
 | 3 | Tab switch | view state kept; a pending send keeps running |
-| 4 | RuntimeLaunch | runtime cards render; profile select works |
+| 4 | RuntimeLaunch | selected client workspace renders; client/profile selection works |
 | 5 | Start/Stop | lamp transitions; Start refused for an undeployed profile |
 | 6 | Governance | pending requests, sessions, client settings |
 | 7 | Pending badge | count / `N+` / `?`; click opens Governance |
@@ -934,4 +934,4 @@ radius tokens. Pressed shared buttons retain their normal 1px displacement;
 under prefers-reduced-motion: reduce, components.css suppresses that transform
 while retaining nonmoving pressed, focus, disabled and busy feedback. Home source, geometry and material definitions are unchanged.
 Source/Node checks do not establish measured browser geometry, contrast or visual
-acceptance; PL running-browser review remains required at Checkpoint I.
+acceptance; outstanding final browser qualification remains required.
