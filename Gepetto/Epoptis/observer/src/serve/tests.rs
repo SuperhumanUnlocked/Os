@@ -142,6 +142,7 @@ fn committed_store(dir: &std::path::Path) -> Store {
                     source_identity: None,
                     rows: Vec::new(),
                     world_checks: None,
+                    database_rows: Vec::new(),
                 }),
             )
         })

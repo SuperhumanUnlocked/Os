@@ -1,0 +1,301 @@
+{
+ "binding": {
+  "active_store_root": "D:\\Gepetto_Os\\Gepetto\\var\\data",
+  "environment_id": "lane_1",
+  "generation_id": null,
+  "kind": "development",
+  "release_id": null,
+  "source_commit": "1a816882e83c4845add8c456ff9558516e0d1c2e",
+  "source_content_digest": "sha256:a386253c22ff338d175298276932df58b69e46292cf430f2e4b7a973dfa46be5",
+  "source_dirty": true,
+  "source_kind": "development",
+  "source_root": "D:\\Gepetto_Os",
+  "state_root": "D:\\Gepetto_Os\\Gepetto\\var\\data"
+ },
+ "environment_id": "lane_1",
+ "failure": null,
+ "finished_at": "2026-11-30T12:22:27.101525+00:00",
+ "guard": "database",
+ "refusal": null,
+ "schema": "gepetto.database-guard.result",
+ "schema_version": 1,
+ "started_at": "2026-11-30T12:22:26.466551+00:00",
+ "status": "EVALUATED",
+ "stores": [
+  {
+   "backup": {
+    "adjuncts_not_covered": [],
+    "detail": "",
+    "foreign": 0,
+    "locations": [
+     {
+      "count": 0,
+      "kind": "database_snapshot",
+      "newest_age_s": null,
+      "newest_time": null,
+      "state": "empty",
+      "truncated": 0,
+      "unrecognized": 0
+     },
+     {
+      "count": 0,
+      "kind": "partial_export",
+      "newest_age_s": null,
+      "newest_time": null,
+      "state": "absent",
+      "truncated": 0,
+      "unrecognized": 0
+     }
+    ],
+    "policy": "not_declared",
+    "receipts": "not_applicable",
+    "restore_evidence": "none recorded",
+    "retained_generations": 0
+   },
+   "conformity": "CONFORMS",
+   "error": null,
+   "extraction_truncated": false,
+   "health": {
+    "detail": "read",
+    "reachable": true,
+    "readable": true
+   },
+   "identity": {
+    "file_id": 94575592175060293,
+    "modified_ns": 1796041346464058800,
+    "size": 61440,
+    "volume": 17729686738252587219
+   },
+   "observed_at": "2026-11-30T12:22:26.955433+00:00",
+   "path": "D:\\Gepetto_Os\\Gepetto\\var\\data\\registry\\registry.db",
+   "presence": "expected_present",
+   "reference": {
+    "artifact": "Gepetto/EC/registry/seeds/registry_baseline.json",
+    "artifact_sha256": "sha256:3ea229f6f6bf320991f825b9dff8d77ee2a00bdd499aa0baf624a99df84640c9",
+    "binding_differences": [],
+    "binding_keys": [],
+    "changed": [],
+    "detail": "0 missing, 0 extra, 0 changed key(s); 0 binding difference(s)",
+    "extra_keys": [],
+    "missing_keys": [],
+    "status": "not_declared",
+    "truncated": 0,
+    "unknown": null
+   },
+   "role": "registry",
+   "schema": {
+    "compared_to_version": 13,
+    "conformity": "conforming",
+    "declared_version": 13,
+    "detail": "conforming",
+    "differences": [],
+    "identity": "ok",
+    "observed_version": 13,
+    "truncated": 0,
+    "unknown": null,
+    "version": "equal"
+   }
+  },
+  {
+   "backup": {
+    "adjuncts_not_covered": [],
+    "detail": "",
+    "foreign": 0,
+    "locations": [
+     {
+      "count": 0,
+      "kind": "database_snapshot",
+      "newest_age_s": null,
+      "newest_time": null,
+      "state": "absent",
+      "truncated": 0,
+      "unrecognized": 0
+     }
+    ],
+    "policy": "not_declared",
+    "receipts": "not_applicable",
+    "restore_evidence": "none recorded",
+    "retained_generations": 0
+   },
+   "conformity": "CONFORMS",
+   "error": null,
+   "extraction_truncated": false,
+   "health": {
+    "detail": "read",
+    "reachable": true,
+    "readable": true
+   },
+   "identity": {
+    "file_id": 107523441103750492,
+    "modified_ns": 1796041346450228300,
+    "size": 36864,
+    "volume": 17729686738252587219
+   },
+   "observed_at": "2026-11-30T12:22:27.002342+00:00",
+   "path": "D:\\Gepetto_Os\\Gepetto\\var\\data\\governance\\governance.db",
+   "presence": "expected_present",
+   "reference": {
+    "artifact": "Gepetto/MK/governance/seeds/governance_baseline.json",
+    "artifact_sha256": "sha256:ce3c3fc6eb9737e8bbc8343d20d7952a4e069eb09910c689afd986450c2758f3",
+    "binding_differences": [],
+    "binding_keys": [
+     "internal_0"
+    ],
+    "changed": [],
+    "detail": "0 missing, 0 extra, 0 changed key(s); 0 binding difference(s)",
+    "extra_keys": [],
+    "missing_keys": [],
+    "status": "conforms",
+    "truncated": 0,
+    "unknown": null
+   },
+   "role": "governance",
+   "schema": {
+    "compared_to_version": 7,
+    "conformity": "conforming",
+    "declared_version": 7,
+    "detail": "conforming",
+    "differences": [],
+    "identity": "ok",
+    "observed_version": 7,
+    "truncated": 0,
+    "unknown": null,
+    "version": "equal"
+   }
+  },
+  {
+   "backup": {
+    "adjuncts_not_covered": [],
+    "detail": "",
+    "foreign": 0,
+    "locations": [
+     {
+      "count": 0,
+      "kind": "database_snapshot",
+      "newest_age_s": null,
+      "newest_time": null,
+      "state": "absent",
+      "truncated": 0,
+      "unrecognized": 0
+     }
+    ],
+    "policy": "not_declared",
+    "receipts": "not_applicable",
+    "restore_evidence": "none recorded",
+    "retained_generations": 0
+   },
+   "conformity": "UNKNOWN",
+   "error": {
+    "code": "acquisition_failed",
+    "detail": "unreadable: SQLITE_NOTADB: file is not a database"
+   },
+   "extraction_truncated": false,
+   "health": {
+    "detail": "unreadable: SQLITE_NOTADB: file is not a database",
+    "reachable": true,
+    "readable": false
+   },
+   "identity": {
+    "file_id": 42221246506878403,
+    "modified_ns": 1796041346466195400,
+    "size": 960,
+    "volume": 17729686738252587219
+   },
+   "observed_at": "2026-11-30T12:22:27.052634+00:00",
+   "path": "D:\\Gepetto_Os\\Gepetto\\var\\data\\access\\access.db",
+   "presence": "expected_present",
+   "reference": {
+    "artifact": null,
+    "artifact_sha256": null,
+    "binding_differences": [],
+    "binding_keys": [],
+    "changed": [],
+    "detail": "the owner declares no reference artifact",
+    "extra_keys": [],
+    "missing_keys": [],
+    "status": "not_declared",
+    "truncated": 0,
+    "unknown": null
+   },
+   "role": "access",
+   "schema": {
+    "compared_to_version": null,
+    "conformity": "unknown",
+    "declared_version": 6,
+    "detail": "unreadable: SQLITE_NOTADB: file is not a database",
+    "differences": [],
+    "identity": null,
+    "observed_version": null,
+    "truncated": 0,
+    "unknown": "acquisition_failed",
+    "version": null
+   }
+  },
+  {
+   "backup": {
+    "adjuncts_not_covered": [],
+    "detail": "",
+    "foreign": 0,
+    "locations": [
+     {
+      "count": 0,
+      "kind": "database_snapshot",
+      "newest_age_s": null,
+      "newest_time": null,
+      "state": "absent",
+      "truncated": 0,
+      "unrecognized": 0
+     }
+    ],
+    "policy": "not_declared",
+    "receipts": "not_applicable",
+    "restore_evidence": "none recorded",
+    "retained_generations": 0
+   },
+   "conformity": "CONFORMS",
+   "error": null,
+   "extraction_truncated": false,
+   "health": {
+    "detail": "read",
+    "reachable": true,
+    "readable": true
+   },
+   "identity": {
+    "file_id": 132011764077577773,
+    "modified_ns": 1796041346438246500,
+    "size": 131072,
+    "volume": 17729686738252587219
+   },
+   "observed_at": "2026-11-30T12:22:27.101500+00:00",
+   "path": "D:\\Gepetto_Os\\Gepetto\\var\\data\\assessment\\assessment.db",
+   "presence": "expected_present",
+   "reference": {
+    "artifact": null,
+    "artifact_sha256": null,
+    "binding_differences": [],
+    "binding_keys": [],
+    "changed": [],
+    "detail": "the owner declares no reference artifact",
+    "extra_keys": [],
+    "missing_keys": [],
+    "status": "not_declared",
+    "truncated": 0,
+    "unknown": null
+   },
+   "role": "assessment",
+   "schema": {
+    "compared_to_version": 7,
+    "conformity": "conforming",
+    "declared_version": 7,
+    "detail": "conforming",
+    "differences": [],
+    "identity": "ok",
+    "observed_version": 7,
+    "truncated": 0,
+    "unknown": null,
+    "version": "equal"
+   }
+  }
+ ],
+ "stores_truncated": 0
+}

@@ -20,6 +20,10 @@ observes. Reading identity, integrity and backup evidence comes in later slices.
 - **AP B1-3, backup and recovery evidence** (`backup.py`): per store, the
   snapshots, exports, retained generations and receipt records the owners'
   own locations hold, from file metadata and records only; plus basic health.
+- **AP B1-4, the result contract** (`result.py`, `__main__.py`): one typed
+  document per observation of the own instance's stores, written atomically
+  for the Observer, which reads it with closed types (`report::database` in
+  the Observer; the Observer does not launch it yet).
 
 ## Import rule (PL ruling 2026-11-29)
 
@@ -563,6 +567,53 @@ operation), `schema_version`, `integrity`, `integrity_source`.
   `None` when it was not attempted).
 
 It is derived from those two only: no integrity verdict.
+
+## Result document (`result.py`) and entry (`__main__.py`)
+
+`result.collect(environment_id, machine_config, *, clock)` returns one document;
+`result.write(document, directory)` writes it as `database-result.json`
+(temporary file in the same directory, fsync, `os.replace`).
+
+- **Header:** `schema` `gepetto.database-guard.result`, `schema_version` 1,
+  `guard` `database`, `status` `EVALUATED` | `REFUSED` | `FAILED`,
+  `environment_id`, `started_at` / `finished_at` (ISO 8601 UTC),
+  `stores_truncated` (0: the registry bounds the stores).
+- **`binding`:** `environment_id`, `kind`, `source_root`, `source_kind`,
+  `source_commit`, `source_content_digest`, `source_dirty`, `state_root`,
+  `active_store_root`, `release_id`, `generation_id`; `null` when refused or
+  failed before a binding.
+- **Refused or failed is a typed document,** never only an exit code:
+  `InventoryRefused` → `REFUSED` with `refusal {code, detail}`; any other
+  exception (an `InventoryFailure`, an unforeseen error while observing) →
+  `FAILED` with `failure {code, detail}` (detail at most 2000 characters). Both
+  carry no stores.
+- **`stores[]`** (EVALUATED, declared roles only): `role`, `path`, `presence`,
+  `identity {volume, file_id, size, modified_ns}`, its own `observed_at`,
+  `conformity` (`DRIFT` when the schema is nonconforming or the reference
+  drifts, `UNKNOWN` when either is not established, else `CONFORMS`; backup
+  evidence never decides it), `schema`, `reference`, `backup`, `health`
+  (`reachable`, `readable`, `detail`), `extraction_truncated`, `error`.
+  Every inner list is bounded by its producer and carries its own truncation
+  count.
+- **`error`** is set exactly when the store could not be read: an inventory
+  classification `unknown`, or a present store whose acquisition failed or did
+  not run. `expected_missing` is a fact, with no error.
+- **One size limit,** `MAX_RESULT_BYTES` = 256 KiB: `encode` / `write` refuse a
+  larger document (`ResultTooLarge`, nothing written) and the Observer checks
+  the size before it parses. The bound: four stores, each with at most 64
+  schema differences and 3 × 64 reference keys at about 150 bytes, is about
+  160 KiB; the real Lane 1 document is a few KiB.
+
+`python -m Gepetto.Epoptis.database_reporting --environment <id>
+--machine-config <file> --output-dir <dir>` (all required). Exit codes
+(`result.EXIT`): 0 evaluated; 2 usage (argparse); 3 the binding was refused (a
+REFUSED document was written); 4 a failure (a FAILED document was written when
+the directory took one; an oversized or unwritable result is replaced by a
+FAILED document). The acquisition bounds are unchanged.
+
+`tests/test_result.py` runs the entry in process on synthetic lanes and keeps
+the Observer's fixture (`observer/src/collector/fixtures/database-result.json`)
+the shape the collector writes.
 
 ## Limits
 

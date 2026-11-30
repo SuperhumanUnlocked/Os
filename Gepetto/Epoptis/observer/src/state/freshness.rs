@@ -8,10 +8,15 @@
 //! STALE when it is dirty, its facts are historical, or its `latest` expired;
 //! FRESH otherwise. Freshness never touches conformity: an expired `latest`
 //! makes the subject STALE, never DRIFT.
+//!
+//! The Database Guard's subject is judged by its rows, each evaluated in
+//! `batch::advance` (no time expiry, as local facts): UNKNOWN when no row has
+//! facts, FRESH when every row is FRESH and the subject is neither dirty nor
+//! historical, else STALE.
 
 use std::time::Duration;
 
-use super::model::{Fact, Freshness, SourceKind, Subject};
+use super::model::{DATABASE_GUARD, Fact, Freshness, SourceKind, Subject};
 use crate::timestamp::Timestamp;
 
 const DAY: u64 = 86_400;
@@ -50,6 +55,9 @@ impl FreshnessPolicy {
     /// A subject without facts of its own (the host subject) is judged by the
     /// facts of its dependency rows.
     pub fn subject(&self, subject: &Subject, now: Timestamp) -> Freshness {
+        if subject.guard == DATABASE_GUARD {
+            return database_subject(subject);
+        }
         let mut facts: Vec<&Fact> = [&subject.installed, &subject.declared, &subject.latest]
             .into_iter()
             .flatten()
@@ -74,5 +82,19 @@ impl FreshnessPolicy {
         } else {
             Freshness::Fresh
         }
+    }
+}
+
+fn database_subject(subject: &Subject) -> Freshness {
+    let rows = &subject.database_rows;
+    if rows.iter().all(|row| row.observed_at.is_none()) {
+        Freshness::Unknown
+    } else if subject.dirty
+        || subject.historical
+        || rows.iter().any(|row| row.freshness != Freshness::Fresh)
+    {
+        Freshness::Stale
+    } else {
+        Freshness::Fresh
     }
 }

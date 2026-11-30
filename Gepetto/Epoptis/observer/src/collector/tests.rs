@@ -1226,3 +1226,140 @@ fn holder_child() {
         std::thread::sleep(Duration::from_secs(3_600));
     }
 }
+
+// --- The Database Guard's result document ------------------------------------
+
+const DATABASE_FIXTURE: &str = include_str!("fixtures/database-result.json");
+
+fn database_expected() -> report::database::Expected<'static> {
+    report::database::Expected {
+        environment_id: "lane_1",
+        root: r"D:\Gepetto_Os",
+        started: Timestamp::parse("2026-11-30T12:22:26.000Z").unwrap(),
+        finished: Timestamp::parse("2026-11-30T12:22:28.000Z").unwrap(),
+    }
+}
+
+/// The collector's real document (a synthetic lane, one store unreadable)
+/// parses, and maps to one Observed outcome: a row per store, the unreadable
+/// one without observed facts, UNKNOWN, with its error; the others with their
+/// verdict and observation time.
+#[test]
+fn a_database_result_is_read_and_mapped_per_store() {
+    let now = Timestamp::parse("2026-11-30T12:23:00.000Z").unwrap();
+    let document = report::database::parse(DATABASE_FIXTURE.as_bytes(), &database_expected())
+        .expect("the collector's document parses");
+    let Outcome::Observed(facts) = mapping::database_outcome(&document, now) else {
+        panic!("an EVALUATED document is Observed");
+    };
+    let rows: Vec<(&str, Conformity, bool, bool)> = facts
+        .database_rows
+        .iter()
+        .map(|r| {
+            (
+                r.role.as_str(),
+                r.conformity,
+                r.observed_at.is_some(),
+                r.error.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("registry", Conformity::Conforms, true, false),
+            ("governance", Conformity::Conforms, true, false),
+            ("access", Conformity::Unknown, false, true),
+            ("assessment", Conformity::Conforms, true, false),
+        ]
+    );
+    assert!(facts.installed.is_none() && facts.rows.is_empty() && facts.world_checks.is_none());
+    let binding = &facts.database_rows[0].binding;
+    assert!(
+        binding.starts_with("lane_1|sha256:")
+            && facts.database_rows.iter().all(|r| &r.binding == binding)
+    );
+}
+
+/// A document is rejected whole, as the Reporter's is: oversized (before it is
+/// parsed), malformed, of another shape, schema, version or guard, of another
+/// environment or root (foreign), a role twice (duplicate), outside the run,
+/// or with an inconsistent status. A REFUSED one is no facts: an Observer error.
+#[test]
+fn a_database_result_is_rejected_whole_or_refused_without_facts() {
+    let expected = database_expected();
+    let doc = || -> serde_json::Value { serde_json::from_str(DATABASE_FIXTURE).unwrap() };
+    let mut oversized = DATABASE_FIXTURE.as_bytes().to_vec();
+    oversized.resize(report::database::MAX_RESULT_BYTES + 1, b' ');
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("oversized", oversized),
+        ("malformed", b"{\"schema\": ".to_vec()),
+        ("unknown key", {
+            let mut d = doc();
+            d["extra"] = 1.into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("version", {
+            let mut d = doc();
+            d["schema_version"] = 2.into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("guard", {
+            let mut d = doc();
+            d["guard"] = "dependency".into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("foreign environment", {
+            let mut d = doc();
+            d["environment_id"] = "lane_2".into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("foreign root", {
+            let mut d = doc();
+            d["binding"]["source_root"] = r"D:\Elsewhere".into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("duplicate role", {
+            let mut d = doc();
+            let first = d["stores"][0].clone();
+            d["stores"].as_array_mut().unwrap().push(first);
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("outside the run", {
+            let mut d = doc();
+            d["finished_at"] = "2026-11-30T13:00:00+00:00".into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("refused with stores", {
+            let mut d = doc();
+            d["status"] = "REFUSED".into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("unknown store without error", {
+            let mut d = doc();
+            d["stores"][2]["presence"] = "unknown".into();
+            d["stores"][2]["error"] = serde_json::Value::Null;
+            serde_json::to_vec(&d).unwrap()
+        }),
+    ];
+    for (what, bytes) in cases {
+        assert!(
+            report::database::parse(&bytes, &expected).is_err(),
+            "{what} must be rejected"
+        );
+    }
+
+    let mut refused = doc();
+    refused["status"] = "REFUSED".into();
+    refused["binding"] = serde_json::Value::Null;
+    refused["stores"] = serde_json::json!([]);
+    refused["refusal"] = serde_json::json!({"code": "GENERATION_FROZEN", "detail": "frozen"});
+    let document =
+        report::database::parse(&serde_json::to_vec(&refused).unwrap(), &expected).unwrap();
+    let now = Timestamp::parse("2026-11-30T12:23:00.000Z").unwrap();
+    let Outcome::Unobserved(error) = mapping::database_outcome(&document, now) else {
+        panic!("a REFUSED document carries no facts");
+    };
+    assert_eq!(error.code, ObserverErrorCode::CollectionFailed);
+    assert!(error.detail.contains("GENERATION_FROZEN"));
+}

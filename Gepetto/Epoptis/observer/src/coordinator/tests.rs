@@ -50,6 +50,7 @@ fn facts(at: Timestamp) -> Outcome {
         source_identity: None,
         rows: Vec::new(),
         world_checks: None,
+        database_rows: Vec::new(),
     })
 }
 

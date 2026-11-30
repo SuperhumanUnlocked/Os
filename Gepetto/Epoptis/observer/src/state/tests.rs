@@ -74,6 +74,7 @@ fn observed(installed: &str, declared: &str, conformity: Conformity, as_of: Time
         source_identity: None,
         rows: Vec::new(),
         world_checks: None,
+        database_rows: Vec::new(),
     })
 }
 
@@ -468,12 +469,12 @@ fn unloadable_state_pauses_untouched_until_rebuild_state() {
     }
 }
 
-/// The previous schema is no pause: a schema-3 `current.json` (no
-/// `world_checks`) is read as it is and untouched, and the next commit writes
-/// schema 4; `rebuild-state` writes schema 4; a schema-3 document that carries
-/// `world_checks` is not one, and pauses.
+/// The previous schemas are no pause: a schema-3 (no `world_checks`) or
+/// schema-4 `current.json` is read as it is and untouched, keeps its facts,
+/// and the next commit writes the current schema; `rebuild-state` writes it
+/// too; a schema-3 document that carries `world_checks` is not one, and pauses.
 #[test]
-fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
+fn a_previous_schema_state_is_read_and_upgraded_by_the_next_commit() {
     let source = tempfile::tempdir().unwrap();
     let (mut store, _) = open(source.path(), at(0));
     store.begin(&select(&["a"]), at(0)).unwrap();
@@ -487,11 +488,11 @@ fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
         )
         .unwrap();
     drop(store);
-    let schema_3 = |keep_checks: bool| {
+    let previous = |version: u32, keep_checks: bool| {
         let mut doc: Value =
             serde_json::from_slice(&std::fs::read(source.path().join(CURRENT_FILE)).unwrap())
                 .unwrap();
-        doc["schema_version"] = 3.into();
+        doc["schema_version"] = version.into();
         for subject in doc["subjects"].as_array_mut().unwrap() {
             let subject = subject.as_object_mut().unwrap();
             if keep_checks {
@@ -502,6 +503,7 @@ fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
         }
         serde_json::to_string_pretty(&doc).unwrap() + "\n"
     };
+    let schema_3 = |keep_checks: bool| previous(3, keep_checks);
     let schema_of = |dir: &Path| -> Value {
         let doc: Value =
             serde_json::from_slice(&std::fs::read(dir.join(CURRENT_FILE)).unwrap()).unwrap();
@@ -528,8 +530,48 @@ fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
             text
         );
         store.begin(&select(&["a"]), at(1)).unwrap();
-        assert_eq!(schema_of(dir.path()), 4, "the next commit writes schema 4");
+        assert_eq!(
+            schema_of(dir.path()),
+            SCHEMA_VERSION,
+            "the next commit writes the current schema"
+        );
         assert_eq!(on_disk(dir.path()).schema_version, SCHEMA_VERSION);
+    }
+
+    // Schema 4 (with world_checks): read as it is, every Dependency fact kept.
+    let four = tempfile::tempdir().unwrap();
+    let text = previous(4, false);
+    std::fs::write(four.path().join(CURRENT_FILE), &text).unwrap();
+    {
+        let (mut store, report) = open(four.path(), at(1));
+        assert_eq!(report, OpenReport::default());
+        let before = current_of(&store);
+        assert_eq!(before.schema_version, 4);
+        assert_eq!(
+            subject(&before, "a").installed,
+            subject(&on_disk(source.path()), "a").installed
+        );
+        store.begin(&select(&["b"]), at(1)).unwrap();
+        let after = on_disk(four.path());
+        assert_eq!(after.schema_version, SCHEMA_VERSION);
+        let (old, new) = (subject(&before, "a"), subject(&after, "a"));
+        assert_eq!(
+            (
+                &old.installed,
+                &old.declared,
+                &old.latest,
+                &old.conformity,
+                &old.rows
+            ),
+            (
+                &new.installed,
+                &new.declared,
+                &new.latest,
+                &new.conformity,
+                &new.rows
+            )
+        );
+        assert!(new.database_rows.is_empty());
     }
 
     let with_checks = tempfile::tempdir().unwrap();
@@ -546,8 +588,8 @@ fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
     rebuild_state(rebuilt.path(), INSTANCE, at(2)).unwrap();
     assert_eq!(
         schema_of(rebuilt.path()),
-        4,
-        "rebuild-state writes schema 4"
+        SCHEMA_VERSION,
+        "rebuild-state writes the current schema"
     );
 }
 
@@ -828,4 +870,330 @@ fn crash_child() {
             at(5),
         )
         .expect("child complete");
+}
+
+// --- The Database Guard's subject (state schema 5) --------------------------
+
+fn db_key() -> SubjectKey {
+    SubjectKey {
+        guard: DATABASE_GUARD.into(),
+        physical_id: "D:/lane-1".into(),
+    }
+}
+
+fn db_select() -> Vec<SubjectDescriptor> {
+    vec![SubjectDescriptor {
+        key: db_key(),
+        host_id: "host-a".into(),
+        environment_aliases: vec!["lane-1".into()],
+        client_refs: None,
+    }]
+}
+
+/// A store row as the mapping produces it: read (`observed_at` set) with a
+/// verdict, or failed (no observed facts, UNKNOWN, an error).
+fn db_row(
+    role: &str,
+    conformity: Option<Conformity>,
+    binding: &str,
+    file_id: u64,
+    at_: Timestamp,
+) -> DatabaseRow {
+    DatabaseRow {
+        role: role.into(),
+        path: format!("D:/lane-1/var/data/{role}/{role}.db"),
+        presence: StorePresence::ExpectedPresent,
+        identity: Some(StoreIdentity {
+            volume: 7,
+            file_id,
+            size: 4096,
+            modified_ns: 1,
+        }),
+        binding: binding.into(),
+        observed_at: conformity.map(|_| at_),
+        freshness: Freshness::Unknown,
+        historical: false,
+        conformity: conformity.unwrap_or(Conformity::Unknown),
+        schema: None,
+        reference: None,
+        backup: None,
+        health: None,
+        extraction_truncated: false,
+        error: conformity.is_none().then(|| DatabaseError {
+            code: "acquisition_failed".into(),
+            detail: "busy".into(),
+        }),
+    }
+}
+
+fn db_observed(rows: Vec<DatabaseRow>) -> Outcome {
+    Outcome::Observed(ObservedFacts {
+        installed: None,
+        declared: None,
+        latest: None,
+        conformity: Conformity::Unknown,
+        source_identity: None,
+        rows: Vec::new(),
+        world_checks: None,
+        database_rows: rows,
+    })
+}
+
+fn db_commit(store: &mut Store, outcome: Outcome, now: Timestamp) -> Current {
+    store.begin(&db_select(), now).unwrap();
+    store.complete(&[(db_key(), outcome)], now).unwrap();
+    current_of(store)
+}
+
+fn db_rows(
+    current: &Current,
+) -> Vec<(String, Conformity, Freshness, bool, Option<Timestamp>, bool)> {
+    current
+        .subject(&db_key())
+        .unwrap()
+        .database_rows
+        .iter()
+        .map(|r| {
+            (
+                r.role.clone(),
+                r.conformity,
+                r.freshness,
+                r.historical,
+                r.observed_at,
+                r.error.is_some(),
+            )
+        })
+        .collect()
+}
+
+/// Per role: a read replaces its facts; a failed read keeps the last facts as
+/// historical (STALE) with the error, or enters UNKNOWN without prior facts; a
+/// rebind (another source binding or another store file) makes kept conformity
+/// UNKNOWN; the subject's verdict and freshness follow its rows; the database
+/// subject never carries Dependency facts and is written as schema 5.
+#[test]
+fn database_rows_merge_per_role_and_a_rebind_voids_kept_conformity() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = open(dir.path(), at(0));
+    let (b1, b2) = (
+        "lane_1|sha256:a|state|active|-|-",
+        "lane_1|sha256:b|state|active|-|-",
+    );
+
+    let first = db_commit(
+        &mut store,
+        db_observed(vec![
+            db_row("access", Some(Conformity::Conforms), b1, 1, at(0)),
+            db_row("governance", Some(Conformity::Drift), b1, 2, at(0)),
+            db_row("registry", Some(Conformity::Conforms), b1, 3, at(0)),
+        ]),
+        at(0),
+    );
+    let subject = first.subject(&db_key()).unwrap();
+    assert_eq!(
+        (subject.conformity, subject.freshness),
+        (Conformity::Drift, Freshness::Fresh)
+    );
+    assert!(
+        subject.installed.is_none() && subject.rows.is_empty() && subject.world_checks.is_none()
+    );
+    assert_eq!(on_disk(dir.path()).schema_version, SCHEMA_VERSION);
+
+    // access read again; governance failed (same binding, same file);
+    // registry failed on another file; assessment failed with no prior facts.
+    let second = db_commit(
+        &mut store,
+        db_observed(vec![
+            db_row("access", Some(Conformity::Conforms), b1, 1, at(1)),
+            db_row("assessment", None, b1, 4, at(1)),
+            db_row("governance", None, b1, 2, at(1)),
+            db_row("registry", None, b1, 99, at(1)),
+        ]),
+        at(1),
+    );
+    assert_eq!(
+        db_rows(&second),
+        vec![
+            (
+                "access".into(),
+                Conformity::Conforms,
+                Freshness::Fresh,
+                false,
+                Some(at(1)),
+                false
+            ),
+            (
+                "assessment".into(),
+                Conformity::Unknown,
+                Freshness::Unknown,
+                false,
+                None,
+                true
+            ),
+            (
+                "governance".into(),
+                Conformity::Drift,
+                Freshness::Stale,
+                true,
+                Some(at(0)),
+                true
+            ),
+            (
+                "registry".into(),
+                Conformity::Unknown,
+                Freshness::Stale,
+                true,
+                Some(at(0)),
+                true
+            ),
+        ]
+    );
+    let subject = second.subject(&db_key()).unwrap();
+    assert_eq!(
+        (subject.conformity, subject.freshness),
+        (Conformity::Drift, Freshness::Stale)
+    );
+
+    // Another source binding: kept facts lose their conformity.
+    let third = db_commit(
+        &mut store,
+        db_observed(vec![
+            db_row("access", Some(Conformity::Conforms), b2, 1, at(2)),
+            db_row("governance", None, b2, 2, at(2)),
+        ]),
+        at(2),
+    );
+    let rows = db_rows(&third);
+    assert_eq!(
+        rows[2],
+        (
+            "governance".into(),
+            Conformity::Unknown,
+            Freshness::Stale,
+            true,
+            Some(at(0)),
+            true
+        )
+    );
+    assert_eq!(
+        third.subject(&db_key()).unwrap().conformity,
+        Conformity::Unknown
+    );
+
+    // A failed collection keeps every row's facts as historical.
+    store.begin(&db_select(), at(3)).unwrap();
+    store.complete(&[(db_key(), failed(at(3)))], at(3)).unwrap();
+    let fourth = current_of(&store);
+    assert!(
+        fourth
+            .subject(&db_key())
+            .unwrap()
+            .database_rows
+            .iter()
+            .all(|r| r.historical == r.observed_at.is_some() && r.freshness != Freshness::Fresh)
+    );
+}
+
+/// Database rows are refused where they do not belong: on another guard's
+/// outcome, in a schema-4 document, on a non-database subject on disk; and a
+/// database outcome that states Dependency facts or repeats a role.
+#[test]
+fn database_rows_are_refused_where_they_do_not_belong() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = open(dir.path(), at(0));
+    store.begin(&select(&["a"]), at(0)).unwrap();
+    let mut facts = db_observed(vec![db_row(
+        "access",
+        Some(Conformity::Conforms),
+        "b",
+        1,
+        at(0),
+    )]);
+    if let Outcome::Observed(f) = &mut facts {
+        f.installed = fact(SourceKind::LocalInspection, "1.0", at(0));
+    }
+    assert!(matches!(
+        store.complete(&[(key("a"), facts)], at(0)),
+        Err(StoreError::Refused(BatchRefusal::Unqualified { .. }))
+    ));
+    store
+        .complete(
+            &[(
+                key("a"),
+                observed("1.0", "1.0", Conformity::Conforms, at(0)),
+            )],
+            at(0),
+        )
+        .unwrap();
+
+    store.begin(&db_select(), at(1)).unwrap();
+    let repeated = db_observed(vec![
+        db_row("access", Some(Conformity::Conforms), "b", 1, at(1)),
+        db_row("access", Some(Conformity::Conforms), "b", 1, at(1)),
+    ]);
+    assert!(matches!(
+        store.complete(&[(db_key(), repeated)], at(1)),
+        Err(StoreError::Refused(BatchRefusal::Unqualified { .. }))
+    ));
+    let mut dependency = db_observed(vec![db_row(
+        "access",
+        Some(Conformity::Conforms),
+        "b",
+        1,
+        at(1),
+    )]);
+    if let Outcome::Observed(f) = &mut dependency {
+        f.installed = fact(SourceKind::LocalInspection, "1.0", at(1));
+    }
+    assert!(matches!(
+        store.complete(&[(db_key(), dependency)], at(1)),
+        Err(StoreError::Refused(BatchRefusal::Unqualified { .. }))
+    ));
+    store
+        .complete(
+            &[(
+                db_key(),
+                db_observed(vec![db_row(
+                    "access",
+                    Some(Conformity::Conforms),
+                    "b",
+                    1,
+                    at(1),
+                )]),
+            )],
+            at(1),
+        )
+        .unwrap();
+    drop(store);
+
+    for (what, edit) in [
+        (
+            "schema 4 with database_rows",
+            Box::new(|doc: &mut Value| doc["schema_version"] = 4.into()) as Box<dyn Fn(&mut Value)>,
+        ),
+        (
+            "database_rows on a dependency subject",
+            Box::new(|doc: &mut Value| {
+                let rows = doc["subjects"][1]["database_rows"].clone();
+                doc["subjects"][0]["database_rows"] = rows;
+            }),
+        ),
+    ] {
+        let copy = tempfile::tempdir().unwrap();
+        let mut doc: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(CURRENT_FILE)).unwrap()).unwrap();
+        assert_eq!(doc["subjects"][1]["guard"], DATABASE_GUARD);
+        edit(&mut doc);
+        std::fs::write(
+            copy.path().join(CURRENT_FILE),
+            serde_json::to_vec(&doc).unwrap(),
+        )
+        .unwrap();
+        let (store, _) = open(copy.path(), at(2));
+        assert_eq!(
+            store.projection().pause.as_ref().map(|p| p.reason),
+            Some(PauseReason::CorruptState),
+            "{what}"
+        );
+    }
 }

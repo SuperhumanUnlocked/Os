@@ -11,13 +11,19 @@ use crate::timestamp::Timestamp;
 
 /// `schema_version` of `current.json` written by this build (2: subjects carry
 /// `dirty`, `stale_reason` and `source_identity`; 3: subjects carry `rows`,
-/// conformity knows `NOT_DECLARED`; 4: world subjects carry `world_checks`).
-pub const SCHEMA_VERSION: u32 = 4;
+/// conformity knows `NOT_DECLARED`; 4: world subjects carry `world_checks`;
+/// 5: the database guard's subject carries `database_rows`).
+pub const SCHEMA_VERSION: u32 = 5;
 
-/// The `current.json` schema versions this build reads. A schema-3 document is
-/// read as it is (its subjects have no `world_checks`) and written as schema 4
-/// by the next commit; it never pauses the store. Any other version does.
-pub const READABLE_SCHEMA_VERSIONS: [u32; 2] = [3, SCHEMA_VERSION];
+/// The `current.json` schema versions this build reads. A schema-3 or -4
+/// document is read as it is (no `database_rows`; schema 3 also no
+/// `world_checks`) and written as schema 5 by the next commit, every Dependency
+/// fact kept; it never pauses the store. Any other version does.
+pub const READABLE_SCHEMA_VERSIONS: [u32; 3] = [3, 4, SCHEMA_VERSION];
+
+/// The guard id of the Database Guard (BL-194): one subject per own
+/// environment, its facts in `database_rows`, its Dependency fields empty.
+pub const DATABASE_GUARD: &str = "database";
 
 /// `schema_version` of `schedule.json`.
 pub const SCHEDULE_SCHEMA_VERSION: u32 = 3;
@@ -249,6 +255,10 @@ pub struct Subject {
     /// The dependency rows the collector reported for this subject: a world's
     /// packages or crates, a tool's own row, the host's global rows.
     pub rows: Vec<DependencyRow>,
+    /// Database Guard subjects only (schema 5): one row per declared store,
+    /// sorted by role. Absent (and never written) for every other subject.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub database_rows: Vec<DatabaseRow>,
 }
 
 impl Subject {
@@ -612,4 +622,179 @@ pub enum Cadence {
     Daily,
     Weekly,
     Monthly,
+}
+
+/// One declared store of the Database Guard's subject: what the database
+/// collector last stated about it, with its own observation time and
+/// freshness. A role whose read failed keeps its last facts as historical
+/// (STALE), or has none (UNKNOWN); a rebind of the source or of the store
+/// file makes kept conformity UNKNOWN.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseRow {
+    pub role: String,
+    pub path: String,
+    pub presence: StorePresence,
+    pub identity: Option<StoreIdentity>,
+    /// The binding the facts were observed under (environment, source
+    /// content, state root, release, generation): a different one is a rebind.
+    pub binding: String,
+    /// When these facts were observed; `None` when none ever were.
+    pub observed_at: Option<Timestamp>,
+    /// As evaluated at `committed_at`: UNKNOWN without facts, STALE when
+    /// historical or the subject is dirty, else FRESH.
+    pub freshness: Freshness,
+    /// True when the facts are the last successful ones, kept after a failed
+    /// read of this role.
+    pub historical: bool,
+    /// The store's verdict: DRIFT (schema nonconforming or binding reference
+    /// drift), UNKNOWN (either not established), else CONFORMS.
+    pub conformity: Conformity,
+    pub schema: Option<DatabaseSchema>,
+    pub reference: Option<DatabaseReference>,
+    pub backup: Option<DatabaseBackup>,
+    pub health: Option<DatabaseHealth>,
+    pub extraction_truncated: bool,
+    /// The last read failure of this role, if the last read failed.
+    pub error: Option<DatabaseError>,
+}
+
+/// The inventory's classification of a declared store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum StorePresence {
+    ExpectedPresent,
+    ExpectedMissing,
+    Unknown,
+}
+
+/// `os.lstat` of the store file: volume serial and file index identify it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoreIdentity {
+    pub volume: u64,
+    pub file_id: u64,
+    pub size: u64,
+    pub modified_ns: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseSchema {
+    pub conformity: SchemaConformity,
+    /// The collector's reason when `conformity` is UNKNOWN.
+    pub unknown: Option<String>,
+    pub declared_version: Option<u32>,
+    pub observed_version: Option<u32>,
+    pub version: Option<VersionRelation>,
+    pub compared_to_version: Option<u32>,
+    pub identity: Option<StampState>,
+    /// `<kind> <name> <change>[ (<aspects>)]`, at most the collector's bound.
+    pub differences: Vec<String>,
+    pub truncated: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SchemaConformity {
+    Conforming,
+    Nonconforming,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum VersionRelation {
+    Equal,
+    Behind,
+    Ahead,
+    Unversioned,
+}
+
+/// The store's identity stamp against its declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum StampState {
+    Ok,
+    Unstamped,
+    Divergent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseReference {
+    pub status: ReferenceStatus,
+    pub unknown: Option<String>,
+    pub binding_differences: Vec<String>,
+    pub missing_keys: Vec<String>,
+    pub extra_keys: Vec<String>,
+    pub changed_keys: Vec<String>,
+    pub truncated: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReferenceStatus {
+    Conforms,
+    Drift,
+    NotDeclared,
+    Unknown,
+}
+
+/// Backup evidence as counted by the collector; never a verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseBackup {
+    pub policy: BackupPolicy,
+    pub locations: Vec<BackupLocation>,
+    pub adjuncts_not_covered: Vec<String>,
+    pub retained_generations: u32,
+    pub foreign: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum BackupPolicy {
+    NotDeclared,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupLocation {
+    pub kind: BackupKind,
+    pub state: BackupLocationState,
+    pub count: u32,
+    pub newest_time: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum BackupKind {
+    DatabaseSnapshot,
+    PartialExport,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum BackupLocationState {
+    Present,
+    Empty,
+    Absent,
+    Unreadable,
+    Foreign,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseHealth {
+    pub reachable: bool,
+    pub readable: Option<bool>,
+}
+
+/// A role's read failure as the collector stated it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseError {
+    pub code: String,
+    pub detail: String,
 }

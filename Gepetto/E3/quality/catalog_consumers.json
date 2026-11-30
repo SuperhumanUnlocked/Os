@@ -7834,16 +7834,26 @@
   },
   "Gepetto/Epoptis/database_reporting/__init__.py": {
    "production": [
+    "Gepetto/Epoptis/database_reporting/__main__.py",
     "Gepetto/Epoptis/database_reporting/acquisition.py",
     "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/Epoptis/database_reporting/conformity.py",
-    "Gepetto/Epoptis/database_reporting/reference.py"
+    "Gepetto/Epoptis/database_reporting/reference.py",
+    "Gepetto/Epoptis/database_reporting/result.py"
    ],
    "providers": [],
    "tests": [
     "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
-    "Gepetto/Epoptis/database_reporting/tests/test_inventory.py"
+    "Gepetto/Epoptis/database_reporting/tests/test_inventory.py",
+    "Gepetto/Epoptis/database_reporting/tests/test_result.py"
+   ]
+  },
+  "Gepetto/Epoptis/database_reporting/__main__.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_result.py"
    ]
   },
   "Gepetto/Epoptis/database_reporting/acquisition.py": {
@@ -7867,7 +7877,9 @@
    ]
   },
   "Gepetto/Epoptis/database_reporting/conformity.py": {
-   "production": [],
+   "production": [
+    "Gepetto/Epoptis/database_reporting/result.py"
+   ],
    "providers": [],
    "tests": [
     "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
@@ -7879,13 +7891,15 @@
     "Gepetto/Epoptis/database_reporting/acquisition.py",
     "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/Epoptis/database_reporting/conformity.py",
-    "Gepetto/Epoptis/database_reporting/reference.py"
+    "Gepetto/Epoptis/database_reporting/reference.py",
+    "Gepetto/Epoptis/database_reporting/result.py"
    ],
    "providers": [],
    "tests": [
     "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
-    "Gepetto/Epoptis/database_reporting/tests/test_inventory.py"
+    "Gepetto/Epoptis/database_reporting/tests/test_inventory.py",
+    "Gepetto/Epoptis/database_reporting/tests/test_result.py"
    ]
   },
   "Gepetto/Epoptis/database_reporting/reference.py": {
@@ -7897,12 +7911,22 @@
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py"
    ]
   },
+  "Gepetto/Epoptis/database_reporting/result.py": {
+   "production": [
+    "Gepetto/Epoptis/database_reporting/__main__.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/Epoptis/database_reporting/tests/test_result.py"
+   ]
+  },
   "Gepetto/Epoptis/database_reporting/tests/__init__.py": {
    "production": [],
    "providers": [],
    "tests": [
     "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
-    "Gepetto/Epoptis/database_reporting/tests/test_conformity.py"
+    "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
+    "Gepetto/Epoptis/database_reporting/tests/test_result.py"
    ]
   },
   "Gepetto/Epoptis/database_reporting/tests/test_backup.py": {
@@ -7914,7 +7938,8 @@
    "production": [],
    "providers": [],
    "tests": [
-    "Gepetto/Epoptis/database_reporting/tests/test_backup.py"
+    "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
+    "Gepetto/Epoptis/database_reporting/tests/test_result.py"
    ]
   },
   "Gepetto/Epoptis/database_reporting/tests/test_inventory.py": {
@@ -7922,8 +7947,14 @@
    "providers": [],
    "tests": [
     "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
-    "Gepetto/Epoptis/database_reporting/tests/test_conformity.py"
+    "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
+    "Gepetto/Epoptis/database_reporting/tests/test_result.py"
    ]
+  },
+  "Gepetto/Epoptis/database_reporting/tests/test_result.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
   },
   "Gepetto/Epoptis/dependency_reporting/__init__.py": {
    "production": [
@@ -10096,11 +10127,13 @@
     "Gepetto/EC/workerbee/tool_result_projection.py",
     "Gepetto/EC/workerbee/tool_schema.py",
     "Gepetto/EC/workerbee/worker_loop.py",
+    "Gepetto/Epoptis/database_reporting/__main__.py",
     "Gepetto/Epoptis/database_reporting/acquisition.py",
     "Gepetto/Epoptis/database_reporting/backup.py",
     "Gepetto/Epoptis/database_reporting/conformity.py",
     "Gepetto/Epoptis/database_reporting/inventory.py",
     "Gepetto/Epoptis/database_reporting/reference.py",
+    "Gepetto/Epoptis/database_reporting/result.py",
     "Gepetto/Epoptis/dependency_reporting/adapters.py",
     "Gepetto/Epoptis/dependency_reporting/capabilities.py",
     "Gepetto/Epoptis/dependency_reporting/declarations.py",
@@ -10464,6 +10497,7 @@
     "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
     "Gepetto/Epoptis/database_reporting/tests/test_inventory.py",
+    "Gepetto/Epoptis/database_reporting/tests/test_result.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_cargo_world.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_declarations.py",
@@ -12740,6 +12774,7 @@
      "Gepetto/Epoptis/database_reporting/tests/test_backup.py",
      "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
      "Gepetto/Epoptis/database_reporting/tests/test_inventory.py",
+     "Gepetto/Epoptis/database_reporting/tests/test_result.py",
      "Gepetto/Epoptis/dependency_reporting/tests/conftest.py",
      "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
      "Gepetto/Epoptis/dependency_reporting/tests/test_cargo_world.py",
