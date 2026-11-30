@@ -52,9 +52,7 @@ use epoptis_observer::change::{ChangeSource, RootSet, Timing, configured_roots};
 use epoptis_observer::collector::database::{self, DatabaseCollector, DatabaseSettings, Dispatch};
 use epoptis_observer::collector::{ReporterCollector, Settings, launcher};
 use epoptis_observer::config;
-use epoptis_observer::coordinator::{
-    Collector, Coordinator, CoordinatorTiming, FsMutationProbe, Trigger,
-};
+use epoptis_observer::coordinator::{Collector, Coordinator, CoordinatorTiming, FsMutationProbe};
 use epoptis_observer::runner::Runner;
 use epoptis_observer::schedule::{self, SystemLocalClock};
 use epoptis_observer::state::freshness::FreshnessPolicy;
@@ -84,6 +82,7 @@ enum Verb {
     Run,
     Stop,
     RebuildState,
+    RepairDatabaseSchedule,
     SetSchedule {
         guard: String,
         environment: String,
@@ -122,6 +121,7 @@ fn main() -> ExitCode {
             Verb::Run => run(&config, &instance),
             Verb::Stop => stop(&config, &instance),
             Verb::RebuildState => rebuild_state(&config, &instance),
+            Verb::RepairDatabaseSchedule => repair_database_schedule(&config, &instance),
             Verb::SetSchedule {
                 guard,
                 environment,
@@ -143,6 +143,7 @@ fn main() -> ExitCode {
                  [--scope <production|lane_1|lane_2|development|all>] [--mode <normal|recovery>] \
                  [--cadence <No|Daily|Weekly|Monthly>] [--guard <world|dependency|database>] \
                  | {NAME} rebuild-state --config <path> --instance <id> \
+                 | {NAME} repair-database-schedule --config <path> --instance <id> \
                  | {NAME} set-schedule --config <path> --instance <id> --guard <world|database> \
                  --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>"
             );
@@ -162,7 +163,9 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
     }
     let (verb, rest) = args.split_first()?;
     let (required, optional): (&[&str], &[&str]) = match verb.to_str()? {
-        "run" | "stop" | "rebuild-state" => (&["--config", "--instance"], &[]),
+        "run" | "stop" | "rebuild-state" | "repair-database-schedule" => {
+            (&["--config", "--instance"], &[])
+        }
         "set-schedule" => (
             &[
                 "--config",
@@ -205,6 +208,7 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
         "run" => Verb::Run,
         "stop" => Verb::Stop,
         "rebuild-state" => Verb::RebuildState,
+        "repair-database-schedule" => Verb::RepairDatabaseSchedule,
         "control" => Verb::Control {
             action: values.next()??,
             scope: values.next()?,
@@ -319,6 +323,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         waiting: Vec::new(),
         watch: Default::default(),
         schedule: None,
+        database_schedule: Default::default(),
         published_at: Timestamp::now(),
     }));
     let server = match Server::start(identity.clone(), published.clone()) {
@@ -382,9 +387,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         .with_own_environment(own);
     let mut recheck = runner.start_recheck(Timestamp::now());
     recheck.extend(runner.queue_initial_collections(Timestamp::now()));
-    if let Some(database) = &database_settings {
-        recheck.extend(queue_initial_database(&mut runner, &database.key()));
-    }
+    runner.watch_database_files();
 
     event(&format!("{NAME} {VERSION} start"));
     event(&format!("  instance {}", config.instance));
@@ -479,6 +482,9 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         }
         None => "  database none: this instance's launcher_root is no configured root".to_string(),
     });
+    for finding in runner.schedule_findings() {
+        event(&format!("  schedule {finding}"));
+    }
     for line in recheck {
         event(&line);
     }
@@ -667,34 +673,44 @@ fn database_settings(
     })
 }
 
-/// The first collection of the own database subject: queued once at start
-/// when it was never collected successfully (as `queue_initial_collections`
-/// does for the Dependency targets).
-fn queue_initial_database(
-    runner: &mut Runner,
-    key: &epoptis_observer::state::model::SubjectKey,
-) -> Vec<String> {
-    let collected = {
-        let projection = runner.store.projection();
-        let Some(current) = projection.current.as_ref() else {
-            return Vec::new();
-        };
-        current
-            .subject(key)
-            .is_some_and(|s| s.last_success_at.is_some())
+/// `repair-database-schedule`: replace an unloadable `schedule_database.json`
+/// by an empty database schedule (exit 0); a loadable or absent one is left
+/// as it is (exit 0, nothing written). Exit 3 while an Observer holds the
+/// directory, 1 on a file failure.
+fn repair_database_schedule(config_path: &Path, instance: &str) -> ExitCode {
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
     };
-    if collected {
-        return Vec::new();
+    match state::repair_database_schedule(&config.state_dir, &config.instance, Timestamp::now()) {
+        Ok((state::DatabaseScheduleRepair::Nothing { state }, _)) => {
+            event(&format!(
+                "repair-database-schedule {}: {} is {state}; nothing to repair, nothing written",
+                config.state_dir.display(),
+                state::DATABASE_SCHEDULE_FILE
+            ));
+            ExitCode::SUCCESS
+        }
+        Ok((
+            state::DatabaseScheduleRepair::Replaced {
+                reason,
+                bytes,
+                fnv1a64,
+            },
+            _,
+        )) => {
+            event(&format!(
+                "repair-database-schedule {}: {} replaced by an empty database schedule \
+                 (was {} {}; {bytes} bytes, fnv1a64 {fnv1a64})",
+                config.state_dir.display(),
+                state::DATABASE_SCHEDULE_FILE,
+                reason.reason.as_str(),
+                reason.detail
+            ));
+            ExitCode::SUCCESS
+        }
+        Err(error) => state_failure(&error),
     }
-    let now = Timestamp::now();
-    let mut out = vec![format!(
-        "  queue    {key} was never collected: initial collection queued"
-    )];
-    let notices = runner
-        .coordinator
-        .enqueue(&runner.store, key, Trigger::Manual, now);
-    out.extend(runner.render(notices, Instant::now()));
-    out
 }
 
 /// `stop`: set the instance's stop event and wait until it is gone.
@@ -772,6 +788,12 @@ fn rebuild_state(config_path: &Path, instance: &str) -> ExitCode {
                     state::SCHEDULE_FILE
                 ));
             }
+            if report.database_schedule_reset {
+                event(&format!(
+                    "  schedule {} reset to its default (it was not loadable)",
+                    state::DATABASE_SCHEDULE_FILE
+                ));
+            }
             ExitCode::SUCCESS
         }
         Err(error) => state_failure(&error),
@@ -827,7 +849,7 @@ fn set_schedule(
         if !control::DATABASE_SCHEDULES_ENABLED {
             return refuse(format!(
                 "{guard} schedules of {environment} are not enabled in this build; \
-                 schedule.json is not written"
+                 schedule_database.json is not written"
             ));
         }
     } else if !worlds().contains(&guard) {
@@ -857,14 +879,24 @@ fn set_schedule(
         Ok(opened) => opened,
         Err(error) => return state_failure(&error),
     };
-    let previous = store.schedule_entry(guard, env.as_str());
+    let database = guard == control::DATABASE_GUARD;
+    let previous = if database {
+        store.database_schedule_entry(guard, env.as_str())
+    } else {
+        store.schedule_entry(guard, env.as_str())
+    };
     let entry = ScheduleEntry {
         cadence,
         last_due: schedule::last_slot(cadence, now, &SystemLocalClock),
         catchup: true,
         ..previous
     };
-    if let Err(error) = store.set_schedule_entry(entry) {
+    let written = if database {
+        store.set_database_schedule_entries(vec![entry])
+    } else {
+        store.set_schedule_entry(entry)
+    };
+    if let Err(error) = written {
         return state_failure(&error);
     }
     let next = schedule::next_slot(cadence, now, &SystemLocalClock)

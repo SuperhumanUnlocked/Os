@@ -190,6 +190,7 @@ fn listen(store: &Store) -> (Server, Identity) {
             "CHANGE_HINT",
         )],
         waiting: Vec::new(),
+        database_schedule: Default::default(),
         watch: WatchCounts {
             scopes: 7,
             roots: 1,

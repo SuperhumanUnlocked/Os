@@ -77,12 +77,64 @@ impl Runner {
     }
 
     /// Whether `entry` of `schedule.json` may come due: every Dependency
-    /// entry; a database entry only for the own environment and only while
-    /// database schedules are enabled (never queued, never advanced otherwise).
+    /// entry; a database entry never (PL ruling 2026-11-30: database schedules
+    /// live in `schedule_database.json`; one found here is reported, never
+    /// queued, advanced, migrated or deleted).
     fn schedulable(&self, entry: &ScheduleEntry) -> bool {
         entry.guard_id != crate::control::DATABASE_GUARD
-            || (self.database_schedules
-                && self.own.map(RootKey::as_str) == Some(entry.physical_environment_id.as_str()))
+    }
+
+    /// Whether `entry` of `schedule_database.json` may come due: only
+    /// `(database, <own environment>)`, and only while database schedules are
+    /// enabled. Any other entry there is reported, never queued or advanced.
+    fn database_schedulable(&self, entry: &ScheduleEntry) -> bool {
+        self.database_schedules
+            && entry.guard_id == crate::control::DATABASE_GUARD
+            && self.own.map(RootKey::as_str) == Some(entry.physical_environment_id.as_str())
+    }
+
+    /// What the schedule files hold that is never due, and an unloadable
+    /// `schedule_database.json`: one sentence each (start facts, `/schedule`).
+    pub fn schedule_findings(&self) -> Vec<String> {
+        use crate::state::{DATABASE_SCHEDULE_FILE, DatabaseSchedule, SCHEDULE_FILE};
+        let projection = self.store.projection();
+        let mut out = Vec::new();
+        if let Some(schedule) = &projection.schedule {
+            for entry in schedule
+                .entries
+                .iter()
+                .filter(|e| e.guard_id == crate::control::DATABASE_GUARD)
+            {
+                out.push(format!(
+                    "{SCHEDULE_FILE} holds {}@{}: never due (database schedules live in {DATABASE_SCHEDULE_FILE}); left as it is",
+                    entry.guard_id, entry.physical_environment_id
+                ));
+            }
+        }
+        match &projection.database_schedule {
+            DatabaseSchedule::Unloadable(pause) => out.push(format!(
+                "{DATABASE_SCHEDULE_FILE} is not loadable ({} {}): database schedules are disabled; \
+                 repair: repair-database-schedule (or rebuild-state)",
+                pause.reason.as_str(),
+                pause.detail
+            )),
+            DatabaseSchedule::Loaded(schedule) => {
+                for entry in schedule
+                    .entries
+                    .iter()
+                    .filter(|e| !self.database_schedulable(e) && self.database_schedules)
+                {
+                    out.push(format!(
+                        "{DATABASE_SCHEDULE_FILE} holds {}@{}: never due (only database@{} is); left as it is",
+                        entry.guard_id,
+                        entry.physical_environment_id,
+                        self.own.map_or("<no own environment>", RootKey::as_str)
+                    ));
+                }
+            }
+            DatabaseSchedule::Absent => {}
+        }
+        out
     }
 
     /// A database request's target: the own environment when the scope is
@@ -119,7 +171,7 @@ impl Runner {
                 &format!(
                     "the {DATABASE_GUARD} guard observes only this instance's own environment {}; scope {} is refused",
                     own.as_str(),
-                    request.scope.map_or_else(|| "none".to_string(), |s| wire(&s))
+                    request.scope.map_or("none", crate::control::Scope::as_str)
                 ),
             ));
         }
@@ -127,7 +179,7 @@ impl Runner {
             (
                 self.database_schedules,
                 "schedules",
-                "schedule.json is not written",
+                "schedule_database.json is not written",
             )
         } else {
             (self.database_scans, "scans", "nothing queued")
@@ -187,6 +239,10 @@ impl Runner {
             waiting: self.coordinator.waiting(),
             watch: self.watch_counts(),
             schedule: self.schedule_view(now),
+            database_schedule: crate::serve::DatabaseScheduleView {
+                state: self.store.projection().database_schedule.state(),
+                findings: self.schedule_findings(),
+            },
             published_at: now,
         }
     }
@@ -207,7 +263,11 @@ impl Runner {
                     guards.push(crate::control::DATABASE_GUARD);
                 }
                 guards.into_iter().map(move |world| {
-                    let entry = self.store.schedule_entry(world, env.as_str());
+                    let entry = if world == crate::control::DATABASE_GUARD {
+                        self.store.database_schedule_entry(world, env.as_str())
+                    } else {
+                        self.store.schedule_entry(world, env.as_str())
+                    };
                     crate::serve::ScheduleView {
                         next_due: schedule::next_slot(entry.cadence, now, &*self.clock),
                         guard_id: entry.guard_id,
@@ -386,7 +446,11 @@ impl Runner {
                         None => worlds,
                     };
                     for guard in guards {
-                        let previous = self.store.schedule_entry(guard, target.as_str());
+                        let previous = if database {
+                            self.store.database_schedule_entry(guard, target.as_str())
+                        } else {
+                            self.store.schedule_entry(guard, target.as_str())
+                        };
                         entries.push(crate::state::model::ScheduleEntry {
                             cadence,
                             last_due: schedule::last_slot(cadence, now, &*self.clock),
@@ -405,7 +469,12 @@ impl Runner {
                     )
                 } else {
                     let count = entries.len();
-                    match self.store.set_schedule_entries(entries) {
+                    let written = if database {
+                        self.store.set_database_schedule_entries(entries)
+                    } else {
+                        self.store.set_schedule_entries(entries)
+                    };
+                    match written {
                         Err(error) => me.refuse(id, Reason::StoreFailed, &error.to_string()),
                         Ok(_) => {
                             let next = schedule::next_slot(cadence, now, &*self.clock);
@@ -454,7 +523,33 @@ impl Runner {
                 .enqueue(&self.store, &key, Trigger::Manual, now);
             out.extend(self.render(notices, Instant::now()));
         }
+        if let Some(key) = self.initial_database(&roots) {
+            out.push(format!(
+                "  queue    {key} was never collected: initial collection queued"
+            ));
+            let notices = self
+                .coordinator
+                .enqueue(&self.store, &key, Trigger::Manual, now);
+            out.extend(self.render(notices, Instant::now()));
+        }
         out
+    }
+
+    /// The own database subject when it was never collected successfully and
+    /// database scans are enabled (its own batch: `collector::database::Dispatch`).
+    fn initial_database(&self, roots: &crate::change::RootSet) -> Option<SubjectKey> {
+        let own = self.own.filter(|_| self.database_scans)?;
+        roots.root(own)?;
+        let projection = self.store.projection();
+        let current = projection.current.as_ref()?;
+        let key = SubjectKey {
+            guard: crate::control::DATABASE_GUARD.into(),
+            physical_id: own.as_str().into(),
+        };
+        let collected = current
+            .subject(&key)
+            .is_some_and(|s| s.last_success_at.is_some());
+        (!collected).then_some(key)
     }
 
     /// Shutdown: end a running collection without leaving its attempt RUNNING.
@@ -556,6 +651,15 @@ impl Runner {
         if let Some(failed) = record_runs(&mut self.store, &notices, now) {
             notices.push(failed);
         }
+        if let Some(failed) = self.record_database_runs(&notices, now) {
+            notices.push(failed);
+        }
+        if notices.iter().any(|n| {
+            matches!(n, Notice::BatchCompleted { keys, .. }
+                if keys.iter().any(|k| k.guard == crate::control::DATABASE_GUARD))
+        }) {
+            self.watch_database_files();
+        }
         out.extend(self.coordinator.collector_lines());
         out.extend(self.render(notices, instant));
         out.extend(self.check_schedule(now));
@@ -575,15 +679,40 @@ impl Runner {
             .filter(|entry| self.schedulable(entry))
             .cloned()
             .collect();
-        let due = schedule::due(&entries, now, &*self.clock, schedule::GRACE);
-        if due.is_empty() {
+        let database_entries: Vec<ScheduleEntry> = projection
+            .database_schedule
+            .entries()
+            .iter()
+            .filter(|entry| self.database_schedulable(entry))
+            .cloned()
+            .collect();
+        // One due check (slots, catch-up, the grace rule) for both files.
+        let dependency_due = schedule::due(&entries, now, &*self.clock, schedule::GRACE);
+        let database_due = schedule::due(&database_entries, now, &*self.clock, schedule::GRACE);
+        if dependency_due.is_empty() && database_due.is_empty() {
             return Vec::new();
         }
-        if let Err(error) = self
-            .store
-            .set_schedule_entries(due.iter().map(|d| d.entry.clone()).collect())
-        {
-            return vec![format!("  schedule store: {error}")];
+        let mut due = Vec::new();
+        if !dependency_due.is_empty() {
+            if let Err(error) = self
+                .store
+                .set_schedule_entries(dependency_due.iter().map(|d| d.entry.clone()).collect())
+            {
+                return vec![format!("  schedule store: {error}")];
+            }
+            due.extend(dependency_due);
+        }
+        if !database_due.is_empty() {
+            match self.store.set_database_schedule_entries(
+                database_due.iter().map(|d| d.entry.clone()).collect(),
+            ) {
+                Ok(_) => due.extend(database_due),
+                Err(error) => {
+                    if due.is_empty() {
+                        return vec![format!("  schedule store: {error}")];
+                    }
+                }
+            }
         }
         let instant = Instant::now();
         let mut out = Vec::new();
@@ -609,9 +738,18 @@ impl Runner {
                 instant,
             ));
         }
+        // A due database entry whose subject is in the active batch is served
+        // by that batch (it started after the slot, in this step or a later
+        // one): it is advanced, not queued a second time; its `last_run` is
+        // recorded when that batch completes. Dependency keys are queued as
+        // before.
         let keys: Vec<SubjectKey> = due
             .iter()
             .filter(|d| d.runs)
+            .filter(|d| {
+                d.key.guard != crate::control::DATABASE_GUARD
+                    || !self.coordinator.is_running(&d.key)
+            })
             .map(|d| d.key.clone())
             .collect();
         out.extend(self.due(&keys, now));
@@ -622,6 +760,75 @@ impl Runner {
     pub fn due(&mut self, keys: &[SubjectKey], now: Timestamp) -> Vec<String> {
         let notices = self.coordinator.schedule(&self.store, keys, now);
         self.render(notices, Instant::now())
+    }
+
+    /// Record `last_run` of the own database schedule entry when a completed
+    /// batch collected the own database subject (`schedule_database.json`).
+    fn record_database_runs(&mut self, notices: &[Notice], now: Timestamp) -> Option<Notice> {
+        let projection = self.store.projection();
+        if projection.pause.is_some() {
+            return None;
+        }
+        let collected: Vec<&SubjectKey> = notices
+            .iter()
+            .filter_map(|n| match n {
+                Notice::BatchCompleted { keys, .. } => Some(keys),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let updated: Vec<ScheduleEntry> = projection
+            .database_schedule
+            .entries()
+            .iter()
+            .filter(|entry| self.database_schedulable(entry) && entry.cadence != Cadence::No)
+            .filter(|entry| {
+                collected.iter().any(|key| {
+                    key.guard == entry.guard_id && key.physical_id == entry.physical_environment_id
+                })
+            })
+            .map(|entry| ScheduleEntry {
+                last_run: Some(now),
+                ..entry.clone()
+            })
+            .collect();
+        if updated.is_empty() {
+            return None;
+        }
+        self.store
+            .set_database_schedule_entries(updated)
+            .err()
+            .map(|error| Notice::StoreRefused {
+                error: format!("database schedule last_run not recorded: {error}"),
+            })
+    }
+
+    /// Point the ChangeSource's database watch at the own database subject's
+    /// store files as its last result named them (`database_rows[].path`):
+    /// no database is opened and nothing else is asked. Without an own
+    /// environment, scans disabled or rows, nothing is watched.
+    pub fn watch_database_files(&mut self) {
+        let Some(own) = self.own.filter(|_| self.database_scans) else {
+            return;
+        };
+        let key = SubjectKey {
+            guard: crate::control::DATABASE_GUARD.into(),
+            physical_id: own.as_str().into(),
+        };
+        let projection = self.store.projection();
+        let files: Vec<std::path::PathBuf> = projection
+            .current
+            .as_ref()
+            .and_then(|current| current.subject(&key))
+            .map(|subject| {
+                subject
+                    .database_rows
+                    .iter()
+                    .map(|row| std::path::PathBuf::from(&row.path))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.source.watch_database(own, files);
     }
 
     pub fn render(&mut self, notices: Vec<Notice>, instant: Instant) -> Vec<String> {
@@ -739,7 +946,12 @@ fn record_runs(store: &mut Store, notices: &[Notice], now: Timestamp) -> Option<
     let mut updated = Vec::new();
     for notice in notices {
         if let Notice::BatchCompleted { keys, .. } = notice {
-            for entry in &schedule.entries {
+            // A database entry here is never due and never written back.
+            for entry in schedule
+                .entries
+                .iter()
+                .filter(|e| e.guard_id != crate::control::DATABASE_GUARD)
+            {
                 let key = SubjectKey {
                     guard: entry.guard_id.clone(),
                     physical_id: entry.physical_environment_id.clone(),
@@ -839,6 +1051,12 @@ mod tests {
 
     /// A runner over two scratch lanes (no collector), its own environment `own`.
     fn new_lab(own: Option<RootKey>) -> Lab {
+        new_lab_with(own, |_| {})
+    }
+
+    /// As `new_lab`, with `seed` writing into the state directory before the
+    /// store opens it.
+    fn new_lab_with(own: Option<RootKey>, seed: impl FnOnce(&std::path::Path)) -> Lab {
         let dir = tempfile::tempdir().expect("temp dir");
         let one = dir.path().join("lane-1");
         let two = dir.path().join("lane-2");
@@ -846,6 +1064,7 @@ mod tests {
         for path in [&one, &two, &state] {
             std::fs::create_dir_all(path).expect("dir");
         }
+        seed(&state);
         let roots = RootSet::new(vec![(RootKey::Lane1, one), (RootKey::Lane2, two)], None);
         let now = Timestamp::parse(NOW).expect("time");
         let (store, _) = Store::open(&state, "lane-1", FreshnessPolicy::RULED, now).expect("open");
@@ -1052,15 +1271,14 @@ mod tests {
             &request(Action::ConfigureSchedule, Scope::All, Some("database")),
         );
         assert_eq!(scheduled.outcome, Outcome::Scheduled, "{scheduled:?}");
-        let schedule = lab
-            .runner
-            .store
-            .projection()
-            .schedule
-            .clone()
-            .expect("schedule");
-        let keys: Vec<(&str, &str, Cadence)> = schedule
-            .entries
+        assert!(
+            !lab.state.join(SCHEDULE_FILE).exists(),
+            "schedule.json never receives a database entry"
+        );
+        let projection = lab.runner.store.projection();
+        let keys: Vec<(&str, &str, Cadence)> = projection
+            .database_schedule
+            .entries()
             .iter()
             .map(|e| {
                 (
@@ -1073,34 +1291,133 @@ mod tests {
         assert_eq!(keys, [("database", "lane_1", Cadence::Daily)]);
     }
 
-    /// A database entry in `schedule.json` (written by a later build, or by
-    /// hand) is never due while database schedules are off (whatever the scan
-    /// switch says), nor for a foreign environment: it is neither queued nor
-    /// advanced; the Dependency entry beside it runs as before.
+    /// The state directory as an older or a hand-edited build might leave
+    /// it: `schedule.json` with a Dependency entry and two database entries,
+    /// both due long ago.
+    fn seed_schedule_json(state: &std::path::Path, world: &str) {
+        let entry = |guard: &str, env: &str| {
+            serde_json::json!({"guard_id": guard, "physical_environment_id": env,
+                "cadence": "Daily", "last_due": "2026-11-01T03:00:00.000Z",
+                "last_run": null, "catchup": true})
+        };
+        let mut entries = vec![
+            entry("database", "lane_1"),
+            entry("database", "lane_2"),
+            entry(world, "lane_1"),
+        ];
+        entries.sort_by_key(|e| {
+            (
+                e["guard_id"].as_str().unwrap().to_string(),
+                e["physical_environment_id"].as_str().unwrap().to_string(),
+            )
+        });
+        let document = serde_json::json!({
+            "schema_version": 3,
+            "writer": {"name": "epoptis-observer", "version": "0.0.0"},
+            "instance": "lane-1",
+            "entries": entries,
+        });
+        std::fs::write(state.join(SCHEDULE_FILE), document.to_string()).unwrap();
+    }
+
+    /// A database entry in `schedule.json` (PL ruling: database schedules live
+    /// in `schedule_database.json`) is never due, whatever the switches: never
+    /// queued, never advanced, never migrated or deleted, and reported; the
+    /// Dependency entry beside it runs as before.
     #[test]
-    fn a_database_schedule_entry_is_never_due_while_schedules_are_off() {
-        let mut lab = new_lab(Some(RootKey::Lane1));
-        let world = lab.runner.source.roots().worlds(RootKey::Lane1)[0];
+    fn a_database_entry_in_schedule_json_is_never_due_and_left_as_it_is() {
+        let world = "uv-world-root";
+        let mut lab = new_lab_with(Some(RootKey::Lane1), |s| seed_schedule_json(s, world));
+        lab.runner.set_database_switches(true, true);
         let past = Timestamp::parse("2026-11-01T03:00:00.000Z").expect("time");
-        let entry = |guard: &str, env: &str| ScheduleEntry {
+        let now = Timestamp::parse(NOW).expect("time");
+
+        lab.runner.check_schedule(now);
+
+        let queued: Vec<String> = lab
+            .runner
+            .coordinator
+            .queued()
+            .iter()
+            .map(|(k, _)| k.to_string())
+            .collect();
+        assert_eq!(
+            queued,
+            [format!("{world}@lane_1")],
+            "only the Dependency entry"
+        );
+        let schedule = lab.runner.store.projection().schedule.clone().unwrap();
+        let last_due = |guard: &str, env: &str| {
+            schedule
+                .entries
+                .iter()
+                .find(|e| e.guard_id == guard && e.physical_environment_id == env)
+                .map(|e| e.last_due)
+        };
+        assert_eq!(
+            last_due("database", "lane_1"),
+            Some(Some(past)),
+            "kept, not advanced"
+        );
+        assert_eq!(
+            last_due("database", "lane_2"),
+            Some(Some(past)),
+            "kept, not advanced"
+        );
+        assert!(
+            last_due(world, "lane_1").unwrap() > Some(past),
+            "the Dependency entry ran"
+        );
+        assert!(
+            !lab.state
+                .join(crate::state::DATABASE_SCHEDULE_FILE)
+                .exists(),
+            "not migrated"
+        );
+        let findings = lab.runner.schedule_findings();
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(
+            findings
+                .iter()
+                .all(|f| f.starts_with("schedule.json holds database@"))
+        );
+    }
+
+    /// `schedule_database.json` (seeded by `set_database_schedule_entries`):
+    /// only `(database, <own>)` comes due, and only while schedules are on; it
+    /// is advanced in that file and queued through the one queue; an entry of
+    /// another environment is never due, kept and reported.
+    #[test]
+    fn only_the_own_entry_of_schedule_database_json_is_due() {
+        let mut lab = new_lab(Some(RootKey::Lane1));
+        let past = Timestamp::parse("2026-11-01T03:00:00.000Z").expect("time");
+        let entry = |env: &str| ScheduleEntry {
             cadence: Cadence::Daily,
             last_due: Some(past),
             catchup: true,
-            ..ScheduleEntry::default_for(guard, env)
+            ..ScheduleEntry::default_for("database", env)
         };
         lab.runner
             .store
-            .set_schedule_entries(vec![
-                entry("database", "lane_1"),
-                entry("database", "lane_2"),
-                entry(world, "lane_1"),
-            ])
-            .expect("schedule");
-
-        for (scans, schedules) in [(false, false), (true, false), (false, true)] {
+            .set_database_schedule_entries(vec![entry("lane_1"), entry("lane_2")])
+            .expect("database schedule");
+        assert!(
+            !lab.state.join(SCHEDULE_FILE).exists(),
+            "schedule.json untouched"
+        );
+        let now = Timestamp::parse(NOW).expect("time");
+        for (scans, schedules) in [(true, false), (false, true)] {
             lab.runner.set_database_switches(scans, schedules);
-            let now = Timestamp::parse(NOW).expect("time");
             lab.runner.check_schedule(now);
+            let projection = lab.runner.store.projection();
+            let last_due = |env: &str| {
+                projection
+                    .database_schedule
+                    .entries()
+                    .iter()
+                    .find(|e| e.physical_environment_id == env)
+                    .and_then(|e| e.last_due)
+            };
             let queued: Vec<String> = lab
                 .runner
                 .coordinator
@@ -1108,40 +1425,364 @@ mod tests {
                 .iter()
                 .map(|(k, _)| k.to_string())
                 .collect();
-            let schedule = lab
-                .runner
-                .store
-                .projection()
-                .schedule
-                .clone()
-                .expect("schedule");
-            let last_due = |guard: &str, env: &str| {
-                schedule
-                    .entries
-                    .iter()
-                    .find(|e| e.guard_id == guard && e.physical_environment_id == env)
-                    .and_then(|e| e.last_due)
-            };
-            assert_eq!(
-                last_due("database", "lane_2"),
-                Some(past),
-                "foreign: never due"
-            );
+            assert_eq!(last_due("lane_2"), Some(past), "foreign: never due");
             if schedules {
-                assert!(queued.iter().any(|k| k == "database@lane_1"), "{queued:?}");
-                assert!(last_due("database", "lane_1") > Some(past));
-            } else {
+                assert_eq!(queued, ["database@lane_1"]);
+                assert!(last_due("lane_1") > Some(past), "advanced in its own file");
                 assert_eq!(
-                    queued,
-                    [format!("{world}@lane_1")],
-                    "only the Dependency entry"
+                    lab.runner.schedule_findings(),
+                    [
+                        "schedule_database.json holds database@lane_2: never due (only database@lane_1 is); left as it is"
+                    ]
                 );
-                assert_eq!(last_due("database", "lane_1"), Some(past), "not advanced");
-                assert!(
-                    last_due(world, "lane_1") > Some(past),
-                    "the Dependency entry advanced"
-                );
+            } else {
+                assert!(queued.is_empty(), "schedules off: {queued:?}");
+                assert_eq!(last_due("lane_1"), Some(past));
             }
         }
+        assert!(
+            !lab.state.join(SCHEDULE_FILE).exists(),
+            "schedule.json still untouched"
+        );
+    }
+
+    /// An unloadable `schedule_database.json` disables database schedules
+    /// only: no pause, the Dependency schedule and manual database scans keep
+    /// working, a database schedule request is refused and the file is left
+    /// byte for byte, the finding names the repair.
+    #[test]
+    fn an_unloadable_database_schedule_disables_database_schedules_only() {
+        let world = "uv-world-root";
+        let damaged = b"{ not json";
+        let mut lab = new_lab_with(Some(RootKey::Lane1), |s| {
+            std::fs::write(s.join(crate::state::DATABASE_SCHEDULE_FILE), damaged).unwrap();
+        });
+        lab.runner.set_database_switches(true, true);
+        assert!(
+            lab.runner.store.projection().pause.is_none(),
+            "no store pause"
+        );
+        assert_eq!(
+            lab.runner.store.projection().database_schedule.state(),
+            "UNLOADABLE"
+        );
+        let findings = lab.runner.schedule_findings();
+        assert!(
+            findings[0].contains("is not loadable (CORRUPT_STATE")
+                && findings[0].contains("repair-database-schedule"),
+            "{findings:?}"
+        );
+        let past = Timestamp::parse("2026-11-01T03:00:00.000Z").expect("time");
+        lab.runner
+            .store
+            .set_schedule_entry(ScheduleEntry {
+                cadence: Cadence::Daily,
+                last_due: Some(past),
+                catchup: true,
+                ..ScheduleEntry::default_for(world, "lane_1")
+            })
+            .unwrap();
+
+        let refused = apply(
+            &mut lab,
+            &request(Action::ConfigureSchedule, Scope::Lane1, Some("database")),
+        );
+        assert_eq!(refused.reason, Some(Reason::StoreFailed), "{refused:?}");
+        assert!(refused.detail.unwrap().contains("repair-database-schedule"));
+        let scan = apply(
+            &mut lab,
+            &request(Action::RequestScan, Scope::Lane1, Some("database")),
+        );
+        assert_eq!(
+            scan.outcome,
+            Outcome::Queued,
+            "manual database scans work: {scan:?}"
+        );
+        let now = Timestamp::parse(NOW).expect("time");
+        lab.runner.check_schedule(now);
+        let queued: Vec<String> = lab
+            .runner
+            .coordinator
+            .queued()
+            .iter()
+            .map(|(k, _)| k.to_string())
+            .collect();
+        assert!(queued.contains(&format!("{world}@lane_1")), "{queued:?}");
+        assert_eq!(
+            std::fs::read(lab.state.join(crate::state::DATABASE_SCHEDULE_FILE)).unwrap(),
+            damaged,
+            "left byte for byte"
+        );
+    }
+
+    // --- file-identity triggers and recovery through the Runner (B1-4-D) ----
+
+    /// Commit an observed database subject for lane_1 whose rows name the
+    /// stores under `data` (`<role>\<role>.db`).
+    fn commit_database(lab: &mut Lab, data: &std::path::Path, now: Timestamp) {
+        use crate::state::batch::{ObservedFacts, Outcome};
+        use crate::state::model::{Conformity, DatabaseRow, Freshness, StorePresence, SubjectKey};
+        let key = SubjectKey {
+            guard: "database".into(),
+            physical_id: "lane_1".into(),
+        };
+        let rows = ["access", "registry"]
+            .iter()
+            .map(|role| DatabaseRow {
+                role: (*role).into(),
+                path: data
+                    .join(role)
+                    .join(format!("{role}.db"))
+                    .display()
+                    .to_string(),
+                presence: StorePresence::ExpectedPresent,
+                identity: None,
+                binding: "lane_1|sha256:x|s|a|-|-".into(),
+                observed_at: Some(now),
+                freshness: Freshness::Unknown,
+                historical: false,
+                conformity: Conformity::Conforms,
+                schema: None,
+                reference: None,
+                backup: None,
+                health: None,
+                extraction_truncated: false,
+                error: None,
+            })
+            .collect();
+        let descriptor = crate::state::batch::SubjectDescriptor {
+            key: key.clone(),
+            host_id: "host".into(),
+            environment_aliases: vec!["lane_1".into()],
+            client_refs: None,
+        };
+        lab.runner.store.begin(&[descriptor], now).unwrap();
+        lab.runner
+            .store
+            .complete(
+                &[(
+                    key,
+                    Outcome::Observed(ObservedFacts {
+                        installed: None,
+                        declared: None,
+                        latest: None,
+                        conformity: Conformity::Conforms,
+                        source_identity: None,
+                        rows: Vec::new(),
+                        world_checks: None,
+                        database_rows: rows,
+                    }),
+                )],
+                now,
+            )
+            .unwrap();
+    }
+
+    fn step_for(lab: &mut Lab, span: std::time::Duration) {
+        let end = std::time::Instant::now() + span;
+        while std::time::Instant::now() < end {
+            let now = Timestamp::parse(NOW).expect("time");
+            lab.runner.step(std::time::Instant::now(), now);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    /// The Runner watches the store files its committed database result names;
+    /// repeated ordinary writes to `.db`, `-wal` and `-shm` leave the queue
+    /// empty; one replace of a store queues one `database@lane_1` refresh
+    /// (recorded dirty/STALE, CHANGE_HINT) through the ChangeSource debounce.
+    #[test]
+    fn database_file_changes_queue_one_refresh_and_ordinary_writes_none() {
+        use std::io::Write as _;
+        let mut lab = new_lab(Some(RootKey::Lane1));
+        let data = lab
+            .runner
+            .source
+            .roots()
+            .root(RootKey::Lane1)
+            .unwrap()
+            .join(r"Gepetto\var\data");
+        for role in ["access", "registry"] {
+            std::fs::create_dir_all(data.join(role)).unwrap();
+            std::fs::write(
+                data.join(role).join(format!("{role}.db")),
+                b"SQLite format 3\0",
+            )
+            .unwrap();
+        }
+        let now = Timestamp::parse(NOW).expect("time");
+        commit_database(&mut lab, &data, now);
+        lab.runner.watch_database_files();
+        assert_eq!(lab.runner.source.database_files().len(), 2);
+
+        let registry = data.join(r"registry\registry.db");
+        for _ in 0..30 {
+            let mut db = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&registry)
+                .unwrap();
+            db.write_all(b"page").unwrap();
+            for suffix in ["-wal", "-shm"] {
+                std::fs::write(data.join(format!(r"registry\registry.db{suffix}")), b"x").unwrap();
+            }
+        }
+        step_for(&mut lab, std::time::Duration::from_millis(3_000));
+        assert!(
+            lab.runner.coordinator.queued().is_empty(),
+            "zero queue entries: {:?}",
+            lab.runner.coordinator.queued()
+        );
+
+        let staged = data.join(r"registry\registry.db.restore");
+        std::fs::write(&staged, b"SQLite format 3\0restored").unwrap();
+        std::fs::rename(&staged, &registry).unwrap();
+        step_for(&mut lab, std::time::Duration::from_millis(3_000));
+        let queued: Vec<(String, &'static str)> = lab
+            .runner
+            .coordinator
+            .queued()
+            .into_iter()
+            .map(|(k, t)| (k.to_string(), t.as_str()))
+            .collect();
+        assert_eq!(queued, [("database@lane_1".to_string(), "CHANGE_HINT")]);
+        let current = lab.runner.store.projection().current.clone().unwrap();
+        let subject = current
+            .subjects
+            .iter()
+            .find(|s| s.guard == "database")
+            .unwrap();
+        assert!(subject.dirty, "recorded dirty (STALE)");
+    }
+
+    /// A recovery request queues the own database subject as well as the
+    /// Dependency targets (it was never collected in the fresh generation).
+    #[test]
+    fn recovery_queues_the_own_database_subject() {
+        let mut lab = new_lab_with(Some(RootKey::Lane1), |state| {
+            std::fs::write(state.join(crate::state::CURRENT_FILE), b"{").unwrap();
+        });
+        lab.runner.set_database_switches(true, true);
+        assert!(lab.runner.store.projection().pause.is_some(), "paused");
+        let mut recovery = request(Action::RequestScan, Scope::Lane1, None);
+        recovery.mode = Some(Mode::Recovery);
+        let answer = apply(&mut lab, &recovery);
+        assert_eq!(answer.outcome, Outcome::Recovered, "{answer:?}");
+        let queued: Vec<String> = lab
+            .runner
+            .coordinator
+            .queued()
+            .iter()
+            .map(|(k, _)| k.to_string())
+            .collect();
+        assert!(
+            queued.contains(&"database@lane_1".to_string()),
+            "{queued:?}"
+        );
+        assert!(
+            queued
+                .iter()
+                .any(|k| k.ends_with("@lane_1") && !k.starts_with("database"))
+        );
+    }
+
+    /// The `FOREIGN_SCOPE` detail spells the scope as requests do.
+    #[test]
+    fn the_foreign_scope_detail_spells_the_scope_as_requests_do() {
+        let mut lab = new_lab(Some(RootKey::Lane1));
+        let answer = apply(
+            &mut lab,
+            &request(Action::RequestScan, Scope::Lane2, Some("database")),
+        );
+        let detail = answer.detail.unwrap();
+        assert!(
+            detail.ends_with("own environment lane_1; scope lane_2 is refused"),
+            "{detail}"
+        );
+    }
+
+    /// A collector that takes a batch and never finishes it.
+    struct Hold;
+    impl crate::coordinator::Collector for Hold {
+        fn start(&mut self, _selection: &[crate::state::batch::SubjectDescriptor]) {}
+        fn poll(
+            &mut self,
+            _current: Option<&crate::state::model::Current>,
+        ) -> Option<Vec<(SubjectKey, crate::state::batch::Outcome)>> {
+            None
+        }
+    }
+
+    /// A due database entry whose subject is in the active batch (the start
+    /// collection began after the slot) is advanced but not queued a second
+    /// time; a due Dependency entry in the same situation is queued as before.
+    #[test]
+    fn a_due_database_entry_is_served_by_its_running_collection() {
+        let mut lab = new_lab(Some(RootKey::Lane1));
+        let roots = lab.runner.source.roots().clone();
+        let probe = FsMutationProbe {
+            roots,
+            launcher_dirs: Vec::new(),
+            settle: std::time::Duration::ZERO,
+            recent: std::time::Duration::ZERO,
+        };
+        lab.runner.coordinator = Coordinator::new(
+            "host",
+            CoordinatorTiming::DEFAULT,
+            Some(Box::new(Hold)),
+            Box::new(probe),
+        );
+        lab.runner.set_database_switches(true, true);
+        let now = Timestamp::parse(NOW).expect("time");
+        lab.runner.queue_initial_collections(now);
+        lab.runner.coordinator.tick(&mut lab.runner.store, now);
+        let database = SubjectKey {
+            guard: "database".into(),
+            physical_id: "lane_1".into(),
+        };
+        let root = SubjectKey {
+            guard: "uv-world-root".into(),
+            physical_id: "lane_1".into(),
+        };
+        assert!(lab.runner.coordinator.is_running(&database));
+        assert!(lab.runner.coordinator.is_running(&root));
+        assert!(lab.runner.coordinator.queued().is_empty());
+
+        let past = Timestamp::parse("2026-11-01T03:00:00.000Z").expect("time");
+        let due = |guard: &str| ScheduleEntry {
+            cadence: Cadence::Daily,
+            last_due: Some(past),
+            catchup: true,
+            ..ScheduleEntry::default_for(guard, "lane_1")
+        };
+        lab.runner
+            .store
+            .set_database_schedule_entries(vec![due("database")])
+            .unwrap();
+        lab.runner
+            .store
+            .set_schedule_entry(due("uv-world-root"))
+            .unwrap();
+        lab.runner.check_schedule(now);
+
+        let queued: Vec<String> = lab
+            .runner
+            .coordinator
+            .queued()
+            .iter()
+            .map(|(k, _)| k.to_string())
+            .collect();
+        assert_eq!(
+            queued,
+            ["uv-world-root@lane_1"],
+            "Dependency as before; the database run is the active one"
+        );
+        assert!(
+            lab.runner
+                .store
+                .database_schedule_entry("database", "lane_1")
+                .last_due
+                > Some(past),
+            "advanced"
+        );
     }
 }

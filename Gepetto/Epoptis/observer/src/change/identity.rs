@@ -78,6 +78,53 @@ pub fn scope_identity(roots: &RootSet, env: RootKey, world: &str) -> String {
     format!("fnv1a64:{hash:016x}")
 }
 
+/// `absent`, or `file:<volume>:<file index>` of an existing file (a directory
+/// is `dir`): the identity of a database file. Create, delete, replace
+/// (a rename over it) and rename change it; an ordinary write to the file,
+/// its `-wal` or its `-shm` does not. No content is read and the file is not
+/// opened as a database: the handle has no read or write access and shares
+/// everything.
+pub fn file_index_identity(path: &Path) -> String {
+    let Ok(handle) = OpenOptions::new()
+        .access_mode(0)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+    else {
+        return "absent".into();
+    };
+    if handle.metadata().map(|m| m.is_dir()).unwrap_or(false) {
+        return "dir".into();
+    }
+    // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is a valid value to be
+    // overwritten; the handle is open for the duration of the call.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `handle` is a valid open handle and `info` is a writable struct.
+    if unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &mut info) } == 0 {
+        return "unreadable".into();
+    }
+    format!(
+        "file:{:08x}:{:016x}",
+        info.dwVolumeSerialNumber,
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)
+    )
+}
+
+/// The identity of the database scope: one FNV-1a 64 over the own root's
+/// directory identity (a production `current` pointer that resolves to
+/// another release, i.e. a generation switch, changes it) and every watched
+/// database file's [`file_index_identity`], in order.
+pub fn database_identity(root: Option<&Path>, files: &[PathBuf]) -> String {
+    let mut hash = FNV_OFFSET;
+    let root = root.and_then(dir_identity);
+    hash = fnv1a(hash, format!("root={root:?}\n").as_bytes());
+    for file in files {
+        let entry = format!("{}={}\n", file.display(), file_index_identity(file));
+        hash = fnv1a(hash, entry.as_bytes());
+    }
+    format!("fnv1a64:{hash:016x}")
+}
+
 /// (volume serial, file index) of an existing directory, `None` otherwise.
 /// Opens a handle without read or write access, sharing everything, so it never
 /// blocks a writer or a delete.

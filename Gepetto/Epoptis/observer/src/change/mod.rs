@@ -20,6 +20,14 @@
 //!   scope is bound again (or confirmed absent) the scope's identity is re-read
 //!   and [`Change::CoverageRestored`] follows. Unbound directories are retried
 //!   every verify interval, so a directory that appears later is found then.
+//! - **Database files** ([`ChangeSource::watch_database`], BL-194 B1-D6): the
+//!   own instance's store files as its last database result named them. Their
+//!   directories are watched, non-recursively; only an event naming a store
+//!   file itself counts (never its `-wal` or `-shm`), and only a changed
+//!   identity becomes a hint: each file's presence, volume and file index
+//!   ([`identity::file_index_identity`]) plus the own root's directory identity
+//!   (a generation switch). Create, delete, replace and rename change it; an
+//!   ordinary write does not. No content is read, no database is opened.
 
 pub mod identity;
 
@@ -33,6 +41,9 @@ use notify::{Event, RecommendedWatcher, RecursiveMode, WatchPathConfig, Watcher 
 
 use self::identity::{dir_identity, row_dir};
 use crate::state::model::SubjectKey;
+
+/// The `world` of the database scope (its subject's `guard`).
+pub const DATABASE_WORLD: &str = crate::state::model::DATABASE_GUARD;
 
 /// One configured root of the machine file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -287,6 +298,8 @@ enum DirKind {
     Row(usize),
     /// The parent of the production root; `name` is the root's entry in it.
     Pointer,
+    /// A directory holding store files of the own database subject.
+    Database,
 }
 
 #[derive(Debug)]
@@ -298,6 +311,16 @@ struct WatchDir {
     bound: Option<(u32, u64)>,
     /// Not watched because it is lost (not merely absent).
     lost: bool,
+    /// No longer part of the watch (a replaced database directory set);
+    /// kept so the other entries' indexes (the watcher's user data) stay.
+    retired: bool,
+}
+
+/// The own database subject's store files ([`ChangeSource::watch_database`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DatabaseWatch {
+    env: RootKey,
+    files: Vec<PathBuf>,
 }
 
 /// Coverage of one scope, for the start facts and diagnostics.
@@ -325,6 +348,7 @@ pub struct ChangeSource {
     timing: Timing,
     next_verify: Instant,
     verify_now: bool,
+    database: Option<DatabaseWatch>,
 }
 
 impl ChangeSource {
@@ -354,6 +378,7 @@ impl ChangeSource {
                     path,
                     bound: None,
                     lost: false,
+                    retired: false,
                 });
             }
             if *env == RootKey::Production
@@ -365,6 +390,7 @@ impl ChangeSource {
                     path: parent.to_path_buf(),
                     bound: None,
                     lost: false,
+                    retired: false,
                 });
             }
         }
@@ -387,6 +413,7 @@ impl ChangeSource {
             timing,
             next_verify: now + timing.verify_every,
             verify_now: false,
+            database: None,
         };
         for index in 0..source.dirs.len() {
             source.bind(index);
@@ -398,7 +425,8 @@ impl ChangeSource {
         Ok(source)
     }
 
-    /// Every scope this source covers.
+    /// Every scope this source covers (the database scope once its files
+    /// are known).
     pub fn scopes(&self) -> Vec<Scope> {
         let mut scopes = Vec::new();
         for (env, _) in &self.roots.roots {
@@ -406,15 +434,102 @@ impl ChangeSource {
                 scopes.push(Scope { env: *env, world });
             }
         }
+        if let Some(database) = &self.database {
+            scopes.push(Scope {
+                env: database.env,
+                world: DATABASE_WORLD,
+            });
+        }
         scopes
+    }
+
+    /// The store files watched for the own database subject (tests, facts).
+    pub fn database_files(&self) -> Vec<PathBuf> {
+        self.database
+            .as_ref()
+            .map(|d| d.files.clone())
+            .unwrap_or_default()
+    }
+
+    /// Watch the own database subject's store files (`env`: the own
+    /// environment), as its last result named them. The same set changes
+    /// nothing (no rebind, no re-read). A new set retires the previous
+    /// directories, watches the new ones and takes their identity as known
+    /// (the result already reflects it): nothing is queued by the switch
+    /// itself. An empty set stops the database watch.
+    pub fn watch_database(&mut self, env: RootKey, files: Vec<PathBuf>) {
+        let mut files = files;
+        files.sort();
+        files.dedup();
+        let next = (!files.is_empty()).then_some(DatabaseWatch { env, files });
+        if next == self.database {
+            return;
+        }
+        if let Some(previous) = self.database.take() {
+            let scope = Scope {
+                env: previous.env,
+                world: DATABASE_WORLD,
+            };
+            self.pending.remove(&scope);
+            self.lost.remove(&scope);
+            self.known.remove(&scope);
+            for index in 0..self.dirs.len() {
+                if self.dirs[index].kind == DirKind::Database && !self.dirs[index].retired {
+                    if self.dirs[index].bound.take().is_some() {
+                        let _ = self.watcher.unwatch(&self.dirs[index].path);
+                    }
+                    self.dirs[index].lost = false;
+                    self.dirs[index].retired = true;
+                }
+            }
+        }
+        let Some(watch) = next else {
+            return;
+        };
+        let mut parents: Vec<PathBuf> = watch
+            .files
+            .iter()
+            .filter_map(|file| file.parent().map(Path::to_path_buf))
+            .collect();
+        parents.sort();
+        parents.dedup();
+        for path in parents {
+            self.dirs.push(WatchDir {
+                env: watch.env,
+                kind: DirKind::Database,
+                path,
+                bound: None,
+                lost: false,
+                retired: false,
+            });
+            let index = self.dirs.len() - 1;
+            self.bind(index);
+        }
+        let scope = Scope {
+            env: watch.env,
+            world: DATABASE_WORLD,
+        };
+        self.database = Some(watch);
+        let identity = self.identity(scope);
+        self.known.insert(scope, identity);
     }
 
     pub fn roots(&self) -> &RootSet {
         &self.roots
     }
 
-    /// The current identity of a scope's defining files.
+    /// The current identity of a scope's defining files (the database
+    /// scope: [`identity::database_identity`]).
     pub fn identity(&self, scope: Scope) -> String {
+        if scope.world == DATABASE_WORLD {
+            let files = self
+                .database
+                .as_ref()
+                .filter(|d| d.env == scope.env)
+                .map(|d| d.files.as_slice())
+                .unwrap_or_default();
+            return identity::database_identity(self.roots.root(scope.env), files);
+        }
         identity::scope_identity(&self.roots, scope.env, scope.world)
     }
 
@@ -422,7 +537,7 @@ impl ChangeSource {
     /// pointer counts once.
     pub fn directory_counts(&self) -> (usize, usize, usize) {
         let (mut watched, mut absent, mut lost) = (0, 0, 0);
-        for dir in &self.dirs {
+        for dir in self.dirs.iter().filter(|dir| !dir.retired) {
             if dir.bound.is_some() {
                 watched += 1;
             } else if dir.lost {
@@ -441,7 +556,7 @@ impl ChangeSource {
         let rows = self
             .dirs
             .iter()
-            .filter(|dir| self.dir_scopes(dir).contains(&scope));
+            .filter(|dir| !dir.retired && self.dir_scopes(dir).contains(&scope));
         let (mut dirs, mut absent) = (0, 0);
         for dir in rows {
             if dir.bound.is_some() {
@@ -507,7 +622,7 @@ impl ChangeSource {
         let Some(index) = event.user_data().map(|index| index as usize) else {
             return;
         };
-        if index >= self.dirs.len() {
+        if index >= self.dirs.len() || self.dirs[index].retired {
             return;
         }
         if event.need_rescan() {
@@ -544,6 +659,47 @@ impl ChangeSource {
                         for i in production {
                             self.lose(i, "the production pointer changed", out);
                         }
+                        // A release switch is a generation switch of the own
+                        // production stores: compare the database scope.
+                        if let Some(database) = self
+                            .database
+                            .as_ref()
+                            .filter(|d| d.env == RootKey::Production)
+                        {
+                            let scope = Scope {
+                                env: database.env,
+                                world: DATABASE_WORLD,
+                            };
+                            let entry = self
+                                .pending
+                                .entry(scope)
+                                .or_insert_with(|| (now, now, BTreeSet::new()));
+                            entry.1 = now;
+                            entry.2.insert(name.clone());
+                        }
+                    }
+                }
+                DirKind::Database => {
+                    // Only a store file itself, never its -wal or -shm.
+                    let store_file = self.database.as_ref().is_some_and(|d| {
+                        d.files.iter().any(|file| {
+                            file.parent() == Some(dir_path.as_path())
+                                && file.file_name().is_some_and(|f| {
+                                    f.to_string_lossy().eq_ignore_ascii_case(&name)
+                                })
+                        })
+                    });
+                    if let Some(database) = self.database.as_ref().filter(|_| store_file) {
+                        let scope = Scope {
+                            env: database.env,
+                            world: DATABASE_WORLD,
+                        };
+                        let entry = self
+                            .pending
+                            .entry(scope)
+                            .or_insert_with(|| (now, now, BTreeSet::new()));
+                        entry.1 = now;
+                        entry.2.insert(name);
                     }
                 }
                 DirKind::Row(row) => {
@@ -576,7 +732,11 @@ impl ChangeSource {
     fn is_watched_child(&self, index: usize, path: &Path) -> bool {
         let env = self.dirs[index].env;
         self.dirs.iter().any(|dir| {
-            dir.env == env && dir.path != self.dirs[index].path && dir.path.starts_with(path)
+            !dir.retired
+                && matches!(dir.kind, DirKind::Row(_))
+                && dir.env == env
+                && dir.path != self.dirs[index].path
+                && dir.path.starts_with(path)
         })
     }
 
@@ -595,6 +755,10 @@ impl ChangeSource {
                     world,
                 })
                 .collect(),
+            DirKind::Database => vec![Scope {
+                env: dir.env,
+                world: DATABASE_WORLD,
+            }],
         }
     }
 
@@ -607,7 +771,7 @@ impl ChangeSource {
         self.verify_now = true;
         let scopes = match self.dirs[index].kind {
             DirKind::Pointer => Vec::new(),
-            DirKind::Row(_) => self.dir_scopes(&self.dirs[index]),
+            DirKind::Row(_) | DirKind::Database => self.dir_scopes(&self.dirs[index]),
         };
         for scope in scopes {
             self.pending.remove(&scope);
@@ -641,6 +805,9 @@ impl ChangeSource {
     /// retry unbound ones; restore scopes whose directories are all settled.
     fn verify(&mut self, out: &mut Vec<Change>) {
         for index in 0..self.dirs.len() {
+            if self.dirs[index].retired {
+                continue;
+            }
             if let Some(bound) = self.dirs[index].bound
                 && dir_identity(&self.dirs[index].path) != Some(bound)
             {
@@ -653,6 +820,9 @@ impl ChangeSource {
         }
         let mut appeared = BTreeSet::new();
         for index in 0..self.dirs.len() {
+            if self.dirs[index].retired {
+                continue;
+            }
             let was_lost = self.dirs[index].lost;
             if self.dirs[index].bound.is_none() && self.bind(index) && !was_lost {
                 // A directory absent so far now exists: compare its scope.
@@ -674,7 +844,7 @@ impl ChangeSource {
             .filter(|scope| {
                 self.dirs
                     .iter()
-                    .filter(|dir| self.dir_scopes(dir).contains(scope))
+                    .filter(|dir| !dir.retired && self.dir_scopes(dir).contains(scope))
                     .all(|dir| !dir.lost)
             })
             .collect();

@@ -34,6 +34,7 @@ fn every_other_invocation_exits_two_with_usage() {
          [--scope <production|lane_1|lane_2|development|all>] [--mode <normal|recovery>] \
          [--cadence <No|Daily|Weekly|Monthly>] [--guard <world|dependency|database>] \
          | {name} rebuild-state --config <path> --instance <id> \
+         | {name} repair-database-schedule --config <path> --instance <id> \
          | {name} set-schedule --config <path> --instance <id> --guard <world|database> \
          --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>\n",
         name = env!("CARGO_PKG_NAME")
@@ -473,33 +474,53 @@ fn set_schedule_writes_one_entry_and_refuses_what_is_no_scope() {
         } }
     });
     std::fs::write(&own_config, document.to_string()).unwrap();
-    for (environment, reason) in [
-        (
-            "lane_2",
-            "only this instance's own environment (lane_1); --environment lane_2",
-        ),
-        ("lane_1", "database schedules of lane_1 are not enabled"),
-    ] {
-        let refused = observer(&[
-            "set-schedule",
-            "--config",
-            own_config.to_str().unwrap(),
-            "--instance",
-            "lane-1",
-            "--guard",
-            "database",
-            "--environment",
-            environment,
-            "--cadence",
-            "Daily",
-        ]);
-        assert_eq!(refused.status.code(), Some(2), "{environment}");
-        assert!(
-            String::from_utf8_lossy(&refused.stderr).contains(reason),
-            "{reason}"
-        );
-    }
+    let refused = observer(&[
+        "set-schedule",
+        "--config",
+        own_config.to_str().unwrap(),
+        "--instance",
+        "lane-1",
+        "--guard",
+        "database",
+        "--environment",
+        "lane_2",
+        "--cadence",
+        "Daily",
+    ]);
+    assert_eq!(refused.status.code(), Some(2), "lane_2");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("only this instance's own environment (lane_1); --environment lane_2"),
+        "{refused:?}"
+    );
     assert!(!own_state.join("schedule.json").exists(), "nothing written");
+
+    // The own environment: the entry goes to schedule_database.json only.
+    let written = observer(&[
+        "set-schedule",
+        "--config",
+        own_config.to_str().unwrap(),
+        "--instance",
+        "lane-1",
+        "--guard",
+        "database",
+        "--environment",
+        "lane_1",
+        "--cadence",
+        "Daily",
+    ]);
+    assert_eq!(written.status.code(), Some(0), "{written:?}");
+    assert!(String::from_utf8_lossy(&written.stdout).contains("database@lane_1: Daily, next due"));
+    assert!(
+        !own_state.join("schedule.json").exists(),
+        "schedule.json never takes it"
+    );
+    let file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(own_state.join("schedule_database.json")).unwrap())
+            .unwrap();
+    assert_eq!(file["entries"][0]["guard_id"], "database");
+    assert_eq!(file["entries"][0]["physical_environment_id"], "lane_1");
+    assert_eq!(file["entries"][0]["cadence"], "Daily");
 }
 
 /// [`launcher`] with a stand-in Reporter that sleeps: a collection it starts
@@ -1514,6 +1535,7 @@ def document():
     d["binding"]["source_root"] = os.path.dirname(os.environ["GEPETTO_ROOT"])
     for s in d["stores"]:
         s["observed_at"] = now()
+        s["path"] = os.path.join(os.environ["GEPETTO_ROOT"], "var", "data", s["role"], s["role"] + ".db")
     d["finished_at"] = now()
     open(os.path.join(OUT, "database-result.json"), "w", encoding="utf-8").write(json.dumps(d))
 "#;
@@ -1741,4 +1763,132 @@ fn stop_during_a_database_collection_ends_its_tree() {
         .find(|s| s["guard"] == "database")
         .expect("the database subject");
     assert_eq!(subject["error"]["code"], "ATTEMPT_INTERRUPTED", "{subject}");
+}
+
+// --- database schedules in schedule_database.json (BL-194 B1-4-D) -----------
+
+fn database_schedule_file(entries: serde_json::Value) -> String {
+    serde_json::json!({
+        "schema_version": 3,
+        "writer": {"name": "epoptis-observer", "version": "0.0.0"},
+        "instance": "lane-1",
+        "entries": entries,
+    })
+    .to_string()
+}
+
+/// A due `(database, lane_1)` entry of `schedule_database.json` (its slot
+/// missed, catch-up on) runs one database collection through the one queue;
+/// `last_due` and `last_run` are recorded in that file only; `/schedule`
+/// serves the entry and the file's state; `schedule.json` never holds it.
+#[test]
+fn a_due_database_schedule_runs_from_its_own_file() {
+    let base = tempfile::tempdir().unwrap();
+    let (root, other) = own_lane(base.path(), "probe()\ndocument()\nsys.exit(0)");
+    let port = free_port();
+    let config = config_with(
+        base.path(),
+        &[("lane-1", port)],
+        Some(&root),
+        Some(&other),
+        &root,
+    );
+    let state = base.path().join("state-lane-1");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("schedule_database.json"),
+        database_schedule_file(serde_json::json!([{
+            "guard_id": "database", "physical_environment_id": "lane_1", "cadence": "Daily",
+            "last_due": "2026-11-01T03:00:00.000Z", "last_run": null, "catchup": true}])),
+    )
+    .unwrap();
+    let running = Running::start(&config);
+    let file = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(state.join("schedule_database.json")).unwrap())
+            .unwrap()
+    };
+    let end = Instant::now() + Duration::from_secs(60);
+    while file()["entries"][0]["last_run"].is_null() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let entry = &file()["entries"][0];
+    assert!(entry["last_run"].is_string(), "{entry}");
+    assert_ne!(entry["last_due"], "2026-11-01T03:00:00.000Z", "advanced");
+    let (_, schedule) = get(port, "/schedule?guard=database");
+    assert_eq!(
+        schedule["database_schedule"],
+        serde_json::json!({"state": "LOADED", "findings": []})
+    );
+    assert_eq!(schedule["entries"][0]["cadence"], "Daily", "{schedule}");
+    assert!(schedule["entries"][0]["next_due"].is_string(), "{schedule}");
+    let dependency = state.join("schedule.json");
+    assert!(
+        !dependency.exists()
+            || !std::fs::read_to_string(&dependency)
+                .unwrap()
+                .contains("\"database\""),
+        "schedule.json never holds it"
+    );
+    drop(running);
+}
+
+/// An unloadable `schedule_database.json` is reported at start and on
+/// `/schedule` and pauses nothing; `repair-database-schedule` is refused while
+/// the Observer runs (exit 3), replaces the file once it is stopped (exit 0)
+/// and then has nothing to repair.
+#[test]
+fn an_unloadable_database_schedule_is_reported_and_repaired_by_a_verb() {
+    let base = tempfile::tempdir().unwrap();
+    let (root, other) = own_lane(base.path(), "probe()\ndocument()\nsys.exit(0)");
+    let port = free_port();
+    let config = config_with(
+        base.path(),
+        &[("lane-1", port)],
+        Some(&root),
+        Some(&other),
+        &root,
+    );
+    let state = base.path().join("state-lane-1");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("schedule_database.json"), b"{ damaged").unwrap();
+    let repair = || {
+        observer(&[
+            "repair-database-schedule",
+            "--config",
+            config.to_str().unwrap(),
+            "--instance",
+            "lane-1",
+        ])
+    };
+    {
+        let running = Running::start(&config);
+        assert!(
+            running
+                .facts
+                .contains("schedule schedule_database.json is not loadable (CORRUPT_STATE"),
+            "{}",
+            running.facts
+        );
+        assert!(
+            running.facts.contains("  pause    none"),
+            "{}",
+            running.facts
+        );
+        let (_, schedule) = get(port, "/schedule");
+        assert_eq!(schedule["database_schedule"]["state"], "UNLOADABLE");
+        assert_eq!(repair().status.code(), Some(3), "refused while running");
+        let (_, health) = get(port, "/health");
+        assert_eq!(health["readiness"], "READY");
+    }
+    let replaced = repair();
+    assert_eq!(replaced.status.code(), Some(0), "{replaced:?}");
+    assert!(
+        String::from_utf8_lossy(&replaced.stdout).contains(
+            "schedule_database.json replaced by an empty database schedule (was CORRUPT_STATE"
+        ),
+        "{replaced:?}"
+    );
+    let again = repair();
+    assert_eq!(again.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&again.stdout).contains("is LOADED; nothing to repair"));
 }

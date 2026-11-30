@@ -127,7 +127,19 @@ pub struct Snapshot {
     /// One entry per configured (world, environment), defaults included;
     /// `None` while `schedule.json` is not loaded.
     pub schedule: Option<Vec<ScheduleView>>,
+    /// The state of `schedule_database.json` and what in either schedule file
+    /// is never due (`/schedule`).
+    pub database_schedule: DatabaseScheduleView,
     pub published_at: Timestamp,
+}
+
+/// `/schedule`'s `database_schedule`: `state` `ABSENT` | `LOADED` |
+/// `UNLOADABLE`, and one sentence per finding (an unloadable file, an entry
+/// that is never due).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct DatabaseScheduleView {
+    pub state: &'static str,
+    pub findings: Vec<String>,
 }
 
 /// One schedule entry as `/schedule` serves it: the stored entry (or the
@@ -515,6 +527,7 @@ fn schedule(identity: &Identity, snapshot: &Snapshot, query: &[(String, String)]
     json!({
         "instance": identity.instance,
         "entries": entries,
+        "database_schedule": snapshot.database_schedule,
         "published_at": snapshot.published_at,
     })
 }

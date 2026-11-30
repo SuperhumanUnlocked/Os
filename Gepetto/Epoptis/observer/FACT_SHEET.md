@@ -42,7 +42,7 @@ lane command starts an instance in the foreground of any terminal.
 | `src/stop.rs` | The per-instance stop event: its name, creation by the running instance, `request` (open, set, wait for the lock to be released); the shared vector of the name rule. |
 | `src/control.rs` | The control intake: pipe name, the explicit pipe DACL, framing, request parsing (closed fields and values), the pipe server thread, repeated-id memory, the blocking client (`send`). Applying a request is `Runner::apply_control` (`src/runner.rs`); recovery is `Store::rebuild` (`src/state/mod.rs`). |
 | `src/control/tests.rs` | The request table (every refusal with its reason); a real pipe: its DACL read back (exactly the user and SYSTEM, read+write), the first-instance claim, a remote-path open refused, oversize and incomplete requests refused, the pipe gone after shutdown. |
-| `src/change/mod.rs` | The ChangeSource: the watch table, the notify watches, hints, coverage loss and rebind. |
+| `src/change/mod.rs` | The ChangeSource: the watch table, the notify watches, hints, coverage loss and rebind; the database scope (the own store files, BL-194 B1-4-D). |
 | `src/change/identity.rs` | Read-only identities: file content (length + FNV-1a 64), scope identity, directory identity (volume serial + file index). |
 | `src/change/tests.rs` | The ChangeSource on real files and watches in scratch roots, including a real overflow. |
 | `src/coordinator.rs` | The Coordinator: queue, one active batch, the `Collector` seam, `MutationProbe` and the file-system probe, backoff. |
@@ -60,7 +60,7 @@ lane command starts an instance in the foreground of any terminal.
 | `src/schedule/tests.rs` | Slots, mixed cadences over simulated days with downtime, coalescing, with fixed-offset clocks. |
 | `src/config.rs` | The closed configuration schema and its refusals (serde_json `Value`, no derive, no generic loader); its unit tests. |
 | `src/timestamp.rs` | `Timestamp` (UTC, milliseconds) and its one text form `YYYY-MM-DDTHH:MM:SS.mmmZ`, for console lines and state files; no date-time crate. |
-| `src/state/mod.rs` | `Store`: open and start recovery, batch commits, schedule commits, the atomic write, `rebuild_state`. |
+| `src/state/mod.rs` | `Store`: open and start recovery, batch commits, schedule commits (`schedule.json` and `schedule_database.json`), the atomic write, `rebuild_state`, `repair_database_schedule`. |
 | `src/state/model.rs` | The two documents as closed serde types (`deny_unknown_fields`, enums with fixed spellings). |
 | `src/state/batch.rs` | The pure generation transitions (`begin`, `complete`, `mark`, `mark_unobservable`, `interrupt`, `rebuilt`) and the structural check of a loaded `current.json`. |
 | `src/state/freshness.rs` | The freshness policy (the PM/PL ruling). |
@@ -80,8 +80,9 @@ lane command starts an instance in the foreground of any terminal.
 | `stop`, the instance did not end within 30 s | `stop <id>: signalled, but it did not end within 30 s` on stderr. | 5 |
 | `epoptis-observer control --config <path> --instance <id> --action <status\|request_scan\|configure_schedule> [--scope <production\|lane_1\|lane_2\|development\|all>] [--mode <normal\|recovery>] [--cadence <No\|Daily\|Weekly\|Monthly>] [--guard <world\|dependency\|database>]` | Reads the instance's `start_id` with a `status` request, sends one request (`action_id` `cli-<ms>-<pid>`, the given fields; `--mode` defaults to `normal` for `request_scan`) and prints the answer as one JSON line on stdout. | 0 for `OK`, `QUEUED`, `SCHEDULED`, `RECOVERED`; 6 `BUSY`; 7 `REFUSED` |
 | `control`, no instance running (no pipe, or no `state_dir`) | `control <id>: not running (no control pipe for <state_dir>)` on stderr. | 4 |
-| `epoptis-observer rebuild-state --config <path> --instance <id>` | The operator verb that clears a pause: writes a fresh, empty, unpaused `current.json` (numbered after the previous generation when that one is a loadable document of this instance, else 1), resets `schedule.json` to its default only when that file is not loadable, prints what it wrote and what pause it cleared. | 0 |
-| `epoptis-observer set-schedule --config <path> --instance <id> --guard <world\|database> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets the schedule entry of (guard, environment): the cadence; `last_due` to the latest slot before now, so it is first due at the next slot; `catchup` on; `last_run` kept. Prints `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
+| `epoptis-observer rebuild-state --config <path> --instance <id>` | The operator verb that clears a pause: writes a fresh, empty, unpaused `current.json` (numbered after the previous generation when that one is a loadable document of this instance, else 1), resets `schedule.json` and `schedule_database.json` each to its default only when that file is not loadable (a loadable or absent `schedule_database.json` is left byte for byte), prints what it wrote and what pause it cleared. | 0 |
+| `epoptis-observer repair-database-schedule --config <path> --instance <id>` | The operator verb that repairs an unloadable `schedule_database.json` without a hand edit: replaces it atomically by an empty database schedule of the instance and prints `… replaced by an empty database schedule (was <reason> <detail>; <n> bytes, fnv1a64 <hex>)`; a loadable or absent file is left as it is (`… is LOADED\|ABSENT; nothing to repair, nothing written`). Nothing else is touched; the pause and `current.json` are not its business. Exit 3 while the instance runs (the lock), 1 on a file failure. | 0 |
+| `epoptis-observer set-schedule --config <path> --instance <id> --guard <world\|database> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets the schedule entry of (guard, environment), a world's in `schedule.json`, `database`'s (own environment only) in `schedule_database.json`: the cadence; `last_due` to the latest slot before now, so it is first due at the next slot; `catchup` on; `last_run` kept. Prints `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
 | `set-schedule` with `--environment development` (Development is no scope), another unknown environment, an environment whose root is `null`, a guard that is not a watch-table world or `database`, or another cadence; `database` for any environment but the instance's own (`… only this instance's own environment (<own\|none>) …`), and for the own one while database schedules are not enabled (`database schedules of <own> are not enabled in this build; schedule.json is not written`) | `set-schedule refused: <reason>` on stderr; nothing written. | 2 |
 | any verb, invalid configuration | One refusal line on stderr (below); no start fact, no runtime, nothing started. | 1 |
 | any verb, a state file operation failed | One `observer state failed: <action> <path>: <error>` line on stderr. | 1 |
@@ -161,8 +162,9 @@ order, and the first failure is reported:
 
 ### Files
 
-Exactly two files, both pretty-printed JSON, UTF-8 without BOM, LF, trailing newline, both
-with `schema_version`, `writer{name,version}` and `instance`. `current.json` is written as
+Two files, and a third once a database schedule was set, all pretty-printed JSON, UTF-8
+without BOM, LF, trailing newline, each with `schema_version`, `writer{name,version}` and
+`instance`. `current.json` is written as
 schema 5 (5 added `database_rows`, 4 `world_checks`, 3 `rows` and `NOT_DECLARED`, 2 `dirty`, `stale_reason`, `source_identity`);
 `schedule.json` stays schema 3 (its format is unchanged). **Read-upgrade rule:** a schema-3 or
 schema-4 `current.json` is no pause: it is loaded as it is (schema-3 subjects have no
@@ -177,9 +179,20 @@ schema-3/4 document that carries `database_rows`, is `CORRUPT_STATE`.
 generation, which this build reads as is (proved in WO-B1-4-A on copies, port 47900):
 
 - `current.json`: one complete generation (`model::Current`).
-- `schedule.json`: the cadence per (guard, physical environment) (`model::Schedule`).
+- `schedule.json`: the cadence per (world, physical environment) (`model::Schedule`). It never
+  holds a database entry (PL ruling 2026-11-30: an Observer of v1.8.0 loops on one, see
+  Schedule); no code path writes one (`Store::set_schedule_entries` refuses it).
+- `schedule_database.json` (BL-194 B1-4-D): the database schedule, the same shape, schema,
+  validation (sorted, each pair once), atomic write and leftover cleanup as `schedule.json`;
+  only `database` entries (`Store::set_database_schedule_entries`). **Absent:** no database
+  schedule; the file is not created until one is set. **Unloadable** (not JSON, unknown schema,
+  another instance, a failed check): never a store pause; database schedules are disabled
+  (`DatabaseSchedule::Unloadable`), the file is left byte for byte and reported (a `schedule`
+  start-fact line and `/schedule`'s `database_schedule`); Dependency schedules, Dependency scans
+  and manual database scans keep working; `repair-database-schedule` (or `rebuild-state`)
+  replaces it. An Observer of v1.8.0 ignores this file (WO-B1-4-D lifecycle proof).
 
-No database, history, shard, lock or third file. A file is written only when it changes, so
+No database, history, shard or lock file. A file is written only when it changes, so
 a new instance's directory stays empty until its first commit. During a write a temporary
 file `.<name>.<pid>.<nanos>.tmp` exists beside the target; a killed writer's leftover is
 removed at the next start.
@@ -315,6 +328,25 @@ only, and a second start changes nothing.
 
 ## Change triggers
 
+### Database scope (BL-194 B1-D6, WO-B1-4-D)
+
+`ChangeSource::watch_database`: the own store files as the last committed database result
+names them (`database_rows[].path`), set at start and after every completed database batch; the
+Observer opens no database and asks nothing else. Their directories are watched
+non-recursively (the same notify watcher). Only an event naming a store file itself counts
+(never its `-wal`, `-shm` or another name); after the quiet window the scope's identity is
+compared: the own root's directory identity (a production `current` pointer resolving to
+another release: a generation switch; a pointer event also marks the scope) and, per file,
+`absent` or `file:<volume>:<file index>` (`identity::file_index_identity`, a handle without
+read or write access, sharing everything; no content, no hash). A create, delete, replace (a
+rename over it) or rename away changes it: one coalesced `Change::Hint` for `database@<own>`,
+which the Runner turns into the usual dirty/STALE `CHANGE_HINT` mark and one queued refresh. An
+ordinary write to a `.db`, `-wal` or `-shm` keeps the identity: nothing is queued. A lost
+directory loses the scope's coverage once (`COVERAGE_LOST`, STALE or UNKNOWN by the existing
+rule), then it is settled as absent or rebound and restored once; no retry loop. A new store
+set (another generation's directories) retires the old directories (indexes kept) without a
+hint. The Dependency watch table is unchanged.
+
 ### Watch table
 
 The ChangeSource watches, for every non-null configured root, the directory of each row,
@@ -449,16 +481,23 @@ Per (guard, physical environment), from its `schedule.json` entry; checked every
 | `Weekly` | every Sunday 03:00 |
 | `Monthly` | day 1 of every month 03:00 |
 
-- A `database` entry is due only for the own environment and only while database schedules
-  are enabled (`control::DATABASE_SCHEDULES_ENABLED`, see Control intake); otherwise it is
-  skipped, never queued or advanced.
+- **Database schedules** live in `schedule_database.json`. One due check: the entries of both
+  files go through the same `schedule::due` (slots, catch-up, `last_due`/`last_run`, the 120 s
+  grace), each file advanced in its own commit; a due `(database, <own>)` queues
+  `database@<own>` (`SCHEDULED`) in the one queue, and its `last_run` is recorded in
+  `schedule_database.json` when that batch completes. A due database entry whose subject is already in the active batch (a start or manual collection that began after the slot) is advanced but not queued a second time: that batch serves the slot and records its `last_run` (Dependency entries are queued as before). Only `(database, <own environment>)` is
+  ever due from that file (`Runner::database_schedulable`); any other entry there, and any
+  `database` entry found in `schedule.json`, is never due, never advanced, migrated or deleted,
+  and reported (start facts `  schedule <file> holds database@<env>: never due …`, and
+  `/schedule`'s `database_schedule.findings`).
 - **v1.8.0 and older (WO-B1-4-B proof).** Such a binary treats a `database` entry as a
   Dependency scope: due, it queues `database@<env>`, its collector turns the key into a batch of
   `<env>`'s Dependency subjects without dequeuing the key, so batches of `<env>` follow each
   other until the process stops (every operator scan `BUSY`; no `database` subject is written;
   the Dependency entries still run and record `last_run`). Its `set-schedule` refuses the guard,
   `configure_schedule` refuses it `UNKNOWN_GUARD`, `all` leaves it, and `rebuild-state` keeps it.
-  This build never writes such an entry.
+  This build never writes such an entry; its database schedules are in
+  `schedule_database.json`, which v1.8.0 ignores.
 - A scope is due when its latest slot at or before now is later than `last_due`. Only that
   latest slot counts, so after downtime over several slots at most ONE missed run is caught
   up, and only with `catchup` set; without it the missed slot is recorded as passed and
@@ -500,7 +539,7 @@ it stays queued and runs as its own batch).
 | Step | Behaviour |
 |---|---|
 | Subject | `database@<own>`: the instance's own environment (`control::own_environment`); no own environment → no database collector (`database none: …`). |
-| Triggers | The start collection when the own subject was never collected successfully (`queue    database@<own> was never collected: initial collection queued`), and a manual `request_scan` with guard `database` (`control::DATABASE_SCANS_ENABLED` is `true`). No schedule (`DATABASE_SCHEDULES_ENABLED` stays `false`), no file-change trigger (later). |
+| Triggers | The start collection when the own subject was never collected successfully (`queue    database@<own> was never collected: initial collection queued`; also after a recovery request and at a start after `rebuild-state`, by `Runner::queue_initial_collections`); a manual `request_scan` with guard `database` (`control::DATABASE_SCANS_ENABLED`); a due `(database, <own>)` entry of `schedule_database.json` (`control::DATABASE_SCHEDULES_ENABLED`, Schedule); and a create, delete, replace or rename of an own store file or a generation switch (the database scope of the ChangeSource, Change triggers). Each queues `database@<own>` in the one queue; it runs as its own batch. |
 | Invocation | As the Reporter: from `launcher_root`, `.venv` absent → precondition 64, interpreter absent → 65, `python -c "import Gepetto.Epoptis.database_reporting"` failing → 66 (at most 120 s); then `<launcher_root>\.venv\Scripts\python.exe -m Gepetto.Epoptis.database_reporting --environment <own> --machine-config <the Observer's own configuration file, absolute> --output-dir <scratch_dir>\db-attempt-<ms>\out`; cwd `launcher_root`; stdout/stderr into the attempt folder; a kill-on-close Job (the same containment and tracking). Every attempt folder but the last is removed after a commit (the Reporter's `attempt-*` are its own). |
 | Binding | The envelope is the launcher's (seven variables removed, `PYTHONDONTWRITEBYTECODE=1`) **without every ambient `GEPETTO_*` variable** (any spelling), plus `GEPETTO_ROOT=<own root>\Gepetto` (the configuration's BundleRoot) and `GEPETTO_INSTANCE_DIR` = production's `production_context.instance_root`, a lane's `<root>\Gepetto\config`. Nothing ambient can choose another bundle or another `runtime.local.json` (state root); the collector's inventory also refuses a root that is not its own code and a development state root outside its tree. |
 | Deadline | 120 s (`database::DEADLINE`): a run is bounded by the acquisition bounds (per store a few reads of at most 3 s) plus the scratch builds of the migration chains and the interpreter start; Lane 1's real run takes about 1 s; 120 s is far above that and keeps a hung collector from holding the single queue as long as the Reporter's 15 min may. At the deadline the tree is ended, `COLLECTION_TIMED_OUT`. |
@@ -545,7 +584,7 @@ Every response: `Content-Type: application/json` (except 204), `Cache-Control: n
 | `/health` | `service` (`epoptis-observer`), `version`, `instance`, `start_id` (`<start ms>-<pid>`, unique per process start), `started_at`, `origin` (the paired origin), `control` (the control pipe name), `roots` (the configured environments of this instance, in the order `production`, `lane_1`, `lane_2`, e.g. `["lane_1","lane_2"]`), `nonce` (the echoed nonce or `null`), `readiness` (`READY` \| `PAUSED` \| `NOT_LOADED`), `recovery` (`NORMAL` \| `AUTO_PAUSED` \| `null` when not loaded), `pause` (`{reason, detail}` or `null`), `watch` (`{scopes, roots, watched, absent, lost, uncovered}`), `collector` (`{active, queued, waiting}`), `last_collection_at` (the last attempt's `finished_at`), `generation`, `schema_version` (5: the schema this build writes), `published_at` |
 | `/current` | `{instance, pause, current, published_at}`: `current` is the committed `current.json` document (its `schema_version` as loaded or committed: 3 or 4 until the first commit after an upgrade, then 5), with `subjects` filtered by `guard` / `physical_id` when given; `null` when not loaded |
 | `/batch` | `{instance, generation, active, queued: [{guard, physical_id, trigger}], waiting: [{guard, physical_id}], last_attempt, published_at}` |
-| `/schedule` | `{instance, entries, published_at}`: `entries` is one entry per configured (world, environment) pair, defaults included (a pair without a stored entry is cadence `No`, `last_due`/`last_run` `null`, `catchup` false), sorted by (`guard_id`, `physical_environment_id`), filtered by `guard` / `physical_id` when given: `{guard_id, physical_environment_id, cadence: No\|Daily\|Weekly\|Monthly, last_due, last_run, catchup, next_due}`; `next_due` is the cadence's first slot after `published_at` (`null` for `No`). Computed by the run loop when it publishes, from the published schedule; `entries` is `null` while `schedule.json` is not loaded. The host subject has no schedule entry. |
+| `/schedule` | `{instance, entries, published_at}`: `entries` is one entry per configured (world, environment) pair, defaults included (a pair without a stored entry is cadence `No`, `last_due`/`last_run` `null`, `catchup` false), sorted by (`guard_id`, `physical_environment_id`), filtered by `guard` / `physical_id` when given: `{guard_id, physical_environment_id, cadence: No\|Daily\|Weekly\|Monthly, last_due, last_run, catchup, next_due}`; the own environment's `database` entry comes from `schedule_database.json` (default `No`); `database_schedule` `{state: ABSENT\|LOADED\|UNLOADABLE, findings[]}` reports that file and every entry of either file that is never due; `next_due` is the cadence's first slot after `published_at` (`null` for `No`). Computed by the run loop when it publishes, from the published schedule; `entries` is `null` while `schedule.json` is not loaded. The host subject has no schedule entry. |
 
 **Limits.** At most 16 connections at once (further ones wait in the listen backlog); a connection without read or write progress for 10 s is closed; declared bodies ≤ 4096 bytes, never read; nonce ≤ 64, query values ≤ 128; preflight max-age 600 s; request head size is hyper's default limit. A shutdown closes the listener and gives open connections at most 2 s.
 
@@ -610,17 +649,17 @@ in this order:
    `REFUSED FOREIGN_SCOPE`; `all` maps to the own environment only;
 3. the switch of the request's kind is `false` in this build → `REFUSED GUARD_NOT_ENABLED`
    (`database scans of <own> are not enabled …; nothing queued` or `database schedules of <own>
-   are not enabled …; schedule.json is not written`); `current.json` is not written either.
-   Two switches (PM1, WO-B1-4-B): `control::DATABASE_SCANS_ENABLED` (a scan or recovery with
-   guard `database`; **`true` since B1-4c**, with the launch) and `control::DATABASE_SCHEDULES_ENABLED`
-   (`configure_schedule` / `set-schedule` with guard `database`, and whether a `database` entry
-   is ever due); schedules stay off until PL has ruled on the v1.8.0 rollback loop (Schedule).
+   are not enabled …; schedule_database.json is not written`); `current.json` is not written either.
+   Two switches (PM1, WO-B1-4-B), **both `true`**: `control::DATABASE_SCANS_ENABLED` (a scan or
+   recovery with guard `database`; since B1-4c, with the launch) and
+   `control::DATABASE_SCHEDULES_ENABLED` (`configure_schedule` / `set-schedule` with guard
+   `database`, and whether the database entry is ever due; since B1-4-D, after the PL ruling of
+   2026-11-30 that database schedules live in `schedule_database.json`).
 
-Behind the switches the same rules queue `database@<own>` (`MANUAL`; scans, enabled) and would
-write the one `schedule.json` entry `(database, <own>)` (schedules, off: tests only); each switch
-opens only its own kind.
-A `database` entry in `schedule.json` is never due while schedules are off (whatever the scan
-switch), nor for another environment: it is neither queued nor advanced (`Runner::schedulable`). `configure_schedule` without a guard, and `all`,
+The same rules queue `database@<own>` (`MANUAL`) and write the one `schedule_database.json` entry
+`(database, <own>)`; each switch opens only its own kind. A schedule request is refused
+`STORE_FAILED` while `schedule_database.json` is unloadable (the detail names the repair). A
+`database` entry in `schedule.json` is never due (`Runner::schedulable`). `configure_schedule` without a guard, and `all`,
 still mean the worlds only. The gate (MK system policy, M² capability gate) decides
 `request_scan` / `configure_schedule` as before: a guard value is no action kind.
 

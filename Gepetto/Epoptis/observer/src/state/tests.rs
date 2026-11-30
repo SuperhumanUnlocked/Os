@@ -1197,3 +1197,242 @@ fn database_rows_are_refused_where_they_do_not_belong() {
         );
     }
 }
+
+// --- schedule_database.json (BL-194 B1-4-D) --------------------------------
+
+fn database_entry(env: &str, cadence: Cadence) -> ScheduleEntry {
+    ScheduleEntry {
+        cadence,
+        catchup: true,
+        ..ScheduleEntry::default_for(DATABASE_GUARD, env)
+    }
+}
+
+/// The database schedule is its own file with `schedule.json`'s shape: absent
+/// is no schedule (no file is created by an open, a batch or a Dependency
+/// schedule); the first set writes it atomically (no temporary left), sorted,
+/// with this build as writer; it persists; `schedule.json` never receives a
+/// database entry, and `schedule_database.json` never another guard.
+#[test]
+fn database_schedules_live_in_their_own_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    {
+        let (mut store, _) = open(dir.path(), at(0));
+        assert_eq!(
+            store.projection().database_schedule,
+            DatabaseSchedule::Absent
+        );
+        store
+            .set_schedule_entry(ScheduleEntry {
+                cadence: Cadence::Daily,
+                ..ScheduleEntry::default_for("uv-world-root", "lane_1")
+            })
+            .expect("dependency schedule");
+        assert_eq!(entries(dir.path()), names(&[SCHEDULE_FILE]), "not created");
+        store
+            .set_database_schedule_entries(vec![
+                database_entry("lane_2", Cadence::No),
+                database_entry("lane_1", Cadence::Weekly),
+            ])
+            .expect("database schedule");
+        assert_eq!(
+            entries(dir.path()),
+            names(&[SCHEDULE_FILE, DATABASE_SCHEDULE_FILE])
+        );
+    }
+    let (store, _) = open(dir.path(), at(1));
+    assert_eq!(
+        store
+            .database_schedule_entry(DATABASE_GUARD, "lane_1")
+            .cadence,
+        Cadence::Weekly
+    );
+    let file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join(DATABASE_SCHEDULE_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(
+        (
+            &file["schema_version"],
+            &file["instance"],
+            &file["writer"]["name"]
+        ),
+        (
+            &serde_json::json!(SCHEDULE_SCHEMA_VERSION),
+            &serde_json::json!(INSTANCE),
+            &serde_json::json!("epoptis-observer")
+        )
+    );
+    let envs: Vec<&str> = file["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["physical_environment_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(envs, ["lane_1", "lane_2"], "sorted");
+    let dependency = std::fs::read_to_string(dir.path().join(SCHEDULE_FILE)).unwrap();
+    assert!(!dependency.contains(DATABASE_GUARD), "{dependency}");
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (mut store, _) = open(dir.path(), at(2));
+            let _ = store.set_schedule_entry(database_entry("lane_1", Cadence::Daily));
+        }))
+        .is_err(),
+        "a database entry is refused by schedule.json's writer"
+    );
+}
+
+/// An unloadable `schedule_database.json` (not JSON, an unknown schema,
+/// another instance, unsorted entries) never pauses the store: the state is
+/// UNLOADABLE, a database set is refused and the file stays byte for byte;
+/// a leftover temporary of it is removed at the next open.
+#[test]
+fn an_unloadable_database_schedule_is_reported_and_never_pauses() {
+    let unsorted = serde_json::json!({
+        "schema_version": SCHEDULE_SCHEMA_VERSION,
+        "writer": {"name": "epoptis-observer", "version": "0.0.0"},
+        "instance": INSTANCE,
+        "entries": [
+            {"guard_id": "database", "physical_environment_id": "lane_2", "cadence": "No",
+             "last_due": null, "last_run": null, "catchup": true},
+            {"guard_id": "database", "physical_environment_id": "lane_1", "cadence": "No",
+             "last_due": null, "last_run": null, "catchup": true}
+        ]
+    })
+    .to_string();
+    let foreign = serde_json::json!({
+        "schema_version": SCHEDULE_SCHEMA_VERSION,
+        "writer": {"name": "epoptis-observer", "version": "0.0.0"},
+        "instance": "lane-2",
+        "entries": []
+    })
+    .to_string();
+    for (case, bytes, reason) in [
+        ("not JSON", "{".to_string(), PauseReason::CorruptState),
+        (
+            "unknown schema",
+            r#"{"schema_version": 99, "instance": "lane-1"}"#.to_string(),
+            PauseReason::UnknownSchema,
+        ),
+        ("foreign instance", foreign, PauseReason::ForeignInstance),
+        ("unsorted", unsorted, PauseReason::CorruptState),
+    ] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join(DATABASE_SCHEDULE_FILE), &bytes).unwrap();
+        let leftover = format!(".{DATABASE_SCHEDULE_FILE}.1.2.tmp");
+        std::fs::write(dir.path().join(&leftover), b"half").unwrap();
+        let (mut store, report) = open(dir.path(), at(0));
+        assert_eq!(
+            report.removed_temporaries,
+            std::slice::from_ref(&leftover),
+            "{case}"
+        );
+        let projection = store.projection();
+        assert!(projection.pause.is_none(), "{case}: no store pause");
+        match &projection.database_schedule {
+            DatabaseSchedule::Unloadable(pause) => assert_eq!(pause.reason, reason, "{case}"),
+            other => panic!("{case}: {other:?}"),
+        }
+        assert!(matches!(
+            store.set_database_schedule_entries(vec![database_entry("lane_1", Cadence::Daily)]),
+            Err(StoreError::DatabaseScheduleUnloadable(_))
+        ));
+        store
+            .set_schedule_entry(ScheduleEntry::default_for("uv-world-root", "lane_1"))
+            .expect("Dependency schedules keep working");
+        assert_eq!(
+            std::fs::read(dir.path().join(DATABASE_SCHEDULE_FILE)).unwrap(),
+            bytes.as_bytes(),
+            "{case}: left byte for byte"
+        );
+    }
+}
+
+/// `rebuild-state` and the recovery request leave a loadable (or absent)
+/// `schedule_database.json` byte for byte and replace an unloadable one by the
+/// empty default, as `schedule.json`; `repair-database-schedule` replaces only
+/// an unloadable one and touches nothing else.
+#[test]
+fn rebuild_recovery_and_repair_follow_the_schedule_rule() {
+    // A loadable file survives rebuild-state and recovery unchanged.
+    let dir = tempfile::tempdir().expect("temp dir");
+    {
+        let (mut store, _) = open(dir.path(), at(0));
+        store
+            .set_database_schedule_entries(vec![database_entry("lane_1", Cadence::Daily)])
+            .unwrap();
+    }
+    let before = std::fs::read(dir.path().join(DATABASE_SCHEDULE_FILE)).unwrap();
+    let report = rebuild_state(dir.path(), INSTANCE, at(1)).expect("rebuild");
+    assert!(!report.database_schedule_reset);
+    assert_eq!(
+        std::fs::read(dir.path().join(DATABASE_SCHEDULE_FILE)).unwrap(),
+        before
+    );
+    {
+        let (mut store, _) = open(dir.path(), at(2));
+        let report = store.rebuild(at(3)).expect("recovery");
+        assert!(!report.database_schedule_reset);
+        assert!(matches!(
+            store.projection().database_schedule,
+            DatabaseSchedule::Loaded(_)
+        ));
+    }
+    assert_eq!(
+        std::fs::read(dir.path().join(DATABASE_SCHEDULE_FILE)).unwrap(),
+        before
+    );
+
+    // An absent one stays absent.
+    let absent = tempfile::tempdir().expect("temp dir");
+    rebuild_state(absent.path(), INSTANCE, at(1)).expect("rebuild");
+    assert!(!absent.path().join(DATABASE_SCHEDULE_FILE).exists());
+
+    // An unloadable one: the repair verb replaces it and nothing else.
+    let damaged = tempfile::tempdir().expect("temp dir");
+    {
+        let (mut store, _) = open(damaged.path(), at(0));
+        store
+            .set_schedule_entry(ScheduleEntry::default_for("uv-world-root", "lane_1"))
+            .unwrap();
+        store.begin(&select(&["uv-world-root"]), at(0)).unwrap();
+        store
+            .complete(&[(key("uv-world-root"), failed(at(0)))], at(0))
+            .unwrap();
+    }
+    std::fs::write(damaged.path().join(DATABASE_SCHEDULE_FILE), b"{").unwrap();
+    let others = |dir: &Path| {
+        [CURRENT_FILE, SCHEDULE_FILE].map(|name| std::fs::read(dir.join(name)).unwrap())
+    };
+    let kept = others(damaged.path());
+    {
+        let (_store, _) = open(damaged.path(), at(1));
+        assert!(
+            matches!(
+                repair_database_schedule(damaged.path(), INSTANCE, at(1)),
+                Err(StoreError::Locked { .. })
+            ),
+            "refused while an Observer holds the directory"
+        );
+    }
+    match repair_database_schedule(damaged.path(), INSTANCE, at(2)).expect("repair") {
+        (DatabaseScheduleRepair::Replaced { reason, bytes, .. }, _) => {
+            assert_eq!((reason.reason, bytes), (PauseReason::CorruptState, 1));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(others(damaged.path()), kept, "nothing else touched");
+    let (store, _) = open(damaged.path(), at(3));
+    assert_eq!(store.projection().database_schedule.state(), "LOADED");
+    drop(store);
+    assert!(matches!(
+        repair_database_schedule(damaged.path(), INSTANCE, at(4)).expect("repair"),
+        (DatabaseScheduleRepair::Nothing { state: "LOADED" }, _)
+    ));
+
+    // rebuild-state replaces an unloadable one too.
+    std::fs::write(damaged.path().join(DATABASE_SCHEDULE_FILE), b"{").unwrap();
+    let report = rebuild_state(damaged.path(), INSTANCE, at(5)).expect("rebuild");
+    assert!(report.database_schedule_reset);
+    let (store, _) = open(damaged.path(), at(6));
+    assert_eq!(store.projection().database_schedule.state(), "LOADED");
+}

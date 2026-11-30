@@ -93,7 +93,7 @@ pub const DATABASE_SCANS_ENABLED: bool = true;
 /// or older that meets a `database` entry re-queues its environment's
 /// Dependency batches without end (FACT_SHEET, Schedule); it stays off until
 /// PL has ruled on that rollback case.
-pub const DATABASE_SCHEDULES_ENABLED: bool = false;
+pub const DATABASE_SCHEDULES_ENABLED: bool = true;
 
 /// This instance's own environment: the configured root that is its
 /// `launcher_root` (the code it runs), compared case-insensitively with either
@@ -141,6 +141,18 @@ pub enum Scope {
 }
 
 impl Scope {
+    /// The wire spelling (`production`, `lane_1`, `lane_2`, `development`,
+    /// `all`), as requests spell it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Production => "production",
+            Self::Lane1 => "lane_1",
+            Self::Lane2 => "lane_2",
+            Self::Development => "development",
+            Self::All => "all",
+        }
+    }
+
     /// The concrete targets: Development is Lane 1 + Lane 2, never a fourth;
     /// All is every configured root (`configured`), never one that is not.
     pub fn targets(self, configured: &[RootKey]) -> Vec<RootKey> {
