@@ -60,9 +60,9 @@
 	# it is refused here, before reverse_proxy and before file_server. The
 	# `host` matcher compares the host part (any port) case-insensitively;
 	# `::1` is how it spells [::1]. This `handle` is the first of the
-	# mutually exclusive handle group (`caddy adapt` lists it first). The
-	# Access service checks the same three names itself (http_adapter
-	# LocalHostGuard), so its direct port is covered too.
+	# mutually exclusive handle group (`caddy adapt` lists it first). Access,
+	# Router, Workerbee and M2 each check the same three names themselves
+	# (the shared LocalHostGuard), so their direct ports are covered too.
 	@foreign_host not host 127.0.0.1 localhost ::1
 	handle @foreign_host {
 		respond "host {http.request.host} is not allowed; allowed: 127.0.0.1, localhost, [::1]" 421

@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-194 (uiBuild `2026-12-01.10`)
+**Describes Code Version:** BL-194 (uiBuild `2026-12-01.11`)
 **Last Updated:** 2026-12-01
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-12-01.10`; the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-12-01.11`; the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.

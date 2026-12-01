@@ -57,7 +57,7 @@ from typing import Any, Callable, Iterator, Mapping, Optional
 from . import inventory as _inventory
 
 # --------------------------------------------------------------------------
-# Bounds (provisional: PL has accepted no numeric limits yet, B1-2c)
+# Bounds (accepted by PL on 2026-11-29)
 # --------------------------------------------------------------------------
 
 #: SQLite busy timeout: how long one statement may wait on a lock.

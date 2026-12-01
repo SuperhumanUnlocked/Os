@@ -1517,7 +1517,7 @@ test('database guard model: the served values are the enum variants of the Obser
 test('database guard model: Lane 1 as served — Backup count, last, age; optional evidence; both detail notes', async () => {
   const d = await dbModelModule;
   const doc = withDb(clone(LANE1_DATABASE_SUBJECT));
-  const rows = d.databaseRows(doc, DB_NOW);
+  const rows = dbRowsOf(d, doc, DB_NOW);
   assert.deepEqual(rows.map((r) => [r.area, r.database, r.observed, r.declared, r.backup.text, r.backup.optional, r.status, r.optional]), [
     ['Os', 'access', '6', '6', 'None', true, 'OK', ['Backup']],
     ['Assessment Center', 'assessment', '7', '7', 'None', true, 'OK', ['Backup']],
@@ -1554,7 +1554,7 @@ test('database guard model: Lane 1 as served — Backup count, last, age; option
 
 test('database guard model: derived from Lane 1 — informational reference, unversioned store, missing file', async () => {
   const d = await dbModelModule;
-  const rows = d.databaseRows(withDb(), DB_NOW);
+  const rows = dbRowsOf(d, withDb(), DB_NOW);
   assert.deepEqual(rows.map((r) => [r.database, r.observed, r.declared, r.status, r.optional]), [
     ['access', '6', '6', 'OK', ['Backup']],
     ['assessment', '7', '7', 'DEVIATION', ['Backup']],
@@ -1562,13 +1562,13 @@ test('database guard model: derived from Lane 1 — informational reference, unv
     ['registry', 'File missing', '13', 'UNKNOWN', ['Backup']],
   ]);
   const unversioned = dbRow('access', { schema: { ...lane1Row('access').schema, observed_version: null, version: 'UNVERSIONED' } });
-  assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [unversioned])), DB_NOW)[0].observed, 'Unversioned');
-  assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { presence: 'UNKNOWN' })])), DB_NOW)[0].observed,
+  assert.equal(dbRowsOf(d, withDb(dbSubject('lane_1', [unversioned])), DB_NOW)[0].observed, 'Unversioned');
+  assert.equal(dbRowsOf(d, withDb(dbSubject('lane_1', [dbRow('access', { presence: 'UNKNOWN' })])), DB_NOW)[0].observed,
     'Not inspectable');
   for (const [state, text] of [['UNREADABLE', 'Unreadable'], ['FOREIGN', 'Foreign'], ['EMPTY', 'None'], ['ABSENT', 'None']]) {
     const row = dbRow('access', { backup: { ...lane1Row('access').backup,
       locations: [{ kind: 'DATABASE_SNAPSHOT', state, count: 0, newest_time: null }] } });
-    assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [row])), DB_NOW)[0].backup.text, text, state);
+    assert.equal(dbRowsOf(d, withDb(dbSubject('lane_1', [row])), DB_NOW)[0].backup.text, text, state);
   }
   const reference = d.databaseDetail(rows[2], DB_NOW)[2];
   assert.deepEqual(reference.items.map((i) => [i.title, i.values]), [['Binding differences', []], ['Missing keys', []],
@@ -1579,7 +1579,7 @@ test('database guard model: derived from Lane 1 — informational reference, unv
 test('database guard model: a value the page does not know is shown as served, never read as none, absent or conforming', async () => {
   const d = await dbModelModule;
   const m = await modelModule;
-  const one = (extra) => d.databaseRows(withDb(dbSubject('lane_1', [dbRow('governance', extra)])), DB_NOW)[0];
+  const one = (extra) => dbRowsOf(d, withDb(dbSubject('lane_1', [dbRow('governance', extra)])), DB_NOW)[0];
   const gov = lane1Row('governance');
   // (case, row facts, expected)
   const presence = one({ presence: 'RELOCATED' });
@@ -1612,7 +1612,7 @@ test('database guard model: a value the page does not know is shown as served, n
 test('database guard model: status — Deviation, Not verifiable, Not current never As declared; optional evidence is no issue', async () => {
   const d = await dbModelModule;
   const m = await modelModule;
-  const rows = d.databaseRows(withDb(), DB_NOW);
+  const rows = dbRowsOf(d, withDb(), DB_NOW);
   assert.deepEqual(rows.map((r) => [r.database, r.status, r.stale, m.isIssue(r)]), [
     ['access', 'OK', false, false], ['assessment', 'DEVIATION', false, true],
     ['governance', 'OK', false, false], ['registry', 'UNKNOWN', false, true]]);
@@ -1626,40 +1626,57 @@ test('database guard model: status — Deviation, Not verifiable, Not current ne
     ['deviation of old facts', { historical: true, conformity: 'DRIFT' }, 'DEVIATION', true],
     ['truncated extraction', { conformity: 'UNKNOWN', extraction_truncated: true }, 'UNKNOWN', false],
   ]) {
-    const [row] = d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', extra)])), DB_NOW);
+    const [row] = dbRowsOf(d, withDb(dbSubject('lane_1', [dbRow('access', extra)])), DB_NOW);
     assert.deepEqual([row.status, row.stale], [status, stale], name);
     assert.notEqual(row.status, 'OK', `${name}: never As declared`);
     assert.equal(m.isIssue(row), true, `${name}: an issue`);
   }
-  const [failed] = d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { historical: true, conformity: 'UNKNOWN',
+  const [failed] = dbRowsOf(d, withDb(dbSubject('lane_1', [dbRow('access', { historical: true, conformity: 'UNKNOWN',
     error: { code: 'ACQUISITION_FAILED', detail: 'database is locked' } })])), DB_NOW);
   assert.equal(failed.detail, 'ACQUISITION_FAILED: database is locked');
   assert.deepEqual(m.filterRows(rows, { issues: true }).map((r) => r.database), ['assessment', 'registry']);
   assert.deepEqual(m.filterRows(rows, { issues: false }).map((r) => r.database), ['access', 'assessment', 'governance', 'registry']);
 });
 
+// The rows of one database subject and the own environment's line, through the
+// functions the page and the tile serve (database-model.js subjectRows,
+// database-environments.js environmentEntries/environmentRows/environmentLines).
+function dbRowsOf(d, current, now) {
+  return d.subjectRows(d.databaseSubject(current), now);
+}
+
+async function ownDatabaseLine(current, batch, schedule) {
+  const e = await envModule;
+  const data = { health: { roots: ALL_ROOTS, pause: null }, current: { current }, schedule, databases: null, errors: {} };
+  const { entries } = e.environmentEntries(data);
+  return e.environmentLines(entries, e.environmentRows(entries, DB_NOW), batch, schedule, (iso) => iso)
+    .find((l) => l.own) || null;
+}
+
 test('database guard model: the own environment line, activity from /batch, the database schedule entry; none without an own environment', async () => {
   const d = await dbModelModule;
   assert.equal(d.ownEnvironment(withDb(), dbSchedule()), 'lane_1');
   assert.equal(d.ownEnvironment(currentDoc(), dbSchedule()), 'lane_1', 'never collected: the database schedule entry names it');
   assert.equal(d.ownEnvironment(currentDoc(), SCHEDULE), null, 'no own environment: no database subject, no database entry');
-  assert.equal(d.databaseLine(currentDoc(), null, SCHEDULE, DB_NOW), null);
-  const line = d.databaseLine(withDb(), { queued: [], waiting: [] }, dbSchedule(), DB_NOW);
+  assert.equal(await ownDatabaseLine(currentDoc(), null, SCHEDULE), null);
+  const line = await ownDatabaseLine(withDb(), { queued: [], waiting: [] }, dbSchedule());
   assert.deepEqual([line.env, line.label, line.state, line.stateText, line.notVerifiableText, line.outdated, line.busy,
     line.updated, line.nextScan, line.cadence], ['lane_1', 'Development Lane 1', 'DEVIATION', '1 deviation',
     '1 not verifiable', false, false, LANE1_UPDATED, '2026-12-07T03:00:00.000Z', 'Weekly']);
   for (const batch of [{ queued: [{ guard: 'database', physical_id: 'lane_1' }], waiting: [] },
     { queued: [], waiting: [{ guard: 'database', physical_id: 'lane_1' }] }]) {
-    assert.equal(d.databaseLine(withDb(), batch, dbSchedule(), DB_NOW).busy, true, 'a queued or waiting database batch');
+    assert.equal((await ownDatabaseLine(withDb(), batch, dbSchedule())).busy, true, 'a queued or waiting database batch');
   }
-  assert.equal(d.databaseLine(withDb(dbSubject('lane_1', dbRows(), { activity: 'RUNNING' })), null, dbSchedule(), DB_NOW).busy, true);
-  assert.equal(d.databaseLine(withDb(), { queued: [{ guard: 'uv-world-root', physical_id: 'lane_1' }], waiting: [] },
-    dbSchedule(), DB_NOW).busy, false, 'a Dependency batch is no database activity');
-  assert.equal(d.databaseLine(withDb(), null, null, DB_NOW).cadence, null, '/schedule not read yet');
-  assert.equal(d.databaseLine(withDb(), null, { entries: SCHEDULE.entries }, DB_NOW).cadence, 'No');
-  const never = d.databaseLine(currentDoc(), null, dbSchedule(), DB_NOW);
-  assert.deepEqual([never.collected, never.state, never.updated], [false, 'NO_DATA', null]);
-  const stale = d.databaseLine(withDb(dbSubject('lane_1', [dbRow('access', { historical: true })])), null, dbSchedule(), DB_NOW);
+  assert.equal((await ownDatabaseLine(withDb(dbSubject('lane_1', dbRows(), { activity: 'RUNNING' })), null, dbSchedule())).busy, true);
+  assert.equal((await ownDatabaseLine(withDb(), { queued: [{ guard: 'uv-world-root', physical_id: 'lane_1' }], waiting: [] },
+    dbSchedule())).busy, false, 'a Dependency batch is no database activity');
+  assert.equal((await ownDatabaseLine(withDb(), null, null)).cadence, null, '/schedule not read yet');
+  assert.equal((await ownDatabaseLine(withDb(), null, { entries: SCHEDULE.entries })).cadence, 'No');
+  // Never collected: no figure, no Updated; the served line says so by its availability word.
+  const never = await ownDatabaseLine(currentDoc(), null, dbSchedule());
+  assert.deepEqual([never.collected, never.state, never.stateText, never.updated, never.nextScan, never.cadence],
+    [false, 'AVAILABILITY', 'No data yet', null, '2026-12-07T03:00:00.000Z', 'Weekly']);
+  const stale = await ownDatabaseLine(withDb(dbSubject('lane_1', [dbRow('access', { historical: true })])), null, dbSchedule());
   assert.deepEqual([stale.state, stale.outdated], ['NO_DEVIATIONS', true]);
 });
 
@@ -1680,7 +1697,7 @@ test('database guard model: the schedule callout names repair-database-schedule 
 
 test('database guard model: the detail — sections in order; bounded evidence and notes marked', async () => {
   const d = await dbModelModule;
-  const rows = d.databaseRows(withDb(), DB_NOW);
+  const rows = dbRowsOf(d, withDb(), DB_NOW);
   const sections = d.databaseDetail(rows.find((r) => r.role === 'assessment'), DB_NOW);
   assert.deepEqual(sections.map((s) => s.title), ['Provenance', 'Schema', 'Reference', 'Backup and recovery', 'Health']);
   assert.deepEqual(sections[1].items, [{ title: 'Differences',
@@ -1690,7 +1707,7 @@ test('database guard model: the detail — sections in order; bounded evidence a
   assert.deepEqual(Object.fromEntries(registry[4].facts), { Reachable: 'No', Readable: 'Not attempted' });
   assert.equal(Object.fromEntries(registry[0].facts).File, 'Missing');
   assert.deepEqual(registry[3].items, [], 'no location served');
-  const cut = d.databaseDetail(d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { conformity: 'UNKNOWN',
+  const cut = d.databaseDetail(dbRowsOf(d, withDb(dbSubject('lane_1', [dbRow('access', { conformity: 'UNKNOWN',
     extraction_truncated: true, historical: true, error: { code: 'ACQUISITION_FAILED', detail: 'bound' },
     reference: { ...lane1Row('access').reference, truncated: 12 } })])), DB_NOW)[0], DB_NOW);
   assert.deepEqual(cut[0].notes.map((n) => n.status), ['stale', 'offline', 'degraded']);

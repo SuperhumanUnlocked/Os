@@ -1,6 +1,6 @@
 // Pure mapping for the Database Guard page (BL-194 B1-5): the Observer's
-// documents in, the own environment line, the database rows, the detail
-// sections and the schedule notice out. No DOM, no fetch, no clock reads
+// documents in, the database rows of one subject, the detail sections and
+// the schedule notice out (the environment lines: database-environments.js). No DOM, no fetch, no clock reads
 // (`now` is passed in, in ms), no globals.
 //
 // Sources (Observer FACT_SHEET, binding; database_reporting FACT_SHEET, the
@@ -25,7 +25,7 @@
 // declares a backup duty: policy `not_declared`, optional evidence), and
 // reference differences outside the binding subset are informational.
 
-import { DATABASE_GUARD, STATUS, countRows, envLabel, shortTime, statusKey } from './guards-model.js';
+import { DATABASE_GUARD, STATUS, shortTime, statusKey } from './guards-model.js';
 
 
 /** The area of each store role (PL ruling); an unmapped role is shown as it is. */
@@ -250,16 +250,6 @@ function detailLine(row) {
 }
 
 /**
- * The page's rows, one per served database, in the served (role) order.
- *
- * @param {object|null} current  `/current`'s `current` document
- * @param {number} now           the view's time (ms), for the backup age only
- */
-export function databaseRows(current, now) {
-  return subjectRows(databaseSubject(current), now);
-}
-
-/**
  * The rows of one database subject (the own one from `/current`, or any
  * environment's from `/databases`), one per served database, in the served
  * (role) order; keyed `<environment>|<role>`.
@@ -295,54 +285,6 @@ export function subjectRows(subject, now) {
 /** The row with this key in a set of rows, or null (a database no longer reported). */
 export function findRow(rows, key) {
   return (Array.isArray(rows) ? rows : []).find((r) => r.key === key) || null;
-}
-
-// --- the own environment line -----------------------------------------------------
-
-function nounCount(n, one, many) {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
-/**
- * The line of the own environment, the same shape as guards-model.js
- * `environmentLines` gives (so the badges are drawn the same way): its state,
- * figures, `updated` (the database subject's last successful collection),
- * `busy` (a queued or running database collection), `nextScan` and `cadence`
- * from the `database` entry of `/schedule` (null while not read). Null without
- * an own environment.
- */
-export function databaseLine(current, batch, schedule, now) {
-  const env = ownEnvironment(current, schedule);
-  if (!env) return null;
-  const subject = databaseSubject(current);
-  const rows = databaseRows(current, now);
-  const counts = countRows(rows);
-  const collected = Boolean(subject && subject.last_success_at);
-  const queued = [...list(batch && batch.queued), ...list(batch && batch.waiting)]
-    .some((e) => e.guard === DATABASE_GUARD && e.physical_id === env);
-  const busy = queued || Boolean(subject && (subject.activity === 'QUEUED' || subject.activity === 'RUNNING'));
-  const entry = schedule && Array.isArray(schedule.entries) ? databaseScheduleEntry(schedule) : undefined;
-  let state = 'NO_DEVIATIONS';
-  let stateText = STATUS.NO_DEVIATIONS.word;
-  if (!collected) { state = 'NO_DATA'; stateText = STATUS.NO_DATA.word; }
-  else if (counts.deviations > 0) { state = 'DEVIATION'; stateText = nounCount(counts.deviations, 'deviation', 'deviations'); }
-  return {
-    env,
-    label: envLabel(env),
-    collected,
-    state,
-    stateText,
-    notVerifiableText: collected && counts.notVerifiable > 0 ? `${counts.notVerifiable} not verifiable` : null,
-    updates: 0,
-    updatesText: null,
-    figureNoun: 'databases',
-    outdated: collected && counts.stale > 0,
-    busy,
-    updated: subject && subject.last_success_at ? subject.last_success_at : null,
-    ...counts,
-    nextScan: entry ? (entry.next_due || null) : null,
-    cadence: entry === undefined ? null : (entry ? entry.cadence : 'No'),
-  };
 }
 
 // --- the schedule notice ---------------------------------------------------------

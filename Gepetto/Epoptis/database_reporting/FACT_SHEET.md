@@ -180,8 +180,9 @@ manifest identity), it raises `BINDING_CHANGED`. It lists no state directory and
 reads no database.
 
 A development tree's content digest is not recomputed: that is the code's
-identity, not the binding. The acquisition calls `verify_binding` before the
-open and after the close; the publication step is meant to call it too. The
+identity, not the binding. The binding is checked (`verify_binding`) before the
+open and after the close of each store, and by the backup observation;
+publication does not recheck it (PL ruling 2026-12-01). The
 general operating admission (`admit_state_path`) is not consulted (PM decision
 2026-11-29).
 
@@ -259,8 +260,8 @@ through close), `bounds`.
 `schema_objects` (the `sqlite_schema` count), and `snapshot_stable`
 (`schema_version` and `page_count` read alike before and after the schema count).
 
-**Bounds** (`Bounds`, provisional until PL accepts limits in B1-2c). A caller
-may only tighten them.
+**Bounds** (`Bounds`, accepted by PL on 2026-11-29). A caller may only
+tighten them.
 
 | Constant | Value | Enforced by |
 |---|---|---|
