@@ -33,6 +33,23 @@ export class RouterClient extends GepettoApiClient {
   }
 
   /**
+   * Read the paired Router's own release identity. The shell owns validation,
+   * display and cancellation; a configured foreign base must never label Os.
+   */
+  async getOsRelease({ signal } = {}) {
+    if (this.baseUrl !== '/router') {
+      return { kind: 'unknown', tag: null, rehearsal: null };
+    }
+    const response = await this.request('GET', '/api/release', null, {
+      cache: 'no-store', redirect: 'error', signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to load Os release (HTTP ${response.status})`);
+    }
+    return await response.json();
+  }
+
+  /**
    * List available models/engines
    * @returns {Promise<object>} { engines: [...] }
    */

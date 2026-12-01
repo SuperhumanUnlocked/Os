@@ -10,6 +10,7 @@
  * to its workspace cell (F185-47), as Chat does; the shell is unchanged. */
 
 .guards-view {
+  container: guards / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -72,7 +73,7 @@
 /* The entry level: one tile per Guard in a wrapping grid. */
 .guards-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: var(--os-space-4);
 }
 .guards-tile { row-gap: var(--os-space-2); }
@@ -101,6 +102,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--os-space-1) var(--os-space-2);
+  padding-block: var(--os-space-2);
+  border-bottom: 1px solid var(--os-color-border);
 }
 /* One row of equal badges: the name, the figures, the two times;
  * a badge never breaks inside; the schedule and Scan sit at the right. */
@@ -123,6 +126,7 @@
 /* The rows scroll inside the list (and sideways on a narrow window). */
 .guards-table-wrap { min-width: 0; }
 .guards-table { min-width: 760px; }
+.guards-table.os-table-sticky > thead { background: var(--os-material-field); }
 .guards-table .guards-version {
   font-family: var(--os-font-mono);
   font-size: var(--os-font-size-meta);
@@ -130,6 +134,12 @@
 }
 
 /* At <=900 px the page scrolls as a whole again. */
+@container guards (max-width: 52rem) {
+  .guards-view .guards-guard:not([hidden]),
+  .guards-view .guards-guard > .guards-list:not([hidden]) { height: auto; flex: 0 0 auto; }
+  .guards-line > .guards-line-name { flex-basis: 100%; }
+  .guards-line > .guards-line-controls { margin-left: 0; flex-wrap: wrap; }
+}
 @media (max-width: 900px) {
   .guards-view,
   .guards-view .guards-guard:not([hidden]),

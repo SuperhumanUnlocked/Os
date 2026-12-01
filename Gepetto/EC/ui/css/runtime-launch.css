@@ -4,7 +4,7 @@
  * Every look (cards, buttons, selects, badges, status icons, callouts, notices,
  * disclosures, code, meta, the strip) is the shared rule set of
  * css/components.css, built from css/tokens.css. This file places the pieces:
- * client cards in a grid, the card header with its lamp, the control and
+ * one selected client card, the card header with its lamp, the control and
  * deploy axes, the profile/runtime selectors, the KV parameter group, the
  * page-wide build notice and the floating parameter tooltip. No hex colour, no
  * important-flag override; the pre-AP-8 look rules (101 blocks) were replaced
@@ -16,6 +16,7 @@
  */
 
 .runtime-launch-content {
+  container: runtime-launch / inline-size;
   display: grid;
   row-gap: var(--os-space-4);
   width: 100%;
@@ -23,11 +24,20 @@
   margin: 0 auto;
 }
 
+.runtime-client-picker {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+.runtime-client-picker > label { grid-column: 1 / -1; }
+.runtime-client-picker > .os-select { width: 100%; min-width: 0; }
+.runtime-operation-status { overflow-wrap: anywhere; }
+.runtime-client-picker, .runtime-card { min-width: 0; }
+
 /* --- client cards ------------------------------------------------------------------ */
 
 .runtime-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--os-space-4);
   align-items: start;
 }
@@ -255,6 +265,13 @@
   .profile-selector { grid-template-columns: minmax(0, 1fr); row-gap: var(--os-space-1); }
   /* The info icon keeps the row end (the tooltip grows leftwards from it). */
   .param-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--os-space-1); }
+  .param-row > label { grid-column: 1 / -1; }
+}
+
+@container runtime-launch (max-width: 36rem) {
+  .runtime-client-picker { grid-template-columns: minmax(0, 1fr); }
+  .runtime-selector, .profile-selector { grid-template-columns: minmax(0, 1fr); row-gap: var(--os-space-1); }
+  .param-row { grid-template-columns: minmax(0, 1fr) auto; }
   .param-row > label { grid-column: 1 / -1; }
 }
 

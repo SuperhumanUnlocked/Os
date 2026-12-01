@@ -1,11 +1,44 @@
-"""FastAPI routes for the Router service: /api/models and /api/health."""
+"""Router routes for engines, cached health and independent own-code identity."""
 
-from fastapi import APIRouter
+import unicodedata
+
+from fastapi import APIRouter, Response
+
+from Gepetto.persistence.state_root import (
+    ReleaseManifestError,
+    dev_checkout_refusal,
+    release_identity,
+)
 
 from ..dtos.ui import EngineInfo, ModelsResponse
-from .models import HealthResponse
+from .models import HealthResponse, OsReleaseResponse
 
 router = APIRouter(prefix="/api", tags=["router"])
+
+
+@router.get("/release", response_model=OsReleaseResponse)
+def get_os_release(response: Response) -> OsReleaseResponse:
+    """Project the executing code, never configured state or production admission.
+
+    Read on each request; callers decide when to refresh. Filesystem/manifest
+    failures are unknown, while programming defects remain visible as failures.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    unknown = OsReleaseResponse(kind="unknown", tag=None, rehearsal=None)
+    try:
+        identity = release_identity()
+        if identity is None:
+            if dev_checkout_refusal() is None:
+                return OsReleaseResponse(kind="development", tag=None, rehearsal=None)
+            return unknown
+    except (ReleaseManifestError, OSError):
+        return unknown
+    tag = identity.tag
+    if not tag.strip() or len(tag) > 128 or any(
+        unicodedata.category(char) in {"Cc", "Cf"} for char in tag
+    ):
+        return unknown
+    return OsReleaseResponse(kind="release", tag=tag, rehearsal=identity.rehearsal)
 
 
 @router.get("/models", response_model=ModelsResponse)

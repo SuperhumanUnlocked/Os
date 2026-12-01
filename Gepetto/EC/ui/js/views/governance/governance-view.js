@@ -1,13 +1,12 @@
 // No fetch, no storage, no window/document globals. Final-path Governance view (D2 port).
 //
-// WHY: the classic panel this view replaced ((retired AP-9a)
-// (retired AP-9a) panels/governance-panel.js) trusted HTTP success. It asked for 200 rows from
+// WHY: HTTP success alone is insufficient. A previous implementation asked for 200 rows from
 // an endpoint that caps at 100 and treated the capped list as complete
 // (F185-01), dropped a card the moment approve/reject answered 2xx whatever
 // the typed outcome said (F185-02), showed a gate refusal or a 404 as
 // "unknown" (F185-08/09), and started its timers after an await, so a quick
-// tab switch could leave two sets running (F185-03). This view kept the
-// panel's markup and behaviour and changed only the truth rules:
+// tab switch could leave two sets running (F185-03). This view preserves
+// these truth rules behind grouped global activity and selected-client settings:
 //   - every write list goes through classifyWritePendingList; a capped page
 //     shows "N+", an unreadable one an explicit unknown state, never 0; the
 //     count wording is the shared formatPendingBadge (F185-26 d), the same
@@ -18,8 +17,8 @@
 //     is marked, never removed by the action itself, and the re-read decides;
 //   - an unconfirmed outcome is worded from HTTP status + reason, never as
 //     success.
-// Timers start synchronously on a current activation and every await
-// re-checks isCurrent() before touching DOM, state or timers. PendingReconcile
+// Timers start synchronously on a current activation; asynchronous reads
+// guard that activation, while authorized outcomes survive tab changes. PendingReconcile
 // (the panels/reconcile-pending.js ES module) comes in as a port, passed by
 // app/factories.js; clients, timers, clock, confirm and the Access status come
 // in as ports too.
@@ -44,14 +43,12 @@ import {
 import { outcomeMarker, OUTCOME_BADGE_STATUS } from '../../shared/outcome-wording.js';
 import { classifyWriteAction, classifySessionAction } from './action-outcomes.js';
 
-// (retired AP-9a) governance-panel.js:87-96.
 export const GOVERNANCE_PENDING_POLL_MS = 2000;
 export const GOVERNANCE_SESSIONS_POLL_MS = 30000;
-// (retired AP-9a) governance-panel.js:1135, :924.
+
 const TOAST_MS = 3000;
 const GRANT_FEEDBACK_MS = 8000;
 
-// (retired AP-9a) governance-panel.js:677-682.
 export const GRANT_MODE_LABELS = {
   '': 'Not granted',
   auto: 'Auto',
@@ -83,7 +80,6 @@ export function grantModeOptions(cluster, modes, current = '') {
   return offered;
 }
 
-// (retired AP-9a) governance-panel.js:690-695.
 export function grantModeHelp(ttl) {
   const session = ttl
     ? `Session = an operator-approved session (valid ${ttl})`
@@ -240,6 +236,19 @@ export function createGovernanceView({
   let summary = null;               // null until the first read
   let clientNames = new Map();
   let sessionTtl = null;
+  let settingsClients = [];
+  let grantVocabulary = { clusters: {}, modes: [] };
+  let selectedClientId = null;
+  let settingsRead = 0;
+  let settingsRevision = 0;
+  let sessionsRead = 0;
+  let lastSessions = null;
+  const grantSaving = new Set();
+  const rootSaving = new Set();
+  const grantFeedback = new Map();
+  const revoking = new Set();
+  const modalClosers = new Map();
+  const activityGroups = new Map();
 
   const _live = (token) => !disposed && Boolean(token) && token === isCurrent && token();
   const _active = () => _live(isCurrent);
@@ -269,10 +278,6 @@ export function createGovernanceView({
     if (node && node.parentNode) node.parentNode.removeChild(node);
   }
 
-  function _clear(node) {
-    while (node.firstChild) node.removeChild(node.firstChild);
-  }
-
   function formatTime(isoString) {
     // (retired AP-9a) governance-panel.js:1091-1102 (clock from the platform).
     if (!isoString) return '-';
@@ -285,7 +290,6 @@ export function createGovernanceView({
   }
 
   function formatDate(dateStr) {
-    // (retired AP-9a) governance-panel.js:1104-1113.
     if (!dateStr) return '-';
     const date = new Date(dateStr);
     if (isNaN(date.getTime())) return dateStr;
@@ -293,7 +297,6 @@ export function createGovernanceView({
   }
 
   function showToast(message, type = 'success') {
-    // (retired AP-9a) governance-panel.js:1125-1136.
     overlays.forEach((node) => { if (node.id === 'toast') { _detach(node); overlays.delete(node); } });
     const toast = _el('div', { id: 'toast', className: 'os-toast', text: message });
     _setData(toast, 'status', type === 'success' ? 'healthy' : 'offline');
@@ -340,8 +343,19 @@ export function createGovernanceView({
     pending.header.appendChild(pendingActions);
     el.state = _el('div', { id: 'governance-pending-state', className: 'pending-state' });
     el.state.hidden = true;
-    pending.section.appendChild(el.state);
-    pending.section.appendChild(pending.container);
+    el.pendingParking = _el('div');
+    el.pendingParking.hidden = true;
+    el.pendingParking.appendChild(el.state);
+    el.pendingParking.appendChild(pending.container);
+    pending.section.appendChild(el.pendingParking);
+    el.pendingOpen = _el('button', { id: 'governance-open-pending', className: 'os-btn os-btn-secondary', text: 'View requests' });
+    el.pendingOpen.setAttribute('aria-haspopup', 'dialog');
+    el.pendingOpen.setAttribute('aria-expanded', 'false');
+    el.pendingOpen.setAttribute('aria-controls', 'governance-pending-dialog');
+    el.pendingOpen.setAttribute('aria-describedby', 'governance-pending-count governance-pending-overview');
+    pendingActions.appendChild(el.pendingOpen);
+    el.pendingExplanation = _el('p', { id: 'governance-pending-overview', className: 'os-meta', text: 'Loading global activity…' });
+    pending.section.appendChild(el.pendingExplanation);
     el.pendingList = pending.container;
 
     const sessions = _section('Active Sessions', 'governance-sessions-container', 'Loading sessions...', 'sessions');
@@ -350,20 +364,37 @@ export function createGovernanceView({
     el.sessionsCount = _el('span', { id: 'governance-sessions-count', className: 'sessions-count os-count os-count-neutral' });
     el.sessionsCount.hidden = true;
     sessions.header.appendChild(el.sessionsCount);
-    sessions.section.appendChild(sessions.container);
+    el.sessionsParking = _el('div');
+    el.sessionsParking.hidden = true;
+    el.sessionsParking.appendChild(sessions.container);
+    sessions.section.appendChild(el.sessionsParking);
+    el.sessionsOpen = _el('button', { id: 'governance-open-sessions', className: 'os-btn os-btn-secondary', text: 'View sessions' });
+    el.sessionsOpen.setAttribute('aria-haspopup', 'dialog');
+    el.sessionsOpen.setAttribute('aria-expanded', 'false');
+    el.sessionsOpen.setAttribute('aria-controls', 'governance-sessions-dialog');
+    el.sessionsOpen.setAttribute('aria-describedby', 'governance-sessions-count governance-sessions-overview');
+    sessions.header.appendChild(el.sessionsOpen);
+    el.sessionsExplanation = _el('p', { id: 'governance-sessions-overview', className: 'os-meta', text: 'Loading sessions…' });
+    sessions.section.appendChild(el.sessionsExplanation);
     el.sessions = sessions.container;
 
     const clients = _section('Client Approval Settings', 'governance-clients-container',
       'Loading client settings...', 'clients');
+    const clientsActions = _el('div', { className: 'os-section-actions' });
+    const clientsRefresh = _el('button', { className: 'os-btn os-btn-secondary', text: 'Refresh clients' });
+    _on(clientsRefresh, 'click', () => refreshClientSettings());
+    clientsActions.appendChild(clientsRefresh);
+    clients.header.appendChild(clientsActions);
     clients.section.appendChild(clients.container);
     el.clients = clients.container;
 
-    el.content.appendChild(pending.section);
-    el.content.appendChild(sessions.section);
+    const activity = _el('div', { className: 'gov-activity-summary' });
+    activity.appendChild(pending.section);
+    activity.appendChild(sessions.section);
+    el.content.appendChild(activity);
     el.content.appendChild(clients.section);
     el.root.appendChild(el.content);
 
-    // (retired AP-9a) governance-panel.js:150-156.
     el.offline = _el('div', { className: 'governance-content' });
     const offlineLine = _el('p', {
       className: 'governance-error os-callout', text: 'Access Service is offline. Governance panel unavailable.',
@@ -374,8 +405,9 @@ export function createGovernanceView({
     el.root.appendChild(el.offline);
     root.appendChild(el.root);
 
-    // (retired AP-9a) governance-panel.js:59-83, :194-197: view-owned listeners.
     _on(el.refresh, 'click', () => { refreshPending(); });
+    _on(el.pendingOpen, 'click', () => openActivity('pending'));
+    _on(el.sessionsOpen, 'click', () => openActivity('sessions'));
     _on(el.pendingList, 'click', handlePendingClick);
     _on(el.sessions, 'click', handleSessionsClick);
     _on(el.clients, 'change', handleGrantChange);
@@ -479,6 +511,7 @@ export function createGovernanceView({
     lastRenderKey = renderKey;
     el.count.textContent = s.count;
     el.count.title = s.line;
+    el.pendingExplanation.textContent = s.line || (s.completeness === 'loading' ? 'Loading global activity…' : 'Global activity across all clients.');
     _setData(el.count, 'completeness', s.completeness);
     el.state.textContent = s.line;
     el.state.hidden = !s.line;
@@ -531,49 +564,61 @@ export function createGovernanceView({
   }
 
   function _cardNodes() {
-    return Array.from(el.pendingList.children).filter((n) => _hasClass(n, 'request-card'));
+    return Array.from(activityGroups.values()).flatMap(({ body }) =>
+      Array.from(body.children).filter((n) => _hasClass(n, 'request-card')));
   }
 
   function renderPendingList() {
     const list = el.pendingList;
-    const sorted = Array.from(cards.values())
-      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    // Placeholders (loading / empty / unknown) are not cards.
-    Array.from(list.children).filter((n) => !_hasClass(n, 'request-card')).forEach((n) => list.removeChild(n));
-
-    if (sorted.length === 0) {
-      _clear(list);
-      const s = _summaryText();
-      if (s.completeness === 'complete') {
-        list.appendChild(_el('p', { className: 'os-empty', text: 'No pending requests' }));
-      } else {
-        // Never "clear": an unreadable or capped list is not an empty one.
-        list.appendChild(_el('p', { className: 'os-empty pending-unknown', text: 'No pending requests shown — the list could not be fully read.' }));
-      }
-      return;
-    }
-
-    // Keyed survive-in-place (:367-405).
+    const focused = doc.activeElement;
+    const focusedCard = _cardNodes().find((node) => node.contains?.(focused));
+    const sorted = Array.from(cards.values()).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    Array.from(list.children).filter((n) => !_hasClass(n, 'gov-activity-group')).forEach(_detach);
     const existing = new Map(_cardNodes().map((n) => [n.dataset.key, n]));
-    const seen = new Set();
+    const seen = new Set(), groups = new Set(), positions = new Map();
     sorted.forEach((item) => {
-      const key = cardKey(item.kind, item.id);
-      seen.add(key);
+      const clientId = String(item.client_id ?? '');
+      const first = !groups.has(clientId);
+      groups.add(clientId);
+      let group = activityGroups.get(clientId);
+      if (!group) {
+        const node = _el('section', { className: 'gov-activity-group' });
+        node.dataset.clientId = clientId;
+        const head = _el('h4', { className: 'os-card-title' });
+        const name = _el('span');
+        const id = _el('code', { className: 'os-code', text: clientId || 'Unknown client' });
+        const body = _el('div', { className: 'gov-activity-items' });
+        head.appendChild(name); head.appendChild(id); node.appendChild(head); node.appendChild(body);
+        group = { node, name, body }; activityGroups.set(clientId, group);
+      }
+      group.name.textContent = clientNames.get(clientId) || clientId || 'Unknown client';
+      if (first && list.children[groups.size - 1] !== group.node) list.insertBefore(group.node, list.children[groups.size - 1] || null);
+      const key = cardKey(item.kind, item.id); seen.add(key);
       const inner = _cardInner(item, key);
       let node = existing.get(key);
       if (!node) {
         node = _el('div', { className: 'request-card os-card' });
-        node.dataset.key = key;
-        node.dataset.id = String(item.id);
+        node.dataset.key = key; node.dataset.id = String(item.id);
         node.dataset.type = ['write', 'session'].includes(item.type) ? item.type : 'unknown';
-        node.innerHTML = inner;
-      } else if (node.innerHTML !== inner) {
-        node.innerHTML = inner;
       }
-      list.appendChild(node);
+      if (node.innerHTML !== inner) node.innerHTML = inner;
+      const position = positions.get(clientId) || 0;
+      if (group.body.children[position] !== node) group.body.insertBefore(node, group.body.children[position] || null);
+      positions.set(clientId, position + 1);
     });
-    _cardNodes().forEach((n) => { if (!seen.has(n.dataset.key)) list.removeChild(n); });
+    existing.forEach((node, key) => { if (!seen.has(key)) _detach(node); });
+    activityGroups.forEach((group, id) => {
+      if (!groups.has(id)) { _detach(group.node); activityGroups.delete(id); }
+    });
+    if (!sorted.length) list.appendChild(_el('p', { className: 'os-empty', text: _summaryText().completeness === 'complete'
+      ? 'No pending requests' : 'No pending requests shown — the list could not be fully read.' }));
+    if (focusedCard && _active()) {
+      if (focused?.isConnected !== false && !focused.disabled) focused.focus?.({ preventScroll: true });
+      else if (focusedCard.parentNode) { focusedCard.setAttribute('tabindex', '-1'); focusedCard.focus?.({ preventScroll: true }); }
+      else (Array.from(overlays).findLast((node) => modalClosers.has(node.id)) || el.pendingOpen).focus?.({ preventScroll: true });
+    }
   }
+
 
   // --- pending: actions ((retired AP-9a) governance-panel.js:469-595) ----------------------------
 
@@ -609,6 +654,7 @@ export function createGovernanceView({
   }
 
   async function handleAction(action, id, type) {
+    if (!_active()) return;
     const token = isCurrent;
     let call;
     if (type === 'write') {
@@ -634,7 +680,7 @@ export function createGovernanceView({
     // The outcome is state; it is kept even if the operator has left the tab.
     const marker = outcomeMarker(action, outcome);
     if (cards.has(key)) markers.set(key, marker);
-    if (!_live(token)) return;
+    if (!_active()) return;
     _render();
     if (outcome.kind === 'terminal_success') {
       showToast(action === 'approve' ? 'Request approved ✓' : 'Request rejected', 'success');
@@ -643,31 +689,92 @@ export function createGovernanceView({
     }
     // The re-read decides whether the card goes (:497, :516).
     await refreshPending();
-    if (!_live(token)) return;
+    if (!_active()) return;
     if (action === 'approve') await refreshSessions();   // :498
   }
 
   function handlePreview(key) {
-    // (retired AP-9a) governance-panel.js:539-548: the staged projection, no fetch.
+
     const item = cards.get(key);
     if (!item) return;
     showPreviewModal(item.preview, item.id, item.summary, item.preview_truncated);
   }
 
-  function _modal(id) {
-    overlays.forEach((node) => { if (node.id === id) { _detach(node); overlays.delete(node); } });
+  function _modal(id, onClose = () => {}, returnTarget = doc.activeElement) {
+    modalClosers.get(id)?.(false);
     const modal = _el('div', { id, className: 'preview-modal os-modal-backdrop' });
     overlays.add(modal);
-    const close = () => { _detach(modal); overlays.delete(modal); };
-    modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
-    return { modal, close };
+    const close = (restore = true) => {
+      if (!overlays.has(modal)) return;
+      _detach(modal); overlays.delete(modal); modalClosers.delete(id);
+      modal.removeEventListener('keydown', keydown);
+      modal.removeEventListener('click', backdrop);
+      onClose();
+      if (restore && _active()) {
+        const remaining = Array.from(overlays).findLast((node) => modalClosers.has(node.id));
+        const target = returnTarget?.isConnected === false
+          ? remaining || el.clients.querySelector?.('[data-select-client][aria-pressed="true"]') || el.pendingOpen
+          : returnTarget;
+        target?.focus?.({ preventScroll: true });
+      }
+    };
+    const keydown = (e) => {
+      const top = Array.from(modalClosers.keys()).at(-1);
+      if (top !== id) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation?.(); close(); }
+      if (e.key === 'Tab') {
+        const stops = Array.from(modal.querySelectorAll?.('button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]') || [])
+          .filter((n) => !n.hidden && n.getAttribute?.('aria-disabled') !== 'true'
+            && (typeof n.getClientRects !== 'function' || n.getClientRects().length > 0));
+        const first = stops[0], last = stops.at(-1);
+        if (!first) { e.preventDefault(); modal.focus?.(); }
+        else if (e.shiftKey && (doc.activeElement === first || doc.activeElement === modal)) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    };
+    const backdrop = (e) => { if (e.target === modal) close(); };
+    modal.addEventListener('click', backdrop); modal.addEventListener('keydown', keydown);
+    modalClosers.set(id, close);
+    const show = () => {
+      modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('tabindex', '-1');
+      doc.body.appendChild(modal);
+      modal.focus?.({ preventScroll: true });
+    };
+    return { modal, close, show, open: () => overlays.has(modal) && _active() };
+  }
+
+  function openActivity(kind) {
+    if (!_active()) return;
+    const pending = kind === 'pending';
+    const id = 'governance-' + kind + '-dialog';
+    if (modalClosers.has(id)) return;
+    const trigger = pending ? el.pendingOpen : el.sessionsOpen;
+    const parking = pending ? el.pendingParking : el.sessionsParking;
+    const list = pending ? el.pendingList : el.sessions;
+    const { modal, close, show } = _modal(id, () => {
+      if (pending) parking.appendChild(el.state);
+      parking.appendChild(list); trigger.setAttribute('aria-expanded', 'false');
+    }, trigger);
+    const surface = _el('section', { className: 'gov-activity-surface os-card os-card-floating' });
+    const head = _el('div', { className: 'os-card-head' });
+    const title = _el('h2', { id: id + '-title', className: 'os-card-title', text: pending ? 'Pending Requests' : 'Active Sessions' });
+    const dismiss = _el('button', { className: 'os-btn os-btn-secondary', text: 'Close' });
+    dismiss.type = 'button'; dismiss.addEventListener('click', () => close());
+    head.appendChild(title); head.appendChild(dismiss); surface.appendChild(head);
+    const body = _el('div', { className: 'gov-activity-body os-scroll-body' });
+    body.setAttribute('tabindex', '0');
+    if (pending) body.appendChild(el.state);
+    body.appendChild(list); surface.appendChild(body); modal.appendChild(surface);
+    modal.setAttribute('aria-labelledby', title.id);
+    trigger.setAttribute('aria-expanded', 'true');
+    show(); dismiss.focus?.();
   }
 
   function showPreviewModal(content, requestId, targetPath, truncated) {
-    // (retired AP-9a) governance-panel.js:550-595.
-    const { modal, close } = _modal('preview-modal');
+    const { modal, close, show } = _modal('preview-modal');
     modal.innerHTML = `
-      <div class="preview-modal-content os-card os-card-floating" role="dialog" aria-label="Preview">
+      <div class="preview-modal-content os-card os-card-floating">
         <div class="preview-modal-header os-card-head">
           <h3 class="os-card-title">Preview: ${escapeHtml(targetPath)}</h3>
           <button class="preview-close os-btn os-btn-secondary os-btn-icon" data-glyph="dismiss" aria-label="Close">×</button>
@@ -691,57 +798,45 @@ export function createGovernanceView({
       handleAction('reject', requestId, 'write');
       close();
     });
-    doc.body.appendChild(modal);
+    modal.setAttribute('aria-label', 'Preview');
+    show();
   }
 
   // --- active sessions ((retired AP-9a) governance-panel.js:599-667) -----------------------------
 
+  function setSessionContent(html) {
+    if (el.sessions.innerHTML === html) return;
+    const focused = el.sessions.contains?.(doc.activeElement);
+    el.sessions.innerHTML = html;
+    if (focused && _active()) { el.sessions.setAttribute('tabindex', '-1'); el.sessions.focus?.({ preventScroll: true }); }
+  }
+
+  function renderSessions(sessions) {
+    if (!sessions.length) { setSessionContent('<p class="os-empty">No active sessions</p>'); return; }
+    const groups = new Map();
+    sessions.forEach((session) => { const id = String(session.client_id ?? ''); if (!groups.has(id)) groups.set(id, []); groups.get(id).push(session); });
+    setSessionContent(Array.from(groups, ([id, rows]) => `<section class="gov-activity-group" data-client-id="${escapeHtml(id)}">
+      <h4 class="os-card-title">${escapeHtml(clientNames.get(id) || id)} <code class="os-code">${escapeHtml(id)}</code></h4>
+      <table class="os-table"><thead><tr><th>Client ID</th><th>Session ID</th><th>Started</th><th>Expires</th><th>Action</th></tr></thead><tbody>
+      ${rows.map((session) => `<tr><td>${escapeHtml(session.client_id)}</td><td><code class="os-code">${escapeHtml(session.session_id)}</code></td>
+      <td>${escapeHtml(formatDate(session.started_at))}</td><td>${escapeHtml(formatDate(session.expires_at))}</td><td>
+      <button class="btn-revoke os-btn os-btn-destructive" data-client-id="${escapeHtml(id)}" ${revoking.has(id) ? 'disabled' : ''}>Revoke</button></td></tr>`).join('')}
+      </tbody></table></section>`).join(''));
+  }
+
   async function refreshSessions() {
-    const token = isCurrent;
+    const token = isCurrent, read = ++sessionsRead;
     if (!_live(token) || typeof accessClient.getSessionsList !== 'function') return;
-    let html;
     try {
       const data = await accessClient.getSessionsList();
-      if (!_live(token)) return;
-      const sessions = data.sessions || [];
-      _paintSessionsCount(String(sessions.length), 'complete');
-      if (sessions.length === 0) {
-        el.sessions.innerHTML = '<p class="os-empty">No active sessions</p>';
-        return;
-      }
-      html = `
-        <table class="os-table">
-          <thead>
-            <tr>
-              <th>Client ID</th>
-              <th>Session ID</th>
-              <th>Started</th>
-              <th>Expires</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-      `;
-      sessions.forEach((session) => {
-        html += `
-          <tr>
-            <td>${escapeHtml(session.client_id)}</td>
-            <td><code class="os-code">${escapeHtml(session.session_id)}</code></td>
-            <td>${escapeHtml(formatDate(session.started_at))}</td>
-            <td>${escapeHtml(formatDate(session.expires_at))}</td>
-            <td>
-              <button class="btn-revoke os-btn os-btn-destructive" data-client-id="${escapeHtml(session.client_id)}">Revoke</button>
-            </td>
-          </tr>
-        `;
-      });
-      html += '</tbody></table>';
+      if (!_live(token) || read !== sessionsRead) return;
+      lastSessions = data.sessions || [];
+      _paintSessionsCount(String(lastSessions.length), 'complete'); renderSessions(lastSessions);
     } catch (e) {
-      if (!_live(token)) return;
-      _paintSessionsCount('?', 'unknown');
-      html = '<p class="os-callout" data-status="offline">Error loading sessions</p>';
+      if (!_live(token) || read !== sessionsRead) return;
+      lastSessions = null; _paintSessionsCount('?', 'unknown');
+      setSessionContent('<p class="os-callout" data-status="offline">Error loading sessions</p>');
     }
-    el.sessions.innerHTML = html;
   }
 
   function _paintSessionsCount(text, completeness) {
@@ -749,6 +844,7 @@ export function createGovernanceView({
     el.sessionsCount.hidden = false;
     _setData(el.sessionsCount, 'completeness', completeness);
     el.sessionsCount.title = completeness === 'unknown' ? 'Sessions could not be read.' : '';
+    el.sessionsExplanation.textContent = el.sessionsCount.title || 'Global activity across all clients.';
   }
 
   function handleSessionsClick(e) {
@@ -757,46 +853,62 @@ export function createGovernanceView({
   }
 
   async function handleRevokeSession(clientId) {
-    if (!p.confirm(`Revoke session for ${clientId}?`)) return;
-    const token = isCurrent;
+    if (revoking.has(clientId) || !p.confirm(`Revoke session for ${clientId}?`)) return;
+    revoking.add(clientId);
+    if (lastSessions) renderSessions(lastSessions);
     try {
       await accessClient.revokeSession({ client_id: clientId });
-      if (!_live(token)) return;
-      showToast('Session revoked', 'success');
+      if (!_active()) return;
+      showToast(`Session revoked for ${clientId}`, 'success');
       await refreshSessions();
     } catch (e) {
-      if (!_live(token)) return;
-      showToast('Revoke failed: ' + e.message, 'error');
+      if (!_active()) return;
+      showToast(`Revoke failed for ${clientId}: ` + e.message, 'error');
+    } finally {
+      revoking.delete(clientId);
+      if (_active() && lastSessions) renderSessions(lastSessions);
     }
   }
 
   // --- client capability grants ((retired AP-9a) governance-panel.js:697-925) ----------------------
 
   async function refreshClientSettings() {
-    const token = isCurrent;
+    const token = isCurrent, read = ++settingsRead, revision = settingsRevision;
     if (!_live(token) || typeof accessClient.getClientSettings !== 'function') return;
     try {
       const data = await accessClient.getClientSettings();
-      if (!_live(token)) return;
+      if (!_live(token) || read !== settingsRead) return;
+      if (revision !== settingsRevision) return refreshClientSettings();
       const clients = data.clients || [];
-      const vocabulary = data.grant_vocabulary || { clusters: {}, modes: [] };
+      grantVocabulary = data.grant_vocabulary || { clusters: {}, modes: [] };
       sessionTtl = data.session_ttl || null;
       clientNames = new Map(clients.filter((c) => c.display_name).map((c) => [c.client_id, c.display_name]));
-      const visibleClients = clients.filter((c) => c.is_bound && c.visible_in_ui);
-      if (visibleClients.length === 0) {
-        el.clients.innerHTML = '<p class="os-empty">No bound clients</p>';
-      } else {
-        el.clients.innerHTML = `
-        <div class="gov-clients">
-          ${visibleClients.map((client) => renderClientCard(client, vocabulary)).join('')}
-        </div>
-      `;
-      }
-      _render();                                          // display names on the cards
+      settingsClients = clients.filter((c) => c.is_bound && c.visible_in_ui);
+      if (!settingsClients.some((c) => c.client_id === selectedClientId)) selectedClientId = settingsClients[0]?.client_id ?? null;
+      renderClientSettings(); _render();
+      if (lastSessions) renderSessions(lastSessions);
     } catch (e) {
-      if (!_live(token)) return;
-      el.clients.innerHTML = '<p class="os-callout" data-status="offline">Error loading client settings</p>';
+      if (!_live(token) || read !== settingsRead) return;
+      settingsClients = [];
+      el.clients.innerHTML = '<p class="os-callout" data-status="offline">Client selection unavailable — error loading client settings. Refresh clients to retry.</p>';
     }
+  }
+
+  function renderClientSettings(restoreFocus = false) {
+    restoreFocus = restoreFocus || Boolean(el.clients.contains?.(doc.activeElement));
+    const list = el.clients.querySelector?.('.gov-client-list');
+    const scroll = list?.scrollTop || 0;
+    const client = settingsClients.find((c) => c.client_id === selectedClientId);
+    if (!client) { el.clients.innerHTML = '<p class="os-empty">No bound clients visible in the UI</p>'; return; }
+    el.clients.innerHTML = `<div class="gov-master-detail" data-selected-client="${escapeHtml(selectedClientId)}">
+      <nav class="gov-client-list os-scroll-body" aria-label="Configuration clients" tabindex="0">
+      ${settingsClients.map((c) => `<button type="button" class="gov-client-option os-btn os-btn-secondary" data-select-client="${escapeHtml(c.client_id)}" aria-pressed="${c.client_id === selectedClientId}">
+      <span>${escapeHtml(c.display_name || c.client_id)}</span><code>${escapeHtml(c.client_id)}</code></button>`).join('')}</nav>
+      <div class="gov-selected-settings" aria-label="Selected client settings">${renderClientCard(client, grantVocabulary)}</div></div>`;
+    const nextList = el.clients.querySelector?.('.gov-client-list');
+    if (nextList) nextList.scrollTop = scroll;
+    if (restoreFocus) Array.from(el.clients.querySelectorAll?.('[data-select-client]') || [])
+      .find((n) => n.dataset.selectClient === selectedClientId)?.focus?.({ preventScroll: true });
   }
 
   function renderClientCard(client, vocabulary) {
@@ -829,10 +941,12 @@ export function createGovernanceView({
                            title="Read-only: use Change root… to set a new root" />
                     <button class="btn-change-root os-btn os-btn-secondary"
                             data-client-id="${escapeHtml(slot)}"
+                            ${rootSaving.has(slot) ? 'disabled' : ''}
                             data-current-root="${escapeHtml(client.workspace_root || '')}">Change root…</button>
                   </div>
                 </div>
                 ${wsRootWarning}
+                ${grantFeedback.has(slot) && grantFeedback.get(slot).expires > p.now() ? `<div class="os-callout grant-feedback" data-client-id="${escapeHtml(slot)}" data-status="${grantFeedback.get(slot).status}" role="status">${escapeHtml(grantFeedback.get(slot).message)}</div>` : ''}
                 ${renderGrantGroups(client, vocabulary)}
               </div>
             </details>
@@ -857,7 +971,7 @@ export function createGovernanceView({
                             data-client-id="${escapeHtml(slot)}"
                             data-cluster="${escapeHtml(cluster)}"
                             data-kind="${escapeHtml(kind)}"
-                            data-current="${escapeHtml(current)}">${options}
+                            data-current="${escapeHtml(current)}"${grantSaving.has(JSON.stringify([slot, cluster, kind])) ? ' disabled' : ''}>${options}
                     </select>
                   </div>`;
       }).join('');
@@ -875,6 +989,12 @@ export function createGovernanceView({
 
   function handleClientsClick(e) {
     if (!_active()) return;
+    const selection = e.target.closest('[data-select-client]');
+    if (selection) {
+      const id = selection.dataset.selectClient;
+      if (id !== selectedClientId && settingsClients.some((c) => c.client_id === id)) { selectedClientId = id; renderClientSettings(true); }
+      return;
+    }
     const toggle = e.target.closest('.grant-help-toggle');
     if (toggle) {
       e.preventDefault();
@@ -882,7 +1002,8 @@ export function createGovernanceView({
       return;
     }
     const btn = e.target.closest('.btn-change-root');
-    if (!btn) return;
+    if (!btn || btn.dataset.clientId !== selectedClientId
+        || !settingsClients.some((c) => c.client_id === btn.dataset.clientId)) return;
     showWorkspaceRootChangeModal(btn.dataset.clientId, btn.dataset.currentRoot || null);
   }
 
@@ -912,6 +1033,10 @@ export function createGovernanceView({
     if (select.tagName !== 'SELECT' || !select.classList.contains('grant-mode')) return;
     const token = isCurrent;
     const { clientId, cluster, kind } = select.dataset;
+    if (selectedClientId !== clientId || !settingsClients.some((c) => c.client_id === clientId)) return;
+    const key = JSON.stringify([clientId, cluster, kind]);
+    if (grantSaving.has(key)) return;
+    grantSaving.add(key);
     const previous = select.dataset.current || '';
     const mode = select.value;
     _setGrantSaving(select, true);
@@ -919,18 +1044,29 @@ export function createGovernanceView({
       const resp = mode === ''
         ? await accessClient.revokeClientGrant(clientId, cluster, kind)
         : await accessClient.setClientGrant(clientId, { cluster, kind, mode });
+      if (disposed) return;
+      settingsRevision++;
+      const client = settingsClients.find((c) => c.client_id === clientId);
+      if (client) { client.grants = { ...client.grants, [cluster]: { ...client.grants?.[cluster], [kind]: mode } }; }
       select.dataset.current = mode;
       let msg = `${cluster}/${kind} → ${GRANT_MODE_LABELS[mode] || mode}`;
       const remaining = resp && resp.pending_remaining_manual;
       if (typeof remaining === 'number' && remaining > 0) {
-        msg += ` — ${remaining} pending request${remaining === 1 ? '' : 's'} remain manual`;
+        msg += ` — ${remaining} pending request${remaining === 1 ? '' : 's'} remain${remaining === 1 ? 's' : ''} manual`;
       }
-      if (_live(token)) showGrantFeedback(select, 'info', msg);
+      rememberGrantFeedback(clientId, 'info', msg);
+      if (_live(token) && selectedClientId === clientId) showGrantFeedback(select, 'info', msg);
     } catch (err) {
+      if (disposed) return;
       select.value = previous;
-      if (_live(token)) showGrantFeedback(select, 'error', `${cluster}/${kind} not changed: ${err.message}`);
+      const message = `${cluster}/${kind} not changed: ${err.message}`;
+      rememberGrantFeedback(clientId, 'offline', message);
+      if (_live(token) && selectedClientId === clientId) showGrantFeedback(select, 'error', message);
     } finally {
-      _setGrantSaving(select, false);
+      grantSaving.delete(key);
+      if (!disposed) _setGrantSaving(select, false);
+      if (_active() && selectedClientId === clientId && settingsClients.some((c) => c.client_id === clientId)
+          && el.clients.contains && !el.clients.contains(select)) renderClientSettings();
     }
   }
 
@@ -949,18 +1085,35 @@ export function createGovernanceView({
     if (existing) existing.remove();
     const feedback = _el('div', { className: 'os-callout grant-feedback', text: message });
     _setData(feedback, 'status', type === 'error' ? 'offline' : 'info');
+    _setData(feedback, 'client-id', select.dataset.clientId);
     const anchor = body.querySelector('.gov-client-meta');
     if (anchor) anchor.insertAdjacentElement('afterend', feedback);
     else body.prepend(feedback);
-    _later(() => feedback.remove(), GRANT_FEEDBACK_MS);
+    const entry = grantFeedback.get(select.dataset.clientId);
+    if (entry?.message === message) entry.node = feedback;
+  }
+
+  function rememberGrantFeedback(clientId, status, message) {
+    const entry = { message, status, expires: p.now() + GRANT_FEEDBACK_MS };
+    grantFeedback.set(clientId, entry);
+    _later(() => {
+      entry.node?.remove();
+      if (grantFeedback.get(clientId) !== entry) return;
+      grantFeedback.delete(clientId);
+      if (!_active() || selectedClientId !== clientId) return;
+      const visible = el.clients.querySelector?.('.grant-feedback');
+      if (visible?.dataset.clientId === clientId && visible.textContent === message) visible.remove();
+    }, GRANT_FEEDBACK_MS);
   }
 
   // --- per-client workspace root ((retired AP-9a) governance-panel.js:929-1081) ---------------------
 
   function showWorkspaceRootChangeModal(slotId, currentRoot) {
-    const { modal, close } = _modal('ws-root-modal');
+    if (rootSaving.has(slotId)) return;
+    const { modal, close, show, open } = _modal('ws-root-modal');
+    const activation = isCurrent;
     modal.innerHTML = `
-      <div class="preview-modal-content os-card os-card-floating" role="dialog" aria-label="Change workspace root">
+      <div class="preview-modal-content os-card os-card-floating">
         <div class="preview-modal-header os-card-head">
           <h3 class="os-card-title">Change Workspace Root — ${escapeHtml(slotId)}</h3>
           <button class="preview-close os-btn os-btn-secondary os-btn-icon" data-glyph="dismiss" aria-label="Close">×</button>
@@ -988,6 +1141,9 @@ export function createGovernanceView({
     const banner = modal.querySelector('#ws-root-preview-banner');
     const inlineError = modal.querySelector('#ws-root-inline-error');
     let lastPreview = null;
+    let lastPreviewRoot = null;
+    let previewRead = 0;
+    let applying = false;
 
     const clearInlineError = () => {
       inlineError.style.display = 'none';
@@ -1013,6 +1169,8 @@ export function createGovernanceView({
 
     const refreshPreview = async () => {
       const proposed = input.value.trim();
+      const read = ++previewRead;
+      lastPreview = null; lastPreviewRoot = null; applyBtn.disabled = true;
       if (!proposed) {
         banner.innerHTML = '';
         applyBtn.disabled = true;
@@ -1021,10 +1179,12 @@ export function createGovernanceView({
       }
       try {
         const resp = await accessClient.previewClientWorkspaceRoot(slotId, { workspace_root: proposed });
-        lastPreview = resp.preview || {};
+        if (!open() || !_live(activation) || read !== previewRead || input.value.trim() !== proposed) return;
+        lastPreview = resp.preview || {}; lastPreviewRoot = proposed;
         banner.innerHTML = renderWorkspaceRootPreviewBanner(lastPreview);
         applyBtn.disabled = false;
       } catch (err) {
+        if (!open() || !_live(activation) || read !== previewRead) return;
         banner.innerHTML = `<p class="os-callout" data-status="offline">Preview failed: ${escapeHtml(err.message)}</p>`;
         applyBtn.disabled = true;
         lastPreview = null;
@@ -1037,34 +1197,45 @@ export function createGovernanceView({
         refreshPreview();
       }
     });
-    input.addEventListener('input', clearInlineError);
+    input.addEventListener('input', () => { clearInlineError(); previewRead++; lastPreview = null; lastPreviewRoot = null; applyBtn.disabled = true; });
 
     applyBtn.addEventListener('click', async () => {
       const proposed = input.value.trim();
-      if (!proposed || !lastPreview) return;
+      if (!open() || applying || rootSaving.has(slotId) || !proposed || !lastPreview || proposed !== lastPreviewRoot) return;
+      applying = true;
+      rootSaving.add(slotId);
+      input.disabled = true;
       const token = isCurrent;
       clearInlineError();
       applyBtn.disabled = true;
       try {
         await accessClient.updateClientWorkspaceRoot(slotId, { workspace_root: proposed });
-        showToast(`Workspace root updated for ${slotId}`, 'success');
+        if (disposed) return;
+        settingsRevision++;
+        if (_active()) showToast(`Workspace root updated for ${slotId}`, 'success');
         close();
-        if (!_live(token)) return;
+        if (!_active()) return;
         await refreshClientSettings();
-        if (!_live(token)) return;
+        if (!_active()) return;
         await refreshSessions();
-        if (!_live(token)) return;
+        if (!_active()) return;
         await refreshPending();
       } catch (err) {
         // access-client.js:7-15 WorkspaceRootError, matched by name (no global class).
-        if (err && err.name === 'WorkspaceRootError' && err.status === 400) showInlineError(err);
-        else showToast('Apply failed: ' + err.message, 'error');
-        applyBtn.disabled = false;
+        if (!_active()) return;
+        if (open() && _live(token) && err && err.name === 'WorkspaceRootError' && err.status === 400) showInlineError(err);
+        else showToast(`Apply failed for ${slotId}: ` + err.message, 'error');
+        if (open()) applyBtn.disabled = false;
+      } finally {
+        applying = false; rootSaving.delete(slotId);
+        if (open()) input.disabled = false;
+        if (_active() && selectedClientId === slotId && settingsClients.some((c) => c.client_id === slotId)) renderClientSettings();
       }
     });
 
-    doc.body.appendChild(modal);
-    _later(() => input.focus(), 0);
+    modal.setAttribute('aria-label', `Change workspace root for ${slotId}`);
+    show();
+    _later(() => { if (open()) input.focus(); }, 0);
   }
 
   function renderWorkspaceRootPreviewBanner(preview) {
@@ -1141,6 +1312,7 @@ export function createGovernanceView({
 
   function deactivate() {
     // Safe whether or not activate() ran or finished; cards and markers stay.
+    Array.from(modalClosers.values()).reverse().forEach((close) => close(false));
     _stopFollowingAccess();
     isCurrent = null;
     if (pendingTimer) p.clearInterval(pendingTimer);
@@ -1155,6 +1327,7 @@ export function createGovernanceView({
     disposed = true;
     timeouts.forEach((id) => p.clearTimeout(id));
     timeouts.clear();
+    grantFeedback.clear();
     overlays.forEach((node) => _detach(node));
     overlays.clear();
     domListeners.forEach(([node, type, fn]) => node.removeEventListener(type, fn));

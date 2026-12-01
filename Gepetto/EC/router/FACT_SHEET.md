@@ -18,6 +18,30 @@
 | `/api/models` | GET | List configured engines | `{"engines": [{"id", "display_name", "available", ...}]}` |
 | `/api/health` | GET | Service + backend health (cached) | `{"status": "starting|healthy|degraded|unhealthy|stopped", "backends": {...}}` |
 
+### Own release identity (BL-202 AP-3)
+
+Synchronous `api/routes.py::get_os_release`, GET `/api/release`, uses the existing
+`/api` router and route-local `api/models.py::OsReleaseResponse` (strict types,
+extra fields forbidden). HTTP 200, `Cache-Control: no-store`, exact payload:
+`{kind: "release" | "development" | "unknown", tag: string | null, rehearsal: boolean | null}`.
+Validated own `release_identity()` gives exact tag/rehearsal. Missing manifest
+gives development only when `dev_checkout_refusal()` positively proves checkout;
+otherwise unknown. Development/unknown have null tag/rehearsal. Manifest errors
+and expected OSError failures give unknown without exception details; unexpected
+programming defects propagate. Blank, >128-character, Unicode control/format
+tags give unknown; safe tags are preserved verbatim with no semver inference.
+
+Helpers receive no root argument and retain their import-bound own-code root.
+No BundleRoot/env/current-junction substitution, production admission, manager,
+config/state/Registry/database/device/network read. The route has no cache or
+periodic behavior; it reads own manifest on each request independently of health
+and heavy/status. Existing routes, DTOs, CORS/Access/proxy policy are unchanged.
+No paths, commits, digests or error details are exposed. This classifies the
+responding Router's code, not productive admission or every service's identity.
+`tests/test_api_release.py` uses TestClient with the actual router and isolated
+roots through persistence's existing `_code_root` seam, real manifest validation,
+foreign BundleRoot, refusal sentinels and closed-payload/no-store assertions.
+
 ### Heavy Slot Endpoints (`/api/heavy/*`)
 
 | Endpoint | Method | Purpose | Response |

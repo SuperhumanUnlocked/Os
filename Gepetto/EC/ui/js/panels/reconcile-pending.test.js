@@ -282,6 +282,11 @@ function govNode(doc, tag) {
   return {
     tagName: String(tag).toUpperCase(), ownerDocument: doc, id: '', className: '', textContent: '',
     innerHTML: '', title: '', hidden: false, dataset: {}, style: {}, children: [], parentNode: null,
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = String(value); if (name.startsWith('data-')) this.dataset[name.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(value); },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    focus() { doc.activeElement = this; },
+    contains(node) { return this === node || this.children.some((child) => child.contains?.(node)); },
     get firstChild() { return this.children[0] || null; },
     appendChild(child) {
       if (child.parentNode) child.parentNode.removeChild(child);
@@ -295,6 +300,13 @@ function govNode(doc, tag) {
       this.children.splice(at, 1);
       child.parentNode = null;
       return child;
+    },
+    insertBefore(child, next) {
+      if (child === next) return child;
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const index = next ? this.children.indexOf(next) : this.children.length;
+      if (index < 0) throw new Error('insertBefore: not a child');
+      this.children.splice(index, 0, child); child.parentNode = this; return child;
     },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, new Set());
@@ -374,7 +386,7 @@ async function govFixture() {
     accessClient: client, routerClient: {}, runtimeStore: {}, pendingReconcile: require('./reconcile-pending.js'),
     navigate: () => {}, config: {}, platform: timers.platform,
   });
-  const byId = (id) => govFind(root, (n) => n.id === id)[0] || null;
+  const byId = (id) => govFind(root, (n) => n.id === id)[0] || govFind(doc.body, (n) => n.id === id)[0] || null;
   const cards = () => govFind(root, (n) => / request-card /.test(` ${n.className} `));
   const card = (key) => cards().find((n) => n.dataset.key === key) || null;
   const click = (key, cls) => byId('governance-pending-list').dispatch('click', {
@@ -955,6 +967,195 @@ function govDeferred() {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
+
+// Selection/action isolation is consequential: a late write must never paint
+// another client's settings, and modal presentation must not become a reader.
+function governanceSettings() {
+  return { clients: [
+    { client_id: 'internal_0', display_name: 'Hidden', is_bound: true, visible_in_ui: false },
+    { client_id: 'unbound', display_name: 'Unbound', is_bound: false, visible_in_ui: true },
+    ...['a', 'b'].map((client_id) => ({ client_id, display_name: 'Same name', is_bound: true, visible_in_ui: true,
+      workspace_root: 'D:/'+client_id, grants: { file_access: { write: 'confirmation' } } })),
+  ], grant_vocabulary: { clusters: { file_access: ['write'] }, modes: ['auto', 'session', 'confirmation'] } };
+}
+function selectGovernanceClient(f, id) {
+  const button = { dataset: { selectClient: id } };
+  f.byId('governance-clients-container').dispatch('click', { target: { closest: (s) => s === '[data-select-client]' ? button : null } });
+}
+function refreshGovernanceClients(f) {
+  return Promise.all(govFind(f.root, (n) => n.textContent === 'Refresh clients')[0].dispatch('click', {}));
+}
+
+test('D8 Master-Detail uses eligible stable IDs despite duplicate names, reorder, removal and unavailable reads', async () => {
+  const f = await govFixture(), settings = governanceSettings();
+  f.client.getClientSettings = async () => settings;
+  await govActive(f);
+  const markup = () => f.byId('governance-clients-container').innerHTML;
+  assert.match(markup(), /data-selected-client="a"/);
+  assert.equal(count(markup(), /class="gov-client os-card"/g), 1);
+  assert.equal(count(markup(), /Same name/g), 3, 'two selectable IDs and one selected detail');
+  assert.doesNotMatch(markup(), /internal_0|unbound/);
+  selectGovernanceClient(f, 'b');
+  settings.clients.reverse(); await refreshGovernanceClients(f);
+  assert.match(markup(), /data-selected-client="b"/);
+  settings.clients = settings.clients.filter((c) => c.client_id !== 'b');
+  await refreshGovernanceClients(f); assert.match(markup(), /data-selected-client="a"/);
+  f.client.getClientSettings = async () => { throw new Error('unavailable'); };
+  await refreshGovernanceClients(f); assert.match(markup(), /selection unavailable/);
+  selectGovernanceClient(f, 'b'); assert.match(markup(), /selection unavailable/);
+  f.client.getClientSettings = async () => ({ ...settings, clients: [] });
+  await refreshGovernanceClients(f); assert.match(markup(), /No bound clients/);
+  settings.clients = [{ ...governanceSettings().clients[2], client_id: 'internal_0' }];
+  f.client.getClientSettings = async () => settings;
+  await refreshGovernanceClients(f); assert.match(markup(), /data-selected-client="internal_0"/, 'metadata eligibility, no ID blacklist');
+});
+
+test('D8 activity groups retain global counts and keyed cards; repeated opening/closing creates no read or timer', async () => {
+  const f = await govFixture(); let sessionReads = 0, settingsReads = 0;
+  f.client.getClientSettings = async () => { settingsReads++; return governanceSettings(); };
+  f.client.getSessionsList = async () => { sessionReads++; return { sessions: [
+    { client_id: 'internal_0', session_id: 's0' }, { client_id: 'a', session_id: 's1' }, { client_id: 'b', session_id: 's2' }] }; };
+  f.client.writeRows = [govRow('r0', { client_id: 'internal_0' }), govRow('r1', { client_id: 'a' }), govRow('r2', { client_id: 'b' })];
+  await govActive(f);
+  const card = f.card('write:r0'), reads = [f.client.limits.length, sessionReads, settingsReads];
+  const groups = () => f.byId('governance-pending-list').children.filter((n) => n.className === 'gov-activity-group');
+  assert.deepEqual(groups().map((g) => g.dataset.clientId), ['internal_0','a','b']);
+  selectGovernanceClient(f, 'b'); assert.equal(f.byId('governance-pending-count').textContent, '3');
+  assert.equal(f.byId('governance-sessions-count').textContent, '3');
+  assert.match(f.byId('governance-sessions-container').innerHTML, /data-client-id="internal_0"/);
+  for (const kind of ['pending','sessions','pending']) {
+    const open = f.byId('governance-open-'+kind); open.focus(); open.dispatch('click', {});
+    const modal = f.doc.body.children.find((n) => n.id === 'governance-'+kind+'-dialog');
+    assert.equal(modal.getAttribute('aria-modal'), 'true');
+    assert.equal(open.getAttribute('aria-expanded'), 'true');
+    const close = govFind(modal, (n) => n.textContent === 'Close')[0];
+    const scroll = govFind(modal, (n) => n.className === 'gov-activity-body os-scroll-body')[0];
+    modal.querySelectorAll = () => [close, scroll];
+    scroll.focus(); modal.dispatch('keydown', { key: 'Tab', preventDefault() {} });
+    assert.equal(f.doc.activeElement, close, 'Tab wraps inside details');
+    close.focus(); modal.dispatch('keydown', { key: 'Tab', shiftKey: true, preventDefault() {} });
+    assert.equal(f.doc.activeElement, scroll, 'Shift-Tab wraps inside details');
+    modal.dispatch('keydown', { key: 'Escape', preventDefault() {} });
+    assert.equal(open.getAttribute('aria-expanded'), 'false'); assert.equal(f.doc.activeElement, open);
+  }
+  assert.equal(f.card('write:r0'), card);
+  assert.deepEqual([f.client.limits.length, sessionReads, settingsReads], reads);
+  assert.deepEqual(f.timers.periods(), [2000,30000]);
+  f.client.writeRows.push(govRow('r3', { client_id: 'b' })); f.timers.tick(2000); await govSettle();
+  assert.equal(f.card('write:r0'), card);
+  f.byId('governance-open-pending').dispatch('click', {}); f.view.deactivate();
+  assert.equal(f.doc.body.children.filter((n) => n.id.includes('-dialog')).length, 0);
+  assert.equal(f.byId('governance-open-pending').getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(f.timers.periods(), []);
+});
+
+test('D8 late grants remain bound to their client through selection changes, re-entry and disposal', async () => {
+  const f = await govFixture(), settings = governanceSettings(), answer = govDeferred();
+  f.client.getClientSettings = async () => settings;
+  await govActive(f);
+  const { select } = grantSelect({ current: 'confirmation', value: 'auto' }); select.dataset.clientId = 'a';
+  let calls = [];
+  f.client.setClientGrant = (id, body) => { calls.push([id, body]); return answer.promise; };
+  const changing = Promise.all(f.byId('governance-clients-container').dispatch('change', { target: select }));
+  f.byId('governance-clients-container').dispatch('change', { target: select });
+  selectGovernanceClient(f, 'b');
+  answer.resolve({ pending_remaining_manual: 1 }); await changing;
+  assert.equal(calls.length, 1); assert.equal(calls[0][0], 'a');
+  assert.match(f.byId('governance-clients-container').innerHTML, /data-selected-client="b"/);
+  assert.doesNotMatch(f.byId('governance-clients-container').innerHTML, /pending request.*remain manual/);
+  selectGovernanceClient(f, 'a');
+  assert.match(f.byId('governance-clients-container').innerHTML, /data-current="auto"/);
+  assert.match(f.byId('governance-clients-container').innerHTML, /1 pending request remains manual/);
+  const second = govDeferred(); f.client.setClientGrant = () => second.promise;
+  select.value = 'session';
+  const pending = Promise.all(f.byId('governance-clients-container').dispatch('change', { target: select }));
+  f.view.deactivate(); await f.view.activate({ isCurrent: () => true });
+  assert.match(f.byId('governance-clients-container').innerHTML, /data-current="auto" disabled/);
+  second.resolve({}); await pending;
+  assert.match(f.byId('governance-clients-container').innerHTML, /data-current="session">/);
+  const third = govDeferred(); f.client.setClientGrant = () => third.promise; select.value = 'auto';
+  const disposal = Promise.all(f.byId('governance-clients-container').dispatch('change', { target: select }));
+  f.view.dispose(); third.resolve({}); await disposal;
+  assert.equal(f.root.children.length, 0); assert.equal(f.doc.body.children.length, 0);
+  assert.equal(f.timers.timeouts.size, 0);
+});
+
+function rootModalDriver(f) {
+  const create = f.doc.createElement;
+  f.doc.createElement = (tag) => {
+    const node = create(tag), controls = new Map();
+    node.querySelector = (selector) => {
+      if (!selector.startsWith('#ws-root-') && selector !== '.preview-close') return null;
+      if (!controls.has(selector)) {
+        const child = govNode(f.doc, selector === '#ws-root-input' ? 'input' : 'button');
+        child.value = ''; child.removeAttribute = (key) => delete child.attributes[key];
+        controls.set(selector, child); node.appendChild(child);
+      }
+      return controls.get(selector);
+    };
+    return node;
+  };
+  const open = (clientId) => {
+    const button = { dataset: { clientId, currentRoot: 'D:/'+clientId } };
+    f.byId('governance-clients-container').dispatch('click', { target: { closest: (s) => s === '.btn-change-root' ? button : null } });
+    return f.doc.body.children.find((n) => n.id === 'ws-root-modal');
+  };
+  const dispatch = (node, event) => Promise.all(node.dispatch(event, { preventDefault() {} }));
+  return { open, dispatch };
+}
+
+test('D8 root preview/apply rejects stale previews and retains target after selection/dismissal', async () => {
+  const f = await govFixture(), settings = governanceSettings();
+  let reads = 0;
+  f.client.getClientSettings = async () => { reads++; return settings; };
+  const previews = [], updates = [], old = govDeferred(), applying = govDeferred();
+  f.client.previewClientWorkspaceRoot = (id, body) => { previews.push([id, body]); return previews.length === 1 ? old.promise : Promise.resolve({ preview: { proposed_root: body.workspace_root } }); };
+  f.client.updateClientWorkspaceRoot = (id, body) => { updates.push([id, body]); return applying.promise; };
+  await govActive(f);
+  const driver = rootModalDriver(f), modal = driver.open('a');
+  const input = modal.querySelector('#ws-root-input'), apply = modal.querySelector('#ws-root-apply');
+  input.value = 'D:/old'; const stale = driver.dispatch(input, 'blur');
+  input.value = 'D:/new'; await driver.dispatch(input, 'input');
+  old.resolve({ preview: { proposed_root: 'D:/old' } }); await stale;
+  assert.equal(apply.disabled, true); await driver.dispatch(apply, 'click'); assert.equal(updates.length, 0);
+  await driver.dispatch(input, 'blur'); assert.equal(apply.disabled, false);
+  const action = driver.dispatch(apply, 'click'); driver.dispatch(apply, 'click');
+  assert.equal(updates.length, 1); assert.deepEqual(updates[0], ['a', { workspace_root: 'D:/new' }]);
+  await driver.dispatch(modal.querySelector('#ws-root-cancel'), 'click');
+  selectGovernanceClient(f, 'b');
+  f.view.deactivate(); await f.view.activate({ isCurrent: () => true });
+  const beforeCompletion = reads;
+  settings.clients.find((c) => c.client_id === 'a').workspace_root = 'D:/new';
+  applying.resolve({ status: 'success' }); await action;
+  assert.equal(reads, beforeCompletion + 1, 'current activation re-reads authoritative settings after the older operation completes');
+  assert.match(f.byId('governance-clients-container').innerHTML, /data-selected-client="b"/);
+  assert.equal(updates.length, 1); assert(f.toasts().some((text) => text.includes('updated for a')));
+  f.view.dispose(); assert.equal(f.timers.timeouts.size, 0);
+});
+
+test('D8 session revoke remains client scoped across selected settings and is latched per origin', async () => {
+  const f = await govFixture(), answer = govDeferred(); let calls = [];
+  let sessions = [{ client_id: 'a', session_id: 's1' }, { client_id: 'a', session_id: 's2' }];
+  f.client.getClientSettings = async () => governanceSettings();
+  f.client.getSessionsList = async () => ({ sessions });
+  f.client.revokeSession = (body) => { calls.push(body); return answer.promise; };
+  await govActive(f); f.timers.platform.confirm = () => true;
+  // The view captures a copy of the platform; construct a confirmed view via
+  // the injected confirm closure instead of changing host/global behaviour.
+  f.view.dispose();
+  const { createGovernanceView } = await governanceView;
+  const view = createGovernanceView({ accessClient: f.client, pendingReconcile: require('./reconcile-pending.js'), platform: f.timers.platform });
+  view.mount(f.root); await view.activate({ isCurrent: () => true });
+  selectGovernanceClient(f, 'b');
+  const target = { classList: { contains: (c) => c === 'btn-revoke' }, dataset: { clientId: 'a' } };
+  f.byId('governance-sessions-container').dispatch('click', { target });
+  f.byId('governance-sessions-container').dispatch('click', { target });
+  assert.deepEqual(calls, [{ client_id: 'a' }]);
+  view.deactivate(); await view.activate({ isCurrent: () => true });
+  sessions = []; answer.resolve({}); await govSettle();
+  assert.equal(f.byId('governance-sessions-count').textContent, '0');
+  assert.deepEqual(calls, [{ client_id: 'a' }]); view.dispose();
+});
 
 test('BL165 a failed grant change shows saving, then reverts the selector and says so in the card', async () => {
   const { f } = await renderedGrantSettings(grantSettings());

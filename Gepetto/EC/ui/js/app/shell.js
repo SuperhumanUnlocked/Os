@@ -1,7 +1,7 @@
 // Os V1 shell (BL-185 AP-5b): the collapsible rail and the header's System and
-// Actions popovers. No fetch, no timers, no globals.
+// Actions popovers, plus one bounded Router release read. No polling or globals.
 //
-// It owns presentation only. Status comes from the app-owned status summary
+// Status comes from the app-owned status summary
 // (status-summary.js): ONE getSnapshot() at mount and ONE subscribe(), never a
 // read of its own (design §6.3: no second poller or authority). Navigation
 // stays with the controller: "Open Governance" calls the `navigate` port, and
@@ -48,6 +48,8 @@ export const SHELL_IDS = Object.freeze({
   actionsSummary: 'actions-summary',
   openGovernance: 'actions-open-governance',
   homeLogo: 'home-logo',
+  backToOrganism: 'back-to-organism',
+  releaseIdentity: 'os-release-identity',
 });
 
 /** Home's view id (views/home/home-view.js HOME_VIEW_ID): the header wordmark opens it (X-3a, E25). */
@@ -176,6 +178,21 @@ function _inside(node, target) {
   return false;
 }
 
+// Closed D3 projection only; never rewrite a release tag or infer a version.
+function releaseLabel(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Unknown';
+  const keys = Reflect.ownKeys(value);
+  if (keys.length !== 3 || !['kind', 'tag', 'rehearsal'].every((key) => keys.includes(key))) return 'Unknown';
+  const { kind, tag, rehearsal } = value;
+  if (kind === 'release') {
+    if (typeof tag !== 'string' || !tag.trim() || [...tag].length > 128 ||
+        /[\p{Cc}\p{Cf}]/u.test(tag) || typeof rehearsal !== 'boolean') return 'Unknown';
+    return tag + (rehearsal ? ' · Rehearsal' : '');
+  }
+  if (tag !== null || rehearsal !== null) return 'Unknown';
+  return kind === 'development' ? 'DEV' : 'Unknown';
+}
+
 /**
  * Create the shell owner.
  *
@@ -185,12 +202,14 @@ function _inside(node, target) {
  * @param {{getItem: Function, setItem: Function}} options.storage  the host storage
  * @param {{getSnapshot: () => object, subscribe: (fn: Function) => () => void}} options.statusSummary
  * @param {(id: string) => any} options.navigate  the navigation controller's navigate
+ * @param {{getOsRelease: Function}} [options.routerClient] the app-owned paired Router
+ * @param {{setTimeout: Function, clearTimeout: Function}} [options.platform] host timer facilities
  * @returns {{mount(): void, dispose(): void, toggleRail(): void, isRailCollapsed(): boolean,
  *            currentPopover(): ('system'|'actions'|null), cardHost(): any}}
  *   cardHost() is the approval card's element (null before mount or without the shell markup).
  *   mount() is a no-op for a page without the shell markup (the views still run).
  */
-export function createShell({ doc, storage, statusSummary, navigate } = {}) {
+export function createShell({ doc, storage, statusSummary, navigate, routerClient, platform } = {}) {
   if (!statusSummary || typeof statusSummary.getSnapshot !== 'function' || typeof statusSummary.subscribe !== 'function') {
     throw new Error('createShell: statusSummary.getSnapshot/subscribe is required');
   }
@@ -200,6 +219,9 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
   let offSummary = () => {};
   let mounted = false;
   let disposed = false;
+  let releasePending = false;
+  let releaseAbort = null;
+  let releaseDeadline = null;
   let collapsed = false;
   let open = null;            // 'system' | 'actions' | null
 
@@ -211,6 +233,41 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
 
   function _setText(node, text) { if (node) node.textContent = text; }
   function _setAttr(node, key, value) { if (node && typeof node.setAttribute === 'function') node.setAttribute(key, value); }
+
+  function _clearReleaseDeadline() {
+    if (releaseDeadline !== null) platform.clearTimeout(releaseDeadline);
+    releaseDeadline = null;
+  }
+
+  function _paintRelease(label) {
+    _setText(el.releaseIdentity, label);
+    _setAttr(el.releaseIdentity, 'aria-label', `Os release identity: ${label}`);
+    if (el.releaseIdentity) el.releaseIdentity.title = label;
+  }
+
+  function _readRelease() {
+    _paintRelease('Unknown');
+    if (!el.releaseIdentity || !routerClient || typeof routerClient.getOsRelease !== 'function' ||
+        !platform || typeof platform.setTimeout !== 'function' || typeof platform.clearTimeout !== 'function') return;
+    releasePending = true;
+    releaseAbort = new AbortController();
+    const settle = (label) => {
+      if (!releasePending || disposed) return;
+      releasePending = false;
+      _clearReleaseDeadline();
+      _paintRelease(label);
+    };
+    releaseDeadline = platform.setTimeout(() => {
+      if (!releasePending || disposed) return;
+      settle('Unknown');
+      releaseAbort.abort();
+    }, 4000);
+    try {
+      Promise.resolve(routerClient.getOsRelease({ signal: releaseAbort.signal }))
+        .then((value) => { if (releasePending && !disposed) settle(releaseLabel(value)); })
+        .catch(() => settle('Unknown'));
+    } catch (_) { settle('Unknown'); }
+  }
 
   // --- rail ----------------------------------------------------------------
 
@@ -345,6 +402,7 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
     mounted = true;
     for (const [key, id] of Object.entries(SHELL_IDS)) el[key] = byId(id);
     if (!el.shell) return;                            // no shell markup: views still run
+    _readRelease();
 
     // AP-5c: the Actions list (before "Open Governance") and the card host.
     if (el.actionsPopover && !byId(ACTIONS_LIST_ID)) {
@@ -402,12 +460,14 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
       }
     });
     // X-3a (E25): the wordmark is a native button, so Enter and Space click it.
-    _on(el.homeLogo, 'click', () => {
+    const goHome = () => {
       closePopover({ returnFocus: false });
       if (typeof navigate === 'function') {
         Promise.resolve(navigate(HOME_TARGET)).catch(() => { /* navigation reports its own failure */ });
       }
-    });
+    };
+    _on(el.homeLogo, 'click', goHome);
+    _on(el.backToOrganism, 'click', () => { if (!el.backToOrganism.hidden) goHome(); });
     _on(doc, 'keydown', (event) => {
       if (event && event.key === 'Escape' && open) closePopover();
     });
@@ -426,6 +486,9 @@ export function createShell({ doc, storage, statusSummary, navigate } = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    releasePending = false;
+    _clearReleaseDeadline();
+    if (releaseAbort) releaseAbort.abort();
     offSummary();
     listeners.forEach(([node, type, fn]) => node.removeEventListener(type, fn));
     listeners.length = 0;

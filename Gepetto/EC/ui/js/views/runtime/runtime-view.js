@@ -42,23 +42,22 @@
 // section header, name the classic files retired in AP-9a (251d37ed). They are
 // history for the line map, not code this page loads.
 
-// (retired AP-9a) runtime-launch-panel.js:31.
 export const RUNTIME_OPTIONS = ['vllm', 'tensorrt', 'ollama'];
 const HEAVY_RUNTIMES = ['vllm', 'tensorrt'];
-// (retired AP-9a) runtime-launch-overrides.js:16, :18.
+
 const PREVIEW_WITHOUT_SPEC_STATES = ['NOT_GENERATABLE', 'NOT_DEPLOYED'];
 const CANONICAL_OVERRIDE_KEYS = ['kv_cache_budget'];
-// (retired AP-9a) runtime-launch-panel.js:1103-1105; runtime-launch-overrides.js:145.
+
 export const RUNTIME_FEEDBACK_MS = 8000;
 export const RUNTIME_OVERRIDE_DEBOUNCE_MS = 300;
-// (retired AP-9a) runtime-launch-renderer.js:483.
+
 const REDEPLOY_BASE_TITLE = "Ship this client's whole profile bundle to its device";
 // (retired AP-9a) runtime-launch-panel.js:945-950 (the only confirmed action today).
 export const REDEPLOY_CONFIRM_TEXT = (slot) => `Redeploy the WHOLE profile bundle of ${slot} to its device?\n\n`
   + 'Every profile this client owns is regenerated and shipped as one '
   + 'bundle, replacing what the device holds. This is not a single-profile '
   + 'deploy and there is no per-profile option.';
-// (retired AP-9a) runtime-launch-panel.js:1024-1027.
+
 export const LISTING_RELOAD_FAILED_TEXT = 'The profile list could not be reloaded, so the deploy states below '
   + 'may be out of date. Press Refresh to try again.';
 // New wording (F185-20e ratified: a rejected ensureProfiles() is said, not swallowed).
@@ -225,7 +224,6 @@ function _hostPlatform() {
 
 // --- PURE helpers (transcribed) -------------------------------------------
 
-/** (retired AP-9a) runtime-launch-panel.js:337-343. */
 export function mapProfiles(dtos) {
   return (dtos || []).map(dto => ({
     ...dto,
@@ -234,20 +232,11 @@ export function mapProfiles(dtos) {
   }));
 }
 
-/** (retired AP-9a) runtime-launch-panel.js:1606-1612. */
-export function toSlotPrefix(slotId) {
-  if (typeof slotId !== 'string') return '?';
-  const m = slotId.match(/^(internal|external)_(\d+)$/);
-  if (!m) return slotId;
-  return `${m[1] === 'internal' ? 'I' : 'E'}${m[2]}`;
-}
 
-/** (retired AP-9a) runtime-launch-panel.js:1614-1616. */
 export function runtimeLabel(rt) {
   return rt === 'vllm' ? 'vLLM' : rt === 'tensorrt' ? 'TensorRT' : 'Ollama';
 }
 
-/** (retired AP-9a) runtime-launch-panel.js:1618-1645. */
 export function smartStateText(state) {
   switch (state.state) {
     // F185-78 (X-1): a stopped runtime is information, not a failure; the
@@ -272,7 +261,6 @@ export function smartStateText(state) {
   }
 }
 
-/** (retired AP-9a) runtime-launch-panel.js:1884-1898. */
 // The shared status shapes (components.css: healthy ● / pending ○ / stale ring /
 // offline ■ / unknown ◇ / info ▬), the same vocabulary as the System popover.
 const LAMP_STATUS = {
@@ -301,7 +289,6 @@ export function lampClass(state) {
   }
 }
 
-/** (retired AP-9a) runtime-launch-renderer.js:446-466. */
 export function activeProfileLabel(profileId, dto) {
   const id = profileId === null || profileId === undefined ? '' : String(profileId).trim();
   if (id === '(loading...)') return id;
@@ -316,7 +303,6 @@ export function activeProfileLabel(profileId, dto) {
   return parts.join(' · ');
 }
 
-/** (retired AP-9a) runtime-launch-renderer.js:472-480. */
 export function activeProfileTitle(dto) {
   const clean = (v) => (v === null || v === undefined ? '' : String(v).trim());
   const build = dto ? clean(dto.runtime_version) : '';
@@ -325,7 +311,6 @@ export function activeProfileTitle(dto) {
     .filter(Boolean).join(' · ');
 }
 
-/** (retired AP-9a) runtime-launch-overrides.js:27-41. */
 export function buildKvCacheBudgetChoices(ceiling, agentAllowed) {
   const cap = Number(ceiling);
   const allowed = Array.isArray(agentAllowed)
@@ -373,7 +358,6 @@ export function profileOptions(profiles, selectedProfile, runtimeId) {
   });
 }
 
-/** (retired AP-9a) runtime-launch-renderer.js:268-279. */
 export function controlReadinessText(control, readiness) {
   const c = control ? String(control) : 'UNKNOWN';
   const r = readiness ? String(readiness) : 'UNKNOWN';
@@ -461,7 +445,6 @@ export function classifyBundleSignal(profiles, slot) {
   };
 }
 
-/** (retired AP-9a) runtime-launch-panel.js:332-335. */
 function _deployValue(state) {
   if (state === null || state === undefined) return 'no deploy axis';
   return String(state);
@@ -519,7 +502,6 @@ export function profileChangeMessages(change, slots) {
   return out;
 }
 
-/** (retired AP-9a) runtime-launch-panel.js:687-709. */
 export function commandFailureText(verb, error) {
   const detail = error && error.detail ? error.detail : null;
   if (error && error.status === 409) {
@@ -695,6 +677,16 @@ export function createRuntimeView({
   let specs = null;
   let profiles = [];
   let clientSlots = [];
+  let selectedSlot = null;
+  let slotLoadError = false;
+  let slotReadSequence = 0;
+  let slotReadInFlight = false;
+  let clientSelect = null;
+  let clientRefresh = null;
+  let operationStatus = null;
+  const feedbackState = new Map(); // slot/runtime/field, independent of DOM refs
+  let feedbackSequence = 0;
+  let latestFeedback = null;
   const selectedProfiles = {};
   const overrideState = {};
   const lastSavedReadyProfile = {};
@@ -783,12 +775,12 @@ export function createRuntimeView({
     try {
       const data = await accessClient.getClientSettings();
       const clients = (data && data.clients) || [];
-      return clients
+      return { slots: clients
         .filter(c => c.is_bound && c.visible_in_ui)
         .filter(c => typeof c.client_id === 'string' && c.client_id.startsWith('internal_'))
-        .map(c => ({ slot_id: c.client_id, display_name: c.display_name }));
+        .map(c => ({ slot_id: c.client_id, display_name: c.display_name })), unavailable: false };
     } catch (e) {
-      return [];
+      return { slots: [], unavailable: true };
     }
   }
 
@@ -814,8 +806,8 @@ export function createRuntimeView({
     }
   }
 
-  function _restorePersistedState() {
-    for (const { slot_id: slot } of clientSlots) {
+  function _restorePersistedState(entries = clientSlots) {
+    for (const { slot_id: slot } of entries) {
       const savedOllama = store.getSelectedProfile(slot, 'ollama');
       if (savedOllama) selectedProfiles[slot].ollama = savedOllama;
       for (const rt of HEAVY_RUNTIMES) {
@@ -984,26 +976,22 @@ export function createRuntimeView({
   }
 
   function _updateResolvedUI(slot, rt) {                     // :264-312
-    const r = refs.get(slot);
-    if (!r || r.rt !== rt) return;
     const state = overrideState[slot][rt];
     const result = state.lastResolved;
+    const choices = _kvChoices(slot, rt, result);
+    const hasOverride = state.kv_cache_budget !== null && state.kv_cache_budget !== undefined;
+    const invalid = Boolean(result) && result.status === 'ok' && hasOverride
+      && (result.validated !== true || !choices.some(v => Math.abs(v - state.kv_cache_budget) < 1e-9));
+    if (invalid) {
+      state.kv_cache_budget = null; state.lastResolved = null; _persistOverrides(slot, rt);
+      triggerResolvePreview(slot, rt, 0);
+    }
+    const r = refs.get(slot);
+    if (!r || r.rt !== rt) return;
     if (r.kvSelect) {
-      const choices = _kvChoices(slot, rt, result);
       const valid = Boolean(result) && result.status === 'ok' && result.validated === true && choices.length > 0;
-      const hasOverride = state.kv_cache_budget !== null && state.kv_cache_budget !== undefined;
-      const invalidSelection = Boolean(result) && result.status === 'ok' && hasOverride
-        && (result.validated !== true || !choices.some(v => Math.abs(v - state.kv_cache_budget) < 1e-9));
-      if (invalidSelection) {
-        state.kv_cache_budget = null;
-        _persistOverrides(slot, rt);
-      }
       _fillSelect(r.kvSelect, kvCacheBudgetOptions(choices, state.kv_cache_budget));
       r.kvSelect.disabled = !valid;
-      if (invalidSelection) {
-        state.lastResolved = null;
-        triggerResolvePreview(slot, rt, 0);
-      }
     }
     const next = _warningsNode(slot, rt);
     if (r.warnings) _detach(r.warnings);
@@ -1018,30 +1006,72 @@ export function createRuntimeView({
    * stays while the imbalance it reports persists; `outcome` is the command's
    * typed outcome kind, carried as data-outcome.
    */
-  function showFeedback(slot, rt, type, message, title = '', { sticky = false, outcome = '' } = {}) {
-    const r = refs.get(slot);
-    if (!r || !r.accordion) return;
-    if (!r.accordion.open) {
-      r.accordion.open = true;
-      store.setAccordionOpen(slot, true);
+  function _feedbackKey(slot, rt, field) { return JSON.stringify([slot, rt, field]); }
+
+  function _updateOperationStatus() {
+    if (!operationStatus) return;
+    const entry = latestFeedback;
+    const visible = entry && p.now() < entry.expires;
+    operationStatus.hidden = !visible;
+    operationStatus.textContent = visible ? `${entry.slot} · ${runtimeLabel(entry.rt)} · ${entry.message}` : '';
+    if (visible) {
+      operationStatus.dataset.status = FEEDBACK_STATUS[entry.type] || 'info';
+      operationStatus.dataset.outcome = entry.outcome;
     }
-    const field = sticky ? 'notice2' : 'feedback';
+  }
+
+  function _paintFeedback(entry) {
+    if (!entry.sticky && p.now() >= entry.expires) return;
+    const r = refs.get(entry.slot);
+    if (!r || r.rt !== entry.rt || !r.body) return;
+    const field = entry.sticky ? 'notice2' : 'feedback';
+    if (r[field]?.dataset.feedbackId === String(entry.id)) return;
     if (r[field]) _detach(r[field]);
     const fb = h('div', {
-      class: `${sticky ? 'runtime-notice os-notice' : 'runtime-feedback os-callout'} feedback-${type}`, text: message,
-      dataset: { status: FEEDBACK_STATUS[type] || 'info' },
+      class: `${entry.sticky ? 'runtime-notice os-notice' : 'runtime-feedback os-callout'} feedback-${entry.type}`,
+      text: entry.message, title: entry.title,
+      dataset: { status: FEEDBACK_STATUS[entry.type] || 'info', outcome: entry.outcome,
+        feedbackId: String(entry.id), shownAt: String(entry.shownAt) },
     });
-    if (title) fb.title = title;
-    if (outcome) fb.dataset.outcome = outcome;
-    if (sticky) fb.dataset.shownAt = String(p.now());
     r[field] = fb;
-    if (r.profileSelector && r.profileSelector.parentNode) {
-      r.profileSelector.parentNode.insertBefore(fb, r.profileSelector.nextSibling);
-    } else if (r.body) {
-      r.body.insertBefore(fb, r.body.firstChild);
+    if (r.profileSelector?.parentNode) r.profileSelector.parentNode.insertBefore(fb, r.profileSelector.nextSibling);
+    else r.body.insertBefore(fb, r.body.firstChild);
+  }
+
+  function _expireFeedback(entry) {
+    const field = entry.sticky ? 'notice2' : 'feedback';
+    const key = _feedbackKey(entry.slot, entry.rt, field);
+    if (feedbackState.get(key) !== entry) return;
+    feedbackState.delete(key);
+    const r = refs.get(entry.slot);
+    if (r?.[field]?.dataset.feedbackId === String(entry.id)) { _detach(r[field]); r[field] = null; }
+    if (latestFeedback === entry) latestFeedback = null;
+    _updateOperationStatus();
+  }
+
+  function _paintCachedFeedback() {
+    for (const entry of feedbackState.values()) {
+      if (!entry.sticky && p.now() >= entry.expires) { _expireFeedback(entry); continue; }
+      _paintFeedback(entry);
+      if (!entry.sticky && !entry.timer && _active()) entry.timer = _later(() => _expireFeedback(entry), entry.expires - p.now());
     }
-    if (sticky) return;
-    _later(() => { _detach(fb); if (r.feedback === fb) r.feedback = null; }, RUNTIME_FEEDBACK_MS);
+    _updateOperationStatus();
+  }
+
+  function showFeedback(slot, rt, type, message, title = '', { sticky = false, outcome = '' } = {}) {
+    if (disposed) return;
+    const key = _feedbackKey(slot, rt, sticky ? 'notice2' : 'feedback');
+    _cancel(feedbackState.get(key)?.timer);
+    const entry = { id: ++feedbackSequence, slot, rt, type, message, title, sticky, outcome,
+      shownAt: p.now(), expires: p.now() + RUNTIME_FEEDBACK_MS, timer: null };
+    feedbackState.set(key, entry);
+    if (!sticky) latestFeedback = entry;
+    if (!_active() || !rendered) return;
+    const r = refs.get(slot);
+    if (r && r.rt === rt && r.accordion && !r.accordion.open) {
+      r.accordion.open = true; store.setAccordionOpen(slot, true);
+    }
+    _paintCachedFeedback();
   }
 
   function _say(slot, rt, o) {
@@ -1053,16 +1083,9 @@ export function createRuntimeView({
     return classifyBundleSignal(profiles, slot).state !== 'neutral';
   }
 
-  function _updateStickyNotices() {                          // :1177-1192
-    for (const { slot_id: slot } of clientSlots) {
-      const r = refs.get(slot);
-      const notice = r && r.notice2;
-      if (!notice) continue;
-      const shownAt = Number(notice.dataset.shownAt) || 0;
-      if (p.now() - shownAt < RUNTIME_FEEDBACK_MS) continue;
-      if (_profileImbalance(slot)) continue;
-      _detach(notice);
-      r.notice2 = null;
+  function _updateStickyNotices() {
+    for (const entry of feedbackState.values()) {
+      if (entry.sticky && p.now() - entry.shownAt >= RUNTIME_FEEDBACK_MS && !_profileImbalance(entry.slot)) _expireFeedback(entry);
     }
   }
 
@@ -1361,7 +1384,7 @@ export function createRuntimeView({
     r.lamp = h('span', { class: `runtime-lamp os-status-icon ${lampClass(state.state)}`, attrs: { 'aria-hidden': 'true' } });
     r.title = h('span', {
       class: 'runtime-name', id: `rtl-title-${slot}`,
-      text: `${toSlotPrefix(slot)} ${entry.display_name || slot}`,
+      text: `${entry.display_name || slot} · ${slot}`,
     });
     r.accordion = h('details', {
       class: 'runtime-card-details', id: `rtl-accordion-${slot}`, open: store.getAccordionOpen(slot),
@@ -1375,25 +1398,55 @@ export function createRuntimeView({
     return r.card;
   }
 
-  function renderContent() {                                 // renderer :281-305
-    if (!rootEl || !specs) return;
-    _hideTooltip();
-    refs = new Map();
-    _clear(rootEl);
-    if (clientSlots.length === 0) {
-      rootEl.appendChild(h('div', { class: 'runtime-launch-content' },
-        h('p', { class: 'os-empty', text: 'No bound clients' })));
-      rendered = true;
-      loadErrorEl = null;
-      _renderLoadError();
-      return;
-    }
-    rootEl.appendChild(h('div', { class: 'runtime-launch-content' },
-      h('div', { class: 'runtime-cards' }, clientSlots.map(_renderClientAccordion))));
-    rendered = true;
-    loadErrorEl = null;
-    _renderLoadError();
+  function _stabilizeSlotSelection() {
+    if (!slotLoadError && !clientSlots.some((s) => s.slot_id === selectedSlot)) selectedSlot = clientSlots[0]?.slot_id ?? null;
   }
+
+  async function _refreshClients() {
+    if (!_active() || !rendered || slotReadInFlight) return;
+    const token = isCurrent, sequence = ++slotReadSequence;
+    slotReadInFlight = true;
+    if (clientRefresh) clientRefresh.disabled = true;
+    try {
+      const loaded = await _loadClientSlots();
+      if (!_live(token) || sequence !== slotReadSequence) return;
+      slotReadInFlight = false;
+      const known = new Set(Object.keys(selectedProfiles));
+      const focused = doc.activeElement;
+      const restoreRefresh = focused === clientRefresh;
+      const restoreSelection = Boolean(rootEl.contains?.(focused));
+      clientSlots = loaded.slots; slotLoadError = loaded.unavailable;
+      _ensureSlotState();
+      _restorePersistedState(clientSlots.filter((s) => !known.has(s.slot_id)));
+      profiles = mapProfiles(store.getProfiles()); _initProfileSelections();
+      renderContent(); updateUI();
+      if (restoreSelection) (restoreRefresh || clientSelect.disabled ? clientRefresh : clientSelect)?.focus?.({ preventScroll: true });
+    } finally {
+      if (sequence === slotReadSequence) slotReadInFlight = false;
+      if (_active() && clientRefresh) clientRefresh.disabled = slotReadInFlight;
+    }
+  }
+
+  function renderContent() {
+    if (!rootEl || !specs) return;
+    _hideTooltip(); refs = new Map(); _clear(rootEl); _stabilizeSlotSelection();
+    clientSelect = h('select', { id: 'runtime-client-select', class: 'os-select', disabled: !clientSlots.length });
+    _fillSelect(clientSelect, clientSlots.length ? clientSlots.map((entry) => ({ value: entry.slot_id,
+      label: `${entry.display_name || entry.slot_id} · ${entry.slot_id}`, selected: entry.slot_id === selectedSlot }))
+      : [{ value: '', label: slotLoadError ? 'Client selection unavailable' : 'No bound clients', selected: true }]);
+    clientRefresh = h('button', { id: 'runtime-refresh-clients', class: 'os-btn os-btn-secondary', text: 'Refresh clients', disabled: slotReadInFlight });
+    operationStatus = h('p', { id: 'runtime-operation-status', class: 'os-callout runtime-operation-status', attrs: { role: 'status' }, hidden: true });
+    const entry = clientSlots.find((s) => s.slot_id === selectedSlot);
+    rootEl.appendChild(h('div', { class: 'runtime-launch-content' },
+      h('div', { class: 'runtime-client-picker os-section' },
+        h('label', { attrs: { for: 'runtime-client-select' }, class: 'os-meta-label', text: 'Configuration client' }), clientSelect, clientRefresh),
+      operationStatus,
+      entry ? h('div', { class: 'runtime-cards' }, _renderClientAccordion(entry))
+        : h('p', { class: slotLoadError ? 'os-callout' : 'os-empty', dataset: { status: 'unknown' }, text: slotLoadError
+          ? 'Client slots could not be read. Use Refresh clients to retry.' : 'No bound, visible internal client slots.' })));
+    rendered = true; loadErrorEl = null; _renderLoadError(); _paintCachedFeedback();
+  }
+
 
   // --- projection ((retired AP-9a) runtime-launch-panel.js:1342-1898) -----------------------
 
@@ -1463,8 +1516,7 @@ export function createRuntimeView({
     for (const { slot_id: slot } of clientSlots) {
       const r = refs.get(slot);
       for (const rt of HEAVY_RUNTIMES) {
-        if (!r || r.rt !== rt || !r.profileSelect) continue;
-        const select = r.profileSelect;
+
         const rows = profiles.filter(x => x.runtime === rt && x.client_id === slot);
         const ids = rows.map(x => x.profile_id || x.id);
         const current = selectedProfiles[slot][rt] || null;
@@ -1472,16 +1524,6 @@ export function createRuntimeView({
         if (!chosen && ids.length) {
           const ls = store.getLastSuccess(slot, rt);
           chosen = ls && ls.profileId && ids.includes(ls.profileId) ? ls.profileId : ids[0];
-        }
-        const options = rows.length
-          ? profileOptions(rows, chosen, rt)
-          : [{ value: '', label: 'No profiles available' }];
-        const signature = `${chosen || ''}|${JSON.stringify(options)}`;
-        if (select.dataset.profileSig !== signature) {
-          _fillSelect(select, options);
-          if (!rows.length) select.disabled = true;
-          if (chosen) select.value = chosen;
-          select.dataset.profileSig = signature;
         }
         if (chosen !== current) {
           selectedProfiles[slot][rt] = chosen;
@@ -1492,6 +1534,19 @@ export function createRuntimeView({
             executeResolvePreview(slot, rt);
           }
         }
+        if (!r || r.rt !== rt || !r.profileSelect) continue;
+        const select = r.profileSelect;
+        const options = rows.length
+          ? profileOptions(rows, chosen, rt)
+          : [{ value: '', label: 'No profiles available' }];
+        const signature = `${chosen || ''}|${JSON.stringify(options)}`;
+        if (select.dataset.profileSig !== signature) {
+          _fillSelect(select, options);
+          if (!rows.length) select.disabled = true;
+          if (chosen) select.value = chosen;
+          select.dataset.profileSig = signature;
+        }
+
       }
     }
   }
@@ -1583,7 +1638,7 @@ export function createRuntimeView({
     for (const { slot_id: slot, display_name } of clientSlots) {
       const r = refs.get(slot);
       if (!r) continue;
-      const base = `${toSlotPrefix(slot)} ${display_name || slot}`;
+      const base = `${display_name || slot} · ${slot}`;
       const activeRt = RUNTIME_OPTIONS.find(rt => {
         const s = store.getRuntimeState(slot, rt).state;
         return s && !['OFF', 'STOPPED', 'UNKNOWN', 'UNKNOWN_RUNNING_PROFILE'].includes(s);
@@ -1658,11 +1713,10 @@ export function createRuntimeView({
     }
   }
 
-  function _updateOllamaDropdown() {                         // :1468-1515
+  function _updateOllamaDropdown(presentationOnly = false) {                         // :1468-1515
     for (const { slot_id: slot } of clientSlots) {
       const r = refs.get(slot);
-      if (!r || r.rt !== 'ollama' || !r.profileSelect) continue;
-      const select = r.profileSelect;
+
       const ollama = store.getOllama();
       let options;
       let disabled;
@@ -1679,7 +1733,7 @@ export function createRuntimeView({
           const ids = models.map(m => m.id || m.display);
           const remembered = selectedProfiles[slot].ollama || store.getSelectedProfile(slot, 'ollama');
           const chosen = remembered && ids.includes(remembered) ? remembered : ids[0];
-          selectedProfiles[slot].ollama = chosen;
+          if (!presentationOnly) selectedProfiles[slot].ollama = chosen;
           value = chosen;
           disabled = false;
           options = models.map(m => ({
@@ -1687,6 +1741,8 @@ export function createRuntimeView({
           }));
         }
       }
+      if (!r || r.rt !== 'ollama' || !r.profileSelect) continue;
+      const select = r.profileSelect;
       const signature = `${disabled ? 'd' : 'e'}|${value}|${JSON.stringify(options)}`;
       if (select.dataset.ollamaSig !== signature) {
         _fillSelect(select, options);
@@ -1715,18 +1771,18 @@ export function createRuntimeView({
     if (wasStale && quality !== 'UNKNOWN_STATUS_STALE') _renewResolvePreviews();
   }
 
-  function updateUI() {                                      // :1342-1356 (build notice: app/entry.js)
+  function updateUI(presentationOnly = false) {                                      // :1342-1356 (build notice: app/entry.js)
     if (!rendered || !_active()) return;
     _updateLamps();
     _updateStateDisplay();
-    _updateProfileDropdowns();
+    if (!presentationOnly) _updateProfileDropdowns();
     _updateDeployAxis();
     _updateButtonStates();
     _updateAccordionTitles();
     _updateCardNotices();
-    _updateOllamaDropdown();
-    _updateStickyNotices();
-    _renewPreviewsOnRecovery();
+    _updateOllamaDropdown(presentationOnly);
+    if (!presentationOnly) { _updateStickyNotices(); _renewPreviewsOnRecovery(); }
+    _paintCachedFeedback();
   }
 
   function _onSnapshot(token) {                              // :201-212
@@ -1745,10 +1801,6 @@ export function createRuntimeView({
     if (_active() && rendered) _updateButtonStates();      // disabled + '…' while in flight
   }
 
-  function _end(name) {
-    busy.delete(name);
-    if (_active() && rendered) _updateButtonStates();      // re-enabled on settle
-  }
 
   /**
    * Run one command: gate first, then exactly one call, typed outcome, settle.
@@ -1780,8 +1832,8 @@ export function createRuntimeView({
     }
     if (typeof after === 'function') outcome = await after(outcome);
     store.pokePoll();                                       // :763, :801, :871
-    if (!disposed && _live(token)) {
-      if (rendered) _updateButtonStates();
+    if (!disposed) {
+      if (rendered && _active()) _updateButtonStates();
       _say(slot, rt, outcome);
     }
   }
@@ -1900,10 +1952,7 @@ export function createRuntimeView({
     }
     // ANY completed outcome reloads the listing exactly once (:983-991).
     outcome = withListingReload(outcome, await _reloadProfiles());
-    if (!disposed && _live(token)) {
-      _say(slot, rt, outcome);
-      updateUI();
-    }
+    if (!disposed) { _say(slot, rt, outcome); if (_active()) updateUI(); }
   }
 
   // --- Panel-API ((retired AP-9a) runtime-launch-panel.js:2005-2052), read-only ---------------
@@ -1970,10 +2019,16 @@ export function createRuntimeView({
   }
 
   function _onChange(event) {
-    if (!_active()) return;
+    if (!_active() || !rendered) return;
     const t = event.target;
+    if (t === clientSelect) {
+      if (clientSlots.some((s) => s.slot_id === t.value) && t.value !== selectedSlot) {
+        selectedSlot = t.value; renderContent(); updateUI(true); clientSelect.focus?.({ preventScroll: true });
+      }
+      return;
+    }
     let slot = _slotOf(t, 'runtimeSelect');
-    if (slot) { handleRuntimeSelect(slot, t.value); return; }
+    if (slot) { handleRuntimeSelect(slot, t.value); refs.get(slot)?.runtimeSelect?.focus?.({ preventScroll: true }); return; }
     slot = _slotOf(t, 'profileSelect');
     if (slot) { handleProfileChange(slot, refs.get(slot).rt, t.value); return; }
     slot = _slotOf(t, 'kvSelect');
@@ -1990,7 +2045,8 @@ export function createRuntimeView({
 
   function _onClick(event) {
     const t = event.target;
-    if (!_active()) return;
+    if (!_active() || !rendered) return;
+    if (t === clientRefresh) { _refreshClients(); return; }
     for (const [slot, r] of refs) {                          // panel :570-617
       const which = t === r.startBtn ? 'start' : t === r.stopBtn ? 'stop'
         : t === r.refreshBtn ? 'refresh' : t === r.redeployBtn ? 'redeploy' : null;
@@ -2070,9 +2126,12 @@ export function createRuntimeView({
       if (visible !== false && _live(token)) store.pokePoll();
     });
 
-    const slots = await _loadClientSlots();
-    if (!_live(token)) return;
-    clientSlots = slots;
+    const sequence = ++slotReadSequence;
+    slotReadInFlight = true;
+    const loadedSlots = await _loadClientSlots();
+    if (!_live(token) || sequence !== slotReadSequence) return;
+    slotReadInFlight = false;
+    clientSlots = loadedSlots.slots; slotLoadError = loadedSlots.unavailable;
     _ensureSlotState();
     const loaded = await _loadSpecs();
     if (!_live(token)) return;
@@ -2111,6 +2170,7 @@ export function createRuntimeView({
     debounce.clear();
     timeouts.forEach((id) => p.clearTimeout(id));
     timeouts.clear();
+    for (const entry of feedbackState.values()) entry.timer = null;
     for (const slot of Object.keys(overrideState)) {
       for (const rt of HEAVY_RUNTIMES) overrideState[slot][rt].resolving = false;
     }
@@ -2124,7 +2184,7 @@ export function createRuntimeView({
     domListeners.forEach(([node, type, fn, capture]) => node.removeEventListener(type, fn, capture));
     domListeners.length = 0;
     _detach(rootEl);
-    refs = new Map();
+    refs = new Map(); feedbackState.clear(); latestFeedback = null;
   }
 
   void navigate; void config;   // accepted for the bootstrap ctx; no consumer here

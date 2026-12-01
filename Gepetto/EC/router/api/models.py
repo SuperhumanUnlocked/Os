@@ -1,10 +1,19 @@
-"""Pydantic models for Router API responses: the /api/health schema and the
-standard error response.
+"""Route-local Router API models: health, own release, profile token and errors.
 """
 
 from typing import Any, Dict, Literal, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class OsReleaseResponse(BaseModel):
+    """Read-only own-code identity; deliberately independent of runtime health."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["release", "development", "unknown"]
+    tag: str | None
+    rehearsal: bool | None
 
 
 class HealthResponse(BaseModel):

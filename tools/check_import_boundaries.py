@@ -27,7 +27,7 @@ import grimp  # noqa: E402
 # * forbidden -- edges in the two FORBIDDEN directions (MK<->EC, Target_Architecture 11.2 last
 #   row); only a rise fails.
 # * total -- every cross-domain production edge: 27 in the pinned cells, 32 in the unpinned
-#   non-SHARED cells and 92 to or from SHARED (persistence/config, which 11.2 has not placed, so
+#   non-SHARED cells and 93 to or from SHARED (persistence/config, which 11.2 has not placed, so
 #   no SHARED cell is pinned). Only a rise fails: every new cross-domain import, SHARED included,
 #   needs a deliberate raise of this number. 19 of the SHARED edges are the lane modules':
 #   persistence.lane_reference composes the lane roster from MK and EC sources through their
@@ -43,10 +43,14 @@ import grimp  # noqa: E402
 #   One more in the unpinned M2->EC cell (PL-certified 2026-11-28, BL-194 B0-2):
 #   Gepetto.M2.service -> Gepetto.EC.contracts.local_host, the one local Host guard every
 #   HTTP service applies; Access, Router and Workerbee import it inside EC.
+#   BL-202 D3, PL-certified 2026-11-29: EC.router.api.routes imports
+#   persistence.state_root to project the executing Router's validated own-release
+#   identity, independently of runtime/config/state/admission. This sole added
+#   EC->SHARED edge raises total 150->151; pinned cells/forbidden edges/cycles stay.
 # * cycles -- cross-domain cycles, printed against the baseline; never a failure.
 # `Gepetto/Epoptis` has no __init__.py, so grimp never scans it. Epoptis imports config nowhere;
 # only `Epoptis/database_reporting` imports persistence (PL ruling 2026-11-29), held by its own fence test.
-BASELINE = {"total": 151, "forbidden": 9, "cycles": 6,
+BASELINE = {"total": 152, "forbidden": 9, "cycles": 6,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 0, ("E3", "M2"): 1,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}
 FORBIDDEN, DEV_AGENTS = (("MK", "EC"), ("EC", "MK")), "Gepetto.EC.device_agents"

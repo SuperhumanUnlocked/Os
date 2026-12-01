@@ -1,126 +1,251 @@
-/* Home (BL-185 AP-X-3a, PL ruling E25). Layout on tokens only (D5a): no
- * colour literal, no colour function, no gradient of its own; the waves are
- * the header's `--os-gradient-wave` token. Materiality (Design Delta §3, §5):
- * Home lies on the app background and its tiles are elev-1 cards (.os-card).
- */
-
-/* The plane: the app background over the workspace window's interior, 1 px
- * inside it so the window's steel contour still shows. The waves sit in the
- * lower band (bottom 34 %), under the tiles; the wordmark, tagline and status
- * line stay in the centred column above it, never over a wave. */
+/* BL-202 AP-1b-4. Variant A: readable map and temporary information column.
+ * Size containment measures the actual grid cell, including the existing rail.
+ * Below the readable minimum the map scrolls; type never scales to zero.
+ * Browser geometry is qualified separately; no shared shell layout is changed. */
 .os-home {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--os-space-8);
-  min-height: calc(100% + 2 * var(--os-space-6) - 2px);
+  --os-home-map-min-width: 64rem;
+  --os-home-hint-block: calc(var(--os-line-height) + var(--os-space-1));
+  --os-home-map-min-height: calc(var(--os-home-map-min-width) * 620 / 1200 + var(--os-home-hint-block));
+  display: grid;
+  grid-template-rows: auto minmax(min-content, 1fr) auto;
+  gap: var(--os-space-2);
+  height: calc(100% + 2 * var(--os-space-6) - 2px);
+  min-height: min-content;
   margin: calc(1px - var(--os-space-6));
-  padding: var(--os-space-8) var(--os-space-6);
+  padding: var(--os-space-2) var(--os-space-3) 0;
   border-radius: var(--os-r-lg);
   background: var(--os-bg-app);
-  overflow: hidden;
   text-align: center;
 }
-
-/* Decoration: CSS only, opacity <= .5, no pointer events, no motion. */
-.os-home-wave {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 34%;
-  z-index: -1;
-  background: var(--os-gradient-wave);
-  opacity: 0.5;
-  pointer-events: none;
-}
-.os-home-wave-echo {
-  height: 22%;
-  transform: scaleX(-1);
-  opacity: 0.35;
-}
-
-.os-home-hero {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--os-space-3);
-}
-
-.os-home-title {
-  margin: 0;
-  line-height: 0;
-}
-
-/* The @3x asset at its native size: 144 x 108 px, never scaled up. */
+.os-home-hero { display: flex; flex-direction: column; align-items: center; gap: var(--os-space-1); }
+.os-home-title { margin: 0; line-height: 0; }
 .os-home-wordmark {
   display: block;
   width: 144px;
   height: 108px;
 }
-
 .os-home-tagline {
-  margin: 0;
-  color: var(--os-color-text-secondary);
-  font-size: var(--os-text-md);
-}
-
-/* One compact line: the shell's System and Access words as shared badges,
- * then the Actions popover's pending sentence. */
-.os-home-status {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: var(--os-space-2) var(--os-space-3);
-  margin: var(--os-space-2) 0 0;
-  color: var(--os-color-text-secondary);
-  font-size: var(--os-font-size-meta);
+  gap: 18px;
+  margin: 0;
+  font: italic 400 24px/1.2 var(--os-font-identity);
+  letter-spacing: .015em;
 }
-
-/* The entry tiles: one elev-1 card per rail view, four in a row, two on a
- * medium window, one column on a narrow one. */
-.os-home-tiles {
+.os-home-tagline::before, .os-home-tagline::after {
+  content: "";
+  width: 46px;
+  height: 1px;
+  background: var(--os-home-caption-line);
+}
+.os-home-tagline::after { transform: scaleX(-1); }
+.os-home-content {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--os-space-4);
-  width: min(100%, 1080px);
+  container: os-home-content / inline-size;
+  grid-template-rows: minmax(var(--os-home-map-min-height), 1fr);
+  min-width: 0;
+  min-height: min-content;
 }
-@media (max-width: 1100px) {
-  .os-home-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.os-home-map-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  isolation: isolate;
 }
-@media (max-width: 760px) {
-  .os-home-tiles { grid-template-columns: minmax(0, 1fr); }
+.os-home-map-viewport {
+  grid-area: 1 / 1;
+  container-type: size;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-
-.os-home-tile {
+.os-home-map-composition {
+  /* The outer grid has already deducted identity, footer and gaps.
+   * Reserve the hint once, with its explicit line height and margin below.
+   * No independent map-size cap: both actual available dimensions govern it. */
+  width: max(var(--os-home-map-min-width), min(100cqw, calc((100cqh - var(--os-home-hint-block)) * 1200 / 620)));
+  margin: 0 auto;
+}
+.os-domain-map {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  aspect-ratio: 1200 / 620;
+  margin: 0 auto;
+  container-type: inline-size;
+}
+.os-map-flows { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: -1; }
+.os-map-membrane-light { fill: none; stroke: var(--os-home-blue); stroke-width: 7; opacity: .12; }
+.os-map-machine-rim { stroke: var(--os-home-blue); stroke-opacity: .35; }
+.os-map-grid-line { fill: none; stroke: var(--os-home-blue); opacity: .08; }
+.os-map-circuit { fill: none; stroke: var(--os-home-blue); stroke-opacity: .18; }
+.os-map-arrow-blue { fill: var(--os-home-arrow-blue); }
+.os-map-arrow-coral { fill: var(--os-home-coral-light); }
+.os-map-arrow-permission { fill: var(--os-home-blue); }
+.os-map-arrow-secondary { fill: var(--os-home-flow-secondary); }
+.os-map-flow { --os-home-flow: var(--os-home-flow-blue); }
+.os-map-flow[data-tone="coral"] { --os-home-flow: var(--os-home-coral-light); }
+.os-map-flow[data-tone="permission"] { --os-home-flow: var(--os-home-blue); }
+.os-map-flow[data-tone="secondary"] { --os-home-flow: var(--os-home-flow-secondary); }
+/* Visibility and emphasis are independent states, with no competing rules.
+ * A selected secondary edge is displayed at full opacity (F202-02). */
+.os-map-flow[data-visible="false"] { display: none; }
+.os-map-flow[data-muted="true"] { opacity: .13; }
+.os-map-flow-line, .os-map-flow-halo { fill: none; stroke: var(--os-home-flow); stroke-linecap: round; stroke-linejoin: round; }
+.os-map-flow-line { stroke-width: 2; }
+.os-map-flow-halo { stroke-width: 8; opacity: .23; }
+.os-map-flow[data-related="true"] .os-map-flow-line { stroke-width: 3; }
+.os-map-flow[data-primary="false"] .os-map-flow-line { stroke-dasharray: 4 5; }
+.os-map-caption-path { fill: none; stroke: none; }
+.os-map-flow-caption { font: 14px var(--os-font-ui); fill: var(--os-home-caption); text-anchor: middle; }
+.os-map-side-caption { text-anchor: start; }
+.os-map-tier { position: absolute; left: 4.5%; font-size: clamp(var(--os-text-xs), 1.05cqw, var(--os-text-sm)); line-height: 1.3; letter-spacing: .11em; text-transform: uppercase; color: var(--os-color-text-muted); pointer-events: none; }
+.os-map-tier b { color: var(--os-color-text); font-weight: 600; }
+.os-map-tier span { margin-left: 10px; color: var(--os-color-text-secondary); opacity: .9; }
+.os-map-tier-nervous { top: 4.1%; }
+.os-map-tier-executive { top: 75.6%; }
+.os-domain-node {
+  position: absolute;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: var(--os-space-2);
-  min-height: 112px;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 5px 12px;
   border: 0;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: box-shadow var(--os-motion-popover) var(--os-ease-out);
+  background: none;
+  min-width: 0;
 }
-.os-home-tile:hover { box-shadow: var(--os-elev-active); }
-.os-home-tile:focus-visible {
-  outline: var(--os-focus-ring);
-  outline-offset: var(--os-focus-offset);
-}
-.os-home-tile-title {
+.os-domain-material { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: -1; }
+.os-domain-halo { stroke: var(--os-home-blue); }
+.os-domain-mk .os-domain-halo { stroke: var(--os-home-coral); }
+.os-domain-node[data-selected="true"] .os-domain-halo { opacity: .5; }
+.os-domain-node[data-muted="true"] { opacity: .54; }
+.os-domain-node:focus-within { opacity: 1; }
+.os-domain-heading { margin: 0; font-size: clamp(var(--os-text-xl), 1.85cqw, 30px); line-height: 1.12; letter-spacing: .02em; flex: none; }
+.os-domain-select {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 0;
+  padding: 0;
+  border-radius: var(--os-r-sm);
+  background: transparent;
   color: var(--os-color-text);
-  font-size: var(--os-text-lg);
+  font: inherit;
   font-weight: var(--os-weight-semibold);
+  cursor: pointer;
 }
-.os-home-tile-text {
-  color: var(--os-color-text-secondary);
-  font-size: var(--os-text-sm);
+.os-domain-select:hover, .os-domain-node[data-selected="true"] .os-domain-select { color: var(--os-home-title-hover); }
+.os-domain-select:focus-visible { outline: var(--os-focus-ring); outline-offset: var(--os-focus-offset); }
+.os-domain-icon { width: clamp(17px, 1.55cqw, 23px); height: clamp(17px, 1.55cqw, 23px); fill: none; stroke: var(--os-home-icon); stroke-width: 1.45; stroke-linejoin: round; stroke-linecap: round; flex: none; opacity: .82; }
+.os-domain-node[data-material="quiet"] .os-domain-icon { stroke: var(--os-home-icon-quiet); }
+.os-domain-node.os-domain-cordis .os-domain-icon, .os-domain-mk .os-domain-icon { stroke: var(--os-home-coral-light); }
+.os-domain-ec .os-domain-icon { width: 22px; height: 22px; }
+.os-domain-information { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--os-home-icon); stroke-width: 1.4; stroke-linecap: round; opacity: .7; }
+.os-domain-select:hover .os-domain-information, .os-domain-select:focus-visible .os-domain-information { opacity: 1; }
+.os-domain-identity { width: 84%; font: italic clamp(var(--os-text-sm), 1.12cqw, var(--os-text-lg))/1.18 var(--os-font-identity); color: var(--os-color-text); }
+.os-domain-node[data-material="quiet"] .os-domain-identity { color: var(--os-color-text-secondary); }
+.os-domain-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-top: 2px;
+  width: max-content;
+  max-width: 80%;
+  min-height: var(--os-control-height);
+  height: auto;
+  padding: 5px 9px;
+  border: 1px solid var(--os-home-strip-edge);
+  border-radius: 12px;
+  background: var(--os-home-strip);
+  color: var(--os-color-text);
+  font-family: var(--os-font-ui);
+  font-size: clamp(var(--os-text-sm), 1.06cqw, 14px);
+  line-height: 1.2;
+  white-space: normal;
+  text-align: center;
+}
+button.os-domain-strip { cursor: pointer; }
+button.os-domain-strip:hover { background: var(--os-home-strip-hover); border-color: var(--os-home-blue); }
+button.os-domain-strip:focus-visible { outline: var(--os-focus-ring); outline-offset: var(--os-focus-offset); }
+.os-domain-ec .os-domain-strip { margin-top: 4px; }
+.os-domain-info { color: var(--os-color-text-secondary); border-color: var(--os-home-info-edge); background: var(--os-home-info-plane); }
+.os-home-map-hint { margin: var(--os-space-1) auto 0; padding-inline: 12px; color: var(--os-color-text-muted); font-size: var(--os-text-xs); line-height: var(--os-line-height); letter-spacing: .02em; }
+/* Default: details alone, with the map mounted but outside presentation/focus.
+ * Never place the information surface over the architecture map. */
+.os-home-map-stage[data-panel-open="true"] > .os-home-map-viewport { display: none; }
+.os-home-detail {
+  grid-area: 1 / 1;
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  text-align: left;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.os-home-detail .os-card-head { flex: none; align-items: flex-start; flex-wrap: wrap; }
+.os-home-detail .os-card-head > button { flex: none; }
+.os-home-detail-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.os-home-detail-body > h3 { font-size: var(--os-text-sm); margin: var(--os-space-4) 0 var(--os-space-2); }
+.os-home-detail-body > h3:first-child { margin-top: 0; }
+.os-home-detail-identity { font-family: var(--os-font-identity); font-style: italic; }
+.os-home-relations { padding-left: var(--os-space-4); }
+.os-home-relations li { margin-block: var(--os-space-2); }
+.os-home-functions {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  gap: var(--os-space-2);
+  width: min(18rem, 100%);
+  max-height: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  text-align: left;
+}
+.os-home-function { width: 100%; max-width: none; font-size: var(--os-text-sm); }
+.os-home-detail[hidden], .os-home-functions[hidden] { display: none; }
+/* Actual Home content width, not the browser/device width. Combined minima:
+ * 64rem existing map floor + 16rem prose/control panel + 1rem gap = 81rem.
+ * The panel grows with the workspace, capped at 22rem; the map gets the rest.
+ * Below the sum, details replace presentation of the map until explicit return. */
+@container os-home-content (min-width: 81rem) {
+  .os-home-map-stage[data-panel-open="true"] { grid-template-columns: minmax(64rem, 1fr) minmax(16rem, min(22rem, 22cqw, calc(100cqw - 65rem))); column-gap: 1rem; }
+  .os-home-map-stage[data-panel-open="true"] > .os-home-map-viewport { display: block; }
+  .os-home-detail { grid-area: 1 / 2; }
+}
+.os-home-footer { position: relative; isolation: isolate; min-height: 56px; }
+.os-home-wave {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  opacity: 0.5;
+  pointer-events: none;
+}
+/* Reserve the lower wave's right-hand envelope, then center in the remaining
+ * band. Relative positioning uses the same band at normal and compact heights. */
+.os-home-credit { position: absolute; inset: 60% var(--os-space-3) 0; display: flex; align-items: center; justify-content: flex-end; text-align: right; font: italic var(--os-text-xs)/1 var(--os-font-identity); color: var(--os-color-text-secondary); }
+@media (max-height: 900px) {
+  .os-home-wordmark { width: 108px; height: 81px; }
+  .os-home-tagline { font-size: 21px; gap: 14px; }
+  .os-home-footer { min-height: 32px; }
 }
 
 /* The header wordmark is the Home button (E25): no button chrome of its own;
@@ -136,8 +261,4 @@
 /* The rail's Home item: the shell's one stroke icon family (shell.css). */
 #service-tabs .service-tab[data-panel-id="home"] {
   --os-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 11l8-7 8 7'/%3E%3Cpath d='M6 9.5V20h12V9.5'/%3E%3Cpath d='M10 20v-5h4v5'/%3E%3C/svg%3E");
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .os-home-tile { transition: none; }
 }

@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** `98870408` (uiBuild `2026-11-24.2`)
-**Last Updated:** 2026-11-24
+**Describes Code Version:** BL-202 AP-X-4 (uiBuild `2026-11-30.6`)
+**Last Updated:** 2026-11-30
 **Maintainer:** Mirko Kubin
 **Status:** Active
 
@@ -35,6 +35,77 @@ not loaded code (for example `js/views/runtime/runtime-view.js:34-36`).
 - The view ids are `chat`, `governance`, `runtime-launch` and `guards`, in
   tab order (`js/app/factories.js` `VIEW_IDS`); Home is registered by
   `entry.js` and comes first in the rail.
+
+### Architectural rail captions (BL-202 AP-2a)
+
+`entry.js::RAIL_TITLES`, `RAIL_CAPTIONS` and `_labelTab` render a structured
+two-line label within each existing native navigation button: Home / The Organism,
+Chat / Ergon Cheir, Governance / Melissokómos, Runtime Launcher / Ergon Cheir,
+Observer Guards / Epóptis. Primary text alone supplies aria-label and tooltip;
+the visible text wrapper is aria-hidden to avoid caption/count name duplication.
+These are presentation captions, not another domain capability model or lookup.
+
+`css/shell.css` uses Variant 14's 14px semibold primary, 12px restrained caption,
+2px line gap and 64px minimum row, through existing D5a tokens/components.
+The label flex item can shrink/wrap separately from the nonshrinking pending
+badge; badge semantics and collapsed icon-corner placement remain unchanged.
+Both explicit collapse and the existing 900px narrow-window rule hide the
+whole text wrapper; icons, primary accessible names and tooltips remain.
+224/64px rail widths, stored preference/toggle, view IDs/order, active state
+and the existing single navigation port are unchanged. No status/name reads.
+Actual spacing, text/badge containment and visual acceptance require browser review.
+
+### Organic Continuity shared foundation (BL-202 AP-7A1)
+
+`css/tokens.css:153-185` owns task, group, decision, workspace and Focus
+materials, task geometry/type and the strengthened field boundary. The original
+root palette/type/geometry/motion and Home material values remain unchanged.
+`css/components.css:1135-1182` binds these through the existing component tokens:
+non-Home wrappers receive moderate radial task planes, soft depth, 18px cards
+and 15px/1.55 body text with 24px view titles; nested groups lose repeated
+illumination/drop shadows. Chat and decision surfaces are quiet/opaque. Input
+boundaries retain their original Home value and become stronger in task and
+decision contexts (`css/components.css` `.os-input, .os-select`). Existing state,
+focus, disabled/busy, semantic glyph and native scroll rules remain authoritative.
+No theme picker, new controller or mock logic is shipped.
+
+`css/shell.css:58`, `:222-225`, `:346-354` apply the restrained header wash,
+radial rail selection and workspace/Chat canvas materials. The existing active
+rail class is read by CSS `:has()`; Entry remains the sole active-view owner.
+Home receives neither the wrapper context nor the new workspace canvas. Its
+detail card and function chooser are explicitly excluded from overlay contexts;
+the shared component rules retain the original Home values. Home renderer/CSS,
+shell bounds, rail widths/collapse, original header glyph masks and PNGs are
+unchanged. CSS relational-selector rendering, actual contrast and geometry need
+running-browser qualification; Node/source checks do not measure them.
+
+`config.js:33` carries uiBuild `2026-11-30.6`; the fourteen existing index asset
+queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
+no permanent cosmetic-only test is introduced. Governance Master-Detail is described
+below; Runtime slot selection remains separate from this shared foundation.
+
+### Explicit return to Organism (BL-202 AP-2b)
+
+`index.html` supplies the native `back-to-organism` header button, initially
+hidden/nonfocusable, with Back to Organism name/tooltip and decorative left arrow.
+`entry.js::paintShell` derives visibility from the existing active view: visible
+in Chat, Governance, Runtime Launcher and Observer Guards, hidden with tabindex -1
+on Home/no active function. Only when the disappearing action itself owns focus
+does painting Home focus the stable `home-logo`, with preventScroll.
+
+`shell.js::mount` binds both header buttons to the same local goHome handler and
+existing navigate(HOME_TARGET) port. Hidden return clicks are ignored; disposal
+removes both bindings. Existing Home deactivation clears selection/details/chooser,
+so returning always shows the complete unselected map, independent of entry origin.
+No navigation contract/history/context/storage/read/poll or task owner is added.
+
+`css/shell.css` places the shared secondary button within the existing actions
+group, alongside the independent release identity in the brand. At 1100px and below the action shows only its
+arrow; the accessible name/tooltip remain. Shared focus tokens apply. Rail,
+System/Actions/approval, running tasks and view content are unchanged.
+The adapted real Entry/header integration oracle covers all four functions from
+both Home and rail, single Home navigation, closed selection/chooser, hidden-state
+guard, focus ownership and disposal. Actual header geometry requires browser review.
 
 ## 2. Composition
 
@@ -112,8 +183,8 @@ The three pure helpers are ES modules passed in as ports:
 | 4 s | store hydrate timeout at boot (the poll starts whatever hydrate answered) | once | `js/app/factories.js:27`, `:197-200` |
 | 30 s | Access health → Access dot | tab visible (a hidden tick skips the read; becoming visible reads at once) | `js/app/status-summary.js:29`, `:255-256`, `:311`, `:315` |
 | 10 s | pending badge: write list at `PENDING_WRITE_LIMIT` + session requests | tab visible, as above | `js/app/status-summary.js:30`, `:271-272`, `:312` |
-| 2 s | Governance pending list | Governance active, Access not offline, tab visible | `js/views/governance/governance-view.js:37`, `:1045-1057` |
-| 30 s | Governance sessions | Governance active, Access not offline | `js/views/governance/governance-view.js:38`, `:1058` |
+| 2 s | Governance pending list | Governance active, Access not offline, tab visible | `js/views/governance/governance-view.js` `GOVERNANCE_PENDING_POLL_MS`, `_goOnline` |
+| 30 s | Governance sessions | Governance active, Access not offline | `js/views/governance/governance-view.js` `GOVERNANCE_SESSIONS_POLL_MS`, `_goOnline` |
 | 5 s / 2 s | Epoptis Observer view (both levels, one loop): Observer `/health` handshake + `/batch`; 2 s while a batch is active, queued or waiting; `/current` and `/schedule` when the generation or the Observer process changed, `/schedule` also every 60 s | The view active, tab visible (a hidden tick asks nothing and ends the chain; becoming visible ticks at once); released in `deactivate`. After a QUEUED or RECOVERED action the next tick moves to 2 s at once (`hurry`); after SCHEDULED a tick reads `/schedule` at once (`refreshSchedule`) | `js/views/guards/guards-poller.js` `HEALTH_IDLE_MS`, `HEALTH_BUSY_MS`, `SCHEDULE_REFRESH_MS` |
 | 2 s | Chat recovery read (`resumePending`) | Chat active, a send pending and not in flight; a pending entry older than 5 min resolves as expired | `js/views/chat/chat-view.js:22`, `:778-780`; `js/views/chat/chat-session.js:30` |
 
@@ -142,7 +213,50 @@ The three pure helpers are ES modules passed in as ports:
 | Pending badge | the shared wording `formatPendingBadge` (`N` / `N+` / `?`); hidden only when both sources are complete and the total is 0 (`isPendingBadgeHidden`). A click opens Governance | `js/shared/pending-contract.js:67-103`; `js/app/status-summary.js:114-126`; `js/app/entry.js:225-231` |
 
 Governance shows the same count wording, a complete empty list included
-(`0`) (`js/views/governance/governance-view.js:413-440`).
+(`0`) (`js/views/governance/governance-view.js` `_summaryText`, `getPendingSummary`).
+
+### Governance activity and selected-client settings (BL-202 AP-7A2)
+
+`js/views/governance/governance-view.js` `mount`, `openActivity`, `_modal` render
+compact global Pending Requests and Active Sessions summaries. Existing detail nodes
+move between a hidden parking region and an accessible, labelled dialog; opening or
+closing adds no reads, polls or action handlers. Escape/backdrop/Close dismiss;
+Tab stays within rendered controls; close restores focus, and deactivate closes all
+view-owned dialogs without cancelling authorized operations. Dispose releases timers,
+overlays and delegated listeners. Modal/scroll geometry still requires browser review.
+
+`renderPendingList` groups by exact originating client_id while retaining each
+request's existing cardKey and DOM node; typed outcomes/markers and authoritative-kind
+reconciliation still decide removal. `renderSessions` groups full session information
+by client_id and retains client-scoped revoke. Neither global activity source is
+filtered by the independently selected settings client or settings eligibility.
+Pending remains N/N+/? with incomplete-read explanations; sessions N/?; unavailable
+reads never fabricate an empty complete count. Existing 2s/30s timers and owners remain.
+
+`refreshClientSettings`, `renderClientSettings` maintain one bounded independently
+scrollable list and one detail surface. Eligibility is is_bound && visible_in_ui,
+with no ID blacklist; name and unique client_id are shown. Selection survives
+refresh/reorder while eligible, falls back to the first eligible returned client,
+and handles empty/unavailable reads. The complete vocabulary, auto-only constraints,
+root preview/apply and explicit target IDs remain authoritative.
+
+`handleGrantChange`, `handleRevokeSession` and `showWorkspaceRootChangeModal` latch
+operations by their original client/pair, never by current selection. Selection
+does not cancel, repeat or redirect work. Grant pending/outcome state survives
+selection/re-entry; newer settings reads and operation revisions fence stale results.
+Root Apply requires the current matching preview; edited, obsolete or closed previews
+cannot enable another target. Late successful root/revoke operations re-read through
+the current activation; disposed views perform no late DOM work. Feedback retains
+its existing bounded lifetime. Shared pending/runtime owners and backend policy do
+not change.
+
+`css/governance.css` composes AP-7A1 shared materials/components; its 48rem container
+query reads actual workspace width, stacking summaries/Master-Detail when needed.
+The client list and dialog body scroll independently, including wide session tables.
+`js/panels/reconcile-pending.test.js` extends existing functional fixtures for
+identity eligibility, selection stability, grouped global truth, keyed node retention,
+read/timer independence, focus/dismissal, late operations and matching-preview refusal.
+The existing UI behavior/D5a and asset-parity oracle remains unchanged and applicable.
 
 ## 7. Runtime view rules
 
@@ -269,9 +383,34 @@ offset below.
 | M2Client | `/m2` | the sole execution path: `execute`, `getExecuteResult` | `js/services/m2-client.js:29`, `:51`, `:121` |
 | HeavyClient | `/router` | Heavy load / stop / refresh / resolve-preview, Ollama lane; `_errorFromResponse` keeps an object `detail` as `.refusal` | `js/services/heavy-client.js:13`, `:44`, `:121`, `:141`, `:160` |
 | RuntimeClient | `/router` | profiles, profile token, heavy status, client status, `deployClientBundle`; no profile write transport | `js/services/runtime-client.js:24`, `:61`, `:101`, `:138`, `:199`; `Gepetto/EC/router/tests/test_runtime_launch_contract.py:66-69` |
-| RouterClient | `/router` | `GET /api/health` | `js/services/router-client.js:16`, `:51` |
+| RouterClient | `/router` | models, health and explicit own-release read | `js/services/router-client.js` |
 | AccessClient | `/access` | pending, sessions, client settings, workspace, `/health`; the two Observer actions `observerRequestScan` / `observerConfigureSchedule` (`POST /ops/observer/request-scan`, `/configure-schedule`), which answer `{httpStatus, body}` on 200, 403, 409, 503 and 500 alike and reject only on another status or no answer | `js/services/access-client.js` |
 | ObserverClient | `http://127.0.0.1:<page port + 820>` | the paired Observer's `/health` (handshake), `/current`, `/batch`, `/schedule`; GET only | `js/services/observer-client.js` |
+
+**Router release read** (`RouterClient.getOsRelease({signal} = {})`): only effective
+baseUrl exactly `/router` may request `GET /api/release`, through the existing
+request wrapper with `cache: 'no-store'`, `redirect: 'error'` and the caller's
+signal. Other bases return `{kind: 'unknown', tag: null, rehearsal: null}` without
+fetching identity. Successful JSON is returned unchanged; HTTP, network, parsing
+and abort failures reject. No automatic invocation, polling, retry, timer or
+persistence. Shell integration and strict payload/display validation are separate
+owners; health/models and their configured-base behavior remain unchanged.
+
+**Persistent release label** (`js/app/shell.js`, `entry.js`, `index.html`,
+`css/shell.css`): Entry passes its existing RouterClient and platform timers.
+The shell starts one nonblocking read on first mount only when shell and label
+markup exist, initially Unknown. A 4000 ms deadline aborts; settlement clears
+the deadline; disposal aborts/clears and all late completions are ignored.
+Closed own fields kind/tag/rehearsal are required. Release tags are nonblank,
+at most 128 Unicode code points, without Cc/Cf characters, with a strict boolean
+rehearsal flag. Exact tags are displayed unchanged, with ` · Rehearsal` when true.
+Development and unknown require null tag/rehearsal and map to DEV/Unknown.
+Invalid payloads, transport failures and timeout remain Unknown. Rendering uses
+textContent; full identity stays in the accessible name/title and in a bounded,
+keyboard-focusable horizontal scroll area beside the logo across views. No
+status/poll/store/navigation coupling or persisted identity. Reload reads again;
+the existing uiBuild stale notice remains independent. Browser fit is qualified
+separately from DOM tests.
 
 **Observer client rules** (`js/services/observer-client.js`; shapes: Observer FACT_SHEET, "Serving"):
 
@@ -284,10 +423,10 @@ offset below.
 
 | Suite | Loads | Source |
 |---|---|---|
-| `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
+| `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, views/home/{home-view,domain-map}, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
 | `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:15`, `:215` |
 | `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:12`, `:149-150`, `:276-277`, `:625` |
-| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome, AccessClient, Governance-mode, read-loop and port-contract tables; the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), the Home tile (rail order, opens the entry level), the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the Home tile text, the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the grant hint, PAUSED -> Recover, the unavailable page |
+| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome, AccessClient, Governance-mode, read-loop and port-contract tables; the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), re-entry through the existing Observer Guards navigation lifecycle, the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the grant hint, PAUSED -> Recover, the unavailable page |
 | `js/panels/runtime-launch-contract.test.js` (node) | views/runtime/runtime-view (import and source text), app/{navigation, factories, entry (text)}, `runtime-control-gating.js`, the services (store, heavy, api, router, runtime); reads `config.js` and `Gepetto/EC/caddy/Caddyfile` as text | `:18`, `:34`, `:201`, `:282-283`, `:357-434`, `:610-662`, `:711-716`, `:1480-1595`, `:1696` |
 | `tests/test_ui_external_consumer_ledger.py` (pytest) | `git grep`s `Gepetto/` and `tools/` for UI-byte readers outside this folder; each must be ledgered with a disposition and reason | `:23-24`, `:28-67`, `:70-85` |
 | `Gepetto/EC/router/tests/test_runtime_launch_contract.py` (pytest, `tier_b`) | reads 11 served files as text: `index.html`, `config/runtime_specs.v0.json`, `css/{runtime-launch,chat}.css`, `js/app/factories.js`, `js/views/{runtime/runtime-view,chat/chat-view}.js`, `js/services/{runtime-status-store,runtime-client,heavy-client}.js`, `js/panels/runtime-control-gating.js` | `:12`, `:15-19`, `:26-27`, `:82-87`, `:228-230` |
@@ -354,7 +493,7 @@ below is kept as history.
   never cancelled by navigation, New Chat or dispose
   (`js/views/chat/chat-session.js:4-10`).
 
-## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 59 files)
+## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 60 files)
 
 Every tracked file, sorted; regenerated from `git ls-files` (X-3c), never edited by hand.
 
@@ -415,6 +554,7 @@ Gepetto/EC/ui/js/views/guards/guards-actions.js
 Gepetto/EC/ui/js/views/guards/guards-model.js
 Gepetto/EC/ui/js/views/guards/guards-poller.js
 Gepetto/EC/ui/js/views/guards/guards-view.js
+Gepetto/EC/ui/js/views/home/domain-map.js
 Gepetto/EC/ui/js/views/home/home-view.js
 Gepetto/EC/ui/js/views/runtime/runtime-view.js
 Gepetto/EC/ui/tests/test_ui_external_consumer_ledger.py
@@ -447,12 +587,10 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
 
 ## 16. Epoptis Observer view (BL-192 AP-7)
 
-One registered view, `guards`, reached from the rail line `Epoptis Observer`
-(`entry.js` `RAIL_TITLES`; no caption) and from its Home tile (WO-7-I:
-`js/views/home/home-view.js` `HOME_TILES`, the shared `.os-home-tile`, one
-tile per rail view in the rail's order, text "Observes the Organism:
-structure, state, behavior and change." (WO-7-K); the tile navigates to
-`guards`, which opens at its entry level). It reads the paired Observer (GET only,
+One registered view, `guards`, reached from the rail line `Observer Guards`
+(`entry.js` `RAIL_TITLES`/`RAIL_CAPTIONS`: Observer Guards / Epóptis) and from the Home Organism Map's
+Epóptis details (`views/home/domain-map.js` `DOMAINS` destination `guards`).
+The Guard view reads the paired Observer (GET only,
 `ObserverClient`) and offers two governed actions through S1 (`AccessClient`,
 cluster `observer_control`).
 
@@ -632,6 +770,120 @@ cluster `observer_control`).
   scrolls sideways.
 
 
+## 17. Home Organism Map (BL-202 AP-1a / AP-1b-1 / AP-1b-2 / AP-1b-3 / AP-1b-4)
+
+`views/home/home-view.js` owns identity, map, details, footer and navigation
+lifecycle. Home has no status parameter, snapshot read, subscription, formatter,
+status markup or CSS. `entry.js` registers Home with navigate/config only; the
+app-owned statusSummary, shell System/Access details, Actions/approval card and
+Governance status port remain unchanged. `config.js` uiBuild and existing
+index.html asset-query versions advance together.
+
+`views/home/domain-map.js` owns `DOMAINS` and `RELATIONSHIPS`: seven unique
+canonical identities, exact registered destinations (MK: governance; EC: chat,
+runtime-launch; Epoptis: guards), all sixteen directed semantic relationships,
+seven primary paths and explicit M² boundaries. Other domains are informational,
+not described as absent, immature or unhealthy. Obsolete Home tile compatibility
+code and tile-only test assumptions are retired; Guard entry/re-entry behavior
+remains covered by its existing view oracle and actual Home navigation coverage.
+
+`createDomainMap` builds native DOM/SVG in one 1200 × 620 coordinate plane:
+six equal Tier-1 ovals, EC in the Tier-2 compartment, scoped SVG IDs and
+semantic labels. Name/icon selection toggles relationships and a temporary
+nonmodal right-side information panel: identity/original meaning, responsibility,
+incoming relations and outgoing relations. Exact canonical payloads and boundaries,
+including both CORDIS meanings, remain in DOMAINS/RELATIONSHIPS. The panel has a
+fixed close control and independently scrolling body, with no destination buttons
+or below-map detail row. Title focus prevents workspace scrolling; Close/Escape
+restore the invoking name/icon. Each of the seven name buttons includes a
+restrained circle-information SVG, decorative within the existing accessible
+selection action (no additional keyboard stop). The map stays mounted.
+
+Function strips are independent: zero destinations is informational; one navigates
+directly; multiple opens one anchored chooser (EC: Chat and Runtime Launcher).
+The chooser contains function buttons only, using the same blue-outline strip
+language on the existing os-popover material. Grey remains informational.
+Opening/closing/navigating functions leaves relationship selection unchanged
+while Home stays active. Native buttons, ArrowUp/Down, Home/End, Tab, Escape,
+outside pointer/focus dismissal and visible focus support keyboard use.
+
+Both temporary surfaces are siblings of the scrolling viewport, so its clipping
+cannot hide them. Layout-only rectangle reads intersect the Home stage with the
+browser viewport and clipping ancestors. The chooser clamps/flips within those
+bounds; the panel's height is bounded to the visible workspace, with body scrolling.
+Viewport/ancestor scrolling or resize dismisses a stale chooser; scrolling inside
+the chooser remains available. Deactivation clears both transient states without
+taking focus; disposal removes element, document and resize listeners. Navigation
+uses the existing injected port once per invocation, never executes/replays work.
+No new status/network reads, poll, storage, dependency or ResizeObserver is used.
+
+`css/home.css` and the scoped SVG paint servers in `createDomainMap` adapt
+Variant 14's radial cell materials, bright/quiet three-stop rims, MK coral rim
+and halo, radial Nervous System membrane/gradient rim/soft top light, Executive
+Body linear material/22-unit technical grid and circuit lines. Shared material
+and blur definitions are reused across cells. Flows retain their semantic data
+and curved captions, with blue/coral/permission/secondary colors, matching
+arrowheads and Gaussian-blurred halos. Home-specific palette/strip tokens are
+added in `css/tokens.css`; existing shared token values are unchanged. Function
+strips use the reference's gradient, thin rim and distinct informational tint
+rather than generic shared button material. Native buttons/focus stay intact.
+
+`paintSelection` sets separate `data-visible` and `data-muted` states on flow
+groups. Only `[data-visible="false"]` hides a group; only `[data-muted="true"]`
+dims it. Related secondary paths become visible at full emphasis; unrelated
+secondary paths stay hidden and clearing/deactivating hides them again. This
+removes the competing selected-secondary opacity rule from F202-02.
+
+The Home-only outer grid has three rows: identity, content, reserved footer.
+Its content grid allocates the map/hint stage without a below-map detail row.
+Variant A uses the actual Home content width, including rail effects, to allocate
+an unobstructed complete map beside a flexible information panel. The combined
+minimum is derived from the retained 64rem map floor, 16rem prose/control panel
+minimum and 1rem gap (81rem). The panel grows toward 22% of available Home width,
+capped at 22rem and by the width remaining after map minimum and gap; the map
+gets the rest and retains proportional width/height fitting. No text minimum or
+coordinate geometry is reduced to fit the panel.
+
+Below that combined minimum, opening information presents details alone:
+the viewport is display:none, with the map DOM/selection still mounted, while
+the information panel occupies the local stage. It never overlays a visible map.
+The explicit Return to map action and Escape close details, restore the complete
+map allocation and return invoking focus. The same CSS query responds to resize
+and rail width changes without JavaScript presentation state or new observers.
+The panel is in grid flow with independent body scrolling and a sticky header
+surface; existing visible-bounds reads only cap its height, not overlay position.
+Existing negative Home margins reclaim the workspace's
+24px padding to a 1px inset; shared shell spacing/rail layout is unchanged.
+The remaining map cell is the CSS size container, so header, rail, shell
+margins/padding, hero and footer are already accounted for once; the panel
+never adds vertical workspace height.
+
+`css/home.css` derives map width as max(readable minimum,
+min(actual container width, (actual container height - hint block) ×1200/620)).
+The former independent 1800px cap and composition margins are removed. The
+64rem readable width floor determines the minimum map-cell height via the
+1200:620 ratio plus the hint's explicit line height/top margin. No independent
+35rem height floor or duplicate hint reservation remains. Below that readable
+minimum, map/workspace scrolling preserves content. No ResizeObserver is used.
+
+Materials, path/cell coordinates, type sizes and the original 144 ×108 PNG
+are preserved, including the short-window downscale and separate SVG wave/
+creator footer. The right-aligned credit is vertically centered in the lower
+40% band beneath the right-hand wave envelope, using the same proportional
+alignment at the existing 56px normal / 32px compact footer reservations,
+instead of separate fixed top padding. These are source-level layout decisions,
+not measured browser
+geometry. PL/PM2 running-browser comparison/qualification remains mandatory.
+`js/panels/ui-behavior.test.js` adapts the former tile oracle to the real map:
+independent domain selection/direct and chooser navigation, grouped semantic
+authority boundaries, single-action information affordances, explicit map return,
+menu keyboard/dismissal/focus return and clipped-bounds
+arithmetic with synthetic rectangles (not a browser measurement),
+inactive/disposed interactions, no Home status consumer, preserved shared status
+and D5a. The existing
+Home oracle also checks secondary-flow visibility state, and its CSS protection
+detects competing group display/opacity rules. Existing
+navigation/task-continuity protections remain in that suite.
 ## Smoke Test
 
 ```powershell
@@ -641,10 +893,45 @@ Gepetto\bin\gepetto.cmd start
 
 | # | Test | Expected |
 |---|------|----------|
-| 1 | Open Workbench | three tabs, no boot-error line, zero console errors |
+| 1 | Open Workbench | five navigation entries, no boot-error line, zero console errors |
 | 2 | Chat | send through M2, the response renders with telemetry |
 | 3 | Tab switch | view state kept; a pending send keeps running |
-| 4 | RuntimeLaunch | runtime cards render; profile select works |
+| 4 | RuntimeLaunch | selected client workspace renders; client/profile selection works |
 | 5 | Start/Stop | lamp transitions; Start refused for an undeployed profile |
 | 6 | Governance | pending requests, sessions, client settings |
 | 7 | Pending badge | count / `N+` / `?`; click opens Governance |
+
+### Organic Continuity completion (BL-202 AP-7A3/A4)
+
+Runtime Launcher renders one native client selector and one selected detail
+surface. Eligibility remains bound, visible internal slots. Options and detail
+headings show the display name and unique slot ID; selection is stable by slot
+identity across refresh/reordering. Explicit metadata refresh supports removal,
+empty, unavailable and recovered states without runtime commands.
+
+`runtime-view.js` keeps profile, override, deployment and readiness processing
+across all eligible slots, independently of the selected DOM refs.
+`_stabilizeSlotSelection` owns local presentation selection; `_refreshClients`
+refreshes metadata without another poller. Selection paints cached state and
+never starts/stops/redeploys or writes runtime preferences.
+`feedbackState`, `showFeedback` and `_paintCachedFeedback` retain origin-keyed
+outcomes across selection and re-entry. A global status identifies the originating
+slot and runtime, including late outcomes when its detail is absent. Nonsticky
+feedback retains the existing eight-second lifetime; disposal clears timers and
+subscriptions. Existing global transport latches, Heavy/resource admission,
+store polling, typed outcomes and command targets remain authoritative.
+
+Chat retains its renderer/session owner and reading column, using quieter shared
+Focus surfaces, a rounded-card composer, a bounded 72px draft (44px in short
+windows), and a wrapping budget/Send row. Guards retains its renderer/actions,
+with container-responsive hierarchy and an opaque sticky table header; the
+760px readable table can scroll. Governance refinements are CSS-only, retaining
+AP-7A2 master-detail behavior. The shell header permits native horizontal
+scrolling when necessary; icons, PNGs, navigation and status owners are unchanged.
+
+Shared refinements reuse canonical tokens and add only Focus-field and reading
+radius tokens. Pressed shared buttons retain their normal 1px displacement;
+under prefers-reduced-motion: reduce, components.css suppresses that transform
+while retaining nonmoving pressed, focus, disabled and busy feedback. Home source, geometry and material definitions are unchanged.
+Source/Node checks do not establish measured browser geometry, contrast or visual
+acceptance; outstanding final browser qualification remains required.
