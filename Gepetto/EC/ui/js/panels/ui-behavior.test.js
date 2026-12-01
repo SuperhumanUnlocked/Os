@@ -4322,3 +4322,228 @@ test('AP-X-3c: Gepetto.ico is retired (no served or documented reference); the f
   }
   assert.ok(fs.existsSync(path.join(ui, 'assets', 'os.ico')));
 });
+
+// --- BL-194 WO-UI-F: the system policy warning in the Actions bell ------------------
+
+const UF_REASON = 'the declaration declares no system permission';
+const ufPolicy = (available, reason = available ? null : UF_REASON) => ({
+  status: 'success', clients: [], system_policy: { available, reason, permissions: [] },
+});
+const UF_TEXT = (reason) => `System policy unavailable: ${reason}. Every capability grant is refused until `
+  + 'the running Access service reports the system policy available again.';
+
+async function ufFixture() {
+  const f = await ssFixture();
+  f.access.policyCalls = 0;
+  f.access.policyResult = () => Promise.reject(new Error('Failed to get client settings: HTTP 503'));
+  f.access.getClientSettings = () => { f.access.policyCalls += 1; return f.access.policyResult(); };
+  return f;
+}
+const ufPolicyOf = (f) => f.summary.getSnapshot().systemPolicy;
+async function ufTick(f, answer) {
+  if (answer !== undefined) f.access.policyResult = typeof answer === 'function' ? answer : () => Promise.resolve(answer);
+  f.timers.tick(30000);
+  await settle();
+}
+
+test('WO-UI-F policy (pure): only system_policy.available and .reason decide; anything else is unknown', async () => {
+  const { systemPolicyFromSettings, nextSystemPolicy, SYSTEM_POLICY_START } = await statusSummaryModule;
+  assert.deepEqual(systemPolicyFromSettings(ufPolicy(true)), { state: 'available', reason: null });
+  assert.deepEqual(systemPolicyFromSettings(ufPolicy(false)), { state: 'unavailable', reason: UF_REASON });
+  // Clients, grants, the vocabulary and the permissions never decide.
+  const noisy = { clients: [{ client_id: 'internal_0', grants: { observer_control: { request_scan: 'auto' } } }],
+    grant_vocabulary: { clusters: {}, modes: [] },
+    system_policy: { available: false, reason: UF_REASON, permissions: [{ cluster: 'observer_control' }] } };
+  assert.deepEqual(systemPolicyFromSettings(noisy), { state: 'unavailable', reason: UF_REASON });
+  assert.deepEqual(systemPolicyFromSettings({ clients: [], grant_vocabulary: { clusters: {} } }).state, 'unknown',
+    'no field: unknown, even with an empty vocabulary');
+  for (const body of [undefined, null, [], 'x', {}, { system_policy: null }, { system_policy: [] },
+    { system_policy: { available: 'false', reason: UF_REASON } }, { system_policy: { available: false, reason: '' } },
+    { system_policy: { available: false, reason: null } }, { system_policy: { available: true, reason: 'x' } },
+    { system_policy: { reason: UF_REASON } }]) {
+    assert.deepEqual(systemPolicyFromSettings(body), { state: 'unknown', reason: null }, JSON.stringify(body));
+  }
+  assert.deepEqual(SYSTEM_POLICY_START, { state: 'unknown', reason: null, warning: false });
+  const up = { state: 'unavailable', reason: UF_REASON, warning: true };
+  assert.deepEqual(nextSystemPolicy(SYSTEM_POLICY_START, { state: 'unknown', reason: null }), SYSTEM_POLICY_START);
+  assert.deepEqual(nextSystemPolicy(SYSTEM_POLICY_START, { state: 'unavailable', reason: UF_REASON }), up);
+  assert.deepEqual(nextSystemPolicy(up, { state: 'unknown', reason: null }), { state: 'unknown', reason: UF_REASON, warning: true });
+  assert.deepEqual(nextSystemPolicy(up, { state: 'available', reason: null }), { state: 'available', reason: null, warning: false });
+});
+
+test('WO-UI-F policy: unknown at start; a failed read, an absent field or a malformed answer creates no warning; the first confirmed answer decides', async () => {
+  const f = await ufFixture();
+  assert.deepEqual(ufPolicyOf(f), { state: 'unknown', reason: null, warning: false }, 'the start state');
+  f.summary.mount(f.header);
+  await settle();
+  assert.equal(f.access.policyCalls, 1, 'read at mount, with /health');
+  assert.deepEqual(ufPolicyOf(f), { state: 'unknown', reason: null, warning: false }, 'a failed read: unknown, never available');
+  await ufTick(f, { clients: [] });
+  assert.deepEqual(ufPolicyOf(f), { state: 'unknown', reason: null, warning: false }, 'an absent field');
+  await ufTick(f, { system_policy: { available: false, reason: '' } });
+  assert.deepEqual(ufPolicyOf(f), { state: 'unknown', reason: null, warning: false }, 'a malformed answer');
+  await ufTick(f, ufPolicy(false));
+  assert.deepEqual(ufPolicyOf(f), { state: 'unavailable', reason: UF_REASON, warning: true });
+  f.summary.dispose();
+});
+
+test('WO-UI-F policy: the warning stays on failed, absent and malformed reads and clears only on a confirmed available', async () => {
+  const f = await ufFixture();
+  f.access.policyResult = () => Promise.resolve(ufPolicy(false));
+  f.summary.mount(f.header);
+  await settle();
+  assert.equal(ufPolicyOf(f).warning, true);
+  for (const answer of [() => Promise.reject(new Error('offline')), { clients: [] }, { system_policy: { available: 'yes' } }]) {
+    await ufTick(f, answer);
+    assert.deepEqual(ufPolicyOf(f), { state: 'unknown', reason: UF_REASON, warning: true }, 'kept, with the served reason');
+  }
+  await ufTick(f, ufPolicy(false, 'another reason'));
+  assert.deepEqual(ufPolicyOf(f), { state: 'unavailable', reason: 'another reason', warning: true }, 'the reason as served now');
+  await ufTick(f, ufPolicy(true));
+  assert.deepEqual(ufPolicyOf(f), { state: 'available', reason: null, warning: false }, 'cleared by a confirmed available');
+  await ufTick(f, { clients: [] });
+  assert.equal(ufPolicyOf(f).warning, false, 'an unknown read afterwards raises none');
+  f.summary.dispose();
+});
+
+test('WO-UI-F policy: read on the Access cadence and on becoming visible; no new timer; never two at once', async () => {
+  const f = await ufFixture();
+  f.summary.mount(f.header);
+  await settle();
+  assert.deepEqual(f.timers.periods(), [10000, 30000], 'the two existing cadences only');
+  assert.equal(f.access.policyCalls, 1);
+  f.timers.tick(10000);
+  await settle();
+  assert.equal(f.access.policyCalls, 1, 'not on the pending cadence');
+  await ufTick(f);
+  assert.equal(f.access.policyCalls, 2, 'on the Access cadence');
+  f.timers.setVisible(false);
+  await ufTick(f);
+  assert.equal(f.access.policyCalls, 2, 'a hidden page reads nothing');
+  f.timers.setVisible(true);
+  await settle();
+  assert.equal(f.access.policyCalls, 3, 'becoming visible reads at once');
+  // A slow read: the next ticks start no second one, and /health is not held up.
+  let release;
+  f.access.policyResult = () => new Promise((resolve) => { release = resolve; });
+  const health = f.access.healthCalls;
+  f.timers.tick(30000);
+  assert.equal(f.access.healthCalls, health + 1, '/health starts on the same tick, not after the policy read');
+  await settle();
+  await ufTick(f);
+  await ufTick(f);
+  assert.equal(f.access.policyCalls, 4, 'no overlapping policy request');
+  assert.equal(f.access.healthCalls, health + 3, '/health keeps its own cadence');
+  release(ufPolicy(false));
+  await settle();
+  assert.equal(ufPolicyOf(f).warning, true);
+  await ufTick(f, ufPolicy(true));
+  assert.equal(f.access.policyCalls, 5, 'the next tick reads again once it answered');
+  f.summary.dispose();
+});
+
+test('WO-UI-F policy: a failing, slow or malformed policy read changes nothing else in the snapshot and delays no other read', async () => {
+  const f = await ufFixture();
+  f.access.writeResult = () => Promise.resolve(ssWrites(2));
+  f.access.sessionResult = () => Promise.resolve(ssSessions(1));
+  f.access.policyResult = () => Promise.resolve(ufPolicy(false));
+  f.summary.mount(f.header);
+  await settle();
+  const rest = () => { const { systemPolicy, ...other } = f.summary.getSnapshot(); void systemPolicy; return other; };
+  const before = rest();
+  assert.equal(before.access.state, 'online');
+  assert.equal(before.pending.text, '3');
+  assert.equal(before.requests.items.length, 3);
+  for (const answer of [() => Promise.reject(new Error('HTTP 500')), { system_policy: 'broken' },
+    () => { throw new Error('synchronous'); }]) {
+    await ufTick(f, answer);
+    f.timers.tick(10000);
+    await settle();
+    assert.deepEqual(rest(), before, 'Access, pending, requests, Router and Runtime unchanged');
+  }
+  // A read that never answers: health and the pending lists still read and repaint.
+  f.access.policyResult = () => new Promise(() => {});
+  await ufTick(f);
+  f.access.healthResult = () => Promise.reject(new Error('Access down'));
+  f.access.writeResult = () => Promise.resolve(ssWrites(4));
+  await ufTick(f);
+  f.timers.tick(10000);
+  await settle();
+  assert.equal(f.summary.getSnapshot().access.state, 'offline');
+  assert.equal(f.summary.getSnapshot().pending.text, '5');
+  assert.equal(ufPolicyOf(f).warning, true, 'the shown warning stays while the read hangs');
+  f.summary.dispose();
+});
+
+test('WO-UI-F bell: one system warning entry, first, information only; repeated paints never duplicate it; the pending count, line and rows are unchanged', async () => {
+  const { createShell, SYSTEM_WARNING_KEY } = await shellModule;
+  const page = shellPage();
+  const requests = { loaded: true, sources: { write: 'complete', session: 'complete' },
+    items: [{ id: 'w0', kind: 'write', state: 'approved', client: 'external_1', type: 'write', target: 'a.txt' },
+      { id: 'w1', kind: 'write', state: 'pending', client: 'external_1', type: 'write', target: 'b.txt' }] };
+  const pending = { completeness: 'complete', text: '2', hidden: false };
+  const base = { ...SH_OK, pending, requests };
+  const summary = shellSummaryFake({ ...base, systemPolicy: { state: 'unknown', reason: null, warning: false } });
+  const shell = createShell({ doc: page.doc, storage: bootStorage(), statusSummary: summary, navigate: () => {} });
+  shell.mount();
+  const list = page.byId('actions-list');
+  const rows = () => list.children.map((li) => [li.attributes['data-key'], li.attributes['data-kind'] || null]);
+  const view = () => [page.byId('actions-summary').textContent, page.byId('actions-trigger').attributes['aria-label']];
+  const withoutRows = rows();
+  const withoutView = view();
+  assert.deepEqual(withoutRows, [['write:w1', null], ['write:w0', null]]);
+  const up = { state: 'unavailable', reason: UF_REASON, warning: true };
+  for (let i = 0; i < 3; i += 1) summary.emit({ ...base, systemPolicy: up });
+  assert.deepEqual(rows(), [[SYSTEM_WARNING_KEY, 'system-warning'], ...withoutRows], 'exactly one entry, before the unchanged rows');
+  const entry = list.children[0];
+  assert.equal(entry.className, 'os-actions-item os-actions-warning');
+  assert.equal(entry.children[0].textContent, UF_TEXT(UF_REASON), 'the served reason verbatim');
+  assert.deepEqual([entry.children[1].className, entry.children[1].attributes['data-status'], entry.children[1].textContent],
+    ['os-actions-state os-badge', 'degraded', 'Warning']);
+  assert.equal(cvFind(entry, (n) => /^(button|a|input|select)$/i.test(n.tagName || n.tag || '')).length, 0,
+    'no action, no dismissal');
+  assert.equal(entry.attributes.tabindex, undefined, 'no new focus stop (the rows are none)');
+  assert.deepEqual(view(), withoutView, 'not counted: the pending line and the bell\'s name stay as they are');
+  summary.emit({ ...base, systemPolicy: { state: 'unknown', reason: UF_REASON, warning: true } });
+  assert.equal(rows()[0][0], SYSTEM_WARNING_KEY, 'an unknown read keeps it');
+  summary.emit({ ...base, systemPolicy: { state: 'available', reason: null, warning: false } });
+  assert.deepEqual(rows(), withoutRows, 'cleared');
+  summary.emit(base);
+  assert.deepEqual(rows(), withoutRows, 'a snapshot without the field draws none');
+  shell.dispose();
+});
+
+test('WO-UI-F boot: the real summary reads GET /access/ops/clients on the Access cadence; the bell shows the warning and clears it; no poll is added', async () => {
+  const { bootWorkbench } = await entryModule;
+  const host = entryHost();
+  const page = shellPage();
+  host.document.body.appendChild(page.byId('os-shell'));
+  host.document.body.removeChild(host.tabs);
+  host.document.body.removeChild(host.content);
+  host.document.querySelector = (sel) => (sel === 'header.global-header' ? page.header : null);
+  host.routes['/access/health'] = [200, { status: 'healthy', service: 'Gepetto Access Service' }];
+  host.routes['/access/ops/pending'] = [200, ssWrites(0)];
+  host.routes['/access/ops/sessions/requests'] = [200, ssSessions(0)];
+  host.routes['/access/ops/clients'] = [200, ufPolicy(false)];
+  await withFetch((url, init) => host.fetch(url, init), async () => {
+    const booted = bootWorkbench({ host });
+    await booted.ready;
+    await settle();
+    const by = (id) => host.document.getElementById(id);
+    const warning = () => by('actions-list').children.filter((li) => li.attributes['data-kind'] === 'system-warning');
+    assert.equal(warning().length, 1);
+    assert.equal(warning()[0].children[0].textContent, UF_TEXT(UF_REASON));
+    assert.equal(by('actions-summary').textContent, 'No pending requests.', 'the pending line as without it');
+    const every = (ms) => Array.from(host.intervals.values()).filter((t) => t.ms === ms);
+    assert.deepEqual([every(30000).length, every(10000).length], [1, 1], 'no poll was added');
+    host.routes['/access/ops/clients'] = [503, { detail: 'down' }];
+    every(30000)[0].fn();
+    await settle();
+    assert.equal(warning().length, 1, 'a failed read keeps it');
+    host.routes['/access/ops/clients'] = [200, ufPolicy(true)];
+    every(30000)[0].fn();
+    await settle();
+    assert.equal(warning().length, 0, 'the running service reports available: cleared');
+    booted.app.dispose?.();
+  });
+});

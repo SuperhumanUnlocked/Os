@@ -156,6 +156,29 @@ export function actionsListRows(requests) {
     }));
 }
 
+/** The system warning's list key and badge word (BL-194 WO-UI-F). */
+export const SYSTEM_WARNING_KEY = 'system:policy';
+export const SYSTEM_WARNING_WORD = 'Warning';
+/**
+ * The Actions list's system warning (BL-194 WO-UI-F): one entry while the
+ * summary's `systemPolicy.warning` is raised, none otherwise. Information
+ * only: no action, no dismissal, never counted as a pending request.
+ *
+ * @param {{warning?: boolean, reason?: (string|null)}|null} systemPolicy
+ * @returns {{key: string, word: string, status: string, text: string}|null}
+ */
+export function systemWarningRow(systemPolicy) {
+  if (!systemPolicy || systemPolicy.warning !== true) return null;
+  const reason = typeof systemPolicy.reason === 'string' ? systemPolicy.reason : '';
+  return {
+    key: SYSTEM_WARNING_KEY,
+    word: SYSTEM_WARNING_WORD,
+    status: 'degraded',
+    text: `System policy unavailable: ${reason}. Every capability grant is refused until `
+      + 'the running Access service reports the system policy available again.',
+  };
+}
+
 /**
  * The Actions popover line from the summary's pending state, whose text IS
  * the shared formatter's (pending-contract.js formatPendingBadge) and whose
@@ -361,13 +384,32 @@ export function createShell({ doc, storage, statusSummary, navigate, routerClien
     _setText(el.actionsSummary, actionsSummaryText(pending));
     const count = pending && !pending.hidden ? `, ${pending.text} pending` : '';
     _setAttr(el.actionsTrigger, 'aria-label', `Actions${count}. Show actions`);
-    _paintList(snapshot && snapshot.requests);
+    _paintList(snapshot && snapshot.requests, snapshot && snapshot.systemPolicy);
   }
 
-  function _paintList(requests) {
+  function _paintList(requests, systemPolicy) {
     const list = el.actionsList;
     if (!list || !list.ownerDocument) return;
     while (list.firstChild) list.removeChild(list.firstChild);
+    // WO-UI-F: the system warning first, at most one (the list is rebuilt on
+    // every paint); the request rows follow in their own order.
+    const warning = systemWarningRow(systemPolicy);
+    if (warning) {
+      const li = list.ownerDocument.createElement('li');
+      li.className = 'os-actions-item os-actions-warning';
+      li.setAttribute('data-key', warning.key);
+      li.setAttribute('data-kind', 'system-warning');
+      const text = list.ownerDocument.createElement('span');
+      text.className = 'os-actions-text';
+      text.textContent = warning.text;
+      const state = list.ownerDocument.createElement('span');
+      state.className = 'os-actions-state os-badge';         // components.css (D5a)
+      state.setAttribute('data-status', warning.status);
+      state.textContent = warning.word;
+      li.appendChild(text);
+      li.appendChild(state);
+      list.appendChild(li);
+    }
     for (const row of actionsListRows(requests)) {
       const li = list.ownerDocument.createElement('li');
       li.className = 'os-actions-item';

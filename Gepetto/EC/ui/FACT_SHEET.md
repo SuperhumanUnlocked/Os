@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-194 WO-UI-E (uiBuild `2026-12-01.6`)
+**Describes Code Version:** BL-194 WO-UI-F (uiBuild `2026-12-01.7`)
 **Last Updated:** 2026-12-01
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-12-01.6` (since BL-194 WO-UI-E; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-12-01.7` (since BL-194 WO-UI-F; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -217,18 +217,56 @@ Governance shows the same count wording, a complete empty list included
 
 **Actions bell** (header `#actions-trigger`, `js/app/shell.js`). The shell owns its
 entries and paints them from the status summary only: `_paint(statusSummary.getSnapshot())`
-at mount and on every `statusSummary.subscribe` change (`shell.js:482-483`); the
-entries are the pending-state line (`actionsSummaryText`) and the Actions list rows
-(`actionsListRows`, `_paintList`, `shell.js:350-387`). The summary reads Access
-`/health` every 30 s and the write list plus session requests every 10 s
-(`status-summary.js:306-358`, timers `:377-378`) and takes Router/Runtime from the
-RuntimeStatusStore (`:374`). No bell source carries the system policy: GET
-`/ops/clients` (`system_policy`) is read by the store's `hydrate` once at start
-(`js/services/runtime-status-store.js:543`, `js/app/factories.js:212`; it keeps only
-the slot list, the 2 s poll does not re-read it), by Governance's
-`refreshClientSettings` (`governance-view.js:883`) and by the Runtime view
-(`runtime-view.js:776`), none of which reaches the summary. The bell therefore has no
-system-policy entry (BL-194 WO-UI-E item 4c: not built without a new read).
+at mount and on every `statusSummary.subscribe` change (`shell.js:524-525`); the
+entries are the pending-state line (`actionsSummaryText`), the system warning
+(`systemWarningRow`) and the Actions list rows (`actionsListRows`; `_paint`,
+`_paintList`, `shell.js:373-429`). The summary reads Access `/health` and the system
+policy every 30 s and the write list plus session requests every 10 s
+(`status-summary.js:358-428`, timers `:447-448`, mount `:454-456`, becoming visible
+`:451`) and takes Router/Runtime from the RuntimeStatusStore (`:444`).
+
+- **Source and cadence** (BL-194 WO-UI-F). `readPolicy` (`status-summary.js:376`)
+  reads GET `/ops/clients` (`AccessClient.getClientSettings`) with `/health`: at
+  mount, on the existing 30 s Access timer and when the page becomes visible; never
+  while hidden, never while its own previous read is in flight (`policyInFlight`),
+  no timer of its own. It is its own promise beside `readAccess`, so a failed, slow
+  or malformed answer changes only `systemPolicy` and delays no other read. The
+  request has no timeout of its own (as `/health` and the pending reads): a hung
+  read blocks only the next policy reads. Without `getClientSettings` (a test
+  double) the state stays unknown. Governance, Runtime and the store keep their own
+  `/ops/clients` reads.
+- **Three states** (`systemPolicyFromSettings`, `nextSystemPolicy`,
+  `SYSTEM_POLICY_START`; snapshot `systemPolicy {state, reason, warning}`): only
+  `system_policy.available` and `.reason` decide, as the DTO pairs them
+  (`available: true` with `reason: null`; `available: false` with a non-empty
+  reason); nothing is read from clients, grants or the vocabulary. `available`,
+  `unavailable` (with the served reason), and `unknown`: a failed read, a missing
+  field or any other shape; unknown is never available. The start is `unknown`
+  without warning; the first confirmed answer decides.
+- **Clearing rule.** `warning` is raised by a confirmed `available: false` and
+  cleared only by a confirmed `available: true`; an unknown read keeps a shown
+  warning (and its last served reason) and raises none. The field describes the
+  running capability gate, not the declaration file: a repaired declaration clears
+  the warning only once the running Access service has loaded it and reports the
+  policy available.
+- **Entry.** While `warning` is raised the Actions list starts with exactly one
+  `li.os-actions-item.os-actions-warning[data-key="system:policy"][data-kind="system-warning"]`
+  (rebuilt with the list on every paint, so never twice): `span.os-actions-text`
+  "System policy unavailable: <served reason>. Every capability grant is refused
+  until the running Access service reports the system policy available again." and
+  the shared badge `span.os-actions-state.os-badge[data-status="degraded"]`
+  "Warning" (components.css, D5a; no new token, colour or icon). No action, no
+  dismissal, no focus stop (the rows are none); it is read as a row of the list
+  "Observed requests". The request rows follow unchanged, in their order. It is
+  not a pending request: the pending count, the pending line and the bell's name
+  (`Actions, N pending. Show actions`) stay as without it.
+- **Attention.** The closed bell does not signal the warning. Its only attention
+  means is `#pending-badge.os-count` inside the bell (`index.html:64`; painted by
+  `status-summary.js` `_paint`: the amber count, or the outlined muted `?` with
+  `data-completeness="unknown"`, `components.css:355-370`), and it stands for
+  pending approvals only; the bell has no `data-status` or state class and its
+  colour is the header icon's (`shell.css:135-160`). The warning shows when the
+  Actions popover is opened.
 
 ### Governance activity and selected-client settings (BL-202 AP-7A2)
 
@@ -451,7 +489,7 @@ separately from DOM tests.
 
 | Suite | Loads | Source |
 |---|---|---|
-| `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, views/home/{home-view,domain-map}, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
+| `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, views/home/{home-view,domain-map}, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998`; the system policy in the summary and the bell's system warning (WO-UI-F: states, clearing rule, cadence, no overlap, isolation, one entry, not counted, the boot path) |
 | `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:15`, `:215` |
 | `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:12`, `:149-150`, `:276-277`, `:625` |
 | `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view, database-model, database-environments, database-view} (on a minimal fake DOM), the served `/databases` answers in `js/panels/fixtures/databases/`, and `Gepetto/Epoptis/observer/src/{state/model.rs, relay.rs}` as text, views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome (the system-policy refusal), AccessClient, Governance-mode (no auto-only rule), database-guard exclusion (WO-UI-A), the tiles' shared structure and reused tokens (WO-UI-E), read-loop and port-contract tables; the Database Guard (WO-UI-C: model columns, status, line, schedule callout, detail sections, guard bodies; the page, its detail and Back to results, the selection across refreshes and a removed database, Scan/schedule/Recover bodies and outcomes, the pause, no own environment, the one read loop); the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), re-entry through the existing Observer Guards navigation lifecycle, the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the system-policy refusal, PAUSED -> Recover, the unavailable page |
@@ -802,8 +840,9 @@ cluster `observer_control`).
     arise for it (the declared mode is always `auto`) and has no text of its
     own. The system policy state and, when it is unavailable, its reason are
     served on GET `/ops/clients`; Governance shows nothing of them (WO-UI-E;
-    §6 "System clusters") and the Actions bell has no entry for them (§6
-    "Actions bell"); this view adds no explanation panel.
+    §6 "System clusters"); while the policy is unavailable the Actions bell
+    lists one system warning (WO-UI-F; §6 "Actions bell"); this view adds no
+    explanation panel.
 
     After QUEUED or RECOVERED the read loop moves to its fast interval at
     once (`guards-poller.js` `hurry`); after SCHEDULED `/schedule` is read on
