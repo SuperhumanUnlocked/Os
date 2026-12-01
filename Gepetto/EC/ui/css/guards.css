@@ -71,23 +71,53 @@
   gap: var(--os-space-2);
 }
 
-/* The entry level: one tile per Guard in a wrapping grid. */
+/* The entry level: one tile per Guard in a wrapping grid. WO-UI-E: the tiles
+ * of one grid row share its row tracks (subgrid): row 1 the title band, then
+ * one row per environment in the same order (guards-view.js sets
+ * --guards-tile-rows), so an environment's block starts at the same height
+ * in both tiles and grows with the other tile's block. */
 .guards-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
-  gap: var(--os-space-4);
+  column-gap: var(--os-space-4);
+  row-gap: 0;
 }
-.guards-tile { row-gap: var(--os-space-2); }
-.guards-tile-lines {
+.guards-tile {
+  grid-row: span var(--guards-tile-rows, 2);
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  align-content: start;
+  margin-bottom: var(--os-space-4);
+}
+.guards-tile > .guards-tile-title { margin-bottom: var(--os-space-1); }
+.guards-tile > .guards-tile-status:not([hidden]),
+.guards-tile > .guards-tile-lines:not([hidden]) {
+  grid-row: 2 / -1;
+  align-self: start;
+}
+.guards-tile > .guards-tile-lines:not([hidden]) {
   display: grid;
-  row-gap: var(--os-space-1);
+  grid-template-rows: subgrid;
+  align-self: stretch;
 }
-.guards-tile-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--os-space-2);
+/* One block per environment: the name as a sub-heading, the details
+ * (figures or the state word, Updated) below it, smaller and quieter. */
+.guards-tile-line,
+.guards-tile-gap {
+  display: grid;
+  align-content: start;
+  row-gap: var(--os-space-1);
+  padding-block: var(--os-space-2);
+  min-width: 0;
+}
+.guards-tile-gap { visibility: hidden; }
+.guards-tile-env {
+  font-weight: var(--os-font-weight-semibold);
+  color: var(--os-color-text);
+}
+.guards-tile-details {
+  font-size: var(--os-text-sm);
+  color: var(--os-color-text-secondary);
 }
 
 /* The upper box: one narrow line per environment. */

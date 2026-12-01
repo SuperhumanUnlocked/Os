@@ -1430,7 +1430,10 @@ test('AP-X-1 I3 (F185-35): without a platform the view reads no global: Access i
   }
 });
 
-// --- BL-194 B0-3: system-managed permissions, served and shown read only ----------
+// --- BL-194 B0-3 / WO-UI-E: Governance shows no system permission ------------------
+// PL (WO-UI-E): internal permissions that cannot be changed are not shown in
+// Governance, in no case. The served `system_policy` only keeps its clusters
+// out of the grant editor.
 
 const SYSTEM_POLICY = {
   available: true,
@@ -1449,66 +1452,55 @@ function systemPolicySettings(policy, overrides = {}) {
   return settings;
 }
 
-async function renderedSystemPolicy(settings) {
+async function governancePageHtml(settings) {
   const { f, html } = await renderedGrantSettings(settings);
-  const block = f.byId('governance-system-policy');
-  return { f, html, block, blockHtml: block.innerHTML };
+  // The settings section's own markup (if the double composes it) and the clients container's.
+  return { f, html, page: `${f.byId('governance-clients-container').parentNode?.innerHTML || ''}${html}` };
 }
 
-test('B0-3 system policy: a pure view of the served field (available, unavailable, not reported)', async () => {
-  const { systemPolicyView, systemClusters } = await governanceView;
-  assert.deepStrictEqual(systemPolicyView(SYSTEM_POLICY), { state: 'available', reason: null, rows: [{
-    cluster: 'observer_control', holder: 'internal_0', actions: 'configure_schedule, request_scan',
-    mode: 'Auto', channel: 'http' }] });
-  assert.deepStrictEqual(systemPolicyView({ available: false, reason: POLICY_REASON, permissions: [] }),
-    { state: 'unavailable', reason: POLICY_REASON, rows: [] });
-  assert.deepStrictEqual(systemPolicyView({ available: false, reason: POLICY_REASON,
-    permissions: SYSTEM_POLICY.permissions }).rows, [], 'unavailable: no permission is in effect');
-  for (const absent of [undefined, null, {}, { permissions: [] }]) {
-    assert.strictEqual(systemPolicyView(absent).state, 'not_reported');
-  }
+function assertNoSystemPermissions(f, page) {
+  assert.strictEqual(f.byId('governance-system-policy'), null, 'no system-permissions block');
+  assert.doesNotMatch(page, /System-managed|system policy|System policy/i, 'Governance says nothing about system permissions');
+}
+
+test('B0-3 system clusters: the clusters an available served policy manages (pure)', async () => {
+  const { systemClusters } = await governanceView;
   assert.deepStrictEqual([...systemClusters(SYSTEM_POLICY)], ['observer_control']);
-  assert.deepStrictEqual([...systemClusters({ available: false, reason: 'x', permissions: [] })], []);
+  assert.deepStrictEqual([...systemClusters({ available: false, reason: POLICY_REASON, permissions: [] })], []);
+  assert.deepStrictEqual([...systemClusters({ available: false, reason: POLICY_REASON,
+    permissions: SYSTEM_POLICY.permissions })], [], 'unavailable: no permission is in effect');
+  for (const absent of [undefined, null, {}, { permissions: [] }]) {
+    assert.deepStrictEqual([...systemClusters(absent)], []);
+  }
 });
 
-test('B0-3 system policy: a read-only block names cluster, holder, actions, mode and channel; no edit control; no system cluster or inert grant in the editor', async () => {
-  const { blockHtml, block, html } = await renderedSystemPolicy(systemPolicySettings(SYSTEM_POLICY, {
+test('WO-UI-E available policy: no system-permissions block; the grant editor lists no system cluster and no inert observer_control grant', async () => {
+  const { f, html, page } = await governancePageHtml(systemPolicySettings(SYSTEM_POLICY, {
     // Even a vocabulary naming the system cluster never makes it a grant group.
     grant_vocabulary: { clusters: { file_access: ['read', 'write'], observer_control: ['request_scan'] },
       modes: ['auto', 'session', 'confirmation'] },
   }));
-  assert.strictEqual(block.hidden, false);
-  assert.match(blockHtml, /<h4 id="governance-system-policy-title">System-managed permissions<\/h4>/);
-  assert.match(blockHtml, /<p class="os-meta">Set by the system policy, not granted in Governance: these permissions cannot be changed here\.<\/p>/);
-  assert.match(blockHtml, /<table class="os-table os-compact"><thead><tr><th scope="col">Cluster<\/th><th scope="col">Holder<\/th><th scope="col">Actions<\/th><th scope="col">Mode<\/th><th scope="col">Channel<\/th><\/tr><\/thead>/);
-  assert.match(blockHtml, /<tr data-system-cluster="observer_control"><td><code>observer_control<\/code><\/td><td><code>internal_0<\/code><\/td><td>configure_schedule, request_scan<\/td><td>Auto<\/td><td>http<\/td><\/tr>/);
-  assert.doesNotMatch(blockHtml, /<select|<input|<button|data-cluster|grant-mode/, 'read only: no edit control');
-  // The grant editor: file_access only; no system cluster, no inert stored grant.
+  assertNoSystemPermissions(f, page);
   assert.strictEqual(count(html, /class="gov-cluster os-disclosure"/g), 1);
   assert.doesNotMatch(html, /observer_control/, 'no system cluster and no inert observer_control grant rendered');
   // internal_0 (visible_in_ui false, as GET /ops/clients serves it) is never a settings client.
   assert.doesNotMatch(html, /internal_0/);
 });
 
-test('B0-3 system policy unavailable: the state and the reason prominently; every grant refused until repaired; the empty editor is explained', async () => {
-  const { blockHtml, html } = await renderedSystemPolicy(systemPolicySettings(
-    { available: false, reason: POLICY_REASON, permissions: [] },
-    { grant_vocabulary: { clusters: {}, modes: ['auto', 'session', 'confirmation'] } }));
-  assert.match(blockHtml, new RegExp('<p class="os-callout gov-system-policy-unavailable" data-status="offline" role="status">'
-    + '<strong>System policy unavailable</strong>: the declaration declares no system permission\. '
-    + 'Every capability grant is refused until the system policy is repaired; no cluster can be granted here meanwhile\.</p>'));
-  assert.doesNotMatch(blockHtml, /<table|<select|<button/, 'no permission listed as effective, no control');
-  assert.strictEqual(count(html, /class="gov-cluster os-disclosure"/g), 0, 'the grant editor is empty');
-  assert.match(html, /data-slot="external_1"/, 'the client settings still render');
+test('WO-UI-E available policy or no field: Client Approval Settings render as before WO-UI-B', async () => {
+  const plain = await renderedGrantSettings(grantSettings());
+  const withPolicy = await renderedGrantSettings({ ...grantSettings(), system_policy: SYSTEM_POLICY });
+  assert.strictEqual(withPolicy.html, plain.html);
+  assert.strictEqual(count(plain.html, /class="gov-cluster os-disclosure"/g), 2, 'the grant editor works as before');
 });
 
-test('B0-3 system policy not reported by an older server: the page works and says so; a failed read hides the block', async () => {
-  const { f, blockHtml, html } = await renderedSystemPolicy(systemPolicySettings(undefined));
-  assert.match(blockHtml, /<p class="os-callout" data-status="stale">System policy state not reported by the Access Service\.<\/p>/);
-  assert.match(html, /data-slot="external_1"/);
-  assert.strictEqual(count(html, /class="gov-cluster os-disclosure"/g), 2, 'the grant editor works as before');
-  f.client.getClientSettings = async () => { throw new Error('offline'); };
-  refreshGovernanceClients(f);
-  await govSettle();
-  assert.strictEqual(f.byId('governance-system-policy').hidden, true, 'no stale policy state after a failed read');
+test('WO-UI-E policy unavailable: Governance shows no notice; the editor is empty; the client settings still render', async () => {
+  const { f, html, page } = await governancePageHtml(systemPolicySettings(
+    { available: false, reason: POLICY_REASON, permissions: [] },
+    { grant_vocabulary: { clusters: {}, modes: ['auto', 'session', 'confirmation'] } }));
+  assertNoSystemPermissions(f, page);
+  assert.doesNotMatch(page, new RegExp(POLICY_REASON), 'the served reason is not shown in Governance');
+  assert.doesNotMatch(page, /refused until/);
+  assert.strictEqual(count(html, /class="gov-cluster os-disclosure"/g), 0, 'the grant editor is empty');
+  assert.match(html, /data-slot="external_1"/, 'the client settings still render');
 });

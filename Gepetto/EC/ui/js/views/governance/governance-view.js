@@ -71,55 +71,16 @@ export function grantModeOptions(cluster, modes, current = '') {
   return ['', ...(modes || [])].map((mode) => [mode, false]);
 }
 
-// --- system-managed permissions (BL-194 B0-3) --------------------------------
+// --- system-managed clusters (BL-194 B0-3, WO-UI-E) ---------------------------
 // GET /ops/clients `system_policy` {available, reason, permissions[{cluster,
-// holder, channel, kinds: {kind: mode}}]} is the capability gate's state from
-// the MK declaration. The page only shows it, read only: it states no
-// declaration of its own and offers no control for it.
-
-export const SYSTEM_POLICY_TITLE = 'System-managed permissions';
-export const SYSTEM_POLICY_INTRO = 'Set by the system policy, not granted in Governance: '
-  + 'these permissions cannot be changed here.';
-export const SYSTEM_POLICY_UNAVAILABLE = 'System policy unavailable';
-export const SYSTEM_POLICY_REFUSED = 'Every capability grant is refused until the system policy is repaired; '
-  + 'no cluster can be granted here meanwhile.';
-export const SYSTEM_POLICY_NOT_REPORTED = 'System policy state not reported by the Access Service.';
-export const SYSTEM_POLICY_NONE = 'No system-managed permissions are declared.';
-export const SYSTEM_POLICY_COLUMNS = Object.freeze(['Cluster', 'Holder', 'Actions', 'Mode', 'Channel']);
-
-/**
- * What the read-only block shows for one served `system_policy` (pure).
- *
- * @param {object|undefined} policy  the response's `system_policy` (absent from an older server)
- * @returns {{state: ('available'|'unavailable'|'not_reported'), reason: (string|null),
- *            rows: Array<{cluster: string, holder: string, actions: string, mode: string, channel: string}>}}
- *   `unavailable` lists no row: no permission is in effect (fail closed).
- */
-export function systemPolicyView(policy) {
-  if (!policy || typeof policy !== 'object' || typeof policy.available !== 'boolean') {
-    return { state: 'not_reported', reason: null, rows: [] };
-  }
-  if (!policy.available) {
-    return { state: 'unavailable', reason: typeof policy.reason === 'string' ? policy.reason : null, rows: [] };
-  }
-  const rows = (Array.isArray(policy.permissions) ? policy.permissions : []).map((p) => {
-    const kinds = p && p.kinds && typeof p.kinds === 'object' ? p.kinds : {};
-    const modes = Array.from(new Set(Object.values(kinds)));
-    return {
-      cluster: String(p.cluster),
-      holder: String(p.holder),
-      actions: Object.keys(kinds).join(', '),
-      mode: modes.map((m) => GRANT_MODE_LABELS[m] || m).join(', '),
-      channel: String(p.channel),
-    };
-  });
-  return { state: 'available', reason: null, rows };
-}
+// ...}]} names the clusters the system policy manages. Governance shows nothing
+// about them (PL, WO-UI-E): the page only keeps them out of the grant editor.
 
 /** The clusters the served system policy manages (never rendered as a grant group). */
 export function systemClusters(policy) {
-  const view = systemPolicyView(policy);
-  return new Set(view.rows.map((row) => row.cluster));
+  if (!policy || typeof policy !== 'object' || policy.available !== true) return new Set();
+  const permissions = Array.isArray(policy.permissions) ? policy.permissions : [];
+  return new Set(permissions.filter((p) => p && typeof p.cluster === 'string').map((p) => p.cluster));
 }
 
 export function grantModeHelp(ttl) {
@@ -280,7 +241,7 @@ export function createGovernanceView({
   let sessionTtl = null;
   let settingsClients = [];
   let grantVocabulary = { clusters: {}, modes: [] };
-  let systemPolicy;                 // the last read's `system_policy` (undefined: not reported)
+  let systemPolicy;                 // the last read's `system_policy` (only to keep system clusters out of the editor)
   let selectedClientId = null;
   let settingsRead = 0;
   let settingsRevision = 0;
@@ -428,12 +389,6 @@ export function createGovernanceView({
     _on(clientsRefresh, 'click', () => refreshClientSettings());
     clientsActions.appendChild(clientsRefresh);
     clients.header.appendChild(clientsActions);
-    // BL-194 B0-3: the system-managed permissions, read only, above the
-    // client settings; filled by each client-settings read.
-    el.systemPolicy = _el('section', { id: 'governance-system-policy', className: 'gov-system-policy' });
-    el.systemPolicy.setAttribute('aria-labelledby', 'governance-system-policy-title');
-    el.systemPolicy.hidden = true;
-    clients.section.appendChild(el.systemPolicy);
     clients.section.appendChild(clients.container);
     el.clients = clients.container;
 
@@ -932,7 +887,6 @@ export function createGovernanceView({
       grantVocabulary = data.grant_vocabulary || { clusters: {}, modes: [] };
       sessionTtl = data.session_ttl || null;
       systemPolicy = data.system_policy;
-      renderSystemPolicy();
       clientNames = new Map(clients.filter((c) => c.display_name).map((c) => [c.client_id, c.display_name]));
       settingsClients = clients.filter((c) => c.is_bound && c.visible_in_ui);
       if (!settingsClients.some((c) => c.client_id === selectedClientId)) selectedClientId = settingsClients[0]?.client_id ?? null;
@@ -941,38 +895,8 @@ export function createGovernanceView({
     } catch (e) {
       if (!_live(token) || read !== settingsRead) return;
       settingsClients = [];
-      el.systemPolicy.hidden = true;
       el.clients.innerHTML = '<p class="os-callout" data-status="offline">Client selection unavailable — error loading client settings. Refresh clients to retry.</p>';
     }
-  }
-
-  // The read-only block (BL-194 B0-3): what the system policy manages, or why
-  // it is unavailable (then every grant is refused: the empty grant editor
-  // below is explained), or that an older server does not report it.
-  function renderSystemPolicy() {
-    const view = systemPolicyView(systemPolicy);
-    const title = `<h4 id="governance-system-policy-title">${escapeHtml(SYSTEM_POLICY_TITLE)}</h4>`;
-    let body;
-    if (view.state === 'not_reported') {
-      body = `<p class="os-callout" data-status="stale">${escapeHtml(SYSTEM_POLICY_NOT_REPORTED)}</p>`;
-    } else if (view.state === 'unavailable') {
-      const reason = view.reason ? `: ${view.reason}` : '';
-      body = `<p class="os-callout gov-system-policy-unavailable" data-status="offline" role="status">`
-        + `<strong>${escapeHtml(SYSTEM_POLICY_UNAVAILABLE)}</strong>${escapeHtml(reason)}. `
-        + `${escapeHtml(SYSTEM_POLICY_REFUSED)}</p>`;
-    } else if (view.rows.length === 0) {
-      body = `<p class="os-meta">${escapeHtml(SYSTEM_POLICY_NONE)}</p>`;
-    } else {
-      const head = SYSTEM_POLICY_COLUMNS.map((c) => `<th scope="col">${escapeHtml(c)}</th>`).join('');
-      const rows = view.rows.map((r) => `<tr data-system-cluster="${escapeHtml(r.cluster)}">`
-        + `<td><code>${escapeHtml(r.cluster)}</code></td><td><code>${escapeHtml(r.holder)}</code></td>`
-        + `<td>${escapeHtml(r.actions)}</td><td>${escapeHtml(r.mode)}</td><td>${escapeHtml(r.channel)}</td></tr>`).join('');
-      body = `<p class="os-meta">${escapeHtml(SYSTEM_POLICY_INTRO)}</p>`
-        + `<div class="gov-system-policy-table"><table class="os-table os-compact">`
-        + `<thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
-    }
-    el.systemPolicy.innerHTML = title + body;
-    el.systemPolicy.hidden = false;
   }
 
   function renderClientSettings(restoreFocus = false) {

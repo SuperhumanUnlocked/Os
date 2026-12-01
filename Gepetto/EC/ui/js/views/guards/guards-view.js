@@ -7,7 +7,11 @@
 //   entry       the title with the Observer badge; one tile per Guard
 //               (guards-model.js GUARDS: the Dependency Guard and, BL-194
 //               B1-5, the Database Guard): per environment its line state and
-//               `Updated`. One control each.
+//               `Updated`. One control each. WO-UI-E: both tiles share one
+//               structure, a title band then one block per configured
+//               environment in the same order (a gap block where a tile has no
+//               line for it), on one row grid, so an environment's block
+//               starts at the same height in both tiles (guards.css).
 //   database    the Database Guard page (database-view.js), built and
 //               refreshed with this view's helpers on the same read loop.
 //   dependency  the Dependency Guard page, compact (`os-compact`) and fixed
@@ -345,9 +349,9 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     for (const guard of GUARDS) {
       const tile = _el('button', { className: 'os-card os-card-button guards-tile',
         attrs: { type: 'button', 'data-guard': guard.id, 'aria-label': `Open ${guard.title}` } });
-      const title = _el('span', { className: 'os-card-title', text: guard.title });
+      const title = _el('span', { className: 'os-card-title os-card-band guards-tile-title', text: guard.title });
       const status = _el('span', { className: 'os-strip guards-tile-status' });
-      const list = _el('span', { className: 'guards-tile-lines' });
+      const list = _el('span', { className: 'os-card-divided guards-tile-lines' });
       [title, status, list].forEach((n) => tile.appendChild(n));
       _on(tile, 'click', () => _go(guard.id));
       grid.appendChild(tile);
@@ -517,8 +521,15 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   // configured environment, the Database Guard tile the own environment's
   // line (none without an own environment). Rebuilt only when it changed.
   function _refreshTiles(envLines, visible) {
-    _refreshTile(tiles.get(DEPENDENCY_GUARD), envLines, visible);
-    _refreshTile(tiles.get(DATABASE_GUARD_LEVEL), visible ? databaseTileLines() : [], visible);
+    const dbLines = visible ? databaseTileLines() : [];
+    // WO-UI-E: one environment order for both tiles (the configured roots,
+    // then any other line's environment), so the same block sits in the same
+    // row of the shared grid.
+    const order = [..._roots()];
+    for (const l of [...envLines, ...dbLines]) if (!order.includes(l.env)) order.push(l.env);
+    const envs = visible ? order : [];
+    _refreshTile(tiles.get(DEPENDENCY_GUARD), envLines, visible, envs);
+    _refreshTile(tiles.get(DATABASE_GUARD_LEVEL), dbLines, visible, envs);
   }
 
   // The Database Guard tile: one line per environment, from the same read as
@@ -529,12 +540,22 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     return databaseEnvironmentLines(entries, rows, data.batch, data.schedule, formatTime);
   }
 
-  function _refreshTile(tile, envLines, visible) {
+  // The tile's rows (title band + one per environment, at least one for the
+  // Unavailable strip): guards.css spans the tile over them as a subgrid.
+  function _tileRows(node, rows) {
+    node.setAttribute('data-rows', String(rows));
+    if (node.style && typeof node.style.setProperty === 'function') {
+      node.style.setProperty('--guards-tile-rows', String(rows));
+    }
+  }
+
+  function _refreshTile(tile, envLines, visible, envs) {
     const unavailable = data.liveness.state === LIVENESS.UNAVAILABLE;
-    const key = JSON.stringify([visible, unavailable,
+    const key = JSON.stringify([visible, unavailable, envs,
       envLines.map((l) => [l.label, l.state, l.stateText, l.updatesText, l.busy, l.updated, l.availability])]);
     if (key === tile.key) return;
     tile.key = key;
+    _tileRows(tile.tile, 1 + Math.max(envs.length, 1));
     _clear(tile.status);
     if (unavailable) {
       const badge = _el('span', { className: 'os-badge', text: LIVENESS_WORDS.UNAVAILABLE.word });
@@ -544,11 +565,18 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     tile.status.hidden = !unavailable;
     _clear(tile.list);
     tile.list.hidden = !visible;
-    for (const line of envLines) {
+    for (const env of envs) {
+      const line = envLines.find((l) => l.env === env);
+      if (!line) {
+        // No line of this environment in this tile: an empty block keeps the
+        // next environment level with the other tile.
+        tile.list.appendChild(_el('span', { className: 'guards-tile-gap', attrs: { 'data-env': env, 'aria-hidden': 'true' } }));
+        continue;
+      }
       const row = _el('span', { className: 'guards-tile-line' });
       row.setAttribute('data-env', line.env);
-      row.appendChild(_el('span', { text: line.label }));
-      const state = _el('span', { className: 'os-strip' });
+      row.appendChild(_el('span', { className: 'guards-tile-env', text: line.label }));
+      const state = _el('span', { className: 'os-strip guards-tile-details' });
       _lineState(state, line, { page: false });
       const updated = _el('span', { className: 'os-badge' });
       _timeBadge(updated, _updatedText(line));

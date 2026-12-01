@@ -519,7 +519,7 @@ test('actions: one outcome mapping; the body decides, not the HTTP code', async 
       'unavailable', 'Unavailable', 'Unavailable: lane-2 answered', null],
     ['refused by system policy', 403, { status: 'denied', reason: 'cluster_not_granted' },
       'denied', 'Refused by system policy', 'Refused by system policy: the Observer controls are system-managed, '
-      + 'not granted in Governance. Governance shows the reason.', null],
+      + 'not granted in Governance.', null],
     ['other denial', 403, { status: 'denied', reason: 'kind_not_granted' }, 'denied', 'Denied', 'Denied: kind_not_granted', null],
     ['operator check (two keys)', 403, { status: 'denied', reason: 'not_governance_authorized' },
       'denied', 'Denied', 'Denied: not_governance_authorized', null],
@@ -1099,7 +1099,7 @@ test('Dependency Guard actions: Scan all queues three targets; one at a time; Bu
   access.answer(403, { status: 'denied', reason: 'cluster_not_granted' });
   await settle();
   assert.ok(badges(outcome).includes('offline:Refused by system policy'));
-  assert.match(outcome.textContent, /the Observer controls are system-managed, not granted in Governance\. Governance shows the reason\./);
+  assert.match(outcome.textContent, /the Observer controls are system-managed, not granted in Governance\.$/);
   view.dispose();
 });
 
@@ -1869,7 +1869,7 @@ test('Database Guard page: Scan and schedule send guard database; Recover is the
     [{ status: 'refused', failure: 'observer_busy', reason: 'BATCH_ACTIVE' }, 200, 'Busy',
       'Busy: the Observer is collecting; nothing was queued'],
     [{ status: 'denied', reason: 'cluster_not_granted' }, 403, 'Refused by system policy',
-      'Refused by system policy: the Observer controls are system-managed, not granted in Governance. Governance shows the reason.'],
+      'Refused by system policy: the Observer controls are system-managed, not granted in Governance.'],
   ]) {
     byAria(page, 'Scan the databases of Development Lane 1').dispatch('click');
     access.answer(http, body);
@@ -2538,4 +2538,90 @@ test('Dependency Guard: the figures are buttons that set the list filters; No de
   assert.ok(badges(tile(never.root)).includes('info:Not updated yet'), 'the tile says it too');
   never.view.dispose();
   void client;
+});
+
+// --- WO-UI-E: the Guards tiles share one structure ---------------------------------
+
+// A tile's parts: the title band, the Unavailable strip, the blocks (an environment's
+// block or a gap block), each block's env and the tile's row count.
+const tileParts = (t) => ({
+  children: t.children.map((n) => n.className),
+  rows: t.attributes['data-rows'],
+  blocks: all(t, (n) => hasClass(n, 'guards-tile-line') || hasClass(n, 'guards-tile-gap'))
+    .map((n) => [n.attributes['data-env'], hasClass(n, 'guards-tile-gap') ? 'gap' : n.children.map((c) => c.className).join('|')]),
+});
+const TILE_CHILDREN = ['os-card-title os-card-band guards-tile-title', 'os-strip guards-tile-status',
+  'os-card-divided guards-tile-lines'];
+const BLOCK = 'guards-tile-env|os-strip guards-tile-details';
+
+test('WO-UI-E tiles: one structure, a title band then one block per configured environment in the same order; a gap block where the Database Guard has no line', async () => {
+  const { view, root } = await openRelayView({ databases: null, current: withDb() });
+  byAria(dbPage(root), 'Back to Epoptis Observer').dispatch('click');
+  const dep = tileParts(tile(root));
+  const db = tileParts(dbTile(root));
+  assert.deepEqual(dep.children, TILE_CHILDREN);
+  assert.deepEqual(db.children, TILE_CHILDREN);
+  assert.deepEqual(dep.blocks, [['production', BLOCK], ['lane_1', BLOCK], ['lane_2', BLOCK]]);
+  assert.deepEqual(db.blocks, [['production', 'gap'], ['lane_1', BLOCK], ['lane_2', 'gap']],
+    'only the own environment is reported: its block sits in the Dependency tile\'s row of it');
+  assert.equal(dep.rows, '4');
+  assert.equal(db.rows, dep.rows, 'both tiles span the same rows: title band + three environments');
+  for (const gap of all(dbTile(root), (n) => hasClass(n, 'guards-tile-gap'))) {
+    assert.deepEqual([gap.attributes['aria-hidden'], gap.children.length, gap.textContent], ['true', 0, ''], 'a gap says nothing');
+  }
+  // The levels: the title band, the environment name, its details (figures, Updated).
+  const lane1 = all(dbTile(root), (n) => n.attributes['data-env'] === 'lane_1')[0];
+  assert.equal(lane1.children[0].textContent, 'Development Lane 1');
+  assert.deepEqual(badges(lane1.children[1]), ['degraded:1 deviation', `info:${UPDATED(LANE1_UPDATED)}`]);
+  // Each tile stays one control with its accessible name; nothing inside it is a control.
+  for (const [t, name] of [[tile(root), 'Open Dependency Guard'], [dbTile(root), 'Open Database Guard']]) {
+    assert.deepEqual([t.tagName, t.attributes.type, t.attributes['aria-label']], ['BUTTON', 'button', name]);
+    assert.equal(all(t, (n) => n !== t && /^(BUTTON|A|SELECT|INPUT)$/.test(n.tagName)).length, 0, 'no nested control');
+  }
+  view.dispose();
+});
+
+test('WO-UI-E tiles: with /databases served both tiles carry the same blocks; an unavailable Observer leaves the band and the Unavailable strip on the same rows', async () => {
+  const { view, root, client, platform } = await openRelayView({ databases: servedFixture('three-observed.json') });
+  byAria(dbPage(root), 'Back to Epoptis Observer').dispatch('click');
+  const dep = tileParts(tile(root));
+  const db = tileParts(dbTile(root));
+  assert.deepEqual(db.blocks, dep.blocks);
+  assert.deepEqual(db.blocks.map(([env]) => env), ['production', 'lane_1', 'lane_2']);
+  assert.equal(db.rows, dep.rows);
+  client.answer = { state: 'UNAVAILABLE', cause: 'no_answer', checkedAt: 3, health: null };
+  await platform.fire();
+  for (const t of [tile(root), dbTile(root)]) {
+    assert.equal(tileParts(t).rows, '2', 'the band and the Unavailable strip');
+    assert.deepEqual(tileParts(t).blocks, []);
+    assert.equal(visibleIn(all(t, (n) => hasClass(n, 'guards-tile-status'))[0]), true);
+  }
+  view.dispose();
+});
+
+test('WO-UI-E tiles: one shared rule; the band is the rail\'s selected look and the separators the Home divider, through their tokens only', () => {
+  const read = (name) => fs.readFileSync(path.join(ui, 'css', name), 'utf8').replace(/\r\n/g, '\n');
+  const rule = (css, selector) => {
+    const at = css.indexOf(`${selector} {`);
+    assert.ok(at >= 0, `${selector} exists`);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  const components = read('components.css');
+  const band = rule(components, '.os-card-band');
+  const rail = rule(read('shell.css'), '.os-rail .os-btn.active');
+  for (const token of ['var(--os-material-rail)', 'var(--os-material-rail-shadow)']) {
+    assert.ok(rail.includes(token) && band.includes(token), `the band reuses ${token} as the rail's selected item does`);
+  }
+  assert.match(rule(components, '.os-btn'), /border-radius: var\(--os-r-md\)/);
+  assert.match(band, /border-radius: var\(--os-r-md\)/, 'the selected item\'s radius');
+  const divided = rule(components, '.os-card-divided > * + *');
+  assert.ok(rule(read('home.css'), '.os-home-tagline::before, .os-home-tagline::after').includes('var(--os-home-caption-line)'));
+  assert.match(divided, /background-image: var\(--os-home-caption-line\);/);
+  assert.match(divided, /background-size: 100% 1px;/, 'the Home line\'s 1 px');
+  for (const css of [band, divided]) assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(|gradient\(|!important/i, 'tokens only (D5a)');
+  const guards = read('guards.css');
+  const t = rule(guards, '.guards-tile');
+  assert.match(t, /grid-row: span var\(--guards-tile-rows, 2\);/);
+  assert.match(t, /grid-template-rows: subgrid;/, 'the tiles of one grid row share its row tracks');
+  assert.doesNotMatch(guards, /#[0-9a-f]{3,8}\b|rgba?\(|gradient\(|box-shadow/i, 'guards.css stays layout on tokens');
 });
