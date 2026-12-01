@@ -122,12 +122,18 @@ class RefusalCode(StrEnum):
 
 
 class InventoryRefused(RuntimeError):
-    """The own instance cannot be bound: nothing of its state was listed."""
+    """The own instance cannot be bound: nothing of its state was listed.
 
-    def __init__(self, code: RefusalCode, detail: str) -> None:
+    ``roles``: the stores the refusal concerns, set only by ``verify_binding``
+    when nothing but those stores' declared paths changed; ``None`` concerns
+    every store.
+    """
+
+    def __init__(self, code: RefusalCode, detail: str, roles: Optional[frozenset[str]] = None) -> None:
         super().__init__(f"{code.value}: {detail}")
         self.code = code
         self.detail = detail
+        self.roles = roles
 
 
 class InventoryFailure(RuntimeError):
@@ -316,7 +322,8 @@ def verify_binding(inventory: Inventory) -> None:
     and every declared store path are checked again. Returns ``None`` iff all
     still pass and still bind what ``inventory`` names. Raises the
     ``InventoryRefused`` of the check that now refuses, ``BINDING_CHANGED``
-    when they pass but bind something else, or ``InventoryFailure``. Lists no
+    when they pass but bind something else (with ``roles`` when only those
+    stores' declared paths changed), or ``InventoryFailure``. Lists no
     state directory and reads no database. The development source content
     (``SourceIdentity.content_digest``) is not recomputed: it is the code's
     identity, not part of the binding; a release's manifest identity is.
@@ -343,13 +350,14 @@ def verify_binding(inventory: Inventory) -> None:
         changed.append("release manifest identity")
     named = {s.role: _key(s.canonical_path) for s in inventory.subjects
              if s.declaration is not None and s.classification is not Classification.UNDECLARED}
-    for item in checked.expected:
-        if item.spec is not None and named.get(item.spec.db_role) != _key(item.spec.db_path):
-            changed.append(f"declared path of {item.spec.db_role}")
-    if changed:
+    moved = [item.spec.db_role for item in checked.expected
+             if item.spec is not None and named.get(item.spec.db_role) != _key(item.spec.db_path)]
+    if changed or moved:
         raise InventoryRefused(
             RefusalCode.BINDING_CHANGED,
-            f"{binding.environment_id!r} no longer binds what the inventory names: {', '.join(changed)}",
+            f"{binding.environment_id!r} no longer binds what the inventory names: "
+            + ", ".join(changed + [f"declared path of {role}" for role in moved]),
+            roles=None if changed else frozenset(moved),
         )
 
 

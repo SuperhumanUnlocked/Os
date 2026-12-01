@@ -79,17 +79,34 @@ def collect(environment_id: str, machine_config: str | Path, *,
     except Exception as error:   # InventoryFailure and anything unforeseen: a typed failure, never facts
         return _document(FAILED, environment_id, None, started, clock(), [],
                          failure={"code": type(error).__name__, "detail": str(error)[:2000]})
-    stores = []
+    observations = []
     try:
         for subject in inventory.subjects:
             if subject.role is None or subject.classification is _inventory.Classification.UNDECLARED:
                 continue
             observed = _conformity.check_store(inventory, subject.role)
-            stores.append(_store(subject, observed, clock()))
+            observations.append((subject, observed, clock()))
+        stores = [_store(subject, observed, at) for subject, observed, at in _recheck(inventory, observations)]
     except Exception as error:
         return _document(FAILED, environment_id, _binding(inventory.binding), started, clock(), [],
                          failure={"code": type(error).__name__, "detail": str(error)[:2000]})
     return _document(EVALUATED, environment_id, _binding(inventory.binding), started, clock(), stores)
+
+
+def _recheck(inventory: _inventory.Inventory, observations: list[tuple[Any, Any, datetime]]) -> list[tuple[Any, Any, datetime]]:
+    """The binding once more, after the last store and before the document is
+    handed to ``write`` (``verify_binding``: no database opened, no row read).
+    A store whose read contributed facts (``fetched_rows`` set) and whose
+    binding no longer holds is published as an after-close refusal
+    (``conformity.binding_changed``); the others are unchanged."""
+    try:
+        _inventory.verify_binding(inventory)
+    except (_inventory.InventoryRefused, _inventory.InventoryFailure) as error:
+        roles = getattr(error, "roles", None)
+        return [(subject, _conformity.binding_changed(inventory, observed, "before publication", error)
+                 if observed.fetched_rows is not None and (roles is None or subject.role in roles) else observed, at)
+                for subject, observed, at in observations]
+    return observations
 
 
 def encode(document: dict[str, Any]) -> bytes:

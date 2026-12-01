@@ -275,7 +275,14 @@ function Set-ProcessVariable([string]$Name, $Value) {
 # leaves bin\ as it was; a failed second move puts the previous pair back.
 function Move-LaneBin([string]$Staging) {
     $previous = "$laneBinDir.previous"
-    if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
+    if (Test-Path -LiteralPath $previous) {
+        try {
+            Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction Stop
+        } catch {
+            Remove-Item -LiteralPath $Staging -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Failure "the leftover $previous could not be removed; bin\ is unchanged: $($_.Exception.Message)"
+        }
+    }
     $hadPrevious = Test-Path -LiteralPath $laneBinDir
     if ($hadPrevious) {
         try {
@@ -290,7 +297,14 @@ function Move-LaneBin([string]$Staging) {
         [System.IO.Directory]::Move($Staging, $laneBinDir)
     } catch {
         $why = $_.Exception.Message
-        if ($hadPrevious) { [System.IO.Directory]::Move($previous, $laneBinDir) }
+        if ($hadPrevious) {
+            try {
+                [System.IO.Directory]::Move($previous, $laneBinDir)
+            } catch {
+                Write-Failure ("the new pair in $Staging could not become $laneBinDir ($why), and the previous " +
+                    "pair could not be moved back; it is in ${previous}: $($_.Exception.Message)")
+            }
+        }
         Write-Failure "the new pair in $Staging could not become $laneBinDir; the previous pair is back: $why"
     }
     if ($hadPrevious) {

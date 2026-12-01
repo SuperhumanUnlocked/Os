@@ -8,14 +8,18 @@ the output directory, as the Observer reads it.
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
 
 from Gepetto.Epoptis.database_reporting import __main__ as entry
+from Gepetto.Epoptis.database_reporting import acquisition as acq
 from Gepetto.Epoptis.database_reporting import inventory as inv
 from Gepetto.Epoptis.database_reporting import result
+from Gepetto.persistence import db_registry
 
 from .test_conformity import referenced, scratch, stores  # noqa: F401 (fixtures)
 from .test_inventory import lane  # noqa: F401 (fixture)
@@ -100,3 +104,92 @@ class TestEntry:
         _, document = run(referenced, tmp_path)
 
         assert shape(document) == shape(json.loads(FIXTURE.read_text(encoding="utf-8")))
+
+
+# --- the binding once more before publication -----------------------------------------
+
+
+def _redeclare(monkeypatch, role):
+    """Every check still passes, but ``role`` is now declared at another file."""
+    resolve, build = db_registry._SPEC_SOURCES[role]
+    moved = lambda path: dataclasses.replace(build(path), db_path=path.with_name("moved.db"))  # noqa: E731
+    monkeypatch.setitem(db_registry._SPEC_SOURCES, role, (resolve, moved))
+    monkeypatch.setattr(db_registry, "_SPEC_CACHE", {})
+
+
+def _comparable(store, when=None):
+    """A published store without its times (and with the refusal's moment named alike)."""
+    text = json.dumps({**store, "observed_at": None,
+                       "backup": store["backup"] and {**store["backup"], "observed_at": None}}, sort_keys=True)
+    if when is not None:
+        text = text.replace(when, "<when>")
+    return json.loads(text)
+
+
+class TestRecheckBeforePublication:
+    def test_a_store_redeclared_after_its_close_is_published_as_an_after_close_refusal(
+            self, referenced, tmp_path):
+        """Between the last close and the write the registry is redeclared: its facts are
+        discarded exactly as the acquisition's check after the close discards them; the
+        other stores are published as without the change. The recheck opens no database."""
+        _, unchanged = run(referenced, tmp_path / "unchanged")
+
+        recheck, connect, opened = result._recheck, sqlite3.connect, []
+
+        def watched_connect(*args, **kwargs):
+            opened.append(args)
+            return connect(*args, **kwargs)
+
+        with pytest.MonkeyPatch.context() as scenario:
+            def changed_then_recheck(inventory, observations):
+                _redeclare(scenario, "registry")
+                scenario.setattr(sqlite3, "connect", watched_connect)
+                try:
+                    return recheck(inventory, observations)
+                finally:
+                    scenario.setattr(sqlite3, "connect", connect)
+
+            scenario.setattr(result, "_recheck", changed_then_recheck)
+            code, document = run(referenced, tmp_path / "changed")
+        assert opened == [], "the recheck opened a database"
+
+        assert (code, document["status"]) == (result.EXIT.EVALUATED, result.EVALUATED)
+        before = {s["role"]: s for s in unchanged["stores"]}
+        after = {s["role"]: s for s in document["stores"]}
+        registry = after["registry"]
+        assert before["registry"]["conformity"] == "CONFORMS" and before["registry"]["error"] is None
+        assert (registry["conformity"], registry["error"]["code"], registry["schema"]["unknown"],
+                registry["schema"]["observed_version"], registry["health"]["readable"],
+                registry["reference"]["status"], registry["reference"]["unknown"]) == (
+            "UNKNOWN", "acquisition_failed", "acquisition_failed", None, False, "unknown", "not_observed")
+        assert registry["error"]["detail"].startswith("binding_changed: before publication: BINDING_CHANGED: ")
+        assert registry["error"]["detail"].endswith("declared path of registry")
+        assert registry["backup"]["detail"].startswith("binding changed; nothing read")
+        assert registry["identity"] == before["registry"]["identity"], "the inventory's file facts stay"
+        for role in ("access", "assessment", "governance"):
+            assert _comparable(after[role]) == _comparable(before[role]), role
+
+        # The same store, refused by the acquisition's own check after the close.
+        acquire = acq.acquire
+        with pytest.MonkeyPatch.context() as scenario:
+            def redeclared_during_the_read(inventory, role, reader, **kwargs):
+                def read(connection):
+                    answer = reader(connection)
+                    if role == "registry":
+                        _redeclare(scenario, "registry")
+                    return answer
+                return acquire(inventory, role, read, **kwargs)
+
+            scenario.setattr(acq, "acquire", redeclared_during_the_read)
+            _, after_close = run(referenced, tmp_path / "after-close")
+        refused = {s["role"]: s for s in after_close["stores"]}["registry"]
+        assert refused["error"]["detail"].startswith("binding_changed: after the close: ")
+        assert _comparable(registry, "before publication") == _comparable(refused, "after the close")
+
+    def test_an_unchanged_binding_publishes_what_was_observed(self, referenced, tmp_path, monkeypatch):
+        """The recheck passes: the document equals one written without the recheck."""
+        _, rechecked = run(referenced, tmp_path / "rechecked")
+        monkeypatch.setattr(result, "_recheck", lambda inventory, observations: observations)
+        _, plain = run(referenced, tmp_path / "plain")
+        assert [_comparable(s) for s in rechecked["stores"]] == [_comparable(s) for s in plain["stores"]]
+        assert rechecked["binding"] == plain["binding"]

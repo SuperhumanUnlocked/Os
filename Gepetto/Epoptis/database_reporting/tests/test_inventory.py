@@ -901,6 +901,21 @@ class TestAcquisition:
         # Before the open means no open at all: no duration was measured.
         assert (failed.value.duration_s is None) is (when == "before-the-open")
 
+    def test_a_refused_recheck_names_the_stores_it_concerns(self, production):
+        """Only a store's declared path changed: that store; any other change: every store (``None``)."""
+        inventory = observed(production, "production")
+        resolve, build = db_registry._SPEC_SOURCES["registry"]
+        moved = lambda path: dataclasses.replace(build(path), db_path=path.with_name("moved.db"))  # noqa: E731
+        production.monkeypatch.setitem(db_registry._SPEC_SOURCES, "registry", (resolve, moved))
+        production.monkeypatch.setattr(db_registry, "_SPEC_CACHE", {})
+        with pytest.raises(inv.InventoryRefused) as refused:
+            inv.verify_binding(inventory)
+        assert (refused.value.code, refused.value.roles) == (inv.RefusalCode.BINDING_CHANGED, frozenset({"registry"}))
+        TestGenerationLayout._frozen(production)
+        with pytest.raises(inv.InventoryRefused) as refused:
+            inv.verify_binding(inventory)
+        assert refused.value.roles is None
+
     def test_the_binding_recheck_passes_on_an_unchanged_target(self, production):
         inventory = observed(production, "production")
         assert inv.verify_binding(inventory) is None

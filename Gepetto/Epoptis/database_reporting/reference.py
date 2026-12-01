@@ -37,7 +37,7 @@ release flow never looks at live drift outside the IDs a release writes.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Optional
@@ -238,6 +238,17 @@ def not_observed(projection: Projection | ReferenceConformity, detail: str) -> R
     return _done(projection, ReferenceStatus.UNKNOWN, ReferenceUnknown.NOT_OBSERVED, detail)
 
 
+def discarded(observed: ReferenceConformity, detail: str) -> ReferenceConformity:
+    """``not_observed`` for an answer already given: what the read found is
+    dropped, the prepared projection (artifact, keys, declarations) is kept.
+    Equal to ``not_observed(projection, detail)`` of the projection it came from."""
+    if observed.artifact_sha256 is None:         # a final answer of ``prepare``: no projection was read
+        return not_observed(observed, detail)
+    return replace(observed, status=ReferenceStatus.UNKNOWN, unknown=ReferenceUnknown.NOT_OBSERVED,
+                               detail=detail, binding_differences=(), missing_keys=(), extra_keys=(),
+                               changed=(), truncated=0)
+
+
 def unobserved(role: str, detail: str) -> ReferenceConformity:
     """The answer before anything was prepared: the store was not read."""
     source = _SOURCES.get(role)
@@ -277,5 +288,5 @@ def _done(projection: Projection, status: ReferenceStatus, unknown: Optional[Ref
 
 __all__ = [
     "C2_DECLARATION", "MAX_KEYS", "ChangedKey", "Projection", "ReferenceConformity", "ReferenceStatus",
-    "ReferenceUnknown", "compare", "not_observed", "prepare", "read", "readable", "unobserved",
+    "ReferenceUnknown", "compare", "discarded", "not_observed", "prepare", "read", "readable", "unobserved",
 ]

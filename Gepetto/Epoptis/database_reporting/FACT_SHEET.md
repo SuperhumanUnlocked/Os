@@ -181,8 +181,13 @@ reads no database.
 
 A development tree's content digest is not recomputed: that is the code's
 identity, not the binding. The binding is checked (`verify_binding`) before the
-open and after the close of each store, and by the backup observation;
-publication does not recheck it (PL ruling 2026-12-01). The
+open and after the close of each store, in the backup observation, and once
+more before publication (`result._recheck`, after the last store, before the
+document goes to `write`; no database opened). A store whose read contributed
+facts and whose binding no longer holds is then published as an after-close
+refusal (`conformity.binding_changed`: `UNKNOWN`, `acquisition_failed`,
+`binding_changed: before publication: ...`, the read's facts discarded); when
+only some stores' declared paths changed, only those stores. The
 general operating admission (`admit_state_path`) is not consulted (PM decision
 2026-11-29).
 

@@ -180,6 +180,26 @@ def check_store(inventory: _inventory.Inventory, role: str, *,
     return dataclasses.replace(result, health=health, backup=evidence)
 
 
+def binding_changed(inventory: _inventory.Inventory, observed: StoreConformity, when: str,
+                    error: Exception) -> StoreConformity:
+    """``observed`` once its binding no longer holds after the read: every fact
+    of the read is discarded, exactly as when the acquisition's check after the
+    close refuses (``ACQUISITION_FAILED``, ``binding_changed: <when>: ...``),
+    with the backup evidence observed again (``backup.observe`` refuses to read
+    under a changed binding). Opens no database."""
+    detail = f"{_acquisition.FailureCode.BINDING_CHANGED.value}: {when}: {error}"
+    health = observed.health
+    reachable = health.reachable if health is not None else False
+    return dataclasses.replace(
+        observed, conformity=Conformity.UNKNOWN, observed_version=None, version=None, compared_to_version=None,
+        identity=None, differences=(), truncated=0, unknown=UnknownReason.ACQUISITION_FAILED, detail=detail,
+        reference=(_reference.discarded(observed.reference, detail) if observed.reference is not None
+                   else _reference.unobserved(observed.role, detail)),
+        extraction_truncated=False, health=StoreHealth(reachable, False, detail),
+        backup=_backup.observe(inventory, observed.role) if _inventory.issued(inventory) else None,
+        fetched_rows=None, fetched_bytes=None, result_bytes=None)
+
+
 def _check(inventory: _inventory.Inventory, role: str, *,
            bounds: _acquisition.Bounds, cancel: Optional[threading.Event]) -> StoreConformity:
     subject = next((s for s in getattr(inventory, "subjects", ()) if s.role == role), None)
