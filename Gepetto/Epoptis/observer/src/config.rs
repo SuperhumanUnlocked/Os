@@ -78,6 +78,9 @@ pub struct Config {
     pub launcher_root: PathBuf,
     /// The collector's attempt reports and cache (created when absent).
     pub scratch_dir: PathBuf,
+    /// Every other instance of the file, in key order: the peers whose own
+    /// database observations this instance relays (`relay`), and nothing else.
+    pub peers: Vec<crate::relay::Declared>,
 }
 
 /// Why a configuration was refused.
@@ -416,6 +419,15 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
             ));
         }
     }
+    let peers: Vec<crate::relay::Declared> = declared
+        .iter()
+        .filter(|known| known.id != instance)
+        .map(|known| crate::relay::Declared {
+            instance: known.id.to_string(),
+            port: known.port,
+            launcher_root: known.launcher_root.1.clone(),
+        })
+        .collect();
     let Some(this) = declared.into_iter().find(|known| known.id == instance) else {
         return Err(refuse(
             RefusalKind::InstanceMissing,
@@ -438,6 +450,7 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
         state_dir: this.state_dir.1,
         launcher_root: this.launcher_root.1,
         scratch_dir: this.scratch_dir.1,
+        peers,
     })
 }
 

@@ -1936,3 +1936,505 @@ fn every_start_collects_the_own_database_subject_again() {
     assert!(again["last_success_at"].as_str() > first.as_str());
     drop(running);
 }
+
+// --- the relay of database observations between Observers (BL-194 B1-D7) ---------
+
+/// A machine file whose roots are the given launcher roots (each instance's
+/// own environment), with a production context when production has a root.
+fn exchange_config(
+    base: &Path,
+    roots: [Option<&Path>; 3],
+    instances: &[(&str, u16, &Path)],
+) -> std::path::PathBuf {
+    let mut declared = serde_json::Map::new();
+    for (id, port, launcher) in instances {
+        declared.insert(
+            (*id).to_string(),
+            serde_json::json!({
+                "port": port,
+                "state_dir": base.join(format!("state-{id}")),
+                "launcher_root": launcher,
+                "scratch_dir": base.join(format!("collector-{id}")),
+            }),
+        );
+    }
+    let mut document = serde_json::json!({
+        "roots": { "production": roots[0], "lane_1": roots[1], "lane_2": roots[2] },
+        "instances": declared,
+    });
+    if roots[0].is_some() {
+        document["production_context"] = serde_json::json!({
+            "tools_root": base.join("prod-tools"),
+            "instance_root": base.join("prod-instance"),
+        });
+    }
+    let config = base.join("observer.local.json");
+    std::fs::write(&config, document.to_string()).unwrap();
+    config
+}
+
+fn databases(port: u16) -> serde_json::Value {
+    get(port, "/databases").1
+}
+
+fn environment_entry(view: &serde_json::Value, environment: &str) -> serde_json::Value {
+    view["environments"]
+        .as_array()
+        .unwrap_or(&Vec::new())
+        .iter()
+        .find(|e| e["environment"] == environment)
+        .cloned()
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// Until `ready` holds for `/databases` of `port` (at most `within`).
+fn databases_until(
+    port: u16,
+    within: Duration,
+    ready: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let end = Instant::now() + within;
+    loop {
+        let view = databases(port);
+        if ready(&view) {
+            return view;
+        }
+        assert!(Instant::now() < end, "never ready: {view}");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// The names of the files in a state directory.
+fn state_files(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+const ENVIRONMENTS: [(&str, &str); 3] = [
+    ("production", "production"),
+    ("lane-1", "lane_1"),
+    ("lane-2", "lane_2"),
+];
+
+/// Three Observers (production, lane_1, lane_2), each collecting only its own
+/// database subject, relay each other's: every `/databases` shows all three
+/// environments OBSERVED, the own one from the own state and the two others
+/// from their peers, with the peers' own times. What a peer reads
+/// (`/current`) holds only the own subject, and nothing relayed is written to
+/// any state file.
+#[test]
+fn three_observers_exchange_their_own_database_observations() {
+    let base = tempfile::tempdir().unwrap();
+    let program = "probe()\ndocument()\nsys.exit(0)";
+    let roots: Vec<std::path::PathBuf> = ["p", "one", "two"]
+        .iter()
+        .map(|sub| own_lane(&base.path().join(sub), program).0)
+        .collect();
+    let ports = [free_port(), free_port(), free_port()];
+    let config = exchange_config(
+        base.path(),
+        [Some(&roots[0]), Some(&roots[1]), Some(&roots[2])],
+        &[
+            ("production", ports[0], &roots[0]),
+            ("lane-1", ports[1], &roots[1]),
+            ("lane-2", ports[2], &roots[2]),
+        ],
+    );
+    let running: Vec<Running> = ENVIRONMENTS
+        .iter()
+        .map(|(id, _)| Running::start_as(&config, id))
+        .collect();
+    for (index, (id, _)) in ENVIRONMENTS.iter().enumerate() {
+        let others: Vec<&str> = ENVIRONMENTS
+            .iter()
+            .filter(|(other, _)| other != id)
+            .map(|(other, _)| *other)
+            .collect();
+        assert!(
+            running[index].facts.contains("  relay    2 peer(s), GET /current?guard=database every 15 s (at most 2000 ms, 512 KiB; memory only): ")
+                && others.iter().all(|o| running[index].facts.contains(&format!("{o} 127.0.0.1:"))),
+            "{}",
+            running[index].facts
+        );
+    }
+    let own: Vec<serde_json::Value> = ports
+        .iter()
+        .map(|port| database_until(*port, |s| s["last_success_at"].is_string()))
+        .collect();
+    for (index, port) in ports.iter().enumerate() {
+        let view = databases_until(*port, Duration::from_secs(60), |view| {
+            ENVIRONMENTS
+                .iter()
+                .all(|(_, env)| environment_entry(view, env)["state"] == "OBSERVED")
+        });
+        for (other, (id, env)) in ENVIRONMENTS.iter().enumerate() {
+            let entry = environment_entry(&view, env);
+            assert_eq!(entry["instance"], *id, "{entry}");
+            assert_eq!(
+                entry["source"],
+                if other == index { "own" } else { "peer" },
+                "{entry}"
+            );
+            assert_eq!(entry["conformity"], own[other]["conformity"], "{entry}");
+            assert_eq!(entry["subject"]["physical_id"], *env);
+            assert_eq!(
+                entry["subject"]["last_success_at"], own[other]["last_success_at"],
+                "the source's own time"
+            );
+            assert!(entry["committed_at"].is_string());
+            if other != index {
+                assert!(entry["received_at"].is_string() && entry["checked_at"].is_string());
+            }
+        }
+    }
+    // No recursion: a peer reads only the own subject; /current has no relay.
+    for (index, port) in ports.iter().enumerate() {
+        let (_, answer) = get(*port, "/current?guard=database");
+        let subjects: Vec<&str> = answer["current"]["subjects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["physical_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(subjects, [ENVIRONMENTS[index].1]);
+        let mut keys: Vec<&String> = answer.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["current", "instance", "pause", "published_at"]);
+        let (_, whole) = get(*port, "/current");
+        let databases_held: Vec<&str> = whole["current"]["subjects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["guard"] == "database")
+            .map(|s| s["physical_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(databases_held, [ENVIRONMENTS[index].1]);
+    }
+    // Memory only: the state files are the usual ones and hold only the own subject.
+    for (id, env) in ENVIRONMENTS {
+        let dir = base.path().join(format!("state-{id}"));
+        let files = state_files(&dir);
+        assert!(
+            files.contains(&"current.json".to_string())
+                && files.iter().all(|f| {
+                    ["current.json", "schedule.json", "schedule_database.json"]
+                        .contains(&f.as_str())
+                }),
+            "{id}: no file beyond the state contract: {files:?}"
+        );
+        let current: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join("current.json")).unwrap()).unwrap();
+        let held: Vec<&str> = current["subjects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["guard"] == "database")
+            .map(|s| s["physical_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(held, [env], "{id}");
+    }
+    drop(running);
+}
+
+/// Two Observers relay each other; once one stops, the other's entry for it
+/// turns NOT_CURRENT: the last admitted observation stays, attributed to its
+/// source's commit and observation times, without a conformity.
+#[test]
+fn a_stopped_peer_turns_not_current_and_its_observation_keeps_its_time() {
+    let base = tempfile::tempdir().unwrap();
+    let program = "probe()\ndocument()\nsys.exit(0)";
+    let one = own_lane(&base.path().join("one"), program).0;
+    let two = own_lane(&base.path().join("two"), program).0;
+    let ports = [free_port(), free_port()];
+    let config = exchange_config(
+        base.path(),
+        [None, Some(&one), Some(&two)],
+        &[("lane-1", ports[0], &one), ("lane-2", ports[1], &two)],
+    );
+    let first = Running::start_as(&config, "lane-1");
+    let mut second = Running::start_as(&config, "lane-2");
+    let observed = databases_until(ports[0], Duration::from_secs(60), |view| {
+        environment_entry(view, "lane_2")["state"] == "OBSERVED"
+    });
+    databases_until(ports[1], Duration::from_secs(60), |view| {
+        environment_entry(view, "lane_1")["state"] == "OBSERVED"
+    });
+    let before = environment_entry(&observed, "lane_2");
+    assert_eq!(
+        environment_entry(&observed, "production")["state"],
+        "NOT_CONFIGURED"
+    );
+    assert_eq!(stop(&config, "lane-2").status.code(), Some(0));
+    assert_eq!(second.exit_within(Duration::from_secs(30)), Some(0));
+    let gone = environment_entry(
+        &databases_until(ports[0], Duration::from_secs(40), |view| {
+            environment_entry(view, "lane_2")["state"] == "NOT_CURRENT"
+        }),
+        "lane_2",
+    );
+    assert_eq!(gone["conformity"], serde_json::Value::Null);
+    assert_eq!(
+        gone["committed_at"], before["committed_at"],
+        "attributed to its commit"
+    );
+    assert_eq!(
+        gone["subject"]["last_success_at"], before["subject"]["last_success_at"],
+        "and to its observation"
+    );
+    assert_eq!(gone["received_at"], before["received_at"]);
+    assert!(gone["checked_at"].as_str() > before["checked_at"].as_str());
+    assert!(
+        gone["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("no answer since "),
+        "{gone}"
+    );
+    drop(first);
+}
+
+/// A listener that accepts and never answers; counts its connections.
+fn hanging_listener() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", free_port())).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = count.clone();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in listener.incoming().flatten() {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            held.push(stream);
+        }
+    });
+    (port, count)
+}
+
+/// Each answer of a stand-in peer, as a raw HTTP response.
+fn answering_listener(body: String) -> u16 {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", free_port())).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let body = body.clone();
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    line.clear();
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    port
+}
+
+/// A peer that accepts and never answers delays nothing local: the own
+/// database collection, its commit, a due database schedule, control requests
+/// and reads all complete as without it; the peer is asked once per interval
+/// and reads UNREACHABLE; a stop ends the relay at once.
+#[test]
+fn a_hanging_peer_delays_no_local_work() {
+    let base = tempfile::tempdir().unwrap();
+    let (root, other) = own_lane(base.path(), "probe()\ndocument()\nsys.exit(0)");
+    let (hang_port, hung) = hanging_listener();
+    let port = free_port();
+    let config = exchange_config(
+        base.path(),
+        [None, Some(&root), Some(&other)],
+        &[("lane-1", port, &root), ("lane-2", hang_port, &other)],
+    );
+    let state = base.path().join("state-lane-1");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("schedule_database.json"),
+        database_schedule_file(serde_json::json!([{
+            "guard_id": "database", "physical_environment_id": "lane_1", "cadence": "Daily",
+            "last_due": "2026-11-01T03:00:00.000Z", "last_run": null, "catchup": true}])),
+    )
+    .unwrap();
+    let started = Instant::now();
+    let mut running = Running::start(&config);
+    assert!(
+        running
+            .facts
+            .contains(&format!("lane-2 127.0.0.1:{hang_port} (lane_2)")),
+        "{}",
+        running.facts
+    );
+    // The own collection and its commit, and the due schedule's run.
+    let subject = database_until(port, |s| s["last_success_at"].is_string());
+    assert_eq!(subject["physical_id"], "lane_1");
+    let end = Instant::now() + Duration::from_secs(60);
+    let file = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(state.join("schedule_database.json")).unwrap())
+            .unwrap()
+    };
+    while file()["entries"][0]["last_run"].is_null() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(file()["entries"][0]["last_run"].is_string(), "{}", file());
+    idle(port);
+    // Control and reads while the relay waits on the hanging peer.
+    let sid = start_id_of(&state);
+    for n in 0..6 {
+        let asked = Instant::now();
+        let answer = ask(
+            &state,
+            serde_json::json!({"action_id": format!("s{n}"), "start_id": sid, "action": "status"}),
+        );
+        assert_eq!(answer["outcome"], "OK");
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            asked.elapsed()
+        );
+        let read = Instant::now();
+        assert_eq!(get(port, "/health").0, 200);
+        assert!(
+            read.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            read.elapsed()
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let asked = Instant::now();
+    let scheduled = ask(
+        &state,
+        serde_json::json!({"action_id": "sch", "start_id": sid, "action": "configure_schedule",
+                           "scope": "lane_1", "cadence": "Weekly", "guard": "database"}),
+    );
+    assert_eq!(scheduled["outcome"], "SCHEDULED", "{scheduled}");
+    assert!(asked.elapsed() < Duration::from_secs(1));
+    assert_eq!(
+        file()["entries"][0]["cadence"],
+        "Weekly",
+        "the schedule commit"
+    );
+    let refused = ask(
+        &state,
+        serde_json::json!({"action_id": "far", "start_id": sid, "action": "request_scan",
+                           "scope": "lane_2", "mode": "normal", "guard": "database"}),
+    );
+    assert_eq!(
+        (&refused["outcome"], &refused["reason"]),
+        (
+            &serde_json::json!("REFUSED"),
+            &serde_json::json!("FOREIGN_SCOPE")
+        ),
+        "control for another environment stays refused"
+    );
+    let entry = environment_entry(&databases(port), "lane_2");
+    assert_eq!(entry["state"], "UNREACHABLE", "{entry}");
+    assert!(
+        entry["reason"]
+            .as_str()
+            .unwrap()
+            .contains("no complete answer within 2000 ms"),
+        "{entry}"
+    );
+    assert_eq!(entry["subject"], serde_json::Value::Null);
+    let asked_count = hung.load(std::sync::atomic::Ordering::SeqCst);
+    let allowed = 1 + (started.elapsed().as_secs() / 15) as usize;
+    assert!(
+        (1..=allowed).contains(&asked_count),
+        "{asked_count} requests in {:?}",
+        started.elapsed()
+    );
+    let stopping = Instant::now();
+    assert_eq!(stop(&config, "lane-1").status.code(), Some(0));
+    assert_eq!(running.exit_within(Duration::from_secs(30)), Some(0));
+    assert!(
+        stopping.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        stopping.elapsed()
+    );
+    let tail = running.lines_within(Duration::from_secs(1)).join("\n");
+    assert!(tail.contains("  relay    stopped"), "{tail}");
+    assert!(tail.contains("epoptis-observer shutdown (stop)"), "{tail}");
+}
+
+/// A paused peer reads PAUSED, a verified older peer (state schema 4, no
+/// Database Guard, as v1.8.0 serves it) NOT_SUPPORTED; neither carries a
+/// conformity.
+#[test]
+fn a_paused_peer_and_an_older_peer_are_named_as_such() {
+    let base = tempfile::tempdir().unwrap();
+    let (root, other) = own_lane(base.path(), "probe()\ndocument()\nsys.exit(0)");
+    let production = base.path().join("prod");
+    std::fs::create_dir_all(&production).unwrap();
+    let older = serde_json::json!({
+        "instance": "production",
+        "pause": null,
+        "current": {
+            "schema_version": 4,
+            "writer": {"name": "epoptis-observer", "version": "1.8.0"},
+            "instance": "production",
+            "generation": 412,
+            "committed_at": "2026-11-30T03:00:12.000Z",
+            "recovery": {"state": "NORMAL", "pause": null},
+            "last_attempt": null,
+            "subjects": [],
+        },
+        "published_at": "2026-12-01T08:00:00.000Z",
+    })
+    .to_string();
+    let production_port = answering_listener(older);
+    let ports = [free_port(), free_port()];
+    let config = exchange_config(
+        base.path(),
+        [Some(&production), Some(&root), Some(&other)],
+        &[
+            ("production", production_port, &production),
+            ("lane-1", ports[0], &root),
+            ("lane-2", ports[1], &other),
+        ],
+    );
+    // lane-2's state is not loadable: it starts paused (CORRUPT_STATE).
+    let paused_state = base.path().join("state-lane-2");
+    std::fs::create_dir_all(&paused_state).unwrap();
+    std::fs::write(paused_state.join("current.json"), "not json").unwrap();
+    let paused = Running::start_as(&config, "lane-2");
+    assert!(
+        paused.facts.contains("pause    AUTO_PAUSED CORRUPT_STATE"),
+        "{}",
+        paused.facts
+    );
+    let running = Running::start(&config);
+    let view = databases_until(ports[0], Duration::from_secs(30), |view| {
+        environment_entry(view, "production")["state"] == "NOT_SUPPORTED"
+            && environment_entry(view, "lane_2")["state"] == "PAUSED"
+    });
+    let production = environment_entry(&view, "production");
+    assert_eq!(production["schema_version"], 4, "the verified older schema");
+    assert_eq!(production["subject"], serde_json::Value::Null);
+    assert_eq!(production["conformity"], serde_json::Value::Null);
+    assert!(
+        production["reason"]
+            .as_str()
+            .unwrap()
+            .contains("state schema 4"),
+        "{production}"
+    );
+    let lane_2 = environment_entry(&view, "lane_2");
+    assert_eq!(lane_2["conformity"], serde_json::Value::Null);
+    assert!(
+        lane_2["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("CORRUPT_STATE: "),
+        "{lane_2}"
+    );
+    drop(running);
+    drop(paused);
+}

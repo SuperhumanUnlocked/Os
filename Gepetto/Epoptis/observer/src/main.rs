@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 use arc_swap::ArcSwap;
 use epoptis_observer::serve::{self, Identity, Published, Server, Snapshot};
 use epoptis_observer::stop::{StopEvent, Stopped};
-use epoptis_observer::{control, port_contract};
+use epoptis_observer::{control, port_contract, relay};
 
 use epoptis_observer::change::{ChangeSource, RootSet, Timing, configured_roots};
 use epoptis_observer::collector::database::{self, DatabaseCollector, DatabaseSettings, Dispatch};
@@ -316,6 +316,23 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         .into_iter()
         .filter_map(|(key, root)| root.map(|_| key))
         .collect();
+    let roots = RootSet::new(
+        configured_roots(&config.roots),
+        config
+            .production_context
+            .as_ref()
+            .map(|c| c.tools_root.clone()),
+    );
+    let own = control::own_environment(&roots, &config.launcher_root);
+    // The other instances' own database observations, relayed in memory only
+    // (BL-194 B1-D7): the peers come from the machine file and nowhere else.
+    let (peers, unasked) = relay::peers(&config.peers, &roots);
+    let board = Arc::new(relay::Board::new(
+        own,
+        roots.roots.iter().map(|(key, _)| *key).collect(),
+        peers,
+    ));
+    identity.relay = Some(board.clone());
     let published: Published = Arc::new(ArcSwap::from_pointee(Snapshot {
         projection: store.projection(),
         active: false,
@@ -337,13 +354,6 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         }
     };
 
-    let roots = RootSet::new(
-        configured_roots(&config.roots),
-        config
-            .production_context
-            .as_ref()
-            .map(|c| c.tools_root.clone()),
-    );
     let settings = Settings {
         launcher_root: config.launcher_root.clone(),
         scratch_dir: config.scratch_dir.clone(),
@@ -369,7 +379,6 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     };
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".into());
     let collector = ReporterCollector::new(settings.clone());
-    let own = control::own_environment(&roots, &config.launcher_root);
     let database_settings = database_settings(&config, &roots, own);
     let dispatch = Dispatch::new(
         Box::new(collector),
@@ -392,7 +401,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     event(&format!("{NAME} {VERSION} start"));
     event(&format!("  instance {}", config.instance));
     event(&format!(
-        "  listen   http://{} (GET /health, /current, /batch, /schedule; reads only)",
+        "  listen   http://{} (GET /health, /current, /batch, /schedule, /databases; reads only)",
         server.local_addr()
     ));
     event(&format!(
@@ -485,6 +494,14 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     for finding in runner.schedule_findings() {
         event(&format!("  schedule {finding}"));
     }
+    event(&relay_line(&board, &unasked));
+    let relay = match relay::Relay::start(board.clone(), relay::Settings::DEFAULT) {
+        Ok(relay) => Some(relay),
+        Err(error) => {
+            event(&format!("  relay    not started: {error}"));
+            None
+        }
+    };
     for line in recheck {
         event(&line);
     }
@@ -548,6 +565,13 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         event(&line);
     }
     published.store(Arc::new(runner.snapshot(Timestamp::now())));
+    if let Some(relay) = relay {
+        if relay.shutdown(serve::SHUTDOWN_WAIT) {
+            event("  relay    stopped");
+        } else {
+            event("  relay    stopped; a request still open ends with the process");
+        }
+    }
     if server.shutdown(serve::SHUTDOWN_WAIT) {
         event("  listen   closed");
     } else {
@@ -560,6 +584,44 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     }
     event(&format!("{NAME} shutdown ({reason})"));
     ExitCode::SUCCESS
+}
+
+/// The start fact of the relay: the peers asked, the bounds, the instances
+/// not asked (no environment).
+fn relay_line(board: &relay::Board, unasked: &[String]) -> String {
+    let asked: Vec<String> = board
+        .peers()
+        .iter()
+        .map(|p| {
+            format!(
+                "{} {}:{} ({})",
+                p.instance,
+                port_contract::LOOPBACK,
+                p.port,
+                p.environment.as_str()
+            )
+        })
+        .collect();
+    let mut line = if asked.is_empty() {
+        "  relay    no peer".to_string()
+    } else {
+        format!(
+            "  relay    {} peer(s), GET {} every {} s (at most {} ms, {} KiB; memory only): {}",
+            asked.len(),
+            relay::PEER_TARGET,
+            relay::PEER_INTERVAL.as_secs(),
+            relay::PEER_TIMEOUT.as_millis(),
+            relay::PEER_MAX_BYTES / 1024,
+            asked.join(", ")
+        )
+    };
+    if !unasked.is_empty() {
+        line.push_str(&format!(
+            "; not asked (no environment): {}",
+            unasked.join(", ")
+        ));
+    }
+    line
 }
 
 /// `control`: read the instance's `start_id` with `status`, send one request,
