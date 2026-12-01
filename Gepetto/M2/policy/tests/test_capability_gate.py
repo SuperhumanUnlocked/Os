@@ -462,8 +462,10 @@ def test_startup_check_failure_is_one_warning_not_a_crash(env, caplog):
             manifest=MANIFEST,
         )
     assert isinstance(gate, CapabilityGate)
-    assert [r.getMessage() for r in caplog.records if r.name == cg.__name__] == [
-        "capability gate: grant declaration check unavailable: db gone"]
+    # One warning from the gate that carries the cause; its wording is not pinned.
+    warnings = [r for r in caplog.records if r.name == cg.__name__]
+    assert [r.levelno for r in warnings] == [logging.WARNING]
+    assert "db gone" in warnings[0].getMessage()
 
 
 # ---------------------------------------------------------------------------
@@ -555,9 +557,10 @@ def test_an_unreadable_declaration_fails_closed(env, caplog, declared, reason):
         )
     assert not gate.system_policy_available
     assert gate.system_policy_reason == reason
-    assert [r.getMessage() for r in caplog.records if r.name == cg.__name__] == [
-        f"capability gate: the store's system-permission declaration is unreadable ({reason}); "
-        "every capability is denied (fail closed)"]
+    # One warning from the gate that carries the served reason; its wording is not pinned.
+    warnings = [r for r in caplog.records if r.name == cg.__name__]
+    assert [r.levelno for r in warnings] == [logging.WARNING]
+    assert gate.system_policy_reason in warnings[0].getMessage()
     for client, action in ((A, "read"), ("internal_0", "read"), ("internal_0", "request_scan")):
         denial = gate.precheck(client, action, channel="http")
         assert isinstance(denial, GateDenial) and denial.reason is GateReason.CLUSTER_NOT_GRANTED
