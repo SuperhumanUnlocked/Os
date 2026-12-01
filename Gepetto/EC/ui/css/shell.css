@@ -166,6 +166,27 @@ body {
   font-size: var(--os-text-xs);
   line-height: 18px;
 }
+/* The bell's system warning marker (BL-194 WO-UI-G, PL): "!" in the most
+ * severe status colour (offline / failure, --os-status-offline, as the
+ * shared `.os-badge[data-status="offline"]`), outlined like the count's
+ * unknown look, at the glyph's other corner, so the amber count keeps its
+ * place and meaning. No motion; `hidden` wins (no display rule here). */
+.os-header-icon > .os-bell-marker {
+  position: absolute;
+  top: -3px;
+  left: -5px;
+  min-width: 18px;
+  border-radius: var(--os-r-full);
+  font-size: var(--os-text-xs);
+  font-weight: var(--os-font-weight-semibold);
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
+}
+.os-header-icon > .os-bell-marker[data-status="offline"] {
+  color: var(--os-status-offline);
+  box-shadow: inset 0 0 0 1px var(--os-status-offline);
+}
 
 /* --- popovers (§6.2: anchored upper-right, no curtain, no focus trap) -----
  * Layout only. The surface (plane, radius, shadow, padding) is the shared

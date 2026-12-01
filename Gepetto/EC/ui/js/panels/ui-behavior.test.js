@@ -4499,11 +4499,13 @@ test('WO-UI-F bell: one system warning entry, first, information only; repeated 
   assert.equal(entry.className, 'os-actions-item os-actions-warning');
   assert.equal(entry.children[0].textContent, UF_TEXT(UF_REASON), 'the served reason verbatim');
   assert.deepEqual([entry.children[1].className, entry.children[1].attributes['data-status'], entry.children[1].textContent],
-    ['os-actions-state os-badge', 'degraded', 'Warning']);
+    ['os-actions-state os-badge', 'offline', 'Warning']);   // WO-UI-G: the marker's status (was degraded)
   assert.equal(cvFind(entry, (n) => /^(button|a|input|select)$/i.test(n.tagName || n.tag || '')).length, 0,
     'no action, no dismissal');
   assert.equal(entry.attributes.tabindex, undefined, 'no new focus stop (the rows are none)');
-  assert.deepEqual(view(), withoutView, 'not counted: the pending line and the bell\'s name stay as they are');
+  // Not counted: the pending line and the pending part of the bell's name stay as they are; WO-UI-G
+  // adds only ", system warning" to the name (this pinned the whole name unchanged before).
+  assert.deepEqual(view(), [withoutView[0], withoutView[1].replace(/^Actions/, 'Actions, system warning')], 'not counted');
   summary.emit({ ...base, systemPolicy: { state: 'unknown', reason: UF_REASON, warning: true } });
   assert.equal(rows()[0][0], SYSTEM_WARNING_KEY, 'an unknown read keeps it');
   summary.emit({ ...base, systemPolicy: { state: 'available', reason: null, warning: false } });
@@ -4546,4 +4548,126 @@ test('WO-UI-F boot: the real summary reads GET /access/ops/clients on the Access
     assert.equal(warning().length, 0, 'the running service reports available: cleared');
     booted.app.dispose?.();
   });
+});
+
+// --- BL-194 WO-UI-G: the closed Actions bell marks a system warning ------------------
+
+test('WO-UI-G bell marker: "!" while a system warning entry exists, none for unknown or available; the row badge carries its status; name and title', async () => {
+  const { createShell, BELL_MARKER_ID } = await shellModule;
+  const page = shellPage();
+  const pending = { completeness: 'complete', text: '2', hidden: false };
+  const requests = { loaded: true, sources: { write: 'complete', session: 'complete' },
+    items: [{ id: 'w1', kind: 'write', state: 'pending', client: 'external_1', type: 'write', target: 'b.txt' }] };
+  const base = { ...SH_OK, pending, requests };
+  const summary = shellSummaryFake({ ...base, systemPolicy: { state: 'unknown', reason: null, warning: false } });
+  const shell = createShell({ doc: page.doc, storage: bootStorage(), statusSummary: summary, navigate: () => {} });
+  shell.mount();
+  const bell = page.byId('actions-trigger');
+  const marker = page.byId(BELL_MARKER_ID);
+  assert.equal(marker.parentNode, bell, 'inside the bell');
+  assert.deepEqual([marker.tagName, marker.className, marker.textContent, marker.attributes['aria-hidden'], marker.attributes.tabindex],
+    ['span', 'os-bell-marker', '!', 'true', undefined], 'text, not a control, no focus stop, hidden from the accessibility tree');
+  const name = () => [bell.attributes['aria-label'], bell.title];
+  const shown = () => !marker.hidden;
+  assert.equal(shown(), false, 'unknown at start: no marker');
+  assert.deepEqual(name(), ['Actions, 2 pending. Show actions', 'Actions']);
+  const up = { state: 'unavailable', reason: UF_REASON, warning: true };
+  summary.emit({ ...base, systemPolicy: up });
+  assert.equal(shown(), true);
+  assert.deepEqual(name(), ['Actions, system warning, 2 pending. Show actions', 'Actions, system warning']);
+  const badge = page.byId('actions-list').children[0].children[1];
+  assert.equal(marker.attributes['data-status'], 'offline', 'the most severe status (offline / failure)');
+  assert.equal(badge.attributes['data-status'], marker.attributes['data-status'], 'the closed and the open bell agree');
+  assert.equal(badge.textContent, 'Warning');
+  summary.emit({ ...base, systemPolicy: { state: 'unknown', reason: UF_REASON, warning: true } });
+  assert.equal(shown(), true, 'a kept warning keeps its marker');
+  summary.emit({ ...base, systemPolicy: { state: 'available', reason: null, warning: false } });
+  assert.equal(shown(), false, 'gone after a confirmed available');
+  assert.deepEqual(name(), ['Actions, 2 pending. Show actions', 'Actions'], 'exactly as without a warning');
+  summary.emit({ ...base, systemPolicy: { state: 'unknown', reason: null, warning: false } });
+  assert.equal(shown(), false, 'unknown: none');
+  summary.emit({ ...base, systemPolicy: up, pending: { completeness: 'complete', text: '0', hidden: true } });
+  assert.deepEqual(name(), ['Actions, system warning. Show actions', 'Actions, system warning'], 'no pending part');
+  summary.emit({ ...base, systemPolicy: { state: 'available', reason: null, warning: false },
+    pending: { completeness: 'complete', text: '0', hidden: true } });
+  assert.deepEqual(name(), ['Actions. Show actions', 'Actions']);
+  shell.dispose();
+});
+
+test('WO-UI-G boot: marker and pending count together; the count, its "?" look, the pending line and the rail count are identical with and without the marker', async () => {
+  const { bootWorkbench } = await entryModule;
+  const host = entryHost();
+  const page = shellPage();
+  host.document.body.appendChild(page.byId('os-shell'));
+  host.document.body.removeChild(host.tabs);
+  host.document.body.removeChild(host.content);
+  host.document.querySelector = (sel) => (sel === 'header.global-header' ? page.header : null);
+  host.routes['/access/health'] = [200, { status: 'healthy', service: 'Gepetto Access Service' }];
+  host.routes['/access/ops/pending'] = [200, ssWrites(2)];
+  host.routes['/access/ops/sessions/requests'] = [200, ssSessions(0)];
+  host.routes['/access/ops/clients'] = [200, ufPolicy(true)];
+  await withFetch((url, init) => host.fetch(url, init), async () => {
+    const booted = bootWorkbench({ host });
+    await booted.ready;
+    await settle();
+    const by = (id) => host.document.getElementById(id);
+    const marker = by('actions-warning-marker');
+    const railCount = () => cvFind(by('service-tabs'), (n) => /os-rail-count/.test(n.className))
+      .map((n) => [n.textContent, n.hidden, n.attributes['data-completeness']]);
+    const pendingView = () => {
+      const badge = by('pending-badge');
+      return [badge.textContent, badge.style.display, badge.attributes['data-completeness'], badge.title,
+        badge.parentNode === by('actions-trigger'), by('actions-summary').textContent, railCount()];
+    };
+    const every = (ms) => Array.from(host.intervals.values()).filter((t) => t.ms === ms);
+    const policy = async (answer) => { host.routes['/access/ops/clients'] = answer; every(30000)[0].fn(); await settle(); };
+    assert.equal(marker.hidden, true, 'available: no marker');
+    const without = pendingView();
+    assert.equal(without[0], '2');
+    assert.equal(without[1], 'inline', 'the count is shown');
+    assert.equal(railCount().length, 1);
+    await policy([200, ufPolicy(false)]);
+    assert.equal(marker.hidden, false, 'the marker beside the count');
+    assert.deepEqual(pendingView(), without, 'the count, the pending line and the rail count are unchanged');
+    host.routes['/access/ops/pending'] = [200, ssWrites(3)];   // the count repaints while the marker is shown
+    every(10000)[0].fn();
+    await settle();
+    assert.equal(marker.hidden, false);
+    assert.deepEqual(pendingView(), ['3', 'inline', 'complete', without[3], true, '3 pending requests.', [['3', false, 'complete']]],
+      'the count is the count, beside the marker');
+    assert.equal(by('actions-trigger').attributes['aria-label'], 'Actions, system warning, 3 pending. Show actions');
+    // The count's "?" look stays as it is beside the marker.
+    host.routes['/access/ops/pending'] = [500, { detail: 'down' }];
+    every(10000)[0].fn();
+    await settle();
+    const unknownWith = pendingView();
+    assert.equal(unknownWith[2], 'unknown');
+    await policy([200, ufPolicy(true)]);
+    assert.equal(marker.hidden, true, 'gone after a confirmed available');
+    assert.deepEqual(pendingView(), unknownWith, 'the "?" look identical without the marker');
+    await policy([503, { detail: 'down' }]);
+    assert.equal(marker.hidden, true, 'a failed read (unknown) shows none');
+    booted.app.dispose?.();
+  });
+});
+
+test('WO-UI-G marker CSS: the offline status token as the shared offline badge; beside the count\'s rule; tokens only, no motion', () => {
+  const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'css', name), 'utf8').replace(/\r\n/g, '\n');
+  const shellCss = read('shell.css');
+  const rule = (css, selector) => {
+    const at = css.indexOf(`${selector} {`);
+    assert.ok(at >= 0, `${selector} exists`);
+    return css.slice(at, css.indexOf('}', at) + 1);
+  };
+  const countAt = shellCss.indexOf('.os-header-icon > .os-count {');
+  const base = rule(shellCss, '.os-header-icon > .os-bell-marker');
+  const offline = rule(shellCss, '.os-header-icon > .os-bell-marker[data-status="offline"]');
+  assert.ok(countAt >= 0 && shellCss.indexOf('.os-header-icon > .os-bell-marker {') > countAt, 'with the bell\'s and the count\'s rules');
+  assert.match(offline, /color: var\(--os-status-offline\);/);
+  assert.match(rule(read('components.css'), '.os-badge[data-status="offline"]'), /color: var\(--os-status-offline\);/,
+    'the shared offline badge uses the same token');
+  for (const css of [base, offline]) {
+    assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(|!important|transition|animation|display:/i, 'tokens only, no motion, hidden wins');
+  }
+  assert.match(base, /left: -5px;/, 'the other corner than the count (right: -5px)');
 });
