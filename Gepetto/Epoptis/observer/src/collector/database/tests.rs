@@ -24,7 +24,8 @@ fn lane_root() -> PathBuf {
 /// Python shared by every stand-in: `A` holds the `--name value` arguments;
 /// `probe()` records what the child received; `document()` writes a result
 /// from the committed fixture for this run (root: the parent of the
-/// `GEPETTO_ROOT` bundle the Observer set).
+/// `GEPETTO_ROOT` bundle the Observer set, resolved as the real collector
+/// resolves its code root).
 const PRELUDE: &str = r#"import json, os, subprocess, sys, time
 from datetime import datetime, timezone
 A = {}
@@ -46,7 +47,7 @@ def document(status="EVALUATED", root=None, pad=0):
     d["status"] = status
     if status == "EVALUATED":
         d["binding"]["environment_id"] = A["--environment"]
-        d["binding"]["source_root"] = root or os.path.dirname(os.environ["GEPETTO_ROOT"])
+        d["binding"]["source_root"] = root or os.path.realpath(os.path.dirname(os.environ["GEPETTO_ROOT"]))
         for s in d["stores"]:
             s["observed_at"] = now()
     else:
@@ -64,10 +65,16 @@ def document(status="EVALUATED", root=None, pad=0):
 /// is [`PRELUDE`] + `main`, the fixture beside it and a persistence package.
 fn stand_in(main: &str) -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("launcher root");
+    stand_in_at(root.path(), main);
+    root
+}
+
+/// [`stand_in`] at `root`.
+fn stand_in_at(root: &Path, main: &str) {
     let lane = lane_root();
-    std::fs::create_dir_all(root.path().join(r".venv\Scripts")).unwrap();
+    std::fs::create_dir_all(root.join(r".venv\Scripts")).unwrap();
     for file in [r".venv\pyvenv.cfg", r".venv\Scripts\python.exe"] {
-        std::fs::copy(lane.join(file), root.path().join(file)).unwrap();
+        std::fs::copy(lane.join(file), root.join(file)).unwrap();
     }
     for package in [
         r"Gepetto",
@@ -75,13 +82,95 @@ fn stand_in(main: &str) -> tempfile::TempDir {
         SOURCE_DIRS[0],
         SOURCE_DIRS[1],
     ] {
-        std::fs::create_dir_all(root.path().join(package)).unwrap();
-        std::fs::write(root.path().join(package).join("__init__.py"), "").unwrap();
+        std::fs::create_dir_all(root.join(package)).unwrap();
+        std::fs::write(root.join(package).join("__init__.py"), "").unwrap();
     }
-    let package = root.path().join(SOURCE_DIRS[0]);
+    let package = root.join(SOURCE_DIRS[0]);
     std::fs::write(package.join("fixture.json"), DATABASE_FIXTURE).unwrap();
     std::fs::write(package.join("__main__.py"), format!("{PRELUDE}{main}\n")).unwrap();
-    root
+}
+
+/// A real directory junction (`mklink /J`, no elevation), removed on drop:
+/// `remove_dir` removes the link itself, never its target's content.
+struct Junction(PathBuf);
+
+impl Junction {
+    fn new(link: &Path, target: &Path) -> Self {
+        let junction = Self(link.to_path_buf());
+        junction.point(target);
+        junction
+    }
+
+    fn point(&self, target: &Path) {
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&self.0)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J {}", self.0.display());
+    }
+
+    fn repoint(&self, target: &Path) {
+        std::fs::remove_dir(&self.0).unwrap();
+        self.point(target);
+    }
+}
+
+impl Drop for Junction {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+/// A production-shaped layout under one scratch base: stand-in releases
+/// `releases\v1` and `releases\v2` (the same `main`), `current` a junction to
+/// `v1`, and production settings bound through `current`. The junction is
+/// declared first, so it is removed before its base.
+struct Production {
+    current: Junction,
+    base: tempfile::TempDir,
+    scratch: tempfile::TempDir,
+}
+
+impl Production {
+    fn new(main: &str) -> Self {
+        let base = tempfile::tempdir().expect("production base");
+        for release in ["v1", "v2"] {
+            stand_in_at(&base.path().join("releases").join(release), main);
+        }
+        let current = Junction::new(
+            &base.path().join("current"),
+            &base.path().join(r"releases\v1"),
+        );
+        Self {
+            current,
+            base,
+            scratch: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn release(&self, id: &str) -> PathBuf {
+        self.base.path().join("releases").join(id)
+    }
+
+    fn settings(&self) -> DatabaseSettings {
+        let root = &self.current.0;
+        DatabaseSettings {
+            launcher_root: root.clone(),
+            scratch_dir: self.scratch.path().to_path_buf(),
+            own: RootKey::Production,
+            own_root: root.clone(),
+            instance_dir: DatabaseSettings::instance_dir(
+                RootKey::Production,
+                root,
+                Some(&self.base.path().join("instance")),
+            ),
+            machine_config: self.base.path().join("observer.local.json"),
+            deadline: Duration::from_secs(60),
+        }
+    }
 }
 
 fn settings(launcher: &Path, scratch: &Path, deadline: Duration) -> DatabaseSettings {
@@ -123,6 +212,10 @@ fn start(collector: &mut DatabaseCollector) {
 
 fn run_to_end(collector: &mut DatabaseCollector, within: Duration) -> Outcome {
     start(collector);
+    outcome_within(collector, within)
+}
+
+fn outcome_within(collector: &mut DatabaseCollector, within: Duration) -> Outcome {
     let end = Instant::now() + within;
     while Instant::now() < end {
         if let Some(mut outcomes) = collector.poll(None) {
@@ -312,6 +405,128 @@ fn every_exit_is_read_with_its_document_or_rejected() {
             _ => panic!("{case}: {outcome:?}"),
         }
     }
+}
+
+/// Production bound through its `current` junction (BL-194a): the collector
+/// reports the resolved release directory, and it is accepted; a foreign root
+/// is rejected as before. Removing the junction leaves its target intact.
+#[test]
+fn a_production_root_through_its_pointer_is_accepted_and_a_foreign_one_rejected() {
+    for (case, main, accepted) in [
+        ("the resolved release", "document()\nsys.exit(0)", true),
+        (
+            "a foreign root",
+            "document(root=r'D:\\Elsewhere')\nsys.exit(0)",
+            false,
+        ),
+    ] {
+        let production = Production::new(main);
+        let mut collector = DatabaseCollector::new(production.settings());
+        let outcome = run_to_end(&mut collector, Duration::from_secs(60));
+        match (&outcome, accepted) {
+            (Outcome::Observed(facts), true) => {
+                assert_eq!(facts.database_rows.len(), 4, "{case}")
+            }
+            (Outcome::Unobserved(error), false) => {
+                assert_eq!(error.code, ObserverErrorCode::ResultRejected, "{case}");
+                assert!(
+                    error.detail.contains(r"at D:\Elsewhere is not"),
+                    "{case}: {}",
+                    error.detail
+                );
+            }
+            _ => panic!("{case}: {outcome:?}"),
+        }
+        let Production { current, base, .. } = production;
+        drop(current);
+        assert!(
+            base.path()
+                .join(r"releases\v1")
+                .join(SOURCE_DIRS[0])
+                .join("__main__.py")
+                .is_file(),
+            "{case}: the junction's removal left its target"
+        );
+    }
+}
+
+/// `current` repointed to another release between the launch and the
+/// evaluation: the result is rejected and the switch named, although the
+/// document names the release the run started in and both releases are
+/// identical (so the collector identity does not change).
+#[test]
+fn a_production_root_switched_during_the_run_rejects_the_result() {
+    let main = "document()\nwhile not os.path.exists(os.path.join(OUT, 'go')):\n    time.sleep(0.05)\nsys.exit(0)";
+    let production = Production::new(main);
+    let mut collector = DatabaseCollector::new(production.settings());
+    start(&mut collector);
+    let end = Instant::now() + Duration::from_secs(30);
+    let out = loop {
+        if let Ok(entries) = std::fs::read_dir(production.scratch.path())
+            && entries.count() > 0
+        {
+            let out = attempt_out(production.scratch.path());
+            if out.join(report::database::RESULT_FILE_NAME).is_file() {
+                break out;
+            }
+        }
+        assert!(
+            Instant::now() < end,
+            "the stand-in never wrote its document"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    production.current.repoint(&production.release("v2"));
+    std::fs::write(out.join("go"), "").unwrap();
+
+    match outcome_within(&mut collector, Duration::from_secs(60)) {
+        Outcome::Unobserved(error) => {
+            assert_eq!(error.code, ObserverErrorCode::ResultRejected, "{error:?}");
+            assert!(
+                error
+                    .detail
+                    .contains("the production root switched during the run")
+                    && error.detail.ends_with(r"releases\v2"),
+                "{}",
+                error.detail
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A lane root bound through a junction is refused at the launch, as the
+/// collector's `ALIAS` refuses it: nothing is started.
+#[test]
+fn a_lane_root_through_a_link_is_refused_at_the_launch() {
+    let base = tempfile::tempdir().unwrap();
+    stand_in_at(
+        &base.path().join("tree"),
+        "probe()\ndocument()\nsys.exit(0)",
+    );
+    let lane = Junction::new(&base.path().join("lane"), &base.path().join("tree"));
+    let scratch = tempfile::tempdir().unwrap();
+    let mut collector =
+        DatabaseCollector::new(settings(&lane.0, scratch.path(), Duration::from_secs(60)));
+
+    match run_to_end(&mut collector, Duration::from_secs(10)) {
+        Outcome::Unobserved(error) => {
+            assert_eq!(error.code, ObserverErrorCode::CollectionFailed, "{error:?}");
+            assert!(
+                error
+                    .detail
+                    .contains("a development root is bound through a link"),
+                "{}",
+                error.detail
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        std::fs::read_dir(scratch.path()).unwrap().count(),
+        0,
+        "no attempt was made"
+    );
 }
 
 fn alive(pids: &[u32]) -> Vec<u32> {

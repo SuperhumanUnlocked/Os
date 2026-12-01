@@ -1539,7 +1539,8 @@ fn control_recovery_is_the_only_way_out_of_a_pause() {
 const DATABASE_FIXTURE: &str = include_str!("../src/collector/fixtures/database-result.json");
 
 /// Python of the stand-in database collector: `probe()` records what the
-/// child received, `document()` writes a valid result from the fixture.
+/// child received, `document()` writes a valid result from the fixture, its
+/// source root resolved as the real collector resolves its code root.
 const DATABASE_PRELUDE: &str = r#"import json, os, subprocess, sys, time
 from datetime import datetime, timezone
 A = {}
@@ -1557,7 +1558,7 @@ def document():
     d = json.load(open(os.path.join(HERE, "fixture.json"), encoding="utf-8"))
     d["started_at"] = now()
     d["environment_id"] = d["binding"]["environment_id"] = A["--environment"]
-    d["binding"]["source_root"] = os.path.dirname(os.environ["GEPETTO_ROOT"])
+    d["binding"]["source_root"] = os.path.realpath(os.path.dirname(os.environ["GEPETTO_ROOT"]))
     for s in d["stores"]:
         s["observed_at"] = now()
         s["path"] = os.path.join(os.environ["GEPETTO_ROOT"], "var", "data", s["role"], s["role"] + ".db")
@@ -2164,6 +2165,68 @@ fn three_observers_exchange_their_own_database_observations() {
         assert_eq!(held, [env], "{id}");
     }
     drop(running);
+}
+
+/// A production Observer whose root is its `current` pointer, a real
+/// directory junction to a release directory (BL-194a): the stand-in reports
+/// the resolved release directory as its source root, and the own database
+/// subject is collected and shown OBSERVED. The junction is removed by the
+/// test (the link only).
+#[test]
+fn a_production_root_through_its_current_pointer_is_collected() {
+    let base = tempfile::tempdir().unwrap();
+    let built = own_lane(
+        &base.path().join("build"),
+        "probe()\ndocument()\nsys.exit(0)",
+    )
+    .0;
+    let release = base.path().join(r"prod\releases\v1");
+    std::fs::create_dir_all(release.parent().unwrap()).unwrap();
+    std::fs::rename(&built, &release).unwrap();
+    let current = base.path().join(r"prod\current");
+    let status = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&current)
+        .arg(&release)
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "mklink /J");
+    struct Unlink<'a>(&'a Path);
+    impl Drop for Unlink<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir(self.0);
+        }
+    }
+    let unlink = Unlink(&current);
+    let port = free_port();
+    let config = exchange_config(
+        base.path(),
+        [Some(&current), None, None],
+        &[("production", port, &current)],
+    );
+    let running = Running::start_as(&config, "production");
+
+    let subject = database_until(port, |s| {
+        s["last_success_at"].is_string() || !s["error"].is_null()
+    });
+    assert!(
+        subject["last_success_at"].is_string() && subject["error"].is_null(),
+        "{subject}"
+    );
+    let view = databases_until(port, Duration::from_secs(30), |view| {
+        environment_entry(view, "production")["state"] == "OBSERVED"
+    });
+    assert_eq!(environment_entry(&view, "production")["source"], "own");
+
+    drop(running);
+    drop(unlink);
+    assert!(
+        release
+            .join(r"Gepetto\Epoptis\database_reporting\__main__.py")
+            .is_file(),
+        "removing the junction left its target"
+    );
 }
 
 /// Two Observers relay each other; once one stops, the other's entry for it

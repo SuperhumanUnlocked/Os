@@ -591,7 +591,10 @@ pub mod database {
     pub struct Expected<'a> {
         /// The environment id passed to `--environment`.
         pub environment_id: &'a str,
-        /// The target root: the binding's source root must be it.
+        /// The target root as the Observer resolved it at the launch
+        /// (`database::resolve_root`): the binding's source root, the code root
+        /// the collector resolved, must be it. Production reaches it through
+        /// its `current` pointer; a development root is its own spelling.
         pub root: &'a str,
         pub started: Timestamp,
         pub finished: Timestamp,
@@ -648,7 +651,7 @@ pub mod database {
                     return Err("EVALUATED needs stores and no refusal or failure".into());
                 }
                 if binding.environment_id != expected.environment_id
-                    || same_path(&binding.source_root) != same_path(expected.root)
+                    || !same_root(&binding.source_root, expected.root)
                 {
                     return Err(format!(
                         "binding {:?} at {} is not {:?} at {}",
@@ -697,6 +700,12 @@ pub mod database {
             }
         }
         Ok(document)
+    }
+
+    /// Whether two spellings name the same path (separators, a trailing
+    /// separator and case ignored); no resolution.
+    pub fn same_root(a: &str, b: &str) -> bool {
+        same_path(a) == same_path(b)
     }
 
     /// The binding a facts set was observed under, as one comparable text.

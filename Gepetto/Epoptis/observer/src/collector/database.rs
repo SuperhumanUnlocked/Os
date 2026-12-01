@@ -20,6 +20,14 @@
 //!   Observer's configuration: nothing ambient can point the child at another
 //!   bundle or another instance's `runtime.local.json` (and so another state
 //!   root). The child's inventory refuses a root that is not its own code.
+//! - **Own root** ([`resolve_root`]): resolved at the launch and kept for the
+//!   run. The collector reports the code root it resolved, so the binding is
+//!   compared with this resolution, not with the configured spelling.
+//!   Production is bound through its `current` pointer by release design: at
+//!   the evaluation it is resolved again, and a different directory (another
+//!   release) rejects the result. A development root must already be its own
+//!   resolved spelling: one bound through a link is refused at the launch, as
+//!   the collector's `ALIAS` refuses it.
 //! - **Result**: `database-result.json` is read whenever it was written (exit
 //!   0, 3 or 4), its exit and status must agree, and it is validated by
 //!   [`report::database::parse`]; a collector or interpreter source that
@@ -169,6 +177,21 @@ pub fn identity(launcher_root: &Path) -> String {
     format!("fnv1a64:{hash:016x}")
 }
 
+/// The directory `root` resolves to (links followed), without the `\\?\`
+/// verbatim prefix `canonicalize` adds (`\\?\UNC\` becomes `\\`).
+pub fn resolve_root(root: &Path) -> Result<String, String> {
+    let resolved = std::fs::canonicalize(root)
+        .map_err(|e| format!("the own root {} does not resolve: {e}", root.display()))?;
+    let text = resolved.display().to_string();
+    Ok(match text.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => rest.to_string(),
+        },
+        None => text,
+    })
+}
+
 struct Running {
     key: SubjectKey,
     attempt: PathBuf,
@@ -176,6 +199,8 @@ struct Running {
     started: Timestamp,
     started_at: Instant,
     identity: String,
+    /// The own root as resolved at the launch ([`resolve_root`]).
+    resolved_root: String,
 }
 
 pub struct DatabaseCollector {
@@ -242,6 +267,16 @@ impl DatabaseCollector {
                 "{key} is not this instance's database subject ({own}); nothing started"
             ));
         }
+        let resolved_root = resolve_root(&self.settings.own_root)?;
+        if self.settings.own != RootKey::Production {
+            let configured = self.settings.own_root.display().to_string();
+            if !report::database::same_root(&resolved_root, &configured) {
+                return Err(format!(
+                    "a development root is bound through a link: {configured} resolves to \
+                     {resolved_root}; nothing started"
+                ));
+            }
+        }
         let attempt = self
             .settings
             .scratch_dir
@@ -288,6 +323,7 @@ impl DatabaseCollector {
             started,
             started_at: Instant::now(),
             identity,
+            resolved_root,
         });
         Ok(())
     }
@@ -297,6 +333,27 @@ impl DatabaseCollector {
         let now = Timestamp::now();
         let fail =
             |code, detail: String| Outcome::Unobserved(ObserverError::new(code, detail, now));
+        // Production's `current` resolving elsewhere now means another release
+        // than the one launched: checked first, because the switch also
+        // explains any identity change it causes.
+        if self.settings.own == RootKey::Production {
+            let switched = match resolve_root(&self.settings.own_root) {
+                Ok(again) if report::database::same_root(&again, &running.resolved_root) => None,
+                Ok(again) => Some(again),
+                Err(reason) => Some(reason),
+            };
+            if let Some(now_at) = switched {
+                return fail(
+                    ObserverErrorCode::ResultRejected,
+                    format!(
+                        "the production root switched during the run: {} resolved to {} at the \
+                         launch, now {now_at}",
+                        self.settings.own_root.display(),
+                        running.resolved_root
+                    ),
+                );
+            }
+        }
         let after = identity(&self.settings.launcher_root);
         if after != running.identity {
             return fail(
@@ -361,10 +418,9 @@ impl DatabaseCollector {
                 );
             }
         };
-        let root = self.settings.own_root.display().to_string();
         let expected = report::database::Expected {
             environment_id: self.settings.own.as_str(),
-            root: &root,
+            root: &running.resolved_root,
             started: running.started,
             finished: now,
         };
