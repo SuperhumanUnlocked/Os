@@ -6,7 +6,8 @@ gate (``operation_router.identity``). Source: MK/governance.db — mk_store
 (read), GovernanceTooling (write, audited with the caller as actor). What can
 be granted is the gate's declaration (``operation_router.grant_vocabulary``),
 so a request naming an undeclared cluster/kind or an unknown mode is a 400
-before any write.
+before any write. The list also carries the gate's system policy state
+(``operation_router.system_policy``, BL-194 B0-3), read only.
 """
 
 from fastapi import APIRouter, Request
@@ -22,6 +23,7 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
     GovernanceGrantUpdateResponse,
     GrantChangeEcho,
     GrantVocabularyDTO,
+    SystemPolicyDTO,
     WorkspaceRootChangePreviewResponse,
     WorkspaceRootChangeResponse,
     WorkspaceRootChangeResult,
@@ -144,7 +146,9 @@ async def get_client_settings(request: Request):
     the declared clusters/kinds and grant modes the UI renders from;
     ``session_ttl`` the validity of an approved session, read from the
     AccessService's SessionManager -- the one instance that issues sessions
-    and that the capability gate checks them with.
+    and that the capability gate checks them with; ``system_policy`` the
+    gate's system policy state and system-managed clusters (fail closed:
+    unavailable with the gate's reason, no permission in effect).
     """
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
@@ -163,6 +167,9 @@ async def get_client_settings(request: Request):
             modes=list(vocabulary["modes"]),
         ),
         session_ttl=session_ttl_text(svc.session_manager.timeout_delta),
+        system_policy=SystemPolicyDTO.model_validate(
+            request.app.state.operation_router.system_policy()
+        ),
     )
 
 

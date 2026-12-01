@@ -109,6 +109,8 @@ A grant change reaches an MCP tool list only when the client reconnects (new ada
 
 **Grant vocabulary.** `grant_vocabulary()` lists every declared cluster except a system cluster, which is policy and not grantable. The catalog view (`clusters()`, `declared_kinds`, the descriptors) stays complete.
 
+**Policy state, read only** (BL-194 B0-3). `system_policy_available`, `system_policy_reason` and `projection.system_grants` are read by `flow.OperationRouter.system_policy()` for GET `/ops/clients` (`system_policy`); the gate gains no accessor and decides nothing for it. Unavailable: the reason is the same text the composition warning logs; no permission is listed as effective.
+
 ---
 
 ## Catalog `special` vs adapter `EXPLICIT_HANDLERS`

@@ -135,7 +135,7 @@ Refusal bodies are fixed (`{"error":"unauthorized"|"forbidden"|"not_found"|"meth
 | `/ops/sessions/requests/approve` | POST | Ops authz | Approve session request → create session |
 | `/ops/sessions/requests/deny` | POST | Ops authz | Deny session request |
 | `/ops/sessions/self/poll` | GET | **Worker-self** (worker_authorized, NOT Ops authz) | Worker polls its OWN read-session status; anchor server-derived (Anti-IDOR) |
-| `/ops/clients` | GET | Ops authz | List every slot row in `governance.db` (reserved/empty ones included) with its grants, plus the grant vocabulary (declared clusters/kinds, modes) and the session TTL |
+| `/ops/clients` | GET | Ops authz | List every slot row in `governance.db` (reserved/empty ones included) with its grants, plus the grant vocabulary (declared clusters/kinds, modes), the session TTL and `system_policy` (BL-194 B0-3: the gate's system policy state, read only; see Observer control, Permission) |
 | `/ops/clients/{slot_id}/grants` | PUT | Ops authz | Set one grant `{cluster, kind, mode}` (400 on an undeclared pair or unknown mode) |
 | `/ops/clients/{slot_id}/grants/{cluster}/{kind}` | DELETE | Ops authz | Revoke one grant (idempotent; every slot's grants are revocable, `internal_0` included) |
 | `/ops/clients/{slot_id}/workspace_root` | PUT | Ops authz | Change per-client workspace root |
@@ -362,6 +362,7 @@ The Os page reaches the Observer only through S1, never through `/m2` and never 
 - **Composition** (`adapters/http_adapter.compose_http_router`): the HTTP composition registers the executor (Caddy port from the typed config) and injects its kinds (`ACTION_KINDS`: one kind per action, `request_scan` and `configure_schedule`) through `OperationRouter.compose(..., extra_action_kinds=)`. The MCP composition gets neither, so MCP decides these actions `unknown_action`.
 - **Exposure:** the catalog entries are on no channel (MCP and Worker: `not-exposed`) and have no fileops route; HTTP exposure is `operator-route`.
 - **Permission:** `observer_control` is an MK system permission (BL-194): `internal_0` may run `request_scan` and `configure_schedule` (`auto`) on the HTTP channel. The gate decides from the MK declaration only. A stored `clients.grants` entry, such as the one the seed still writes, neither allows nor denies. The cluster is not in `grant_vocabulary`, so `/ops/clients` grant writes for it answer 400 `undeclared_cluster`.
+- **Served policy state** (BL-194 B0-3): GET `/ops/clients` carries `system_policy` (`SystemPolicyDTO`, `dtos/ui/governance.py`): `{available, reason, permissions[{cluster, holder, channel, kinds: {kind: mode}}]}`, filled from `OperationRouter.system_policy()` (the gate's own state, no store read). Available: `reason` `null` and one entry per system cluster in cluster order (today `observer_control`, `internal_0`, `http`, `{configure_schedule: auto, request_scan: auto}`), equal to the MK declaration (`tests/test_observer_control_governed.py` `test_ops_clients_serves_the_system_policy_of_the_mk_declaration`). Unreadable or invalid declaration (an empty one included): `available` false, `reason` the gate's failed check (the text it logs at composition), `permissions` empty; the DTO refuses any other combination (`test_ops_clients_shows_the_fail_closed_policy_with_the_gate_reason`). `clients[].grants` stays the raw stored row (an inert `observer_control` entry included); the UI renders grant groups from `grant_vocabulary` only. `internal_0` is served `visible_in_ui: false`.
 
 **The executor** (`observer_control_executor.py`, `ObserverControlExecutor`):
 
@@ -490,7 +491,7 @@ Gepetto/EC/file_service/                # S1: File Operations
 │   └── http_endpoints_ops_observer.py  # /ops/observer/* (2 endpoints: request-scan, configure-schedule; BL-192 AP-6b)
 ├── dtos/
 │   └── ui/
-│       ├── governance.py               # GovernanceClientDTO + GrantVocabularyDTO + GrantChangeEcho + response wrappers for /ops/clients/*
+│       ├── governance.py               # GovernanceClientDTO + GrantVocabularyDTO + SystemPolicyDTO/SystemPermissionDTO + GrantChangeEcho + response wrappers for /ops/clients/*
 │       ├── observer.py                 # ObserverActionResponse for /ops/observer/*
 │       └── sessions.py                 # PendingRequestDTO + ActiveSessionDTO + 11 response wrappers for /ops/pending/* and /ops/sessions/*
 ├── config/

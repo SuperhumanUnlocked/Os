@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-194 WO-UI-A (uiBuild `2026-12-01.1`)
+**Describes Code Version:** BL-194 WO-UI-B (uiBuild `2026-12-01.2`)
 **Last Updated:** 2026-12-01
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-12-01.1` (since BL-194 WO-UI-A; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-12-01.2` (since BL-194 WO-UI-B; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -245,7 +245,34 @@ operations by their original client/pair, never by current selection. Selection
 does not cancel, repeat or redirect work. Grant pending/outcome state survives
 selection/re-entry; newer settings reads and operation revisions fence stale results.
 Root Apply requires the current matching preview; edited, obsolete or closed previews
-cannot enable another target. Late successful root/revoke operations re-read through
+cannot enable another target.
+
+**System-managed permissions** (BL-194 B0-3, WO-UI-B). GET `/ops/clients` serves
+`system_policy` `{available, reason, permissions[{cluster, holder, channel, kinds}]}`,
+the capability gate's state from the MK declaration; the page states no declaration
+of its own. `refreshClientSettings` keeps it and `renderSystemPolicy` fills
+`section#governance-system-policy.gov-system-policy` inside Client Approval Settings,
+above the client list, read only (no control), from the pure `systemPolicyView`:
+- available: `h4` "System-managed permissions", `os-meta` "Set by the system policy,
+  not granted in Governance: these permissions cannot be changed here.", and a
+  `table.os-table.os-compact` Cluster | Holder | Actions | Mode | Channel, one row per
+  permission (actions: the declared kinds, which for `observer_control` are its
+  actions; mode through `GRANT_MODE_LABELS`, e.g. `Auto`; channel as served);
+- unavailable: `os-callout[data-status=offline]`, role status: "**System policy
+  unavailable**: <served reason>. Every capability grant is refused until the system
+  policy is repaired; no cluster can be granted here meanwhile." No table: no
+  permission is listed as effective, and the then empty grant editor is explained;
+- not reported (an older server without the field): `os-callout[data-status=stale]`
+  "System policy state not reported by the Access Service."; the rest of the page works;
+- a failed settings read hides the block (no stale state).
+
+`renderGrantGroups` draws groups from `grant_vocabulary` only and skips every cluster
+the served policy names (`systemClusters`), so no system cluster and no inert stored
+`observer_control` grant of a client is ever rendered; `internal_0` is served
+`visible_in_ui: false` and is never a settings client. The texts are the exported
+`SYSTEM_POLICY_*` constants of `governance-view.js`; `css/governance.css` only lays
+the block out (`.gov-system-policy`, its `hidden` rule stronger than display). Pinned
+by `js/panels/reconcile-pending.test.js` ("B0-3 system policy: …"). Late successful root/revoke operations re-read through
 the current activation; disposed views perform no late DOM work. Feedback retains
 its existing bounded lifetime. Shared pending/runtime owners and backend policy do
 not change.
@@ -739,8 +766,10 @@ cluster `observer_control`).
     channel `http`); the gate decides it from that declaration alone, so no
     text advises a Governance grant (WO-UI-A). `unsupported_action` cannot
     arise for it (the declared mode is always `auto`) and has no text of its
-    own. The reason of a system-policy refusal is served and shown in
-    Governance by a later WO; this view adds no explanation panel.
+    own. The system policy state and, when it is unavailable, its reason are
+    served on GET `/ops/clients` and shown in Governance's read-only block
+    "System-managed permissions" (WO-UI-B; §6 "Governance activity and selected-client settings"); this view adds no
+    explanation panel.
 
     After QUEUED or RECOVERED the read loop moves to its fast interval at
     once (`guards-poller.js` `hurry`); after SCHEDULED `/schedule` is read on
@@ -749,7 +778,9 @@ cluster `observer_control`).
   vocabulary omits every system-managed cluster, so the editor draws no group
   for it. The former auto-only rule (`AUTO_ONLY_CLUSTERS`) is removed
   (WO-UI-A); `grantModeOptions` (`js/views/governance/governance-view.js`)
-  offers `Not granted` and every vocabulary mode for every cluster.
+  offers `Not granted` and every vocabulary mode for every cluster. The
+  cluster appears read only in Governance's "System-managed permissions"
+  block, from the served `system_policy` (WO-UI-B; §6 "Governance activity and selected-client settings").
 - **Status badges** (PL rulings, `guards-model.js` `STATUS`; word + shape +
   colour, never green for unknown or outdated):
 

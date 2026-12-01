@@ -1429,3 +1429,86 @@ test('AP-X-1 I3 (F185-35): without a platform the view reads no global: Access i
     delete globalThis.lastAccessStatus;
   }
 });
+
+// --- BL-194 B0-3: system-managed permissions, served and shown read only ----------
+
+const SYSTEM_POLICY = {
+  available: true,
+  reason: null,
+  permissions: [{ cluster: 'observer_control', holder: 'internal_0', channel: 'http',
+    kinds: { configure_schedule: 'auto', request_scan: 'auto' } }],
+};
+const POLICY_REASON = 'the declaration declares no system permission';
+
+function systemPolicySettings(policy, overrides = {}) {
+  const settings = grantSettings(overrides);
+  // An inert stored observer_control grant on the visible client and on internal_0.
+  settings.clients[0].grants = { ...settings.clients[0].grants, observer_control: { request_scan: 'auto' } };
+  settings.clients[1].grants = { observer_control: { request_scan: 'auto', configure_schedule: 'auto' } };
+  if (policy !== undefined) settings.system_policy = policy;
+  return settings;
+}
+
+async function renderedSystemPolicy(settings) {
+  const { f, html } = await renderedGrantSettings(settings);
+  const block = f.byId('governance-system-policy');
+  return { f, html, block, blockHtml: block.innerHTML };
+}
+
+test('B0-3 system policy: a pure view of the served field (available, unavailable, not reported)', async () => {
+  const { systemPolicyView, systemClusters } = await governanceView;
+  assert.deepStrictEqual(systemPolicyView(SYSTEM_POLICY), { state: 'available', reason: null, rows: [{
+    cluster: 'observer_control', holder: 'internal_0', actions: 'configure_schedule, request_scan',
+    mode: 'Auto', channel: 'http' }] });
+  assert.deepStrictEqual(systemPolicyView({ available: false, reason: POLICY_REASON, permissions: [] }),
+    { state: 'unavailable', reason: POLICY_REASON, rows: [] });
+  assert.deepStrictEqual(systemPolicyView({ available: false, reason: POLICY_REASON,
+    permissions: SYSTEM_POLICY.permissions }).rows, [], 'unavailable: no permission is in effect');
+  for (const absent of [undefined, null, {}, { permissions: [] }]) {
+    assert.strictEqual(systemPolicyView(absent).state, 'not_reported');
+  }
+  assert.deepStrictEqual([...systemClusters(SYSTEM_POLICY)], ['observer_control']);
+  assert.deepStrictEqual([...systemClusters({ available: false, reason: 'x', permissions: [] })], []);
+});
+
+test('B0-3 system policy: a read-only block names cluster, holder, actions, mode and channel; no edit control; no system cluster or inert grant in the editor', async () => {
+  const { blockHtml, block, html } = await renderedSystemPolicy(systemPolicySettings(SYSTEM_POLICY, {
+    // Even a vocabulary naming the system cluster never makes it a grant group.
+    grant_vocabulary: { clusters: { file_access: ['read', 'write'], observer_control: ['request_scan'] },
+      modes: ['auto', 'session', 'confirmation'] },
+  }));
+  assert.strictEqual(block.hidden, false);
+  assert.match(blockHtml, /<h4 id="governance-system-policy-title">System-managed permissions<\/h4>/);
+  assert.match(blockHtml, /<p class="os-meta">Set by the system policy, not granted in Governance: these permissions cannot be changed here\.<\/p>/);
+  assert.match(blockHtml, /<table class="os-table os-compact"><thead><tr><th scope="col">Cluster<\/th><th scope="col">Holder<\/th><th scope="col">Actions<\/th><th scope="col">Mode<\/th><th scope="col">Channel<\/th><\/tr><\/thead>/);
+  assert.match(blockHtml, /<tr data-system-cluster="observer_control"><td><code>observer_control<\/code><\/td><td><code>internal_0<\/code><\/td><td>configure_schedule, request_scan<\/td><td>Auto<\/td><td>http<\/td><\/tr>/);
+  assert.doesNotMatch(blockHtml, /<select|<input|<button|data-cluster|grant-mode/, 'read only: no edit control');
+  // The grant editor: file_access only; no system cluster, no inert stored grant.
+  assert.strictEqual(count(html, /class="gov-cluster os-disclosure"/g), 1);
+  assert.doesNotMatch(html, /observer_control/, 'no system cluster and no inert observer_control grant rendered');
+  // internal_0 (visible_in_ui false, as GET /ops/clients serves it) is never a settings client.
+  assert.doesNotMatch(html, /internal_0/);
+});
+
+test('B0-3 system policy unavailable: the state and the reason prominently; every grant refused until repaired; the empty editor is explained', async () => {
+  const { blockHtml, html } = await renderedSystemPolicy(systemPolicySettings(
+    { available: false, reason: POLICY_REASON, permissions: [] },
+    { grant_vocabulary: { clusters: {}, modes: ['auto', 'session', 'confirmation'] } }));
+  assert.match(blockHtml, new RegExp('<p class="os-callout gov-system-policy-unavailable" data-status="offline" role="status">'
+    + '<strong>System policy unavailable</strong>: the declaration declares no system permission\. '
+    + 'Every capability grant is refused until the system policy is repaired; no cluster can be granted here meanwhile\.</p>'));
+  assert.doesNotMatch(blockHtml, /<table|<select|<button/, 'no permission listed as effective, no control');
+  assert.strictEqual(count(html, /class="gov-cluster os-disclosure"/g), 0, 'the grant editor is empty');
+  assert.match(html, /data-slot="external_1"/, 'the client settings still render');
+});
+
+test('B0-3 system policy not reported by an older server: the page works and says so; a failed read hides the block', async () => {
+  const { f, blockHtml, html } = await renderedSystemPolicy(systemPolicySettings(undefined));
+  assert.match(blockHtml, /<p class="os-callout" data-status="stale">System policy state not reported by the Access Service\.<\/p>/);
+  assert.match(html, /data-slot="external_1"/);
+  assert.strictEqual(count(html, /class="gov-cluster os-disclosure"/g), 2, 'the grant editor works as before');
+  f.client.getClientSettings = async () => { throw new Error('offline'); };
+  refreshGovernanceClients(f);
+  await govSettle();
+  assert.strictEqual(f.byId('governance-system-policy').hidden, true, 'no stale policy state after a failed read');
+});
