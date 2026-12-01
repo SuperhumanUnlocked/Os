@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-194 WO-UI-G (uiBuild `2026-12-01.8`)
+**Describes Code Version:** BL-194 WO-SP-1 (uiBuild `2026-12-01.9`)
 **Last Updated:** 2026-12-01
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-12-01.8` (since BL-194 WO-UI-G; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-12-01.9` (since BL-194 WO-SP-1; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -314,18 +314,21 @@ selection/re-entry; newer settings reads and operation revisions fence stale res
 Root Apply requires the current matching preview; edited, obsolete or closed previews
 cannot enable another target.
 
-**System clusters** (BL-194 B0-3; WO-UI-E). GET `/ops/clients` serves
-`system_policy` `{available, reason, permissions[{cluster, holder, channel, kinds}]}`.
+**System clusters** (BL-194 B0-3; WO-UI-E; WO-SP-1). GET `/ops/clients` serves
+`system_policy` `{available, reason}` (read only by the Actions bell, §6 "Actions
+bell"); the system clusters themselves are not served.
 Governance shows nothing about system permissions, in no case (PL, WO-UI-E: the
 WO-UI-B block "System-managed permissions" is removed): no block, no notice, also
 when the policy is unavailable (then every grant is refused and the grant editor is
 empty); with an available policy, or a response without the field, Client Approval
-Settings render as before WO-UI-B. `refreshClientSettings` keeps the field only for
-`renderGrantGroups`, which draws groups from `grant_vocabulary` and skips every
-cluster an available policy names (`systemClusters`), so no system cluster and no
+Settings render as before WO-UI-B. Governance does not read `system_policy`:
+`renderGrantGroups` draws groups from `grant_vocabulary` alone, which the gate
+serves without any system cluster (`M2/policy/capability_gate.py`
+`grantable_clusters`), and grants only for its pairs, so no system cluster and no
 inert stored `observer_control` grant of a client is ever rendered; `internal_0` is
 served `visible_in_ui: false` and is never a settings client. Pinned by
-`js/panels/reconcile-pending.test.js` ("B0-3 system clusters: …", "WO-UI-E …"). Late successful root/revoke operations re-read through
+`js/panels/reconcile-pending.test.js` ("WO-UI-E …"). The view's code is again the one
+before WO-UI-B (`systemClusters` removed, WO-SP-1). Late successful root/revoke operations re-read through
 the current activation; disposed views perform no late DOM work. Feedback retains
 its existing bounded lifetime. Shared pending/runtime owners and backend policy do
 not change.

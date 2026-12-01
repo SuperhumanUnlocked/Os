@@ -183,70 +183,33 @@ class GrantVocabularyDTO(BaseModel):
     modes: List[str]
 
 
-class SystemPermissionDTO(BaseModel):
-    """One system-managed cluster as the capability gate holds it from the MK
-    declaration (``system_permissions``): its one holder, its kinds with
-    their modes (``{kind: mode}``, always ``auto``; for ``observer_control``
-    each kind is the action of the same name) and the one channel it is
-    exercised on. Policy, not a grant: no Governance path changes it."""
-
-    model_config = ConfigDict(
-        extra="forbid",
-        json_schema_extra={
-            "examples": [
-                {
-                    "cluster": "observer_control",
-                    "holder": "internal_0",
-                    "channel": "http",
-                    "kinds": {"configure_schedule": "auto", "request_scan": "auto"},
-                }
-            ]
-        },
-    )
-
-    cluster: str
-    holder: str
-    channel: str
-    kinds: Dict[str, str]
-
-
 class SystemPolicyDTO(BaseModel):
     """The system policy state of the capability gate (BL-194 B0-3), served
     read only on GET /ops/clients: ``available`` -- the MK declaration was
     readable; ``reason`` -- the failed check when it was not (the text the
-    gate logs at composition), else ``None``; ``permissions`` -- the
-    system-managed clusters in effect. Fail closed: unavailable means every
-    capability is denied and no permission is in effect, so ``permissions``
-    is then empty and ``reason`` is set."""
+    gate logs at composition), else ``None``. Fail closed: unavailable means
+    every capability is denied, and then ``reason`` is set. The
+    system-managed clusters are not served (WO-SP-1)."""
 
     model_config = ConfigDict(
         extra="forbid",
         json_schema_extra={
             "examples": [
-                {
-                    "available": True,
-                    "reason": None,
-                    "permissions": [SystemPermissionDTO.model_config["json_schema_extra"]["examples"][0]],
-                },
-                {
-                    "available": False,
-                    "reason": "the declaration declares no system permission",
-                    "permissions": [],
-                },
+                {"available": True, "reason": None},
+                {"available": False, "reason": "the declaration declares no system permission"},
             ]
         },
     )
 
     available: bool
     reason: Optional[str]
-    permissions: List[SystemPermissionDTO]
 
     @model_validator(mode="after")
     def _fail_closed(self) -> "SystemPolicyDTO":
         if self.available and self.reason is not None:
             raise ValueError("an available system policy carries no reason")
-        if not self.available and (not self.reason or self.permissions):
-            raise ValueError("an unavailable system policy names its reason and no permission")
+        if not self.available and not self.reason:
+            raise ValueError("an unavailable system policy names its reason")
         return self
 
 
@@ -295,9 +258,9 @@ class GovernanceClientListResponse(BaseModel):
     issues the sessions. The UI interpolates it into the grant-mode
     explanation and never states a validity of its own.
 
-    ``system_policy`` (BL-194 B0-3) is the gate's system policy state and the
-    system-managed clusters it holds (``SystemPolicyDTO``); the UI shows it
-    read only and never states a declaration of its own."""
+    ``system_policy`` (BL-194 B0-3) is the gate's system policy state
+    (``SystemPolicyDTO``: available, reason); the UI's Actions bell warns
+    while it is unavailable."""
 
     model_config = ConfigDict(extra="forbid")
 

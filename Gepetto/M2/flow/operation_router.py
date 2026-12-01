@@ -434,32 +434,16 @@ class OperationRouter:
         return self._gate.grant_vocabulary()
 
     def system_policy(self) -> dict[str, Any]:
-        """The gate's system policy, read only (BL-194 B0-3; ops grant
-        surface): ``available`` (the MK declaration was readable),
+        """The gate's system policy state, read only (BL-194 B0-3; ops grant
+        surface): ``available`` (the MK declaration was readable) and
         ``reason`` (the failed check when it was not, the text the gate logs
-        at composition; ``None`` otherwise) and ``permissions``, one entry
-        per system-managed cluster in cluster order: ``cluster``,
-        ``holder``, ``channel`` and ``kinds`` (``{kind: mode}`` in kind
-        order), exactly as the gate holds them. Fail closed: with the
-        declaration unreadable no permission is listed as effective. Reads
-        the gate's state only -- no store read, no decision."""
-        grants = self._gate.projection.system_grants
-        if grants is None:
-            return {"available": False, "reason": self._gate.system_policy_reason,
-                    "permissions": []}
-        return {
-            "available": True,
-            "reason": None,
-            "permissions": [
-                {
-                    "cluster": cluster,
-                    "holder": grant.holder,
-                    "channel": grant.channel,
-                    "kinds": {kind: grant.kinds[kind] for kind in sorted(grant.kinds)},
-                }
-                for cluster, grant in sorted(grants.items())
-            ],
-        }
+        at composition; ``None`` otherwise). Fail closed: unavailable means
+        every capability is denied. The system-managed clusters themselves
+        are not served (WO-SP-1: no consumer; they are never displayed).
+        Reads the gate's state only -- no store read, no decision."""
+        if not self._gate.system_policy_available:
+            return {"available": False, "reason": self._gate.system_policy_reason}
+        return {"available": True, "reason": None}
 
     def authorize_poll(self, client_id: str, request_id: str) -> Any:
         """A poll of a pending request re-enters the gate (ownership + the

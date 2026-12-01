@@ -167,30 +167,18 @@ _OPS = {"X-Access-Client-Id": "internal_0"}
 
 
 def test_ops_clients_serves_the_system_policy_of_the_mk_declaration(tmp_path):
-    """BL-194 B0-3: GET /ops/clients serves the gate's system policy state,
-    equal to MK's own declaration as the real S1 composition holds it; the
-    grant vocabulary still omits the system cluster; internal_0's inert
-    stored entry stays raw data on its client row (the UI renders grants from
-    the vocabulary only), and internal_0 is not visible in the UI."""
+    """BL-194 B0-3 / WO-SP-1: GET /ops/clients serves the gate's system
+    policy state as the real S1 composition holds it from MK's declaration,
+    ``{available, reason}`` only (no system cluster listed); the grant
+    vocabulary omits the system cluster; internal_0's inert stored entry
+    stays raw data on its client row (the UI renders grants from the
+    vocabulary only), and internal_0 is not visible in the UI."""
     world = World(tmp_path)
     response = world.http.get("/ops/clients", headers=_OPS)
     assert response.status_code == 200
     body = response.json()
-    declared = MKStore(world.gov).code_declared_system_permissions()
-    assert body["system_policy"] == {
-        "available": True,
-        "reason": None,
-        "permissions": [
-            {"cluster": p.cluster, "holder": p.holder, "channel": p.channel,
-             "kinds": dict(sorted(p.kinds.items()))}
-            for p in sorted(declared, key=lambda p: p.cluster)
-        ],
-    }
-    # The concept's facts (B0-D1), through the same composition.
-    assert body["system_policy"]["permissions"] == [{
-        "cluster": "observer_control", "holder": "internal_0", "channel": "http",
-        "kinds": {"configure_schedule": "auto", "request_scan": "auto"},
-    }]
+    assert MKStore(world.gov).code_declared_system_permissions(), "the declaration is readable"
+    assert body["system_policy"] == {"available": True, "reason": None}
     assert "observer_control" not in body["grant_vocabulary"]["clusters"]
     internal_0 = next(c for c in body["clients"] if c["client_id"] == "internal_0")
     assert internal_0["visible_in_ui"] is False, "the system client is never a settings client"
@@ -204,8 +192,8 @@ def test_ops_clients_serves_the_system_policy_of_the_mk_declaration(tmp_path):
 ])
 def test_ops_clients_shows_the_fail_closed_policy_with_the_gate_reason(tmp_path, monkeypatch, declared, reason):
     """An unavailable or invalid declaration (an empty one included): the
-    field says unavailable with the reason the gate holds (and logs), lists
-    no permission as effective, nothing is grantable, and Os still answers."""
+    field says unavailable with the reason the gate holds (and logs),
+    nothing is grantable, and Os still answers."""
     def code_declared_system_permissions(self):
         if isinstance(declared, Exception):
             raise declared
@@ -218,7 +206,7 @@ def test_ops_clients_shows_the_fail_closed_policy_with_the_gate_reason(tmp_path,
     response = world.http.get("/ops/clients", headers=_OPS)
     assert response.status_code == 200
     body = response.json()
-    assert body["system_policy"] == {"available": False, "reason": reason, "permissions": []}
+    assert body["system_policy"] == {"available": False, "reason": reason}
     assert body["grant_vocabulary"]["clusters"] == {}
 
 

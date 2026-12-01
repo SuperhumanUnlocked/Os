@@ -71,18 +71,6 @@ export function grantModeOptions(cluster, modes, current = '') {
   return ['', ...(modes || [])].map((mode) => [mode, false]);
 }
 
-// --- system-managed clusters (BL-194 B0-3, WO-UI-E) ---------------------------
-// GET /ops/clients `system_policy` {available, reason, permissions[{cluster,
-// ...}]} names the clusters the system policy manages. Governance shows nothing
-// about them (PL, WO-UI-E): the page only keeps them out of the grant editor.
-
-/** The clusters the served system policy manages (never rendered as a grant group). */
-export function systemClusters(policy) {
-  if (!policy || typeof policy !== 'object' || policy.available !== true) return new Set();
-  const permissions = Array.isArray(policy.permissions) ? policy.permissions : [];
-  return new Set(permissions.filter((p) => p && typeof p.cluster === 'string').map((p) => p.cluster));
-}
-
 export function grantModeHelp(ttl) {
   const session = ttl
     ? `Session = an operator-approved session (valid ${ttl})`
@@ -241,7 +229,6 @@ export function createGovernanceView({
   let sessionTtl = null;
   let settingsClients = [];
   let grantVocabulary = { clusters: {}, modes: [] };
-  let systemPolicy;                 // the last read's `system_policy` (only to keep system clusters out of the editor)
   let selectedClientId = null;
   let settingsRead = 0;
   let settingsRevision = 0;
@@ -886,7 +873,6 @@ export function createGovernanceView({
       const clients = data.clients || [];
       grantVocabulary = data.grant_vocabulary || { clusters: {}, modes: [] };
       sessionTtl = data.session_ttl || null;
-      systemPolicy = data.system_policy;
       clientNames = new Map(clients.filter((c) => c.display_name).map((c) => [c.client_id, c.display_name]));
       settingsClients = clients.filter((c) => c.is_bound && c.visible_in_ui);
       if (!settingsClients.some((c) => c.client_id === selectedClientId)) selectedClientId = settingsClients[0]?.client_id ?? null;
@@ -962,10 +948,7 @@ export function createGovernanceView({
     const grants = client.grants || {};
     const slot = client.client_id;
     const help = escapeHtml(grantModeHelp(sessionTtl));
-    // A system-managed cluster is policy, never a grant group (the gate's
-    // vocabulary omits it; the served system policy names it).
-    const managed = systemClusters(systemPolicy);
-    return Object.keys(vocabulary.clusters || {}).filter((cluster) => !managed.has(cluster)).sort().map((cluster) => {
+    return Object.keys(vocabulary.clusters || {}).sort().map((cluster) => {
       const helpId = `grant-help-${slot}-${cluster}`;
       const rows = (vocabulary.clusters[cluster] || []).map((kind) => {
         const current = (grants[cluster] || {})[kind] || '';

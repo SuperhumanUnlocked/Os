@@ -147,8 +147,8 @@ async def get_client_settings(request: Request):
     ``session_ttl`` the validity of an approved session, read from the
     AccessService's SessionManager -- the one instance that issues sessions
     and that the capability gate checks them with; ``system_policy`` the
-    gate's system policy state and system-managed clusters (fail closed:
-    unavailable with the gate's reason, no permission in effect).
+    gate's system policy state, ``{available, reason}`` (fail closed:
+    unavailable with the gate's reason).
     """
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:

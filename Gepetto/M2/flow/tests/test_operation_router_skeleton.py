@@ -163,43 +163,32 @@ def _policy_router(gate: Mock) -> opr.OperationRouter:
     )
 
 
-def test_system_policy_serves_the_gate_state_in_cluster_and_kind_order() -> None:
-    """BL-194 B0-3: system_policy reads the gate's projection only -- each
-    system cluster with its holder, channel and {kind: mode}, sorted -- and
+def test_system_policy_serves_the_gate_state_only() -> None:
+    """BL-194 B0-3 / WO-SP-1: system_policy reads the gate's state only --
+    available and reason, never the system clusters (not served) -- and
     decides nothing (no precheck, no store read)."""
     gate = Mock()
+    gate.system_policy_available = True
+    gate.system_policy_reason = None
     gate.projection.system_grants = {
-        "zeta": Mock(holder="internal_5", channel="mcp", kinds={"b": "auto", "a": "auto"}),
         "observer_control": Mock(holder="internal_0", channel="http",
                                  kinds={"request_scan": "auto", "configure_schedule": "auto"}),
     }
-    policy = _policy_router(gate).system_policy()
-    assert policy == {
-        "available": True,
-        "reason": None,
-        "permissions": [
-            {"cluster": "observer_control", "holder": "internal_0", "channel": "http",
-             "kinds": {"configure_schedule": "auto", "request_scan": "auto"}},
-            {"cluster": "zeta", "holder": "internal_5", "channel": "mcp",
-             "kinds": {"a": "auto", "b": "auto"}},
-        ],
-    }
-    assert [list(p["kinds"]) for p in policy["permissions"]] == [
-        ["configure_schedule", "request_scan"], ["a", "b"]]
+    assert _policy_router(gate).system_policy() == {"available": True, "reason": None}
     gate.precheck.assert_not_called()
     gate.authorize.assert_not_called()
 
 
 def test_system_policy_fails_closed_with_the_gate_reason() -> None:
-    """An unreadable declaration: unavailable, the gate's own reason (the
-    text it logs at composition), and no permission listed as effective."""
+    """An unreadable declaration: unavailable with the gate's own reason
+    (the text it logs at composition)."""
     gate = Mock()
+    gate.system_policy_available = False
     gate.projection.system_grants = None
     gate.system_policy_reason = "the declaration declares no system permission"
     assert _policy_router(gate).system_policy() == {
         "available": False,
         "reason": "the declaration declares no system permission",
-        "permissions": [],
     }
 
 

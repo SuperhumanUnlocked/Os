@@ -22,7 +22,6 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
     GovernanceGrantUpdateResponse,
     GrantChangeEcho,
     GrantVocabularyDTO,
-    SystemPermissionDTO,
     SystemPolicyDTO,
     WorkspaceRootChangePreviewDTO,
     WorkspaceRootChangePreviewResponse,
@@ -56,14 +55,7 @@ def _vocabulary() -> GrantVocabularyDTO:
 
 
 def _policy() -> SystemPolicyDTO:
-    return SystemPolicyDTO(
-        available=True,
-        reason=None,
-        permissions=[SystemPermissionDTO(
-            cluster="observer_control", holder="internal_0", channel="http",
-            kinds={"configure_schedule": "auto", "request_scan": "auto"},
-        )],
-    )
+    return SystemPolicyDTO(available=True, reason=None)
 
 
 _GRANTS = {"file_access": {"read": "session", "write": "auto"}}
@@ -448,56 +440,44 @@ class TestWorkspaceRootChangePreviewResponse:
 
 
 class TestSystemPolicyDTO:
-    """BL-194 B0-3: the gate's system policy state on GET /ops/clients.
-    Fail closed in the shape itself: unavailable names its reason and lists
-    no permission; available carries no reason."""
+    """BL-194 B0-3 / WO-SP-1: the gate's system policy state on GET
+    /ops/clients, ``{available, reason}`` only. Fail closed in the shape
+    itself: unavailable names its reason; available carries no reason; the
+    former permission list is not served (an extra field is rejected)."""
 
     def test_construction_and_dump(self):
         resp = GovernanceClientListResponse(
             status="success", clients=[], grant_vocabulary=_vocabulary(),
             session_ttl=_TTL, system_policy=_policy(),
         )
-        assert resp.model_dump()["system_policy"] == {
-            "available": True,
-            "reason": None,
-            "permissions": [{
-                "cluster": "observer_control", "holder": "internal_0", "channel": "http",
-                "kinds": {"configure_schedule": "auto", "request_scan": "auto"},
-            }],
-        }
+        assert resp.model_dump()["system_policy"] == {"available": True, "reason": None}
 
     def test_examples_validate(self):
-        for model in (SystemPermissionDTO, SystemPolicyDTO):
-            for example in model.model_config["json_schema_extra"]["examples"]:
-                assert model.model_validate(example).model_dump() == example
+        for example in SystemPolicyDTO.model_config["json_schema_extra"]["examples"]:
+            assert SystemPolicyDTO.model_validate(example).model_dump() == example
 
-    def test_unavailable_with_its_reason_and_no_permission(self):
-        policy = SystemPolicyDTO(available=False, reason="the store has no code_declared_system_permissions()",
-                                 permissions=[])
-        assert policy.model_dump() == {"available": False, "permissions": [],
+    def test_unavailable_with_its_reason(self):
+        policy = SystemPolicyDTO(available=False, reason="the store has no code_declared_system_permissions()")
+        assert policy.model_dump() == {"available": False,
                                        "reason": "the store has no code_declared_system_permissions()"}
 
     @pytest.mark.parametrize(
         "build",
         [
-            lambda: SystemPolicyDTO(available=False, reason="unreadable", permissions=_policy().permissions),
-            lambda: SystemPolicyDTO(available=False, reason=None, permissions=[]),
-            lambda: SystemPolicyDTO(available=False, reason="", permissions=[]),
-            lambda: SystemPolicyDTO(available=True, reason="stray", permissions=[]),
-            lambda: SystemPolicyDTO(available=True, permissions=[]),
-            lambda: SystemPolicyDTO(available=True, reason=None, permissions=[], rogue="drift"),
-            lambda: SystemPermissionDTO(cluster="c", holder="h", channel="http", kinds={}, rogue="drift"),
-            lambda: SystemPermissionDTO(cluster="c", holder="h", kinds={"k": "auto"}),
+            lambda: SystemPolicyDTO(available=False, reason=None),
+            lambda: SystemPolicyDTO(available=False, reason=""),
+            lambda: SystemPolicyDTO(available=True, reason="stray"),
+            lambda: SystemPolicyDTO(available=True),
+            lambda: SystemPolicyDTO(available=True, reason=None, rogue="drift"),
+            lambda: SystemPolicyDTO(available=True, reason=None, permissions=[]),
         ],
         ids=[
-            "unavailable_lists_no_permission",
             "unavailable_names_its_reason",
             "unavailable_reason_not_empty",
             "available_carries_no_reason",
             "reason_is_required",
             "TestSystemPolicyDTO_extra_field_rejected",
-            "TestSystemPermissionDTO_extra_field_rejected",
-            "channel_is_required",
+            "permissions_not_served",
         ],
     )
     def test_rejected(self, build):

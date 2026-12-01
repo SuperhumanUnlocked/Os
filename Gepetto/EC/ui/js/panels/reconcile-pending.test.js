@@ -1430,17 +1430,14 @@ test('AP-X-1 I3 (F185-35): without a platform the view reads no global: Access i
   }
 });
 
-// --- BL-194 B0-3 / WO-UI-E: Governance shows no system permission ------------------
+// --- BL-194 B0-3 / WO-UI-E / WO-SP-1: Governance shows no system permission ---------
 // PL (WO-UI-E): internal permissions that cannot be changed are not shown in
-// Governance, in no case. The served `system_policy` only keeps its clusters
-// out of the grant editor.
+// Governance, in no case. WO-SP-1: `system_policy` is served as {available,
+// reason} only; the grant editor draws its groups from `grant_vocabulary`
+// alone, which the gate serves without any system cluster
+// (M2/policy/capability_gate.py grantable_clusters).
 
-const SYSTEM_POLICY = {
-  available: true,
-  reason: null,
-  permissions: [{ cluster: 'observer_control', holder: 'internal_0', channel: 'http',
-    kinds: { configure_schedule: 'auto', request_scan: 'auto' } }],
-};
+const SYSTEM_POLICY = { available: true, reason: null };
 const POLICY_REASON = 'the declaration declares no system permission';
 
 function systemPolicySettings(policy, overrides = {}) {
@@ -1463,25 +1460,11 @@ function assertNoSystemPermissions(f, page) {
   assert.doesNotMatch(page, /System-managed|system policy|System policy/i, 'Governance says nothing about system permissions');
 }
 
-test('B0-3 system clusters: the clusters an available served policy manages (pure)', async () => {
-  const { systemClusters } = await governanceView;
-  assert.deepStrictEqual([...systemClusters(SYSTEM_POLICY)], ['observer_control']);
-  assert.deepStrictEqual([...systemClusters({ available: false, reason: POLICY_REASON, permissions: [] })], []);
-  assert.deepStrictEqual([...systemClusters({ available: false, reason: POLICY_REASON,
-    permissions: SYSTEM_POLICY.permissions })], [], 'unavailable: no permission is in effect');
-  for (const absent of [undefined, null, {}, { permissions: [] }]) {
-    assert.deepStrictEqual([...systemClusters(absent)], []);
-  }
-});
-
-test('WO-UI-E available policy: no system-permissions block; the grant editor lists no system cluster and no inert observer_control grant', async () => {
-  const { f, html, page } = await governancePageHtml(systemPolicySettings(SYSTEM_POLICY, {
-    // Even a vocabulary naming the system cluster never makes it a grant group.
-    grant_vocabulary: { clusters: { file_access: ['read', 'write'], observer_control: ['request_scan'] },
-      modes: ['auto', 'session', 'confirmation'] },
-  }));
+test('WO-UI-E available policy: no system-permissions block; the grant editor, fed by the vocabulary alone, lists no system cluster and no inert observer_control grant', async () => {
+  const { f, html, page } = await governancePageHtml(systemPolicySettings(SYSTEM_POLICY));
   assertNoSystemPermissions(f, page);
-  assert.strictEqual(count(html, /class="gov-cluster os-disclosure"/g), 1);
+  // The vocabulary as the gate serves it (file_access, net): one group per cluster, nothing else.
+  assert.strictEqual(count(html, /class="gov-cluster os-disclosure"/g), 2);
   assert.doesNotMatch(html, /observer_control/, 'no system cluster and no inert observer_control grant rendered');
   // internal_0 (visible_in_ui false, as GET /ops/clients serves it) is never a settings client.
   assert.doesNotMatch(html, /internal_0/);
@@ -1496,7 +1479,7 @@ test('WO-UI-E available policy or no field: Client Approval Settings render as b
 
 test('WO-UI-E policy unavailable: Governance shows no notice; the editor is empty; the client settings still render', async () => {
   const { f, html, page } = await governancePageHtml(systemPolicySettings(
-    { available: false, reason: POLICY_REASON, permissions: [] },
+    { available: false, reason: POLICY_REASON },
     { grant_vocabulary: { clusters: {}, modes: ['auto', 'session', 'confirmation'] } }));
   assertNoSystemPermissions(f, page);
   assert.doesNotMatch(page, new RegExp(POLICY_REASON), 'the served reason is not shown in Governance');
