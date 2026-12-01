@@ -399,6 +399,9 @@ class TestGenerationLayout:
         binding = result.binding
         generation = production.state / "generations" / "v9"
         assert (binding.kind, binding.release_id, binding.generation_id) == (inv.TargetKind.PRODUCTION, "v9", "v9")
+        # Bound through its `current` junction, it reports the resolved release
+        # directory: the Observer compares this with its own launch resolution.
+        assert binding.source_root == production.code.resolve() != production.prod / "current"
         assert (binding.state_root, binding.active_store_root) == (production.state, generation)
         assert binding.productive_marker == production.state / sr.PRODUCTIVE_MARKER_NAME
         assert (binding.source.kind, binding.source.tag, binding.source.commit) == ("release", "v9", COMMIT)
