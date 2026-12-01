@@ -1,12 +1,23 @@
 //! A child process tree in a Windows Job Object.
 //!
-//! The child is created suspended, assigned to the job and only then resumed,
-//! so no thread of it runs, and no descendant can start, before the job holds
-//! it; every descendant it starts is in the job too, unless a packaged (MSIX)
-//! program among them starts children outside its package, which leave every
-//! job. The job is `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: when its only handle
-//! closes, which the kernel does when the Observer dies however it dies, every
-//! process in it ends. [`Job::terminate`] ends them explicitly (deadline,
+//! The child is created suspended and inside the job
+//! (`PROC_THREAD_ATTRIBUTE_JOB_LIST`): there is no moment at which it exists
+//! outside the job, so an Observer killed outright at any instant of the
+//! spawn leaves no child behind. Its membership is verified before its thread
+//! is resumed; a child that is not in the job is ended and the spawn fails.
+//! Only when creation is refused because of the job list (`ERROR_ACCESS_DENIED`,
+//! as for an App Execution Alias such as the `pwsh` alias) does the fallback
+//! run: created suspended outside the job, assigned, verified, resumed. The
+//! fallback keeps the old window: an Observer killed between that creation
+//! and the assign leaves a suspended child outside every job of its own,
+//! which nothing ends. Every spawn site runs the launcher's
+//! `.venv\Scripts\python.exe`, which accepts the job list, so none takes the
+//! fallback. No thread of the child runs, and no descendant can start, before
+//! the job holds it; every descendant it starts is in the job too, unless a
+//! packaged (MSIX) program among them starts children outside its package,
+//! which leave every job. The job is `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`:
+//! when its only handle closes, which the kernel does when the Observer dies
+//! however it dies, every process in it ends. [`Job::terminate`] ends them explicitly (deadline,
 //! shutdown). The child inherits exactly its three standard handles
 //! (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), so neither the job handle nor the
 //! state lock leaks into the tree, and gets the environment block it is given.
@@ -30,10 +41,11 @@ use std::ptr::{null, null_mut};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+    WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
@@ -42,9 +54,9 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
     InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, PROCESS_TERMINATE, ResumeThread,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-    WaitForSingleObject,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION,
+    PROCESS_TERMINATE, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 /// CPU and memory of everything that ran in a job.
@@ -97,6 +109,8 @@ pub struct Job {
     job: HANDLE,
     process: HANDLE,
     pid: u32,
+    /// Created inside the job (the job list); false: the fallback assigned it.
+    placed_at_creation: bool,
     /// Every descendant seen.
     tracked: Vec<Tracked>,
     /// The largest working set of the whole tree seen in one sample, bytes.
@@ -127,6 +141,7 @@ impl Job {
             job,
             process: null_mut(),
             pid: 0,
+            placed_at_creation: false,
             tracked: Vec::new(),
             peak_tree_memory: 0,
         };
@@ -160,89 +175,58 @@ impl Job {
             }
         }
 
-        let mut size = 0usize;
-        // SAFETY: the documented size query (null list) for one attribute.
-        unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size) };
-        let mut list_storage = vec![0u8; size];
-        let list: LPPROC_THREAD_ATTRIBUTE_LIST = list_storage.as_mut_ptr().cast();
-        // SAFETY: `list` points to `size` writable bytes.
-        if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut size) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let result = (|| {
-            // SAFETY: `list` is initialized; `handles` outlives the
-            // CreateProcessW call below, as the attribute list requires.
-            unsafe {
-                if UpdateProcThreadAttribute(
-                    list,
-                    0,
-                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                    handles.as_ptr().cast::<c_void>(),
-                    size_of_val(&handles),
-                    null_mut(),
-                    null(),
-                ) == 0
-                {
-                    return Err(io::Error::last_os_error());
-                }
+        let request = Request {
+            command_line,
+            cwd,
+            environment,
+            handles: &handles,
+        };
+        // Inside the job from its creation (the job list); only a creation
+        // refused for the job list takes the fallback: created outside the
+        // job, assigned below before it runs.
+        let mut placed_at_creation = !seam::force_fallback();
+        let info = match create_suspended(&request, placed_at_creation.then_some(job.job)) {
+            Err(error)
+                if placed_at_creation
+                    && error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) =>
+            {
+                placed_at_creation = false;
+                create_suspended(&request, None)?
             }
-            // SAFETY: an all-zero STARTUPINFOEXW is valid before the fields are set.
-            let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
-            startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-            startup.StartupInfo.hStdInput = handles[0];
-            startup.StartupInfo.hStdOutput = handles[1];
-            startup.StartupInfo.hStdError = handles[2];
-            startup.lpAttributeList = list;
-            let mut command = wide(OsStr::new(command_line));
-            let block = environment_block(environment);
-            let directory = wide(cwd.as_os_str());
-            // SAFETY: an all-zero PROCESS_INFORMATION is valid output storage.
-            let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-            // SAFETY: every pointer is a valid NUL-terminated UTF-16 buffer or a
-            // struct that lives across the call; handles are inheritable.
-            let created = unsafe {
-                CreateProcessW(
-                    null(),
-                    command.as_mut_ptr(),
-                    null(),
-                    null(),
-                    1,
-                    EXTENDED_STARTUPINFO_PRESENT
-                        | CREATE_NEW_PROCESS_GROUP
-                        | CREATE_SUSPENDED
-                        | CREATE_UNICODE_ENVIRONMENT,
-                    block.as_ptr().cast(),
-                    directory.as_ptr(),
-                    &raw const startup.StartupInfo,
-                    &mut info,
-                )
-            };
-            if created == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            // The process is suspended: no thread of it has run, so it cannot
-            // have started a descendant yet. Into the job, then run.
-            // SAFETY: valid handles from CreateProcessW and this job.
-            unsafe {
-                if AssignProcessToJobObject(job.job, info.hProcess) == 0 {
-                    let error = io::Error::last_os_error();
-                    TerminateProcess(info.hProcess, 1);
-                    CloseHandle(info.hThread);
-                    CloseHandle(info.hProcess);
-                    return Err(error);
-                }
-                ResumeThread(info.hThread);
+            created => created?,
+        };
+        seam::after_create(job.job, info.hProcess, info.dwProcessId);
+        // The process is suspended: no thread of it has run, so it cannot
+        // have started a descendant yet. In the job (the fallback assigns it
+        // now), verified, then run: a child that is not in the job is ended
+        // and never runs.
+        // SAFETY: valid handles from CreateProcessW and this job.
+        unsafe {
+            let placed =
+                if placed_at_creation || AssignProcessToJobObject(job.job, info.hProcess) != 0 {
+                    membership(job.job, info.hProcess)
+                } else {
+                    Err(io::Error::last_os_error())
+                };
+            if let Err(error) = placed {
+                TerminateProcess(info.hProcess, 1);
                 CloseHandle(info.hThread);
+                CloseHandle(info.hProcess);
+                return Err(error);
             }
-            Ok((info.hProcess, info.dwProcessId))
-        })();
-        // SAFETY: `list` was initialized above and is not used after this.
-        unsafe { DeleteProcThreadAttributeList(list) };
-        let (process, pid) = result?;
-        job.process = process;
-        job.pid = pid;
+            ResumeThread(info.hThread);
+            CloseHandle(info.hThread);
+        }
+        job.process = info.hProcess;
+        job.pid = info.dwProcessId;
+        job.placed_at_creation = placed_at_creation;
         Ok(job)
+    }
+
+    /// Whether the child was created inside the job (false: the fallback
+    /// assigned it before it ran).
+    pub fn placed_at_creation(&self) -> bool {
+        self.placed_at_creation
     }
 
     pub fn pid(&self) -> u32 {
@@ -442,6 +426,194 @@ fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
 }
 
+/// What a child is created with.
+struct Request<'a> {
+    command_line: &'a str,
+    cwd: &'a Path,
+    environment: &'a [(String, String)],
+    /// stdin, stdout, stderr: inheritable, and the only handles inherited.
+    handles: &'a [HANDLE; 3],
+}
+
+/// Create the child suspended, inheriting exactly the request's three
+/// handles; with `job`, inside that job from its creation
+/// (`PROC_THREAD_ATTRIBUTE_JOB_LIST`), so there is no moment at which it
+/// exists outside the job.
+fn create_suspended(request: &Request, job: Option<HANDLE>) -> io::Result<PROCESS_INFORMATION> {
+    let job = job.filter(|_| !seam::omit_job_list());
+    let jobs: [HANDLE; 1] = [job.unwrap_or(null_mut())];
+    let count = if job.is_some() { 2 } else { 1 };
+    let mut size = 0usize;
+    // SAFETY: the documented size query (null list) for `count` attributes.
+    unsafe { InitializeProcThreadAttributeList(null_mut(), count, 0, &mut size) };
+    let mut list_storage = vec![0u8; size];
+    let list: LPPROC_THREAD_ATTRIBUTE_LIST = list_storage.as_mut_ptr().cast();
+    // SAFETY: `list` points to `size` writable bytes.
+    if unsafe { InitializeProcThreadAttributeList(list, count, 0, &mut size) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let result = (|| {
+        // SAFETY: `list` is initialized; `handles` outlives the
+        // CreateProcessW call below, as the attribute list requires.
+        unsafe {
+            if UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                request.handles.as_ptr().cast::<c_void>(),
+                size_of_val(request.handles),
+                null_mut(),
+                null(),
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        if job.is_some() {
+            // SAFETY: `list` is initialized for two attributes; `jobs`
+            // outlives the CreateProcessW call below.
+            unsafe {
+                if UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                    jobs.as_ptr().cast::<c_void>(),
+                    size_of_val(&jobs),
+                    null_mut(),
+                    null(),
+                ) == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+        }
+        // SAFETY: an all-zero STARTUPINFOEXW is valid before the fields are set.
+        let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = request.handles[0];
+        startup.StartupInfo.hStdOutput = request.handles[1];
+        startup.StartupInfo.hStdError = request.handles[2];
+        startup.lpAttributeList = list;
+        let mut command = wide(OsStr::new(request.command_line));
+        let block = environment_block(request.environment);
+        let directory = wide(request.cwd.as_os_str());
+        // SAFETY: an all-zero PROCESS_INFORMATION is valid output storage.
+        let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: every pointer is a valid NUL-terminated UTF-16 buffer or a
+        // struct that lives across the call; handles are inheritable.
+        let created = unsafe {
+            CreateProcessW(
+                null(),
+                command.as_mut_ptr(),
+                null(),
+                null(),
+                1,
+                EXTENDED_STARTUPINFO_PRESENT
+                    | CREATE_NEW_PROCESS_GROUP
+                    | CREATE_SUSPENDED
+                    | CREATE_UNICODE_ENVIRONMENT,
+                block.as_ptr().cast(),
+                directory.as_ptr(),
+                &raw const startup.StartupInfo,
+                &mut info,
+            )
+        };
+        if created == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(info)
+    })();
+    // SAFETY: `list` was initialized above and is not used after this.
+    unsafe { DeleteProcThreadAttributeList(list) };
+    result
+}
+
+/// `Ok` when `process` is in `job`; an error when it is not, or when that
+/// cannot be read.
+fn membership(job: HANDLE, process: HANDLE) -> io::Result<()> {
+    let mut member = 0;
+    // SAFETY: valid handles owned by the caller; `member` is writable.
+    if unsafe { IsProcessInJob(process, job, &mut member) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if member == 0 {
+        return Err(io::Error::other(
+            "the child is not in its job after its creation; it was ended",
+        ));
+    }
+    Ok(())
+}
+
+/// The switches of [`Job::spawn`]: constants in the Observer.
+#[cfg(not(test))]
+mod seam {
+    use windows_sys::Win32::Foundation::HANDLE;
+
+    pub fn force_fallback() -> bool {
+        false
+    }
+
+    pub fn omit_job_list() -> bool {
+        false
+    }
+
+    pub fn after_create(_job: HANDLE, _process: HANDLE, _pid: u32) {}
+}
+
+/// The switches of [`Job::spawn`] for this crate's unit tests only, per
+/// thread; no configuration and no command line reaches them (they do not
+/// exist outside `cfg(test)`).
+#[cfg(test)]
+pub(crate) mod seam {
+    use std::cell::{Cell, RefCell};
+
+    use windows_sys::Win32::Foundation::HANDLE;
+
+    /// Called after the child's creation, before anything else (the
+    /// fallback's assign, the membership check, the resume), with the job,
+    /// the child's process handle and its pid.
+    pub type AfterCreate = Box<dyn Fn(HANDLE, HANDLE, u32)>;
+
+    thread_local! {
+        static FORCE_FALLBACK: Cell<bool> = const { Cell::new(false) };
+        static OMIT_JOB_LIST: Cell<bool> = const { Cell::new(false) };
+        static AFTER_CREATE: RefCell<Option<AfterCreate>> = const { RefCell::new(None) };
+    }
+
+    /// Take the fallback (create suspended, then assign) as if the job list
+    /// had been refused.
+    pub fn set_force_fallback(on: bool) {
+        FORCE_FALLBACK.with(|f| f.set(on));
+    }
+
+    pub fn force_fallback() -> bool {
+        FORCE_FALLBACK.with(Cell::get)
+    }
+
+    /// Create without the job list and without the fallback's assign: a
+    /// child outside its job, for the membership check.
+    pub fn set_omit_job_list(on: bool) {
+        OMIT_JOB_LIST.with(|f| f.set(on));
+    }
+
+    pub fn omit_job_list() -> bool {
+        OMIT_JOB_LIST.with(Cell::get)
+    }
+
+    pub fn set_after_create(hook: Option<AfterCreate>) {
+        AFTER_CREATE.with(|h| *h.borrow_mut() = hook);
+    }
+
+    pub fn after_create(job: HANDLE, process: HANDLE, pid: u32) {
+        AFTER_CREATE.with(|h| {
+            if let Some(hook) = h.borrow().as_ref() {
+                hook(job, process, pid);
+            }
+        });
+    }
+}
+
 impl Job {
     /// Whether process `pid` is in this job.
     pub fn contains(&self, pid: u32) -> Option<bool> {
@@ -460,3 +632,6 @@ impl Job {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

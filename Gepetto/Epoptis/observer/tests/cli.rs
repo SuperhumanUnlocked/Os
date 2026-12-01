@@ -121,6 +121,9 @@ struct Running {
     child: Child,
     facts: String,
     lines: std::sync::mpsc::Receiver<String>,
+    /// The configuration and instance it runs as: `drop` stops it by them.
+    config: std::path::PathBuf,
+    instance: String,
 }
 
 impl Running {
@@ -161,6 +164,8 @@ impl Running {
             child,
             facts: String::new(),
             lines,
+            config: config.to_path_buf(),
+            instance: instance.to_string(),
         };
         while let Ok(line) = running.lines.recv_timeout(Duration::from_secs(30)) {
             running.facts.push_str(&line);
@@ -186,10 +191,30 @@ impl Running {
     }
 }
 
-/// Killed and reaped when dropped, on every path.
+/// Stopped in order when dropped, on every path: the `stop` verb of its own
+/// instance (it waits for the end), then at most 30 s for the exit. Only an
+/// Observer still running then is killed, and that is named on stderr: a kill
+/// during a spawn is how a collector child could be left behind.
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let stopped = observer(&[
+                "stop",
+                "--config",
+                self.config.to_str().unwrap_or_default(),
+                "--instance",
+                &self.instance,
+            ]);
+            if self.exit_within(Duration::from_secs(30)).is_none() {
+                eprintln!(
+                    "Running::drop: FALLBACK KILL of {} (pid {}): still running after `stop` (exit {:?})",
+                    self.instance,
+                    self.child.id(),
+                    stopped.status.code()
+                );
+                let _ = self.child.kill();
+            }
+        }
         let _ = self.child.wait();
     }
 }
