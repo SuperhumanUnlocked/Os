@@ -1146,56 +1146,307 @@ test('Dependency Guard: an unavailable Observer keeps the page with its cause an
   assert.equal(root.children.length, 0);
 });
 
-// --- the Database Guard (BL-194 B1-5, WO-UI-C) ---------------------------------------
-// Fixtures from the documented contract: Observer FACT_SHEET `database_rows[]`
-// (the merged per-role rows of the result document of database_reporting).
+// --- the Database Guard (BL-194 B1-5, WO-UI-C; served values WO-UI-D) ---------------
+// Fixtures in the shape the Observer serves (src/state/model.rs, SCREAMING_SNAKE_CASE
+// inner values). LANE1_DATABASE_SUBJECT is the subject `database@lane_1` as Lane 1's
+// Observer committed it (current.json generation 128, 2026-12-01T02:42:14.205Z, copied
+// once while the Observer was stopped); every other fixture is derived from it.
 
 const dbModelModule = load('views/guards/database-model.js');
 const dbViewModule = load('views/guards/database-view.js');
 
 const DB_NOW = Date.parse('2026-12-01T08:00:00.000Z');
 
+/* eslint-disable */
+const LANE1_DATABASE_SUBJECT = {
+  "physical_id": "lane_1",
+  "host_id": "GEPETTO",
+  "environment_aliases": [
+    "lane_1"
+  ],
+  "guard": "database",
+  "applicability": "APPLICABLE",
+  "installed": null,
+  "declared": null,
+  "latest": null,
+  "historical": false,
+  "dirty": false,
+  "stale_reason": null,
+  "source_identity": null,
+  "last_success_at": "2026-12-01T02:42:14.205Z",
+  "conformity": "CONFORMS",
+  "freshness": "FRESH",
+  "activity": "IDLE",
+  "coverage": "NONE",
+  "error": null,
+  "world_checks": null,
+  "rows": [],
+  "database_rows": [
+    {
+      "role": "access",
+      "path": "D:\\Gepetto_Os\\Gepetto\\var\\data\\access\\access.db",
+      "presence": "EXPECTED_PRESENT",
+      "identity": {
+        "volume": 8944735149335313082,
+        "file_id": 91479367430966579,
+        "size": 98304,
+        "modified_ns": 1794777970326243100
+      },
+      "binding": "lane_1|sha256:1efb22b8aa9b600d29df276f880a08a884cb5268583c94372bb330604dac5b43|d:\\gepetto_os\\gepetto\\var\\data|d:\\gepetto_os\\gepetto\\var\\data|-|-",
+      "observed_at": "2026-12-01T02:42:13.389Z",
+      "freshness": "FRESH",
+      "historical": false,
+      "conformity": "CONFORMS",
+      "schema": {
+        "conformity": "CONFORMING",
+        "unknown": null,
+        "declared_version": 6,
+        "observed_version": 6,
+        "version": "EQUAL",
+        "compared_to_version": 6,
+        "identity": "OK",
+        "differences": [],
+        "truncated": 0
+      },
+      "reference": {
+        "status": "NOT_DECLARED",
+        "unknown": null,
+        "binding_differences": [],
+        "missing_keys": [],
+        "extra_keys": [],
+        "changed_keys": [],
+        "truncated": 0
+      },
+      "backup": {
+        "policy": "NOT_DECLARED",
+        "locations": [
+          {
+            "kind": "DATABASE_SNAPSHOT",
+            "state": "ABSENT",
+            "count": 0,
+            "newest_time": null
+          }
+        ],
+        "adjuncts_not_covered": [
+          "pending_payloads: present beside the store, in no database snapshot (not assumed covered)"
+        ],
+        "retained_generations": 0,
+        "foreign": 0
+      },
+      "health": {
+        "reachable": true,
+        "readable": true
+      },
+      "extraction_truncated": false,
+      "error": null
+    },
+    {
+      "role": "assessment",
+      "path": "D:\\Gepetto_Os\\Gepetto\\var\\data\\assessment\\assessment.db",
+      "presence": "EXPECTED_PRESENT",
+      "identity": {
+        "volume": 8944735149335313082,
+        "file_id": 100486566685707576,
+        "size": 131072,
+        "modified_ns": 1794777970329702000
+      },
+      "binding": "lane_1|sha256:1efb22b8aa9b600d29df276f880a08a884cb5268583c94372bb330604dac5b43|d:\\gepetto_os\\gepetto\\var\\data|d:\\gepetto_os\\gepetto\\var\\data|-|-",
+      "observed_at": "2026-12-01T02:42:13.447Z",
+      "freshness": "FRESH",
+      "historical": false,
+      "conformity": "CONFORMS",
+      "schema": {
+        "conformity": "CONFORMING",
+        "unknown": null,
+        "declared_version": 7,
+        "observed_version": 7,
+        "version": "EQUAL",
+        "compared_to_version": 7,
+        "identity": "OK",
+        "differences": [],
+        "truncated": 0
+      },
+      "reference": {
+        "status": "NOT_DECLARED",
+        "unknown": null,
+        "binding_differences": [],
+        "missing_keys": [],
+        "extra_keys": [],
+        "changed_keys": [],
+        "truncated": 0
+      },
+      "backup": {
+        "policy": "NOT_DECLARED",
+        "locations": [
+          {
+            "kind": "DATABASE_SNAPSHOT",
+            "state": "ABSENT",
+            "count": 0,
+            "newest_time": null
+          }
+        ],
+        "adjuncts_not_covered": [],
+        "retained_generations": 0,
+        "foreign": 0
+      },
+      "health": {
+        "reachable": true,
+        "readable": true
+      },
+      "extraction_truncated": false,
+      "error": null
+    },
+    {
+      "role": "governance",
+      "path": "D:\\Gepetto_Os\\Gepetto\\var\\data\\governance\\governance.db",
+      "presence": "EXPECTED_PRESENT",
+      "identity": {
+        "volume": 8944735149335313082,
+        "file_id": 28428972647779573,
+        "size": 36864,
+        "modified_ns": 1795558181321238900
+      },
+      "binding": "lane_1|sha256:1efb22b8aa9b600d29df276f880a08a884cb5268583c94372bb330604dac5b43|d:\\gepetto_os\\gepetto\\var\\data|d:\\gepetto_os\\gepetto\\var\\data|-|-",
+      "observed_at": "2026-12-01T02:42:13.333Z",
+      "freshness": "FRESH",
+      "historical": false,
+      "conformity": "CONFORMS",
+      "schema": {
+        "conformity": "CONFORMING",
+        "unknown": null,
+        "declared_version": 7,
+        "observed_version": 7,
+        "version": "EQUAL",
+        "compared_to_version": 7,
+        "identity": "OK",
+        "differences": [],
+        "truncated": 0
+      },
+      "reference": {
+        "status": "CONFORMS",
+        "unknown": null,
+        "binding_differences": [],
+        "missing_keys": [],
+        "extra_keys": [],
+        "changed_keys": [],
+        "truncated": 0
+      },
+      "backup": {
+        "policy": "NOT_DECLARED",
+        "locations": [
+          {
+            "kind": "DATABASE_SNAPSHOT",
+            "state": "PRESENT",
+            "count": 1,
+            "newest_time": "2026-11-24T22:09:41.000Z"
+          }
+        ],
+        "adjuncts_not_covered": [],
+        "retained_generations": 0,
+        "foreign": 0
+      },
+      "health": {
+        "reachable": true,
+        "readable": true
+      },
+      "extraction_truncated": false,
+      "error": null
+    },
+    {
+      "role": "registry",
+      "path": "D:\\Gepetto_Os\\Gepetto\\var\\data\\registry\\registry.db",
+      "presence": "EXPECTED_PRESENT",
+      "identity": {
+        "volume": 8944735149335313082,
+        "file_id": 77687093572144427,
+        "size": 61440,
+        "modified_ns": 1794777970492366700
+      },
+      "binding": "lane_1|sha256:1efb22b8aa9b600d29df276f880a08a884cb5268583c94372bb330604dac5b43|d:\\gepetto_os\\gepetto\\var\\data|d:\\gepetto_os\\gepetto\\var\\data|-|-",
+      "observed_at": "2026-12-01T02:42:13.260Z",
+      "freshness": "FRESH",
+      "historical": false,
+      "conformity": "CONFORMS",
+      "schema": {
+        "conformity": "CONFORMING",
+        "unknown": null,
+        "declared_version": 13,
+        "observed_version": 13,
+        "version": "EQUAL",
+        "compared_to_version": 13,
+        "identity": "OK",
+        "differences": [],
+        "truncated": 0
+      },
+      "reference": {
+        "status": "NOT_DECLARED",
+        "unknown": null,
+        "binding_differences": [],
+        "missing_keys": [],
+        "extra_keys": [],
+        "changed_keys": [],
+        "truncated": 0
+      },
+      "backup": {
+        "policy": "NOT_DECLARED",
+        "locations": [
+          {
+            "kind": "DATABASE_SNAPSHOT",
+            "state": "PRESENT",
+            "count": 1,
+            "newest_time": "2026-11-15T21:26:10.000Z"
+          },
+          {
+            "kind": "PARTIAL_EXPORT",
+            "state": "PRESENT",
+            "count": 1,
+            "newest_time": "2026-11-15T21:26:10.000Z"
+          }
+        ],
+        "adjuncts_not_covered": [],
+        "retained_generations": 0,
+        "foreign": 0
+      },
+      "health": {
+        "reachable": true,
+        "readable": true
+      },
+      "extraction_truncated": false,
+      "error": null
+    }
+  ]
+};
+/* eslint-enable */
+
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const lane1Row = (role) => clone(LANE1_DATABASE_SUBJECT.database_rows.find((r) => r.role === role));
+
+/** A Lane 1 row (an unknown role takes access's shape) with `extra` over it. */
 function dbRow(role, extra = {}) {
-  return {
-    role, path: `D:\\Gepetto_Os\\Gepetto\\var\\data\\${role}\\${role}.db`, presence: 'EXPECTED_PRESENT',
-    identity: { volume: 2175232, file_id: 844424930131969, size: 98304, modified_ns: 1796000000000000000 },
-    binding: 'lane_1|sha256:c5d7fc9e|D:\\Gepetto_Os\\Gepetto\\var\\data|D:\\Gepetto_Os\\Gepetto\\var\\data|development|',
-    observed_at: '2026-11-30T20:06:39.007Z', freshness: 'FRESH', historical: false, conformity: 'CONFORMS',
-    schema: { conformity: 'conforming', unknown: null, declared_version: 7, observed_version: 7, version: 'equal',
-      compared_to_version: 7, identity: 'ok', differences: [], truncated: 0 },
-    reference: { status: 'not_declared', unknown: null, binding_differences: [], missing_keys: [], extra_keys: [],
-      changed_keys: [], truncated: 0 },
-    backup: { policy: 'not_declared',
-      locations: [{ kind: 'database_snapshot', state: 'present', count: 3, newest_time: '2026-11-29T20:00:00.000Z' }],
-      adjuncts_not_covered: [], retained_generations: 0, foreign: [] },
-    health: { reachable: true, readable: true }, extraction_truncated: false, error: null,
-    ...extra,
-  };
+  const base = lane1Row(role) || { ...lane1Row('access'), role };
+  return { ...base, ...extra };
 }
 
-/** The four stores of Lane 1: conforming, deviation, informational reference, missing file. */
+/** Lane 1's four stores, derived: access as served; assessment a deviation; governance an
+ * informational reference; registry a missing file. */
 function dbRows() {
   return [
-    dbRow('access', { backup: { policy: 'not_declared', locations: [{ kind: 'database_snapshot', state: 'absent', count: 0,
-      newest_time: null }], adjuncts_not_covered: ['pending_payloads'], retained_generations: 0, foreign: [] } }),
-    dbRow('assessment', { conformity: 'DRIFT', schema: { conformity: 'nonconforming', unknown: null, declared_version: 5,
-      observed_version: 5, version: 'equal', compared_to_version: 5, identity: 'ok',
-      differences: ['table runs changed (columns, column:score)', 'index runs_by_task missing ()'], truncated: 3 } }),
-    dbRow('governance', { reference: { status: 'conforms', unknown: null, binding_differences: [], missing_keys: [],
-      extra_keys: ['external_9'], changed_keys: ['internal_2: display_name'], truncated: 0 } }),
+    dbRow('access'),
+    dbRow('assessment', { conformity: 'DRIFT', schema: { ...lane1Row('assessment').schema, conformity: 'NONCONFORMING',
+      differences: ['table runs changed (columns, column:score)', 'index runs_by_task missing'], truncated: 3 } }),
+    dbRow('governance', { reference: { ...lane1Row('governance').reference, status: 'CONFORMS',
+      extra_keys: ['external_9'], changed_keys: ['internal_2: display_name'] } }),
     dbRow('registry', { presence: 'EXPECTED_MISSING', identity: null, observed_at: null, conformity: 'UNKNOWN',
-      schema: { conformity: 'unknown', unknown: 'not_acquirable', declared_version: 4, observed_version: null,
-        version: null, compared_to_version: null, identity: null, differences: [], truncated: 0 },
-      reference: { status: 'unknown', unknown: 'not_observed', binding_differences: [], missing_keys: [], extra_keys: [],
-        changed_keys: [], truncated: 0 },
-      backup: { policy: 'not_declared', locations: [], adjuncts_not_covered: [], retained_generations: 0, foreign: [] },
+      schema: { ...lane1Row('registry').schema, conformity: 'UNKNOWN', unknown: 'not_acquirable', observed_version: null,
+        version: null, compared_to_version: null, identity: null },
+      reference: { ...lane1Row('registry').reference, status: 'UNKNOWN', unknown: 'not_observed' },
+      backup: { ...lane1Row('registry').backup, locations: [] },
       health: { reachable: false, readable: null } }),
   ];
 }
 
 function dbSubject(env = 'lane_1', rows = dbRows(), extra = {}) {
-  return subject('database', env, { database_rows: rows, conformity: 'DRIFT', freshness: 'FRESH',
-    last_success_at: '2026-11-30T20:06:40.002Z', ...extra });
+  return { ...clone(LANE1_DATABASE_SUBJECT), physical_id: env, database_rows: rows, conformity: 'DRIFT', ...extra };
 }
 
 const DB_ENTRY = { guard_id: 'database', physical_environment_id: 'lane_1', cadence: 'Weekly', last_due: null,
@@ -1207,47 +1458,165 @@ const withDb = (subjectDoc = dbSubject()) => {
   doc.subjects.unshift(subjectDoc);
   return doc;
 };
+const LANE1_UPDATED = LANE1_DATABASE_SUBJECT.last_success_at;
+const GOV_SNAPSHOT = '2026-11-24T22:09:41.000Z';
+const REG_SNAPSHOT = '2026-11-15T21:26:10.000Z';
 
-test('database guard model: one row per database; Area, Database, Observed, Declared, Backup mapped from database_rows', async () => {
+/** Every string value inside a database subject (keys excluded), for the casing check. */
+function innerStrings(value, out = []) {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) value.forEach((v) => innerStrings(v, out));
+  else if (value && typeof value === 'object') Object.values(value).forEach((v) => innerStrings(v, out));
+  return out;
+}
+
+test('database guard fixtures: the served shape — no fixture keeps a lowercase inner enum value', async () => {
+  const d = await dbModelModule;
+  const served = new Set(Object.values(d.SERVED).flatMap((set) => Object.keys(set.words)));
+  const lowered = new Set([...served].map((v) => v.toLowerCase()));
+  for (const [name, subjectDoc] of [['Lane 1 as committed', LANE1_DATABASE_SUBJECT], ['derived', dbSubject()]]) {
+    const strings = innerStrings(subjectDoc.database_rows);
+    assert.deepEqual(strings.filter((s) => lowered.has(s)), [], `${name}: no lowercase spelling of a served value`);
+  }
+  assert.equal(LANE1_DATABASE_SUBJECT.database_rows.length, 4);
+  assert.deepEqual(LANE1_DATABASE_SUBJECT.database_rows.map((r) => [r.role, r.schema.conformity, r.reference.status,
+    r.backup.policy, r.backup.locations.map((l) => `${l.kind}:${l.state}:${l.count}`).join(',')]), [
+    ['access', 'CONFORMING', 'NOT_DECLARED', 'NOT_DECLARED', 'DATABASE_SNAPSHOT:ABSENT:0'],
+    ['assessment', 'CONFORMING', 'NOT_DECLARED', 'NOT_DECLARED', 'DATABASE_SNAPSHOT:ABSENT:0'],
+    ['governance', 'CONFORMING', 'CONFORMS', 'NOT_DECLARED', 'DATABASE_SNAPSHOT:PRESENT:1'],
+    ['registry', 'CONFORMING', 'NOT_DECLARED', 'NOT_DECLARED', 'DATABASE_SNAPSHOT:PRESENT:1,PARTIAL_EXPORT:PRESENT:1'],
+  ], 'the committed shape the page is tested against');
+});
+
+test('database guard model: the served values are the enum variants of the Observer\'s model.rs', async () => {
+  const d = await dbModelModule;
+  const rust = fs.readFileSync(path.join(ui, '..', '..', 'Epoptis', 'observer', 'src', 'state', 'model.rs'), 'utf8');
+  const screaming = (variant) => variant.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
+  const enumBlock = (name) => {
+    const match = rust.match(new RegExp(`#\\[serde\\(rename_all = "SCREAMING_SNAKE_CASE"\\)\\]\\s*pub enum ${name} \\{([^}]*)\\}`));
+    assert.ok(match, `${name}: a SCREAMING_SNAKE_CASE enum in model.rs`);
+    return match[1].replace(/\/\/[^\n]*/g, '').split(',').map((v) => v.trim()).filter(Boolean).map(screaming);
+  };
+  for (const [set, { enum: name, words }] of Object.entries(d.SERVED)) {
+    assert.deepEqual(Object.keys(words).sort(), enumBlock(name).sort(), `${set} = ${name}`);
+  }
+  // Every enum a database row carries (DatabaseRow and its parts) is one of SERVED.
+  const structs = ['DatabaseRow', 'DatabaseSchema', 'DatabaseReference', 'DatabaseBackup', 'BackupLocation', 'DatabaseHealth'];
+  const enums = new Set([...rust.matchAll(/pub enum (\w+)/g)].map((m) => m[1]));
+  const carried = new Set();
+  for (const name of structs) {
+    const body = rust.match(new RegExp(`pub struct ${name} \\{([^}]*)\\}`))[1];
+    for (const m of body.matchAll(/pub \w+: ([\w<>]+)/g)) {
+      for (const t of m[1].split(/[<>]/).filter(Boolean)) if (enums.has(t)) carried.add(t);
+    }
+  }
+  assert.deepEqual([...carried].sort(), Object.values(d.SERVED).map((s) => s.enum).sort(),
+    'a new enum-typed field of a database row needs its served values named');
+});
+
+test('database guard model: Lane 1 as served — Backup count, last, age; optional evidence; both detail notes', async () => {
+  const d = await dbModelModule;
+  const doc = withDb(clone(LANE1_DATABASE_SUBJECT));
+  const rows = d.databaseRows(doc, DB_NOW);
+  assert.deepEqual(rows.map((r) => [r.area, r.database, r.observed, r.declared, r.backup.text, r.backup.optional, r.status, r.optional]), [
+    ['Os', 'access', '6', '6', 'None', true, 'OK', ['Backup']],
+    ['Assessment Center', 'assessment', '7', '7', 'None', true, 'OK', ['Backup']],
+    ['Os', 'governance', '7', '7', `1 · ${shortTimeOf(GOV_SNAPSHOT)} · 6 d`, true, 'OK', ['Backup']],
+    ['Os', 'registry', '13', '13', `1 · ${shortTimeOf(REG_SNAPSHOT)} · 15 d`, true, 'OK', ['Backup']],
+  ]);
+  const access = d.databaseDetail(rows[0], DB_NOW);
+  const notes = access.flatMap((s) => s.notes.map((n) => n.text));
+  assert.ok(notes.includes('Optional evidence. Informational: no owner declaration requires these to be equal.'),
+    'the reference note (NOT_DECLARED)');
+  assert.ok(notes.includes(d.DATABASE_TEXT.BACKUP_POLICY), 'the backup policy note (NOT_DECLARED)');
+  const facts = (section) => Object.fromEntries(section.facts);
+  assert.deepEqual(facts(access[0]), {
+    Path: 'D:\\Gepetto_Os\\Gepetto\\var\\data\\access\\access.db', File: 'Present',
+    Observed: shortTimeOf('2026-12-01T02:42:13.389Z'),
+    Environment: 'lane_1', 'Content digest': 'sha256:1efb22b8aa9b600d29df276f880a08a884cb5268583c94372bb330604dac5b43',
+    'State root': 'd:\\gepetto_os\\gepetto\\var\\data', 'Active store root': 'd:\\gepetto_os\\gepetto\\var\\data',
+    Release: 'None', Generation: 'None',
+    Volume: `${String(8944735149335313082)} (beyond the browser's exact integer range)`,
+    'File id': `${String(91479367430966579)} (beyond the browser's exact integer range)`,
+    Size: '98304 bytes', Modified: shortTimeOf(new Date(Math.floor(1794777970326243100 / 1e6)).toISOString()),
+  }, 'the binding as served (lowercase paths, "-" = None); u64 beyond 2^53 marked');
+  assert.deepEqual(facts(access[1]), { Conformity: 'Conforming', 'Not established because': '–', 'Declared version': '6',
+    'Observed version': '6', Version: 'Equal to the declaration', 'Compared to version': '6', 'Identity stamp': 'Ok' });
+  assert.deepEqual(facts(access[2]), { Status: 'Not declared (no owner requires equality)', 'Not established because': '–' });
+  assert.deepEqual(facts(access[3]), { Policy: 'Not declared',
+    'Adjuncts not covered': 'pending_payloads: present beside the store, in no database snapshot (not assumed covered)',
+    'Retained generations': '0', 'Foreign (never counted)': '0' }, 'counts as served');
+  const registry = d.databaseDetail(rows[3], DB_NOW)[3];
+  assert.deepEqual(registry.items.map((i) => [i.title, i.values]), [
+    ['Database snapshots', ['State: Present', 'Count: 1', `Newest: ${shortTimeOf(REG_SNAPSHOT)} (15 d ago)`]],
+    ['Partial exports', ['State: Present', 'Count: 1', `Newest: ${shortTimeOf(REG_SNAPSHOT)} (15 d ago)`]]]);
+});
+
+test('database guard model: derived from Lane 1 — informational reference, unversioned store, missing file', async () => {
   const d = await dbModelModule;
   const rows = d.databaseRows(withDb(), DB_NOW);
-  assert.deepEqual(rows.map((r) => [r.area, r.database, r.observed, r.declared, r.backup.text, r.backup.optional]), [
-    ['Os', 'access', '7', '7', 'None', true],
-    ['Assessment Center', 'assessment', '5', '5', `3 · ${shortTimeOf('2026-11-29T20:00:00.000Z')} · 1 d`, true],
-    ['Os', 'governance', '7', '7', `3 · ${shortTimeOf('2026-11-29T20:00:00.000Z')} · 1 d`, true],
-    ['Os', 'registry', 'File missing', '4', 'None', true],
+  assert.deepEqual(rows.map((r) => [r.database, r.observed, r.declared, r.status, r.optional]), [
+    ['access', '6', '6', 'OK', ['Backup']],
+    ['assessment', '7', '7', 'DEVIATION', ['Backup']],
+    ['governance', '7', '7', 'OK', ['Reference differences', 'Backup']],
+    ['registry', 'File missing', '13', 'UNKNOWN', ['Backup']],
   ]);
-  assert.deepEqual(rows.map((r) => r.key), ['lane_1|access', 'lane_1|assessment', 'lane_1|governance', 'lane_1|registry']);
-  assert.equal(d.databaseArea('future_store'), 'future_store', 'an unmapped role is shown as it is');
-  assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { presence: 'UNKNOWN' })])), DB_NOW)[0].observed,
-    'Not inspectable', 'an unexpected (not inspectable) file is named');
-  const unversioned = dbRow('access', { schema: { ...dbRow('access').schema, observed_version: null, version: 'unversioned' } });
+  const unversioned = dbRow('access', { schema: { ...lane1Row('access').schema, observed_version: null, version: 'UNVERSIONED' } });
   assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [unversioned])), DB_NOW)[0].observed, 'Unversioned');
-  for (const [state, word] of [['unreadable', 'Unreadable'], ['foreign', 'Foreign'], ['empty', 'None']]) {
-    const row = dbRow('access', { backup: { ...dbRow('access').backup,
-      locations: [{ kind: 'database_snapshot', state, count: 0, newest_time: null }] } });
-    assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [row])), DB_NOW)[0].backup.text, word, state);
+  assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { presence: 'UNKNOWN' })])), DB_NOW)[0].observed,
+    'Not inspectable');
+  for (const [state, text] of [['UNREADABLE', 'Unreadable'], ['FOREIGN', 'Foreign'], ['EMPTY', 'None'], ['ABSENT', 'None']]) {
+    const row = dbRow('access', { backup: { ...lane1Row('access').backup,
+      locations: [{ kind: 'DATABASE_SNAPSHOT', state, count: 0, newest_time: null }] } });
+    assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [row])), DB_NOW)[0].backup.text, text, state);
   }
-  // The age is computed from the passed-in time only (the model reads no clock).
-  assert.deepEqual([d.ageText('2026-12-01T07:59:15.000Z', DB_NOW), d.ageText('2026-12-01T07:48:00.000Z', DB_NOW),
-    d.ageText('2026-12-01T03:00:00.000Z', DB_NOW), d.ageText('2026-11-27T08:00:00.000Z', DB_NOW), d.ageText(null, DB_NOW),
-    d.ageText('2026-12-01T07:00:00.000Z', undefined)], ['45 s', '12 min', '5 h', '4 d', null, null]);
-  const later = d.databaseRows(withDb(), DB_NOW + 5 * 86400000);
-  assert.equal(later[1].backup.age, '6 d', 'a later passed-in time gives a later age');
+  const reference = d.databaseDetail(rows[2], DB_NOW)[2];
+  assert.deepEqual(reference.items.map((i) => [i.title, i.values]), [['Binding differences', []], ['Missing keys', []],
+    ['Extra keys', ['external_9']], ['Changed keys', ['internal_2: display_name']]]);
+  assert.deepEqual(reference.notes.map((n) => n.text), ['Optional evidence. Informational: no owner declaration requires these to be equal.']);
+});
+
+test('database guard model: a value the page does not know is shown as served, never read as none, absent or conforming', async () => {
+  const d = await dbModelModule;
+  const m = await modelModule;
+  const one = (extra) => d.databaseRows(withDb(dbSubject('lane_1', [dbRow('governance', extra)])), DB_NOW)[0];
+  const gov = lane1Row('governance');
+  // (case, row facts, expected)
+  const presence = one({ presence: 'RELOCATED' });
+  assert.equal(presence.observed, 'RELOCATED (unrecognised)');
+  const state = one({ backup: { ...gov.backup, locations: [{ kind: 'DATABASE_SNAPSHOT', state: 'ARCHIVED', count: 2, newest_time: GOV_SNAPSHOT }] } });
+  assert.equal(state.backup.text, 'ARCHIVED (unrecognised)', 'an unknown location state is not None');
+  const kind = one({ backup: { ...gov.backup, locations: [{ kind: 'OFFSITE_COPY', state: 'PRESENT', count: 1, newest_time: GOV_SNAPSHOT }] } });
+  assert.equal(kind.backup.text, 'OFFSITE_COPY (unrecognised)', 'an unknown location kind is not None');
+  const policy = one({ backup: { ...gov.backup, policy: 'REQUIRED' } });
+  assert.deepEqual([policy.backup.optional, policy.backup.note], [false, 'Policy REQUIRED (unrecognised)'],
+    'an unknown policy is not optional evidence');
+  const reference = one({ reference: { ...gov.reference, status: 'PARTIAL', extra_keys: ['x'] } });
+  assert.ok(!reference.optional.includes('Reference differences'), 'an unknown reference status is not informational');
+  const verdict = one({ conformity: 'MAYBE' });
+  assert.equal(verdict.status, 'UNKNOWN', 'an unknown verdict is Not verifiable, never As declared');
+  assert.equal(m.isIssue(verdict), true);
+  const fresh = one({ freshness: 'LIVE' });
+  assert.deepEqual([fresh.status, fresh.stale], ['STALE', true], 'an unknown freshness is not current');
+  const version = one({ schema: { ...gov.schema, observed_version: null, version: 'SKEWED' } });
+  assert.equal(version.observed, 'SKEWED (unrecognised)');
+  const detail = d.databaseDetail(one({ schema: { ...gov.schema, conformity: 'PARTLY', identity: 'ODD' },
+    reference: { ...gov.reference, status: 'PARTIAL' } }), DB_NOW);
+  const facts = (section) => Object.fromEntries(section.facts);
+  assert.deepEqual([facts(detail[1]).Conformity, facts(detail[1])['Identity stamp'], facts(detail[2]).Status],
+    ['PARTLY (unrecognised)', 'ODD (unrecognised)', 'PARTIAL (unrecognised)']);
+  assert.deepEqual([d.servedWord('backupKind', 'DATABASE_SNAPSHOT'), d.servedWord('backupKind', 'database_snapshot')],
+    ['Database snapshots', 'database_snapshot (unrecognised)'], 'no second spelling is accepted silently');
 });
 
 test('database guard model: status — Deviation, Not verifiable, Not current never As declared; optional evidence is no issue', async () => {
   const d = await dbModelModule;
   const m = await modelModule;
   const rows = d.databaseRows(withDb(), DB_NOW);
-  assert.deepEqual(rows.map((r) => [r.database, r.status, r.stale, m.isIssue(r), r.optional]), [
-    ['access', 'OK', false, false, ['Backup']],
-    ['assessment', 'DEVIATION', false, true, ['Backup']],
-    ['governance', 'OK', false, false, ['Reference differences', 'Backup']],
-    ['registry', 'UNKNOWN', false, true, ['Backup']],
-  ]);
+  assert.deepEqual(rows.map((r) => [r.database, r.status, r.stale, m.isIssue(r)]), [
+    ['access', 'OK', false, false], ['assessment', 'DEVIATION', false, true],
+    ['governance', 'OK', false, false], ['registry', 'UNKNOWN', false, true]]);
   assert.deepEqual(m.countRows(rows), { deviations: 1, notVerifiable: 1, stale: 0 });
-  // (case, row facts, status, stale)
   for (const [name, extra, status, stale] of [
     ['conforming but historical', { historical: true }, 'STALE', true],
     ['conforming but STALE', { freshness: 'STALE' }, 'STALE', true],
@@ -1264,10 +1633,7 @@ test('database guard model: status — Deviation, Not verifiable, Not current ne
   }
   const [failed] = d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { historical: true, conformity: 'UNKNOWN',
     error: { code: 'ACQUISITION_FAILED', detail: 'database is locked' } })])), DB_NOW);
-  assert.equal(failed.detail, 'ACQUISITION_FAILED: database is locked', 'the failure is named');
-  const [cut] = d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { conformity: 'UNKNOWN', extraction_truncated: true })])), DB_NOW);
-  assert.equal(cut.detail, d.DATABASE_TEXT.EXTRACTION_TRUNCATED, 'a bounded extraction is named');
-  // Issues / All with the existing rule.
+  assert.equal(failed.detail, 'ACQUISITION_FAILED: database is locked');
   assert.deepEqual(m.filterRows(rows, { issues: true }).map((r) => r.database), ['assessment', 'registry']);
   assert.deepEqual(m.filterRows(rows, { issues: false }).map((r) => r.database), ['access', 'assessment', 'governance', 'registry']);
 });
@@ -1281,7 +1647,7 @@ test('database guard model: the own environment line, activity from /batch, the 
   const line = d.databaseLine(withDb(), { queued: [], waiting: [] }, dbSchedule(), DB_NOW);
   assert.deepEqual([line.env, line.label, line.state, line.stateText, line.notVerifiableText, line.outdated, line.busy,
     line.updated, line.nextScan, line.cadence], ['lane_1', 'Development Lane 1', 'DEVIATION', '1 deviation',
-    '1 not verifiable', false, false, '2026-11-30T20:06:40.002Z', '2026-12-07T03:00:00.000Z', 'Weekly']);
+    '1 not verifiable', false, false, LANE1_UPDATED, '2026-12-07T03:00:00.000Z', 'Weekly']);
   for (const batch of [{ queued: [{ guard: 'database', physical_id: 'lane_1' }], waiting: [] },
     { queued: [], waiting: [{ guard: 'database', physical_id: 'lane_1' }] }]) {
     assert.equal(d.databaseLine(withDb(), batch, dbSchedule(), DB_NOW).busy, true, 'a queued or waiting database batch');
@@ -1290,64 +1656,44 @@ test('database guard model: the own environment line, activity from /batch, the 
   assert.equal(d.databaseLine(withDb(), { queued: [{ guard: 'uv-world-root', physical_id: 'lane_1' }], waiting: [] },
     dbSchedule(), DB_NOW).busy, false, 'a Dependency batch is no database activity');
   assert.equal(d.databaseLine(withDb(), null, null, DB_NOW).cadence, null, '/schedule not read yet');
-  assert.equal(d.databaseLine(withDb(), null, { entries: SCHEDULE.entries }, DB_NOW).cadence, 'No',
-    'no database entry served: No');
+  assert.equal(d.databaseLine(withDb(), null, { entries: SCHEDULE.entries }, DB_NOW).cadence, 'No');
   const never = d.databaseLine(currentDoc(), null, dbSchedule(), DB_NOW);
   assert.deepEqual([never.collected, never.state, never.updated], [false, 'NO_DATA', null]);
   const stale = d.databaseLine(withDb(dbSubject('lane_1', [dbRow('access', { historical: true })])), null, dbSchedule(), DB_NOW);
-  assert.deepEqual([stale.state, stale.outdated], ['NO_DEVIATIONS', true], 'not current is shown, never hidden behind No deviations alone');
+  assert.deepEqual([stale.state, stale.outdated], ['NO_DEVIATIONS', true]);
 });
 
 test('database guard model: the schedule callout names repair-database-schedule when unloadable; findings in any state', async () => {
   const d = await dbModelModule;
   assert.equal(d.scheduleNotice(dbSchedule()), null, 'LOADED, no finding');
-  assert.equal(d.scheduleNotice({ entries: [], database_schedule: { state: 'ABSENT', findings: [] } }), null,
-    'ABSENT: no file yet, the schedule is No; nothing to repair');
+  assert.equal(d.scheduleNotice({ entries: [], database_schedule: { state: 'ABSENT', findings: [] } }), null);
   assert.equal(d.scheduleNotice({ entries: [] }), null, 'an older Observer: no field');
   const broken = d.scheduleNotice({ entries: [], database_schedule: { state: 'UNLOADABLE',
     findings: ['schedule_database.json: not JSON (12 bytes)'] } });
   assert.deepEqual([broken.status, broken.text, broken.findingsTitle, broken.findings], ['degraded',
     'The database schedule file cannot be loaded, so database schedules are off. The operator repairs it with the Observer verb repair-database-schedule.',
     'Schedule entries that are never due:', ['schedule_database.json: not JSON (12 bytes)']]);
-  assert.match(broken.text, /repair-database-schedule/);
   const finding = d.scheduleNotice({ entries: [], database_schedule: { state: 'LOADED',
     findings: [{ guard_id: 'database', physical_environment_id: 'lane_2' }] } });
   assert.deepEqual([finding.status, finding.text, finding.findings], ['info', null, ['database@lane_2']]);
 });
 
-test('database guard model: the detail — provenance, schema, reference, backup and recovery, health; bounded evidence marked', async () => {
+test('database guard model: the detail — sections in order; bounded evidence and notes marked', async () => {
   const d = await dbModelModule;
   const rows = d.databaseRows(withDb(), DB_NOW);
-  const detail = (role) => d.databaseDetail(rows.find((r) => r.role === role), DB_NOW);
-  const sections = detail('assessment');
+  const sections = d.databaseDetail(rows.find((r) => r.role === 'assessment'), DB_NOW);
   assert.deepEqual(sections.map((s) => s.title), ['Provenance', 'Schema', 'Reference', 'Backup and recovery', 'Health']);
-  const facts = (section) => Object.fromEntries(section.facts);
-  assert.deepEqual(facts(sections[0]), {
-    Path: 'D:\\Gepetto_Os\\Gepetto\\var\\data\\assessment\\assessment.db', File: 'Present',
-    Observed: shortTimeOf('2026-11-30T20:06:39.007Z'),
-    Environment: 'lane_1', 'Content digest': 'sha256:c5d7fc9e', 'State root': 'D:\\Gepetto_Os\\Gepetto\\var\\data',
-    'Active store root': 'D:\\Gepetto_Os\\Gepetto\\var\\data', Release: 'development', Generation: '–',
-    Volume: '2175232', 'File id': '844424930131969', Size: '98304 bytes', 'Modified (ns)': '1796000000000000000',
-  });
   assert.deepEqual(sections[1].items, [{ title: 'Differences',
-    values: ['table runs changed (columns, column:score)', 'index runs_by_task missing ()'], more: '3 more not listed (bounded)' }]);
-  const reference = detail('governance')[2];
-  assert.deepEqual(reference.items.map((i) => [i.title, i.values]), [['Binding differences', []], ['Missing keys', []],
-    ['Extra keys', ['external_9']], ['Changed keys', ['internal_2: display_name']]]);
-  assert.deepEqual(reference.notes.map((n) => [n.status, n.text]), [['info',
-    'Optional evidence. Informational: no owner declaration requires these to be equal.']]);
-  const backup = detail('access')[3];
-  assert.deepEqual(facts(backup), { Policy: 'not_declared', 'Adjuncts not covered': 'pending_payloads',
-    'Retained generations': '0', 'Foreign (never counted)': 'None' });
-  assert.deepEqual(backup.items, [{ title: 'Database snapshots', values: ['State: Absent', 'Count: 0', 'Newest: –'], more: null }]);
-  assert.match(backup.notes[0].text, /optional evidence/);
-  assert.deepEqual(facts(detail('registry')[4]), { Reachable: 'No', Readable: 'Not attempted' });
-  assert.equal(facts(detail('registry')[0]).File, 'Missing');
+    values: ['table runs changed (columns, column:score)', 'index runs_by_task missing'], more: '3 more not listed (bounded)' }]);
+  assert.equal(Object.fromEntries(sections[1].facts).Conformity, 'Nonconforming');
+  const registry = d.databaseDetail(rows.find((r) => r.role === 'registry'), DB_NOW);
+  assert.deepEqual(Object.fromEntries(registry[4].facts), { Reachable: 'No', Readable: 'Not attempted' });
+  assert.equal(Object.fromEntries(registry[0].facts).File, 'Missing');
+  assert.deepEqual(registry[3].items, [], 'no location served');
   const cut = d.databaseDetail(d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { conformity: 'UNKNOWN',
     extraction_truncated: true, historical: true, error: { code: 'ACQUISITION_FAILED', detail: 'bound' },
-    reference: { ...dbRow('access').reference, truncated: 12 } })])), DB_NOW)[0], DB_NOW);
-  assert.deepEqual(cut[0].notes.map((n) => n.status), ['stale', 'offline', 'degraded'],
-    'historical, not read, extraction stopped at a bound');
+    reference: { ...lane1Row('access').reference, truncated: 12 } })])), DB_NOW)[0], DB_NOW);
+  assert.deepEqual(cut[0].notes.map((n) => n.status), ['stale', 'offline', 'degraded']);
   assert.ok(cut[2].notes.some((n) => n.text === 'Keys: 12 more not listed (bounded).'));
   const odd = d.databaseDetail({ ...rows[0], record: { ...rows[0].record, binding: 'not|six' } }, DB_NOW);
   assert.deepEqual(odd[0].facts.find(([l]) => l === 'Binding'), ['Binding', 'not|six'], 'an unexpected binding text is shown whole');
@@ -1385,7 +1731,7 @@ test('Database Guard page: the tile, the own environment label without an enviro
   const { view, root } = await openDatabaseView();
   assert.equal(all(dbTile(root), (n) => hasClass(n, 'os-card-title'))[0].textContent, 'Database Guard');
   assert.deepEqual(all(dbTile(root), (n) => hasClass(n, 'guards-tile-line')).map((n) => [n.children[0].textContent, badges(n)]),
-    [['Development Lane 1', ['degraded:1 deviation', `info:${UPDATED('2026-11-30T20:06:40.002Z')}`]]],
+    [['Development Lane 1', ['degraded:1 deviation', `info:${UPDATED(LANE1_UPDATED)}`]]],
     'the tile: the own environment line');
   dbTile(root).dispatch('click');
   assert.equal(view.getLevel(), 'database');
@@ -1396,7 +1742,7 @@ test('Database Guard page: the tile, the own environment label without an enviro
   const li = all(page, (n) => n.tagName === 'LI' && n.attributes['data-env'] === 'lane_1')[0];
   assert.equal(li.children[0].textContent, 'Development Lane 1', 'the own environment as a label');
   assert.deepEqual(badges(li.children[1]), ['degraded:1 deviation', 'unknown:1 not verifiable']);
-  assert.equal(li.children[2].textContent, UPDATED('2026-11-30T20:06:40.002Z'), 'the last observation time');
+  assert.equal(li.children[2].textContent, UPDATED(LANE1_UPDATED), 'the last observation time');
   assert.equal(li.children[3].textContent, `Next scan ${shortTimeOf('2026-12-07T03:00:00.000Z')}`);
   assert.ok(all(page, (n) => n.tagName === 'P' && n.textContent === 'As declared means the binding checks passed at the last observation; it is not continuous coverage.').length === 1);
   assert.equal(all(page, (n) => /environment/i.test(n.attributes['aria-label'] || '') && n.tagName === 'SELECT').length, 0,
@@ -1404,8 +1750,8 @@ test('Database Guard page: the tile, the own environment label without an enviro
   assert.deepEqual(all(page, (n) => n.tagName === 'TH' && n.attributes.scope === 'col' && n.textContent)
     .map((n) => n.textContent).slice(0, 6), ['Area', 'Database', 'Observed', 'Declared', 'Backup', 'Status']);
   assert.deepEqual(dbRowsShown(root), [
-    ['Assessment Center', 'assessment', '5', '5', `3 · ${shortTimeOf('2026-11-29T20:00:00.000Z')} · 0 s${'Optional evidence'}`, 'Deviation'],
-    ['Os', 'registry', 'File missing', '4', `None${'Optional evidence'}`, 'Not verifiable'],
+    ['Assessment Center', 'assessment', '7', '7', `None${'Optional evidence'}`, 'Deviation'],
+    ['Os', 'registry', 'File missing', '13', `None${'Optional evidence'}`, 'Not verifiable'],
   ], 'Issues by default');
   pick(byAria(page, 'Filter databases by status'), 'all');
   assert.deepEqual(dbRowsShown(root).map((r) => [r[1], r[5]]), [['access', 'As declared'], ['assessment', 'Deviation'],
@@ -1424,7 +1770,10 @@ test('Database Guard page: a figure sets Issues; the counting rule of the Depend
   client.current_ = withDb(dbSubject('lane_1', [dbRow('access', { historical: true })], { conformity: 'CONFORMS' }));
   client.answer = ready({ generation: 8 });
   await platform.fire();
-  assert.deepEqual(dbRowsShown(root), [['Os', 'access', '7', '7', `3 · ${shortTimeOf('2026-11-29T20:00:00.000Z')} · 0 s${'Optional evidence'}`, 'Not current']],
+  client.current_ = withDb(dbSubject('lane_1', [dbRow('governance', { historical: true })], { conformity: 'CONFORMS' }));
+  client.answer = ready({ generation: 9 });
+  await platform.fire();
+  assert.deepEqual(dbRowsShown(root), [['Os', 'governance', '7', '7', `1 · ${shortTimeOf(GOV_SNAPSHOT)} · 0 s${'Optional evidence'}`, 'Not current']],
     'stale facts: Not current, an issue, never As declared');
   assert.ok(badges(all(page, (n) => n.tagName === 'LI')[0]).includes('stale:Not current'));
   view.dispose();

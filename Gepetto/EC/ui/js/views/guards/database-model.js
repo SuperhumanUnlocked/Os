@@ -14,6 +14,11 @@
 //   /schedule entries[] (the own environment's `database` entry) and
 //             `database_schedule` {state: ABSENT|LOADED|UNLOADABLE, findings[]}.
 //
+// Every inner value is read in the spelling the Observer serves
+// (src/state/model.rs, serde SCREAMING_SNAKE_CASE): `SERVED` below is the one
+// place that names them (WO-UI-D). A value outside `SERVED` is shown as served
+// with "(unrecognised)" and is never read as none, absent or conforming.
+//
 // Nothing is re-derived that the Observer states: a row's verdict is its
 // `conformity`; facts that are historical or not FRESH are "Not current" and
 // never "As declared". Backup evidence never decides a verdict (no owner
@@ -57,15 +62,55 @@ export const DATABASE_TEXT = Object.freeze({
   BOUNDED: 'more not listed (bounded)',
   EXTRACTION_TRUNCATED: 'The extraction stopped at a bound: schema and reference are not established.',
   REFERENCE_INFORMATIONAL: 'Informational: no owner declaration requires these to be equal.',
+  UNRECOGNISED: '(unrecognised)',
+  NONE: 'None',
+  BEYOND_EXACT: '(beyond the browser\'s exact integer range)',
   BACKUP_POLICY: 'No owner declares a backup duty (policy not declared): optional evidence. '
     + 'A missing backup is no deviation; count and age prove neither integrity nor a restore.',
 });
 
-const PRESENCE_WORDS = Object.freeze({
-  EXPECTED_PRESENT: 'Present',
-  EXPECTED_MISSING: 'Missing',
-  UNKNOWN: 'Not inspectable',
+/**
+ * The values the Observer serves inside the database subject, exactly as it
+ * spells them, each with the page's word; `enum` names the Rust enum of
+ * `Gepetto/Epoptis/observer/src/state/model.rs` the set mirrors (pinned by
+ * js/panels/guards-view.test.js against that file's variants).
+ */
+export const SERVED = Object.freeze({
+  presence: Object.freeze({ enum: 'StorePresence', words: Object.freeze({
+    EXPECTED_PRESENT: 'Present', EXPECTED_MISSING: 'Missing', UNKNOWN: 'Not inspectable' }) }),
+  freshness: Object.freeze({ enum: 'Freshness', words: Object.freeze({
+    FRESH: 'Fresh', STALE: 'Stale', UNKNOWN: 'Unknown' }) }),
+  conformity: Object.freeze({ enum: 'Conformity', words: Object.freeze({
+    CONFORMS: 'Conforms', DRIFT: 'Drift', UNKNOWN: 'Unknown', NOT_DECLARED: 'Not declared' }) }),
+  schemaConformity: Object.freeze({ enum: 'SchemaConformity', words: Object.freeze({
+    CONFORMING: 'Conforming', NONCONFORMING: 'Nonconforming', UNKNOWN: 'Not established' }) }),
+  version: Object.freeze({ enum: 'VersionRelation', words: Object.freeze({
+    EQUAL: 'Equal to the declaration', BEHIND: 'Behind the declaration', AHEAD: 'Ahead of the declaration',
+    UNVERSIONED: 'Unversioned' }) }),
+  stamp: Object.freeze({ enum: 'StampState', words: Object.freeze({
+    OK: 'Ok', UNSTAMPED: 'Unstamped', DIVERGENT: 'Divergent' }) }),
+  referenceStatus: Object.freeze({ enum: 'ReferenceStatus', words: Object.freeze({
+    CONFORMS: 'Conforms (binding subset equal)', DRIFT: 'Drift (binding subset differs)',
+    NOT_DECLARED: 'Not declared (no owner requires equality)', UNKNOWN: 'Not established' }) }),
+  backupPolicy: Object.freeze({ enum: 'BackupPolicy', words: Object.freeze({
+    NOT_DECLARED: 'Not declared' }) }),
+  backupKind: Object.freeze({ enum: 'BackupKind', words: Object.freeze({
+    DATABASE_SNAPSHOT: 'Database snapshots', PARTIAL_EXPORT: 'Partial exports' }) }),
+  locationState: Object.freeze({ enum: 'BackupLocationState', words: Object.freeze({
+    PRESENT: 'Present', EMPTY: 'Empty', ABSENT: 'Absent', UNREADABLE: 'Unreadable', FOREIGN: 'Foreign' }) }),
 });
+
+/** Whether `value` is one of the served values of `set` (a SERVED key). */
+export function isServed(set, value) {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(SERVED[set].words, value);
+}
+
+/** The page's word for a served value; any other value as served with "(unrecognised)"; '–' for none. */
+export function servedWord(set, value) {
+  if (value === null || value === undefined) return '–';
+  if (isServed(set, value)) return SERVED[set].words[value];
+  return `${String(value)} ${DATABASE_TEXT.UNRECOGNISED}`;
+}
 
 /** The six parts of a row's binding text, in their order (`environment|content_digest|…`). */
 export const BINDING_PARTS = Object.freeze([
@@ -130,9 +175,11 @@ export function ageText(iso, now) {
 function versionText(schema, presence) {
   if (presence === 'EXPECTED_MISSING') return DATABASE_TEXT.FILE_MISSING;
   if (presence === 'UNKNOWN') return DATABASE_TEXT.NOT_INSPECTABLE;
+  if (!isServed('presence', presence)) return servedWord('presence', presence);
   if (!isObject(schema)) return '';
   if (schema.observed_version !== null && schema.observed_version !== undefined) return String(schema.observed_version);
-  return schema.version === 'unversioned' ? DATABASE_TEXT.UNVERSIONED : '';
+  // No observed version: the served relation names why (`UNVERSIONED` is "Unversioned").
+  return schema.version === null || schema.version === undefined ? '' : servedWord('version', schema.version);
 }
 
 function declaredText(schema) {
@@ -140,38 +187,45 @@ function declaredText(schema) {
     ? String(schema.declared_version) : '';
 }
 
-/** The whole-database snapshot location of a row's backup evidence, or null. */
-function snapshotLocation(backup) {
-  return list(backup && backup.locations).find((l) => l && l.kind === 'database_snapshot') || null;
-}
-
-const LOCATION_STATE_WORDS = Object.freeze({
-  present: 'Present', empty: 'Empty', absent: 'Absent', unreadable: 'Unreadable', foreign: 'Foreign',
-});
-
 /**
- * The Backup cell: the whole-database snapshots (count, last, age). Absent or
- * empty is `None`; an unreadable or foreign location says so. `optional`:
- * no owner declares a backup duty (policy `not_declared`).
+ * The Backup cell: the whole-database snapshots (`DATABASE_SNAPSHOT`): count,
+ * last, age. `ABSENT`, `EMPTY` or no snapshot location among known kinds is
+ * `None`; `UNREADABLE` and `FOREIGN` say so. A location kind, state or policy
+ * the page does not know is shown as served, never read as none. `optional`:
+ * no owner declares a backup duty (`policy` `NOT_DECLARED`). Without backup
+ * evidence (`null`): `–`.
  */
 function backupCell(backup, now) {
-  const optional = !isObject(backup) || backup.policy === 'not_declared';
-  const location = snapshotLocation(backup);
-  if (!location || location.state === 'absent' || location.state === 'empty' || !location.count) {
-    const word = location && (location.state === 'unreadable' || location.state === 'foreign')
-      ? LOCATION_STATE_WORDS[location.state] : DATABASE_TEXT.NO_BACKUP;
-    return { count: location && location.count ? location.count : 0, last: null, age: null, text: word, optional };
+  if (!isObject(backup)) return { count: 0, last: null, age: null, text: '–', optional: false, note: null };
+  const optional = backup.policy === 'NOT_DECLARED';
+  const note = isServed('backupPolicy', backup.policy) ? null : `Policy ${servedWord('backupPolicy', backup.policy)}`;
+  const locations = list(backup.locations).filter(Boolean);
+  const unknownKind = locations.find((l) => !isServed('backupKind', l.kind));
+  if (unknownKind) {
+    return { count: 0, last: null, age: null, text: servedWord('backupKind', unknownKind.kind), optional, note };
+  }
+  const location = locations.find((l) => l.kind === 'DATABASE_SNAPSHOT') || null;
+  const none = (count = 0) => ({ count, last: null, age: null, text: DATABASE_TEXT.NO_BACKUP, optional, note });
+  if (!location) return none();
+  if (!isServed('locationState', location.state)) {
+    return { count: location.count || 0, last: null, age: null,
+      text: servedWord('locationState', location.state), optional, note };
+  }
+  if (location.state === 'ABSENT' || location.state === 'EMPTY') return none(location.count || 0);
+  if (location.state !== 'PRESENT') {
+    return { count: location.count || 0, last: null, age: null,
+      text: SERVED.locationState.words[location.state], optional, note };
   }
   const last = location.newest_time || null;
   const age = ageText(last, now);
   const parts = [String(location.count), shortTime(last), age].filter(Boolean);
-  return { count: location.count, last, age, text: parts.join(' · '), optional };
+  return { count: location.count, last, age, text: parts.join(' · '), optional, note };
 }
 
 /** Reference differences that are present but not binding (informational). */
 function informationalReference(reference) {
   if (!isObject(reference)) return false;
-  if (reference.status !== 'conforms' && reference.status !== 'not_declared') return false;
+  if (reference.status !== 'CONFORMS' && reference.status !== 'NOT_DECLARED') return false;
   return list(reference.missing_keys).length + list(reference.extra_keys).length
     + list(reference.changed_keys).length > 0;
 }
@@ -334,11 +388,25 @@ function bounded(count) {
   return count ? `${count} ${DATABASE_TEXT.BOUNDED}` : null;
 }
 
+/** The binding text's six parts as served (`-` = none; paths as served, lowercased by the Observer). */
 function bindingFacts(binding) {
   if (typeof binding !== 'string' || !binding) return [['Binding', text(binding)]];
   const parts = binding.split('|');
   if (parts.length !== BINDING_PARTS.length) return [['Binding', binding]];
-  return BINDING_PARTS.map((name, i) => [name, text(parts[i])]);
+  return BINDING_PARTS.map((name, i) => [name, parts[i] === '-' ? DATABASE_TEXT.NONE : text(parts[i])]);
+}
+
+/** A served u64 the browser may have rounded (beyond 2^53) is marked as such. */
+function bigNumber(value) {
+  if (typeof value !== 'number') return text(value);
+  return Number.isSafeInteger(value) ? String(value) : `${String(value)} ${DATABASE_TEXT.BEYOND_EXACT}`;
+}
+
+/** `modified_ns` (nanoseconds since 1970) as the view's time; '–' without it. */
+function modifiedTime(ns) {
+  if (typeof ns !== 'number' || !Number.isFinite(ns)) return text(ns);
+  const ms = Math.floor(ns / 1e6);
+  return shortTime(new Date(ms).toISOString()) || '–';
 }
 
 function countOrList(value) {
@@ -363,7 +431,7 @@ export function databaseDetail(row, now) {
   const identity = isObject(r.identity) ? r.identity : null;
   const notes = [];
   if (r.historical) notes.push({ status: 'stale', text: 'Kept from an earlier observation (historical): not current.' });
-  else if (r.freshness && r.freshness !== 'FRESH') notes.push({ status: 'stale', text: `Freshness ${r.freshness}: not current.` });
+  else if (r.freshness !== 'FRESH') notes.push({ status: 'stale', text: `Freshness ${servedWord('freshness', r.freshness)}: not current.` });
   if (isObject(r.error)) notes.push({ status: 'offline', text: `Not read: ${[r.error.code, r.error.detail].filter(Boolean).join(': ')}` });
   if (r.extraction_truncated) notes.push({ status: 'degraded', text: DATABASE_TEXT.EXTRACTION_TRUNCATED });
 
@@ -372,13 +440,13 @@ export function databaseDetail(row, now) {
     title: 'Provenance',
     facts: [
       ['Path', text(r.path)],
-      ['File', PRESENCE_WORDS[r.presence] || text(r.presence)],
+      ['File', servedWord('presence', r.presence)],
       ['Observed', text(shortTime(r.observed_at))],
       ...bindingFacts(r.binding),
-      ['Volume', identity ? text(identity.volume) : '–'],
-      ['File id', identity ? text(identity.file_id) : '–'],
-      ['Size', identity && identity.size !== undefined && identity.size !== null ? `${identity.size} bytes` : '–'],
-      ['Modified (ns)', identity ? text(identity.modified_ns) : '–'],
+      ['Volume', identity ? bigNumber(identity.volume) : '–'],
+      ['File id', identity ? bigNumber(identity.file_id) : '–'],
+      ['Size', identity && typeof identity.size === 'number' ? `${bigNumber(identity.size)} bytes` : '–'],
+      ['Modified', identity ? modifiedTime(identity.modified_ns) : '–'],
     ],
     items: [],
     notes,
@@ -387,13 +455,13 @@ export function databaseDetail(row, now) {
     id: 'schema',
     title: 'Schema',
     facts: [
-      ['Conformity', text(schema.conformity)],
+      ['Conformity', servedWord('schemaConformity', schema.conformity)],
       ['Not established because', text(schema.unknown)],
       ['Declared version', text(schema.declared_version)],
       ['Observed version', text(schema.observed_version)],
-      ['Version', text(schema.version)],
+      ['Version', servedWord('version', schema.version)],
       ['Compared to version', text(schema.compared_to_version)],
-      ['Identity stamp', text(schema.identity)],
+      ['Identity stamp', servedWord('stamp', schema.identity)],
     ],
     items: [{ title: 'Differences', values: list(schema.differences).map(String), more: bounded(schema.truncated) }],
     notes: [],
@@ -403,7 +471,7 @@ export function databaseDetail(row, now) {
     id: 'reference',
     title: 'Reference',
     facts: [
-      ['Status', text(reference.status)],
+      ['Status', servedWord('referenceStatus', reference.status)],
       ['Not established because', text(reference.unknown)],
     ],
     items: [
@@ -413,15 +481,15 @@ export function databaseDetail(row, now) {
       { title: 'Changed keys', values: list(reference.changed_keys).map(String), more: null },
     ],
     notes: [
-      ...(informational || reference.status === 'not_declared'
+      ...(informational || reference.status === 'NOT_DECLARED'
         ? [{ status: 'info', text: `${DATABASE_TEXT.OPTIONAL}. ${DATABASE_TEXT.REFERENCE_INFORMATIONAL}` }] : []),
       ...(reference.truncated ? [{ status: 'info', text: `Keys: ${bounded(reference.truncated)}.` }] : []),
     ],
   };
-  const backupItems = list(backup.locations).map((l) => ({
-    title: l.kind === 'database_snapshot' ? 'Database snapshots' : l.kind === 'partial_export' ? 'Partial exports' : text(l.kind),
+  const backupItems = list(backup.locations).filter(Boolean).map((l) => ({
+    title: servedWord('backupKind', l.kind),
     values: [
-      `State: ${LOCATION_STATE_WORDS[l.state] || text(l.state)}`,
+      `State: ${servedWord('locationState', l.state)}`,
       `Count: ${l.count === undefined || l.count === null ? '–' : l.count}`,
       `Newest: ${text(shortTime(l.newest_time))}${l.newest_time ? ` (${ageText(l.newest_time, now)} ago)` : ''}`,
     ],
@@ -431,14 +499,13 @@ export function databaseDetail(row, now) {
     id: 'backup',
     title: 'Backup and recovery',
     facts: [
-      ['Policy', text(backup.policy)],
+      ['Policy', servedWord('backupPolicy', backup.policy)],
       ['Adjuncts not covered', countOrList(backup.adjuncts_not_covered)],
       ['Retained generations', countOrList(backup.retained_generations)],
       ['Foreign (never counted)', countOrList(backup.foreign)],
     ],
     items: backupItems,
-    notes: backup.policy === 'not_declared' || !backup.policy
-      ? [{ status: 'info', text: DATABASE_TEXT.BACKUP_POLICY }] : [],
+    notes: backup.policy === 'NOT_DECLARED' ? [{ status: 'info', text: DATABASE_TEXT.BACKUP_POLICY }] : [],
   };
   const healthSection = {
     id: 'health',

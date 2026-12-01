@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-194 WO-UI-C (uiBuild `2026-12-01.3`)
+**Describes Code Version:** BL-194 WO-UI-D (uiBuild `2026-12-01.4`)
 **Last Updated:** 2026-12-01
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-12-01.3` (since BL-194 WO-UI-C; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-12-01.4` (since BL-194 WO-UI-D; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -873,17 +873,42 @@ cluster `observer_control`).
     |---|---|
     | Area | `role`: registry, governance, access → `Os`; assessment → `Assessment Center`; else the role |
     | Database | `role`, as a button (the detail affordance; `aria-pressed` = selected; `aria-controls` the detail) |
-    | Observed | `schema.observed_version`; presence `EXPECTED_MISSING` → `File missing`, `UNKNOWN` → `Not inspectable`; no version with `version: unversioned` → `Unversioned` |
+    | Observed | `schema.observed_version`; presence `EXPECTED_MISSING` → `File missing`, `UNKNOWN` → `Not inspectable`; no version with `version` `UNVERSIONED` → `Unversioned` |
     | Declared | `schema.declared_version` |
-    | Backup | the `database_snapshot` entry of `backup.locations`: `count · newest_time · age` (the age from the view's time); `None` when absent, empty or 0; `Unreadable` / `Foreign` as served; `Optional evidence` while `backup.policy` is `not_declared` |
+    | Backup | the `DATABASE_SNAPSHOT` entry of `backup.locations`: `count · newest_time · age` (the age from the view's time); `None` when `ABSENT` or `EMPTY` or no snapshot location; `UNREADABLE` / `FOREIGN` → `Unreadable` / `Foreign`; `Optional evidence` while `backup.policy` is `NOT_DECLARED`; `–` without backup evidence |
     | Status | `conformity` with `freshness` and `historical` (below); a `Reference: optional evidence` tag for informational reference differences; the error or a bounded extraction as a meta line |
 
+  - **Served values** (WO-UI-D). Every inner value is read in the spelling the
+    Observer serves (`Gepetto/Epoptis/observer/src/state/model.rs`, serde
+    `SCREAMING_SNAKE_CASE`). `database-model.js` `SERVED` is the one place that names
+    them, each set with its Rust enum and the page's word:
+
+    | Set | Enum | Served values → word |
+    |---|---|---|
+    | presence | `StorePresence` | `EXPECTED_PRESENT` Present, `EXPECTED_MISSING` Missing, `UNKNOWN` Not inspectable |
+    | freshness | `Freshness` | `FRESH`, `STALE`, `UNKNOWN` |
+    | conformity | `Conformity` | `CONFORMS`, `DRIFT`, `UNKNOWN`, `NOT_DECLARED` |
+    | schemaConformity | `SchemaConformity` | `CONFORMING` Conforming, `NONCONFORMING` Nonconforming, `UNKNOWN` Not established |
+    | version | `VersionRelation` | `EQUAL` Equal to the declaration, `BEHIND` Behind the declaration, `AHEAD` Ahead of the declaration, `UNVERSIONED` Unversioned |
+    | stamp | `StampState` | `OK` Ok, `UNSTAMPED` Unstamped, `DIVERGENT` Divergent |
+    | referenceStatus | `ReferenceStatus` | `CONFORMS` Conforms (binding subset equal), `DRIFT` Drift (binding subset differs), `NOT_DECLARED` Not declared (no owner requires equality), `UNKNOWN` Not established |
+    | backupPolicy | `BackupPolicy` | `NOT_DECLARED` Not declared |
+    | backupKind | `BackupKind` | `DATABASE_SNAPSHOT` Database snapshots, `PARTIAL_EXPORT` Partial exports |
+    | locationState | `BackupLocationState` | `PRESENT`, `EMPTY`, `ABSENT`, `UNREADABLE`, `FOREIGN` (Present … Foreign) |
+
+    A value outside these sets is shown as served with "(unrecognised)" (e.g.
+    `ARCHIVED (unrecognised)`). It is never read as none, absent or conforming:
+    an unknown verdict is Not verifiable, an unknown freshness Not current, and an
+    unknown policy or reference status is no optional evidence. A node test reads
+    `model.rs` as text and pins each set to its enum's variants, and every enum a
+    database row carries to `SERVED`. `retained_generations` and `foreign` are
+    counts (`u32`).
   - **Status** (the existing words and badges). DRIFT is `Deviation`; UNKNOWN
     is `Not verifiable`. Historical or not FRESH: CONFORMS becomes `Not current`
     only (never `As declared`); DRIFT and UNKNOWN keep their word and add `Not
     current`. Backup evidence never decides the status, and neither do reference
-    differences outside the binding subset (`reference.status` `conforms` or
-    `not_declared`): optional evidence, no issue.
+    differences outside the binding subset (`reference.status` `CONFORMS` or
+    `NOT_DECLARED`): optional evidence, no issue.
   - **Detail.** `section.guards-db-detail` (`#guards-db-detail`) sits beside the
     results while both stay readable; at a container width of at most 60rem the
     results give way to the detail alone (`css/guards.css`). The heading names
@@ -893,7 +918,11 @@ cluster `observer_control`).
     sends nothing. Sections (h4):
     - Provenance: path, file, observed; the six binding parts Environment |
       Content digest | State root | Active store root | Release | Generation
-      (any other binding text is shown whole); volume, file id, size, modified ns.
+      (as served: paths lowercased by the Observer, `-` shown as `None`; any other
+      binding text is shown whole); volume, file id, size (a u64 beyond the
+      browser's exact integer range 2^53 is marked "(beyond the browser's exact
+      integer range)": `JSON.parse` has rounded it), modified (`modified_ns` as the
+      view's time).
     - Schema: conformity, why not established, declared, observed and compared
       versions, the version relation, the identity stamp, the differences with
       "N more not listed (bounded)".

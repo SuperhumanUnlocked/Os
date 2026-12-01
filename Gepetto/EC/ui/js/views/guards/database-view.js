@@ -241,6 +241,7 @@ export function createDatabasePage(kit) {
   function _backupCell(row) {
     const cell = k.el('td', { className: 'guards-version', text: row.backup.text });
     if (row.backup.optional) cell.appendChild(k.el('div', { className: 'os-meta', text: OPTIONAL_TAG }));
+    if (row.backup.note) cell.appendChild(k.el('div', { className: 'os-meta', text: row.backup.note }));
     return cell;
   }
 
