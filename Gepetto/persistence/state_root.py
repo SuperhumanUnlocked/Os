@@ -66,6 +66,10 @@ _REGISTRY_DIR_NAME = "registry"
 _REGISTRY_DB_NAME = "registry.db"
 _BACKUPS_DIR_NAME = "backups"
 _SNAPSHOTS_DIR_NAME = "snapshots"
+#: Public names of the two directory names above (BL-194 AP B1-3: a reader of
+#: the owner-defined snapshot and backup locations), unchanged values.
+BACKUPS_DIR_NAME = _BACKUPS_DIR_NAME
+SNAPSHOTS_DIR_NAME = _SNAPSHOTS_DIR_NAME
 _BINDING_FILE_NAME = "deployment_targets.yaml"
 
 # Memoized resolution, keyed by the bundle_root argument. A process resolves

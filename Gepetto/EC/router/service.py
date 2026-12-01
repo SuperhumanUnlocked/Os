@@ -29,6 +29,8 @@ logging.basicConfig(
 for _client_logger in ("httpx", "httpx2"):
     logging.getLogger(_client_logger).setLevel(logging.WARNING)
 
+from Gepetto.EC.contracts.local_host import LocalHostGuard
+
 from .api import (
     clients_router,
     heavy_router,
@@ -272,6 +274,9 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Added after CORS, so it is the outermost layer: a foreign Host is
+    # refused (421) before CORS or any route runs (BL-194 B0-2).
+    app.add_middleware(LocalHostGuard)
 
     app.include_router(router)          # Legacy /api/* routes
     app.include_router(heavy_router)    # /api/heavy/* routes

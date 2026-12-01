@@ -50,6 +50,7 @@ fn facts(at: Timestamp) -> Outcome {
         source_identity: None,
         rows: Vec::new(),
         world_checks: None,
+        database_rows: Vec::new(),
     })
 }
 
@@ -475,5 +476,142 @@ fn start_recheck_marks_only_changed_sources() {
         store.projection().current.as_ref().unwrap().generation,
         generation,
         "nothing new written"
+    );
+}
+
+// --- dispatch: the database key and the Dependency keys (BL-194 B1-4c) ------
+
+/// A collector double that records every key it was offered or started with.
+#[derive(Clone, Default)]
+struct Recording {
+    inner: Double,
+    offered: Arc<Mutex<Vec<SubjectKey>>>,
+    starts: Arc<Mutex<Vec<Vec<SubjectKey>>>>,
+    /// Answer every selected subject as not observed (a database subject
+    /// cannot take Dependency facts).
+    unobserved: bool,
+}
+
+impl Collector for Recording {
+    fn batch_for(&mut self, due: &[SubjectKey]) -> Vec<SubjectKey> {
+        self.offered.lock().unwrap().extend(due.iter().cloned());
+        due.to_vec()
+    }
+    fn start(&mut self, selection: &[SubjectDescriptor]) {
+        self.starts
+            .lock()
+            .unwrap()
+            .push(selection.iter().map(|d| d.key.clone()).collect());
+        self.inner.start(selection);
+    }
+    fn poll(
+        &mut self,
+        current: Option<&crate::state::model::Current>,
+    ) -> Option<Vec<(SubjectKey, Outcome)>> {
+        let outcomes = self.inner.poll(current)?;
+        if !self.unobserved {
+            return Some(outcomes);
+        }
+        Some(
+            outcomes
+                .into_iter()
+                .map(|(key, _)| {
+                    let error =
+                        ObserverError::new(ObserverErrorCode::CollectionFailed, "double", t(0));
+                    (key, Outcome::Unobserved(error))
+                })
+                .collect(),
+        )
+    }
+}
+
+fn started(notices: &[Notice]) -> Vec<Vec<String>> {
+    notices
+        .iter()
+        .filter_map(|n| match n {
+            Notice::BatchStarted { keys } => Some(keys.iter().map(|k| k.to_string()).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One queue and one active batch for both kinds: a due `database` key is a
+/// batch of its own for the database collector, never offered to or started
+/// by the Dependency collector; while it runs nothing else starts; the
+/// Dependency key waits and runs next. In the queue's key order (`caddy@…`
+/// before `database@…` before `uv-world-…@…`), whichever is first runs first.
+#[test]
+fn a_database_key_has_its_own_collector_and_shares_the_single_flight() {
+    use crate::collector::database::Dispatch;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let dependency = Recording::default();
+    let database = Recording {
+        unobserved: true,
+        ..Recording::default()
+    };
+    let dispatch = Dispatch::new(
+        Box::new(dependency.clone()),
+        Some(Box::new(database.clone())),
+    );
+    let mut coordinator = Coordinator::new(
+        "host-a",
+        TIMING,
+        Some(Box::new(dispatch)),
+        Box::new(FixedProbe(Probe::Stable { identity: None })),
+    );
+    let db = key("database", "lane_1");
+    let root = key("uv-world-root", "lane_1");
+    coordinator.enqueue(&store, &root, Trigger::Manual, t(0));
+    coordinator.enqueue(&store, &db, Trigger::Manual, t(0));
+
+    let first = coordinator.tick(&mut store, t(1));
+    assert_eq!(started(&first), [["database@lane_1"]], "{first:?}");
+    assert!(dependency.starts.lock().unwrap().is_empty());
+    let idle = coordinator.tick(&mut store, t(2));
+    assert!(started(&idle).is_empty(), "single flight: {idle:?}");
+    assert_eq!(coordinator.queued(), [(root.clone(), Trigger::Manual)]);
+
+    database.inner.release(t(3));
+    let next = coordinator.tick(&mut store, t(3));
+    assert!(
+        next.iter()
+            .any(|n| matches!(n, Notice::BatchCompleted { keys, .. } if *keys == [db.clone()])),
+        "{next:?}"
+    );
+    assert_eq!(started(&next), [["uv-world-root@lane_1"]], "{next:?}");
+    dependency.inner.release(t(4));
+    coordinator.tick(&mut store, t(4));
+    let current = store.projection().current.clone().unwrap();
+    let error = subject_of(&current, &db)
+        .error
+        .as_ref()
+        .expect("the double's outcome");
+    assert_eq!(error.code, ObserverErrorCode::CollectionFailed);
+    assert!(subject_of(&current, &root).last_success_at.is_some());
+
+    // A Dependency key first in key order runs first; the database key waits.
+    let caddy = key("caddy", "lane_1");
+    coordinator.enqueue(&store, &db, Trigger::Manual, t(5));
+    coordinator.enqueue(&store, &caddy, Trigger::Manual, t(5));
+    let first = coordinator.tick(&mut store, t(6));
+    assert_eq!(started(&first), [["caddy@lane_1"]], "{first:?}");
+    assert_eq!(coordinator.queued(), [(db.clone(), Trigger::Manual)]);
+    dependency.inner.release(t(7));
+    let next = coordinator.tick(&mut store, t(7));
+    assert_eq!(started(&next), [["database@lane_1"]], "{next:?}");
+
+    let offered = dependency.offered.lock().unwrap().clone();
+    let starts = dependency.starts.lock().unwrap().clone();
+    assert!(
+        offered
+            .iter()
+            .chain(starts.iter().flatten())
+            .all(|k| k.guard != "database"),
+        "a database key never reaches the Dependency collector: {offered:?} {starts:?}"
+    );
+    assert_eq!(
+        database.starts.lock().unwrap().clone(),
+        [vec![db.clone()], vec![db.clone()]]
     );
 }

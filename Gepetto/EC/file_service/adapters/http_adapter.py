@@ -3,6 +3,9 @@ HTTP adapter for Spark-based LLM filesystem access. Separate process,
 shared config, own AccessService instance.
 
 Security layers:
+0. Host guard (``LocalHostGuard`` from ``Gepetto.EC.contracts.local_host``,
+   shared by every service): only the local names 127.0.0.1, localhost and
+   [::1] reach the app (BL-194 B0-2: DNS rebinding)
 1. IP allowlist (exact match, no CIDR)
 2. IP→client-id binding
 3. Per-client governance: the M2 capability gate (identity, grants,
@@ -19,6 +22,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from Gepetto.config.loader import load_config
+from Gepetto.EC.contracts.local_host import TEST_CLIENT_HOST, LocalHostGuard
 from Gepetto.M2.flow.operation_router import OperationRouter
 
 from ..access_service import AccessService
@@ -130,6 +134,10 @@ async def request_id_middleware(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
     return response
+
+
+# Added last, so it is the outermost layer: nothing runs for a foreign Host.
+app.add_middleware(LocalHostGuard)
 
 
 def _worker_self_workspace_root(request: Request) -> str | None:
@@ -296,6 +304,10 @@ def create_app(
         response.headers["X-Request-ID"] = request.state.request_id
         return response
     
+    # The production guard plus the TestClient's own host: this factory is
+    # the in-process test path and is never served on a socket.
+    new_app.add_middleware(LocalHostGuard, test_host=TEST_CLIENT_HOST)
+
     new_app.get("/health")(health)
     new_app.include_router(fileops_router)
 

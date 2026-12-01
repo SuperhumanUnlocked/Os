@@ -200,6 +200,13 @@ impl Coordinator {
         self.active.is_some()
     }
 
+    /// Whether `key` is a subject of the active batch.
+    pub fn is_running(&self, key: &SubjectKey) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.identities.contains_key(key))
+    }
+
     /// The queued subjects and why each is queued.
     pub fn queued(&self) -> Vec<(SubjectKey, Trigger)> {
         self.queue

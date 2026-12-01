@@ -124,8 +124,7 @@ def validity_problem(directory: Path, *, release_id: str, commit: str) -> Option
     state is COMPLETE, and each generation role has its ``<role>.db`` file.
     No sizes and no hashes: those are build integrity, a separate check.
     """
-    problem = _record_problem(directory, release_id=release_id, commit=commit,
-                              state=STATE_COMPLETE)
+    problem = complete_record_problem(directory, release_id=release_id, commit=commit)
     if problem is not None:
         return problem
     absent = [
@@ -136,6 +135,19 @@ def validity_problem(directory: Path, *, release_id: str, commit: str) -> Option
     if absent:
         return f"store file(s) missing: {', '.join(absent)}"
     return None
+
+
+def complete_record_problem(directory: Path, *, release_id: str, commit: str) -> Optional[str]:
+    """Why the generation record at ``directory`` is not a COMPLETE one, or ``None``.
+
+    The record half of ``validity_problem`` -- the same checks, state
+    COMPLETE -- without the store-file presence. Read-only: it reads
+    ``generation.json`` and nothing else. For an observer that reports a
+    missing store file per store instead of refusing the generation whole;
+    admission keeps ``validity_problem``.
+    """
+    return _record_problem(directory, release_id=release_id, commit=commit,
+                           state=STATE_COMPLETE)
 
 
 def building_problem(directory: Path, *, release_id: str, commit: str) -> Optional[str]:

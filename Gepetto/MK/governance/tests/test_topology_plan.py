@@ -66,8 +66,9 @@ _TOPOLOGY_CLIENTS = [
 # re-verified against the real chain by test_apply_reproduces_golden_state.
 # This is the equivalence oracle: the real apply must reproduce it byte-for-byte.
 _DEFAULT_GRANTS = '{"file_access":{"read":"session","write":"confirmation"}}'
-# BL-192 AP-6b: internal_0 (seed and manifest) additionally holds the Observer
-# control grants; re-verified against the real chain below.
+# BL-192 AP-6b: the seed additionally gives internal_0 the Observer control
+# grants. Since BL-194 B0-1 that entry is inert history (a system cluster, not in
+# the manifest): apply keeps it unchanged. Re-verified against the real chain below.
 _INTERNAL_0_GRANTS = (
     '{"file_access":{"read":"session","write":"confirmation"},'
     '"observer_control":{"configure_schedule":"auto","request_scan":"auto"}}'
@@ -224,15 +225,11 @@ class TestPlannerCoverage:
             GrantIntent("external_2", "registry_authorized", False),
         }
         file_access = (("read", "session"), ("write", "confirmation"))
-        observer = (("configure_schedule", "auto"), ("request_scan", "auto"))
-        assert plan.capability_grants == (
-            *(CapabilityGrantIntent("internal_0", "file_access", k, m) for k, m in file_access),
-            *(CapabilityGrantIntent("internal_0", "observer_control", k, m) for k, m in observer),
-            *(
-                CapabilityGrantIntent(cid, "file_access", kind, mode)
-                for cid in ("internal_2", "external_2")
-                for kind, mode in file_access
-            ),
+        # No system cluster (system_permissions) is ever a grant intent.
+        assert plan.capability_grants == tuple(
+            CapabilityGrantIntent(cid, "file_access", kind, mode)
+            for cid in ("internal_0", "internal_2", "external_2")
+            for kind, mode in file_access
         )
         for cid in ("internal_0", "internal_2", "external_2"):
             cols = {g.column for g in plan.grants if g.client_id == cid}
@@ -308,9 +305,8 @@ class TestLoaderIdentity:
         assert isinstance(plan, TopologyPlan)
         assert len(plan.clients) == 4
         assert len(plan.grants) == 9   # 3 manifest clients x 3 authz role columns
-        # 3 clients x file_access read/write, plus internal_0's two Observer
-        # control grants (BL-192 AP-6b)
-        assert len(plan.capability_grants) == 8
+        # 3 clients x file_access read/write; no system cluster
+        assert len(plan.capability_grants) == 6
 
 
 # ---------------------------------------------------------------------------

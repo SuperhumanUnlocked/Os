@@ -319,13 +319,8 @@ def test_manifest_roles_carry_the_r3_default():
     manifest = load_manifest(DEFAULT_MANIFEST_PATH)
     default = {k: dict(v) for k, v in DEFAULT_GRANTS.items()}
     for client_id, role in manifest["roles"].items():
-        # internal_0 additionally holds the Observer control grants (BL-192 AP-6b).
-        expected = (
-            {**default, "observer_control": {"configure_schedule": "auto", "request_scan": "auto"}}
-            if client_id == "internal_0"
-            else default
-        )
-        assert role["grants"] == expected, client_id
+        # No system cluster (BL-194 B0-1: observer_control is MK policy).
+        assert role["grants"] == default, client_id
         assert not {"read_auto_approve", "write_auto_approve"} & set(role), client_id
 
 
@@ -336,7 +331,8 @@ def test_manifest_roles_resolve_to_declarations():
     role = dataclasses.make_dataclass("Role", ["client_id", "grants"])
     roles = [role(cid, spec["grants"]) for cid, spec in manifest["roles"].items()]
     # The kinds the S1 HTTP composition decides with: the file kinds plus the
-    # observer_control kinds it injects (the only composition that routes them).
+    # observer_control kinds it injects (the only composition that routes them;
+    # the manifest itself names no system cluster).
     descriptors = descriptors_from_manifest(MANIFEST)
     kinds = {**registry_action_kinds(descriptors), **OBSERVER_ACTION_KINDS}
     assert grant_declaration_issues(roles, descriptors, kinds) == []
@@ -357,6 +353,9 @@ def test_apply_writes_the_manifest_grants(tmp_path):
         grant_targets=frozenset(manifest["roles"]),
     )
     assert warnings == []
+    # The seed's observer_control entry of internal_0 is a system cluster
+    # (BL-194 B0-1): inert history the re-provisioning keeps as stored.
+    kept = {"internal_0": {"observer_control": {"configure_schedule": "auto", "request_scan": "auto"}}}
     for client_id, role in manifest["roles"].items():
         assert {k: dict(v) for k, v in store.get_client(client_id).grants.items()} \
-            == role["grants"], client_id
+            == {**role["grants"], **kept.get(client_id, {})}, client_id

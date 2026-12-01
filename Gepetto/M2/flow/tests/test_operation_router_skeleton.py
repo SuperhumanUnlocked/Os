@@ -156,6 +156,42 @@ def test_router_requires_the_executor_registry() -> None:
         )
 
 
+def _policy_router(gate: Mock) -> opr.OperationRouter:
+    return opr.OperationRouter(
+        gate=gate, executor_registry=Mock(), confirmation_hub=Mock(),
+        session_request_store=Mock(), channel="http",
+    )
+
+
+def test_system_policy_serves_the_gate_state_only() -> None:
+    """BL-194 B0-3: system_policy reads the gate's state only --
+    available and reason, never the system clusters (not served) -- and
+    decides nothing (no precheck, no store read)."""
+    gate = Mock()
+    gate.system_policy_available = True
+    gate.system_policy_reason = None
+    gate.projection.system_grants = {
+        "observer_control": Mock(holder="internal_0", channel="http",
+                                 kinds={"request_scan": "auto", "configure_schedule": "auto"}),
+    }
+    assert _policy_router(gate).system_policy() == {"available": True, "reason": None}
+    gate.precheck.assert_not_called()
+    gate.authorize.assert_not_called()
+
+
+def test_system_policy_fails_closed_with_the_gate_reason() -> None:
+    """An unreadable declaration: unavailable with the gate's own reason
+    (the text it logs at composition)."""
+    gate = Mock()
+    gate.system_policy_available = False
+    gate.projection.system_grants = None
+    gate.system_policy_reason = "the declaration declares no system permission"
+    assert _policy_router(gate).system_policy() == {
+        "available": False,
+        "reason": "the declaration declares no system permission",
+    }
+
+
 @pytest.mark.tier_b
 def test_public_api_minimal() -> None:
     """Public API: the route_* entries, the batch route and pre-flight, and
@@ -168,7 +204,8 @@ def test_public_api_minimal() -> None:
     identity / authorize_session_grant / authorize_poll let identity gates,
     the session grant and the worker poll re-enter the gate without a second
     decision path. grant_vocabulary hands the ops grant surface the gate's
-    declared clusters/kinds and modes. route_capability is the generated
+    declared clusters/kinds and modes; system_policy its system policy state
+    (BL-194 B0-3, read only). route_capability is the generated
     adapters' one entry and serves the registry lookup behind it (BL-165
     AP-5). ``compose`` (classmethod) and ``gate`` (property) are not plain
     callables and stay outside this set.
@@ -182,7 +219,7 @@ def test_public_api_minimal() -> None:
         "route_read", "route_write", "route_poll", "route_read_multi",
         "preflight_whole_read_multi",
         "identity", "authorize_session_grant", "authorize_poll",
-        "grant_vocabulary",
+        "grant_vocabulary", "system_policy",
     }, (
         f"public API drift: {public}"
     )

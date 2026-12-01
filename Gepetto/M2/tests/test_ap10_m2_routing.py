@@ -70,7 +70,7 @@ def ap10_client():
     mock_store.list_instances.return_value = [_ri_heavy()]
 
     with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
-        yield TestClient(m2_app)
+        yield TestClient(m2_app, base_url="http://127.0.0.1")
 
 
 # normalize_s2_response (IC-13)

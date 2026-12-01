@@ -28,6 +28,22 @@ fn fixture(root: &str, at: &str) -> String {
         .replace("__ROOT__", &root.replace('\\', "\\\\"))
 }
 
+/// `text` with every row's `observed_at` set to `at`.
+fn observed_at(text: &str, at: &str) -> String {
+    const KEY: &str = "\"observed_at\": \"";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(KEY) {
+        let value = start + KEY.len();
+        let end = value + rest[value..].find('"').expect("closing quote");
+        out.push_str(&rest[..value]);
+        out.push_str(at);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn iso(at: Timestamp) -> String {
     format!("{}000+00:00", at.to_string().trim_end_matches('Z'))
 }
@@ -546,8 +562,10 @@ fn one_commit_holds_every_state_and_host_rows_stay_once() {
     let roots = production();
     let started = Timestamp::now();
     let at = iso(started);
+    // The rows observed at this run's start: the fixture's own observation
+    // times (2026-11-22) passed the 8-day upstream expiry on 2026-11-30.
     let doc = parse(
-        fixture(r"D:\Prod\current", &at).as_bytes(),
+        observed_at(&fixture(r"D:\Prod\current", &at), &at).as_bytes(),
         &Expected {
             root: r"D:\Prod\current",
             started,
@@ -1225,4 +1243,343 @@ fn holder_child() {
     loop {
         std::thread::sleep(Duration::from_secs(3_600));
     }
+}
+
+// --- The Database Guard's result document ------------------------------------
+
+const DATABASE_FIXTURE: &str = include_str!("fixtures/database-result.json");
+
+fn database_expected() -> report::database::Expected<'static> {
+    report::database::Expected {
+        environment_id: "lane_1",
+        root: r"D:\Gepetto_Os",
+        started: Timestamp::parse("2026-11-30T12:22:26.000Z").unwrap(),
+        finished: Timestamp::parse("2026-11-30T12:22:28.000Z").unwrap(),
+    }
+}
+
+/// The collector's real document (a synthetic lane, one store unreadable)
+/// parses, and maps to one Observed outcome: a row per store, the unreadable
+/// one without observed facts, UNKNOWN, with its error; the others with their
+/// verdict and observation time.
+#[test]
+fn a_database_result_is_read_and_mapped_per_store() {
+    let now = Timestamp::parse("2026-11-30T12:23:00.000Z").unwrap();
+    let document = report::database::parse(DATABASE_FIXTURE.as_bytes(), &database_expected())
+        .expect("the collector's document parses");
+    let Outcome::Observed(facts) = mapping::database_outcome(&document, now) else {
+        panic!("an EVALUATED document is Observed");
+    };
+    let rows: Vec<(&str, Conformity, bool, bool)> = facts
+        .database_rows
+        .iter()
+        .map(|r| {
+            (
+                r.role.as_str(),
+                r.conformity,
+                r.observed_at.is_some(),
+                r.error.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("registry", Conformity::Conforms, true, false),
+            ("governance", Conformity::Conforms, true, false),
+            ("access", Conformity::Unknown, false, true),
+            ("assessment", Conformity::Conforms, true, false),
+        ]
+    );
+    assert!(facts.installed.is_none() && facts.rows.is_empty() && facts.world_checks.is_none());
+    let binding = &facts.database_rows[0].binding;
+    assert!(
+        binding.starts_with("lane_1|sha256:")
+            && facts.database_rows.iter().all(|r| &r.binding == binding)
+    );
+}
+
+/// A document is rejected whole, as the Reporter's is: oversized (before it is
+/// parsed), malformed, of another shape, schema, version or guard, of another
+/// environment or root (foreign), a role twice (duplicate), outside the run,
+/// or with an inconsistent status. A REFUSED one is no facts: an Observer error.
+#[test]
+fn a_database_result_is_rejected_whole_or_refused_without_facts() {
+    let expected = database_expected();
+    let doc = || -> serde_json::Value { serde_json::from_str(DATABASE_FIXTURE).unwrap() };
+    let mut oversized = DATABASE_FIXTURE.as_bytes().to_vec();
+    oversized.resize(report::database::MAX_RESULT_BYTES + 1, b' ');
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("oversized", oversized),
+        ("malformed", b"{\"schema\": ".to_vec()),
+        ("unknown key", {
+            let mut d = doc();
+            d["extra"] = 1.into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("version", {
+            let mut d = doc();
+            d["schema_version"] = 2.into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("guard", {
+            let mut d = doc();
+            d["guard"] = "dependency".into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("foreign environment", {
+            let mut d = doc();
+            d["environment_id"] = "lane_2".into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("foreign root", {
+            let mut d = doc();
+            d["binding"]["source_root"] = r"D:\Elsewhere".into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("duplicate role", {
+            let mut d = doc();
+            let first = d["stores"][0].clone();
+            d["stores"].as_array_mut().unwrap().push(first);
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("outside the run", {
+            let mut d = doc();
+            d["finished_at"] = "2026-11-30T13:00:00+00:00".into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("refused with stores", {
+            let mut d = doc();
+            d["status"] = "REFUSED".into();
+            serde_json::to_vec(&d).unwrap()
+        }),
+        ("unknown store without error", {
+            let mut d = doc();
+            d["stores"][2]["presence"] = "unknown".into();
+            d["stores"][2]["error"] = serde_json::Value::Null;
+            serde_json::to_vec(&d).unwrap()
+        }),
+    ];
+    for (what, bytes) in cases {
+        assert!(
+            report::database::parse(&bytes, &expected).is_err(),
+            "{what} must be rejected"
+        );
+    }
+
+    let mut refused = doc();
+    refused["status"] = "REFUSED".into();
+    refused["binding"] = serde_json::Value::Null;
+    refused["stores"] = serde_json::json!([]);
+    refused["refusal"] = serde_json::json!({"code": "GENERATION_FROZEN", "detail": "frozen"});
+    let document =
+        report::database::parse(&serde_json::to_vec(&refused).unwrap(), &expected).unwrap();
+    let now = Timestamp::parse("2026-11-30T12:23:00.000Z").unwrap();
+    let Outcome::Unobserved(error) = mapping::database_outcome(&document, now) else {
+        panic!("a REFUSED document carries no facts");
+    };
+    assert_eq!(error.code, ObserverErrorCode::CollectionFailed);
+    assert!(error.detail.contains("GENERATION_FROZEN"));
+}
+
+/// The database subject shares its environment id with the Dependency
+/// subjects, yet a succeeded database collection never stands in for the
+/// target's Dependency collection: the target still gets its start collection.
+#[test]
+fn a_collected_database_subject_does_not_suppress_the_dependency_start_collection() {
+    let roots = RootSet::new(
+        vec![(RootKey::Lane1, PathBuf::from(r"D:\Gepetto_Os"))],
+        None,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let now = Timestamp::parse("2026-11-30T12:23:00.000Z").unwrap();
+    let mut store = Store::open(dir.path(), "lane-1", FreshnessPolicy::RULED, now)
+        .unwrap()
+        .0;
+    let key = SubjectKey {
+        guard: "database".into(),
+        physical_id: "lane_1".into(),
+    };
+    store.begin(&[mapping::descriptor(&key, "h")], now).unwrap();
+    let document =
+        report::database::parse(DATABASE_FIXTURE.as_bytes(), &database_expected()).unwrap();
+    store
+        .complete(
+            &[(key.clone(), mapping::database_outcome(&document, now))],
+            now,
+        )
+        .unwrap();
+    let current = store.projection().current.clone().unwrap();
+    assert!(current.subject(&key).unwrap().last_success_at.is_some());
+
+    let initial = crate::runner::initial_targets(&store, &roots);
+    assert_eq!(
+        initial.iter().map(|k| k.to_string()).collect::<Vec<_>>(),
+        ["uv-world-root@lane_1"],
+        "the Dependency target is still never collected"
+    );
+}
+
+/// A Reporter run whose rows are observed "now", in a Coordinator over a real
+/// store, the batch started; returns what the tests below drive.
+struct RaceRig {
+    _target: tempfile::TempDir,
+    _launcher: tempfile::TempDir,
+    scratch: tempfile::TempDir,
+    _state: tempfile::TempDir,
+    store: Store,
+    coordinator: crate::coordinator::Coordinator,
+    root: SubjectKey,
+}
+
+fn race_rig() -> RaceRig {
+    use crate::coordinator::{Coordinator, CoordinatorTiming, MutationProbe, Probe, Trigger};
+
+    struct Stable;
+    impl MutationProbe for Stable {
+        fn check(&mut self, _key: &SubjectKey) -> Probe {
+            Probe::Stable { identity: None }
+        }
+    }
+
+    let target = tempfile::tempdir().unwrap();
+    let fixture_path = target.path().join("fixture.json");
+    std::fs::write(&fixture_path, FIXTURE).unwrap();
+    // The stand-in writes the fixture with the current time as generated_at
+    // and as every row's observed_at, as a real run observes "now".
+    let main = format!(
+        "import re\ntext = open(r'{}', encoding='utf-8').read()\nnow = datetime.now(timezone.utc).isoformat()\ntext = text.replace('__GENERATED_AT__', now).replace('__ROOT__', A['--repo-root'].replace('\\\\', '\\\\\\\\'))\ntext = re.sub(r'\"observed_at\": \"[^\"]*\"', '\"observed_at\": \"' + now + '\"', text)\nopen(os.path.join(A['--reports-dir'], 'latest.json'), 'w', encoding='utf-8').write(text)\nsys.exit(0)",
+        fixture_path.display()
+    );
+    let launcher = stand_in("", &main);
+    let scratch = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let start = Timestamp::now();
+    let mut store = Store::open(state.path(), "lane-1", FreshnessPolicy::RULED, start)
+        .unwrap()
+        .0;
+    let collector = ReporterCollector::new(settings(
+        launcher.path(),
+        scratch.path(),
+        target.path(),
+        Duration::from_secs(60),
+    ));
+    let mut coordinator = Coordinator::new(
+        "host-a",
+        CoordinatorTiming::DEFAULT,
+        Some(Box::new(collector)),
+        Box::new(Stable),
+    );
+    let root = SubjectKey {
+        guard: "uv-world-root".into(),
+        physical_id: "lane_1".into(),
+    };
+    coordinator.enqueue(&store, &root, Trigger::Manual, start);
+    coordinator.tick(&mut store, start);
+    assert!(coordinator.is_active());
+    RaceRig {
+        _target: target,
+        _launcher: launcher,
+        scratch,
+        _state: state,
+        store,
+        coordinator,
+        root,
+    }
+}
+
+impl RaceRig {
+    /// The time a run-loop step takes before the Reporter writes, returned
+    /// once the Reporter has written its result and exited.
+    fn step_time_before_the_write(&self) -> Timestamp {
+        let before = Timestamp::now();
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let written = std::fs::read_dir(self.scratch.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|e| e.path().join(r"reports\latest.json").is_file());
+            if written || Instant::now() > end {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Let the stand-in exit after its write.
+        std::thread::sleep(Duration::from_millis(1_000));
+        before
+    }
+}
+
+/// F194-09, pinned (refused whole before): the tick that sees the
+/// Reporter's exit began before the Reporter wrote its rows (their
+/// `observed_at` is after that tick's time). That tick evaluates the result
+/// and delivers nothing; the next tick, whose time is taken after the
+/// evaluation as the run loop takes it, delivers it and commits: accepted,
+/// observed, no error.
+#[test]
+fn f194_09_a_reporter_result_observed_after_the_tick_began_is_delivered_on_the_next_tick() {
+    let mut rig = race_rig();
+    let before = rig.step_time_before_the_write();
+
+    let evaluating = rig.coordinator.tick(&mut rig.store, before);
+    assert!(
+        !evaluating
+            .iter()
+            .any(|n| matches!(n, crate::coordinator::Notice::BatchCompleted { .. })),
+        "evaluated, not delivered: {evaluating:?}"
+    );
+    assert!(rig.coordinator.is_active());
+    let delivering = rig.coordinator.tick(&mut rig.store, Timestamp::now());
+    assert!(
+        delivering
+            .iter()
+            .any(|n| matches!(n, crate::coordinator::Notice::BatchCompleted { .. })),
+        "{delivering:?}"
+    );
+
+    let current = rig.store.projection().current.clone().unwrap();
+    let subject = current.subject(&rig.root).expect("the root world");
+    assert!(subject.error.is_none(), "{:?}", subject.error);
+    assert!(subject.last_success_at.is_some());
+    assert!(
+        subject
+            .installed
+            .as_ref()
+            .is_none_or(|fact| fact.as_of > before),
+        "the rows were observed after the evaluating tick began"
+    );
+}
+
+/// A stop between the evaluation and the delivery loses nothing silently:
+/// the held result is not committed and every subject of the batch is
+/// recorded by the interruption rule (`Coordinator::abort`:
+/// `ATTEMPT_INTERRUPTED`), and the attempt is closed (FAILED, as every
+/// interrupted batch's), never left RUNNING.
+#[test]
+fn a_stop_between_evaluation_and_delivery_records_the_interruption() {
+    use crate::state::model::AttemptOutcome;
+    let mut rig = race_rig();
+    let before = rig.step_time_before_the_write();
+    rig.coordinator.tick(&mut rig.store, before);
+    assert!(rig.coordinator.is_active(), "evaluated, held");
+
+    let notices = rig
+        .coordinator
+        .abort(&mut rig.store, "stop", Timestamp::now());
+    assert!(
+        notices
+            .iter()
+            .any(|n| matches!(n, crate::coordinator::Notice::BatchCompleted { .. })),
+        "{notices:?}"
+    );
+    let current = rig.store.projection().current.clone().unwrap();
+    let attempt = current.last_attempt.as_ref().expect("the attempt");
+    assert_eq!(attempt.outcome, AttemptOutcome::Failed);
+    let error = current
+        .subject(&rig.root)
+        .and_then(|s| s.error.as_ref())
+        .expect("recorded");
+    assert_eq!(error.code, ObserverErrorCode::AttemptInterrupted);
+    assert!(!rig.coordinator.is_active());
 }

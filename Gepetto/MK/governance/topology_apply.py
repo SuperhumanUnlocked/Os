@@ -10,7 +10,9 @@ Provisions governance.db from ``client_topology.local.json``:
     manifest roles whose client was absent or reserved BEFORE this run wrote
     anything; an occupied client keeps its runtime grants unless ``reset_grants``
     re-provisions every role explicitly, with one audit line per overwritten
-    (occupied) client.
+    (occupied) client. Reset only re-sets the entries the manifest names: a stored
+    entry of a system cluster (``system_permissions``) is never revoked or
+    rewritten, by a reset or otherwise.
 
 **Stage ownership:** this step owns stage 2 (topology) + stage 3 (authz) of the
 four-stage recovery chain. Stage 1 (``seed``, persistence CLI) and stage 4 (registry

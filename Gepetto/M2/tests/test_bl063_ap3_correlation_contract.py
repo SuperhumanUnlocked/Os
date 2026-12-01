@@ -70,7 +70,7 @@ def wired(tmp_path, monkeypatch):
         return {"content": "hi", "model": "qwen2.5:32b", "tokens": {}}
 
     monkeypatch.setattr(service, "forward_to_s2_ollama", _fake_ollama)
-    return SimpleNamespace(client=TestClient(app), store=store)
+    return SimpleNamespace(client=TestClient(app, base_url="http://127.0.0.1"), store=store)
 
 
 def _body(cid):

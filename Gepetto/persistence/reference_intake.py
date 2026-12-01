@@ -271,6 +271,15 @@ def _differing(left: Mapping[str, Any], right: Mapping[str, Any],
                  if not typed_equal(left.get(c, ABSENT), right.get(c, ABSENT)))
 
 
+# Public names (BL-194 AP B1-2): one baseline validated as the diff validates
+# it, and the typed field comparison, for a reader of the own tree's artifact.
+#: ``load_portable_baseline(tree, source)``: ``load_reference_baseline`` plus the
+#: portable-value check; refuses ``REFERENCE_SOURCE_INVALID``.
+load_portable_baseline = _load
+#: ``differing_fields(left, right, columns)``: the columns whose values are not ``typed_equal``.
+differing_fields = _differing
+
+
 def diff_reference(role: str, outgoing_root: Path, candidate_root: Path) -> ReferenceDiff:
     """Diff ``role``'s baseline artifact between two release trees.
 
@@ -1127,9 +1136,11 @@ __all__ = [
     "add_registry_profile",
     "diff_authz",
     "diff_reference",
+    "differing_fields",
     "entries_digest",
     "introduced_without_role",
     "judge_store",
+    "load_portable_baseline",
     "prove_conflict",
     "public_row_digest",
     "read_placement_inputs",

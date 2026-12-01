@@ -97,9 +97,9 @@ fn every_malformed_or_unknown_request_is_refused_with_a_reason() {
             Some("a1"),
         ),
         (
-            "guard on a scan",
+            "a world as the guard of a scan (only dependency or database)",
             scan(json!({"guard": "uv-world-root"})),
-            Reason::UnexpectedField,
+            Reason::UnknownGuard,
             Some("a1"),
         ),
         (
@@ -163,6 +163,8 @@ fn every_malformed_or_unknown_request_is_refused_with_a_reason() {
         ),
         ("a scan", scan(json!({}))),
         ("a scan of all", scan(json!({"scope": "all"}))),
+        ("a Dependency scan", scan(json!({"guard": "dependency"}))),
+        ("a database scan", scan(json!({"guard": "database"}))),
         (
             "a schedule with a guard",
             json!({"action_id": "c", "start_id": start, "action": "configure_schedule",
@@ -171,6 +173,34 @@ fn every_malformed_or_unknown_request_is_refused_with_a_reason() {
         ),
     ] {
         assert!(parse(line.as_bytes(), &me).is_ok(), "{case}");
+    }
+}
+
+/// The own environment is the configured root the instance runs from (its
+/// `launcher_root`), whatever its spelling; an instance whose launcher is no
+/// configured root has none.
+#[test]
+fn the_own_environment_is_the_root_the_instance_runs_from() {
+    let roots = RootSet::new(
+        vec![
+            (RootKey::Production, r"D:\Gepetto_Prod\current".into()),
+            (RootKey::Lane1, r"D:\Gepetto_Os".into()),
+            (RootKey::Lane2, r"D:\Gepetto_Os_Worktrees\lane-2".into()),
+        ],
+        None,
+    );
+    for (launcher, own) in [
+        (r"D:\Gepetto_Prod\current", Some(RootKey::Production)),
+        (r"d:/gepetto_os/", Some(RootKey::Lane1)),
+        (r"D:\Gepetto_Os_Worktrees\lane-2\", Some(RootKey::Lane2)),
+        (r"D:\Gepetto_Os_Worktrees", None),
+        (r"D:\Gepetto_Os\Gepetto", None),
+    ] {
+        assert_eq!(
+            own_environment(&roots, Path::new(launcher)),
+            own,
+            "{launcher}"
+        );
     }
 }
 

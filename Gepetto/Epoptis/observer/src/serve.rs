@@ -1,8 +1,11 @@
 //! The instance-bound read listener.
 //!
-//! `run` binds `127.0.0.1:<instance port>` and serves four GET routes from
+//! `run` binds `127.0.0.1:<instance port>` and serves five GET routes from
 //! the last published [`Snapshot`] (the store's committed projection plus the
-//! coordinator's activity): `/health`, `/current`, `/batch` and `/schedule`. A request never
+//! coordinator's activity): `/health`, `/current`, `/batch` and `/schedule`,
+//! and `/databases` (BL-194 B1-D7): the own database subject beside the ones
+//! relayed from the other instances (`relay`, in memory only; never part of
+//! `/current`, so what a peer reads here is only this Observer's own). A request never
 //! reaches the store, the coordinator or an observed root: the listener runs on
 //! its own thread and only loads the snapshot the run loop publishes after
 //! every step. This listener carries no control (that is the named pipe of
@@ -71,7 +74,7 @@ pub const QUERY_VALUE_MAX: usize = 128;
 /// The request headers a preflight may ask for (lowercase).
 pub const ALLOWED_HEADERS: [&str; 3] = ["content-type", "x-client-id", NONCE_HEADER];
 const ALLOWED_METHODS: &str = "GET, OPTIONS";
-const ROUTES: [&str; 4] = ["/health", "/current", "/batch", "/schedule"];
+const ROUTES: [&str; 5] = ["/health", "/current", "/batch", "/schedule", "/databases"];
 /// How long a shutdown waits for open connections before giving up on them.
 pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
@@ -90,6 +93,9 @@ pub struct Identity {
     /// The configured environments (`production`, `lane_1`, `lane_2`), in
     /// that order.
     pub roots: Vec<&'static str>,
+    /// The relayed database observations `/databases` serves (`None`: the
+    /// route answers every environment from the own state only).
+    pub relay: Option<Arc<crate::relay::Board>>,
 }
 
 impl Identity {
@@ -107,6 +113,7 @@ impl Identity {
             started_at: Timestamp::now(),
             control: None,
             roots: Vec::new(),
+            relay: None,
         })
     }
 
@@ -127,7 +134,19 @@ pub struct Snapshot {
     /// One entry per configured (world, environment), defaults included;
     /// `None` while `schedule.json` is not loaded.
     pub schedule: Option<Vec<ScheduleView>>,
+    /// The state of `schedule_database.json` and what in either schedule file
+    /// is never due (`/schedule`).
+    pub database_schedule: DatabaseScheduleView,
     pub published_at: Timestamp,
+}
+
+/// `/schedule`'s `database_schedule`: `state` `ABSENT` | `LOADED` |
+/// `UNLOADABLE`, and one sentence per finding (an unloadable file, an entry
+/// that is never due).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct DatabaseScheduleView {
+    pub state: &'static str,
+    pub findings: Vec<String>,
 }
 
 /// One schedule entry as `/schedule` serves it: the stored entry (or the
@@ -276,7 +295,7 @@ pub fn answer(
             StatusCode::NOT_FOUND,
             allow,
             "path",
-            "routes: /health, /current, /batch, /schedule",
+            "routes: /health, /current, /batch, /schedule, /databases",
         );
     }
     if *method == Method::OPTIONS {
@@ -305,6 +324,7 @@ pub fn answer(
         },
         "/current" => current(identity, snapshot, &query),
         "/schedule" => schedule(identity, snapshot, &query),
+        "/databases" => databases(identity, snapshot),
         _ => batch(identity, snapshot),
     };
     json_response(StatusCode::OK, allow, &body)
@@ -515,8 +535,27 @@ fn schedule(identity: &Identity, snapshot: &Snapshot, query: &[(String, String)]
     json!({
         "instance": identity.instance,
         "entries": entries,
+        "database_schedule": snapshot.database_schedule,
         "published_at": snapshot.published_at,
     })
+}
+
+/// `/databases`: one entry per environment, the own database subject and the
+/// relayed ones (`relay::Board::view`). Without a board every other
+/// environment reads as not configured for relay.
+fn databases(identity: &Identity, snapshot: &Snapshot) -> Value {
+    match &identity.relay {
+        Some(board) => board.view(
+            &identity.instance,
+            &snapshot.projection,
+            snapshot.published_at,
+        ),
+        None => crate::relay::Board::new(None, Vec::new(), Vec::new()).view(
+            &identity.instance,
+            &snapshot.projection,
+            snapshot.published_at,
+        ),
+    }
 }
 
 fn batch(identity: &Identity, snapshot: &Snapshot) -> Value {

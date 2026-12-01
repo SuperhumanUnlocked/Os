@@ -81,7 +81,7 @@ def _mock_result() -> WorkerResult:
 def client():
     app.state.s1_base_url = "http://127.0.0.1:8100"
     app.state.vllm_base_url = "http://127.0.0.1:8001/v1"
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1")
 
 
 def _post_real_bundle(client, instance, mock_run):

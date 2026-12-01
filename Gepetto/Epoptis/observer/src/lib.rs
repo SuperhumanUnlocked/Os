@@ -10,6 +10,7 @@ pub mod console;
 pub mod control;
 pub mod coordinator;
 pub mod port_contract;
+pub mod relay;
 pub mod runner;
 pub mod schedule;
 pub mod serve;

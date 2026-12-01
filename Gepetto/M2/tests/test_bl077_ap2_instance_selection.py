@@ -10,9 +10,11 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import VALID_STATUSES
 from Gepetto.M2.service import (
     RUNNING_STATUS,
-    app as m2_app,
     is_running,
     select_instance,
+)
+from Gepetto.M2.service import (
+    app as m2_app,
 )
 
 pytestmark = [
@@ -215,7 +217,7 @@ def sel_client():
     m2_app.state.s5_base_url = "http://127.0.0.1:8300"
     m2_app.state.s2_base_url = "http://127.0.0.1:8000"
     m2_app.state.agent_url = "http://127.0.0.1:8000"
-    return TestClient(m2_app)
+    return TestClient(m2_app, base_url="http://127.0.0.1")
 
 
 def _store_for(instances) -> MagicMock:

@@ -301,3 +301,176 @@ fn a_real_watch_overflow_loses_coverage() {
         "the files are churn: {changes:?}"
     );
 }
+
+// --- the database scope (BL-194 B1-D6) -------------------------------------
+
+fn database_hints(changes: &[Change]) -> usize {
+    changes
+        .iter()
+        .filter(
+            |change| matches!(change, Change::Hint { scope, .. } if scope.world == DATABASE_WORLD),
+        )
+        .count()
+}
+
+/// A lane root with a state root of four role directories; three stores
+/// exist (each with its `-wal` and `-shm`), `assessment.db` does not yet.
+fn database_lane() -> (tempfile::TempDir, Vec<PathBuf>) {
+    let root = scratch_root();
+    let data = root.path().join(r"Gepetto\var\data");
+    let mut files = Vec::new();
+    for role in ["access", "assessment", "governance", "registry"] {
+        let dir = data.join(role);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{role}.db"));
+        if role != "assessment" {
+            std::fs::write(&file, b"SQLite format 3\0").unwrap();
+            std::fs::write(dir.join(format!("{role}.db-wal")), b"").unwrap();
+            std::fs::write(dir.join(format!("{role}.db-shm")), b"").unwrap();
+        }
+        files.push(file);
+    }
+    (root, files)
+}
+
+/// Ordinary writes to a store, its `-wal` and its `-shm` (appends, rewrites
+/// in place, many of them) never hint; a create, a delete, a replace (a
+/// rename over the store) and a rename away each give exactly one hint for the
+/// database scope, a burst coalesced; the Dependency scopes never hint.
+#[test]
+fn database_files_hint_on_identity_changes_only() {
+    use std::io::Write as _;
+    let (root, files) = database_lane();
+    let registry = files[3].clone();
+    let mut source = start(root.path());
+    source.watch_database(RootKey::Lane1, files.clone());
+    assert!(collect(&mut source, Duration::from_millis(400)).is_empty());
+
+    for _ in 0..20 {
+        let mut db = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&registry)
+            .unwrap();
+        db.write_all(b"page").unwrap();
+        db.sync_all().unwrap();
+        for suffix in ["-wal", "-shm"] {
+            let side = registry.with_file_name(format!("registry.db{suffix}"));
+            std::fs::write(&side, b"frames").unwrap();
+        }
+        let mut rewrite = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&files[2])
+            .unwrap();
+        rewrite.write_all(b"SQLite format 3\0rewritten").unwrap();
+    }
+    let changes = collect(&mut source, Duration::from_millis(900));
+    assert!(changes.is_empty(), "ordinary writes: {changes:?}");
+
+    type Action = fn(&[PathBuf]);
+    let cases: [(&str, Action); 4] = [
+        ("create", |f| {
+            std::fs::write(&f[1], b"SQLite format 3\0").unwrap()
+        }),
+        ("delete", |f| std::fs::remove_file(&f[0]).unwrap()),
+        ("replace", |f| {
+            let staged = f[3].with_file_name("registry.db.restore");
+            std::fs::write(&staged, b"SQLite format 3\0restored").unwrap();
+            std::fs::rename(&staged, &f[3]).unwrap();
+            // a burst: the same file replaced again at once
+            std::fs::write(&staged, b"SQLite format 3\0again").unwrap();
+            std::fs::rename(&staged, &f[3]).unwrap();
+        }),
+        ("rename away", |f| {
+            std::fs::rename(&f[2], f[2].with_file_name("governance.db.moved")).unwrap();
+        }),
+    ];
+    for (case, action) in cases {
+        action(&files);
+        let changes = collect(&mut source, Duration::from_millis(700));
+        assert_eq!(database_hints(&changes), 1, "{case}: {changes:?}");
+        assert_eq!(hints(&changes).len(), 1, "{case}: only the database scope");
+    }
+}
+
+/// A production generation switch (the `current` pointer resolving to
+/// another release) hints the database scope once; a new store set rebinds
+/// without a hint, and the retired directories' events count no longer.
+#[test]
+fn a_generation_switch_hints_and_a_new_store_set_rebinds_quietly() {
+    let base = tempfile::tempdir().expect("base");
+    for release in ["rel1", "rel2"] {
+        std::fs::create_dir_all(base.path().join(release)).unwrap();
+    }
+    let junction = |target: &str| {
+        let _ = std::fs::remove_dir(base.path().join("current"));
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(base.path().join("current"))
+            .arg(base.path().join(target))
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J");
+    };
+    junction("rel1");
+    let (state, files) = database_lane();
+    let mut source = ChangeSource::start(
+        &RootSet::new(
+            vec![(RootKey::Production, base.path().join("current"))],
+            None,
+        ),
+        TIMING,
+    )
+    .expect("watches");
+    source.watch_database(RootKey::Production, files.clone());
+    collect(&mut source, Duration::from_millis(400));
+
+    junction("rel2");
+    let changes = collect(&mut source, Duration::from_millis(900));
+    assert_eq!(
+        database_hints(&changes),
+        1,
+        "generation switch: {changes:?}"
+    );
+
+    // A new store set (another generation's directories): no hint by itself;
+    // the old directories are no longer watched.
+    let (next_state, next_files) = database_lane();
+    source.watch_database(RootKey::Production, next_files.clone());
+    assert_eq!(source.database_files().len(), next_files.len());
+    std::fs::remove_file(&files[3]).unwrap();
+    let changes = collect(&mut source, Duration::from_millis(700));
+    assert_eq!(database_hints(&changes), 0, "retired: {changes:?}");
+    std::fs::remove_file(&next_files[3]).unwrap();
+    let changes = collect(&mut source, Duration::from_millis(700));
+    assert_eq!(database_hints(&changes), 1, "the new set: {changes:?}");
+    drop((state, next_state));
+}
+
+/// A removed role directory loses the database scope's coverage once, it is
+/// settled as absent and restored once; then nothing more (no retry loop).
+#[test]
+fn lost_database_coverage_is_reported_once_and_settles() {
+    let (root, files) = database_lane();
+    let mut source = start(root.path());
+    source.watch_database(RootKey::Lane1, files.clone());
+    collect(&mut source, Duration::from_millis(400));
+
+    std::fs::remove_dir_all(files[0].parent().unwrap()).unwrap();
+    let changes = collect(&mut source, Duration::from_millis(1500));
+    let lost = changes
+        .iter()
+        .filter(
+            |c| matches!(c, Change::CoverageLost { scope, .. } if scope.world == DATABASE_WORLD),
+        )
+        .count();
+    let restored = changes
+        .iter()
+        .filter(
+            |c| matches!(c, Change::CoverageRestored { scope } if scope.world == DATABASE_WORLD),
+        )
+        .count();
+    assert_eq!((lost, restored), (1, 1), "{changes:?}");
+    let quiet = collect(&mut source, Duration::from_millis(1500));
+    assert!(quiet.is_empty(), "no loop: {quiet:?}");
+}

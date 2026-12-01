@@ -3,8 +3,10 @@
 // clock, no globals.
 //
 // The actions go only to S1 (`POST /access/ops/observer/request-scan` and
-// `/configure-schedule`, AccessClient), never to the Observer: S1 holds the
-// grant (`observer_control`, mode auto) and speaks the control protocol.
+// `/configure-schedule`, AccessClient), never to the Observer: S1's gate
+// decides `observer_control`, a system-managed cluster (MK system_permissions:
+// holder internal_0, mode auto, no Governance grant), and S1 speaks the
+// control protocol.
 //
 // HTTP success is not action success (the Governance pattern): the answer
 // body decides. ObserverActionResponse (EC/file_service/dtos/ui/observer.py):
@@ -29,19 +31,33 @@ export const SCHEDULE_CHOICES = Object.freeze([
   Object.freeze(['Monthly', 'Monthly']),
 ]);
 
-/** The Governance hint for a missing grant (PL wording). */
-export const NOT_GRANTED_TEXT = 'Not granted: grant observer_control (auto) to internal_0 in Governance';
-export const MODE_NOT_AUTO_TEXT = 'The grant mode must be auto';
+/**
+ * A `cluster_not_granted` denial of the two actions. `observer_control` is a
+ * system-managed cluster (MK system_permissions): the gate decides it from the
+ * system declaration alone, so no Governance grant can change the outcome and
+ * the text never advises one (Governance shows no system permission).
+ */
+export const SYSTEM_POLICY_WORD = 'Refused by system policy';
+export const SYSTEM_POLICY_TEXT = 'Refused by system policy: the Observer controls are system-managed, '
+  + 'not granted in Governance.';
 
 /** The S1 scope, or null when the page does not send it. */
 export function actionScope(scope) {
   return ACTION_SCOPES.includes(scope) ? scope : null;
 }
 
-/** `Scan all` / a line's `Scan`: a normal scan of the scope. */
-export function scanBody(scope) {
+/** The guards the page names on the wire: `database` (BL-194 B1-5); none means the Dependency Guard. */
+export const ACTION_GUARDS = Object.freeze(['database']);
+
+function withGuard(body, guard) {
+  if (!body || guard === undefined || guard === null) return body;
+  return ACTION_GUARDS.includes(guard) ? { ...body, guard } : null;
+}
+
+/** `Scan all` / a line's `Scan`: a normal scan of the scope (with `guard` for the Database Guard's `Scan`). */
+export function scanBody(scope, guard) {
   const wire = actionScope(scope);
-  return wire ? { scope: wire, mode: 'normal' } : null;
+  return withGuard(wire ? { scope: wire, mode: 'normal' } : null, guard);
 }
 
 /** `Recover` while the Observer is paused: always every environment. */
@@ -50,10 +66,10 @@ export function recoverBody() {
 }
 
 /** The body of `configure-schedule`; null for a scope or cadence outside the choices. */
-export function scheduleBody(scope, cadence) {
+export function scheduleBody(scope, cadence, guard) {
   const wire = actionScope(scope);
   if (!wire || !SCHEDULE_CHOICES.some(([c]) => c === cadence)) return null;
-  return { scope: wire, cadence };
+  return withGuard({ scope: wire, cadence }, guard);
 }
 
 const OUTCOME_WORDS = Object.freeze({ QUEUED: 'Queued', SCHEDULED: 'Scheduled', RECOVERED: 'Recovered' });
@@ -109,13 +125,14 @@ export function actionOutcome(answer, formatTime = (iso) => iso) {
     }
   }
   if (body.status === 'denied' || http === 403) {
-    if (body.reason === 'cluster_not_granted') return out('denied', 'offline', 'Not granted', NOT_GRANTED_TEXT);
+    if (body.reason === 'cluster_not_granted') {
+      return out('denied', 'offline', SYSTEM_POLICY_WORD, SYSTEM_POLICY_TEXT);
+    }
     const reason = body.reason || body.error || body.message || (http ? `HTTP ${http}` : null);
     return out('denied', 'offline', 'Denied', _join('Denied', reason));
   }
-  if (body.status === 'error' && body.failure_class === 'unsupported_action') {
-    return out('error', 'offline', 'Not executed', MODE_NOT_AUTO_TEXT);
-  }
+  // Any other error, `unsupported_action` included (it cannot arise for this
+  // system cluster, whose declared mode is always auto): the failure class.
   const failureClass = body.failure_class || body.error || (http ? `HTTP ${http}` : 'no answer');
   return out('error', 'offline', 'Not executed', _join('Not executed', failureClass));
 }

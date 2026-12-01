@@ -74,6 +74,7 @@ fn observed(installed: &str, declared: &str, conformity: Conformity, as_of: Time
         source_identity: None,
         rows: Vec::new(),
         world_checks: None,
+        database_rows: Vec::new(),
     })
 }
 
@@ -468,12 +469,12 @@ fn unloadable_state_pauses_untouched_until_rebuild_state() {
     }
 }
 
-/// The previous schema is no pause: a schema-3 `current.json` (no
-/// `world_checks`) is read as it is and untouched, and the next commit writes
-/// schema 4; `rebuild-state` writes schema 4; a schema-3 document that carries
-/// `world_checks` is not one, and pauses.
+/// The previous schemas are no pause: a schema-3 (no `world_checks`) or
+/// schema-4 `current.json` is read as it is and untouched, keeps its facts,
+/// and the next commit writes the current schema; `rebuild-state` writes it
+/// too; a schema-3 document that carries `world_checks` is not one, and pauses.
 #[test]
-fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
+fn a_previous_schema_state_is_read_and_upgraded_by_the_next_commit() {
     let source = tempfile::tempdir().unwrap();
     let (mut store, _) = open(source.path(), at(0));
     store.begin(&select(&["a"]), at(0)).unwrap();
@@ -487,11 +488,11 @@ fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
         )
         .unwrap();
     drop(store);
-    let schema_3 = |keep_checks: bool| {
+    let previous = |version: u32, keep_checks: bool| {
         let mut doc: Value =
             serde_json::from_slice(&std::fs::read(source.path().join(CURRENT_FILE)).unwrap())
                 .unwrap();
-        doc["schema_version"] = 3.into();
+        doc["schema_version"] = version.into();
         for subject in doc["subjects"].as_array_mut().unwrap() {
             let subject = subject.as_object_mut().unwrap();
             if keep_checks {
@@ -502,6 +503,7 @@ fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
         }
         serde_json::to_string_pretty(&doc).unwrap() + "\n"
     };
+    let schema_3 = |keep_checks: bool| previous(3, keep_checks);
     let schema_of = |dir: &Path| -> Value {
         let doc: Value =
             serde_json::from_slice(&std::fs::read(dir.join(CURRENT_FILE)).unwrap()).unwrap();
@@ -528,8 +530,48 @@ fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
             text
         );
         store.begin(&select(&["a"]), at(1)).unwrap();
-        assert_eq!(schema_of(dir.path()), 4, "the next commit writes schema 4");
+        assert_eq!(
+            schema_of(dir.path()),
+            SCHEMA_VERSION,
+            "the next commit writes the current schema"
+        );
         assert_eq!(on_disk(dir.path()).schema_version, SCHEMA_VERSION);
+    }
+
+    // Schema 4 (with world_checks): read as it is, every Dependency fact kept.
+    let four = tempfile::tempdir().unwrap();
+    let text = previous(4, false);
+    std::fs::write(four.path().join(CURRENT_FILE), &text).unwrap();
+    {
+        let (mut store, report) = open(four.path(), at(1));
+        assert_eq!(report, OpenReport::default());
+        let before = current_of(&store);
+        assert_eq!(before.schema_version, 4);
+        assert_eq!(
+            subject(&before, "a").installed,
+            subject(&on_disk(source.path()), "a").installed
+        );
+        store.begin(&select(&["b"]), at(1)).unwrap();
+        let after = on_disk(four.path());
+        assert_eq!(after.schema_version, SCHEMA_VERSION);
+        let (old, new) = (subject(&before, "a"), subject(&after, "a"));
+        assert_eq!(
+            (
+                &old.installed,
+                &old.declared,
+                &old.latest,
+                &old.conformity,
+                &old.rows
+            ),
+            (
+                &new.installed,
+                &new.declared,
+                &new.latest,
+                &new.conformity,
+                &new.rows
+            )
+        );
+        assert!(new.database_rows.is_empty());
     }
 
     let with_checks = tempfile::tempdir().unwrap();
@@ -546,8 +588,8 @@ fn a_schema_3_state_is_read_and_upgraded_by_the_next_commit() {
     rebuild_state(rebuilt.path(), INSTANCE, at(2)).unwrap();
     assert_eq!(
         schema_of(rebuilt.path()),
-        4,
-        "rebuild-state writes schema 4"
+        SCHEMA_VERSION,
+        "rebuild-state writes the current schema"
     );
 }
 
@@ -828,4 +870,569 @@ fn crash_child() {
             at(5),
         )
         .expect("child complete");
+}
+
+// --- The Database Guard's subject (state schema 5) --------------------------
+
+fn db_key() -> SubjectKey {
+    SubjectKey {
+        guard: DATABASE_GUARD.into(),
+        physical_id: "D:/lane-1".into(),
+    }
+}
+
+fn db_select() -> Vec<SubjectDescriptor> {
+    vec![SubjectDescriptor {
+        key: db_key(),
+        host_id: "host-a".into(),
+        environment_aliases: vec!["lane-1".into()],
+        client_refs: None,
+    }]
+}
+
+/// A store row as the mapping produces it: read (`observed_at` set) with a
+/// verdict, or failed (no observed facts, UNKNOWN, an error).
+fn db_row(
+    role: &str,
+    conformity: Option<Conformity>,
+    binding: &str,
+    file_id: u64,
+    at_: Timestamp,
+) -> DatabaseRow {
+    DatabaseRow {
+        role: role.into(),
+        path: format!("D:/lane-1/var/data/{role}/{role}.db"),
+        presence: StorePresence::ExpectedPresent,
+        identity: Some(StoreIdentity {
+            volume: 7,
+            file_id,
+            size: 4096,
+            modified_ns: 1,
+        }),
+        binding: binding.into(),
+        observed_at: conformity.map(|_| at_),
+        freshness: Freshness::Unknown,
+        historical: false,
+        conformity: conformity.unwrap_or(Conformity::Unknown),
+        schema: None,
+        reference: None,
+        backup: None,
+        health: None,
+        extraction_truncated: false,
+        error: conformity.is_none().then(|| DatabaseError {
+            code: "acquisition_failed".into(),
+            detail: "busy".into(),
+        }),
+    }
+}
+
+fn db_observed(rows: Vec<DatabaseRow>) -> Outcome {
+    Outcome::Observed(ObservedFacts {
+        installed: None,
+        declared: None,
+        latest: None,
+        conformity: Conformity::Unknown,
+        source_identity: None,
+        rows: Vec::new(),
+        world_checks: None,
+        database_rows: rows,
+    })
+}
+
+fn db_commit(store: &mut Store, outcome: Outcome, now: Timestamp) -> Current {
+    store.begin(&db_select(), now).unwrap();
+    store.complete(&[(db_key(), outcome)], now).unwrap();
+    current_of(store)
+}
+
+fn db_rows(
+    current: &Current,
+) -> Vec<(String, Conformity, Freshness, bool, Option<Timestamp>, bool)> {
+    current
+        .subject(&db_key())
+        .unwrap()
+        .database_rows
+        .iter()
+        .map(|r| {
+            (
+                r.role.clone(),
+                r.conformity,
+                r.freshness,
+                r.historical,
+                r.observed_at,
+                r.error.is_some(),
+            )
+        })
+        .collect()
+}
+
+/// Per role: a read replaces its facts; a failed read keeps the last facts as
+/// historical (STALE) with the error, or enters UNKNOWN without prior facts; a
+/// rebind (another source binding or another store file) makes kept conformity
+/// UNKNOWN; the subject's verdict and freshness follow its rows; the database
+/// subject never carries Dependency facts and is written as schema 5.
+#[test]
+fn database_rows_merge_per_role_and_a_rebind_voids_kept_conformity() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = open(dir.path(), at(0));
+    let (b1, b2) = (
+        "lane_1|sha256:a|state|active|-|-",
+        "lane_1|sha256:b|state|active|-|-",
+    );
+
+    let first = db_commit(
+        &mut store,
+        db_observed(vec![
+            db_row("access", Some(Conformity::Conforms), b1, 1, at(0)),
+            db_row("governance", Some(Conformity::Drift), b1, 2, at(0)),
+            db_row("registry", Some(Conformity::Conforms), b1, 3, at(0)),
+        ]),
+        at(0),
+    );
+    let subject = first.subject(&db_key()).unwrap();
+    assert_eq!(
+        (subject.conformity, subject.freshness),
+        (Conformity::Drift, Freshness::Fresh)
+    );
+    assert!(
+        subject.installed.is_none() && subject.rows.is_empty() && subject.world_checks.is_none()
+    );
+    assert_eq!(on_disk(dir.path()).schema_version, SCHEMA_VERSION);
+
+    // access read again; governance failed (same binding, same file);
+    // registry failed on another file; assessment failed with no prior facts.
+    let second = db_commit(
+        &mut store,
+        db_observed(vec![
+            db_row("access", Some(Conformity::Conforms), b1, 1, at(1)),
+            db_row("assessment", None, b1, 4, at(1)),
+            db_row("governance", None, b1, 2, at(1)),
+            db_row("registry", None, b1, 99, at(1)),
+        ]),
+        at(1),
+    );
+    assert_eq!(
+        db_rows(&second),
+        vec![
+            (
+                "access".into(),
+                Conformity::Conforms,
+                Freshness::Fresh,
+                false,
+                Some(at(1)),
+                false
+            ),
+            (
+                "assessment".into(),
+                Conformity::Unknown,
+                Freshness::Unknown,
+                false,
+                None,
+                true
+            ),
+            (
+                "governance".into(),
+                Conformity::Drift,
+                Freshness::Stale,
+                true,
+                Some(at(0)),
+                true
+            ),
+            (
+                "registry".into(),
+                Conformity::Unknown,
+                Freshness::Stale,
+                true,
+                Some(at(0)),
+                true
+            ),
+        ]
+    );
+    let subject = second.subject(&db_key()).unwrap();
+    assert_eq!(
+        (subject.conformity, subject.freshness),
+        (Conformity::Drift, Freshness::Stale)
+    );
+
+    // Another source binding: kept facts lose their conformity.
+    let third = db_commit(
+        &mut store,
+        db_observed(vec![
+            db_row("access", Some(Conformity::Conforms), b2, 1, at(2)),
+            db_row("governance", None, b2, 2, at(2)),
+        ]),
+        at(2),
+    );
+    let rows = db_rows(&third);
+    assert_eq!(
+        rows[2],
+        (
+            "governance".into(),
+            Conformity::Unknown,
+            Freshness::Stale,
+            true,
+            Some(at(0)),
+            true
+        )
+    );
+    assert_eq!(
+        third.subject(&db_key()).unwrap().conformity,
+        Conformity::Unknown
+    );
+
+    // A failed collection keeps every row's facts as historical.
+    store.begin(&db_select(), at(3)).unwrap();
+    store.complete(&[(db_key(), failed(at(3)))], at(3)).unwrap();
+    let fourth = current_of(&store);
+    assert!(
+        fourth
+            .subject(&db_key())
+            .unwrap()
+            .database_rows
+            .iter()
+            .all(|r| r.historical == r.observed_at.is_some() && r.freshness != Freshness::Fresh)
+    );
+}
+
+/// Database rows are refused where they do not belong: on another guard's
+/// outcome, in a schema-4 document, on a non-database subject on disk; and a
+/// database outcome that states Dependency facts or repeats a role.
+#[test]
+fn database_rows_are_refused_where_they_do_not_belong() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = open(dir.path(), at(0));
+    store.begin(&select(&["a"]), at(0)).unwrap();
+    let mut facts = db_observed(vec![db_row(
+        "access",
+        Some(Conformity::Conforms),
+        "b",
+        1,
+        at(0),
+    )]);
+    if let Outcome::Observed(f) = &mut facts {
+        f.installed = fact(SourceKind::LocalInspection, "1.0", at(0));
+    }
+    assert!(matches!(
+        store.complete(&[(key("a"), facts)], at(0)),
+        Err(StoreError::Refused(BatchRefusal::Unqualified { .. }))
+    ));
+    store
+        .complete(
+            &[(
+                key("a"),
+                observed("1.0", "1.0", Conformity::Conforms, at(0)),
+            )],
+            at(0),
+        )
+        .unwrap();
+
+    store.begin(&db_select(), at(1)).unwrap();
+    let repeated = db_observed(vec![
+        db_row("access", Some(Conformity::Conforms), "b", 1, at(1)),
+        db_row("access", Some(Conformity::Conforms), "b", 1, at(1)),
+    ]);
+    assert!(matches!(
+        store.complete(&[(db_key(), repeated)], at(1)),
+        Err(StoreError::Refused(BatchRefusal::Unqualified { .. }))
+    ));
+    let mut dependency = db_observed(vec![db_row(
+        "access",
+        Some(Conformity::Conforms),
+        "b",
+        1,
+        at(1),
+    )]);
+    if let Outcome::Observed(f) = &mut dependency {
+        f.installed = fact(SourceKind::LocalInspection, "1.0", at(1));
+    }
+    assert!(matches!(
+        store.complete(&[(db_key(), dependency)], at(1)),
+        Err(StoreError::Refused(BatchRefusal::Unqualified { .. }))
+    ));
+    store
+        .complete(
+            &[(
+                db_key(),
+                db_observed(vec![db_row(
+                    "access",
+                    Some(Conformity::Conforms),
+                    "b",
+                    1,
+                    at(1),
+                )]),
+            )],
+            at(1),
+        )
+        .unwrap();
+    drop(store);
+
+    for (what, edit) in [
+        (
+            "schema 4 with database_rows",
+            Box::new(|doc: &mut Value| doc["schema_version"] = 4.into()) as Box<dyn Fn(&mut Value)>,
+        ),
+        (
+            "database_rows on a dependency subject",
+            Box::new(|doc: &mut Value| {
+                let rows = doc["subjects"][1]["database_rows"].clone();
+                doc["subjects"][0]["database_rows"] = rows;
+            }),
+        ),
+    ] {
+        let copy = tempfile::tempdir().unwrap();
+        let mut doc: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join(CURRENT_FILE)).unwrap()).unwrap();
+        assert_eq!(doc["subjects"][1]["guard"], DATABASE_GUARD);
+        edit(&mut doc);
+        std::fs::write(
+            copy.path().join(CURRENT_FILE),
+            serde_json::to_vec(&doc).unwrap(),
+        )
+        .unwrap();
+        let (store, _) = open(copy.path(), at(2));
+        assert_eq!(
+            store.projection().pause.as_ref().map(|p| p.reason),
+            Some(PauseReason::CorruptState),
+            "{what}"
+        );
+    }
+}
+
+// --- schedule_database.json (BL-194 B1-4-D) --------------------------------
+
+fn database_entry(env: &str, cadence: Cadence) -> ScheduleEntry {
+    ScheduleEntry {
+        cadence,
+        catchup: true,
+        ..ScheduleEntry::default_for(DATABASE_GUARD, env)
+    }
+}
+
+/// The database schedule is its own file with `schedule.json`'s shape: absent
+/// is no schedule (no file is created by an open, a batch or a Dependency
+/// schedule); the first set writes it atomically (no temporary left), sorted,
+/// with this build as writer; it persists; `schedule.json` never receives a
+/// database entry, and `schedule_database.json` never another guard.
+#[test]
+fn database_schedules_live_in_their_own_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    {
+        let (mut store, _) = open(dir.path(), at(0));
+        assert_eq!(
+            store.projection().database_schedule,
+            DatabaseSchedule::Absent
+        );
+        store
+            .set_schedule_entry(ScheduleEntry {
+                cadence: Cadence::Daily,
+                ..ScheduleEntry::default_for("uv-world-root", "lane_1")
+            })
+            .expect("dependency schedule");
+        assert_eq!(entries(dir.path()), names(&[SCHEDULE_FILE]), "not created");
+        store
+            .set_database_schedule_entries(vec![
+                database_entry("lane_2", Cadence::No),
+                database_entry("lane_1", Cadence::Weekly),
+            ])
+            .expect("database schedule");
+        assert_eq!(
+            entries(dir.path()),
+            names(&[SCHEDULE_FILE, DATABASE_SCHEDULE_FILE])
+        );
+    }
+    let (store, _) = open(dir.path(), at(1));
+    assert_eq!(
+        store
+            .database_schedule_entry(DATABASE_GUARD, "lane_1")
+            .cadence,
+        Cadence::Weekly
+    );
+    let file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join(DATABASE_SCHEDULE_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(
+        (
+            &file["schema_version"],
+            &file["instance"],
+            &file["writer"]["name"]
+        ),
+        (
+            &serde_json::json!(SCHEDULE_SCHEMA_VERSION),
+            &serde_json::json!(INSTANCE),
+            &serde_json::json!("epoptis-observer")
+        )
+    );
+    let envs: Vec<&str> = file["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["physical_environment_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(envs, ["lane_1", "lane_2"], "sorted");
+    let dependency = std::fs::read_to_string(dir.path().join(SCHEDULE_FILE)).unwrap();
+    assert!(!dependency.contains(DATABASE_GUARD), "{dependency}");
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (mut store, _) = open(dir.path(), at(2));
+            let _ = store.set_schedule_entry(database_entry("lane_1", Cadence::Daily));
+        }))
+        .is_err(),
+        "a database entry is refused by schedule.json's writer"
+    );
+}
+
+/// An unloadable `schedule_database.json` (not JSON, an unknown schema,
+/// another instance, unsorted entries) never pauses the store: the state is
+/// UNLOADABLE, a database set is refused and the file stays byte for byte;
+/// a leftover temporary of it is removed at the next open.
+#[test]
+fn an_unloadable_database_schedule_is_reported_and_never_pauses() {
+    let unsorted = serde_json::json!({
+        "schema_version": SCHEDULE_SCHEMA_VERSION,
+        "writer": {"name": "epoptis-observer", "version": "0.0.0"},
+        "instance": INSTANCE,
+        "entries": [
+            {"guard_id": "database", "physical_environment_id": "lane_2", "cadence": "No",
+             "last_due": null, "last_run": null, "catchup": true},
+            {"guard_id": "database", "physical_environment_id": "lane_1", "cadence": "No",
+             "last_due": null, "last_run": null, "catchup": true}
+        ]
+    })
+    .to_string();
+    let foreign = serde_json::json!({
+        "schema_version": SCHEDULE_SCHEMA_VERSION,
+        "writer": {"name": "epoptis-observer", "version": "0.0.0"},
+        "instance": "lane-2",
+        "entries": []
+    })
+    .to_string();
+    for (case, bytes, reason) in [
+        ("not JSON", "{".to_string(), PauseReason::CorruptState),
+        (
+            "unknown schema",
+            r#"{"schema_version": 99, "instance": "lane-1"}"#.to_string(),
+            PauseReason::UnknownSchema,
+        ),
+        ("foreign instance", foreign, PauseReason::ForeignInstance),
+        ("unsorted", unsorted, PauseReason::CorruptState),
+    ] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join(DATABASE_SCHEDULE_FILE), &bytes).unwrap();
+        let leftover = format!(".{DATABASE_SCHEDULE_FILE}.1.2.tmp");
+        std::fs::write(dir.path().join(&leftover), b"half").unwrap();
+        let (mut store, report) = open(dir.path(), at(0));
+        assert_eq!(
+            report.removed_temporaries,
+            std::slice::from_ref(&leftover),
+            "{case}"
+        );
+        let projection = store.projection();
+        assert!(projection.pause.is_none(), "{case}: no store pause");
+        match &projection.database_schedule {
+            DatabaseSchedule::Unloadable(pause) => assert_eq!(pause.reason, reason, "{case}"),
+            other => panic!("{case}: {other:?}"),
+        }
+        assert!(matches!(
+            store.set_database_schedule_entries(vec![database_entry("lane_1", Cadence::Daily)]),
+            Err(StoreError::DatabaseScheduleUnloadable(_))
+        ));
+        store
+            .set_schedule_entry(ScheduleEntry::default_for("uv-world-root", "lane_1"))
+            .expect("Dependency schedules keep working");
+        assert_eq!(
+            std::fs::read(dir.path().join(DATABASE_SCHEDULE_FILE)).unwrap(),
+            bytes.as_bytes(),
+            "{case}: left byte for byte"
+        );
+    }
+}
+
+/// `rebuild-state` and the recovery request leave a loadable (or absent)
+/// `schedule_database.json` byte for byte and replace an unloadable one by the
+/// empty default, as `schedule.json`; `repair-database-schedule` replaces only
+/// an unloadable one and touches nothing else.
+#[test]
+fn rebuild_recovery_and_repair_follow_the_schedule_rule() {
+    // A loadable file survives rebuild-state and recovery unchanged.
+    let dir = tempfile::tempdir().expect("temp dir");
+    {
+        let (mut store, _) = open(dir.path(), at(0));
+        store
+            .set_database_schedule_entries(vec![database_entry("lane_1", Cadence::Daily)])
+            .unwrap();
+    }
+    let before = std::fs::read(dir.path().join(DATABASE_SCHEDULE_FILE)).unwrap();
+    let report = rebuild_state(dir.path(), INSTANCE, at(1)).expect("rebuild");
+    assert!(!report.database_schedule_reset);
+    assert_eq!(
+        std::fs::read(dir.path().join(DATABASE_SCHEDULE_FILE)).unwrap(),
+        before
+    );
+    {
+        let (mut store, _) = open(dir.path(), at(2));
+        let report = store.rebuild(at(3)).expect("recovery");
+        assert!(!report.database_schedule_reset);
+        assert!(matches!(
+            store.projection().database_schedule,
+            DatabaseSchedule::Loaded(_)
+        ));
+    }
+    assert_eq!(
+        std::fs::read(dir.path().join(DATABASE_SCHEDULE_FILE)).unwrap(),
+        before
+    );
+
+    // An absent one stays absent.
+    let absent = tempfile::tempdir().expect("temp dir");
+    rebuild_state(absent.path(), INSTANCE, at(1)).expect("rebuild");
+    assert!(!absent.path().join(DATABASE_SCHEDULE_FILE).exists());
+
+    // An unloadable one: the repair verb replaces it and nothing else.
+    let damaged = tempfile::tempdir().expect("temp dir");
+    {
+        let (mut store, _) = open(damaged.path(), at(0));
+        store
+            .set_schedule_entry(ScheduleEntry::default_for("uv-world-root", "lane_1"))
+            .unwrap();
+        store.begin(&select(&["uv-world-root"]), at(0)).unwrap();
+        store
+            .complete(&[(key("uv-world-root"), failed(at(0)))], at(0))
+            .unwrap();
+    }
+    std::fs::write(damaged.path().join(DATABASE_SCHEDULE_FILE), b"{").unwrap();
+    let others = |dir: &Path| {
+        [CURRENT_FILE, SCHEDULE_FILE].map(|name| std::fs::read(dir.join(name)).unwrap())
+    };
+    let kept = others(damaged.path());
+    {
+        let (_store, _) = open(damaged.path(), at(1));
+        assert!(
+            matches!(
+                repair_database_schedule(damaged.path(), INSTANCE, at(1)),
+                Err(StoreError::Locked { .. })
+            ),
+            "refused while an Observer holds the directory"
+        );
+    }
+    match repair_database_schedule(damaged.path(), INSTANCE, at(2)).expect("repair") {
+        (DatabaseScheduleRepair::Replaced { reason, bytes, .. }, _) => {
+            assert_eq!((reason.reason, bytes), (PauseReason::CorruptState, 1));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(others(damaged.path()), kept, "nothing else touched");
+    let (store, _) = open(damaged.path(), at(3));
+    assert_eq!(store.projection().database_schedule.state(), "LOADED");
+    drop(store);
+    assert!(matches!(
+        repair_database_schedule(damaged.path(), INSTANCE, at(4)).expect("repair"),
+        (DatabaseScheduleRepair::Nothing { state: "LOADED" }, _)
+    ));
+
+    // rebuild-state replaces an unloadable one too.
+    std::fs::write(damaged.path().join(DATABASE_SCHEDULE_FILE), b"{").unwrap();
+    let report = rebuild_state(damaged.path(), INSTANCE, at(5)).expect("rebuild");
+    assert!(report.database_schedule_reset);
+    let (store, _) = open(damaged.path(), at(6));
+    assert_eq!(store.projection().database_schedule.state(), "LOADED");
 }

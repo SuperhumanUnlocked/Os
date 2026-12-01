@@ -25,6 +25,17 @@ export const LANES = Object.freeze(['lane_1', 'lane_2']);
 export const SCOPE_DEVELOPMENT = 'development';
 export const SCOPE_ALL = 'all';
 export const HOST_GUARD = 'host';
+/**
+ * The Database Guard's guard id (subject `database@<own>`, its `/schedule`
+ * entry and its `/batch` entries). The Dependency view never shows, counts or
+ * schedules it: every Dependency reader below skips it.
+ */
+export const DATABASE_GUARD = 'database';
+
+/** A subject, schedule entry or batch entry of the Dependency Guard (not the Database Guard). */
+function isDependencyGuard(guard) {
+  return guard !== DATABASE_GUARD;
+}
 
 /** The Environment filter's choices, in their fixed order, with their words. */
 export const SHOW_ORDER = Object.freeze([SCOPE_ALL, 'production', SCOPE_DEVELOPMENT, 'lane_1', 'lane_2']);
@@ -58,9 +69,10 @@ export function subjectName(guard) {
 /** A subject's own fact longer than this is shortened in its cell (the whole text in `full`). */
 export const SHORT_FACT = 32;
 
-/** The guards of the entry level: one tile each, in this order. */
+/** The guards of the entry level: one tile each, in this order (BL-194 B1-5: the Database Guard). */
 export const GUARDS = Object.freeze([
   Object.freeze({ id: 'dependency', title: 'Dependency Guard' }),
+  Object.freeze({ id: 'database', title: 'Database Guard' }),
 ]);
 
 export function areaLabel(id) {
@@ -248,7 +260,9 @@ export function listRows(current, envs) {
   const out = [];
   for (const env of envs) {
     for (const subject of subjects) {
-      if (subject.physical_id === env && subject.guard !== HOST_GUARD) out.push(...subjectRows(subject, env));
+      if (subject.physical_id === env && subject.guard !== HOST_GUARD && isDependencyGuard(subject.guard)) {
+        out.push(...subjectRows(subject, env));
+      }
     }
   }
   const host = subjects.find((s) => s.guard === HOST_GUARD && s.physical_id === HOST_GUARD);
@@ -306,13 +320,19 @@ export function configuredEnvironments(roots) {
   return ENVIRONMENTS.map((e) => e.id).filter((id) => list.includes(id));
 }
 
-/** Batch activity per environment: queued, waiting or running. */
+/** Dependency batch activity per environment: queued, waiting or running (database entries never count). */
 export function busyEnvironments(batch, current) {
   const busy = new Set();
-  for (const entry of (batch && batch.queued) || []) busy.add(entry.physical_id);
-  for (const entry of (batch && batch.waiting) || []) busy.add(entry.physical_id);
+  for (const entry of (batch && batch.queued) || []) {
+    if (isDependencyGuard(entry.guard)) busy.add(entry.physical_id);
+  }
+  for (const entry of (batch && batch.waiting) || []) {
+    if (isDependencyGuard(entry.guard)) busy.add(entry.physical_id);
+  }
   for (const subject of subjectsOf(current)) {
-    if (busySubject(subject) && subject.physical_id !== HOST_GUARD) busy.add(subject.physical_id);
+    if (busySubject(subject) && subject.physical_id !== HOST_GUARD && isDependencyGuard(subject.guard)) {
+      busy.add(subject.physical_id);
+    }
   }
   return busy;
 }
@@ -357,13 +377,13 @@ export function environmentLines(current, batch, schedule, roots) {
   const busy = busyEnvironments(batch, current);
   const subjects = subjectsOf(current);
   return configuredEnvironments(roots).map((env) => {
-    const own = subjects.filter((s) => s.physical_id === env);
+    const own = subjects.filter((s) => s.physical_id === env && isDependencyGuard(s.guard));
     const collected = own.some((s) => s.last_success_at);
     const rows = listRows(current, [env]);
     const counts = countRows(rows);
     const updates = collected ? rows.filter((r) => r.newer).length : 0;
     const entries = schedule && Array.isArray(schedule.entries)
-      ? schedule.entries.filter((e) => e.physical_environment_id === env)
+      ? schedule.entries.filter((e) => e.physical_environment_id === env && isDependencyGuard(e.guard_id))
       : null;
     let state = 'NO_DEVIATIONS';
     let stateText = STATUS.NO_DEVIATIONS.word;

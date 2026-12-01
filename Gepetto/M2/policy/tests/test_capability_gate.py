@@ -39,6 +39,7 @@ from Gepetto.M2.policy.capability_gate import (
     registry_action_kinds,
 )
 from Gepetto.M2.policy.governance_bundle import WORKER_CHANNEL
+from Gepetto.MK.governance.models import grants_to_json
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
@@ -407,29 +408,50 @@ def test_startup_check_valid_and_invalid(env, caplog):
     assert gate.precheck(A, "read", channel="http").cluster == "file_access"
 
 
+def _store_grants(gov: Path, client_id: str, grants: dict) -> None:
+    """Write a client's stored grants directly into the test DB: no production
+    path writes a system cluster (BL-194 B0-1)."""
+    with closing(sqlite3.connect(gov)) as conn:
+        conn.execute("UPDATE clients SET grants = ? WHERE client_id = ?",
+                     (grants_to_json(grants), client_id))
+        conn.commit()
+
+
 def test_startup_check_skips_a_cluster_this_composition_gives_no_kinds(env, caplog):
-    """`observer_control` routes outside REGISTRY: without injected kinds (MCP)
-    its grants cannot be judged and are not reported, and they still grant
-    nothing there; with the HTTP composition's kinds a wrong kind is reported."""
-    env["tooling"].set_grant(A, "observer_control", "request_scan", "auto", actor="t")
+    """A cluster without kinds in a composition cannot be judged and is not
+    reported; a wrong kind is reported once kinds exist -- unless the cluster
+    is a system cluster, whose stored entry is inert (BL-194 B0-2a): the
+    startup check of a real composition reports it under no kind map."""
+    _store_grants(env["gov"], A, {
+        "file_access": {"read": "session", "write": "confirmation"},
+        "observer_control": {"request_scan": "auto"},
+    })
     clients = MKStore(env["gov"]).list_clients()
     descs = descriptors_from_manifest(MANIFEST)
     assert grant_declaration_issues(clients, descs) == []
-    with caplog.at_level(logging.WARNING, logger=cg.__name__):
-        compose_capability_gate(
-            store=MKStore(env["gov"]), session_store=env["sessions"],
-            session_request_store=env["requests"], pending_store=env["hub"].store,
-            manifest=MANIFEST,
-        )
-    assert [r for r in caplog.records if r.name == cg.__name__] == []
     assert CapabilityProjection(None, descs).declared_kinds("observer_control") == frozenset()
     kinds = {**registry_action_kinds(descs), "observer_control": {"configure_schedule": "configure_schedule"}}
     wrong = f"{A}: kind 'request_scan' is not an action kind of cluster 'observer_control'"
     assert wrong in grant_declaration_issues(clients, descs, kinds)
+    system = frozenset({"observer_control"})
+    assert grant_declaration_issues(clients, descs, kinds, system) == []
+    for action_kinds in (None, kinds):  # the MCP and the HTTP composition
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=cg.__name__):
+            gate = compose_capability_gate(
+                store=MKStore(env["gov"]), session_store=env["sessions"],
+                session_request_store=env["requests"], pending_store=env["hub"].store,
+                manifest=MANIFEST, action_kinds=action_kinds,
+            )
+        assert gate.grant_issues() == []
+        assert [r for r in caplog.records if r.name == cg.__name__] == []
 
 
 def test_startup_check_failure_is_one_warning_not_a_crash(env, caplog):
     class _Broken:
+        def code_declared_system_permissions(self):
+            return MKStore(env["gov"]).code_declared_system_permissions()
+
         def list_clients(self):
             raise RuntimeError("db gone")
 
@@ -440,8 +462,110 @@ def test_startup_check_failure_is_one_warning_not_a_crash(env, caplog):
             manifest=MANIFEST,
         )
     assert isinstance(gate, CapabilityGate)
-    assert [r.getMessage() for r in caplog.records if r.name == cg.__name__] == [
-        "capability gate: grant declaration check unavailable: db gone"]
+    # One warning from the gate that carries the cause; its wording is not pinned.
+    warnings = [r for r in caplog.records if r.name == cg.__name__]
+    assert [r.levelno for r in warnings] == [logging.WARNING]
+    assert "db gone" in warnings[0].getMessage()
+
+
+# ---------------------------------------------------------------------------
+# BL-194 B0-2a: system permissions come from the MK declaration only
+# ---------------------------------------------------------------------------
+
+
+def test_the_gate_reads_the_declaration_from_its_store(env):
+    gate = env["gate"]
+    assert gate.system_policy_available and gate.system_policy_reason is None
+    assert dict(gate.projection.system_grants) == {
+        "observer_control": cg.SystemGrant(
+            holder="internal_0",
+            kinds=gate.projection.system_grants["observer_control"].kinds,
+            channel="http",
+        ),
+    }
+    assert dict(gate.projection.system_grants["observer_control"].kinds) == {
+        "configure_schedule": "auto", "request_scan": "auto"}
+    # Policy is not grantable; the catalog view stays complete.
+    assert set(gate.grant_vocabulary()["clusters"]) == {"file_access"}
+    assert gate.projection.clusters() == ("file_access", "observer_control")
+
+
+class _DeclaringStore:
+    """The real MK store with its declaration replaced (or absent)."""
+
+    def __init__(self, gov: Path, declared):
+        self._real, self._declared = MKStore(gov), declared
+
+    def __getattr__(self, name):
+        if name == "code_declared_system_permissions":
+            if self._declared is _ABSENT:
+                raise AttributeError(name)
+            if isinstance(self._declared, Exception):
+                def fail():
+                    raise self._declared
+                return fail
+            return lambda: self._declared
+        return getattr(self._real, name)
+
+
+_ABSENT = object()
+
+
+def _permission(**overrides):
+    fields = {"cluster": "observer_control", "holder": "internal_0",
+              "kinds": {"request_scan": "auto"}, "channel": "http", **overrides}
+    return type("P", (), fields)()
+
+
+# (declaration the store hands out, the reason the gate names)
+@pytest.mark.parametrize("declared, reason", [
+    pytest.param(_ABSENT, "the store has no code_declared_system_permissions()",
+                 id="no-accessor"),
+    pytest.param(RuntimeError("policy gone"),
+                 "code_declared_system_permissions() raised RuntimeError: policy gone",
+                 id="accessor-raises"),
+    pytest.param([_permission()], "the declaration is a list, not a tuple", id="not-a-tuple"),
+    pytest.param((), "the declaration declares no system permission", id="empty"),
+    pytest.param((_permission(kinds={"request_scan": "session"}),),
+                 "cluster 'observer_control': kind 'request_scan' has mode 'session', not 'auto'",
+                 id="non-auto-mode"),
+    pytest.param((_permission(kinds={}),), "cluster 'observer_control': no kinds", id="no-kinds"),
+    pytest.param((_permission(holder=None),), "cluster 'observer_control': no holder",
+                 id="no-holder"),
+    pytest.param((_permission(), _permission()), "cluster 'observer_control' is declared twice",
+                 id="repeated-cluster"),
+])
+def test_an_unreadable_declaration_fails_closed(env, caplog, declared, reason):
+    """No stored grant is consulted for a cluster that might be a system one:
+    with the declaration unreadable -- an empty one included, which would make
+    observer_control an ordinary cluster again -- nothing is granted, projected
+    or grantable; one warning naming the failed check, no start refusal."""
+    _set(env, A, "read", "auto")
+    env["tooling"].set_workspace_root("internal_0", str(env["ws"]), actor="t")
+    _store_grants(env["gov"], "internal_0", {
+        "file_access": {"read": "auto", "write": "auto"},
+        "observer_control": {"request_scan": "auto", "configure_schedule": "auto"},
+    })
+    kinds = {**registry_action_kinds(env["gate"].descriptors),
+             "observer_control": {"request_scan": "request_scan",
+                                  "configure_schedule": "configure_schedule"}}
+    with caplog.at_level(logging.WARNING, logger=cg.__name__):
+        gate = compose_capability_gate(
+            store=_DeclaringStore(env["gov"], declared), session_store=env["sessions"],
+            session_request_store=env["requests"], pending_store=env["hub"].store,
+            manifest=MANIFEST, action_kinds=kinds,
+        )
+    assert not gate.system_policy_available
+    assert gate.system_policy_reason == reason
+    # One warning from the gate that carries the served reason; its wording is not pinned.
+    warnings = [r for r in caplog.records if r.name == cg.__name__]
+    assert [r.levelno for r in warnings] == [logging.WARNING]
+    assert gate.system_policy_reason in warnings[0].getMessage()
+    for client, action in ((A, "read"), ("internal_0", "read"), ("internal_0", "request_scan")):
+        denial = gate.precheck(client, action, channel="http")
+        assert isinstance(denial, GateDenial) and denial.reason is GateReason.CLUSTER_NOT_GRANTED
+    assert gate.resolve_capabilities(A, "mcp") == ()
+    assert gate.grant_vocabulary()["clusters"] == {}
 
 
 # ---------------------------------------------------------------------------

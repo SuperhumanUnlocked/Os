@@ -16,6 +16,20 @@
 //! **Residual (PL ruling).** Any process of the same Windows user can open the
 //! pipe; there is no secret and no caller identification. The governed Os path
 //! (M² decision, S1 executor) is the intended caller.
+//!
+//! **Guard selector (BL-194 B1-D5).** `request_scan` takes an optional `guard`:
+//! omitted or [`DEPENDENCY_SELECTOR`] is the Dependency behaviour of every
+//! scope; [`DATABASE_GUARD`] is this instance's own environment only
+//! ([`own_environment`], from its own configuration, never from the caller):
+//! scope `all` maps to it, any other scope must name it, else `FOREIGN_SCOPE`.
+//! `configure_schedule` takes [`DATABASE_GUARD`] beside a world, with the same
+//! rule. Any other `guard` on `request_scan` is `UNKNOWN_GUARD`. Two switches
+//! gate it, one per kind (both set in this build): while
+//! [`DATABASE_SCANS_ENABLED`] is off a valid database scan is answered
+//! `GUARD_NOT_ENABLED` and nothing is queued; while
+//! [`DATABASE_SCHEDULES_ENABLED`] is off a valid database schedule is answered
+//! `GUARD_NOT_ENABLED` and `schedule_database.json` is not written. A
+//! `database` entry in `schedule.json` is never due.
 
 use std::ffi::c_void;
 use std::io::{self, BufRead as _, BufReader, Write as _};
@@ -38,7 +52,7 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use crate::change::RootKey;
+use crate::change::{RootKey, RootSet};
 use crate::state::lock;
 use crate::state::model::Cadence;
 use crate::timestamp::Timestamp;
@@ -61,6 +75,44 @@ pub const TEXT_MAX: usize = 64;
 pub const REPEAT_WINDOW: Duration = Duration::from_secs(600);
 /// Answers remembered for repeated ids at most (oldest dropped first).
 pub const REPEAT_MAX: usize = 256;
+
+/// The guard selector of the Database Guard (its subjects' `guard`).
+pub const DATABASE_GUARD: &str = crate::state::model::DATABASE_GUARD;
+/// The explicit `request_scan` selector of today's Dependency behaviour.
+pub const DEPENDENCY_SELECTOR: &str = "dependency";
+/// Switch of database **scans** (`request_scan` with guard `database`, normal
+/// and recovery): while `false` a valid one is refused `GUARD_NOT_ENABLED` and
+/// nothing is queued. Set in B1-4c together with the launch
+/// (`collector::database`); it also enables the start collection.
+pub const DATABASE_SCANS_ENABLED: bool = true;
+/// Switch of database **schedules** (`configure_schedule` and `set-schedule`
+/// with guard `database`, and whether the `(database, <own>)` entry of
+/// `schedule_database.json` is ever due): while `false` a valid one is refused
+/// `GUARD_NOT_ENABLED`, `schedule_database.json` is not written, and such an
+/// entry is never queued or advanced. Kept separate from scans (PM1): an
+/// Observer of v1.8.0 or older that meets a `database` entry in `schedule.json`
+/// re-queues its environment's Dependency batches without end (FACT_SHEET,
+/// Schedule); hence database schedules live in `schedule_database.json` (PL
+/// ruling 2026-11-30) and a `database` entry in `schedule.json` is never due.
+pub const DATABASE_SCHEDULES_ENABLED: bool = true;
+
+/// This instance's own environment: the configured root that is its
+/// `launcher_root` (the code it runs), compared case-insensitively with either
+/// separator and without a trailing separator; `None` when no root is.
+pub fn own_environment(roots: &RootSet, launcher_root: &Path) -> Option<RootKey> {
+    fn normal(path: &Path) -> String {
+        path.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    }
+    let own = normal(launcher_root);
+    roots
+        .roots
+        .iter()
+        .find(|(_, root)| normal(root) == own)
+        .map(|(key, _)| *key)
+}
 
 /// The pipe name of the existing state directory `state_dir`.
 pub fn pipe_name(state_dir: &Path) -> io::Result<String> {
@@ -90,6 +142,18 @@ pub enum Scope {
 }
 
 impl Scope {
+    /// The wire spelling (`production`, `lane_1`, `lane_2`, `development`,
+    /// `all`), as requests spell it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Production => "production",
+            Self::Lane1 => "lane_1",
+            Self::Lane2 => "lane_2",
+            Self::Development => "development",
+            Self::All => "all",
+        }
+    }
+
     /// The concrete targets: Development is Lane 1 + Lane 2, never a fourth;
     /// All is every configured root (`configured`), never one that is not.
     pub fn targets(self, configured: &[RootKey]) -> Vec<RootKey> {
@@ -135,8 +199,14 @@ pub enum Reason {
     WrongInstance,
     /// A target of the scope is not a configured root.
     NotConfigured,
-    /// The guard is not a world of every target of the scope.
+    /// The guard is not a world of every target of the scope (a schedule), or
+    /// not `dependency` or `database` (a scan).
     UnknownGuard,
+    /// A database request whose scope is not this instance's own environment.
+    ForeignScope,
+    /// A valid database request while the switch of its kind
+    /// ([`DATABASE_SCANS_ENABLED`], [`DATABASE_SCHEDULES_ENABLED`]) is off.
+    GuardNotEnabled,
     Paused,
     NotPaused,
     /// A batch is active, queued or waiting.
@@ -271,7 +341,10 @@ pub fn parse(line: &[u8], me: &Instance) -> Result<Request, Answer> {
     };
     let (required, optional): (&[&str], &[&str]) = match action {
         Action::Status => (&["action_id", "action"], &["start_id"]),
-        Action::RequestScan => (&["action_id", "start_id", "action", "scope", "mode"], &[]),
+        Action::RequestScan => (
+            &["action_id", "start_id", "action", "scope", "mode"],
+            &["guard"],
+        ),
         Action::ConfigureSchedule => (
             &["action_id", "start_id", "action", "scope", "cadence"],
             &["guard"],
@@ -349,6 +422,17 @@ pub fn parse(line: &[u8], me: &Instance) -> Result<Request, Answer> {
         }
     };
     let guard = text_field(&fields, "guard", id, me)?.map(str::to_string);
+    if action == Action::RequestScan
+        && let Some(other) = guard
+            .as_deref()
+            .filter(|g| ![DEPENDENCY_SELECTOR, DATABASE_GUARD].contains(g))
+    {
+        return Err(refuse(
+            id,
+            Reason::UnknownGuard,
+            &format!("guard {other:?} of a scan is not {DEPENDENCY_SELECTOR} or {DATABASE_GUARD}"),
+        ));
+    }
     Ok(Request {
         action_id,
         start_id,

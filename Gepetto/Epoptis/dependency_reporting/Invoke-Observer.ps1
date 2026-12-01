@@ -13,15 +13,27 @@
             --offline --frozen, --target x86_64-pc-windows-msvc, RUSTC_WRAPPER
             and RUSTFLAGS unset, the linker flag /Brepro (PL ruling H1: two
             clean builds of one commit are byte-identical) through
-            CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, and a short
-            CARGO_TARGET_DIR outside the repository:
+            CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS. Everything of the
+            lane's Observer lives outside the repository and outside every
+            temporary directory, under the machine-local root (the directory
+            that holds machine-config, i.e. the parent of -Config's directory;
+            by default D:\Gepetto_Local):
 
-                <lane drive>\Temp\epoptis-observer\<first 12 hex of sha256(lane root)>
+                <machine-local root>\epoptis-observer\<lane key>\target\   CARGO_TARGET_DIR (disposable)
+                <machine-local root>\epoptis-observer\<lane key>\bin\      binary and receipt
 
-            Beside the binary it writes epoptis-observer.receipt.json: commit,
-            dirty flag (of the crate directory), Cargo.lock sha256, binary
-            sha256, toolchain, target, profile, lane root and time. The caller's
-            environment is restored afterwards.
+            where <lane key> is the first 12 hex of sha256(lowercase lane root).
+            In a lane, -Config must lie in a directory named machine-config.
+
+            The receipt epoptis-observer.receipt.json names commit, dirty flag
+            (of the crate directory), Cargo.lock sha256, binary sha256,
+            toolchain, target, profile, lane root and time. Only after cargo,
+            the lock check and `--version` succeed are binary and receipt
+            promoted together: both are written to bin.staging\, then bin\ is
+            moved aside and bin.staging\ takes its place, so a reader finds the
+            previous pair, no pair, or the new pair, never a mix. Any failure
+            before that leaves the previous pair in bin\ untouched. The
+            caller's environment is restored afterwards.
 
     build -ReleaseCommit <sha>
             The release build form, run by materialize step
@@ -35,7 +47,9 @@
                 <release>\Gepetto\Epoptis\observer\bin\epoptis-observer.receipt.json
 
             and removes its CARGO_TARGET_DIR, which belongs to that release
-            directory alone.
+            directory alone (unchanged by BL-194 B0-E: <tree drive>\Temp\
+            epoptis-observer\<first 12 hex of sha256(lowercase tree root)>,
+            gone when the build ends; it reads no machine file).
 
     Release mode: a `release.json` at the command's root (a materialized
     release). There check, start, stop and rebuild-state use the two tree
@@ -191,16 +205,34 @@ $lockPath = Join-Path $crateDir 'Cargo.lock'
 $laneKey = -join ([System.Security.Cryptography.SHA256]::HashData(
         [System.Text.Encoding]::UTF8.GetBytes($laneRoot.ToLowerInvariant())) |
     Select-Object -First 6 | ForEach-Object { $_.ToString('x2') })
-$targetDir = Join-Path ([System.IO.Path]::GetPathRoot($laneRoot)) "Temp\epoptis-observer\$laneKey"
-$outDir = Join-Path $targetDir "$TRIPLE\release"
-$builtBinary = Join-Path $outDir $BINARY_NAME
 $treeDir = Join-Path $laneRoot $TREE_BIN
 $manifestPath = Join-Path $laneRoot $RELEASE_MANIFEST
 # Release mode: a release.json at the root. The lane paths are never consulted then.
 $isRelease = Test-Path -LiteralPath $manifestPath -PathType Leaf
-$binDir = if ($isRelease) { $treeDir } else { $outDir }
-$binaryPath = Join-Path $binDir $BINARY_NAME
-$receiptPath = Join-Path $binDir $RECEIPT_NAME
+# The machine-local root is the one source that also locates the machine file:
+# -Config is <machine-local root>\machine-config\observer.local.json. A lane
+# keeps its Observer there (BL-194 B0-E: nothing under a temporary directory).
+# The release build form keeps its own disposable target, which it removes.
+$MACHINE_CONFIG_DIR = 'machine-config'
+$OBSERVER_DIR = 'epoptis-observer'
+$configDir = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($Config))
+$machineRoot = [System.IO.Path]::GetDirectoryName($configDir)
+$laneDir = if ($machineRoot) { Join-Path $machineRoot "$OBSERVER_DIR\$laneKey" } else { $null }
+$laneBinDir = if ($laneDir) { Join-Path $laneDir 'bin' } else { $null }
+$targetDir = if ($RELEASE_COMMIT_GIVEN) {
+    Join-Path ([System.IO.Path]::GetPathRoot($laneRoot)) "Temp\$OBSERVER_DIR\$laneKey"
+} elseif ($laneDir) { Join-Path $laneDir 'target' } else { $null }
+$outDir = if ($targetDir) { Join-Path $targetDir "$TRIPLE\release" } else { $null }
+$builtBinary = if ($outDir) { Join-Path $outDir $BINARY_NAME } else { $null }
+if (-not $isRelease -and -not $RELEASE_COMMIT_GIVEN -and
+        ([System.IO.Path]::GetFileName($configDir) -ne $MACHINE_CONFIG_DIR -or -not $machineRoot)) {
+    Write-Host ("[BLOCKED] -Config $Config does not lie in a $MACHINE_CONFIG_DIR directory; a lane keeps its " +
+        "Observer beside it, under <machine-local root>\$OBSERVER_DIR") -ForegroundColor Red
+    exit 2
+}
+$binDir = if ($isRelease) { $treeDir } else { $laneBinDir }
+$binaryPath = if ($binDir) { Join-Path $binDir $BINARY_NAME } else { $null }
+$receiptPath = if ($binDir) { Join-Path $binDir $RECEIPT_NAME } else { $null }
 $rebuildHint = if ($isRelease) { 'a release is never rebuilt in place; materialize it again' } else { 'run: build' }
 
 function Write-Refusal([string]$Message) {
@@ -236,6 +268,54 @@ function Set-ProcessVariable([string]$Name, $Value) {
     }
 }
 
+# A lane build's promotion: $Staging (binary and receipt, complete) becomes
+# bin\. The previous bin\ is first moved aside to bin.previous\ and removed
+# only after the new one is in place, so a reader finds the old pair, no pair
+# or the new pair. A failed first move (e.g. the binary in bin\ still runs)
+# leaves bin\ as it was; a failed second move puts the previous pair back.
+function Move-LaneBin([string]$Staging) {
+    $previous = "$laneBinDir.previous"
+    if (Test-Path -LiteralPath $previous) {
+        try {
+            Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction Stop
+        } catch {
+            Remove-Item -LiteralPath $Staging -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Failure "the leftover $previous could not be removed; bin\ is unchanged: $($_.Exception.Message)"
+        }
+    }
+    $hadPrevious = Test-Path -LiteralPath $laneBinDir
+    if ($hadPrevious) {
+        try {
+            [System.IO.Directory]::Move($laneBinDir, $previous)
+        } catch {
+            Remove-Item -LiteralPath $Staging -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Failure ("bin\ could not be replaced, the previous pair stays in $laneBinDir " +
+                "(is its Observer still running?): $($_.Exception.Message)")
+        }
+    }
+    try {
+        [System.IO.Directory]::Move($Staging, $laneBinDir)
+    } catch {
+        $why = $_.Exception.Message
+        if ($hadPrevious) {
+            try {
+                [System.IO.Directory]::Move($previous, $laneBinDir)
+            } catch {
+                Write-Failure ("the new pair in $Staging could not become $laneBinDir ($why), and the previous " +
+                    "pair could not be moved back; it is in ${previous}: $($_.Exception.Message)")
+            }
+        }
+        Write-Failure "the new pair in $Staging could not become $laneBinDir; the previous pair is back: $why"
+    }
+    if ($hadPrevious) {
+        try {
+            Remove-Item -LiteralPath $previous -Recurse -Force
+        } catch {
+            Write-Host "[WARN] the previous pair $previous could not be removed: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+}
+
 function Invoke-Build {
     if ($isRelease) {
         Write-Refusal ("$laneRoot is a materialized release ($RELEASE_MANIFEST): a sealed release never " +
@@ -253,6 +333,9 @@ function Invoke-Build {
     }
     if (-not (Test-Path -LiteralPath $lockPath -PathType Leaf)) {
         Write-Refusal "no Cargo.lock at $lockPath"
+    }
+    if (-not $targetDir) {
+        Write-Refusal "-Config $Config names no machine-local root for the build target"
     }
     $fullTarget = [System.IO.Path]::GetFullPath($targetDir)
     if ($fullTarget.StartsWith($laneRoot.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -310,16 +393,20 @@ function Invoke-Build {
         }
     }
 
-    # The lane keeps both beside cargo's output; the release build form places
-    # them in the tree, and its target directory (this release's alone) goes.
-    $placedBinary = $builtBinary
-    $placedReceipt = $receiptPath
+    # The release build form places both in the tree, and its target directory
+    # (this release's alone) goes. A lane writes both to bin.staging\ and then
+    # promotes that directory to bin\ (Move-LaneBin below).
     if ($releaseBuild) {
-        [void][System.IO.Directory]::CreateDirectory($treeDir)
-        $placedBinary = Join-Path $treeDir $BINARY_NAME
-        $placedReceipt = Join-Path $treeDir $RECEIPT_NAME
-        [System.IO.File]::Copy($builtBinary, $placedBinary, $true)
+        $placeDir = $treeDir
+        [void][System.IO.Directory]::CreateDirectory($placeDir)
+    } else {
+        $placeDir = "$laneBinDir.staging"
+        if (Test-Path -LiteralPath $placeDir) { Remove-Item -LiteralPath $placeDir -Recurse -Force }
+        [void][System.IO.Directory]::CreateDirectory($placeDir)
     }
+    $placedBinary = Join-Path $placeDir $BINARY_NAME
+    $placedReceipt = Join-Path $placeDir $RECEIPT_NAME
+    [System.IO.File]::Copy($builtBinary, $placedBinary, $true)
     $receipt = [ordered]@{
         schema            = 1
         crate             = 'epoptis-observer'
@@ -341,6 +428,14 @@ function Invoke-Build {
     $temp = "$placedReceipt.tmp"
     [System.IO.File]::WriteAllText($temp, $json + "`n", [System.Text.UTF8Encoding]::new($false))
     [System.IO.File]::Move($temp, $placedReceipt, $true)
+    if (-not $releaseBuild) {
+        Move-LaneBin $placeDir
+        $placedBinary = $binaryPath
+        $placedReceipt = $receiptPath
+        if ((Get-Sha256 $placedBinary) -cne $receipt.binary_sha256) {
+            Write-Failure "the promoted binary $placedBinary is not the one its receipt names"
+        }
+    }
     if ($releaseBuild) {
         try {
             Remove-Item -LiteralPath $fullTarget -Recurse -Force

@@ -72,7 +72,7 @@ def m2_client():
     m2_app.state.s5_base_url = "http://127.0.0.1:8300"
     m2_app.state.s2_base_url = "http://127.0.0.1:8000"
     m2_app.state.agent_url = "http://127.0.0.1:8000"
-    return TestClient(m2_app)
+    return TestClient(m2_app, base_url="http://127.0.0.1")
 
 
 class TestM2ToS5Flow:

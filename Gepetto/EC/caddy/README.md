@@ -208,6 +208,7 @@ curl http://127.0.0.1:8000/api/health   # Router vNext
 ## Security Notes
 
 - **Loopback only** — HTTP, no TLS; Caddy and the Router bind `127.0.0.1`, enforced by the typed config
+- **Local host names only** (BL-194 B0-2b): a request whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` (any port) is refused with 421 by the first handler (`@foreign_host`), before any `reverse_proxy` or `file_server`. This closes DNS rebinding through the proxy. Access, Router, Workerbee and M2 check the same names on their own ports (`Gepetto.EC.contracts.local_host.LocalHostGuard`, BL-194 B0-2)
 - **No authentication** at proxy level, and the Router control surface behind `/router/*` is itself unauthenticated — this is why nothing may listen beyond loopback
 - Remote or authenticated exposure is not a configuration option; it is future design work (BL-107)
 

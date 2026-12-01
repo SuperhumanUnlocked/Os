@@ -20,6 +20,12 @@
 //     read, and a source that could not be read keeps its last known rows;
 //   - `accessStatus` is a subscribable port; entry.js threads `get` into the
 //     shared view platform, so Governance needs no global.
+//   - the system policy (BL-194): GET /ops/clients on the Access
+//     cadence (with /health, never overlapping itself), of which only
+//     `system_policy.available` and `.reason` are read; it publishes
+//     `systemPolicy` {state, reason, warning} for the Actions bell. The warning
+//     is raised by a confirmed `available: false` and cleared only by a
+//     confirmed `available: true`; an unknown read keeps it and raises none.
 // A hidden tab skips every read but keeps both cadences; becoming visible
 // reads at once. The module touches the DOM only through the `root` passed
 // to mount(), and time only through `platform`.
@@ -164,6 +170,46 @@ export function pendingBadgeFrom(writeCls, sessionOk, sessionCount) {
   return { completeness, text: formatPendingBadge(summary), hidden: isPendingBadgeHidden(summary) };
 }
 
+/**
+ * One GET /ops/clients answer's system policy (BL-194). Only
+ * `system_policy.available` and `system_policy.reason` decide, as the served
+ * DTO pairs them (EC/file_service/dtos/ui/governance.py: available carries no
+ * reason, unavailable a non-empty one); clients, grants and the vocabulary
+ * are never read. Anything else (no field, another shape) is unknown.
+ *
+ * @param {*} body the parsed GET /ops/clients answer
+ * @returns {{state: ('available'|'unavailable'|'unknown'), reason: (string|null)}}
+ */
+export function systemPolicyFromSettings(body) {
+  const policy = body && typeof body === 'object' && !Array.isArray(body) ? body.system_policy : undefined;
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return { state: 'unknown', reason: null };
+  if (policy.available === true && policy.reason === null) return { state: 'available', reason: null };
+  if (policy.available === false && typeof policy.reason === 'string' && policy.reason.trim() !== '') {
+    return { state: 'unavailable', reason: policy.reason };
+  }
+  return { state: 'unknown', reason: null };
+}
+
+/** The start state: nothing known, no warning (never treated as available). */
+export const SYSTEM_POLICY_START = Object.freeze({ state: 'unknown', reason: null, warning: false });
+
+/**
+ * The next published system policy from the previous one and one read.
+ * Confirmed unavailable raises the warning (with the served reason);
+ * confirmed available clears it; an unknown read keeps a shown warning and
+ * its reason, and raises none.
+ *
+ * @param {{state: string, reason: (string|null), warning: boolean}} prev
+ * @param {{state: string, reason: (string|null)}} read  systemPolicyFromSettings(...) or unknown
+ * @returns {{state: ('available'|'unavailable'|'unknown'), reason: (string|null), warning: boolean}}
+ */
+export function nextSystemPolicy(prev, read) {
+  if (read.state === 'available') return { state: 'available', reason: null, warning: false };
+  if (read.state === 'unavailable') return { state: 'unavailable', reason: read.reason, warning: true };
+  const warning = Boolean(prev && prev.warning);
+  return { state: 'unknown', reason: warning ? prev.reason : null, warning };
+}
+
 function _required(name, value, methods) {
   for (const m of methods) {
     if (!value || typeof value[m] !== 'function') {
@@ -185,14 +231,16 @@ function _byId(root, id) {
  * @param {{getSnapshot: () => object, subscribe: (fn: Function) => () => void}} options.runtimeStore
  *   the one RuntimeStatusStore; its subscribe does not emit on subscribe (D6)
  * @param {{health: () => Promise<object>, listPending: (limit: number) => Promise<object>,
- *          getSessionRequests: () => Promise<object>}} options.accessClient
+ *          getSessionRequests: () => Promise<object>, getClientSettings?: () => Promise<object>}} options.accessClient
+ *   (without getClientSettings the system policy stays unknown)
  * @param {{setInterval: Function, clearInterval: Function, isVisible?: () => boolean,
  *          onVisibilityChange?: (fn: (visible: boolean) => void) => () => void}} options.platform
  * @param {object} [options.config] the shared config (read nothing today; the cadences are fixed)
  * @param {() => void} [options.onOpenPending] called when the badge is clicked ((retired AP-4c-2) main.js:146-152)
  * @returns {{mount(root: object|null): void,
  *            getSnapshot(): {router: object, runtime: object, access: object, pending: object,
- *                            requests: {loaded: boolean, items: object[], sources: {write: string, session: string}}},
+ *                            requests: {loaded: boolean, items: object[], sources: {write: string, session: string}},
+ *                            systemPolicy: {state: string, reason: (string|null), warning: boolean}},
  *            subscribe(listener: (snapshot: object) => void): () => void,
  *            accessStatus: {get(): ('online'|'offline'|null), subscribe(listener: (status: string|null) => void): () => void},
  *            dispose(): void}}
@@ -219,6 +267,8 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
     // ('possibly_truncated') or unread this time ('unknown': its rows are the
     // last ones known). Only a 'complete' source proves a row is gone.
     requests: { loaded: false, items: [], sources: { write: 'unknown', session: 'unknown' } },
+    // The system policy: unknown until the first confirmed answer.
+    systemPolicy: { ...SYSTEM_POLICY_START },
   };
   let el = null;
   let mounted = false;
@@ -229,6 +279,7 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
   let offVisibility = () => {};
   let accessInFlight = false;
   let badgeInFlight = false;
+  let policyInFlight = false;
   let lastKey = '';
 
   function getSnapshot() {
@@ -242,6 +293,7 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
         items: state.requests.items.map((item) => ({ ...item })),
         sources: { ...state.requests.sources },
       },
+      systemPolicy: { ...state.systemPolicy },
     };
   }
 
@@ -319,6 +371,24 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
     _changed();
   }
 
+  // Its own in-flight flag and its own promise, so a failed, slow or
+  // malformed answer touches only `systemPolicy` and delays no other read.
+  async function readPolicy() {
+    if (disposed || policyInFlight || !isVisible() || typeof accessClient.getClientSettings !== 'function') return;
+    policyInFlight = true;
+    let read;
+    try {
+      read = systemPolicyFromSettings(await accessClient.getClientSettings());
+    } catch (e) {
+      read = { state: 'unknown', reason: null };
+    } finally {
+      policyInFlight = false;
+    }
+    if (disposed) return;
+    state.systemPolicy = nextSystemPolicy(state.systemPolicy, read);
+    _changed();
+  }
+
   async function readPending() {
     if (disposed || badgeInFlight || !isVisible()) return;
     badgeInFlight = true;
@@ -374,14 +444,15 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
     offStore = runtimeStore.subscribe(_fromStore);
     _fromStore(runtimeStore.getSnapshot());          // subscribe does not emit (D6)
     _paint();
-    accessTimer = platform.setInterval(() => { readAccess(); }, ACCESS_HEALTH_POLL_MS);
+    accessTimer = platform.setInterval(() => { readAccess(); readPolicy(); }, ACCESS_HEALTH_POLL_MS);
     badgeTimer = platform.setInterval(() => { readPending(); }, PENDING_BADGE_POLL_MS);
     if (typeof platform.onVisibilityChange === 'function') {
       offVisibility = platform.onVisibilityChange((visible) => {
-        if (visible) { readAccess(); readPending(); }
+        if (visible) { readAccess(); readPolicy(); readPending(); }
       });
     }
     readAccess();
+    readPolicy();
     readPending();
   }
 

@@ -433,6 +433,18 @@ class OperationRouter:
         """The declared clusters/kinds and grant modes (ops grant surface)."""
         return self._gate.grant_vocabulary()
 
+    def system_policy(self) -> dict[str, Any]:
+        """The gate's system policy state, read only (BL-194 B0-3; ops grant
+        surface): ``available`` (the MK declaration was readable) and
+        ``reason`` (the failed check when it was not, the text the gate logs
+        at composition; ``None`` otherwise). Fail closed: unavailable means
+        every capability is denied. The system-managed clusters themselves
+        are not served.
+        Reads the gate's state only -- no store read, no decision."""
+        if not self._gate.system_policy_available:
+            return {"available": False, "reason": self._gate.system_policy_reason}
+        return {"available": True, "reason": None}
+
     def authorize_poll(self, client_id: str, request_id: str) -> Any:
         """A poll of a pending request re-enters the gate (ownership + the
         originating action's current grant)."""

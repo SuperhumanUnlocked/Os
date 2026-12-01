@@ -55,6 +55,19 @@
 		format console
 	}
 
+	# Host guard (BL-194 B0-2b): only the local names reach any handler.
+	# A page that rebinds its own name to 127.0.0.1 sends that name as Host;
+	# it is refused here, before reverse_proxy and before file_server. The
+	# `host` matcher compares the host part (any port) case-insensitively;
+	# `::1` is how it spells [::1]. This `handle` is the first of the
+	# mutually exclusive handle group (`caddy adapt` lists it first). Access,
+	# Router, Workerbee and M2 each check the same three names themselves
+	# (the shared LocalHostGuard), so their direct ports are covered too.
+	@foreign_host not host 127.0.0.1 localhost ::1
+	handle @foreign_host {
+		respond "host {http.request.host} is not allowed; allowed: 127.0.0.1, localhost, [::1]" 421
+	}
+
 	# Access Service (Filesystem Governance)
 	# Example: /access/fs/list → ACCESS_HOST:ACCESS_PORT/fs/list
 	handle_path /access/* {

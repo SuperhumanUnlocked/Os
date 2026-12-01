@@ -5,7 +5,7 @@ and the workspace-root change preview.
 from datetime import timedelta
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, computed_field, model_validator
 
 
 def session_ttl_text(validity: timedelta) -> str:
@@ -183,6 +183,36 @@ class GrantVocabularyDTO(BaseModel):
     modes: List[str]
 
 
+class SystemPolicyDTO(BaseModel):
+    """The system policy state of the capability gate (BL-194 B0-3), served
+    read only on GET /ops/clients: ``available`` -- the MK declaration was
+    readable; ``reason`` -- the failed check when it was not (the text the
+    gate logs at composition), else ``None``. Fail closed: unavailable means
+    every capability is denied, and then ``reason`` is set. The
+    system-managed clusters are not served."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {"available": True, "reason": None},
+                {"available": False, "reason": "the declaration declares no system permission"},
+            ]
+        },
+    )
+
+    available: bool
+    reason: Optional[str]
+
+    @model_validator(mode="after")
+    def _fail_closed(self) -> "SystemPolicyDTO":
+        if self.available and self.reason is not None:
+            raise ValueError("an available system policy carries no reason")
+        if not self.available and not self.reason:
+            raise ValueError("an unavailable system policy names its reason")
+        return self
+
+
 class GrantChangeEcho(BaseModel):
     """Echo of one grant change: the pair, and the mode set (``None`` on a
     revoke)."""
@@ -226,7 +256,11 @@ class GovernanceClientListResponse(BaseModel):
     ``session_ttl`` is how long an operator-approved session stays valid,
     human-readable (``session_ttl_text``), read from the SessionManager that
     issues the sessions. The UI interpolates it into the grant-mode
-    explanation and never states a validity of its own."""
+    explanation and never states a validity of its own.
+
+    ``system_policy`` (BL-194 B0-3) is the gate's system policy state
+    (``SystemPolicyDTO``: available, reason); the UI's Actions bell warns
+    while it is unavailable."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -234,6 +268,7 @@ class GovernanceClientListResponse(BaseModel):
     clients: List[GovernanceClientDTO]
     grant_vocabulary: GrantVocabularyDTO
     session_ttl: str
+    system_policy: SystemPolicyDTO
 
 
 class GovernanceGrantUpdateResponse(BaseModel):

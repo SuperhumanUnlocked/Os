@@ -72,7 +72,7 @@ def client():
     app.state.worker_policy = {}
     app.state.s5_base_url = "http://127.0.0.1:8300"
     app.state.s2_base_url = "http://127.0.0.1:8000"
-    return TestClient(app)
+    return TestClient(app, base_url="http://127.0.0.1")
 
 
 def _patched_store(instances: list[RuntimeInstance]) -> MagicMock:

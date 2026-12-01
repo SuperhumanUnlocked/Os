@@ -142,6 +142,10 @@ def _read_stamp(conn) -> tuple[str, str] | None:
     return (row[0], row[1])
 
 
+#: Public name of the connection-taking stamp read (BL-194 AP B1-2).
+read_stamp = _read_stamp
+
+
 def stamp_identity(
     db_path: str | Path,
     *,

@@ -114,7 +114,11 @@ def test_the_payload_is_closed_and_refused_before_anything_is_sent():
         ("mode missing", scan, {"scope": "lane_1"}, False),
         ("unknown mode", scan, {"scope": "lane_1", "mode": "force"}, False),
         ("cadence on a scan", scan, {"scope": "lane_1", "mode": "normal", "cadence": "No"}, False),
-        ("guard on a scan", scan, {"scope": "lane_1", "mode": "normal", "guard": "g"}, False),
+        ("a Dependency scan", scan, {"scope": "lane_1", "mode": "normal", "guard": "dependency"}, True),
+        ("a database scan", scan, {"scope": "all", "mode": "normal", "guard": "database"}, True),
+        ("an empty guard on a scan", scan, {"scope": "lane_1", "mode": "normal", "guard": ""}, True),
+        ("guard too long on a scan", scan, {"scope": "lane_1", "mode": "normal", "guard": "g" * 65}, False),
+        ("guard not text on a scan", scan, {"scope": "lane_1", "mode": "normal", "guard": 1}, False),
         ("mode on a schedule", schedule, {"scope": "lane_1", "cadence": "No", "mode": "normal"}, False),
         ("unknown cadence", schedule, {"scope": "lane_1", "cadence": "Hourly"}, False),
         ("guard too long", schedule, {"scope": "lane_1", "cadence": "No", "guard": "g" * 65}, False),
@@ -180,7 +184,7 @@ def test_busy_and_every_refusal_pass_through_with_reason_and_detail():
     reasons = [
         "PAUSED", "NOT_PAUSED", "NOT_CONFIGURED", "UNKNOWN_GUARD", "STORE_FAILED",
         "SHUTTING_DOWN", "OVERLOADED", "NO_ANSWER", "INVALID_VALUE", "UNKNOWN_FIELD",
-        "MISSING_FIELD", "UNEXPECTED_FIELD", "MALFORMED",
+        "MISSING_FIELD", "UNEXPECTED_FIELD", "MALFORMED", "FOREIGN_SCOPE", "GUARD_NOT_ENABLED",
     ]
     table = [("BUSY", "BATCH_ACTIVE", oc.OBSERVER_BUSY)] + [
         ("REFUSED", reason, oc.OBSERVER_REFUSED) for reason in reasons
@@ -211,6 +215,13 @@ def test_queued_scheduled_and_recovered_are_successes_with_their_targets():
         (oc.REQUEST_SCAN, {"scope": "all", "mode": "normal"}, "QUEUED",
          [{"target": "production"}, {"target": "lane_1"}, {"target": "lane_2"}],
          {"action": "request_scan", "scope": "all", "mode": "normal"}),
+        # The guard is carried unchanged (an empty one is none, as on a schedule).
+        (oc.REQUEST_SCAN, {"scope": "all", "mode": "normal", "guard": "database"}, "QUEUED",
+         [{"target": "lane_1"}],
+         {"action": "request_scan", "scope": "all", "mode": "normal", "guard": "database"}),
+        (oc.REQUEST_SCAN, {"scope": "lane_2", "mode": "normal", "guard": ""}, "QUEUED",
+         [{"target": "lane_2"}],
+         {"action": "request_scan", "scope": "lane_2", "mode": "normal"}),
         (oc.CONFIGURE_SCHEDULE, {"scope": "all", "cadence": "Daily"}, "SCHEDULED",
          [{"target": t, "next_due": "2026-11-24T09:00:00.000Z"}
           for t in ("production", "lane_1", "lane_2")],

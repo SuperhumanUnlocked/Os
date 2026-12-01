@@ -331,3 +331,388 @@ fn same_path(text: &str) -> String {
         .trim_end_matches('\\')
         .to_lowercase()
 }
+
+/// The Database Guard's result document (`database-result.json`), written by
+/// `python -m Gepetto.Epoptis.database_reporting` (its `result.py`), as closed
+/// types, and its validation. Unlike the Reporter's document it is versioned
+/// and size-bounded: the size is checked before anything is parsed.
+pub mod database {
+    use std::collections::BTreeSet;
+
+    use serde::Deserialize;
+
+    use super::{iso_utc, same_path};
+    use crate::timestamp::Timestamp;
+
+    pub const RESULT_SCHEMA: &str = "gepetto.database-guard.result";
+    pub const RESULT_SCHEMA_VERSION: u32 = 1;
+    pub const RESULT_FILE_NAME: &str = "database-result.json";
+    pub const GUARD: &str = "database";
+    /// The one size limit, the writer's (`result.MAX_RESULT_BYTES`).
+    pub const MAX_RESULT_BYTES: usize = 256 * 1024;
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Document {
+        pub schema: String,
+        pub schema_version: u32,
+        pub guard: String,
+        pub status: Status,
+        pub environment_id: String,
+        pub binding: Option<Binding>,
+        pub started_at: String,
+        pub finished_at: String,
+        pub refusal: Option<Problem>,
+        pub failure: Option<Problem>,
+        pub stores: Vec<Store>,
+        pub stores_truncated: u64,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+    pub enum Status {
+        Evaluated,
+        Refused,
+        Failed,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Binding {
+        pub environment_id: String,
+        pub kind: BindingKind,
+        pub source_root: String,
+        pub source_kind: String,
+        pub source_commit: String,
+        pub source_content_digest: String,
+        pub source_dirty: Option<bool>,
+        pub state_root: String,
+        pub active_store_root: String,
+        pub release_id: Option<String>,
+        pub generation_id: Option<String>,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum BindingKind {
+        Production,
+        Development,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Problem {
+        pub code: String,
+        pub detail: String,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Store {
+        pub role: String,
+        pub path: String,
+        pub presence: Presence,
+        pub identity: Option<Identity>,
+        pub observed_at: String,
+        pub conformity: Verdict,
+        pub schema: Schema,
+        pub reference: Option<Reference>,
+        pub backup: Option<Backup>,
+        pub health: Option<Health>,
+        pub extraction_truncated: bool,
+        pub error: Option<Problem>,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Presence {
+        ExpectedPresent,
+        ExpectedMissing,
+        Unknown,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Identity {
+        pub volume: u64,
+        pub file_id: u64,
+        pub size: u64,
+        pub modified_ns: u64,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+    pub enum Verdict {
+        Conforms,
+        Drift,
+        Unknown,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Schema {
+        pub conformity: SchemaConformity,
+        pub unknown: Option<String>,
+        pub declared_version: Option<u32>,
+        pub observed_version: Option<u32>,
+        pub version: Option<Version>,
+        pub compared_to_version: Option<u32>,
+        pub identity: Option<Stamp>,
+        pub differences: Vec<Difference>,
+        pub truncated: u32,
+        pub detail: String,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum SchemaConformity {
+        Conforming,
+        Nonconforming,
+        Unknown,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Version {
+        Equal,
+        Behind,
+        Ahead,
+        Unversioned,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Stamp {
+        Ok,
+        Unstamped,
+        Divergent,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Difference {
+        pub kind: String,
+        pub name: String,
+        pub change: String,
+        pub aspects: Vec<String>,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Reference {
+        pub status: ReferenceStatus,
+        pub unknown: Option<String>,
+        pub artifact: Option<String>,
+        pub artifact_sha256: Option<String>,
+        pub binding_keys: Vec<String>,
+        pub binding_differences: Vec<String>,
+        pub missing_keys: Vec<String>,
+        pub extra_keys: Vec<String>,
+        pub changed: Vec<Changed>,
+        pub truncated: u32,
+        pub detail: String,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum ReferenceStatus {
+        Conforms,
+        Drift,
+        NotDeclared,
+        Unknown,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Changed {
+        pub key: String,
+        pub fields: Vec<String>,
+        pub binding: bool,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Backup {
+        pub policy: BackupPolicy,
+        pub locations: Vec<Location>,
+        pub adjuncts_not_covered: Vec<String>,
+        pub retained_generations: u32,
+        pub foreign: u32,
+        pub receipts: String,
+        pub restore_evidence: String,
+        pub detail: String,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum BackupPolicy {
+        NotDeclared,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Location {
+        pub kind: LocationKind,
+        pub state: LocationState,
+        pub count: u32,
+        pub newest_time: Option<String>,
+        pub newest_age_s: Option<f64>,
+        pub truncated: u32,
+        pub unrecognized: u32,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum LocationKind {
+        DatabaseSnapshot,
+        PartialExport,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum LocationState {
+        Present,
+        Empty,
+        Absent,
+        Unreadable,
+        Foreign,
+    }
+
+    #[derive(Debug, Clone, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct Health {
+        pub reachable: bool,
+        pub readable: Option<bool>,
+        pub detail: String,
+    }
+
+    /// The run's facts a document is checked against.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Expected<'a> {
+        /// The environment id passed to `--environment`.
+        pub environment_id: &'a str,
+        /// The target root: the binding's source root must be it.
+        pub root: &'a str,
+        pub started: Timestamp,
+        pub finished: Timestamp,
+    }
+
+    /// Parse and validate a `database-result.json`, or say why it is rejected
+    /// whole: oversized (checked first), malformed or of another shape, another
+    /// schema, version or guard, another environment or root (foreign), a role
+    /// twice (duplicate), times outside the run, or an inconsistent status.
+    pub fn parse(bytes: &[u8], expected: &Expected) -> Result<Document, String> {
+        if bytes.len() > MAX_RESULT_BYTES {
+            return Err(format!(
+                "{RESULT_FILE_NAME} is {} bytes > {MAX_RESULT_BYTES}",
+                bytes.len()
+            ));
+        }
+        let document: Document = serde_json::from_slice(bytes)
+            .map_err(|error| format!("{RESULT_FILE_NAME} does not parse: {error}"))?;
+        if document.schema != RESULT_SCHEMA
+            || document.schema_version != RESULT_SCHEMA_VERSION
+            || document.guard != GUARD
+        {
+            return Err(format!(
+                "{} version {} guard {:?} is not {RESULT_SCHEMA} version {RESULT_SCHEMA_VERSION} guard {GUARD:?}",
+                document.schema, document.schema_version, document.guard
+            ));
+        }
+        if document.environment_id != expected.environment_id {
+            return Err(format!(
+                "environment {:?} is not {:?}",
+                document.environment_id, expected.environment_id
+            ));
+        }
+        let started = time(&document.started_at, "started_at")?;
+        let finished = time(&document.finished_at, "finished_at")?;
+        if started < expected.started || finished > expected.finished || started > finished {
+            return Err(format!(
+                "the document's run {started}..{finished} lies outside the run {}..{}",
+                expected.started, expected.finished
+            ));
+        }
+        if document.stores_truncated != 0 {
+            return Err("stores_truncated is not 0".into());
+        }
+        match document.status {
+            Status::Evaluated => {
+                let Some(binding) = &document.binding else {
+                    return Err("EVALUATED without a binding".into());
+                };
+                if document.refusal.is_some()
+                    || document.failure.is_some()
+                    || document.stores.is_empty()
+                {
+                    return Err("EVALUATED needs stores and no refusal or failure".into());
+                }
+                if binding.environment_id != expected.environment_id
+                    || same_path(&binding.source_root) != same_path(expected.root)
+                {
+                    return Err(format!(
+                        "binding {:?} at {} is not {:?} at {}",
+                        binding.environment_id,
+                        binding.source_root,
+                        expected.environment_id,
+                        expected.root
+                    ));
+                }
+            }
+            Status::Refused | Status::Failed => {
+                let (stated, other) = if document.status == Status::Refused {
+                    (&document.refusal, &document.failure)
+                } else {
+                    (&document.failure, &document.refusal)
+                };
+                if stated.is_none() || other.is_some() || !document.stores.is_empty() {
+                    return Err(format!(
+                        "{:?} needs its own problem, no other and no stores",
+                        document.status
+                    ));
+                }
+            }
+        }
+        let mut roles = BTreeSet::new();
+        for store in &document.stores {
+            if store.role.trim().is_empty() || !roles.insert(store.role.as_str()) {
+                return Err(format!("store role {:?} is empty or repeated", store.role));
+            }
+            let at = time(&store.observed_at, &format!("{}: observed_at", store.role))?;
+            if at < started || at > finished {
+                return Err(format!(
+                    "{}: observed_at {at} lies outside the document's run",
+                    store.role
+                ));
+            }
+            if store.presence == Presence::Unknown && store.error.is_none() {
+                return Err(format!("{}: an unknown store states no error", store.role));
+            }
+            if let Some(backup) = &store.backup {
+                for location in &backup.locations {
+                    if let Some(newest) = &location.newest_time {
+                        time(newest, &format!("{}: newest_time", store.role))?;
+                    }
+                }
+            }
+        }
+        Ok(document)
+    }
+
+    /// The binding a facts set was observed under, as one comparable text.
+    pub fn binding_text(binding: &Binding) -> String {
+        [
+            binding.environment_id.as_str(),
+            &binding.source_content_digest,
+            &same_path(&binding.state_root),
+            &same_path(&binding.active_store_root),
+            binding.release_id.as_deref().unwrap_or("-"),
+            binding.generation_id.as_deref().unwrap_or("-"),
+        ]
+        .join("|")
+    }
+
+    pub fn time(text: &str, what: &str) -> Result<Timestamp, String> {
+        iso_utc(text).ok_or_else(|| format!("{what} {text:?} is not an ISO UTC time"))
+    }
+}

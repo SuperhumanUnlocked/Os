@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from Gepetto.config.loader import load_config
 from Gepetto.config.models import RuntimeCapability, RuntimeConfig
+from Gepetto.EC.contracts.local_host import LocalHostGuard
 
 from .result_envelope import (
     BootstrapSlots,
@@ -216,6 +217,9 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+# The outermost layer: a foreign Host is refused (421) before any route runs
+# (BL-194 B0-2). Workerbee adds no other middleware.
+app.add_middleware(LocalHostGuard)
 
 
 # Machine code for the one rejection a caller must be able to act on: the

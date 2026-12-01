@@ -36,9 +36,12 @@ use super::report::{self, Applicability, Crate, CrateStatus, Declaration, Docume
 use crate::change::{RootKey, RootSet};
 use crate::state::batch::{ObservedFacts, Outcome, SubjectDescriptor};
 use crate::state::model::{
-    Conformity, Current, DeclaredComparison, DependencyRow, Fact, FactSource, ObserverError,
-    ObserverErrorCode, ReporterStatus, RootDeclared, RowKind, RowState, SourceKind, SubjectKey,
-    WorldCheck, WorldChecks,
+    BackupKind, BackupLocation, BackupLocationState, BackupPolicy, Conformity, Current,
+    DatabaseBackup, DatabaseError, DatabaseHealth, DatabaseReference, DatabaseRow, DatabaseSchema,
+    DeclaredComparison, DependencyRow, Fact, FactSource, Freshness, ObserverError,
+    ObserverErrorCode, ReferenceStatus, ReporterStatus, RootDeclared, RowKind, RowState,
+    SchemaConformity, SourceKind, StampState, StoreIdentity, StorePresence, SubjectKey,
+    VersionRelation, WorldCheck, WorldChecks,
 };
 use crate::timestamp::Timestamp;
 
@@ -225,6 +228,7 @@ fn subject_outcome(row: &Row, now: Timestamp) -> Outcome {
             environment: world_check(&world.environment),
             interpreter_conformity: world_check(&world.interpreter_conformity),
         }),
+        database_rows: Vec::new(),
     })
 }
 
@@ -557,5 +561,176 @@ fn host_outcome(
         source_identity: None,
         rows: held,
         world_checks: None,
+        database_rows: Vec::new(),
     })
+}
+
+/// A validated Database Guard document → the outcome of its one subject.
+///
+/// | Document | Outcome |
+/// |---|---|
+/// | `REFUSED` (binding refused) / `FAILED` | Observer error `COLLECTION_FAILED`: the subject's rows kept as historical |
+/// | `EVALUATED` | one database row per store: the collector's verdict CONFORMS / DRIFT / UNKNOWN, its schema, reference, backup and health facts; a store whose read failed (`error`) states no observed facts and UNKNOWN |
+pub fn database_outcome(document: &report::database::Document, now: Timestamp) -> Outcome {
+    use report::database::{Status, time};
+    let problem = match document.status {
+        Status::Evaluated => None,
+        Status::Refused => document.refusal.as_ref().map(|p| ("binding refused", p)),
+        Status::Failed => document.failure.as_ref().map(|p| ("collector failed", p)),
+    };
+    if let Some((what, problem)) = problem {
+        return Outcome::Unobserved(ObserverError::new(
+            ObserverErrorCode::CollectionFailed,
+            format!("{what}: {}: {}", problem.code, problem.detail),
+            now,
+        ));
+    }
+    let Some(binding) = &document.binding else {
+        return unobserved("an EVALUATED database result without a binding".into(), now);
+    };
+    let binding = report::database::binding_text(binding);
+    let mut rows = Vec::with_capacity(document.stores.len());
+    for store in &document.stores {
+        let failed = store.error.is_some();
+        let observed_at = match time(&store.observed_at, &store.role) {
+            Ok(at) if !failed => Some(at),
+            Ok(_) => None,
+            Err(detail) => return unobserved(detail, now),
+        };
+        rows.push(database_row(store, binding.clone(), observed_at, failed));
+    }
+    Outcome::Observed(ObservedFacts {
+        installed: None,
+        declared: None,
+        latest: None,
+        conformity: Conformity::Unknown,
+        source_identity: None,
+        rows: Vec::new(),
+        world_checks: None,
+        database_rows: rows,
+    })
+}
+
+fn database_row(
+    store: &report::database::Store,
+    binding: String,
+    observed_at: Option<Timestamp>,
+    failed: bool,
+) -> DatabaseRow {
+    use report::database as doc;
+    let conformity = match (failed, store.conformity) {
+        (true, _) | (_, doc::Verdict::Unknown) => Conformity::Unknown,
+        (false, doc::Verdict::Conforms) => Conformity::Conforms,
+        (false, doc::Verdict::Drift) => Conformity::Drift,
+    };
+    let schema = &store.schema;
+    DatabaseRow {
+        role: store.role.clone(),
+        path: store.path.clone(),
+        presence: match store.presence {
+            doc::Presence::ExpectedPresent => StorePresence::ExpectedPresent,
+            doc::Presence::ExpectedMissing => StorePresence::ExpectedMissing,
+            doc::Presence::Unknown => StorePresence::Unknown,
+        },
+        identity: store.identity.as_ref().map(|i| StoreIdentity {
+            volume: i.volume,
+            file_id: i.file_id,
+            size: i.size,
+            modified_ns: i.modified_ns,
+        }),
+        binding,
+        observed_at,
+        freshness: Freshness::Unknown,
+        historical: false,
+        conformity,
+        schema: Some(DatabaseSchema {
+            conformity: match schema.conformity {
+                doc::SchemaConformity::Conforming => SchemaConformity::Conforming,
+                doc::SchemaConformity::Nonconforming => SchemaConformity::Nonconforming,
+                doc::SchemaConformity::Unknown => SchemaConformity::Unknown,
+            },
+            unknown: schema.unknown.clone(),
+            declared_version: schema.declared_version,
+            observed_version: schema.observed_version,
+            version: schema.version.map(|v| match v {
+                doc::Version::Equal => VersionRelation::Equal,
+                doc::Version::Behind => VersionRelation::Behind,
+                doc::Version::Ahead => VersionRelation::Ahead,
+                doc::Version::Unversioned => VersionRelation::Unversioned,
+            }),
+            compared_to_version: schema.compared_to_version,
+            identity: schema.identity.map(|s| match s {
+                doc::Stamp::Ok => StampState::Ok,
+                doc::Stamp::Unstamped => StampState::Unstamped,
+                doc::Stamp::Divergent => StampState::Divergent,
+            }),
+            differences: schema
+                .differences
+                .iter()
+                .map(|d| {
+                    let aspects = if d.aspects.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", d.aspects.join(", "))
+                    };
+                    format!("{} {} {}{aspects}", d.kind, d.name, d.change)
+                })
+                .collect(),
+            truncated: schema.truncated,
+        }),
+        reference: store.reference.as_ref().map(|r| DatabaseReference {
+            status: match r.status {
+                doc::ReferenceStatus::Conforms => ReferenceStatus::Conforms,
+                doc::ReferenceStatus::Drift => ReferenceStatus::Drift,
+                doc::ReferenceStatus::NotDeclared => ReferenceStatus::NotDeclared,
+                doc::ReferenceStatus::Unknown => ReferenceStatus::Unknown,
+            },
+            unknown: r.unknown.clone(),
+            binding_differences: r.binding_differences.clone(),
+            missing_keys: r.missing_keys.clone(),
+            extra_keys: r.extra_keys.clone(),
+            changed_keys: r
+                .changed
+                .iter()
+                .map(|c| format!("{}: {}", c.key, c.fields.join(", ")))
+                .collect(),
+            truncated: r.truncated,
+        }),
+        backup: store.backup.as_ref().map(|b| DatabaseBackup {
+            policy: match b.policy {
+                doc::BackupPolicy::NotDeclared => BackupPolicy::NotDeclared,
+            },
+            locations: b
+                .locations
+                .iter()
+                .map(|l| BackupLocation {
+                    kind: match l.kind {
+                        doc::LocationKind::DatabaseSnapshot => BackupKind::DatabaseSnapshot,
+                        doc::LocationKind::PartialExport => BackupKind::PartialExport,
+                    },
+                    state: match l.state {
+                        doc::LocationState::Present => BackupLocationState::Present,
+                        doc::LocationState::Empty => BackupLocationState::Empty,
+                        doc::LocationState::Absent => BackupLocationState::Absent,
+                        doc::LocationState::Unreadable => BackupLocationState::Unreadable,
+                        doc::LocationState::Foreign => BackupLocationState::Foreign,
+                    },
+                    count: l.count,
+                    newest_time: l.newest_time.as_deref().and_then(report::iso_utc),
+                })
+                .collect(),
+            adjuncts_not_covered: b.adjuncts_not_covered.clone(),
+            retained_generations: b.retained_generations,
+            foreign: b.foreign,
+        }),
+        health: store.health.as_ref().map(|h| DatabaseHealth {
+            reachable: h.reachable,
+            readable: h.readable,
+        }),
+        extraction_truncated: store.extraction_truncated,
+        error: store.error.as_ref().map(|e| DatabaseError {
+            code: e.code.clone(),
+            detail: e.detail.clone(),
+        }),
+    }
 }

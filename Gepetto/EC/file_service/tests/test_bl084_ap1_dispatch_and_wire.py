@@ -107,12 +107,18 @@ def _worker_projection(grants: dict) -> set[str]:
         CapabilityProjection,
         descriptors_from_manifest,
     )
+    from Gepetto.MK.governance.system_permissions import SYSTEM_PERMISSIONS
 
     client = SimpleNamespace(
         client_id="internal_2", client_type="internal", display_name="Spark",
         workspace_root="/ws", grants=grants,
     )
-    store = SimpleNamespace(get_client=lambda _cid: client)
+    # The projection reads MK's code-declared system policy from the store
+    # it holds and fails closed without it (BL-194 B0-2a).
+    store = SimpleNamespace(
+        get_client=lambda _cid: client,
+        code_declared_system_permissions=lambda: SYSTEM_PERMISSIONS,
+    )
     projection = CapabilityProjection(store, descriptors_from_manifest(_MANIFEST))
     return {d.capability_id for d in projection.resolve_capabilities("internal_2", "worker")}
 

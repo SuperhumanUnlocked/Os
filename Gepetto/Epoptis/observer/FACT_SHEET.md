@@ -14,8 +14,9 @@ environment) due Daily, Weekly or Monthly at 03:00 local time. A batch runs the 
 Dependency Reporter as a contained child (a kill-on-close Job Object), one target per batch,
 validates its `latest.json` against closed types and commits the Reporter's verdicts, renamed,
 as one generation with dependency rows per subject. The instance serves reads (GET `/health`,
-`/current`, `/batch`, `/schedule` on `127.0.0.1:<port>`, one paired browser origin; not
-authenticated), stops in order on its per-instance named event (`stop`), and takes typed control
+`/current`, `/batch`, `/schedule`, `/databases` on `127.0.0.1:<port>`, one paired browser
+origin; not authenticated), relays the other instances' own database observations in memory
+(Relay, BL-194 B1-D7), stops in order on its per-instance named event (`stop`), and takes typed control
 requests (status, scan, recovery, schedule) over a per-instance local named pipe, never over the
 read listener.
 
@@ -34,15 +35,17 @@ lane command starts an instance in the foreground of any terminal.
 | `Cargo.toml` | Package `epoptis-observer` 0.0.0, edition 2024, `rust-version = "1.100"`, `publish = false`; the 9 direct crates with their features and `tempfile` as the one dev-dependency (tests only). `cargo::unused_dependencies` reports none. |
 | `Cargo.lock` | The Observer's own complete lock (lockfile version 4), all targets. Not shared with any other Rust project. |
 | `rust-toolchain.toml` | Selects toolchain 1.100.0, profile minimal, components rustfmt, clippy, llvm-tools, target `x86_64-pc-windows-msvc` for every cargo command run in this directory. Maintenance-guarded. |
-| `src/lib.rs` | Library crate `epoptis_observer` (Cargo's automatic `src/lib.rs` target): `change`, `collector`, `config`, `console`, `coordinator`, `port_contract`, `runner`, `schedule`, `serve`, `state`, `stop`, `timestamp`. |
+| `src/lib.rs` | Library crate `epoptis_observer` (Cargo's automatic `src/lib.rs` target): `change`, `collector`, `config`, `console`, `coordinator`, `port_contract`, `relay`, `runner`, `schedule`, `serve`, `state`, `stop`, `timestamp`. |
 | `src/main.rs` | Command line, start facts with the state and watch summary, the foreground loop (tokio current-thread runtime, a 500 ms step, a 200 ms stop-event check, `tokio::signal::windows` shutdown events, Ctrl+C re-enabled at start), snapshot publication after every step, `stop`, `rebuild-state`. |
 | `src/port_contract.rs` | **The port contract:** `OS_PORT_OFFSET = 820` (Observer port = Os port + 820), the paired origin. The one place the offset is written. |
-| `src/serve.rs` | The read listener: binding, the request rules (Host, Origin, body, routes, preflight, query), the four routes, the connection bound and idle close, on its own thread. |
+| `src/serve.rs` | The read listener: binding, the request rules (Host, Origin, body, routes, preflight, query), the five routes (`/databases` from the relay board), the connection bound and idle close, on its own thread. |
+| `src/relay.rs` | The relay of database observations between Observers (BL-194 B1-D7): the peers from the machine file, the one read-only request with its bounds, the admission, the in-memory `Board` and the `/databases` view, one thread per peer. |
+| `src/relay/tests.rs`, `src/relay/fixtures/database-subject.json` | Admission (the peer's own observation; every inadmissible answer), the HTTP bounds against stand-in peers on loopback (redirect, status, oversize, chunked, wrong type, short body, garbage, closed, refused, hanging, stop), the board's states and times, the peers' source, the pace and stop of the threads. The fixture is `database@lane_1` as Lane 1's Observer committed it (generation 128, 2026-12-01). |
 | `src/serve/tests.rs` | The listener on real loopback ports in raw HTTP/1.1: the CORS/preflight table, the Host table, the nonce table, routes and input bounds, reads equal to the committed state, the connection bound. |
 | `src/stop.rs` | The per-instance stop event: its name, creation by the running instance, `request` (open, set, wait for the lock to be released); the shared vector of the name rule. |
 | `src/control.rs` | The control intake: pipe name, the explicit pipe DACL, framing, request parsing (closed fields and values), the pipe server thread, repeated-id memory, the blocking client (`send`). Applying a request is `Runner::apply_control` (`src/runner.rs`); recovery is `Store::rebuild` (`src/state/mod.rs`). |
 | `src/control/tests.rs` | The request table (every refusal with its reason); a real pipe: its DACL read back (exactly the user and SYSTEM, read+write), the first-instance claim, a remote-path open refused, oversize and incomplete requests refused, the pipe gone after shutdown. |
-| `src/change/mod.rs` | The ChangeSource: the watch table, the notify watches, hints, coverage loss and rebind. |
+| `src/change/mod.rs` | The ChangeSource: the watch table, the notify watches, hints, coverage loss and rebind; the database scope (the own store files, BL-194 B1-4-D). |
 | `src/change/identity.rs` | Read-only identities: file content (length + FNV-1a 64), scope identity, directory identity (volume serial + file index). |
 | `src/change/tests.rs` | The ChangeSource on real files and watches in scratch roots, including a real overflow. |
 | `src/coordinator.rs` | The Coordinator: queue, one active batch, the `Collector` seam, `MutationProbe` and the file-system probe, backoff. |
@@ -50,38 +53,40 @@ lane command starts an instance in the foreground of any terminal.
 | `src/console.rs` | Rate-limited terminal lines. |
 | `src/runner.rs` | One running instance: store + ChangeSource + Coordinator + schedule, stepped by the loop; the start recheck; the initial collections; the shutdown. |
 | `src/collector/mod.rs` | The Reporter bridge: invocation, deadline, identity comparison, validation, attempt folders. |
-| `src/collector/job.rs` | The kill-on-close Job Object a run's process tree lives in; its CPU and peak memory. |
+| `src/collector/job.rs`, `src/collector/job/tests.rs` | The kill-on-close Job Object a run's process tree lives in (the child created inside it, its membership verified before it runs); its CPU and peak memory. Tested with real processes: a child is in the job before its resume; the lane's `.venv` python is created inside the job (no fallback); a holder killed outright between the child's creation and its resume (a test-only seam stops it there) leaves no child; a child outside the job is ended and the spawn fails; the forced fallback still contains its child. |
+| `src/collector/database.rs`, `src/collector/database/tests.rs` | The database collector (launch, envelope, deadline, result) and `Dispatch`, the one collector the Coordinator holds; tested with real stand-in processes (envelope under poisoned ambient values, every exit and document, the deadline and a shutdown ending the whole tree). |
 | `src/collector/launcher.rs` | The launcher script and its identity (interpreter, reporter sources, distributions). |
-| `src/collector/report.rs` | `latest.json` as closed types; validation of a result. |
-| `src/collector/mapping.rs` | A validated result → one outcome per subject of the target. |
-| `src/collector/tests.rs`, `src/collector/fixtures/report.json` | The bridge with real processes (stand-in launcher roots: a copy of the lane venv interpreter and a stand-in Reporter module; real trees), the precondition and exit table, the environment rule on a real child, the parity test against the launcher script, and a fixture trimmed from a real production report (10 rows; edits: assessment's environment check `violates`, the seed world `not-applicable`, placeholders for root and time). |
+| `src/collector/report.rs` | `latest.json` as closed types; validation of a result. `report::database`: the Database Guard's result document (`gepetto.database-guard.result` v1) as closed types and `parse` (below). |
+| `src/collector/mapping.rs` | A validated result → one outcome per subject of the target; `database_outcome`: a validated database document → one outcome for the database subject. |
+| `src/collector/tests.rs`, `src/collector/fixtures/report.json` | The bridge with real processes (stand-in launcher roots: a copy of the lane venv interpreter and a stand-in Reporter module; real trees), the precondition and exit table, the environment rule on a real child, the parity test against the launcher script, and a fixture trimmed from a real production report (10 rows; edits: assessment's environment check `violates`, the seed world `not-applicable`, placeholders for root and time); `src/collector/fixtures/database-result.json`: a document written by the real Python collector on a synthetic lane (root replaced by `D:\Gepetto_Os`), kept the collector's shape by `database_reporting/tests/test_result.py`. |
 | `src/schedule.rs` | Slots per cadence in local time (injected `LocalClock`; `SystemLocalClock` in the binary), due scopes, catch-up. |
 | `src/schedule/tests.rs` | Slots, mixed cadences over simulated days with downtime, coalescing, with fixed-offset clocks. |
-| `src/config.rs` | The closed configuration schema and its refusals (serde_json `Value`, no derive, no generic loader); its unit tests. |
+| `src/config.rs` | The closed configuration schema and its refusals (serde_json `Value`, no derive, no generic loader); its unit tests. `Config::peers`: every other declared instance (id, port, `launcher_root`), in key order, for the relay. |
 | `src/timestamp.rs` | `Timestamp` (UTC, milliseconds) and its one text form `YYYY-MM-DDTHH:MM:SS.mmmZ`, for console lines and state files; no date-time crate. |
-| `src/state/mod.rs` | `Store`: open and start recovery, batch commits, schedule commits, the atomic write, `rebuild_state`. |
+| `src/state/mod.rs` | `Store`: open and start recovery, batch commits, schedule commits (`schedule.json` and `schedule_database.json`), the atomic write, `rebuild_state`, `repair_database_schedule`. |
 | `src/state/model.rs` | The two documents as closed serde types (`deny_unknown_fields`, enums with fixed spellings). |
 | `src/state/batch.rs` | The pure generation transitions (`begin`, `complete`, `mark`, `mark_unobservable`, `interrupt`, `rebuilt`) and the structural check of a loaded `current.json`. |
 | `src/state/freshness.rs` | The freshness policy (the PM/PL ruling). |
 | `src/state/lock.rs` | The single-writer lock (named mutex); `is_held` (does a live process hold it). |
 | `src/state/fault.rs` | Crash-test pause points; empty outside the crate's unit-test build. |
 | `src/state/tests.rs` | The state contract on real files, including the crash matrix with real killed processes. |
-| `tests/cli.rs` | The command-line contract against the built binary (`CARGO_BIN_EXE_epoptis-observer`): `--version`; usage and exit 2 for every other invocation; a refused configuration exits 1 with nothing printed on stdout; `run` and `rebuild-state` on a real state directory (summary, second-writer refusal, corrupt file, pause cleared); `run` watching a scratch lane root with a sleeping stand-in launcher (the initial collection starts; churn prints and writes nothing; a changed lock is recorded dirty/STALE once); `set-schedule` (an entry written; development, null root, unknown guard or cadence refused; exit 3 while live); `stop` of one of two running instances (the other keeps running and answering; a double start still exit 3; not running exit 4 with no event left behind); `stop` during a stand-in collection (its tree ends, subjects `ATTEMPT_INTERRUPTED`); a burst of 400 reads during a collection queues and writes nothing; a port in use refuses the start; Ctrl+C after an inherited ignore flag (a helper on its own windowless console); control over the real pipe with a stand-in Reporter that fails after 2 s: the scan table (status, unknown scope, unconfigured target, unknown key, wrong `start_id`, recovery while not paused, `all` queues every configured root, BUSY while queued (a lane, development), a repeated `action_id` answers the first answer, the verb's exit codes 0/6/7 (`--scope all` included), each lane collected once), the schedule (every key of the scope written with the CLI semantics, development writes both lanes, `all` writes every configured key in one commit, an unknown guard writes nothing), recovery (paused: scan and schedule refused, for a lane and for `all`, and the file untouched; recovery clears it, every target collected once; then NOT_PAUSED); two instances have distinct pipes, and the pipe is gone after `stop`. Every test instance listens on a free port. |
+| `tests/cli.rs` | The command-line contract against the built binary (`CARGO_BIN_EXE_epoptis-observer`): `--version`; usage and exit 2 for every other invocation; a refused configuration exits 1 with nothing printed on stdout; `run` and `rebuild-state` on a real state directory (summary, second-writer refusal, corrupt file, pause cleared); every test Observer still running at its test's end is stopped in order (`stop`, at most 30 s for the exit), and killed only as a fallback, named on stderr (`Running::drop: FALLBACK KILL`); `run` watching a scratch lane root with a sleeping stand-in launcher (the initial collection starts; churn prints and writes nothing; a changed lock is recorded dirty/STALE once); `set-schedule` (an entry written; development, null root, unknown guard or cadence refused; exit 3 while live); `stop` of one of two running instances (the other keeps running and answering; a double start still exit 3; not running exit 4 with no event left behind); `stop` during a stand-in collection (its tree ends, subjects `ATTEMPT_INTERRUPTED`); a burst of 400 reads during a collection queues and writes nothing; a port in use refuses the start; Ctrl+C after an inherited ignore flag (a helper on its own windowless console); control over the real pipe with a stand-in Reporter that fails after 2 s: the scan table (status, unknown scope, unconfigured target, unknown key, wrong `start_id`, recovery while not paused, `all` queues every configured root, BUSY while queued (a lane, development), a repeated `action_id` answers the first answer, the verb's exit codes 0/6/7 (`--scope all` included), each lane collected once), the schedule (every key of the scope written with the CLI semantics, development writes both lanes, `all` writes every configured key in one commit, an unknown guard writes nothing), recovery (paused: scan and schedule refused, for a lane and for `all`, and the file untouched; recovery clears it, every target collected once; then NOT_PAUSED); two instances have distinct pipes, and the pipe is gone after `stop`. Every test instance listens on a free port. |
 
 ## Command line
 
 | Invocation | Behaviour | Exit |
 |---|---|---|
 | `epoptis-observer --version` | Prints `epoptis-observer 0.0.0`. | 0 |
-| `epoptis-observer run --config <path> --instance <id>` | Reads and validates `<path>` once for instance `<id>`, re-enables Ctrl+C (`SetConsoleCtrlHandler(NULL, FALSE)`: a process started in a new process group or by a parent that ignores Ctrl+C inherits the ignore flag), installs the shutdown handlers, opens the instance's `state_dir` (created when absent) and recovers it (below), creates the instance's stop event and its control pipe (below; a pipe that cannot be created refuses the start, exit 1) and binds the read listener before printing anything; a port that cannot be bound refuses the start (`epoptis-observer: start refused: cannot listen on 127.0.0.1:<port>: <error>`, exit 1; the lock is taken first, so a second `run` of a live instance still exits 3). Then prints the timestamped start facts (instance, `listen   http://127.0.0.1:<port> (GET /health, /current, /batch, /schedule; reads only)`, `origin   http://127.0.0.1:<port - 820> (the paired Os instance: port - 820)`, `stop     Local\epoptis-observer-stop-<hash> (set by: epoptis-observer stop --config <path> --instance <id>)`, `control  \\.\pipe\epoptis-observer-control-<hash> (current user and SYSTEM only; …)`, the three roots, the config path, the state directory, `current  generation <n>, <m> subject(s), schema <v>` (schema 3: `… (read as is; the next commit writes schema 4)`) or `current  not loaded`, `pause    none` or `pause    AUTO_PAUSED <reason>: <detail>`, a `recovery` line when it recorded an interrupted attempt or removed leftover temporary files, `watch    <n> scope(s) in <m> root(s): <w> directories watched, <a> absent, <l> lost, <s> scope(s) without coverage` (distinct directories; the production pointer counts once), `collect  <launcher_root>\.venv\Scripts\python.exe -m Gepetto.Epoptis.dependency_reporting.report (started directly, as Invoke-DependencyReport.ps1 would; deadline 900 s), scratch <dir>`, a `hint` line per subject the start recheck found changed, and a `queue` line per target queued for its initial collection), then runs the loop and prints the terminal lines below. At Ctrl+C, Ctrl+Break, console close or a set stop event a running collection's tree is ended and its subjects recorded `ATTEMPT_INTERRUPTED`, control requests are refused (`SHUTTING_DOWN`), the listener and the control pipe close (`listen   closed`, `control  closed`; open connections get at most 2 s each), and it prints `<time> epoptis-observer shutdown (ctrl_c\|ctrl_break\|console_close\|stop)`. Writes to a console that has gone away are ignored, so a close still exits 0. | 0 |
+| `epoptis-observer run --config <path> --instance <id>` | Reads and validates `<path>` once for instance `<id>`, re-enables Ctrl+C (`SetConsoleCtrlHandler(NULL, FALSE)`: a process started in a new process group or by a parent that ignores Ctrl+C inherits the ignore flag), installs the shutdown handlers, opens the instance's `state_dir` (created when absent) and recovers it (below), creates the instance's stop event and its control pipe (below; a pipe that cannot be created refuses the start, exit 1) and binds the read listener before printing anything; a port that cannot be bound refuses the start (`epoptis-observer: start refused: cannot listen on 127.0.0.1:<port>: <error>`, exit 1; the lock is taken first, so a second `run` of a live instance still exits 3). Then prints the timestamped start facts (instance, `listen   http://127.0.0.1:<port> (GET /health, /current, /batch, /schedule, /databases; reads only)`, `origin   http://127.0.0.1:<port - 820> (the paired Os instance: port - 820)`, `stop     Local\epoptis-observer-stop-<hash> (set by: epoptis-observer stop --config <path> --instance <id>)`, `control  \\.\pipe\epoptis-observer-control-<hash> (current user and SYSTEM only; …)`, the three roots, the config path, the state directory, `current  generation <n>, <m> subject(s), schema <v>` (schema 3 or 4: `… (read as is; the next commit writes schema 5)`) or `current  not loaded`, `pause    none` or `pause    AUTO_PAUSED <reason>: <detail>`, a `recovery` line when it recorded an interrupted attempt or removed leftover temporary files, `watch    <n> scope(s) in <m> root(s): <w> directories watched, <a> absent, <l> lost, <s> scope(s) without coverage` (distinct directories; the production pointer counts once), `collect  <launcher_root>\.venv\Scripts\python.exe -m Gepetto.Epoptis.dependency_reporting.report (started directly, as Invoke-DependencyReport.ps1 would; deadline 900 s), scratch <dir>`, `database <python> -m Gepetto.Epoptis.database_reporting --environment <own> (own environment; deadline 120 s; GEPETTO_ROOT=<root>\Gepetto, GEPETTO_INSTANCE_DIR=<dir>)` (or `database none: …` without an own environment), `relay    <n> peer(s), GET /current?guard=database every 15 s (at most 2000 ms, 512 KiB; memory only): <instance> 127.0.0.1:<port> (<environment>), …` (`relay    no peer` without one; `; not asked (no environment): <ids>` for declared instances whose `launcher_root` is no configured root), a `hint` line per subject the start recheck found changed, and a `queue` line per target queued for its initial collection (and, at every unpaused start, `queue    database@<own> start collection queued (at every start; …)` or `… was never collected: initial collection queued`)), then runs the loop and prints the terminal lines below. At Ctrl+C, Ctrl+Break, console close or a set stop event a running collection's tree is ended and its subjects recorded `ATTEMPT_INTERRUPTED`, control requests are refused (`SHUTTING_DOWN`), the relay threads end (`relay    stopped`), the listener and the control pipe close (`listen   closed`, `control  closed`; open connections get at most 2 s each), and it prints `<time> epoptis-observer shutdown (ctrl_c\|ctrl_break\|console_close\|stop)`. Writes to a console that has gone away are ignored, so a close still exits 0. | 0 |
 | `epoptis-observer stop --config <path> --instance <id>` | Opens the instance's stop event (never creates it), sets it, and waits until the instance is gone (its state lock released), at most 30 s. Prints `stop <id>: stopped`. | 0 |
 | `stop`, no instance running (no event; also when `state_dir` does not exist) | `stop <id>: not running (no Observer holds <state_dir>)` on stderr; no event is created or left behind. | 4 |
 | `stop`, the instance did not end within 30 s | `stop <id>: signalled, but it did not end within 30 s` on stderr. | 5 |
-| `epoptis-observer control --config <path> --instance <id> --action <status\|request_scan\|configure_schedule> [--scope <production\|lane_1\|lane_2\|development\|all>] [--mode <normal\|recovery>] [--cadence <No\|Daily\|Weekly\|Monthly>] [--guard <world>]` | Reads the instance's `start_id` with a `status` request, sends one request (`action_id` `cli-<ms>-<pid>`, the given fields; `--mode` defaults to `normal` for `request_scan`) and prints the answer as one JSON line on stdout. | 0 for `OK`, `QUEUED`, `SCHEDULED`, `RECOVERED`; 6 `BUSY`; 7 `REFUSED` |
+| `epoptis-observer control --config <path> --instance <id> --action <status\|request_scan\|configure_schedule> [--scope <production\|lane_1\|lane_2\|development\|all>] [--mode <normal\|recovery>] [--cadence <No\|Daily\|Weekly\|Monthly>] [--guard <world\|dependency\|database>]` | Reads the instance's `start_id` with a `status` request, sends one request (`action_id` `cli-<ms>-<pid>`, the given fields; `--mode` defaults to `normal` for `request_scan`) and prints the answer as one JSON line on stdout. | 0 for `OK`, `QUEUED`, `SCHEDULED`, `RECOVERED`; 6 `BUSY`; 7 `REFUSED` |
 | `control`, no instance running (no pipe, or no `state_dir`) | `control <id>: not running (no control pipe for <state_dir>)` on stderr. | 4 |
-| `epoptis-observer rebuild-state --config <path> --instance <id>` | The operator verb that clears a pause: writes a fresh, empty, unpaused `current.json` (numbered after the previous generation when that one is a loadable document of this instance, else 1), resets `schedule.json` to its default only when that file is not loadable, prints what it wrote and what pause it cleared. | 0 |
-| `epoptis-observer set-schedule --config <path> --instance <id> --guard <world> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets the schedule entry of (guard, environment): the cadence; `last_due` to the latest slot before now, so it is first due at the next slot; `catchup` on; `last_run` kept. Prints `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
-| `set-schedule` with `--environment development` (Development is no scope), another unknown environment, an environment whose root is `null`, a guard that is not a watch-table world, or another cadence | `set-schedule refused: <reason>` on stderr; nothing written. | 2 |
+| `epoptis-observer rebuild-state --config <path> --instance <id>` | The operator verb that clears a pause: writes a fresh, empty, unpaused `current.json` (numbered after the previous generation when that one is a loadable document of this instance, else 1), resets `schedule.json` and `schedule_database.json` each to its default only when that file is not loadable (a loadable or absent `schedule_database.json` is left byte for byte), prints what it wrote and what pause it cleared. | 0 |
+| `epoptis-observer repair-database-schedule --config <path> --instance <id>` | The operator verb that repairs an unloadable `schedule_database.json` without a hand edit: replaces it atomically by an empty database schedule of the instance and prints `… replaced by an empty database schedule (was <reason> <detail>; <n> bytes, fnv1a64 <hex>)`; a loadable or absent file is left as it is (`… is LOADED\|ABSENT; nothing to repair, nothing written`). Nothing else is touched; the pause and `current.json` are not its business. Exit 3 while the instance runs (the lock), 1 on a file failure. | 0 |
+| `epoptis-observer set-schedule --config <path> --instance <id> --guard <world\|database> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets the schedule entry of (guard, environment), a world's in `schedule.json`, `database`'s (own environment only) in `schedule_database.json`: the cadence; `last_due` to the latest slot before now, so it is first due at the next slot; `catchup` on; `last_run` kept. Prints `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
+| `set-schedule` with `--environment development` (Development is no scope), another unknown environment, an environment whose root is `null`, a guard that is not a watch-table world or `database`, or another cadence; `database` for any environment but the instance's own (`… only this instance's own environment (<own\|none>) …`), and for the own one while database schedules are not enabled (`database schedules of <own> are not enabled in this build; schedule.json is not written`) | `set-schedule refused: <reason>` on stderr; nothing written. | 2 |
 | any verb, invalid configuration | One refusal line on stderr (below); no start fact, no runtime, nothing started. | 1 |
 | any verb, a state file operation failed | One `observer state failed: <action> <path>: <error>` line on stderr. | 1 |
 | any verb, the state directory is held by another live Observer, `rebuild-state` or `set-schedule` | `observer state refused: <dir>: another live Observer holds it (<mutex name>)` on stderr; nothing touched. | 3 |
@@ -102,11 +107,11 @@ them. The schema is closed and typed:
   "production_context": { "tools_root": "D:\\Gepetto_Prod\\tools", "instance_root": "D:\\Gepetto_Prod\\instance" },
   "instances": {
     "production": { "port": 8900, "state_dir": "D:\\Gepetto_State\\epoptis\\observer",
-                    "launcher_root": "D:\\Gepetto_Prod\\current", "scratch_dir": "D:\\Temp\\epoptis-observer\\production\\collector" },
+                    "launcher_root": "D:\\Gepetto_Prod\\current", "scratch_dir": "D:\\Gepetto_State\\epoptis\\collector\\production" },
     "lane-1": { "port": 18900, "state_dir": "D:\\Gepetto_Os\\Gepetto\\var\\data\\epoptis\\observer",
-                "launcher_root": "D:\\Gepetto_Os", "scratch_dir": "D:\\Temp\\epoptis-observer\\lane-1\\collector" },
+                "launcher_root": "D:\\Gepetto_Os", "scratch_dir": "D:\\Gepetto_Local\\epoptis-observer\\d580e23db668\\collector" },
     "lane-2": { "port": 28900, "state_dir": "D:\\Gepetto_Os_Worktrees\\lane-2\\Gepetto\\var\\data\\epoptis\\observer",
-                "launcher_root": "D:\\Gepetto_Os_Worktrees\\lane-2", "scratch_dir": "D:\\Temp\\epoptis-observer\\lane-2\\collector" }
+                "launcher_root": "D:\\Gepetto_Os_Worktrees\\lane-2", "scratch_dir": "D:\\Gepetto_Local\\epoptis-observer\\93c1cf08dc25\\collector" }
   }
 }
 ```
@@ -124,6 +129,10 @@ them. The schema is closed and typed:
   `scratch_dir` holds the collector's attempt reports and shared cache; it is never a configured
   root, a `state_dir` or a `launcher_root` or inside one, never shared by two instances, and
   outside `Gepetto/var/data` (gate bracket). A top-level `launcher_root` is an unknown key.
+  On this host (BL-194 B0-E) a lane's is `D:\Gepetto_Local\epoptis-observer\<lane key>\collector`
+  (beside its `bin\` and `target\`, see the lane command), production's
+  `D:\Gepetto_State\epoptis\collector\production`; none lies under `D:\Temp`, which the
+  operator empties. The collector recreates a missing `scratch_dir` on every run.
 - The file is read once at start. There is no reload, overlay, environment override or
   fallback. The Observer neither imports nor reads `Gepetto/config`.
 
@@ -156,20 +165,37 @@ order, and the first failure is reported:
 
 ### Files
 
-Exactly two files, both pretty-printed JSON, UTF-8 without BOM, LF, trailing newline, both
-with `schema_version`, `writer{name,version}` and `instance`. `current.json` is written as
-schema 4 (4 added `world_checks`, 3 `rows` and `NOT_DECLARED`, 2 `dirty`, `stale_reason`, `source_identity`);
-`schedule.json` stays schema 3 (its format is unchanged). **Read-upgrade rule:** a schema-3
-`current.json` is no pause: it is loaded as it is (its subjects have no `world_checks`, i.e.
-`null` until their target is collected again), left byte for byte, and the next commit
-(any: a begin, a hint, a recovery) writes schema 4. Any other version (older than 3, or newer
-than this build knows) starts AUTO_PAUSED `UNKNOWN_SCHEMA`, cleared by `rebuild-state`, which
-writes schema 4; a schema-3 document that carries `world_checks` is `CORRUPT_STATE`:
+Two files, and a third once a database schedule was set, all pretty-printed JSON, UTF-8
+without BOM, LF, trailing newline, each with `schema_version`, `writer{name,version}` and
+`instance`. `current.json` is written as
+schema 5 (5 added `database_rows`, 4 `world_checks`, 3 `rows` and `NOT_DECLARED`, 2 `dirty`, `stale_reason`, `source_identity`);
+`schedule.json` stays schema 3 (its format is unchanged). **Read-upgrade rule:** a schema-3 or
+schema-4 `current.json` is no pause: it is loaded as it is (schema-3 subjects have no
+`world_checks`, i.e. `null` until their target is collected again; neither has
+`database_rows`), left byte for byte, and the next commit (any: a begin, a hint, a recovery)
+writes schema 5. Readable: `READABLE_SCHEMA_VERSIONS` = [3, 4, 5]. Any other version (older
+than 3, or newer than this build knows) starts AUTO_PAUSED `UNKNOWN_SCHEMA`, cleared by
+`rebuild-state`, which writes schema 5; a schema-3 document that carries `world_checks`, or a
+schema-3/4 document that carries `database_rows`, is `CORRUPT_STATE`.
+**Older binaries:** a schema-4 build (v1.8.0) on a schema-5 file starts AUTO_PAUSED
+`UNKNOWN_SCHEMA` with the file left byte for byte; its `rebuild-state` writes an empty schema-4
+generation, which this build reads as is (proved in WO-B1-4-A on copies, port 47900):
 
 - `current.json`: one complete generation (`model::Current`).
-- `schedule.json`: the cadence per (guard, physical environment) (`model::Schedule`).
+- `schedule.json`: the cadence per (world, physical environment) (`model::Schedule`). It never
+  holds a database entry (PL ruling 2026-11-30: an Observer of v1.8.0 loops on one, see
+  Schedule); no code path writes one (`Store::set_schedule_entries` refuses it).
+- `schedule_database.json` (BL-194 B1-4-D): the database schedule, the same shape, schema,
+  validation (sorted, each pair once), atomic write and leftover cleanup as `schedule.json`;
+  only `database` entries (`Store::set_database_schedule_entries`). **Absent:** no database
+  schedule; the file is not created until one is set. **Unloadable** (not JSON, unknown schema,
+  another instance, a failed check): never a store pause; database schedules are disabled
+  (`DatabaseSchedule::Unloadable`), the file is left byte for byte and reported (a `schedule`
+  start-fact line and `/schedule`'s `database_schedule`); Dependency schedules, Dependency scans
+  and manual database scans keep working; `repair-database-schedule` (or `rebuild-state`)
+  replaces it. An Observer of v1.8.0 ignores this file (WO-B1-4-D lifecycle proof).
 
-No database, history, shard, lock or third file. A file is written only when it changes, so
+No database, history, shard or lock file. A file is written only when it changes, so
 a new instance's directory stays empty until its first commit. During a write a temporary
 file `.<name>.<pid>.<nanos>.tmp` exists beside the target; a killed writer's leftover is
 removed at the next start.
@@ -178,13 +204,14 @@ removed at the next start.
 
 | Field | Content |
 |---|---|
-| `schema_version`, `writer`, `instance` | 4 (3 read, see above); this build's name and version; the owning instance id |
+| `schema_version`, `writer`, `instance` | 5 (3 and 4 read, see above); this build's name and version; the owning instance id |
 | `generation`, `committed_at` | +1 per commit (generation 0 is the empty state that was never written); commit time |
 | `recovery` | `{state: NORMAL\|AUTO_PAUSED, pause: null \| {reason, detail, since}}`, `pause` set exactly when paused |
 | `last_attempt` | `null` or `{id, scope[{guard,physical_id}], per_subject_status[{guard,physical_id,status: RUNNING\|SUCCEEDED\|FAILED\|INTERRUPTED}], outcome: RUNNING\|SUCCEEDED\|PARTIAL\|FAILED\|INTERRUPTED, started_at, finished_at}` |
-| `subjects[]` | Sorted by (guard, physical_id), each pair once. `physical_id`, `host_id`, `environment_aliases[]`, optional `client_refs[]`, `guard`; `applicability: APPLICABLE\|NOT_APPLICABLE`; `installed`, `declared`, `latest`, each `null` or `{value, source{kind: LOCAL_INSPECTION\|DECLARATION\|UPSTREAM_REGISTRY, reference}, as_of}` (kind fixed per slot, in that order); `historical`; `dirty` (a hint, a gap or a changed source since the last success); `stale_reason` (`null` or `{code: CHANGE_HINT\|COVERAGE_LOST\|SOURCE_CHANGED_AT_START\|MUTATION_TIMEOUT, detail, at}`); `source_identity` (the scope identity when the facts were collected); `last_success_at`; `conformity: CONFORMS\|DRIFT\|UNKNOWN\|NOT_DECLARED`; `freshness: FRESH\|STALE\|UNKNOWN`; `activity: IDLE\|QUEUED\|RUNNING\|FAILED`; `coverage: FULL\|PARTIAL\|NONE` (which of the three facts are present); `error`; `world_checks` (below); `rows[]` (below) |
+| `subjects[]` | Sorted by (guard, physical_id), each pair once. `physical_id`, `host_id`, `environment_aliases[]`, optional `client_refs[]`, `guard`; `applicability: APPLICABLE\|NOT_APPLICABLE`; `installed`, `declared`, `latest`, each `null` or `{value, source{kind: LOCAL_INSPECTION\|DECLARATION\|UPSTREAM_REGISTRY, reference}, as_of}` (kind fixed per slot, in that order); `historical`; `dirty` (a hint, a gap or a changed source since the last success); `stale_reason` (`null` or `{code: CHANGE_HINT\|COVERAGE_LOST\|SOURCE_CHANGED_AT_START\|MUTATION_TIMEOUT, detail, at}`); `source_identity` (the scope identity when the facts were collected); `last_success_at`; `conformity: CONFORMS\|DRIFT\|UNKNOWN\|NOT_DECLARED`; `freshness: FRESH\|STALE\|UNKNOWN`; `activity: IDLE\|QUEUED\|RUNNING\|FAILED`; `coverage: FULL\|PARTIAL\|NONE` (which of the three facts are present); `error`; `world_checks` (below); `rows[]` (below); `database_rows[]` (below; omitted when empty) |
 | `world_checks` (schema 4) | uv world subjects only, else `null`: `{lock_currency, environment, interpreter_conformity}`, each `{check, verdict: conforms\|violates\|unknown, observation_status: ok\|source-unavailable\|parse-failed\|manager-failed, detail}`, the Reporter's `world_state` check of the last success verbatim (its `evidence` is not kept; `detail` is the Reporter's reason). `conformity` stays derived from the three verdicts. Replaced by every success, `null` after a NOT_APPLICABLE outcome, kept (with `historical`) after a failed collection like the rows; `null` for a subject not collected since schema 4. |
 | `rows[]` (schema 3) | One dependency row each: `row_id` (the Reporter's row id, `<world>/<package>` or `<world>/crate:<name>`), `kind: PACKAGE\|CRATE\|TOOL`, `name`, `location`, `installed`/`declared`/`latest` facts (source + `as_of`; `latest.as_of` = observed_at − the Reporter's cache age), `state: CONFORMS\|DRIFT\|UNKNOWN\|NOT_DECLARED\|NOT_APPLICABLE\|OBSERVED`, the Reporter's verdicts verbatim (`observation_status`, `comparison_declared`, `comparison_upstream`, kebab-case), `reason`; host rows also `per_root[{root, declared, comparison_declared, state, as_of}]` |
+| `database_rows[]` (schema 5) | Database guard subjects only (`guard` `database`; refused on any other subject and in schema 3/4): one row per store role, sorted by role, each role once: `role`, `path`, `presence: EXPECTED_PRESENT\|EXPECTED_MISSING\|UNKNOWN`, `identity` (`null` or `{volume, file_id, size, modified_ns}`), `binding` (the result's binding text `environment\|content_digest\|state_root\|active_store_root\|release\|generation`; the subject's `source_identity` belongs to the Coordinator), `observed_at` (`null` when the store could not be read), `freshness`, `historical`, `conformity: CONFORMS\|DRIFT\|UNKNOWN`, `schema` (`{conformity, unknown, declared_version, observed_version, version, compared_to_version, identity, differences[] as "kind name change (aspects)", truncated}`), `reference` (`{status, unknown, binding_differences, missing_keys, extra_keys, changed_keys[] as "key: fields", truncated}`), `backup` (`{policy, locations[{kind, state, count, newest_time}], adjuncts_not_covered, retained_generations, foreign}`), `health` (`{reachable, readable}`), `extraction_truncated`, `error` (`null` or `{code, detail}`). **Merge per role:** a read role replaces its row; a role that failed keeps its previous row as `historical` with the new error, its conformity UNKNOWN when it has no `observed_at` or when the binding or the file identity (volume, file id) changed; a role the result does not name is kept as `historical`, conformity UNKNOWN on a changed binding. The subject's conformity: any DRIFT → DRIFT, all CONFORMS → CONFORMS, else UNKNOWN. Qualified only with no Dependency facts, at least one row, unique roles, no historical row, an error row without `observed_at` and with UNKNOWN, no time after the commit, no NOT_DECLARED. A NOT_APPLICABLE outcome clears them. |
 | `error` | `null` or the Observer's own envelope `{origin: "OBSERVER", code: COLLECTION_FAILED\|COLLECTION_TIMED_OUT\|ATTEMPT_INTERRUPTED\|MUTATION_DURING_COLLECTION\|MUTATION_IN_PROGRESS\|RESULT_REJECTED\|LAUNCHER_CHANGED\|NOT_REPORTED, detail, at}`. The fixed `origin` keeps it a separate type from collector facts. |
 
 `NOT_APPLICABLE` is the collector's qualified statement that the guard does not apply to
@@ -224,7 +251,7 @@ The PM/PL ruling: `installed` and `declared`
 facts have no time expiry. They stay valid while the coverage of their scope is unbroken and
 turn STALE on a change hint, a coverage gap or a changed source at start (all set `dirty`).
 The upstream `latest` expires after 8 days. A subject is UNKNOWN without facts; STALE when it
-is dirty, its facts are historical, or its `latest` expired; FRESH otherwise. A subject without facts of its own (the host subject) is judged by its rows' facts. It is evaluated
+is dirty, its facts are historical, or its `latest` expired; FRESH otherwise. A subject without facts of its own (the host subject) is judged by its rows' facts. A database subject is judged by its `database_rows`: UNKNOWN when no row was ever observed; STALE when it is dirty, a row is historical or a row is not FRESH (a row without `observed_at` is UNKNOWN; historical or dirty → STALE); FRESH otherwise; no time expiry. It is evaluated
 at each commit and stored as of `committed_at`. Freshness never changes conformity: an expired
 upstream `latest` makes the subject STALE, never DRIFT.
 
@@ -269,7 +296,7 @@ Run first in `run` (and in `rebuild-state` for leftovers), with the lock held:
 
 1. Remove leftover `.current.json.*.tmp` / `.schedule.json.*.tmp` files.
 2. No `current.json`: the empty generation 0. No `schedule.json`: the empty schedule.
-3. A complete valid file of a readable schema (4, or 3 by the read-upgrade rule) and this
+3. A complete valid file of a readable schema (5, or 3 and 4 by the read-upgrade rule) and this
    instance: loaded. A durable pause in it stays.
 4. Its attempt is RUNNING: before anything else, a new generation is committed with the
    attempt INTERRUPTED, its RUNNING subjects FAILED with `ATTEMPT_INTERRUPTED` (facts kept as
@@ -303,6 +330,25 @@ In every row the lock of the killed process is free, the directory holds `curren
 only, and a second start changes nothing.
 
 ## Change triggers
+
+### Database scope (BL-194 B1-D6, WO-B1-4-D)
+
+`ChangeSource::watch_database`: the own store files as the last committed database result
+names them (`database_rows[].path`), set at start and after every completed database batch; the
+Observer opens no database and asks nothing else. Their directories are watched
+non-recursively (the same notify watcher). Only an event naming a store file itself counts
+(never its `-wal`, `-shm` or another name); after the quiet window the scope's identity is
+compared: the own root's directory identity (a production `current` pointer resolving to
+another release: a generation switch; a pointer event also marks the scope) and, per file,
+`absent` or `file:<volume>:<file index>` (`identity::file_index_identity`, a handle without
+read or write access, sharing everything; no content, no hash). A create, delete, replace (a
+rename over it) or rename away changes it: one coalesced `Change::Hint` for `database@<own>`,
+which the Runner turns into the usual dirty/STALE `CHANGE_HINT` mark and one queued refresh. An
+ordinary write to a `.db`, `-wal` or `-shm` keeps the identity: nothing is queued. A lost
+directory loses the scope's coverage once (`COVERAGE_LOST`, STALE or UNKNOWN by the existing
+rule), then it is settled as absent or rebound and restored once; no retry loop. A new store
+set (another generation's directories) retires the old directories (indexes kept) without a
+hint. The Dependency watch table is unchanged.
 
 ### Watch table
 
@@ -438,6 +484,23 @@ Per (guard, physical environment), from its `schedule.json` entry; checked every
 | `Weekly` | every Sunday 03:00 |
 | `Monthly` | day 1 of every month 03:00 |
 
+- **Database schedules** live in `schedule_database.json`. One due check: the entries of both
+  files go through the same `schedule::due` (slots, catch-up, `last_due`/`last_run`, the 120 s
+  grace), each file advanced in its own commit; a due `(database, <own>)` queues
+  `database@<own>` (`SCHEDULED`) in the one queue, and its `last_run` is recorded in
+  `schedule_database.json` when that batch completes. A due database entry whose subject is already in the active batch (a start or manual collection that began after the slot) is advanced but not queued a second time: that batch serves the slot and records its `last_run` (Dependency entries are queued as before). Only `(database, <own environment>)` is
+  ever due from that file (`Runner::database_schedulable`); any other entry there, and any
+  `database` entry found in `schedule.json`, is never due, never advanced, migrated or deleted,
+  and reported (start facts `  schedule <file> holds database@<env>: never due …`, and
+  `/schedule`'s `database_schedule.findings`).
+- **v1.8.0 and older (WO-B1-4-B proof).** Such a binary treats a `database` entry as a
+  Dependency scope: due, it queues `database@<env>`, its collector turns the key into a batch of
+  `<env>`'s Dependency subjects without dequeuing the key, so batches of `<env>` follow each
+  other until the process stops (every operator scan `BUSY`; no `database` subject is written;
+  the Dependency entries still run and record `last_run`). Its `set-schedule` refuses the guard,
+  `configure_schedule` refuses it `UNKNOWN_GUARD`, `all` leaves it, and `rebuild-state` keeps it.
+  This build never writes such an entry; its database schedules are in
+  `schedule_database.json`, which v1.8.0 ignores.
 - A scope is due when its latest slot at or before now is later than `last_due`. Only that
   latest slot counts, so after downtime over several slots at most ONE missed run is caught
   up, and only with `catchup` set; without it the missed slot is recorded as passed and
@@ -457,15 +520,45 @@ Per (guard, physical environment), from its `schedule.json` entry; checked every
 |---|---|
 | Unit | One target per batch: its five worlds, its root-scoped tools (`caddy`; `tunnel-client` for production) and the host subject `host@host`. |
 | Invocation | Direct, no PowerShell in the path: the collector does what the operator's launcher `Invoke-DependencyReport.ps1` does. From `launcher_root`: `.venv` absent → precondition 64; `.venv\Scripts\python.exe` absent → 65; `python -c "import Gepetto.Epoptis.dependency_reporting.report"` (in its own kill-on-close job, at most 120 s) failing → 66, with the last stderr line. Each is an Observer outcome (`COLLECTION_FAILED`, naming the code and the path) for every subject of the target, never a pause. Then `<launcher_root>\.venv\Scripts\python.exe -m Gepetto.Epoptis.dependency_reporting.report --repo-root <target> --reports-dir <scratch_dir>\attempt-<ms>\reports --cache-dir <scratch_dir>\cache`, for production also `--tools-root <tools_root> --instance-root <instance_root>`; cwd `launcher_root`; stdout/stderr into the attempt folder. **Envelope:** the Observer's environment, minus `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `VIRTUAL_ENV`, `UV_PROJECT`, `UV_PROJECT_ENVIRONMENT`, `PYTHONDONTWRITEBYTECODE` (removed, never set empty; names compared case-insensitively), plus `PYTHONDONTWRITEBYTECODE=1`; everything else inherited. The Reporter and the script are unchanged; the script stays the operator's manual entry. **Binding:** the test `collector::tests::the_direct_start_matches_the_launcher_script` reads the script and fails when its interpreter path, module, removed-variable list or set variable differ from the Observer's constants (`collector::launcher`). |
-| Containment | Preflight and run are each created suspended, assigned to a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, then resumed (no descendant can start outside the job; `PROC_THREAD_ATTRIBUTE_JOB_LIST` is refused for an App Execution Alias). The child inherits only its three standard handles and gets the envelope above as its environment block; it runs in its own process group on the Observer's console. The deadline (15 min), a shutdown (Ctrl+C, Ctrl+Break, console close, `stop`) and the Observer's death end the job; nothing outside the tree is touched. Descendants started by a packaged (MSIX) program outside its package are not in any job; the collector tracks every descendant (parent chain, each poll: image name, in the job or not at first sight, CPU, working set) as the safety net and the measurement, and ends the tracked ones too at the deadline and at shutdown; an Observer killed outright ends only the job's members. Each run line names the descendants by image and any outside the job. |
+| Containment | Preflight and run are each created suspended and inside a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (`PROC_THREAD_ATTRIBUTE_JOB_LIST`: the child never exists outside the job, so an Observer killed outright at any instant of the spawn leaves no child), their membership verified (a child not in the job is ended and the start fails), then resumed (no descendant can start outside the job). Only a creation refused because of the job list (`ERROR_ACCESS_DENIED`, as for an App Execution Alias) takes the fallback: created suspended outside the job, assigned, verified, resumed; it keeps the old window (an Observer killed between that creation and the assign leaves a suspended child that nothing ends). The launcher's `.venv\Scripts\python.exe`, which every start runs, accepts the job list: no start takes the fallback. The child inherits only its three standard handles and gets the envelope above as its environment block; it runs in its own process group on the Observer's console. The deadline (15 min), a shutdown (Ctrl+C, Ctrl+Break, console close, `stop`) and the Observer's death end the job; nothing outside the tree is touched. Descendants started by a packaged (MSIX) program outside its package are not in any job; the collector tracks every descendant (parent chain, each poll: image name, in the job or not at first sight, CPU, working set) as the safety net and the measurement, and ends the tracked ones too at the deadline and at shutdown; an Observer killed outright ends only the job's members. Each run line names the descendants by image and any outside the job. |
 | Identity | Before and after: FNV-1a 64 over `.venv\pyvenv.cfg`, `.venv\Scripts\python.exe`, the reporter directory's `*.py`/`*.yaml`/`*.ps1`, and the `RECORD` of the `packaging` and `PyYAML` distributions. Different → every subject of the target `LAUNCHER_CHANGED`. Recent writes in the launcher's `.venv` or `site-packages` make the batch wait (Coordinator). |
 | Validation | Exit 0; `latest.json` parses against closed types (every read object refuses unknown keys, every mapped vocabulary is a closed enum: `observation_status`, `comparison_declared`, `comparison_upstream`, world verdict, origin kind, cargo applicability, crate status); `run.status` `SUCCESS`; `run.observed_roots.%GEPETTO_OS_ROOT%.path` = the target; `row_count` = rows; `generated_at` inside the run window. Any failure → `RESULT_REJECTED`; a non-zero exit → `COLLECTION_FAILED` with the exit code and the first stderr line; the deadline → `COLLECTION_TIMED_OUT`; for every subject of the target, never a pause. |
 | Mapping | World subject: all three world checks `conforms` → CONFORMS, any `violates` → DRIFT, else UNKNOWN; its packages (`direct_declarations`) or crates as rows. Cargo `not-applicable` → NOT_APPLICABLE. A subject the result does not report → `NOT_REPORTED`. |
 | Row states | A row's state follows its declared comparison only; `observation_status` and the upstream side never decide it: an unavailable or unknown upstream leaves `latest` `null`, `comparison_upstream` says why (`unknown`), the state stays. UNKNOWN only when the installed fact or the declared comparison could not be established. Tool (and tool subject): `installed_probe_error` set or `manager-failed` → UNKNOWN (`reason` the probe error); else `comparison_declared` `conforms`→CONFORMS, `violates`→DRIFT, `no-declaration`→NOT_DECLARED (never a deviation), `unknown`→UNKNOWN (`reason` the Reporter's `comparison_declared_reasons`, else "the declared comparison could not be established"). Host row: its own `state` UNKNOWN when the installed fact is not established, else OBSERVED; `per_root[].state` as a tool. Package: not expected installed → NOT_APPLICABLE; no `installed_version` → UNKNOWN (the Reporter's `upstream_error`); else OBSERVED. Crate: `not-applicable` → NOT_APPLICABLE; locked → OBSERVED (an upstream reason kept); not locked → UNKNOWN. Subject and host conformity follow from these rows. |
 | Host | `host@host` holds every host-global row once (key: row id + resolved location; a row is host-global when it is no world, no watch-table tool, not under the target root and not an unexpanded token): installed/latest from the latest run, the declared verdict per root in `per_root`. Its conformity summarizes the per-root verdicts: any DRIFT, else any UNKNOWN, else any CONFORMS, else NOT_DECLARED. |
+| Delivery | An evaluated result (exit, identity, `latest.json`, mapping) is held and handed to the Coordinator on the **next** poll, not on the poll that saw the exit (F194-09, WO-B1-4-E; the database collector does the same since B1-4c): the Coordinator commits with the time its tick began, and a row's facts carry the row's `observed_at` as `as_of`, so a result delivered on the evaluating poll could post-date that commit time and be refused whole. The next tick's time is taken after the evaluation. A stop or shutdown in between drops the held result and records every subject of the batch by the interruption rule (`ATTEMPT_INTERRUPTED`, the attempt closed). Deadline, batch forming, exit mapping and shutdown are unchanged. |
 | After commit | Subjects FRESH, dirty cleared, source identity stored (Coordinator); every attempt folder but the last is removed; the cache stays (the Reporter's 24 h floor). |
-| Triggers | A hint, a coverage loss or recovery, a due schedule or a manual request of any subject queues its target once. At start, every target none of whose subjects was ever collected is queued once; they run one after another. Nothing else collects. |
+| Triggers | A hint, a coverage loss or recovery, a due schedule or a manual request of any subject queues its target once. At start, every target none of whose Dependency subjects was ever collected is queued once (a `database` subject never counts for the target); they run one after another. Nothing else collects. |
 | Terminal | `collect  <target> started: reporter pid <n>, <attempt>`; `collect  <target> collected\|failed (<code>)\|ended at the deadline\|ended by shutdown in <s> s: exit <c>, <n> processes, cpu <s> s (peak <x> cores), peak memory <m> MiB` (the job's accounting; `peak` is the highest mean core use over one whole 2 s window, or the run's mean when it was shorter: CPU time arrives in scheduler quanta and a finished child's time at once, so shorter windows reported impossible bursts); `collect  tree: <d> descendant(s), <o> outside the job; tree cpu <s> s, peak tree working set <m> MiB; <image> x<n>[ (+<k> OUTSIDE)], …` (tracking). |
+
+### Database collector (BL-194 B1-4c)
+
+`collector::database`. The Coordinator holds one collector, `Dispatch`: one queue, one active
+batch for both kinds. A batch whose first due key (queue key order: `caddy@…` < `cargo-…@…` <
+`database@…` < `host@host` < `uv-world-…@…`) is a `database` key is that key alone, for the
+`DatabaseCollector`; every other batch is the Reporter's, formed from the due keys without any
+`database` key (so a database key never reaches the Reporter and never forms a Dependency batch;
+it stays queued and runs as its own batch).
+
+| Step | Behaviour |
+|---|---|
+| Subject | `database@<own>`: the instance's own environment (`control::own_environment`); no own environment → no database collector (`database none: …`). |
+| Triggers | **Every start of an unpaused Observer** (PL ruling 2026-11-30, WO-B1-4-E), collected before or not: `queue    database@<own> start collection queued (at every start; the last observation stays published until it commits)`, or `… was never collected: initial collection queued`; also a recovery request (`Runner::queue_initial_collections`, trigger `MANUAL`). A paused store queues nothing. The earlier result stays published (facts, rows, `last_success_at`) until the new one commits. A due schedule or a change hint at start coalesces with it: one collection (the queue holds a key once; a due entry whose subject is running is served by that run). The Dependency start rule is unchanged: a target is queued at start only when none of its Dependency subjects was ever collected; a manual `request_scan` with guard `database` (`control::DATABASE_SCANS_ENABLED`); a due `(database, <own>)` entry of `schedule_database.json` (`control::DATABASE_SCHEDULES_ENABLED`, Schedule); and a create, delete, replace or rename of an own store file or a generation switch (the database scope of the ChangeSource, Change triggers). Each queues `database@<own>` in the one queue; it runs as its own batch. |
+| Invocation | As the Reporter: from `launcher_root`, `.venv` absent → precondition 64, interpreter absent → 65, `python -c "import Gepetto.Epoptis.database_reporting"` failing → 66 (at most 120 s); then `<launcher_root>\.venv\Scripts\python.exe -m Gepetto.Epoptis.database_reporting --environment <own> --machine-config <the Observer's own configuration file, absolute> --output-dir <scratch_dir>\db-attempt-<ms>\out`; cwd `launcher_root`; stdout/stderr into the attempt folder; a kill-on-close Job (the same containment and tracking). Every attempt folder but the last is removed after a commit (the Reporter's `attempt-*` are its own). |
+| Binding | The envelope is the launcher's (seven variables removed, `PYTHONDONTWRITEBYTECODE=1`) **without every ambient `GEPETTO_*` variable** (any spelling), plus `GEPETTO_ROOT=<own root>\Gepetto` (the configuration's BundleRoot) and `GEPETTO_INSTANCE_DIR` = production's `production_context.instance_root`, a lane's `<root>\Gepetto\config`. Nothing ambient can choose another bundle or another `runtime.local.json` (state root); the collector's inventory also refuses a root that is not its own code and a development state root outside its tree. |
+| Deadline | 120 s (`database::DEADLINE`): a run is bounded by the acquisition bounds (per store a few reads of at most 3 s) plus the scratch builds of the migration chains and the interpreter start; Lane 1's real run takes about 1 s; 120 s is far above that and keeps a hung collector from holding the single queue as long as the Reporter's 15 min may. At the deadline the tree is ended, `COLLECTION_TIMED_OUT`. |
+| Result | `database-result.json` is read whenever it was written, for every exit: larger than 256 KiB → `RESULT_REJECTED` before reading; `report::database::parse` (below); the exit must agree with the status (0 EVALUATED, 3 REFUSED, 4 FAILED) else `RESULT_REJECTED`; no document: exit 0/3/4 → `RESULT_REJECTED`, another exit → `COLLECTION_FAILED` with the last stderr line. **Identity:** FNV-1a 64 over `.venv\pyvenv.cfg`, `.venv\Scripts\python.exe` and every `*.py` directly in `Gepetto\Epoptis\database_reporting` and `Gepetto\persistence`, before and after; a difference → `LAUNCHER_CHANGED`. The outcome is evaluated on the poll that sees the exit (or the deadline) and handed to the Coordinator on the next one: it commits with the time its tick began, so no observation time can post-date the commit. It is published through the one Store (per-role merge, schema 5). |
+| Stop | A shutdown (Ctrl+C, Ctrl+Break, console close, `stop`) ends the collector's tree and records the subject `ATTEMPT_INTERRUPTED`. |
+| Terminal | `collect  database@<own> started: database collector pid <n>, <attempt>`; `collect  database@<own> collected\|failed (<code>)\|ended at the deadline\|ended by shutdown in <s> s: exit <c>, <n> processes, cpu <s> s, peak memory <m> MiB`. |
+
+### Database Guard result (WO-B1-4-A)
+
+| Step | Behaviour |
+|---|---|
+| Size | `report::database::parse(bytes, expected)` refuses a document larger than `MAX_RESULT_BYTES` (256 KiB, the writer's limit) before parsing. |
+| Types | Closed: every object refuses unknown keys, every vocabulary is an enum (status, binding kind, presence, verdict, schema conformity, version relation, stamp, reference status, backup policy, location kind and state). |
+| Checks | `schema` `gepetto.database-guard.result`, `schema_version` 1, `guard` `database`; `environment_id` the expected one; `started_at` ≤ `finished_at`, both inside the attempt window; `stores_truncated` 0; status consistency (EVALUATED: a binding and stores, no refusal or failure; REFUSED or FAILED: its own problem, not the other, no stores); binding environment and `source_root` the target (same path); unique roles; each `observed_at` inside the document's run; presence UNKNOWN only with an error; `newest_time` ISO. Any failure rejects the whole document, never a partial row set. |
+| Mapping | REFUSED → `Unobserved` `COLLECTION_FAILED` "binding refused: <code>: <detail>"; FAILED → "collector failed: <code>: <detail>"; EVALUATED → `Observed` with one row per store (an error store: `observed_at` `null`, conformity UNKNOWN). |
 
 ## Read listener
 
@@ -480,7 +573,7 @@ Per (guard, physical environment), from its `schedule.json` entry; checked every
 | 1 | `Host` is exactly one header, exactly `127.0.0.1:<port>` (DNS-rebinding defence; `localhost:<port>` refused) | 421 `{"error":"host"}` |
 | 2 | `Origin`, when present, is exactly one header, exactly the paired origin (`http://localhost:<os port>` refused). Requests without `Origin` (no browser) pass. Origin, Host and `X-Client-Id` are not authentication. | 403 `{"error":"origin"}`, no `Access-Control-*` header |
 | 3 | A declared `Content-Length` above 4096; bodies are never read | 413 |
-| 4 | Path is `/health`, `/current`, `/batch` or `/schedule` (exact) | 404 |
+| 4 | Path is `/health`, `/current`, `/batch`, `/schedule` or `/databases` (exact) | 404 |
 | 5 | OPTIONS from the paired origin is a CORS preflight: `Access-Control-Request-Method: GET` and every `Access-Control-Request-Headers` entry within `content-type`, `x-client-id`, `x-epoptis-nonce` → 204 with `Access-Control-Allow-Origin: <paired>`, `-Allow-Methods: GET, OPTIONS`, `-Allow-Headers: content-type, x-client-id, x-epoptis-nonce`, `-Max-Age: 600`, `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers`. OPTIONS without `Origin` → 204 `Allow: GET, OPTIONS`. A preflight has no effect on observation. | 403 `{"error":"preflight"}`, no allow headers |
 | 6 | Method GET (or OPTIONS above) | 405 `Allow: GET, OPTIONS` |
 | 7 | Query: `_` (cache buster, ignored) on every route; `guard`, `physical_id` on `/current` and `/schedule`; each once; values ≤ 128 of `A-Z a-z 0-9 - _ . @`; no percent-encoding | 400 `{"error":"query"}` |
@@ -492,12 +585,118 @@ Every response: `Content-Type: application/json` (except 204), `Cache-Control: n
 
 | Route | Body |
 |---|---|
-| `/health` | `service` (`epoptis-observer`), `version`, `instance`, `start_id` (`<start ms>-<pid>`, unique per process start), `started_at`, `origin` (the paired origin), `control` (the control pipe name), `roots` (the configured environments of this instance, in the order `production`, `lane_1`, `lane_2`, e.g. `["lane_1","lane_2"]`), `nonce` (the echoed nonce or `null`), `readiness` (`READY` \| `PAUSED` \| `NOT_LOADED`), `recovery` (`NORMAL` \| `AUTO_PAUSED` \| `null` when not loaded), `pause` (`{reason, detail}` or `null`), `watch` (`{scopes, roots, watched, absent, lost, uncovered}`), `collector` (`{active, queued, waiting}`), `last_collection_at` (the last attempt's `finished_at`), `generation`, `schema_version` (4: the schema this build writes), `published_at` |
-| `/current` | `{instance, pause, current, published_at}`: `current` is the committed `current.json` document (its `schema_version` as loaded or committed: 3 until the first commit after an upgrade, then 4), with `subjects` filtered by `guard` / `physical_id` when given; `null` when not loaded |
+| `/health` | `service` (`epoptis-observer`), `version`, `instance`, `start_id` (`<start ms>-<pid>`, unique per process start), `started_at`, `origin` (the paired origin), `control` (the control pipe name), `roots` (the configured environments of this instance, in the order `production`, `lane_1`, `lane_2`, e.g. `["lane_1","lane_2"]`), `nonce` (the echoed nonce or `null`), `readiness` (`READY` \| `PAUSED` \| `NOT_LOADED`), `recovery` (`NORMAL` \| `AUTO_PAUSED` \| `null` when not loaded), `pause` (`{reason, detail}` or `null`), `watch` (`{scopes, roots, watched, absent, lost, uncovered}`), `collector` (`{active, queued, waiting}`), `last_collection_at` (the last attempt's `finished_at`), `generation`, `schema_version` (5: the schema this build writes), `published_at` |
+| `/current` | `{instance, pause, current, published_at}`: `current` is the committed `current.json` document (its `schema_version` as loaded or committed: 3 or 4 until the first commit after an upgrade, then 5), with `subjects` filtered by `guard` / `physical_id` when given; `null` when not loaded |
 | `/batch` | `{instance, generation, active, queued: [{guard, physical_id, trigger}], waiting: [{guard, physical_id}], last_attempt, published_at}` |
-| `/schedule` | `{instance, entries, published_at}`: `entries` is one entry per configured (world, environment) pair, defaults included (a pair without a stored entry is cadence `No`, `last_due`/`last_run` `null`, `catchup` false), sorted by (`guard_id`, `physical_environment_id`), filtered by `guard` / `physical_id` when given: `{guard_id, physical_environment_id, cadence: No\|Daily\|Weekly\|Monthly, last_due, last_run, catchup, next_due}`; `next_due` is the cadence's first slot after `published_at` (`null` for `No`). Computed by the run loop when it publishes, from the published schedule; `entries` is `null` while `schedule.json` is not loaded. The host subject has no schedule entry. |
+| `/schedule` | `{instance, entries, published_at}`: `entries` is one entry per configured (world, environment) pair, defaults included (a pair without a stored entry is cadence `No`, `last_due`/`last_run` `null`, `catchup` false), sorted by (`guard_id`, `physical_environment_id`), filtered by `guard` / `physical_id` when given: `{guard_id, physical_environment_id, cadence: No\|Daily\|Weekly\|Monthly, last_due, last_run, catchup, next_due}`; the own environment's `database` entry comes from `schedule_database.json` (default `No`); `database_schedule` `{state: ABSENT\|LOADED\|UNLOADABLE, findings[]}` reports that file and every entry of either file that is never due; `next_due` is the cadence's first slot after `published_at` (`null` for `No`). Computed by the run loop when it publishes, from the published schedule; `entries` is `null` while `schedule.json` is not loaded. The host subject has no schedule entry. |
 
 **Limits.** At most 16 connections at once (further ones wait in the listen backlog); a connection without read or write progress for 10 s is closed; declared bodies ≤ 4096 bytes, never read; nonce ≤ 64, query values ≤ 128; preflight max-age 600 s; request head size is hyper's default limit. A shutdown closes the listener and gives open connections at most 2 s.
+
+## Relay of database observations (BL-194 B1-D7, WO-B1-6-A)
+
+**Purpose.** The Database Guard shows every configured environment while acquisition stays
+instance-local. No Observer opens a database or a state file of another instance. Each
+Observer instead asks every other instance of the machine file for that instance's **own**
+published database observation, server side, read-only, and keeps what it admits **in memory
+only**. PL admitted this read across the production boundary, for these observations only, in
+both directions (2026-12-01).
+
+**Peers** (`relay::peers`, `config::Config::peers`). Every other declared instance of the machine
+file, in key order, with its `port` and its environment: the configured root equal to its
+`launcher_root` (the same rule as `control::own_environment`). There is no peer from any other
+source. A declared instance without an environment is not asked (start fact `not asked (no
+environment)`). Per environment one peer is relayed, the first in key order; the own
+environment is never relayed.
+
+**Request** (`relay::fetch`). One `GET /current?guard=database` (`PEER_TARGET`) on
+`127.0.0.1:<peer port>` with `Host: 127.0.0.1:<port>`, `Connection: close` and **no `Origin`**:
+the peer's read listener admits it as a non-browser request (Read listener, rule 2), and the
+browser origin rule is unchanged. The peer answers from its last published snapshot (Read
+listener, Serving), which triggers no collection, no refresh and no further request there. The
+client is a plain HTTP/1.1 exchange on `std::net::TcpStream` (no new crate). Only a `200` with
+`Content-Type: application/json` and one `Content-Length` is read. A redirect (3xx) is never
+followed, and a transfer encoding, another status, a short body or a non-HTTP answer is
+rejected.
+
+**Bounds** (named constants in `src/relay.rs`):
+
+| Constant | Value | Why |
+|---|---|---|
+| `PEER_TIMEOUT` | 2 s | The whole exchange. A peer answers from memory within milliseconds; 2 s tolerates a busy machine and frees a hanging peer's thread well within one interval. |
+| `PEER_CONNECT_TIMEOUT` | 500 ms | The connect, within `PEER_TIMEOUT`. A closed loopback port refuses at once, so this only bounds an overloaded one. |
+| `PEER_MAX_BYTES` | 512 KiB | Head and body together. The database result is bounded at 256 KiB by its producer (about 160 KiB worst case); the served rows are a projection of it, a real Lane 1 subject is about 5.5 KiB. A larger answer is refused and not read further. |
+| `PEER_INTERVAL` | 15 s | From the start of one request to the start of the next, per peer. An observation changes only with a collection, and the own page reads every 5 s: a new one shows within three page reads, at four requests a minute per peer. |
+| `STOP_SLICE` | 100 ms | How often a waiting or reading thread checks for a stop. |
+
+**Admission** (`relay::admit`). An answer is admitted only when all of these hold:
+- It is the `/current` contract: exactly the keys `current`, `instance`, `pause`, `published_at`.
+- Its `instance` **and** the document's `instance` equal the configured peer. Loopback is not identity.
+- `current` parses as this build's closed `Current` type (`deny_unknown_fields`, closed enums, so an inner value in another spelling is refused) with a readable state schema (3, 4, 5).
+- It carries only `database` subjects, at most one, whose `physical_id` is the peer's environment.
+- Every row's binding names that environment.
+- Its times are consistent: a subject needs a `committed_at`, and neither `last_success_at` nor a row's `observed_at` is after it.
+
+Schema 3 or 4 without database rows is a verified older Observer (`NOT_SUPPORTED`); with rows it
+is refused. Everything else is `NOT_VERIFIABLE` with the reason, and a held observation of that
+peer is dropped.
+
+**States** (`/databases`, one per environment, in the order production, lane_1, lane_2):
+
+| State | When | `subject` | `conformity` |
+|---|---|---|---|
+| `OBSERVED` | own: a database subject with `last_success_at`; peer: the same in an admitted answer | the subject | the subject's |
+| `NOT_CURRENT` | a peer that answered before no longer answers | the last admitted one, with its times | `null` |
+| `UNREACHABLE` | a peer that has not answered since this Observer started (`not asked yet` before the first request) | `null` | `null` |
+| `PAUSED` | the source's store is paused (`pause` set) | its frozen facts when it has a document | `null` |
+| `NOT_SUPPORTED` | a verified state schema 3/4 Observer without Database Guard | `null` | `null` |
+| `NOT_OBSERVED_YET` | no database subject yet, never collected, or the state not loaded | `null` | `null` |
+| `OBSERVATION_FAILED` | a subject without facts whose collection failed (`error`) | `null` | `null` |
+| `NOT_VERIFIABLE` | an answer that is not the configured peer's own observation (with `reason`) | `null` | `null` |
+| `NOT_CONFIGURED` | no root for the environment, or no instance of the machine file observes it | `null` | `null` |
+
+**Served shape** (`GET /databases`, query `_` only): `{instance, environments[], published_at}`.
+Each entry has `environment`, `source` (`own` | `peer` | `null`), `instance` (the source), `state`,
+`reason`, `conformity`, `schema_version`, `generation`, `committed_at` (the source's commit),
+`received_at` (a peer: when the admitted answer arrived), `checked_at` (a peer: the last request's
+end) and `subject` (the source's database subject as it committed it: its rows keep their own
+`observed_at`). Example, a relayed environment:
+
+```json
+{"environment": "lane_2", "source": "peer", "instance": "lane-2", "state": "OBSERVED",
+ "reason": null, "conformity": "CONFORMS", "schema_version": 5, "generation": 131,
+ "committed_at": "2026-12-01T10:02:11.418Z", "received_at": "2026-12-01T10:02:20.007Z",
+ "checked_at": "2026-12-01T10:02:20.007Z", "subject": {"physical_id": "lane_2", "guard": "database", "…": "…"}}
+```
+
+**Memory only, no recursion.** The board (`relay::Board`) lives in memory. Nothing relayed is
+written to `current.json`, `schedule.json`, `schedule_database.json` or any other file, and the
+state and schedule contracts are unchanged. Relayed observations appear only on `/databases`,
+never in `/current`, so what a peer reads from this Observer (`/current?guard=database`) is only
+its own subject. `/health`, `/current`, `/batch` and `/schedule` keep their fields and meaning.
+
+**Isolation.** Each relayed peer has its own thread (`epoptis-relay-<instance>`), which only
+writes its record on the board under a short lock (no I/O under it). The run loop, the store,
+the collectors, the schedule, the control pipe and the read listener never wait on it. A slow,
+hanging, oversized or absent peer costs its own thread at most `PEER_TIMEOUT` per interval and
+changes nothing in local operation. A stop sets the flag; every thread ends within one
+`STOP_SLICE` (a connect within `PEER_CONNECT_TIMEOUT`), and the shutdown prints `relay    stopped`
+before the listener closes.
+
+**Freshness.** A relayed observation keeps its source, its `committed_at`, its generation and its
+rows' `observed_at`. The last admitted one is kept while this Observer runs and turns
+`NOT_CURRENT` (no conformity, reason `no answer since <received_at>: …`) once its peer no longer
+answers.
+
+**Control unchanged.** Scan, schedule and recovery of another environment stay `REFUSED
+FOREIGN_SCOPE` (Control intake, guard selector).
+
+**Tests.**
+- `src/relay/tests.rs` (above).
+- `tests/cli.rs`, with real binaries on scratch ports:
+  - `three_observers_exchange_their_own_database_observations`: three instances relay each other; `/current` holds only the own subject; no file beyond the state contract.
+  - `a_stopped_peer_turns_not_current_and_its_observation_keeps_its_time`: two instances; one stops.
+  - `a_hanging_peer_delays_no_local_work`: the own collection and commit, a due database schedule, control, `/health`, a schedule commit and the `FOREIGN_SCOPE` refusal in time; one request per interval; a prompt stop.
+  - `a_paused_peer_and_an_older_peer_are_named_as_such`: a real paused peer; a stand-in v1.8.0 peer with state schema 4.
 
 ## Orderly stop
 
@@ -526,7 +725,7 @@ A running instance creates the manual-reset event `Local\epoptis-observer-stop-<
 | `scope` | `production` \| `lane_1` \| `lane_2` \| `development` (= `lane_1` + `lane_2`, never a fourth target) \| `all` (every configured root of the instance, in the order `production`, `lane_1`, `lane_2`) | `request_scan`, `configure_schedule` |
 | `mode` | `normal` \| `recovery` | `request_scan` |
 | `cadence` | `No` \| `Daily` \| `Weekly` \| `Monthly` | `configure_schedule` |
-| `guard` | a watch-table world of every target of the scope (≤ 64 printable ASCII) | optional, `configure_schedule` only |
+| `guard` | `configure_schedule`: a watch-table world of every target of the scope, or `database`; `request_scan`: `dependency` or `database` (another value → `UNKNOWN_GUARD`, on the pipe thread); ≤ 64 printable ASCII | optional (`request_scan`, `configure_schedule`) |
 
 A field the action does not take is `UNEXPECTED_FIELD`.
 
@@ -534,7 +733,7 @@ A field the action does not take is `UNEXPECTED_FIELD`.
 - `action_id`: echoed, `null` when none was readable.
 - `start_id` and `instance`: this process's.
 - `outcome`: `OK` \| `QUEUED` \| `BUSY` \| `SCHEDULED` \| `RECOVERED` \| `REFUSED`.
-- `reason`: `null`, or `MALFORMED` \| `UNKNOWN_FIELD` \| `MISSING_FIELD` \| `UNEXPECTED_FIELD` \| `INVALID_VALUE` \| `WRONG_INSTANCE` \| `NOT_CONFIGURED` \| `UNKNOWN_GUARD` \| `PAUSED` \| `NOT_PAUSED` \| `BATCH_ACTIVE` (with `BUSY`) \| `STORE_FAILED` \| `SHUTTING_DOWN` \| `OVERLOADED` \| `NO_ANSWER`.
+- `reason`: `null`, or `MALFORMED` \| `UNKNOWN_FIELD` \| `MISSING_FIELD` \| `UNEXPECTED_FIELD` \| `INVALID_VALUE` \| `WRONG_INSTANCE` \| `NOT_CONFIGURED` \| `UNKNOWN_GUARD` \| `FOREIGN_SCOPE` \| `GUARD_NOT_ENABLED` \| `PAUSED` \| `NOT_PAUSED` \| `BATCH_ACTIVE` (with `BUSY`) \| `STORE_FAILED` \| `SHUTTING_DOWN` \| `OVERLOADED` \| `NO_ANSWER`.
 - `detail`: a human sentence or `null`.
 - `targets`: `[{target}]` for `OK` (the configured targets), `QUEUED` and `RECOVERED` (every configured target); `[{target, next_due}]` for `SCHEDULED` (`next_due` `null` for `No`).
 
@@ -546,6 +745,33 @@ A field the action does not take is `UNEXPECTED_FIELD`.
 | `request_scan` `normal` | Every target of the scope must be a configured root (else `NOT_CONFIGURED`, nothing done). Paused → `REFUSED PAUSED` (a normal scan never clears a pause). Any batch active, queued or waiting → `BUSY BATCH_ACTIVE`, nothing queued. Else every target is queued (`MANUAL`, one batch each, sequential) → `QUEUED`. |
 | `request_scan` `recovery` | Only while paused (else `REFUSED NOT_PAUSED`). In-process, under the lock the instance holds, the same transition `rebuild-state` performs (`Store::rebuild`: a fresh unpaused generation, `schedule.json` reset only when unloadable), committed; then every configured target is queued once, as a start after `rebuild-state` does → `RECOVERED`. The only request that clears a pause. |
 | `configure_schedule` | Paused → `REFUSED PAUSED`. Else one `schedule.json` commit for every (guard, target) key of the scope (the given guard, or every world of each target), with the CLI semantics: the cadence, `last_due` = the latest slot before now, `catchup` on, `last_run` kept → `SCHEDULED` with `next_due`. |
+
+**Guard selector (BL-194 B1-D5, WO-B1-4-B).** Without `guard`, or with `dependency` on a scan,
+every rule above is unchanged (the Dependency behaviour of every scope). `database` names the
+Database Guard, whose one subject is `database@<own>`: `<own>` is the instance's **own
+environment**, the configured root that equals its `launcher_root` (compared case-insensitively,
+either separator, no trailing separator; `control::own_environment`, set once at start from the
+configuration, never from a request). A database request (scan, recovery or schedule) is checked
+in this order:
+
+1. no own environment (the launcher is no configured root) → `REFUSED NOT_CONFIGURED`;
+2. a scope other than `all` or the own one (`development`, another root, configured or not) →
+   `REFUSED FOREIGN_SCOPE`; `all` maps to the own environment only;
+3. the switch of the request's kind is `false` in this build → `REFUSED GUARD_NOT_ENABLED`
+   (`database scans of <own> are not enabled …; nothing queued` or `database schedules of <own>
+   are not enabled …; schedule_database.json is not written`); `current.json` is not written either.
+   Two switches (PM1, WO-B1-4-B), **both `true`**: `control::DATABASE_SCANS_ENABLED` (a scan or
+   recovery with guard `database`; since B1-4c, with the launch) and
+   `control::DATABASE_SCHEDULES_ENABLED` (`configure_schedule` / `set-schedule` with guard
+   `database`, and whether the database entry is ever due; since B1-4-D, after the PL ruling of
+   2026-11-30 that database schedules live in `schedule_database.json`).
+
+The same rules queue `database@<own>` (`MANUAL`) and write the one `schedule_database.json` entry
+`(database, <own>)`; each switch opens only its own kind. A schedule request is refused
+`STORE_FAILED` while `schedule_database.json` is unloadable (the detail names the repair). A
+`database` entry in `schedule.json` is never due (`Runner::schedulable`). `configure_schedule` without a guard, and `all`,
+still mean the worlds only. The gate (MK system policy, M² capability gate) decides
+`request_scan` / `configure_schedule` as before: a guard value is no action kind.
 
 A repeated `action_id` within 600 s (at most 256 remembered, oldest dropped) returns the first answer again and has no second effect. That holds for every request that reached the run loop, BUSY and refusals there included, so a retry needs a new id. Requests refused on the pipe thread (parse, `WRONG_INSTANCE`) are not remembered.
 
@@ -575,7 +801,7 @@ file.
 
 | | Lane (no `release.json` at the root) | Release (`release.json` at the root) |
 |---|---|---|
-| Binary and receipt | `<lane drive>\Temp\epoptis-observer\<12 hex>\x86_64-pc-windows-msvc\release\` | `<release>\Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json`, ordinary tree files listed in `release.files.sha256` |
+| Binary and receipt | `<machine-local root>\epoptis-observer\<12 hex>\bin\` (`D:\Gepetto_Local\...` by default) | `<release>\Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json`, ordinary tree files listed in `release.files.sha256` |
 | `build` | builds (below) | refused, exit 2: a sealed release never builds |
 | `check` / `probe` / `start` / `stop` / `rebuild-state` | the receipt checks below | the same, plus the receipt's `commit` = `release.json`'s `commit`; a refusal names "materialize it again", never `run: build` |
 
@@ -585,11 +811,22 @@ file.
   flags), `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-Clink-arg=/Brepro` (PL ruling H1; no path
   remapping), and `--offline --frozen --target x86_64-pc-windows-msvc`. Two clean builds of one
   commit on this host are byte-identical; the crate's own source paths are relative, dependency
-  paths under `CARGO_HOME` are embedded. The target directory is
-  `<lane drive>\Temp\epoptis-observer\<first 12 hex of sha256(lowercase lane root)>`, outside
-  the repository and short. The caller's environment is restored afterwards. It then writes
-  `epoptis-observer.receipt.json` beside `x86_64-pc-windows-msvc\release\epoptis-observer.exe`,
-  atomically, UTF-8 without BOM. The receipt has exactly these keys:
+  paths under `CARGO_HOME` are embedded. The lane's Observer lives under the machine-local
+  root, the directory that holds `machine-config` (the parent of `-Config`'s directory, so
+  `D:\Gepetto_Local` by default; in a lane `-Config` must lie in a directory named
+  `machine-config`, else every verb refuses with exit 2), in
+  `<machine-local root>\epoptis-observer\<lane key>\` with `<lane key>` = the first 12 hex of
+  sha256(lowercase lane root): `target\` is `CARGO_TARGET_DIR` (disposable, outside the
+  repository, short), `bin\` holds binary and receipt. Nothing lies under a temporary
+  directory (BL-194 B0-E). The caller's environment is restored afterwards. Only after cargo,
+  the lock check and `--version` succeed is the pair promoted: binary and receipt (atomic,
+  UTF-8 without BOM) are written to `bin.staging\`, `bin\` is moved to `bin.previous\`,
+  `bin.staging\` becomes `bin\` and `bin.previous\` is removed. A reader finds the previous
+  pair, no pair, or the new pair, never a mix; any failure before the promotion leaves the
+  previous pair untouched (a `bin\` whose binary still runs cannot be moved: the build fails
+  and keeps it); a failed second move puts the previous pair back. `binary_sha256` is that of
+  the promoted binary, checked again after the move. Every other verb reads only `bin\`: no
+  fallback to cargo's output or an old location. The receipt has exactly these keys:
   - `schema` (1), `crate`, `version` (the binary's `--version` output);
   - `commit` (HEAD) and `dirty`: any porcelain entry under `Gepetto/Epoptis/observer`;
   - `cargo_lock_sha256`, checked unchanged across the build, and `binary_sha256`;
@@ -600,7 +837,8 @@ file.
   checkout (`.git` at the root), on a malformed commit and with any verb other than `build`. It
   places the binary and a schema-1 receipt in the tree (`commit` = the given commit, `dirty` =
   false, `lane_root` = the release directory) and removes its target directory, which belongs to
-  that release root alone.
+  that release root alone: `<tree drive>\Temp\epoptis-observer\<12 hex of the tree root>`,
+  unchanged by B0-E, gone when the build ends; the form reads no machine file.
 - `check` starts and builds nothing: the instance selection and the receipt checks of `start`,
   then `[OK] check: instance=<id> port=<n> binary verified`, exit 0, or the refusal, exit 2.
   MainHost runs it before it opens the Observer pane.

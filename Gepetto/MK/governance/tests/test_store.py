@@ -11,6 +11,7 @@ import pytest
 from Gepetto.MK.governance import store as store_mod
 from Gepetto.MK.governance.models import DEFAULT_GRANTS, Client
 from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.system_permissions import SYSTEM_PERMISSIONS
 from Gepetto.MK.governance.testing import make_test_governance_db
 from Gepetto.persistence import state_root
 from Gepetto.persistence.tests.test_state_root import active_release, mark_state_root
@@ -223,6 +224,21 @@ class TestGrants:
             grants["tests"] = {}  # type: ignore[index]
         with pytest.raises(TypeError):
             grants["file_access"]["read"] = "auto"  # type: ignore[index]
+
+    def test_the_system_permissions_are_the_code_declaration(self, seeded_db_path):
+        """BL-194 B0-2a: the store hands out the code declaration itself, never
+        stored data (no DB read: the file is gone), deeply immutable."""
+        store = MKStore(seeded_db_path)
+        seeded_db_path.unlink()
+        declared = store.code_declared_system_permissions()
+        assert declared is SYSTEM_PERMISSIONS
+        assert isinstance(declared, tuple)
+        [observer] = declared
+        with pytest.raises(FrozenInstanceError):
+            observer.holder = "external_1"  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            observer.kinds["request_scan"] = "session"  # type: ignore[index]
+        assert all(isinstance(v, str) for v in observer.kinds.values())
 
     def test_client_stays_hashable(self, mkstore):
         client = mkstore.get_client("internal_0")

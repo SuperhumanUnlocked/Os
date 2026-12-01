@@ -8,9 +8,9 @@ use std::fmt;
 use super::freshness::FreshnessPolicy;
 use super::model::{
     Activity, Applicability, Attempt, AttemptOutcome, AttemptStatus, Conformity, Coverage, Current,
-    DependencyRow, Fact, Freshness, ObserverError, ObserverErrorCode, Pause, PauseReason,
-    READABLE_SCHEMA_VERSIONS, Recovery, RecoveryState, SCHEMA_VERSION, SourceKind, StaleReason,
-    Subject, SubjectKey, SubjectStatus, WorldChecks, Writer,
+    DATABASE_GUARD, DatabaseRow, DependencyRow, Fact, Freshness, ObserverError, ObserverErrorCode,
+    Pause, PauseReason, READABLE_SCHEMA_VERSIONS, Recovery, RecoveryState, SCHEMA_VERSION,
+    SourceKind, StaleReason, Subject, SubjectKey, SubjectStatus, WorldChecks, Writer,
 };
 use crate::timestamp::Timestamp;
 
@@ -55,6 +55,10 @@ pub struct ObservedFacts {
     /// A uv world's three checks (replacing the previous ones); `None` for
     /// every other subject.
     pub world_checks: Option<WorldChecks>,
+    /// The Database Guard's subject only: one row per store of this
+    /// observation, merged per role (see `merge_database`); empty for every
+    /// other subject.
+    pub database_rows: Vec<DatabaseRow>,
 }
 
 /// Why a transition was refused. Nothing was committed.
@@ -201,6 +205,23 @@ pub fn complete(
             .find(|s| s.key() == *key)
             .expect("begin put every scope member into the subjects");
         match outcome {
+            Outcome::Observed(facts) if subject.guard == DATABASE_GUARD => {
+                subject.applicability = Applicability::Applicable;
+                subject.installed = None;
+                subject.declared = None;
+                subject.latest = None;
+                subject.rows = Vec::new();
+                subject.world_checks = None;
+                subject.historical = false;
+                subject.dirty = false;
+                subject.stale_reason = None;
+                subject.source_identity = facts.source_identity.clone();
+                merge_database(subject, &facts.database_rows);
+                subject.conformity = database_conformity(&subject.database_rows);
+                subject.last_success_at = Some(now);
+                subject.activity = Activity::Idle;
+                subject.error = None;
+            }
             Outcome::Observed(facts) => {
                 subject.applicability = Applicability::Applicable;
                 subject.installed = facts.installed.clone();
@@ -224,6 +245,7 @@ pub fn complete(
                 subject.latest = None;
                 subject.rows = Vec::new();
                 subject.world_checks = None;
+                subject.database_rows = Vec::new();
                 subject.historical = false;
                 subject.dirty = false;
                 subject.stale_reason = None;
@@ -372,11 +394,17 @@ pub fn validate(current: &Current) -> Result<(), String> {
     if !READABLE_SCHEMA_VERSIONS.contains(&current.schema_version) {
         return Err(format!("schema_version {}", current.schema_version));
     }
-    if current.schema_version != SCHEMA_VERSION
-        && current.subjects.iter().any(|s| s.world_checks.is_some())
-    {
+    if current.schema_version == 3 && current.subjects.iter().any(|s| s.world_checks.is_some()) {
         return Err(format!(
             "schema_version {} has no world_checks",
+            current.schema_version
+        ));
+    }
+    if current.schema_version != SCHEMA_VERSION
+        && current.subjects.iter().any(|s| !s.database_rows.is_empty())
+    {
+        return Err(format!(
+            "schema_version {} has no database_rows",
             current.schema_version
         ));
     }
@@ -392,6 +420,7 @@ pub fn validate(current: &Current) -> Result<(), String> {
         return Err("subjects are not sorted by (guard, physical_id) or repeat one".into());
     }
     for subject in &current.subjects {
+        database_shape(subject)?;
         let coverage = Coverage::of(
             subject.installed.is_some(),
             subject.declared.is_some(),
@@ -474,6 +503,7 @@ fn new_subject(descriptor: &SubjectDescriptor, activity: Activity) -> Subject {
         error: None,
         world_checks: None,
         rows: Vec::new(),
+        database_rows: Vec::new(),
     }
 }
 
@@ -489,6 +519,10 @@ fn writable(prev: &Current) -> Result<(), BatchRefusal> {
 fn fail(subject: &mut Subject, error: ObserverError) {
     subject.historical =
         subject.installed.is_some() || subject.declared.is_some() || subject.latest.is_some();
+    // The Database Guard's rows: each one's facts kept as historical.
+    for row in &mut subject.database_rows {
+        row.historical = row.observed_at.is_some();
+    }
     subject.conformity = Conformity::Unknown;
     subject.activity = Activity::Failed;
     subject.error = Some(error);
@@ -512,6 +546,12 @@ fn qualify(key: &SubjectKey, outcome: &Outcome, now: Timestamp) -> Result<(), Ba
         ("declared", &facts.declared, SourceKind::Declaration),
         ("latest", &facts.latest, SourceKind::UpstreamRegistry),
     ];
+    if key.guard == DATABASE_GUARD {
+        return qualify_database(facts, now).or_else(refuse);
+    }
+    if !facts.database_rows.is_empty() {
+        return refuse(format!("database_rows on a {} subject", key.guard));
+    }
     if slots.iter().all(|(_, fact, _)| fact.is_none()) && facts.rows.is_empty() {
         return refuse("no fact and no row; use an Observer error outcome instead".into());
     }
@@ -590,7 +630,161 @@ fn advance(mut next: Current, policy: &FreshnessPolicy, now: Timestamp) -> Curre
             subject.declared.is_some(),
             subject.latest.is_some(),
         );
+        let dirty = subject.dirty;
+        for row in &mut subject.database_rows {
+            row.freshness = if row.observed_at.is_none() {
+                Freshness::Unknown
+            } else if row.historical || dirty {
+                Freshness::Stale
+            } else {
+                Freshness::Fresh
+            };
+        }
         subject.freshness = policy.subject(subject, now);
     }
     next
+}
+
+/// The Database Guard's per-role transitions. A role read successfully
+/// replaces its row. A role whose read failed keeps its last facts as
+/// historical with the new error -- their conformity UNKNOWN when the source
+/// binding or the store file changed (a rebind) -- or enters without facts
+/// (UNKNOWN). A role this observation does not name keeps its facts as
+/// historical, conformity UNKNOWN on a rebind.
+fn merge_database(subject: &mut Subject, rows: &[DatabaseRow]) {
+    let binding = rows.first().map(|row| row.binding.clone());
+    for new in rows {
+        match subject
+            .database_rows
+            .iter_mut()
+            .find(|row| row.role == new.role)
+        {
+            Some(old) if new.error.is_some() => {
+                let rebound = old.binding != new.binding
+                    || matches!((&old.identity, &new.identity), (Some(a), Some(b))
+                        if (a.volume, a.file_id) != (b.volume, b.file_id));
+                old.historical = old.observed_at.is_some();
+                old.error = new.error.clone();
+                if rebound || old.observed_at.is_none() {
+                    old.conformity = Conformity::Unknown;
+                }
+            }
+            Some(old) => *old = new.clone(),
+            None => subject.database_rows.push(new.clone()),
+        }
+    }
+    for old in subject
+        .database_rows
+        .iter_mut()
+        .filter(|old| !rows.iter().any(|new| new.role == old.role))
+    {
+        old.historical = old.observed_at.is_some();
+        if binding
+            .as_ref()
+            .is_some_and(|binding| *binding != old.binding)
+        {
+            old.conformity = Conformity::Unknown;
+        }
+    }
+    subject.database_rows.sort_by(|a, b| a.role.cmp(&b.role));
+}
+
+/// The subject's verdict from its rows: any DRIFT is DRIFT, all CONFORMS is
+/// CONFORMS, anything else UNKNOWN.
+fn database_conformity(rows: &[DatabaseRow]) -> Conformity {
+    if rows.iter().any(|row| row.conformity == Conformity::Drift) {
+        Conformity::Drift
+    } else if !rows.is_empty()
+        && rows
+            .iter()
+            .all(|row| row.conformity == Conformity::Conforms)
+    {
+        Conformity::Conforms
+    } else {
+        Conformity::Unknown
+    }
+}
+
+/// A Database Guard Observed outcome: database rows only, each role once, a
+/// failed role without facts, no time from the future.
+fn qualify_database(facts: &ObservedFacts, now: Timestamp) -> Result<(), String> {
+    if facts.installed.is_some()
+        || facts.declared.is_some()
+        || facts.latest.is_some()
+        || !facts.rows.is_empty()
+        || facts.world_checks.is_some()
+    {
+        return Err("a database subject states database_rows only".into());
+    }
+    if facts.database_rows.is_empty() {
+        return Err("no database row; use an Observer error outcome instead".into());
+    }
+    let mut roles = BTreeSet::new();
+    for row in &facts.database_rows {
+        if row.role.trim().is_empty() || !roles.insert(row.role.as_str()) {
+            return Err(format!(
+                "database row role {:?} is empty or repeated",
+                row.role
+            ));
+        }
+        if row.historical {
+            return Err(format!("{}: a new observation is not historical", row.role));
+        }
+        if row.error.is_some()
+            && (row.observed_at.is_some() || row.conformity != Conformity::Unknown)
+        {
+            return Err(format!(
+                "{}: a failed read states no observed facts",
+                row.role
+            ));
+        }
+        if row.observed_at.is_some_and(|at| at > now) {
+            return Err(format!("{}: observed_at is after {now}", row.role));
+        }
+        if row.conformity == Conformity::NotDeclared {
+            return Err(format!(
+                "{}: a store is CONFORMS, DRIFT or UNKNOWN",
+                row.role
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The database fields of a parsed subject: only the Database Guard's subject
+/// carries `database_rows` (sorted by role, each once), and that subject no
+/// Dependency facts.
+fn database_shape(subject: &Subject) -> Result<(), String> {
+    if subject.guard != DATABASE_GUARD {
+        return if subject.database_rows.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "{}: database_rows on a non-database subject",
+                subject.key()
+            ))
+        };
+    }
+    if subject.installed.is_some()
+        || subject.declared.is_some()
+        || subject.latest.is_some()
+        || !subject.rows.is_empty()
+        || subject.world_checks.is_some()
+    {
+        return Err(format!(
+            "{}: a database subject carries Dependency facts",
+            subject.key()
+        ));
+    }
+    if subject
+        .database_rows
+        .windows(2)
+        .any(|pair| pair[0].role >= pair[1].role)
+    {
+        return Err(format!(
+            "{}: database_rows are not sorted by role or repeat one",
+            subject.key()
+        ));
+    }
+    Ok(())
 }

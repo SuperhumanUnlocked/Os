@@ -156,6 +156,39 @@ export function actionsListRows(requests) {
     }));
 }
 
+/** The system warning's list key and badge word (BL-194). */
+export const SYSTEM_WARNING_KEY = 'system:policy';
+export const SYSTEM_WARNING_WORD = 'Warning';
+/**
+ * The closed bell's system warning marker (BL-194): "!" in the most
+ * severe status colour (offline / failure, `--os-status-offline`), shown
+ * while a system warning entry exists, whatever its source. Decoration: the
+ * bell's name carries it.
+ */
+export const BELL_MARKER_ID = 'actions-warning-marker';
+export const BELL_MARKER_CLASS = 'os-bell-marker';
+export const BELL_MARKER_TEXT = '!';
+export const BELL_WARNING_NAME = 'system warning';
+/**
+ * The Actions list's system warning (BL-194): one entry while the
+ * summary's `systemPolicy.warning` is raised, none otherwise. Information
+ * only: no action, no dismissal, never counted as a pending request.
+ *
+ * @param {{warning?: boolean, reason?: (string|null)}|null} systemPolicy
+ * @returns {{key: string, word: string, status: string, text: string}|null}
+ */
+export function systemWarningRow(systemPolicy) {
+  if (!systemPolicy || systemPolicy.warning !== true) return null;
+  const reason = typeof systemPolicy.reason === 'string' ? systemPolicy.reason : '';
+  return {
+    key: SYSTEM_WARNING_KEY,
+    word: SYSTEM_WARNING_WORD,
+    status: 'offline',                   // a failure (every grant refused), as the bell marker
+    text: `System policy unavailable: ${reason}. Every capability grant is refused until `
+      + 'the running Access service reports the system policy available again.',
+  };
+}
+
 /**
  * The Actions popover line from the summary's pending state, whose text IS
  * the shared formatter's (pending-contract.js formatPendingBadge) and whose
@@ -360,14 +393,47 @@ export function createShell({ doc, storage, statusSummary, navigate, routerClien
     const pending = snapshot && snapshot.pending;
     _setText(el.actionsSummary, actionsSummaryText(pending));
     const count = pending && !pending.hidden ? `, ${pending.text} pending` : '';
-    _setAttr(el.actionsTrigger, 'aria-label', `Actions${count}. Show actions`);
-    _paintList(snapshot && snapshot.requests);
+    // One condition drives the marker, the name and the list entry:
+    // a system warning entry exists.
+    const warning = systemWarningRow(snapshot && snapshot.systemPolicy);
+    const named = warning ? `, ${BELL_WARNING_NAME}` : '';
+    _setAttr(el.actionsTrigger, 'aria-label', `Actions${named}${count}. Show actions`);
+    if (el.actionsTrigger) el.actionsTrigger.title = `Actions${named}`;
+    _paintMarker(warning);
+    _paintList(snapshot && snapshot.requests, warning);
   }
 
-  function _paintList(requests) {
+  // The closed bell's marker: beside the pending count, never
+  // instead of it; the entry's status, so the closed and the open bell agree.
+  function _paintMarker(warning) {
+    const marker = el.bellMarker;
+    if (!marker) return;
+    marker.hidden = !warning;
+    _setAttr(marker, 'data-status', warning ? warning.status : '');
+  }
+
+  function _paintList(requests, warning) {
     const list = el.actionsList;
     if (!list || !list.ownerDocument) return;
     while (list.firstChild) list.removeChild(list.firstChild);
+    // The system warning first, at most one (the list is rebuilt on
+    // every paint); the request rows follow in their own order.
+    if (warning) {
+      const li = list.ownerDocument.createElement('li');
+      li.className = 'os-actions-item os-actions-warning';
+      li.setAttribute('data-key', warning.key);
+      li.setAttribute('data-kind', 'system-warning');
+      const text = list.ownerDocument.createElement('span');
+      text.className = 'os-actions-text';
+      text.textContent = warning.text;
+      const state = list.ownerDocument.createElement('span');
+      state.className = 'os-actions-state os-badge';         // components.css (D5a)
+      state.setAttribute('data-status', warning.status);
+      state.textContent = warning.word;
+      li.appendChild(text);
+      li.appendChild(state);
+      list.appendChild(li);
+    }
     for (const row of actionsListRows(requests)) {
       const li = list.ownerDocument.createElement('li');
       li.className = 'os-actions-item';
@@ -404,6 +470,17 @@ export function createShell({ doc, storage, statusSummary, navigate, routerClien
     if (!el.shell) return;                            // no shell markup: views still run
     _readRelease();
 
+    // The bell's system warning marker, after the pending count;
+    // text, not a control, hidden from the accessibility tree.
+    if (el.actionsTrigger && !byId(BELL_MARKER_ID)) {
+      el.bellMarker = _make('span', BELL_MARKER_ID, BELL_MARKER_CLASS);
+      if (el.bellMarker) {
+        el.bellMarker.textContent = BELL_MARKER_TEXT;
+        el.bellMarker.setAttribute('aria-hidden', 'true');
+        el.bellMarker.hidden = true;
+        el.actionsTrigger.appendChild(el.bellMarker);
+      }
+    }
     // AP-5c: the Actions list (before "Open Governance") and the card host.
     if (el.actionsPopover && !byId(ACTIONS_LIST_ID)) {
       el.actionsList = _make('ul', ACTIONS_LIST_ID, 'os-actions-list');

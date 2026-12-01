@@ -22,6 +22,7 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
     GovernanceGrantUpdateResponse,
     GrantChangeEcho,
     GrantVocabularyDTO,
+    SystemPolicyDTO,
     WorkspaceRootChangePreviewDTO,
     WorkspaceRootChangePreviewResponse,
     WorkspaceRootChangeResponse,
@@ -51,6 +52,10 @@ def _vocabulary() -> GrantVocabularyDTO:
         clusters={"file_access": ["read", "write"]},
         modes=["auto", "session", "confirmation"],
     )
+
+
+def _policy() -> SystemPolicyDTO:
+    return SystemPolicyDTO(available=True, reason=None)
 
 
 _GRANTS = {"file_access": {"read": "session", "write": "auto"}}
@@ -123,12 +128,18 @@ class TestGrantChangeEcho:
         [
             lambda: GrantChangeEcho(cluster="file_access"),
             lambda: GovernanceClientListResponse(
-                status="success", clients=[], session_ttl=_TTL
+                status="success", clients=[], session_ttl=_TTL, system_policy=_policy()
             ),
             # The UI fills the grant-mode explanation from session_ttl; a
             # response without it is a contract break, not a degraded success.
             lambda: GovernanceClientListResponse(
-                status="success", clients=[], grant_vocabulary=_vocabulary()
+                status="success", clients=[], grant_vocabulary=_vocabulary(),
+                system_policy=_policy(),
+            ),
+            # BL-194 B0-3: the UI shows the system policy state from this field
+            # alone; a response without it is a contract break.
+            lambda: GovernanceClientListResponse(
+                status="success", clients=[], grant_vocabulary=_vocabulary(), session_ttl=_TTL
             ),
             lambda: GovernanceGrantRevokeResponse(
                 status="success",
@@ -141,6 +152,7 @@ class TestGrantChangeEcho:
             "pair_is_required",
             "grant_vocabulary_is_required",
             "session_ttl_is_required",
+            "system_policy_is_required",
             "revoked_is_required",
         ],
     )
@@ -162,6 +174,7 @@ class TestGrantChangeEcho:
                 clients=[],
                 grant_vocabulary=_vocabulary(),
                 session_ttl=_TTL,
+                system_policy=_policy(),
                 rogue="drift",
             ),
             lambda: GovernanceGrantUpdateResponse(
@@ -245,7 +258,7 @@ class TestWorkspaceRootChangeResult:
             lambda: WorkspaceRootChangeResult(**{**_result_payload(), "status": "success"}),
             lambda: GovernanceClientListResponse(
                 status="error", clients=[], grant_vocabulary=_vocabulary(),
-                session_ttl=_TTL,
+                session_ttl=_TTL, system_policy=_policy(),
             ),
         ],
         ids=["status_invalid_rejected", "status_must_be_success"],
@@ -264,7 +277,7 @@ class TestGovernanceClientListResponse:
             status="success",
             clients=[_client_dto("external_1"), _client_dto("external_2")],
             grant_vocabulary=_vocabulary(),
-            session_ttl=_TTL,
+            session_ttl=_TTL, system_policy=_policy(),
         )
         assert resp.status == "success"
         assert len(resp.clients) == 2
@@ -276,7 +289,7 @@ class TestGovernanceClientListResponse:
     def test_empty_list_accepted(self):
         resp = GovernanceClientListResponse(
             status="success", clients=[], grant_vocabulary=_vocabulary(),
-            session_ttl=_TTL,
+            session_ttl=_TTL, system_policy=_policy(),
         )
         assert resp.clients == []
 
@@ -286,7 +299,7 @@ class TestGovernanceClientListResponse:
             status="success",
             clients=[_client_dto("external_1", bound=True), _client_dto("external_3", bound=False)],
             grant_vocabulary=_vocabulary(),
-            session_ttl=_TTL,
+            session_ttl=_TTL, system_policy=_policy(),
         )
         dumped = resp.model_dump()
         assert dumped["clients"][0]["is_bound"] is True
@@ -303,7 +316,7 @@ class TestGovernanceClientListResponse:
     def test_session_ttl_serialised_in_dump(self):
         resp = GovernanceClientListResponse(
             status="success", clients=[], grant_vocabulary=_vocabulary(),
-            session_ttl=_TTL,
+            session_ttl=_TTL, system_policy=_policy(),
         )
         assert resp.model_dump()["session_ttl"] == "4 hours"
 
@@ -424,3 +437,49 @@ class TestWorkspaceRootChangePreviewResponse:
             "affected_pending_request_ids",
         ):
             assert key in dumped["preview"], f"Missing preview field: {key}"
+
+
+class TestSystemPolicyDTO:
+    """BL-194 B0-3: the gate's system policy state on GET
+    /ops/clients, ``{available, reason}`` only. Fail closed in the shape
+    itself: unavailable names its reason; available carries no reason; the
+    DTO serves no other field (an extra field is rejected)."""
+
+    def test_construction_and_dump(self):
+        resp = GovernanceClientListResponse(
+            status="success", clients=[], grant_vocabulary=_vocabulary(),
+            session_ttl=_TTL, system_policy=_policy(),
+        )
+        assert resp.model_dump()["system_policy"] == {"available": True, "reason": None}
+
+    def test_examples_validate(self):
+        for example in SystemPolicyDTO.model_config["json_schema_extra"]["examples"]:
+            assert SystemPolicyDTO.model_validate(example).model_dump() == example
+
+    def test_unavailable_with_its_reason(self):
+        policy = SystemPolicyDTO(available=False, reason="the store has no code_declared_system_permissions()")
+        assert policy.model_dump() == {"available": False,
+                                       "reason": "the store has no code_declared_system_permissions()"}
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda: SystemPolicyDTO(available=False, reason=None),
+            lambda: SystemPolicyDTO(available=False, reason=""),
+            lambda: SystemPolicyDTO(available=True, reason="stray"),
+            lambda: SystemPolicyDTO(available=True),
+            lambda: SystemPolicyDTO(available=True, reason=None, rogue="drift"),
+            lambda: SystemPolicyDTO(available=True, reason=None, permissions=[]),
+        ],
+        ids=[
+            "unavailable_names_its_reason",
+            "unavailable_reason_not_empty",
+            "available_carries_no_reason",
+            "reason_is_required",
+            "TestSystemPolicyDTO_extra_field_rejected",
+            "permissions_not_served",
+        ],
+    )
+    def test_rejected(self, build):
+        with pytest.raises(ValidationError):
+            build()

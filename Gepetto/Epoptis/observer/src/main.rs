@@ -8,7 +8,9 @@
 //! read listener on `127.0.0.1:<port>` (`serve`; a port in use refuses the
 //! start, exit 1), starts the watches of every configured root (`change`),
 //! rechecks stored source identities, prints timestamped start facts, queues
-//! the initial collection of every target never collected, and then runs:
+//! the initial collection of every target never collected and of the own
+//! database subject (at every unpaused start), starts the relay of the other
+//! instances' database observations (`relay`), and then runs:
 //! hints, coverage, waits, the queue and the collector (`runner`, `collector`)
 //! until Ctrl+C, Ctrl+Break, the console closes or `stop` sets the event; a
 //! running collection is then ended and recorded as interrupted, the listener
@@ -18,10 +20,15 @@
 //! when it is not running, exit 5 when it did not end within [`STOP_WAIT`].
 //! `rebuild-state --config <path> --instance <id>` is the operator verb that
 //! writes a fresh, empty, unpaused generation and exits 0.
-//! `set-schedule --config <path> --instance <id> --guard <world> --environment
+//! `repair-database-schedule --config <path> --instance <id>` replaces an
+//! unloadable `schedule_database.json` by an empty database schedule and exits
+//! 0; a loadable or absent one is left as it is.
+//! `set-schedule --config <path> --instance <id> --guard <world|database> --environment
 //! <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>` sets one
 //! schedule entry and exits 0; an unknown guard, environment (`development`
-//! included) or cadence exits 2.
+//! included) or cadence exits 2; so does `database` for any environment but the
+//! instance's own, and for the own one while database schedules are not
+//! enabled (`control::DATABASE_SCHEDULES_ENABLED`).
 //! An invalid configuration exits 1 before anything is started; a state
 //! directory held by another live Observer exits 3; a state file operation that
 //! fails exits 1. Any other invocation prints the usage line and exits 2.
@@ -44,12 +51,13 @@ use std::time::{Duration, Instant};
 use arc_swap::ArcSwap;
 use epoptis_observer::serve::{self, Identity, Published, Server, Snapshot};
 use epoptis_observer::stop::{StopEvent, Stopped};
-use epoptis_observer::{control, port_contract};
+use epoptis_observer::{control, port_contract, relay};
 
 use epoptis_observer::change::{ChangeSource, RootSet, Timing, configured_roots};
+use epoptis_observer::collector::database::{self, DatabaseCollector, DatabaseSettings, Dispatch};
 use epoptis_observer::collector::{ReporterCollector, Settings, launcher};
 use epoptis_observer::config;
-use epoptis_observer::coordinator::{Coordinator, CoordinatorTiming, FsMutationProbe};
+use epoptis_observer::coordinator::{Collector, Coordinator, CoordinatorTiming, FsMutationProbe};
 use epoptis_observer::runner::Runner;
 use epoptis_observer::schedule::{self, SystemLocalClock};
 use epoptis_observer::state::freshness::FreshnessPolicy;
@@ -79,6 +87,7 @@ enum Verb {
     Run,
     Stop,
     RebuildState,
+    RepairDatabaseSchedule,
     SetSchedule {
         guard: String,
         environment: String,
@@ -117,6 +126,7 @@ fn main() -> ExitCode {
             Verb::Run => run(&config, &instance),
             Verb::Stop => stop(&config, &instance),
             Verb::RebuildState => rebuild_state(&config, &instance),
+            Verb::RepairDatabaseSchedule => repair_database_schedule(&config, &instance),
             Verb::SetSchedule {
                 guard,
                 environment,
@@ -136,9 +146,10 @@ fn main() -> ExitCode {
                  | {NAME} stop --config <path> --instance <id> \
                  | {NAME} control --config <path> --instance <id> --action <status|request_scan|configure_schedule> \
                  [--scope <production|lane_1|lane_2|development|all>] [--mode <normal|recovery>] \
-                 [--cadence <No|Daily|Weekly|Monthly>] [--guard <world>] \
+                 [--cadence <No|Daily|Weekly|Monthly>] [--guard <world|dependency|database>] \
                  | {NAME} rebuild-state --config <path> --instance <id> \
-                 | {NAME} set-schedule --config <path> --instance <id> --guard <world> \
+                 | {NAME} repair-database-schedule --config <path> --instance <id> \
+                 | {NAME} set-schedule --config <path> --instance <id> --guard <world|database> \
                  --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>"
             );
             ExitCode::from(EXIT_USAGE)
@@ -157,7 +168,9 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
     }
     let (verb, rest) = args.split_first()?;
     let (required, optional): (&[&str], &[&str]) = match verb.to_str()? {
-        "run" | "stop" | "rebuild-state" => (&["--config", "--instance"], &[]),
+        "run" | "stop" | "rebuild-state" | "repair-database-schedule" => {
+            (&["--config", "--instance"], &[])
+        }
         "set-schedule" => (
             &[
                 "--config",
@@ -200,6 +213,7 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
         "run" => Verb::Run,
         "stop" => Verb::Stop,
         "rebuild-state" => Verb::RebuildState,
+        "repair-database-schedule" => Verb::RepairDatabaseSchedule,
         "control" => Verb::Control {
             action: values.next()??,
             scope: values.next()?,
@@ -307,6 +321,23 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         .into_iter()
         .filter_map(|(key, root)| root.map(|_| key))
         .collect();
+    let roots = RootSet::new(
+        configured_roots(&config.roots),
+        config
+            .production_context
+            .as_ref()
+            .map(|c| c.tools_root.clone()),
+    );
+    let own = control::own_environment(&roots, &config.launcher_root);
+    // The other instances' own database observations, relayed in memory only
+    // (BL-194 B1-D7): the peers come from the machine file and nowhere else.
+    let (peers, unasked) = relay::peers(&config.peers, &roots);
+    let board = Arc::new(relay::Board::new(
+        own,
+        roots.roots.iter().map(|(key, _)| *key).collect(),
+        peers,
+    ));
+    identity.relay = Some(board.clone());
     let published: Published = Arc::new(ArcSwap::from_pointee(Snapshot {
         projection: store.projection(),
         active: false,
@@ -314,6 +345,7 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         waiting: Vec::new(),
         watch: Default::default(),
         schedule: None,
+        database_schedule: Default::default(),
         published_at: Timestamp::now(),
     }));
     let server = match Server::start(identity.clone(), published.clone()) {
@@ -327,13 +359,6 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         }
     };
 
-    let roots = RootSet::new(
-        configured_roots(&config.roots),
-        config
-            .production_context
-            .as_ref()
-            .map(|c| c.tools_root.clone()),
-    );
     let settings = Settings {
         launcher_root: config.launcher_root.clone(),
         scratch_dir: config.scratch_dir.clone(),
@@ -359,20 +384,29 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     };
     let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".into());
     let collector = ReporterCollector::new(settings.clone());
+    let database_settings = database_settings(&config, &roots, own);
+    let dispatch = Dispatch::new(
+        Box::new(collector),
+        database_settings
+            .clone()
+            .map(|s| Box::new(DatabaseCollector::new(s)) as Box<dyn Collector>),
+    );
     let coordinator = Coordinator::new(
         &host,
         CoordinatorTiming::DEFAULT,
-        Some(Box::new(collector)),
+        Some(Box::new(dispatch)),
         Box::new(probe),
     );
-    let mut runner = Runner::new(store, source, coordinator, Box::new(SystemLocalClock));
+    let mut runner = Runner::new(store, source, coordinator, Box::new(SystemLocalClock))
+        .with_own_environment(own);
     let mut recheck = runner.start_recheck(Timestamp::now());
     recheck.extend(runner.queue_initial_collections(Timestamp::now()));
+    runner.watch_database_files();
 
     event(&format!("{NAME} {VERSION} start"));
     event(&format!("  instance {}", config.instance));
     event(&format!(
-        "  listen   http://{} (GET /health, /current, /batch, /schedule; reads only)",
+        "  listen   http://{} (GET /health, /current, /batch, /schedule, /databases; reads only)",
         server.local_addr()
     ));
     event(&format!(
@@ -445,6 +479,34 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         settings.deadline.as_secs(),
         settings.scratch_dir.display()
     ));
+    event(&match &database_settings {
+        Some(db) => format!(
+            "  database {} -m {} --environment {} (own environment; deadline {} s; {}={}, {}={})",
+            launcher::interpreter(&db.launcher_root).display(),
+            database::MODULE,
+            db.own.as_str(),
+            db.deadline.as_secs(),
+            database::ROOT_VARIABLE,
+            db.bundle_root().display(),
+            database::INSTANCE_DIR_VARIABLE,
+            db.instance_dir.display()
+        ),
+        None if !control::DATABASE_SCANS_ENABLED => {
+            "  database not enabled in this build".to_string()
+        }
+        None => "  database none: this instance's launcher_root is no configured root".to_string(),
+    });
+    for finding in runner.schedule_findings() {
+        event(&format!("  schedule {finding}"));
+    }
+    event(&relay_line(&board, &unasked));
+    let relay = match relay::Relay::start(board.clone(), relay::Settings::DEFAULT) {
+        Ok(relay) => Some(relay),
+        Err(error) => {
+            event(&format!("  relay    not started: {error}"));
+            None
+        }
+    };
     for line in recheck {
         event(&line);
     }
@@ -508,6 +570,13 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
         event(&line);
     }
     published.store(Arc::new(runner.snapshot(Timestamp::now())));
+    if let Some(relay) = relay {
+        if relay.shutdown(serve::SHUTDOWN_WAIT) {
+            event("  relay    stopped");
+        } else {
+            event("  relay    stopped; a request still open ends with the process");
+        }
+    }
     if server.shutdown(serve::SHUTDOWN_WAIT) {
         event("  listen   closed");
     } else {
@@ -520,6 +589,44 @@ fn run(config_path: &Path, instance: &str) -> ExitCode {
     }
     event(&format!("{NAME} shutdown ({reason})"));
     ExitCode::SUCCESS
+}
+
+/// The start fact of the relay: the peers asked, the bounds, the instances
+/// not asked (no environment).
+fn relay_line(board: &relay::Board, unasked: &[String]) -> String {
+    let asked: Vec<String> = board
+        .peers()
+        .iter()
+        .map(|p| {
+            format!(
+                "{} {}:{} ({})",
+                p.instance,
+                port_contract::LOOPBACK,
+                p.port,
+                p.environment.as_str()
+            )
+        })
+        .collect();
+    let mut line = if asked.is_empty() {
+        "  relay    no peer".to_string()
+    } else {
+        format!(
+            "  relay    {} peer(s), GET {} every {} s (at most {} ms, {} KiB; memory only): {}",
+            asked.len(),
+            relay::PEER_TARGET,
+            relay::PEER_INTERVAL.as_secs(),
+            relay::PEER_TIMEOUT.as_millis(),
+            relay::PEER_MAX_BYTES / 1024,
+            asked.join(", ")
+        )
+    };
+    if !unasked.is_empty() {
+        line.push_str(&format!(
+            "; not asked (no environment): {}",
+            unasked.join(", ")
+        ));
+    }
+    line
 }
 
 /// `control`: read the instance's `start_id` with `status`, send one request,
@@ -608,6 +715,71 @@ fn control(
     }
 }
 
+/// The database collector's settings, all from the Observer's own
+/// configuration; `None` without an own environment or while database scans
+/// are not enabled.
+fn database_settings(
+    config: &config::Config,
+    roots: &RootSet,
+    own: Option<epoptis_observer::change::RootKey>,
+) -> Option<DatabaseSettings> {
+    let own = own.filter(|_| control::DATABASE_SCANS_ENABLED)?;
+    let own_root = roots.root(own)?.to_path_buf();
+    let instance_root = config
+        .production_context
+        .as_ref()
+        .map(|c| c.instance_root.as_path());
+    Some(DatabaseSettings {
+        launcher_root: config.launcher_root.clone(),
+        scratch_dir: config.scratch_dir.clone(),
+        own,
+        instance_dir: DatabaseSettings::instance_dir(own, &own_root, instance_root),
+        own_root,
+        machine_config: std::path::absolute(&config.path).unwrap_or_else(|_| config.path.clone()),
+        deadline: database::DEADLINE,
+    })
+}
+
+/// `repair-database-schedule`: replace an unloadable `schedule_database.json`
+/// by an empty database schedule (exit 0); a loadable or absent one is left
+/// as it is (exit 0, nothing written). Exit 3 while an Observer holds the
+/// directory, 1 on a file failure.
+fn repair_database_schedule(config_path: &Path, instance: &str) -> ExitCode {
+    let config = match load_config(config_path, instance) {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    match state::repair_database_schedule(&config.state_dir, &config.instance, Timestamp::now()) {
+        Ok((state::DatabaseScheduleRepair::Nothing { state }, _)) => {
+            event(&format!(
+                "repair-database-schedule {}: {} is {state}; nothing to repair, nothing written",
+                config.state_dir.display(),
+                state::DATABASE_SCHEDULE_FILE
+            ));
+            ExitCode::SUCCESS
+        }
+        Ok((
+            state::DatabaseScheduleRepair::Replaced {
+                reason,
+                bytes,
+                fnv1a64,
+            },
+            _,
+        )) => {
+            event(&format!(
+                "repair-database-schedule {}: {} replaced by an empty database schedule \
+                 (was {} {}; {bytes} bytes, fnv1a64 {fnv1a64})",
+                config.state_dir.display(),
+                state::DATABASE_SCHEDULE_FILE,
+                reason.reason.as_str(),
+                reason.detail
+            ));
+            ExitCode::SUCCESS
+        }
+        Err(error) => state_failure(&error),
+    }
+}
+
 /// `stop`: set the instance's stop event and wait until it is gone.
 fn stop(config_path: &Path, instance: &str) -> ExitCode {
     let config = match load_config(config_path, instance) {
@@ -683,6 +855,12 @@ fn rebuild_state(config_path: &Path, instance: &str) -> ExitCode {
                     state::SCHEDULE_FILE
                 ));
             }
+            if report.database_schedule_reset {
+                event(&format!(
+                    "  schedule {} reset to its default (it was not loadable)",
+                    state::DATABASE_SCHEDULE_FILE
+                ));
+            }
             ExitCode::SUCCESS
         }
         Err(error) => state_failure(&error),
@@ -725,7 +903,23 @@ fn set_schedule(
             config.path.display()
         ));
     }
-    if !worlds().contains(&guard) {
+    if guard == control::DATABASE_GUARD {
+        let roots = RootSet::new(configured_roots(&config.roots), None);
+        let own = control::own_environment(&roots, &config.launcher_root);
+        if own != Some(env) {
+            return refuse(format!(
+                "the {guard} guard schedules only this instance's own environment ({}); \
+                 --environment {environment} is refused",
+                own.map_or("none", RootKey::as_str)
+            ));
+        }
+        if !control::DATABASE_SCHEDULES_ENABLED {
+            return refuse(format!(
+                "{guard} schedules of {environment} are not enabled in this build; \
+                 schedule_database.json is not written"
+            ));
+        }
+    } else if !worlds().contains(&guard) {
         return refuse(format!(
             "--guard {guard:?} is not one of {}",
             worlds().join(", ")
@@ -752,14 +946,24 @@ fn set_schedule(
         Ok(opened) => opened,
         Err(error) => return state_failure(&error),
     };
-    let previous = store.schedule_entry(guard, env.as_str());
+    let database = guard == control::DATABASE_GUARD;
+    let previous = if database {
+        store.database_schedule_entry(guard, env.as_str())
+    } else {
+        store.schedule_entry(guard, env.as_str())
+    };
     let entry = ScheduleEntry {
         cadence,
         last_due: schedule::last_slot(cadence, now, &SystemLocalClock),
         catchup: true,
         ..previous
     };
-    if let Err(error) = store.set_schedule_entry(entry) {
+    let written = if database {
+        store.set_database_schedule_entries(vec![entry])
+    } else {
+        store.set_schedule_entry(entry)
+    };
+    if let Err(error) = written {
         return state_failure(&error);
     }
     let next = schedule::next_slot(cadence, now, &SystemLocalClock)

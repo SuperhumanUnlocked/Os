@@ -189,6 +189,8 @@ no launch-time `--max-model-len` copy.
 - All termination paths MUST produce a WorkerResult (never raise)
 - `client_id` MUST be injected at S1 tool calls, not in LLM messages
 - Write operations MUST poll for approval (AD-3.17), never auto-execute
+- HTTP MUST answer only the local host names: `Gepetto.EC.contracts.local_host.LocalHostGuard` (BL-194 B0-2), the outermost layer: a request whose `Host` host part is not exactly `127.0.0.1`, `localhost` or `[::1]` (case-insensitive, any port) gets 421 `host_not_allowed` (400 `host_invalid` for a missing, repeated or malformed `Host`) before any route runs; no test host is admitted (`EC/bootstrap/tests/test_facts.py` binds this). In-process tests address the app as `http://127.0.0.1`
+- A non-loopback bind (`services.workerbee.host`, e.g. `0.0.0.0` or a LAN address) is accepted by the configuration but serves nothing: a request sent to that address carries it as `Host` and gets 421 `host_not_allowed` from the Host guard. Keep `services.workerbee.host` on loopback (`127.0.0.1`, the default); a client on another machine reaches it through a forwarded local port (for example an SSH tunnel to `127.0.0.1`), so its requests arrive with a local `Host`.
 
 ---
 

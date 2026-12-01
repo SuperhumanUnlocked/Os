@@ -142,6 +142,7 @@ fn committed_store(dir: &std::path::Path) -> Store {
                     source_identity: None,
                     rows: Vec::new(),
                     world_checks: None,
+                    database_rows: Vec::new(),
                 }),
             )
         })
@@ -189,6 +190,7 @@ fn listen(store: &Store) -> (Server, Identity) {
             "CHANGE_HINT",
         )],
         waiting: Vec::new(),
+        database_schedule: Default::default(),
         watch: WatchCounts {
             scopes: 7,
             roots: 1,

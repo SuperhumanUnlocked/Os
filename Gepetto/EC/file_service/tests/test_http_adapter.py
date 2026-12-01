@@ -1506,3 +1506,75 @@ class TestNoPeerFailsClosed:
             "reason": "client address unavailable",
         }
         assert reached == {"allowlist": False, "downstream": False}
+
+
+# ============================================
+# BL-194 B0-2b: Host guard (DNS rebinding)
+# ============================================
+
+_ALLOWED_HOSTS = ["127.0.0.1", "localhost", "[::1]"]
+
+
+class TestHostGuard:
+    """Only the local names 127.0.0.1 / localhost / [::1] reach the Access
+    app: a page that rebinds its own name to 127.0.0.1 is refused before the
+    identity check."""
+
+    def setup_method(self):
+        _setup_http_adapter_case(self)
+
+    def teardown_method(self):
+        _teardown_http_adapter_case(self)
+
+    def _asgi(self, host_headers):
+        """One raw request to the app with exactly ``host_headers`` (the
+        TestClient always adds a Host, so missing/repeated go in raw)."""
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+            "method": "POST", "scheme": "http", "path": "/ops/observer/request-scan",
+            "raw_path": b"/ops/observer/request-scan", "query_string": b"",
+            "root_path": "", "client": TESTCLIENT_ADDR, "server": ("127.0.0.1", 18100),
+            "headers": [(b"host", h.encode("latin-1")) for h in host_headers] + [
+                (b"content-type", b"application/json"),
+                (b"x-access-client-id", b"internal_0")],
+        }
+        asyncio.run(self.app(scope, receive, send))
+        start = next(m for m in sent if m["type"] == "http.response.start")
+        body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+        return start["status"], json.loads(body)
+
+    # The Host table lives once, with the shared guard
+    # (EC/contracts/tests/test_local_host.py); which served apps carry it
+    # outermost is bound in EC/bootstrap/tests/test_facts.py. Here: the Access
+    # app itself, on the operator route a rebinding page aims at.
+    def test_a_foreign_host_never_reaches_the_identity_check(self):
+        status, body = self._asgi(["evil.example:18100"])
+        assert status == 421
+        assert body == {
+            "status": "denied", "reason": "host_not_allowed",
+            "host": "evil.example:18100", "allowed_hosts": _ALLOWED_HOSTS,
+        }
+        # The same request with an allowed Host is admitted: the operator
+        # check, the gate and the executor ran (the body {} is refused by the
+        # executor, nothing is executed).
+        status, body = self._asgi(["127.0.0.1:18100"])
+        assert status == 200, body
+        assert (body["status"], body["failure"]) == ("refused", "observer_request_invalid")
+
+    @pytest.mark.parametrize("host", _ALLOWED_HOSTS)
+    def test_an_allowed_host_reaches_a_normal_route_as_before(self, host):
+        client = TestClient(self.app, client=TESTCLIENT_ADDR, base_url=f"http://{host}:18100")
+        response = client.post(
+            "/access_read_preview",
+            json={"client_id": "internal_2", "path": "test.txt", "lines": 10},
+        )
+        assert response.status_code == 200, response.text
+        assert "Line 1" in response.json()["content"]

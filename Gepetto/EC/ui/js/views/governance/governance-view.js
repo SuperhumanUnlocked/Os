@@ -56,16 +56,11 @@ export const GRANT_MODE_LABELS = {
   confirmation: 'Confirmation',
 };
 
-// Clusters whose routes run only under `auto` (S1
-// answers any other mode with 409 unsupported_action), so Governance offers
-// only that mode for them.
-export const AUTO_ONLY_CLUSTERS = Object.freeze(['observer_control']);
-
 /**
  * The grant-mode options of one select: [mode, disabled]. `''` is "Not
- * granted". An auto-only cluster offers '' and 'auto'; a current mode outside
- * that (set before this rule) is still shown, disabled, so the select says
- * what holds.
+ * granted", then every mode of the grant vocabulary, none disabled. A
+ * system-managed cluster (MK system_permissions, e.g. `observer_control`) is
+ * not in the vocabulary (the gate omits it), so it never gets a select.
  *
  * @param {string} cluster
  * @param {string[]} modes  the grant vocabulary's modes
@@ -73,11 +68,7 @@ export const AUTO_ONLY_CLUSTERS = Object.freeze(['observer_control']);
  * @returns {Array<[string, boolean]>}
  */
 export function grantModeOptions(cluster, modes, current = '') {
-  const all = ['', ...(modes || [])];
-  if (!AUTO_ONLY_CLUSTERS.includes(cluster)) return all.map((mode) => [mode, false]);
-  const offered = all.filter((mode) => mode === '' || mode === 'auto').map((mode) => [mode, false]);
-  if (current && !offered.some(([mode]) => mode === current)) offered.push([current, true]);
-  return offered;
+  return ['', ...(modes || [])].map((mode) => [mode, false]);
 }
 
 export function grantModeHelp(ttl) {

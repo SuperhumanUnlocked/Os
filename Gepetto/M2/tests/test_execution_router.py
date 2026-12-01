@@ -119,7 +119,7 @@ def client():
     )
     mock_store.get_running_heavy_instance.return_value = _ri_worker()
     with patch("Gepetto.M2.service._get_fresh_store", return_value=mock_store):
-        yield TestClient(app)
+        yield TestClient(app, base_url="http://127.0.0.1")
 
 
 # ============================================================================
@@ -684,9 +684,39 @@ class TestWorkerProjectionPerTask:
         assert decision.target == "s5"
         return decision.bundle["permissions"]["allowed_tools"]
 
-    def test_full_grant_is_the_whole_worker_channel(self, governance):
+    def test_full_grant_is_the_whole_worker_channel(self, governance, monkeypatch):
+        """Also BL-194 B0-2a: the projection this route builds holds the MK
+        system-permission declaration (through the store it is given), so a
+        stored auto Observer entry of the Worker -- written directly, no
+        production path writes one -- projects no Observer action."""
+        import sqlite3
+        from contextlib import closing
+
         from Gepetto.M2 import service
-        assert self._bundle_tools() == service.worker_channel_tools()
+        from Gepetto.M2.policy.capability_gate import CapabilityProjection
+        from Gepetto.MK.governance.models import grants_to_json
+
+        built = []
+
+        class _Recording(CapabilityProjection):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                built.append(self)
+
+        monkeypatch.setattr(service, "CapabilityProjection", _Recording)
+        with closing(sqlite3.connect(governance.db_path)) as conn:
+            conn.execute("UPDATE clients SET grants = ? WHERE client_id = 'internal_2'", (grants_to_json({
+                "file_access": {"read": "auto", "write": "confirmation"},
+                "observer_control": {"request_scan": "auto", "configure_schedule": "auto"},
+            }),))
+            conn.commit()
+        tools = self._bundle_tools()
+        assert tools == service.worker_channel_tools()
+        [projection] = built
+        assert projection.system_policy_reason is None
+        assert dict(projection.system_grants["observer_control"].kinds) == {
+            "request_scan": "auto", "configure_schedule": "auto"}
+        assert {"observer_request_scan", "observer_configure_schedule"}.isdisjoint(tools)
 
     def test_revoked_grant_leaves_the_next_task(self, governance):
         first = self._bundle_tools()

@@ -238,3 +238,40 @@ def test_the_observer_port_offset_is_the_observer_s_port_contract():
     ).read_text(encoding="utf-8")
     declared = re.findall(r"pub const OS_PORT_OFFSET: u16 = (\d+);", rust)
     assert declared == [str(EPOPTIS_PORT_OFFSET)]
+
+
+def _served_apps() -> list[tuple[str, str]]:
+    """(identity, "module:attr") of every HTTP app the campaign launches, read
+    from SERVICE_FACTS: a `-m uvicorn <module:attr>` launch serves its first
+    argument; any other Python-module launch serves that module's `app`
+    (`uvicorn.run(app)` / `"<module>:app"` in each `__main__`)."""
+    served = []
+    for item in SERVICE_FACTS:
+        if item.launch.kind is not LaunchKind.PYTHON_MODULE:
+            continue
+        target = item.launch.args[0] if item.launch.target == "uvicorn" else f"{item.launch.target}:app"
+        served.append((item.identity, target))
+    return served
+
+
+def test_every_served_app_has_the_local_host_guard_outermost():
+    """BL-194 B0-2: each HTTP app the campaign serves refuses a foreign Host
+    before any other layer, with no test host. Derived from the service
+    table, so a new HTTP service, or a middleware added after the guard,
+    fails here."""
+    import importlib
+
+    from starlette.applications import Starlette
+
+    from Gepetto.EC.contracts.local_host import LocalHostGuard
+
+    served = _served_apps()
+    assert served, "SERVICE_FACTS launches no Python HTTP service"
+    for identity, target in served:
+        module, attr = target.split(":")
+        app = getattr(importlib.import_module(module), attr)
+        assert isinstance(app, Starlette), (identity, target)
+        first = app.user_middleware[0] if app.user_middleware else None
+        assert first is not None and first.cls is LocalHostGuard, (identity, target)
+        assert (first.args, first.kwargs) == ((), {}), (identity, target, first.kwargs)
+        assert sum(m.cls is LocalHostGuard for m in app.user_middleware) == 1, (identity, target)

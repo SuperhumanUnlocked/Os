@@ -40,6 +40,7 @@ from .models import (
     GrantsParseError,
     parse_grants,
 )
+from .system_permissions import SYSTEM_PERMISSIONS, SystemPermission
 
 logger = logging.getLogger(__name__)
 
@@ -227,6 +228,17 @@ class MKStore:
                 "ORDER BY client_id, binding_kind, binding_value"
             ).fetchall()
         return [_row_to_binding(row) for row in rows]
+
+    def code_declared_system_permissions(self) -> tuple[SystemPermission, ...]:
+        """The system permissions as CODE declares them
+        (``system_permissions.SYSTEM_PERMISSIONS``), never stored data: no
+        database read, the same value for every store. ``system_permissions``
+        stays their only source; this accessor only hands the declaration to
+        a reader that holds a store (the M2 capability gate), so no
+        consumer outside MK imports it. Deeply immutable: a tuple of frozen
+        ``SystemPermission`` whose ``kinds`` are read-only mappings of
+        strings."""
+        return SYSTEM_PERMISSIONS
 
     def list_raw_grants(self) -> Optional[list[tuple[str, Optional[str]]]]:
         """``(client_id, grants text)`` per client exactly as stored, sorted

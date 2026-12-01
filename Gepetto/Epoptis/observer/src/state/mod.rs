@@ -1,8 +1,11 @@
 //! The Observer's durable current state.
 //!
-//! A state directory holds exactly two files, `current.json` (one complete
-//! generation, [`model::Current`]) and `schedule.json` ([`model::Schedule`]).
-//! [`Store`] is their single writer:
+//! A state directory holds `current.json` (one complete generation,
+//! [`model::Current`]), `schedule.json` (the Dependency schedule,
+//! [`model::Schedule`]) and, once a database schedule was set,
+//! `schedule_database.json` (the database schedule, the same shape; PL ruling
+//! 2026-11-30: `schedule.json` never holds a database entry, because an
+//! Observer of v1.8.0 loops on one). [`Store`] is their single writer:
 //!
 //! - **Commit.** The next document is written to a temporary file in the same
 //!   directory (`.<name>.<pid>.<nanos>.tmp`), flushed to disk
@@ -25,6 +28,12 @@
 //!   schema ([`model::READABLE_SCHEMA_VERSIONS`]) is no pause: it is read as it
 //!   is and written in this build's schema by the next commit. A paused store refuses every write;
 //!   only [`rebuild_state`] clears a pause.
+//! - **The database schedule** never pauses the store: an unloadable
+//!   `schedule_database.json` (not JSON, an unknown schema, another instance,
+//!   a failed check) only disables database schedules
+//!   ([`DatabaseSchedule::Unloadable`]); it is left byte for byte until
+//!   [`repair_database_schedule`] (or `rebuild-state`) replaces it. An absent
+//!   file is no schedule and is not created until one is set.
 
 pub mod batch;
 mod fault;
@@ -59,6 +68,7 @@ use crate::timestamp::Timestamp;
 
 pub const CURRENT_FILE: &str = "current.json";
 pub const SCHEDULE_FILE: &str = "schedule.json";
+pub const DATABASE_SCHEDULE_FILE: &str = "schedule_database.json";
 /// A replace refused because another process has the target open without
 /// delete sharing (a reader, a virus scanner) is retried this often.
 const REPLACE_ATTEMPTS: u32 = 20;
@@ -73,6 +83,47 @@ pub struct Projection {
     pub schedule: Option<Schedule>,
     /// A durable pause (in `current`) or an in-memory one (file not loadable).
     pub pause: Option<Pause>,
+    /// `schedule_database.json`; never a pause.
+    pub database_schedule: DatabaseSchedule,
+}
+
+/// The state of `schedule_database.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DatabaseSchedule {
+    /// No file: no database schedule (written at the first set).
+    Absent,
+    Loaded(Schedule),
+    /// Not loadable: database schedules are disabled until it is repaired.
+    Unloadable(Pause),
+}
+
+impl DatabaseSchedule {
+    /// The entries in force (none when absent or unloadable).
+    pub fn entries(&self) -> &[ScheduleEntry] {
+        match self {
+            Self::Loaded(schedule) => &schedule.entries,
+            Self::Absent | Self::Unloadable(_) => &[],
+        }
+    }
+
+    /// `ABSENT`, `LOADED` or `UNLOADABLE`.
+    pub fn state(&self) -> &'static str {
+        match self {
+            Self::Absent => "ABSENT",
+            Self::Loaded(_) => "LOADED",
+            Self::Unloadable(_) => "UNLOADABLE",
+        }
+    }
+
+    fn read(dir: &Path, instance: &str, now: Timestamp) -> Result<Self, StoreError> {
+        Ok(
+            match read_document::<Schedule>(dir, DATABASE_SCHEDULE_FILE, instance, now)? {
+                Loaded::Absent => Self::Absent,
+                Loaded::Valid(schedule) => Self::Loaded(schedule),
+                Loaded::Paused(pause) => Self::Unloadable(pause),
+            },
+        )
+    }
 }
 
 /// What [`Store::open`] did besides loading.
@@ -90,6 +141,9 @@ pub enum StoreError {
     Locked { dir: PathBuf, name: String },
     /// A transition was refused; nothing was committed.
     Refused(BatchRefusal),
+    /// `schedule_database.json` is not loadable: database schedules are
+    /// disabled; nothing was written.
+    DatabaseScheduleUnloadable(String),
     /// A file operation failed; nothing was committed.
     Io {
         action: &'static str,
@@ -107,6 +161,11 @@ impl fmt::Display for StoreError {
                 dir.display()
             ),
             Self::Refused(refusal) => write!(f, "observer state refused: {refusal}"),
+            Self::DatabaseScheduleUnloadable(detail) => write!(
+                f,
+                "observer state refused: {detail}; database schedules are disabled until \
+                 `repair-database-schedule` (or `rebuild-state`) replaces the file"
+            ),
             Self::Io {
                 action,
                 path,
@@ -155,6 +214,7 @@ impl Store {
                 Loaded::Valid(schedule) => (Some(schedule), None),
                 Loaded::Paused(pause) => (None, Some(pause)),
             };
+        let database_schedule = DatabaseSchedule::read(dir, instance, now)?;
         let store = Self {
             dir: dir.to_path_buf(),
             instance: instance.to_string(),
@@ -163,6 +223,7 @@ impl Store {
                 current: None,
                 schedule: None,
                 pause: None,
+                database_schedule,
             }),
             _lock: lock,
         };
@@ -318,6 +379,69 @@ impl Store {
             .unwrap_or_else(|| ScheduleEntry::default_for(guard_id, physical_environment_id))
     }
 
+    /// The database schedule entry of one (guard, physical environment) from
+    /// `schedule_database.json`; default `No` (also when absent or unloadable).
+    pub fn database_schedule_entry(
+        &self,
+        guard_id: &str,
+        physical_environment_id: &str,
+    ) -> ScheduleEntry {
+        self.projection()
+            .database_schedule
+            .entries()
+            .iter()
+            .find(|entry| {
+                entry.guard_id == guard_id
+                    && entry.physical_environment_id == physical_environment_id
+            })
+            .cloned()
+            .unwrap_or_else(|| ScheduleEntry::default_for(guard_id, physical_environment_id))
+    }
+
+    /// Replace (or add) database schedule entries in one
+    /// `schedule_database.json` commit (created by the first). Refused while
+    /// the store is paused, and while the file is unloadable (it stays as it
+    /// is). Only `database` entries are taken: `schedule.json` is never written
+    /// here and this file never receives another guard.
+    pub fn set_database_schedule_entries(
+        &mut self,
+        entries: Vec<ScheduleEntry>,
+    ) -> Result<Arc<Projection>, StoreError> {
+        let projection = self.projection();
+        if let Some(pause) = &projection.pause {
+            return Err(StoreError::Refused(BatchRefusal::Paused(pause.reason)));
+        }
+        let mut next = match &projection.database_schedule {
+            DatabaseSchedule::Loaded(schedule) => schedule.clone(),
+            DatabaseSchedule::Absent => Schedule::empty(&self.instance),
+            DatabaseSchedule::Unloadable(pause) => {
+                return Err(StoreError::DatabaseScheduleUnloadable(pause.detail.clone()));
+            }
+        };
+        for entry in entries {
+            assert_eq!(
+                entry.guard_id,
+                model::DATABASE_GUARD,
+                "schedule_database.json takes database entries only"
+            );
+            next.entries.retain(|known| {
+                (&known.guard_id, &known.physical_environment_id)
+                    != (&entry.guard_id, &entry.physical_environment_id)
+            });
+            next.entries.push(entry);
+        }
+        next.entries.sort_by(|a, b| {
+            (&a.guard_id, &a.physical_environment_id)
+                .cmp(&(&b.guard_id, &b.physical_environment_id))
+        });
+        next.writer = model::Writer::this_build();
+        self.write(DATABASE_SCHEDULE_FILE, &next, "database_schedule")?;
+        let mut published = (*self.projection()).clone();
+        published.database_schedule = DatabaseSchedule::Loaded(next);
+        self.projection.store(Arc::new(published));
+        Ok(self.projection())
+    }
+
     /// Replace (or add) one schedule entry and commit `schedule.json`.
     pub fn set_schedule_entry(
         &mut self,
@@ -340,6 +464,11 @@ impl Store {
             .clone()
             .expect("an unpaused store has a schedule");
         for entry in entries {
+            assert_ne!(
+                entry.guard_id,
+                model::DATABASE_GUARD,
+                "schedule.json never takes a database entry (schedule_database.json does)"
+            );
             next.entries.retain(|known| {
                 (&known.guard_id, &known.physical_environment_id)
                     != (&entry.guard_id, &entry.physical_environment_id)
@@ -389,10 +518,12 @@ impl Store {
     }
 
     fn publish(&self, current: Option<Current>, schedule: Option<Schedule>, pause: Option<Pause>) {
+        let database_schedule = self.projection.load().database_schedule.clone();
         self.projection.store(Arc::new(Projection {
             current,
             schedule,
             pause,
+            database_schedule,
         }));
     }
 }
@@ -405,6 +536,9 @@ pub struct RebuildReport {
     pub cleared: Option<Pause>,
     /// True when `schedule.json` was not loadable and was reset to its default.
     pub schedule_reset: bool,
+    /// True when `schedule_database.json` was not loadable and was reset to
+    /// its default (a loadable or absent one is left byte for byte).
+    pub database_schedule_reset: bool,
     pub removed_temporaries: Vec<String>,
 }
 
@@ -432,7 +566,13 @@ impl Store {
                 Loaded::Valid(schedule) => schedule,
                 Loaded::Absent | Loaded::Paused(_) => Schedule::empty(&self.instance),
             };
-        self.publish(Some(fresh), Some(schedule), None);
+        let database_schedule = DatabaseSchedule::read(&self.dir, &self.instance, now)?;
+        self.projection.store(Arc::new(Projection {
+            current: Some(fresh),
+            schedule: Some(schedule),
+            pause: None,
+            database_schedule,
+        }));
         Ok(report)
     }
 }
@@ -472,6 +612,21 @@ fn rebuild_locked(
         )
         .map_err(io(SCHEDULE_FILE))?;
     }
+    // The database schedule follows the same rule: replaced only when it is
+    // not loadable; loadable or absent, it is left byte for byte.
+    let database_schedule_reset = matches!(
+        DatabaseSchedule::read(dir, instance, now)?,
+        DatabaseSchedule::Unloadable(_)
+    );
+    if database_schedule_reset {
+        write_atomic(
+            dir,
+            DATABASE_SCHEDULE_FILE,
+            &encode(&Schedule::empty(instance)),
+            "rebuild",
+        )
+        .map_err(io(DATABASE_SCHEDULE_FILE))?;
+    }
     let fresh = batch::rebuilt(instance, previous, now);
     write_atomic(dir, CURRENT_FILE, &encode(&fresh), "rebuild").map_err(io(CURRENT_FILE))?;
     Ok((
@@ -479,9 +634,77 @@ fn rebuild_locked(
             generation: fresh.generation,
             cleared: current_pause.or(schedule_pause),
             schedule_reset,
+            database_schedule_reset,
             removed_temporaries,
         },
         fresh,
+    ))
+}
+
+/// What `repair-database-schedule` did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DatabaseScheduleRepair {
+    /// The file was loadable or absent: nothing was written.
+    Nothing { state: &'static str },
+    /// The unloadable file (its reason, size and FNV-1a 64) was replaced by an
+    /// empty database schedule of this instance.
+    Replaced {
+        reason: Pause,
+        bytes: u64,
+        fnv1a64: String,
+    },
+}
+
+/// The operator verb that repairs an unloadable `schedule_database.json`
+/// without a hand edit: it is replaced (atomically) by an empty database
+/// schedule of this instance; a loadable or absent file is left as it is.
+/// Nothing else in the directory is touched. Refused while an Observer holds
+/// the directory.
+pub fn repair_database_schedule(
+    dir: &Path,
+    instance: &str,
+    now: Timestamp,
+) -> Result<(DatabaseScheduleRepair, Vec<String>), StoreError> {
+    let _lock = take(dir)?;
+    let removed = remove_temporaries(dir)?;
+    let reason = match DatabaseSchedule::read(dir, instance, now)? {
+        DatabaseSchedule::Unloadable(pause) => pause,
+        state => {
+            return Ok((
+                DatabaseScheduleRepair::Nothing {
+                    state: state.state(),
+                },
+                removed,
+            ));
+        }
+    };
+    let path = dir.join(DATABASE_SCHEDULE_FILE);
+    let old = std::fs::read(&path).map_err(|error| StoreError::Io {
+        action: "read",
+        path: path.clone(),
+        error,
+    })?;
+    write_atomic(
+        dir,
+        DATABASE_SCHEDULE_FILE,
+        &encode(&Schedule::empty(instance)),
+        "repair",
+    )
+    .map_err(|(action, error)| StoreError::Io {
+        action,
+        path,
+        error,
+    })?;
+    Ok((
+        DatabaseScheduleRepair::Replaced {
+            reason,
+            bytes: old.len() as u64,
+            fnv1a64: format!(
+                "{:016x}",
+                crate::change::identity::fnv1a(crate::change::identity::FNV_OFFSET, &old)
+            ),
+        },
+        removed,
     ))
 }
 
@@ -614,7 +837,7 @@ fn encode<T: Serialize>(document: &T) -> Vec<u8> {
 }
 
 fn is_temporary(name: &str) -> bool {
-    [CURRENT_FILE, SCHEDULE_FILE]
+    [CURRENT_FILE, SCHEDULE_FILE, DATABASE_SCHEDULE_FILE]
         .iter()
         .any(|target| name.starts_with(&format!(".{target}.")) && name.ends_with(".tmp"))
 }

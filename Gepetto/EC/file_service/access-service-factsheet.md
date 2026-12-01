@@ -135,7 +135,7 @@ Refusal bodies are fixed (`{"error":"unauthorized"|"forbidden"|"not_found"|"meth
 | `/ops/sessions/requests/approve` | POST | Ops authz | Approve session request → create session |
 | `/ops/sessions/requests/deny` | POST | Ops authz | Deny session request |
 | `/ops/sessions/self/poll` | GET | **Worker-self** (worker_authorized, NOT Ops authz) | Worker polls its OWN read-session status; anchor server-derived (Anti-IDOR) |
-| `/ops/clients` | GET | Ops authz | List every slot row in `governance.db` (reserved/empty ones included) with its grants, plus the grant vocabulary (declared clusters/kinds, modes) and the session TTL |
+| `/ops/clients` | GET | Ops authz | List every slot row in `governance.db` (reserved/empty ones included) with its grants, plus the grant vocabulary (declared clusters/kinds, modes), the session TTL and `system_policy` (BL-194 B0-3: the gate's system policy state `{available, reason}`, read only; see Observer control, Permission) |
 | `/ops/clients/{slot_id}/grants` | PUT | Ops authz | Set one grant `{cluster, kind, mode}` (400 on an undeclared pair or unknown mode) |
 | `/ops/clients/{slot_id}/grants/{cluster}/{kind}` | DELETE | Ops authz | Revoke one grant (idempotent; every slot's grants are revocable, `internal_0` included) |
 | `/ops/clients/{slot_id}/workspace_root` | PUT | Ops authz | Change per-client workspace root |
@@ -343,7 +343,7 @@ There is a single decision path (the gate) and a single execution seam (the `fil
 
 ### Governed Observer actions: `observer_control` (BL-192 AP-6b)
 
-The Os page reaches the Observer only through S1, never through `/m2` and never browser → Observer: operator route → capability gate with the MK grant → the `observer_control` executor → the Observer's control pipe.
+The Os page reaches the Observer only through S1, never through `/m2` and never browser → Observer: operator route → capability gate with the MK system permission → the `observer_control` executor → the Observer's control pipe.
 
 - **Routes** (`adapters/http_endpoints_ops_observer.py`, mounted in both HTTP apps):
   - `POST /ops/observer/request-scan`, body `{scope, mode}`;
@@ -361,7 +361,8 @@ The Os page reaches the Observer only through S1, never through `/m2` and never 
 
 - **Composition** (`adapters/http_adapter.compose_http_router`): the HTTP composition registers the executor (Caddy port from the typed config) and injects its kinds (`ACTION_KINDS`: one kind per action, `request_scan` and `configure_schedule`) through `OperationRouter.compose(..., extra_action_kinds=)`. The MCP composition gets neither, so MCP decides these actions `unknown_action`.
 - **Exposure:** the catalog entries are on no channel (MCP and Worker: `not-exposed`) and have no fileops route; HTTP exposure is `operator-route`.
-- **Grant:** `internal_0` holds `observer_control` `{request_scan: auto, configure_schedule: auto}`: in a new database by the seed and the authz manifest, in an existing one by an operator grant. The Governance view renders the cluster from `grant_vocabulary` like `file_access`. A mode other than `auto` is refused by the generic route (`unsupported_action`, 409).
+- **Permission:** `observer_control` is an MK system permission (BL-194): `internal_0` may run `request_scan` and `configure_schedule` (`auto`) on the HTTP channel. The gate decides from the MK declaration only. A stored `clients.grants` entry, such as the one the seed still writes, neither allows nor denies. The cluster is not in `grant_vocabulary`, so `/ops/clients` grant writes for it answer 400 `undeclared_cluster`.
+- **Served policy state** (BL-194 B0-3): GET `/ops/clients` carries `system_policy` (`SystemPolicyDTO`, `dtos/ui/governance.py`): `{available, reason}` only, filled from `OperationRouter.system_policy()` (the gate's own state, no store read). Available: `reason` `null` (`tests/test_observer_control_governed.py` `test_ops_clients_serves_the_system_policy_of_the_mk_declaration`). Unreadable or invalid declaration (an empty one included): `available` false, `reason` the gate's failed check (the text it logs at composition); the DTO refuses any other combination and any extra field (`test_ops_clients_shows_the_fail_closed_policy_with_the_gate_reason`, `tests/test_dtos_ui_governance_responses.py` `TestSystemPolicyDTO`). The system-managed clusters are not served; internal system permissions are displayed nowhere. The one reader is the Os Actions bell (the UI's status summary), which warns while it is unavailable. `grant_vocabulary` never carries a system cluster: the gate builds it from `grantable_clusters()` (pinned by `test_the_operator_permission_is_policy_not_grant_vocabulary` and the HTTP body checks here, and `M2/policy/tests/test_capability_gate.py`). `clients[].grants` stays the raw stored row (an inert `observer_control` entry included); the UI renders grant groups from `grant_vocabulary` only. `internal_0` is served `visible_in_ui: false`.
 
 **The executor** (`observer_control_executor.py`, `ObserverControlExecutor`):
 
@@ -408,6 +409,7 @@ The Os page reaches the Observer only through S1, never through `/m2` and never 
 - `GovernanceTooling` MUST be the sole writer to `governance.db`; all other code (including S1) reads via `MKStore`
 - Audit log MUST be append-only; MCP MUST NOT write to stdout
 - The `--http` origin MUST serve only `external_3`, admit only `/mcp`, and pass a request on only with a verified Access assertion for the configured principal and a resolving `external_3` binding, checked on every request; every start refusal MUST precede the bind
+- HTTP MUST answer only the local host names (BL-194 B0-2, DNS rebinding): `LocalHostGuard`, the one implementation in `Gepetto.EC.contracts.local_host` that Router, Workerbee and M2 apply too, is the outermost layer of the module-level `app` and admits a request only when the host part of its single `Host` header is exactly `127.0.0.1`, `localhost` or `[::1]` (case-insensitive, any port). A foreign name gets 421 `{"status": "denied", "reason": "host_not_allowed", "host": <received>, "allowed_hosts": ["127.0.0.1", "localhost", "[::1]"]}`; a missing, repeated or malformed `Host` gets 400 with reason `host_invalid`. Every path is guarded, `/health` included. The names are a constant (`ALLOWED_HOST_NAMES`), with no configuration. Only the in-process test factory `create_app()` also admits the FastAPI TestClient host `testserver` (`test_host=TEST_CLIENT_HOST`); it is never listed and never served on a socket
 - HTTP MUST enforce IP allowlist; non-whitelisted IPs = 403
 - A request whose peer address cannot be resolved MUST be denied 403 (`{"status": "denied", "reason": "client address unavailable"}`) — an unidentifiable peer cannot be on an allowlist, so it is refused rather than allowed or raised on. Both the module-level middleware and the one `create_app()` installs enforce this identically; `/health` is the only path either lets past unchecked
 - Ops endpoints MUST verify governance_authorized (Layer 3 in `extract_and_validate_ops_client`)
@@ -489,7 +491,7 @@ Gepetto/EC/file_service/                # S1: File Operations
 │   └── http_endpoints_ops_observer.py  # /ops/observer/* (2 endpoints: request-scan, configure-schedule; BL-192 AP-6b)
 ├── dtos/
 │   └── ui/
-│       ├── governance.py               # GovernanceClientDTO + GrantVocabularyDTO + GrantChangeEcho + response wrappers for /ops/clients/*
+│       ├── governance.py               # GovernanceClientDTO + GrantVocabularyDTO + SystemPolicyDTO + GrantChangeEcho + response wrappers for /ops/clients/*
 │       ├── observer.py                 # ObserverActionResponse for /ops/observer/*
 │       └── sessions.py                 # PendingRequestDTO + ActiveSessionDTO + 11 response wrappers for /ops/pending/* and /ops/sessions/*
 ├── config/

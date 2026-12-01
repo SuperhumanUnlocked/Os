@@ -179,4 +179,11 @@ export class ObserverClient {
 
   /** GET /schedule (optionally filtered by guard / physical_id). */
   schedule(filters = {}) { return this._read('/schedule', { guard: filters.guard, physical_id: filters.physical_id }); }
+
+  /**
+   * GET /databases (BL-194 B1-7): the own database subject beside the ones the
+   * Observer relays from the other instances. An older Observer answers 404
+   * (a rejection with `.status` 404).
+   */
+  databases() { return this._read('/databases', {}); }
 }

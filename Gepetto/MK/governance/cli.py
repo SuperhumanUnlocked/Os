@@ -41,6 +41,7 @@ from Gepetto.MK.governance.authz_manifest import (
     SlotState,
     classify_grant_slots,
     load_manifest,
+    refuse_system_grants,
     select_grant_targets,
 )
 from Gepetto.MK.governance.identity import BindingKind, BindingSpec, ClientKind
@@ -383,7 +384,9 @@ def cmd_inspect_schema(
 def _print_grant_check(manifest: dict, db_path: Path, *, reset: bool) -> None:
     """``--check`` view of F165-01: each manifest role's pre-run slot state,
     whether it would receive the manifest grants, and the grant intents.
-    Read-only; a missing DB means every role is absent (a target)."""
+    Read-only; a missing DB means every role is absent (a target). A role grant
+    of a system cluster is refused (``SystemClusterRefused``), as apply refuses it."""
+    refuse_system_grants(manifest, operation="apply-topology --check")
     if db_path.exists():
         slots = classify_grant_slots(manifest, MKStore(db_path))
         states = {cid: slot.state for cid, slot in slots.items()}
