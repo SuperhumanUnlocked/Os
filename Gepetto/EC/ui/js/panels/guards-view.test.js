@@ -475,7 +475,8 @@ test('rowless subject: one row from its own facts, its status from its conformit
   const seed = m.listRows(rowless('cargo-world-seed', { conformity: 'CONFORMS', declared: fact(long) }), ['lane_1'])[0];
   assert.equal(seed.full, `Declared: ${long}`, 'the whole long text stays available');
   assert.equal(m.isIssue(seed), false, 'a CONFORMS crate stock is no issue');
-  assert.deepEqual(m.GUARDS.map((g) => [g.id, g.title]), [['dependency', 'Dependency Guard']], 'one Guard today');
+  assert.deepEqual(m.GUARDS.map((g) => [g.id, g.title]), [['dependency', 'Dependency Guard'], ['database', 'Database Guard']],
+    'the two Guards (BL-194 B1-5)');
 });
 
 // --- actions -----------------------------------------------------------------------
@@ -839,7 +840,7 @@ test('navigation back to Observer Guards opens its entry level', async () => {
   view.dispose();
 });
 
-test('entry level: "Epoptis Observer", the Observer badge and one Dependency Guard tile with the page\'s line states', async () => {
+test('entry level: "Epoptis Observer", the Observer badge and the Dependency Guard tile with the page\'s line states', async () => {
   const { GUARDS_TITLE } = await viewModule;
   assert.equal(GUARDS_TITLE, 'Epoptis Observer');
   const { view, root, platform, client } = await openView(ready());
@@ -850,7 +851,7 @@ test('entry level: "Epoptis Observer", the Observer badge and one Dependency Gua
   const head = all(entry, (n) => hasClass(n, 'guards-head'))[0];
   assert.deepEqual(head.children.map((c) => c.textContent), ['Epoptis Observer', 'Observer Ready']);
   const tiles = all(entry, (n) => n.attributes['data-guard']);
-  assert.equal(tiles.length, 1, 'one tile per Guard, no placeholder');
+  assert.deepEqual(tiles.map((t) => t.attributes['data-guard']), ['dependency', 'database'], 'one tile per Guard, no placeholder');
   assert.deepEqual([tiles[0].tagName, tiles[0].attributes.type, hasClass(tiles[0], 'os-card-button')],
     ['BUTTON', 'button', true], 'the tile is one control');
   assert.equal(all(tiles[0], (n) => hasClass(n, 'os-card-title'))[0].textContent, 'Dependency Guard');
@@ -865,7 +866,7 @@ test('entry level: "Epoptis Observer", the Observer badge and one Dependency Gua
   assert.ok(!/Last updated/.test(entry.textContent), 'no single Last updated');
   assert.ok(!/not verifiable|MainHost|MAINHOST|last checked/i.test(entry.textContent),
     'no not-verifiable count, no host text, no "last checked"');
-  assert.equal(buttons(entry).length, 1, 'no actions or filters on the entry level');
+  assert.equal(buttons(entry).length, 2, 'no actions or filters on the entry level: the two tiles only');
 
   enter(root);
   assert.equal(view.getLevel(), 'dependency');
@@ -1145,6 +1146,476 @@ test('Dependency Guard: an unavailable Observer keeps the page with its cause an
   assert.equal(root.children.length, 0);
 });
 
+// --- the Database Guard (BL-194 B1-5, WO-UI-C) ---------------------------------------
+// Fixtures from the documented contract: Observer FACT_SHEET `database_rows[]`
+// (the merged per-role rows of the result document of database_reporting).
+
+const dbModelModule = load('views/guards/database-model.js');
+const dbViewModule = load('views/guards/database-view.js');
+
+const DB_NOW = Date.parse('2026-12-01T08:00:00.000Z');
+
+function dbRow(role, extra = {}) {
+  return {
+    role, path: `D:\\Gepetto_Os\\Gepetto\\var\\data\\${role}\\${role}.db`, presence: 'EXPECTED_PRESENT',
+    identity: { volume: 2175232, file_id: 844424930131969, size: 98304, modified_ns: 1796000000000000000 },
+    binding: 'lane_1|sha256:c5d7fc9e|D:\\Gepetto_Os\\Gepetto\\var\\data|D:\\Gepetto_Os\\Gepetto\\var\\data|development|',
+    observed_at: '2026-11-30T20:06:39.007Z', freshness: 'FRESH', historical: false, conformity: 'CONFORMS',
+    schema: { conformity: 'conforming', unknown: null, declared_version: 7, observed_version: 7, version: 'equal',
+      compared_to_version: 7, identity: 'ok', differences: [], truncated: 0 },
+    reference: { status: 'not_declared', unknown: null, binding_differences: [], missing_keys: [], extra_keys: [],
+      changed_keys: [], truncated: 0 },
+    backup: { policy: 'not_declared',
+      locations: [{ kind: 'database_snapshot', state: 'present', count: 3, newest_time: '2026-11-29T20:00:00.000Z' }],
+      adjuncts_not_covered: [], retained_generations: 0, foreign: [] },
+    health: { reachable: true, readable: true }, extraction_truncated: false, error: null,
+    ...extra,
+  };
+}
+
+/** The four stores of Lane 1: conforming, deviation, informational reference, missing file. */
+function dbRows() {
+  return [
+    dbRow('access', { backup: { policy: 'not_declared', locations: [{ kind: 'database_snapshot', state: 'absent', count: 0,
+      newest_time: null }], adjuncts_not_covered: ['pending_payloads'], retained_generations: 0, foreign: [] } }),
+    dbRow('assessment', { conformity: 'DRIFT', schema: { conformity: 'nonconforming', unknown: null, declared_version: 5,
+      observed_version: 5, version: 'equal', compared_to_version: 5, identity: 'ok',
+      differences: ['table runs changed (columns, column:score)', 'index runs_by_task missing ()'], truncated: 3 } }),
+    dbRow('governance', { reference: { status: 'conforms', unknown: null, binding_differences: [], missing_keys: [],
+      extra_keys: ['external_9'], changed_keys: ['internal_2: display_name'], truncated: 0 } }),
+    dbRow('registry', { presence: 'EXPECTED_MISSING', identity: null, observed_at: null, conformity: 'UNKNOWN',
+      schema: { conformity: 'unknown', unknown: 'not_acquirable', declared_version: 4, observed_version: null,
+        version: null, compared_to_version: null, identity: null, differences: [], truncated: 0 },
+      reference: { status: 'unknown', unknown: 'not_observed', binding_differences: [], missing_keys: [], extra_keys: [],
+        changed_keys: [], truncated: 0 },
+      backup: { policy: 'not_declared', locations: [], adjuncts_not_covered: [], retained_generations: 0, foreign: [] },
+      health: { reachable: false, readable: null } }),
+  ];
+}
+
+function dbSubject(env = 'lane_1', rows = dbRows(), extra = {}) {
+  return subject('database', env, { database_rows: rows, conformity: 'DRIFT', freshness: 'FRESH',
+    last_success_at: '2026-11-30T20:06:40.002Z', ...extra });
+}
+
+const DB_ENTRY = { guard_id: 'database', physical_environment_id: 'lane_1', cadence: 'Weekly', last_due: null,
+  last_run: null, catchup: false, next_due: '2026-12-07T03:00:00.000Z' };
+const dbSchedule = (extra = {}) => ({ entries: [...SCHEDULE.entries, DB_ENTRY],
+  database_schedule: { state: 'LOADED', findings: [] }, ...extra });
+const withDb = (subjectDoc = dbSubject()) => {
+  const doc = currentDoc();
+  doc.subjects.unshift(subjectDoc);
+  return doc;
+};
+
+test('database guard model: one row per database; Area, Database, Observed, Declared, Backup mapped from database_rows', async () => {
+  const d = await dbModelModule;
+  const rows = d.databaseRows(withDb(), DB_NOW);
+  assert.deepEqual(rows.map((r) => [r.area, r.database, r.observed, r.declared, r.backup.text, r.backup.optional]), [
+    ['Os', 'access', '7', '7', 'None', true],
+    ['Assessment Center', 'assessment', '5', '5', `3 · ${shortTimeOf('2026-11-29T20:00:00.000Z')} · 1 d`, true],
+    ['Os', 'governance', '7', '7', `3 · ${shortTimeOf('2026-11-29T20:00:00.000Z')} · 1 d`, true],
+    ['Os', 'registry', 'File missing', '4', 'None', true],
+  ]);
+  assert.deepEqual(rows.map((r) => r.key), ['lane_1|access', 'lane_1|assessment', 'lane_1|governance', 'lane_1|registry']);
+  assert.equal(d.databaseArea('future_store'), 'future_store', 'an unmapped role is shown as it is');
+  assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { presence: 'UNKNOWN' })])), DB_NOW)[0].observed,
+    'Not inspectable', 'an unexpected (not inspectable) file is named');
+  const unversioned = dbRow('access', { schema: { ...dbRow('access').schema, observed_version: null, version: 'unversioned' } });
+  assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [unversioned])), DB_NOW)[0].observed, 'Unversioned');
+  for (const [state, word] of [['unreadable', 'Unreadable'], ['foreign', 'Foreign'], ['empty', 'None']]) {
+    const row = dbRow('access', { backup: { ...dbRow('access').backup,
+      locations: [{ kind: 'database_snapshot', state, count: 0, newest_time: null }] } });
+    assert.equal(d.databaseRows(withDb(dbSubject('lane_1', [row])), DB_NOW)[0].backup.text, word, state);
+  }
+  // The age is computed from the passed-in time only (the model reads no clock).
+  assert.deepEqual([d.ageText('2026-12-01T07:59:15.000Z', DB_NOW), d.ageText('2026-12-01T07:48:00.000Z', DB_NOW),
+    d.ageText('2026-12-01T03:00:00.000Z', DB_NOW), d.ageText('2026-11-27T08:00:00.000Z', DB_NOW), d.ageText(null, DB_NOW),
+    d.ageText('2026-12-01T07:00:00.000Z', undefined)], ['45 s', '12 min', '5 h', '4 d', null, null]);
+  const later = d.databaseRows(withDb(), DB_NOW + 5 * 86400000);
+  assert.equal(later[1].backup.age, '6 d', 'a later passed-in time gives a later age');
+});
+
+test('database guard model: status — Deviation, Not verifiable, Not current never As declared; optional evidence is no issue', async () => {
+  const d = await dbModelModule;
+  const m = await modelModule;
+  const rows = d.databaseRows(withDb(), DB_NOW);
+  assert.deepEqual(rows.map((r) => [r.database, r.status, r.stale, m.isIssue(r), r.optional]), [
+    ['access', 'OK', false, false, ['Backup']],
+    ['assessment', 'DEVIATION', false, true, ['Backup']],
+    ['governance', 'OK', false, false, ['Reference differences', 'Backup']],
+    ['registry', 'UNKNOWN', false, true, ['Backup']],
+  ]);
+  assert.deepEqual(m.countRows(rows), { deviations: 1, notVerifiable: 1, stale: 0 });
+  // (case, row facts, status, stale)
+  for (const [name, extra, status, stale] of [
+    ['conforming but historical', { historical: true }, 'STALE', true],
+    ['conforming but STALE', { freshness: 'STALE' }, 'STALE', true],
+    ['conforming but UNKNOWN freshness', { freshness: 'UNKNOWN' }, 'STALE', true],
+    ['failed: kept historical with an error', { historical: true, conformity: 'UNKNOWN',
+      error: { code: 'ACQUISITION_FAILED', detail: 'database is locked' } }, 'UNKNOWN', true],
+    ['deviation of old facts', { historical: true, conformity: 'DRIFT' }, 'DEVIATION', true],
+    ['truncated extraction', { conformity: 'UNKNOWN', extraction_truncated: true }, 'UNKNOWN', false],
+  ]) {
+    const [row] = d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', extra)])), DB_NOW);
+    assert.deepEqual([row.status, row.stale], [status, stale], name);
+    assert.notEqual(row.status, 'OK', `${name}: never As declared`);
+    assert.equal(m.isIssue(row), true, `${name}: an issue`);
+  }
+  const [failed] = d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { historical: true, conformity: 'UNKNOWN',
+    error: { code: 'ACQUISITION_FAILED', detail: 'database is locked' } })])), DB_NOW);
+  assert.equal(failed.detail, 'ACQUISITION_FAILED: database is locked', 'the failure is named');
+  const [cut] = d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { conformity: 'UNKNOWN', extraction_truncated: true })])), DB_NOW);
+  assert.equal(cut.detail, d.DATABASE_TEXT.EXTRACTION_TRUNCATED, 'a bounded extraction is named');
+  // Issues / All with the existing rule.
+  assert.deepEqual(m.filterRows(rows, { issues: true }).map((r) => r.database), ['assessment', 'registry']);
+  assert.deepEqual(m.filterRows(rows, { issues: false }).map((r) => r.database), ['access', 'assessment', 'governance', 'registry']);
+});
+
+test('database guard model: the own environment line, activity from /batch, the database schedule entry; none without an own environment', async () => {
+  const d = await dbModelModule;
+  assert.equal(d.ownEnvironment(withDb(), dbSchedule()), 'lane_1');
+  assert.equal(d.ownEnvironment(currentDoc(), dbSchedule()), 'lane_1', 'never collected: the database schedule entry names it');
+  assert.equal(d.ownEnvironment(currentDoc(), SCHEDULE), null, 'no own environment: no database subject, no database entry');
+  assert.equal(d.databaseLine(currentDoc(), null, SCHEDULE, DB_NOW), null);
+  const line = d.databaseLine(withDb(), { queued: [], waiting: [] }, dbSchedule(), DB_NOW);
+  assert.deepEqual([line.env, line.label, line.state, line.stateText, line.notVerifiableText, line.outdated, line.busy,
+    line.updated, line.nextScan, line.cadence], ['lane_1', 'Development Lane 1', 'DEVIATION', '1 deviation',
+    '1 not verifiable', false, false, '2026-11-30T20:06:40.002Z', '2026-12-07T03:00:00.000Z', 'Weekly']);
+  for (const batch of [{ queued: [{ guard: 'database', physical_id: 'lane_1' }], waiting: [] },
+    { queued: [], waiting: [{ guard: 'database', physical_id: 'lane_1' }] }]) {
+    assert.equal(d.databaseLine(withDb(), batch, dbSchedule(), DB_NOW).busy, true, 'a queued or waiting database batch');
+  }
+  assert.equal(d.databaseLine(withDb(dbSubject('lane_1', dbRows(), { activity: 'RUNNING' })), null, dbSchedule(), DB_NOW).busy, true);
+  assert.equal(d.databaseLine(withDb(), { queued: [{ guard: 'uv-world-root', physical_id: 'lane_1' }], waiting: [] },
+    dbSchedule(), DB_NOW).busy, false, 'a Dependency batch is no database activity');
+  assert.equal(d.databaseLine(withDb(), null, null, DB_NOW).cadence, null, '/schedule not read yet');
+  assert.equal(d.databaseLine(withDb(), null, { entries: SCHEDULE.entries }, DB_NOW).cadence, 'No',
+    'no database entry served: No');
+  const never = d.databaseLine(currentDoc(), null, dbSchedule(), DB_NOW);
+  assert.deepEqual([never.collected, never.state, never.updated], [false, 'NO_DATA', null]);
+  const stale = d.databaseLine(withDb(dbSubject('lane_1', [dbRow('access', { historical: true })])), null, dbSchedule(), DB_NOW);
+  assert.deepEqual([stale.state, stale.outdated], ['NO_DEVIATIONS', true], 'not current is shown, never hidden behind No deviations alone');
+});
+
+test('database guard model: the schedule callout names repair-database-schedule when unloadable; findings in any state', async () => {
+  const d = await dbModelModule;
+  assert.equal(d.scheduleNotice(dbSchedule()), null, 'LOADED, no finding');
+  assert.equal(d.scheduleNotice({ entries: [], database_schedule: { state: 'ABSENT', findings: [] } }), null,
+    'ABSENT: no file yet, the schedule is No; nothing to repair');
+  assert.equal(d.scheduleNotice({ entries: [] }), null, 'an older Observer: no field');
+  const broken = d.scheduleNotice({ entries: [], database_schedule: { state: 'UNLOADABLE',
+    findings: ['schedule_database.json: not JSON (12 bytes)'] } });
+  assert.deepEqual([broken.status, broken.text, broken.findingsTitle, broken.findings], ['degraded',
+    'The database schedule file cannot be loaded, so database schedules are off. The operator repairs it with the Observer verb repair-database-schedule.',
+    'Schedule entries that are never due:', ['schedule_database.json: not JSON (12 bytes)']]);
+  assert.match(broken.text, /repair-database-schedule/);
+  const finding = d.scheduleNotice({ entries: [], database_schedule: { state: 'LOADED',
+    findings: [{ guard_id: 'database', physical_environment_id: 'lane_2' }] } });
+  assert.deepEqual([finding.status, finding.text, finding.findings], ['info', null, ['database@lane_2']]);
+});
+
+test('database guard model: the detail — provenance, schema, reference, backup and recovery, health; bounded evidence marked', async () => {
+  const d = await dbModelModule;
+  const rows = d.databaseRows(withDb(), DB_NOW);
+  const detail = (role) => d.databaseDetail(rows.find((r) => r.role === role), DB_NOW);
+  const sections = detail('assessment');
+  assert.deepEqual(sections.map((s) => s.title), ['Provenance', 'Schema', 'Reference', 'Backup and recovery', 'Health']);
+  const facts = (section) => Object.fromEntries(section.facts);
+  assert.deepEqual(facts(sections[0]), {
+    Path: 'D:\\Gepetto_Os\\Gepetto\\var\\data\\assessment\\assessment.db', File: 'Present',
+    Observed: shortTimeOf('2026-11-30T20:06:39.007Z'),
+    Environment: 'lane_1', 'Content digest': 'sha256:c5d7fc9e', 'State root': 'D:\\Gepetto_Os\\Gepetto\\var\\data',
+    'Active store root': 'D:\\Gepetto_Os\\Gepetto\\var\\data', Release: 'development', Generation: '–',
+    Volume: '2175232', 'File id': '844424930131969', Size: '98304 bytes', 'Modified (ns)': '1796000000000000000',
+  });
+  assert.deepEqual(sections[1].items, [{ title: 'Differences',
+    values: ['table runs changed (columns, column:score)', 'index runs_by_task missing ()'], more: '3 more not listed (bounded)' }]);
+  const reference = detail('governance')[2];
+  assert.deepEqual(reference.items.map((i) => [i.title, i.values]), [['Binding differences', []], ['Missing keys', []],
+    ['Extra keys', ['external_9']], ['Changed keys', ['internal_2: display_name']]]);
+  assert.deepEqual(reference.notes.map((n) => [n.status, n.text]), [['info',
+    'Optional evidence. Informational: no owner declaration requires these to be equal.']]);
+  const backup = detail('access')[3];
+  assert.deepEqual(facts(backup), { Policy: 'not_declared', 'Adjuncts not covered': 'pending_payloads',
+    'Retained generations': '0', 'Foreign (never counted)': 'None' });
+  assert.deepEqual(backup.items, [{ title: 'Database snapshots', values: ['State: Absent', 'Count: 0', 'Newest: –'], more: null }]);
+  assert.match(backup.notes[0].text, /optional evidence/);
+  assert.deepEqual(facts(detail('registry')[4]), { Reachable: 'No', Readable: 'Not attempted' });
+  assert.equal(facts(detail('registry')[0]).File, 'Missing');
+  const cut = d.databaseDetail(d.databaseRows(withDb(dbSubject('lane_1', [dbRow('access', { conformity: 'UNKNOWN',
+    extraction_truncated: true, historical: true, error: { code: 'ACQUISITION_FAILED', detail: 'bound' },
+    reference: { ...dbRow('access').reference, truncated: 12 } })])), DB_NOW)[0], DB_NOW);
+  assert.deepEqual(cut[0].notes.map((n) => n.status), ['stale', 'offline', 'degraded'],
+    'historical, not read, extraction stopped at a bound');
+  assert.ok(cut[2].notes.some((n) => n.text === 'Keys: 12 more not listed (bounded).'));
+  const odd = d.databaseDetail({ ...rows[0], record: { ...rows[0].record, binding: 'not|six' } }, DB_NOW);
+  assert.deepEqual(odd[0].facts.find(([l]) => l === 'Binding'), ['Binding', 'not|six'], 'an unexpected binding text is shown whole');
+});
+
+/** The view over a Database Guard world (its own read client). */
+async function openDatabaseView({ current = withDb(), schedule = dbSchedule(), batch = null, answer = ready(),
+  access = fakeAccess() } = {}) {
+  const { createGuardsView } = await viewModule;
+  const doc = fakeDocument();
+  const root = doc.createElement('div');
+  const platform = fakePlatform();
+  const client = {
+    calls: [], answer, current_: current, schedule_: schedule, batch_: batch || { active: false, queued: [], waiting: [] },
+    async health() { this.calls.push('health'); return this.answer; },
+    async batch() { this.calls.push('batch'); return this.batch_; },
+    async current() { this.calls.push('current'); return { current: this.current_ }; },
+    async schedule() { this.calls.push('schedule'); return this.schedule_; },
+  };
+  const view = createGuardsView({ observerClient: client, accessClient: access, platform });
+  view.mount(root);
+  view.activate({ isCurrent: () => true });
+  await settle(); await settle(); await settle();
+  return { view, root, doc, platform, client, access };
+}
+const dbTile = (root) => all(root, (n) => n.attributes['data-guard'] === 'database')[0];
+const dbPage = (root) => all(root, (n) => hasClass(n, 'guards-database'))[0];
+const dbRowsShown = (root) => all(dbPage(root), (n) => n.tagName === 'TBODY')[0].children
+  .map((tr) => tr.children.map((td) => (td.children[0] && td.children[0].className === 'os-strip'
+    ? td.children[0].children.map((c) => c.textContent).join('+') : td.textContent)));
+const dbDetail = (root) => all(root, (n) => hasClass(n, 'guards-db-detail'))[0];
+const dbBody = (root) => all(root, (n) => hasClass(n, 'guards-db-body'))[0];
+
+test('Database Guard page: the tile, the own environment label without an environment filter, the columns, Issues by default', async () => {
+  const { view, root } = await openDatabaseView();
+  assert.equal(all(dbTile(root), (n) => hasClass(n, 'os-card-title'))[0].textContent, 'Database Guard');
+  assert.deepEqual(all(dbTile(root), (n) => hasClass(n, 'guards-tile-line')).map((n) => [n.children[0].textContent, badges(n)]),
+    [['Development Lane 1', ['degraded:1 deviation', `info:${UPDATED('2026-11-30T20:06:40.002Z')}`]]],
+    'the tile: the own environment line');
+  dbTile(root).dispatch('click');
+  assert.equal(view.getLevel(), 'database');
+  assert.equal(visibleIn(dbPage(root)), true);
+  assert.equal(visibleIn(level(root, 'guard')), false, 'the Dependency page stays hidden');
+  const page = dbPage(root);
+  assert.equal(all(page, (n) => n.tagName === 'H2')[0].textContent, 'Database Guard');
+  const li = all(page, (n) => n.tagName === 'LI' && n.attributes['data-env'] === 'lane_1')[0];
+  assert.equal(li.children[0].textContent, 'Development Lane 1', 'the own environment as a label');
+  assert.deepEqual(badges(li.children[1]), ['degraded:1 deviation', 'unknown:1 not verifiable']);
+  assert.equal(li.children[2].textContent, UPDATED('2026-11-30T20:06:40.002Z'), 'the last observation time');
+  assert.equal(li.children[3].textContent, `Next scan ${shortTimeOf('2026-12-07T03:00:00.000Z')}`);
+  assert.ok(all(page, (n) => n.tagName === 'P' && n.textContent === 'As declared means the binding checks passed at the last observation; it is not continuous coverage.').length === 1);
+  assert.equal(all(page, (n) => /environment/i.test(n.attributes['aria-label'] || '') && n.tagName === 'SELECT').length, 0,
+    'no environment filter');
+  assert.deepEqual(all(page, (n) => n.tagName === 'TH' && n.attributes.scope === 'col' && n.textContent)
+    .map((n) => n.textContent).slice(0, 6), ['Area', 'Database', 'Observed', 'Declared', 'Backup', 'Status']);
+  assert.deepEqual(dbRowsShown(root), [
+    ['Assessment Center', 'assessment', '5', '5', `3 · ${shortTimeOf('2026-11-29T20:00:00.000Z')} · 0 s${'Optional evidence'}`, 'Deviation'],
+    ['Os', 'registry', 'File missing', '4', `None${'Optional evidence'}`, 'Not verifiable'],
+  ], 'Issues by default');
+  pick(byAria(page, 'Filter databases by status'), 'all');
+  assert.deepEqual(dbRowsShown(root).map((r) => [r[1], r[5]]), [['access', 'As declared'], ['assessment', 'Deviation'],
+    ['governance', 'As declared+Reference: optional evidence'], ['registry', 'Not verifiable']]);
+  view.dispose();
+});
+
+test('Database Guard page: a figure sets Issues; the counting rule of the Dependency page; Not current shown', async () => {
+  const { view, root, client, platform } = await openDatabaseView();
+  dbTile(root).dispatch('click');
+  const page = dbPage(root);
+  pick(byAria(page, 'Filter databases by status'), 'all');
+  byAria(page, 'Show the 1 not verifiable databases of Development Lane 1').dispatch('click');
+  assert.equal(byAria(page, 'Filter databases by status').value, 'issues');
+  assert.deepEqual(dbRowsShown(root).map((r) => r[1]), ['assessment', 'registry']);
+  client.current_ = withDb(dbSubject('lane_1', [dbRow('access', { historical: true })], { conformity: 'CONFORMS' }));
+  client.answer = ready({ generation: 8 });
+  await platform.fire();
+  assert.deepEqual(dbRowsShown(root), [['Os', 'access', '7', '7', `3 · ${shortTimeOf('2026-11-29T20:00:00.000Z')} · 0 s${'Optional evidence'}`, 'Not current']],
+    'stale facts: Not current, an issue, never As declared');
+  assert.ok(badges(all(page, (n) => n.tagName === 'LI')[0]).includes('stale:Not current'));
+  view.dispose();
+});
+
+test('Database Guard page: the detail — selected region, heading names the database, sections; Back to results keeps selection, filter and scroll; no request', async () => {
+  const { view, root, client, doc, access } = await openDatabaseView();
+  dbTile(root).dispatch('click');
+  const page = dbPage(root);
+  pick(byAria(page, 'Filter databases by status'), 'all');
+  const wrap = byAria(page, 'Database rows');
+  wrap.scrollTop = 120;
+  assert.equal(dbDetail(root).hidden, true, 'no detail before a selection');
+  client.calls.length = 0;
+  byAria(page, 'Show the evidence of governance').dispatch('click');
+  assert.deepEqual(client.calls, [], 'opening the detail sends no request');
+  const detail = dbDetail(root);
+  assert.equal(visibleIn(detail), true);
+  assert.ok(hasClass(dbBody(root), 'guards-db-detail-open'), 'the detail region beside the results');
+  const heading = all(detail, (n) => n.tagName === 'H3')[0];
+  assert.equal(heading.textContent, 'governance · Os · Development Lane 1');
+  assert.equal(doc.focused, heading, 'focus moves to the detail heading');
+  assert.equal(byAria(page, 'Show the evidence of governance').attributes['aria-pressed'], 'true', 'the selected state is visible');
+  assert.deepEqual(all(detail, (n) => n.tagName === 'H4').map((n) => n.textContent),
+    ['Provenance', 'Schema', 'Reference', 'Backup and recovery', 'Health']);
+  assert.ok(detail.textContent.includes('Optional evidence. Informational: no owner declaration requires these to be equal.'));
+  assert.ok(detail.textContent.includes('external_9'));
+  assert.ok(all(detail, (n) => n.tagName === 'SELECT' || (n.tagName === 'BUTTON' && n.textContent !== 'Back to results')).length === 0,
+    'read only: no control but Back to results');
+  button(page, 'Back to results').dispatch('click');
+  assert.deepEqual(client.calls, [], 'closing the detail sends no request');
+  assert.deepEqual(access.sent, [], 'no scan, schedule or recovery from opening or closing the detail');
+  assert.equal(dbDetail(root).hidden, true);
+  assert.equal(hasClass(dbBody(root), 'guards-db-detail-open'), false);
+  assert.equal(byAria(page, 'Filter databases by status').value, 'all', 'the filter stays');
+  assert.equal(wrap.scrollTop, 120, 'the scroll stays');
+  assert.equal(byAria(page, 'Show the evidence of governance').attributes['aria-pressed'], 'true', 'the selection stays');
+  assert.equal(doc.focused, byAria(page, 'Show the evidence of governance'), 'focus returns to the row');
+  view.dispose();
+});
+
+test('Database Guard page: the selection survives a refresh; a database no longer reported never shows another record\'s evidence', async () => {
+  const { view, root, client, platform } = await openDatabaseView();
+  dbTile(root).dispatch('click');
+  const page = dbPage(root);
+  pick(byAria(page, 'Filter databases by status'), 'all');
+  byAria(page, 'Show the evidence of assessment').dispatch('click');
+  client.answer = ready({ generation: 8 });
+  const changed = dbRows();
+  changed[1] = dbRow('assessment', { conformity: 'DRIFT', schema: { ...changed[1].schema, differences: ['view x extra ()'] } });
+  client.current_ = withDb(dbSubject('lane_1', changed));
+  await platform.fire();
+  assert.equal(all(dbDetail(root), (n) => n.tagName === 'H3')[0].textContent, 'assessment · Assessment Center · Development Lane 1');
+  assert.ok(dbDetail(root).textContent.includes('view x extra ()'), 'the refreshed evidence of the same database');
+  assert.ok(!dbDetail(root).textContent.includes('table runs changed'), 'the earlier evidence is gone');
+  // The selected database is no longer reported: named as such, no evidence, never another record.
+  client.answer = ready({ generation: 9 });
+  client.current_ = withDb(dbSubject('lane_1', [dbRow('access'), dbRow('governance')]));
+  await platform.fire();
+  const detail = dbDetail(root);
+  assert.equal(all(detail, (n) => n.tagName === 'H3')[0].textContent, 'assessment');
+  assert.ok(detail.textContent.includes('This database is no longer reported by the Observer. Its evidence is not shown.'));
+  assert.equal(all(detail, (n) => n.tagName === 'H4').length, 0, 'no evidence section');
+  assert.ok(!/access|governance/.test(detail.textContent), 'never another record\'s evidence');
+  view.dispose();
+});
+
+test('Database Guard page: Scan and schedule send guard database; Recover is the store-wide recovery; outcomes through the existing mapping', async () => {
+  const { view, root, access, platform, client } = await openDatabaseView({
+    batch: { active: true, queued: [{ guard: 'database', physical_id: 'lane_1' }], waiting: [] } });
+  dbTile(root).dispatch('click');
+  const page = dbPage(root);
+  assert.ok(badges(all(page, (n) => n.tagName === 'LI')[0]).includes('info:Scanning'), 'activity from /batch');
+  assert.equal(byAria(page, 'Database schedule of Development Lane 1').value, 'Weekly', 'the database entry of /schedule');
+  byAria(page, 'Scan the databases of Development Lane 1').dispatch('click');
+  assert.deepEqual(access.sent, [['request-scan', { scope: 'lane_1', mode: 'normal', guard: 'database' }]]);
+  access.answer(200, { status: 'success', outcome: 'QUEUED', targets: [{ target: 'lane_1' }] });
+  await settle();
+  pick(byAria(page, 'Database schedule of Development Lane 1'), 'Daily');
+  assert.deepEqual(access.sent[1], ['configure-schedule', { scope: 'lane_1', cadence: 'Daily', guard: 'database' }]);
+  access.answer(200, { status: 'success', outcome: 'SCHEDULED', targets: [{ target: 'lane_1', next_due: null }] });
+  await settle();
+  // (answer, badge word, text) through actionOutcome
+  for (const [body, http, word, text] of [
+    [{ status: 'refused', failure: 'observer_refused', reason: 'FOREIGN_SCOPE', detail: 'database requests take only the own environment' },
+      200, 'Refused', 'Refused: FOREIGN_SCOPE: database requests take only the own environment'],
+    [{ status: 'refused', failure: 'observer_refused', reason: 'GUARD_NOT_ENABLED', detail: 'database scans of lane_1 are not enabled' },
+      200, 'Refused', 'Refused: GUARD_NOT_ENABLED: database scans of lane_1 are not enabled'],
+    [{ status: 'refused', failure: 'observer_refused', reason: 'NOT_CONFIGURED', detail: 'no own environment' },
+      200, 'Refused', 'Refused: NOT_CONFIGURED: no own environment'],
+    [{ status: 'refused', failure: 'observer_busy', reason: 'BATCH_ACTIVE' }, 200, 'Busy',
+      'Busy: the Observer is collecting; nothing was queued'],
+    [{ status: 'denied', reason: 'cluster_not_granted' }, 403, 'Refused by system policy',
+      'Refused by system policy: the Observer controls are system-managed, not granted in Governance. Governance shows the reason.'],
+  ]) {
+    byAria(page, 'Scan the databases of Development Lane 1').dispatch('click');
+    access.answer(http, body);
+    await settle();
+    const outcome = all(page, (n) => hasClass(n, 'guards-outcome'))[0];
+    assert.equal(outcome.children[0].textContent, word, body.reason);
+    assert.equal(outcome.children[1].textContent, text, body.reason);
+  }
+  assert.ok(access.sent.slice(2).every(([route, b]) => route === 'request-scan' && b.guard === 'database'));
+  // A paused store: shown as on the Dependency page; Recover sends the existing store-wide body.
+  client.answer = { ...ready({ readiness: 'PAUSED', generation: 8, pause: { reason: 'STORE_FAILED', detail: null } }), state: 'PAUSED' };
+  await platform.fire();
+  const notice = all(page, (n) => hasClass(n, 'guards-db-notice'))[0];
+  assert.match(notice.textContent, /The Observer is paused \(STORE_FAILED\): it records nothing new\./);
+  assert.equal(byAria(page, 'Scan the databases of Development Lane 1').disabled, true, 'no scan while paused');
+  const recover = all(page, (n) => hasClass(n, 'guards-db-recover'))[0];
+  assert.equal(visibleIn(recover), true);
+  recover.dispatch('click');
+  assert.deepEqual(access.sent[access.sent.length - 1], ['request-scan', { scope: 'all', mode: 'recovery' }],
+    'the same body as on the Dependency page');
+  view.dispose();
+});
+
+test('Database Guard page: the schedule callout (unloadable, findings) names repair-database-schedule', async () => {
+  const { view, root } = await openDatabaseView({ schedule: dbSchedule({ database_schedule: { state: 'UNLOADABLE',
+    findings: ['schedule_database.json: not JSON (12 bytes)'] } }) });
+  dbTile(root).dispatch('click');
+  const callout = all(dbPage(root), (n) => hasClass(n, 'guards-db-schedule-notice'))[0];
+  assert.equal(visibleIn(callout), true);
+  assert.equal(callout.children[0].attributes['data-status'], 'degraded');
+  assert.match(callout.textContent, /repair-database-schedule/);
+  assert.match(callout.textContent, /Schedule entries that are never due:schedule_database\.json: not JSON \(12 bytes\)/);
+  view.dispose();
+  const loaded = await openDatabaseView();
+  dbTile(loaded.root).dispatch('click');
+  assert.equal(all(dbPage(loaded.root), (n) => hasClass(n, 'guards-db-schedule-notice'))[0].hidden, true, 'LOADED: no callout');
+  loaded.view.dispose();
+});
+
+test('Database Guard page: no own environment, or not observed yet, says so and offers no row', async () => {
+  const none = await openDatabaseView({ current: currentDoc(), schedule: SCHEDULE });
+  assert.equal(all(dbTile(none.root), (n) => hasClass(n, 'guards-tile-line')).length, 0, 'the tile has no line');
+  dbTile(none.root).dispatch('click');
+  const page = dbPage(none.root);
+  const message = all(page, (n) => hasClass(n, 'guards-db-message'))[0];
+  assert.equal(visibleIn(message), true);
+  assert.equal(message.textContent, 'This Observer has no own environment, so it observes no database. Nothing is shown and nothing can be scanned.');
+  assert.equal(all(page, (n) => hasClass(n, 'guards-db-upper'))[0].hidden, true, 'no line, no Scan, no schedule');
+  assert.equal(dbBody(none.root).hidden, true, 'no row');
+  none.view.dispose();
+  const never = await openDatabaseView({ current: currentDoc(), schedule: dbSchedule() });
+  dbTile(never.root).dispatch('click');
+  const message2 = all(dbPage(never.root), (n) => hasClass(n, 'guards-db-message'))[0];
+  assert.equal(message2.textContent, 'No database of this environment has been observed yet.');
+  assert.equal(dbBody(never.root).hidden, true);
+  assert.equal(visibleIn(all(dbPage(never.root), (n) => hasClass(n, 'guards-db-upper'))[0]), true, 'Scan stays offered');
+  never.view.dispose();
+});
+
+test('Database Guard page: the same read loop — no extra request or poll; the Dependency page is unchanged beside it', async () => {
+  const dep = await openDatabaseView();
+  dep.client.calls.length = 0;
+  enter(dep.root);
+  dep.client.answer = ready({ generation: 8 });
+  await dep.platform.fire();
+  await dep.platform.fire();
+  const depCalls = dep.client.calls.slice();
+  const depTimers = Array.from(dep.platform.timers.values()).map((t) => t.ms);
+  dep.view.dispose();
+  const db = await openDatabaseView();
+  db.client.calls.length = 0;
+  dbTile(db.root).dispatch('click');
+  db.client.answer = ready({ generation: 8 });
+  await db.platform.fire();
+  await db.platform.fire();
+  assert.deepEqual(db.client.calls, depCalls, 'the same reads over two ticks on either page');
+  assert.deepEqual(Array.from(db.platform.timers.values()).map((t) => t.ms), depTimers,
+    'one timer chain at the same interval: no extra poll');
+  assert.deepEqual(bodyRows(db.root), [], 'the Dependency list is not drawn while the Database page is shown');
+  byAria(dbPage(db.root), 'Back to Epoptis Observer').dispatch('click');
+  enter(db.root);
+  assert.ok(!bodyRows(db.root).some((r) => r.includes('database')), 'no database row on the Dependency page');
+  db.view.dispose();
+});
+
+test('database guard actions: the bodies carry guard database; without a guard they are unchanged; another guard is not sent', async () => {
+  const a = await actionsModule;
+  assert.deepEqual(a.scanBody('lane_1', 'database'), { scope: 'lane_1', mode: 'normal', guard: 'database' });
+  assert.deepEqual(a.scanBody('all', 'database'), { scope: 'all', mode: 'normal', guard: 'database' });
+  assert.deepEqual(a.scheduleBody('lane_1', 'Monthly', 'database'), { scope: 'lane_1', cadence: 'Monthly', guard: 'database' });
+  assert.deepEqual(a.scanBody('lane_1'), { scope: 'lane_1', mode: 'normal' }, 'the Dependency body is unchanged');
+  assert.deepEqual(a.scheduleBody('lane_1', 'Daily'), { scope: 'lane_1', cadence: 'Daily' });
+  assert.equal(a.scanBody('lane_1', 'uv-world-root'), null, 'only the guards the page names');
+  assert.equal(a.scheduleBody('lane_1', 'Mixed', 'database'), null);
+  assert.deepEqual(a.recoverBody(), { scope: 'all', mode: 'recovery' }, 'Recover stays store-wide');
+});
+
 // --- the hidden rule wins (WO-7-J) --------------------------------------------------
 
 /** The rules of a sheet in source order: {selectors, body}; @media blocks are descended (conservatively applied). */
@@ -1271,6 +1742,23 @@ test('cascade guard: the hidden rule wins over every display rule that can match
     byAria(root, 'Back to Epoptis Observer').dispatch('click');
     nodes.push(...all(root, (n) => n.everHidden));
     view.dispose();
+  }
+  // The Database Guard page (WO-UI-C): data, no own environment, an unloadable schedule; a selection;
+  // then unavailable and back, ready and paused.
+  const paused = { ...ready({ readiness: 'PAUSED', pause: { reason: 'STORE_FAILED', detail: null } }), state: 'PAUSED' };
+  for (const answer of [ready(), paused]) {
+    for (const world of [{}, { current: currentDoc(), schedule: SCHEDULE },
+      { schedule: dbSchedule({ database_schedule: { state: 'UNLOADABLE', findings: ['x'] } }) }]) {
+      const { view, root, platform, client } = await openDatabaseView({ ...world, answer });
+      dbTile(root).dispatch('click');
+      const open = all(root, (n) => /^Show the evidence of /.test(n.attributes['aria-label'] || ''))[0];
+      if (open) open.dispatch('click');
+      client.answer = { state: 'UNAVAILABLE', cause: 'no_answer', checkedAt: 3, health: null };
+      await platform.fire();
+      byAria(dbPage(root), 'Back to Epoptis Observer').dispatch('click');
+      nodes.push(...all(root, (n) => n.everHidden));
+      view.dispose();
+    }
   }
   assert.ok(nodes.length > 0);
   const seen = new Set();

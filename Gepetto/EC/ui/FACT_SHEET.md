@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-194 WO-UI-B (uiBuild `2026-12-01.2`)
+**Describes Code Version:** BL-194 WO-UI-C (uiBuild `2026-12-01.3`)
 **Last Updated:** 2026-12-01
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-12-01.2` (since BL-194 WO-UI-B; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-12-01.3` (since BL-194 WO-UI-C; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -453,7 +453,7 @@ separately from DOM tests.
 | `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, views/home/{home-view,domain-map}, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
 | `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:15`, `:215` |
 | `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:12`, `:149-150`, `:276-277`, `:625` |
-| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome (the system-policy refusal), AccessClient, Governance-mode (no auto-only rule), database-guard exclusion (WO-UI-A), read-loop and port-contract tables; the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), re-entry through the existing Observer Guards navigation lifecycle, the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the grant hint, PAUSED -> Recover, the unavailable page |
+| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view, database-model, database-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome (the system-policy refusal), AccessClient, Governance-mode (no auto-only rule), database-guard exclusion (WO-UI-A), read-loop and port-contract tables; the Database Guard (WO-UI-C: model columns, status, line, schedule callout, detail sections, guard bodies; the page, its detail and Back to results, the selection across refreshes and a removed database, Scan/schedule/Recover bodies and outcomes, the pause, no own environment, the one read loop); the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), re-entry through the existing Observer Guards navigation lifecycle, the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the system-policy refusal, PAUSED -> Recover, the unavailable page |
 | `js/panels/runtime-launch-contract.test.js` (node) | views/runtime/runtime-view (import and source text), app/{navigation, factories, entry (text)}, `runtime-control-gating.js`, the services (store, heavy, api, router, runtime); reads `config.js` and `Gepetto/EC/caddy/Caddyfile` as text | `:18`, `:34`, `:201`, `:282-283`, `:357-434`, `:610-662`, `:711-716`, `:1480-1595`, `:1696` |
 | `tests/test_ui_external_consumer_ledger.py` (pytest) | `git grep`s `Gepetto/` and `tools/` for UI-byte readers outside this folder; each must be ledgered with a disposition and reason | `:23-24`, `:28-67`, `:70-85` |
 | `Gepetto/EC/router/tests/test_runtime_launch_contract.py` (pytest, `tier_b`) | reads 11 served files as text: `index.html`, `config/runtime_specs.v0.json`, `css/{runtime-launch,chat}.css`, `js/app/factories.js`, `js/views/{runtime/runtime-view,chat/chat-view}.js`, `js/services/{runtime-status-store,runtime-client,heavy-client}.js`, `js/panels/runtime-control-gating.js` | `:12`, `:15-19`, `:26-27`, `:82-87`, `:228-230` |
@@ -520,7 +520,7 @@ below is kept as history.
   never cancelled by navigation, New Chat or dispose
   (`js/views/chat/chat-session.js:4-10`).
 
-## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 60 files)
+## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 62 files)
 
 Every tracked file, sorted; regenerated from `git ls-files` (X-3c), never edited by hand.
 
@@ -577,6 +577,8 @@ Gepetto/EC/ui/js/views/chat/chat-session.js
 Gepetto/EC/ui/js/views/chat/chat-view.js
 Gepetto/EC/ui/js/views/governance/action-outcomes.js
 Gepetto/EC/ui/js/views/governance/governance-view.js
+Gepetto/EC/ui/js/views/guards/database-model.js
+Gepetto/EC/ui/js/views/guards/database-view.js
 Gepetto/EC/ui/js/views/guards/guards-actions.js
 Gepetto/EC/ui/js/views/guards/guards-model.js
 Gepetto/EC/ui/js/views/guards/guards-poller.js
@@ -621,15 +623,17 @@ The Guard view reads the paired Observer (GET only,
 `ObserverClient`) and offers two governed actions through S1 (`AccessClient`,
 cluster `observer_control`).
 
-- **Two levels** (PL ruling, WO-7-H), states inside the one view, no
-  navigation. Entering the view shows the entry level; a poll never changes
+- **Levels** (PL ruling, WO-7-H; BL-194 B1-5 adds the Database Guard page),
+  states inside the one view, no navigation: `entry`, `dependency`,
+  `database` (`guards-view.js` `refresh` dispatches on the level). Entering the view shows the entry level; a poll never changes
   the level. Both levels show the same read of the one loop (no extra request
   for the tile).
   - **Entry level.** Title `Epoptis Observer` with the Observer badge
     (`Observer Ready`, `Paused`, `Not loaded`, `Checking`; unavailable is
     `offline`, its cause once as a page-level callout). Below it one tile per
-    Guard from the descriptors `guards-model.js` `GUARDS` (today exactly one,
-    `Dependency Guard`; no placeholder tile). A tile is one control
+    Guard from the descriptors `guards-model.js` `GUARDS` (`Dependency
+    Guard`, `Database Guard`; no placeholder tile; the Database Guard tile
+    shows the own environment's line, none without an own environment). A tile is one control
     (`button.os-card.os-card-button`, keyboard and focus ring) showing its
     title and one short line per environment in `roots`, plain badges (the
     tile is one control; WO-7-K): the deviations state (`No deviations`,
@@ -822,6 +826,95 @@ cluster `observer_control`).
   name takes its own row, the title line's actions wrap to the left and the list
   scrolls sideways.
 
+
+- **Database Guard page** (BL-194 B1-5, WO-UI-C). `js/views/guards/database-model.js`
+  is pure and clock-free (the backup age takes the view's time); `database-view.js`
+  is built and refreshed with this view's own helpers, action path and read
+  state, so it has no request or poll of its own.
+  - **Source.** The subject `database@<own>` of `/current` and its
+    `database_rows[]`; the own environment's `database` entry of `/schedule` and
+    `database_schedule`; `/batch` database entries. The own environment is the
+    subject's `physical_id`, else the `database` schedule entry's environment;
+    neither served means no own environment.
+  - **Title line.** `Database Guard`, the Observer badge, the last outcome;
+    `Recover` with the pause line while PAUSED (the Dependency page's body
+    `{scope: 'all', mode: 'recovery'}`). The Observer notice is the Dependency
+    page's.
+  - **Upper box.** The own environment as a label (no environment filter) and
+    its line: `No deviations` | `N deviations` | `No data yet`, `N not
+    verifiable`, `Not current`, `Scanning` (a queued, waiting or running
+    database collection), `Updated <time>`, `Next scan`. Then the schedule
+    select (the database entry's cadence; `Not read yet` before `/schedule`)
+    and `Scan`. `Scan` posts `{scope: <own> | 'all', mode: 'normal', guard:
+    'database'}`, the schedule `{scope: <own>, cadence, guard: 'database'}`
+    (`guards-actions.js` `scanBody` / `scheduleBody` with the optional guard;
+    without it the bodies are unchanged).
+    Below the line: "As declared means the binding checks passed at the last
+    observation; it is not continuous coverage." Then the schedule callout:
+    UNLOADABLE (`degraded`): "The database schedule file cannot be loaded, so
+    database schedules are off. The operator repairs it with the Observer verb
+    repair-database-schedule."; findings in any state, under "Schedule entries
+    that are never due:" (`info` when the file is loadable). ABSENT (no file
+    yet, the schedule is `No`) has no callout: the verb leaves an absent file as
+    it is.
+  - **Messages** (`os-empty`). No own environment: "This Observer has no own
+    environment, so it observes no database. Nothing is shown and nothing can be
+    scanned." (no line, no row). Never collected: "No database of this
+    environment has been observed yet." (the line and `Scan` stay). An
+    observation without rows: "The last observation names no database."
+  - **Results.** `table.os-table.os-compact.os-table-sticky`, columns Area |
+    Database | Observed | Declared | Backup | Status, one filter: Status
+    `Issues | All`, default Issues, with the Dependency page's `filterRows` and
+    `countRows`. An empty result: "No databases match the filter." (plus "Choose
+    All under Status to see every database." under Issues). Mapping from
+    `database_rows[]`:
+
+    | Column | From |
+    |---|---|
+    | Area | `role`: registry, governance, access → `Os`; assessment → `Assessment Center`; else the role |
+    | Database | `role`, as a button (the detail affordance; `aria-pressed` = selected; `aria-controls` the detail) |
+    | Observed | `schema.observed_version`; presence `EXPECTED_MISSING` → `File missing`, `UNKNOWN` → `Not inspectable`; no version with `version: unversioned` → `Unversioned` |
+    | Declared | `schema.declared_version` |
+    | Backup | the `database_snapshot` entry of `backup.locations`: `count · newest_time · age` (the age from the view's time); `None` when absent, empty or 0; `Unreadable` / `Foreign` as served; `Optional evidence` while `backup.policy` is `not_declared` |
+    | Status | `conformity` with `freshness` and `historical` (below); a `Reference: optional evidence` tag for informational reference differences; the error or a bounded extraction as a meta line |
+
+  - **Status** (the existing words and badges). DRIFT is `Deviation`; UNKNOWN
+    is `Not verifiable`. Historical or not FRESH: CONFORMS becomes `Not current`
+    only (never `As declared`); DRIFT and UNKNOWN keep their word and add `Not
+    current`. Backup evidence never decides the status, and neither do reference
+    differences outside the binding subset (`reference.status` `conforms` or
+    `not_declared`): optional evidence, no issue.
+  - **Detail.** `section.guards-db-detail` (`#guards-db-detail`) sits beside the
+    results while both stay readable; at a container width of at most 60rem the
+    results give way to the detail alone (`css/guards.css`). The heading names
+    the database (`<role> · <area> · <environment>`) and takes the focus on
+    open. `Back to results` closes the detail, keeps the selection, the filter
+    and the scroll, and returns focus to the row's button. Opening or closing
+    sends nothing. Sections (h4):
+    - Provenance: path, file, observed; the six binding parts Environment |
+      Content digest | State root | Active store root | Release | Generation
+      (any other binding text is shown whole); volume, file id, size, modified ns.
+    - Schema: conformity, why not established, declared, observed and compared
+      versions, the version relation, the identity stamp, the differences with
+      "N more not listed (bounded)".
+    - Reference: status, why not established, binding differences, missing,
+      extra and changed keys, "Optional evidence. Informational: no owner
+      declaration requires these to be equal.", bounded keys.
+    - Backup and recovery: policy, adjuncts not covered, retained generations,
+      foreign; per location its state, count, newest and age; "No owner declares
+      a backup duty (policy not declared): optional evidence. A missing backup is
+      no deviation; count and age prove neither integrity nor a restore."
+    - Health: reachable; readable, or `Not attempted`.
+
+    Notes: historical (`stale`), not read with the error (`offline`), and "The
+    extraction stopped at a bound: schema and reference are not established."
+    (`degraded`). The selection is the key `<env>|<role>`. It survives a refresh
+    and shows that database's current evidence. A database no longer reported
+    shows only its name and "This database is no longer reported by the
+    Observer. Its evidence is not shown."
+  - **Pinned by** `js/panels/guards-view.test.js`: "database guard model: …",
+    "database guard actions: …", "Database Guard page: …", and the extended
+    cascade guard.
 
 ## 17. Home Organism Map (BL-202 AP-1a / AP-1b-1 / AP-1b-2 / AP-1b-3 / AP-1b-4)
 

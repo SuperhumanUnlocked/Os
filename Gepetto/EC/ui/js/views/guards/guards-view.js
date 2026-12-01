@@ -2,11 +2,14 @@
 // Observer": what the paired Epoptis Observer knows, and the two governed
 // actions on it.
 //
-// Two levels, each a state inside this one registered view (PL ruling,
+// Levels, each a state inside this one registered view (PL ruling,
 // WO-7-H); entering the view shows the entry level, a poll never changes it:
 //   entry       the title with the Observer badge; one tile per Guard
-//               (guards-model.js GUARDS; today the Dependency Guard): per
-//               environment its line state and `Updated`. One control each.
+//               (guards-model.js GUARDS: the Dependency Guard and, BL-194
+//               B1-5, the Database Guard): per environment its line state and
+//               `Updated`. One control each.
+//   database    the Database Guard page (database-view.js), built and
+//               refreshed with this view's helpers on the same read loop.
 //   dependency  the Dependency Guard page, compact (`os-compact`) and fixed
 //               to the view's height: only the list rows scroll.
 //               title line   title, Observer badge, last outcome, `Scan all`
@@ -42,10 +45,13 @@ import {
   rowEnvironments, scopeEnvironments, shortTime, showScopes,
 } from './guards-model.js';
 import { SCHEDULE_CHOICES, actionOutcome, recoverBody, scanBody, scheduleBody } from './guards-actions.js';
+import { databaseLine } from './database-model.js';
+import { DATABASE_HIDE_HOOKS, createDatabasePage } from './database-view.js';
 
 export const GUARDS_VIEW_ID = 'guards';
 export const GUARDS_TITLE = 'Epoptis Observer';
 export const DEPENDENCY_GUARD = GUARDS[0].id;
+export const DATABASE_GUARD_LEVEL = GUARDS[1].id;
 export const BACK_TEXT = 'Epoptis Observer';
 export const RECOVER_TEXT = 'The Observer is paused. Recover clears the pause and collects every environment once.';
 export const EMPTY_TEXT = 'No rows match the filters.';
@@ -59,6 +65,7 @@ export const ISSUES_HINT = 'Choose All under Status to see every dependency.';
 export const HIDE_HOOKS = Object.freeze([
   'guards-entry', 'guards-guard', 'guards-notice', 'guards-tile-status', 'guards-tile-lines',
   'guards-scan-all', 'guards-recover', 'guards-recover-text', 'guards-upper', 'guards-list', 'guards-empty',
+  ...DATABASE_HIDE_HOOKS,
 ]);
 const TOAST_MS = 4000;
 const COLUMNS = ['Environment', 'Area', 'Dependency', 'Installed', 'Declared', 'Latest', 'Status'];
@@ -250,7 +257,7 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   // A line's badges, as the Guard page (`page`: figures are buttons, with
   // not verifiable and outdated) and the tile (one control: plain badges)
   // show them. Rebuilt only when they changed, so a poll keeps the focus.
-  function _lineState(slot, line, { page }) {
+  function _lineState(slot, line, { page, onFigure = _showFigure }) {
     const key = JSON.stringify([page, line.state, line.stateText, line.updatesText, line.notVerifiableText,
       line.outdated, line.busy]);
     if (slot.guardsKey === key) return;
@@ -259,19 +266,20 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     const label = line.label;
     if (page && line.state === 'DEVIATION') {
       slot.appendChild(_figure('DEVIATION', line.stateText, `Show the ${line.stateText} of ${label}`,
-        () => _showFigure(line.env, 'issues')));
+        () => onFigure(line.env, 'issues')));
     } else {
       slot.appendChild(_badge(line.state, line.stateText));
     }
     if (line.updatesText) {
       slot.appendChild(page
         ? _figure('UPDATES', line.updatesText, `Show the ${line.updatesText} in ${label}`,
-          () => _showFigure(line.env, 'updates'))
+          () => onFigure(line.env, 'updates'))
         : _badge('UPDATES', line.updatesText));
     }
     if (page && line.notVerifiableText) {
       slot.appendChild(_figure('UNKNOWN', line.notVerifiableText,
-        `Show the ${line.notVerifiableText} dependencies of ${label}`, () => _showFigure(line.env, 'issues')));
+        `Show the ${line.notVerifiableText} ${line.figureNoun || 'dependencies'} of ${label}`,
+        () => onFigure(line.env, 'issues')));
     }
     if (page && line.outdated) slot.appendChild(_badge('STALE'));
     if (line.busy) slot.appendChild(_badge('SCANNING'));
@@ -305,7 +313,8 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   function _go(next) {
     level = next;
     refresh();
-    const heading = level === 'entry' ? el.entryHeading : el.guardHeading;
+    const heading = level === 'entry' ? el.entryHeading
+      : level === DATABASE_GUARD_LEVEL ? databasePage.heading : el.guardHeading;
     if (heading && typeof heading.focus === 'function') heading.focus();
   }
 
@@ -440,7 +449,12 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   function refresh() {
     if (!mounted || disposed) return;
     el.entry.hidden = level !== 'entry';
-    el.guard.hidden = level === 'entry';
+    el.guard.hidden = level !== DEPENDENCY_GUARD;
+    el.database.hidden = level !== DATABASE_GUARD_LEVEL;
+    if (level === DATABASE_GUARD_LEVEL) {
+      databasePage.refresh();
+      return;
+    }
     const visible = showsData();
     const current = _current();
     const envLines = visible ? environmentLines(current, data.batch, data.schedule, _roots()) : [];
@@ -486,12 +500,18 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     _refreshList();
   }
 
-  // The Dependency Guard tile: per environment its deviations state, its
-  // updates figure and Updated (plain badges: the tile is one control);
-  // Unavailable (no lines) when the Observer cannot be read. Rebuilt only
-  // when it changed.
+  // The tiles: per environment its deviations state, its updates figure and
+  // Updated (plain badges: the tile is one control); Unavailable (no lines)
+  // when the Observer cannot be read. The Dependency Guard tile has a line per
+  // configured environment, the Database Guard tile the own environment's
+  // line (none without an own environment). Rebuilt only when it changed.
   function _refreshTiles(envLines, visible) {
-    const tile = tiles.get(DEPENDENCY_GUARD);
+    _refreshTile(tiles.get(DEPENDENCY_GUARD), envLines, visible);
+    const dbLine = visible ? databaseLine(_current(), data.batch, data.schedule, p.now()) : null;
+    _refreshTile(tiles.get(DATABASE_GUARD_LEVEL), dbLine ? [dbLine] : [], visible);
+  }
+
+  function _refreshTile(tile, envLines, visible) {
     const unavailable = data.liveness.state === LIVENESS.UNAVAILABLE;
     const key = JSON.stringify([visible, unavailable,
       envLines.map((l) => [l.label, l.state, l.stateText, l.updatesText, l.busy, l.updated])]);
@@ -537,7 +557,7 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   }
 
   function _refreshList() {
-    if (!el.tbody || level === 'entry') return;
+    if (!el.tbody || level !== DEPENDENCY_GUARD) return;
     const visible = showsData();
     // Only what the roots hold; while no roots are known the choice stays.
     const scopes = showScopes(_roots());
@@ -633,6 +653,19 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     _act((body) => accessClient.observerConfigureSchedule(body), scheduleBody(env, cadence));
   }
 
+  // The Database Guard page: this view's helpers, its one action path and its
+  // one read state (BL-194 B1-5); no request or poll of its own.
+  const databasePage = createDatabasePage({
+    el: (...a) => _el(...a), on: (...a) => _on(...a), clear: (n) => _clear(n),
+    button: (...a) => _button(...a), badge: (...a) => _badge(...a), select: (...a) => _select(...a),
+    fillOptions: (...a) => _fillOptions(...a), lock: (n) => _lock(n), lineState: (...a) => _lineState(...a),
+    timeBadge: (...a) => _timeBadge(...a), updatedText: (l) => _updatedText(l), formatTime,
+    act: (send, body) => _act(send, body), controllable, paused, showsData, current: _current,
+    state: () => data, fillNotice: (s) => _fillNotice(s), fillObserverBadge: (b) => _fillObserverBadge(b),
+    lastOutcome: () => action.last, back: () => _go('entry'), accessClient, now: () => p.now(),
+    recoverText: RECOVER_TEXT, backText: BACK_TEXT,
+  });
+
   function onUpdate(state) {
     if (disposed) return;
     data = state;
@@ -648,8 +681,10 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     el.root = _el('div', { className: 'guards-view' });
     el.entry = _buildEntry();
     el.guard = _buildGuard();
+    el.database = databasePage.build();
     el.root.appendChild(el.entry);
     el.root.appendChild(el.guard);
+    el.root.appendChild(el.database);
     root.appendChild(el.root);
     refresh();
   }
@@ -682,5 +717,6 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   return {
     mount, activate, deactivate, dispose,
     getState: () => data, getFilters: () => ({ ...filters }), getLevel: () => level,
+    getDatabasePage: () => databasePage,
   };
 }

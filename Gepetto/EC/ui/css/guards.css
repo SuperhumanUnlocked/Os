@@ -2,8 +2,9 @@
  * §D5a). Every look is the shared rule set of css/components.css (os-section,
  * os-compact, os-card, os-card-button, os-badge, os-btn, os-select, os-input,
  * os-table, os-empty, os-pending, os-callout, os-meta, os-strip, os-toast);
- * this file places the pieces on the token spacing scale. Two levels: the
- * entry level (one tile per Guard) and the compact Dependency Guard page,
+ * this file places the pieces on the token spacing scale. Levels: the
+ * entry level (one tile per Guard), the compact Dependency Guard page and
+ * the Database Guard page (BL-194 B1-5, below); the Dependency Guard page is
  * fixed to the view's height: the back path, the title line and the upper box
  * stay; in the list only the rows scroll (the shared os-scroll-body and
  * os-table-sticky). The view fills the view wrapper the shell already sizes
@@ -131,6 +132,72 @@
   font-family: var(--os-font-mono);
   font-size: var(--os-font-size-meta);
   font-variant-numeric: tabular-nums;
+}
+
+/* The Database Guard page (BL-194 B1-5): the same title line and upper box;
+ * the results and the selected database's detail side by side while both
+ * stay readable, detail only (with Back to results) at a constrained width.
+ * Every rule that sets `display` on an element the page toggles with `hidden`
+ * is written `:not([hidden])`. */
+.guards-view .guards-database:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--os-space-3);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.guards-view .guards-database > * { flex: 0 0 auto; }
+.guards-view .guards-database > .guards-db-body:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--os-space-4);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.guards-view .guards-db-body.guards-db-detail-open:not([hidden]) {
+  grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr);
+}
+.guards-db-results { min-width: 0; }
+.guards-db-table { min-width: 640px; }
+.guards-db-table tr[data-selected="true"] > td { background: var(--os-color-accent-soft); }
+.guards-db-open { white-space: nowrap; }
+.guards-view .guards-db-detail:not([hidden]) {
+  display: grid;
+  align-content: start;
+  gap: var(--os-space-3);
+  min-width: 0;
+  max-height: 100%;
+  overflow: auto;
+}
+.guards-db-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--os-space-2);
+}
+.guards-db-section { display: grid; gap: var(--os-space-2); min-width: 0; }
+.guards-db-section > h4 { margin: 0; }
+.guards-db-facts {
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
+  gap: var(--os-space-1) var(--os-space-3);
+  margin: 0;
+}
+.guards-db-facts > dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.guards-db-values {
+  margin: 0;
+  padding-left: var(--os-space-4);
+  font-family: var(--os-font-mono);
+  font-size: var(--os-font-size-meta);
+  overflow-wrap: anywhere;
+}
+/* Constrained width: the detail alone, Back to results returns to the list. */
+@container guards (max-width: 60rem) {
+  .guards-view .guards-db-body.guards-db-detail-open:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+  .guards-db-body.guards-db-detail-open > .guards-db-results { display: none; }
+  .guards-view .guards-database:not([hidden]) { height: auto; flex: 0 0 auto; }
 }
 
 /* At <=900 px the page scrolls as a whole again. */

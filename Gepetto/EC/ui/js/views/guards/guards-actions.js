@@ -46,10 +46,18 @@ export function actionScope(scope) {
   return ACTION_SCOPES.includes(scope) ? scope : null;
 }
 
-/** `Scan all` / a line's `Scan`: a normal scan of the scope. */
-export function scanBody(scope) {
+/** The guards the page names on the wire: `database` (BL-194 B1-5); none means the Dependency Guard. */
+export const ACTION_GUARDS = Object.freeze(['database']);
+
+function withGuard(body, guard) {
+  if (!body || guard === undefined || guard === null) return body;
+  return ACTION_GUARDS.includes(guard) ? { ...body, guard } : null;
+}
+
+/** `Scan all` / a line's `Scan`: a normal scan of the scope (with `guard` for the Database Guard's `Scan`). */
+export function scanBody(scope, guard) {
   const wire = actionScope(scope);
-  return wire ? { scope: wire, mode: 'normal' } : null;
+  return withGuard(wire ? { scope: wire, mode: 'normal' } : null, guard);
 }
 
 /** `Recover` while the Observer is paused: always every environment. */
@@ -58,10 +66,10 @@ export function recoverBody() {
 }
 
 /** The body of `configure-schedule`; null for a scope or cadence outside the choices. */
-export function scheduleBody(scope, cadence) {
+export function scheduleBody(scope, cadence, guard) {
   const wire = actionScope(scope);
   if (!wire || !SCHEDULE_CHOICES.some(([c]) => c === cadence)) return null;
-  return { scope: wire, cadence };
+  return withGuard({ scope: wire, cadence }, guard);
 }
 
 const OUTCOME_WORDS = Object.freeze({ QUEUED: 'Queued', SCHEDULED: 'Scheduled', RECOVERED: 'Recovered' });

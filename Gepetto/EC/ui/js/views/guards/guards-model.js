@@ -69,9 +69,10 @@ export function subjectName(guard) {
 /** A subject's own fact longer than this is shortened in its cell (the whole text in `full`). */
 export const SHORT_FACT = 32;
 
-/** The guards of the entry level: one tile each, in this order. */
+/** The guards of the entry level: one tile each, in this order (BL-194 B1-5: the Database Guard). */
 export const GUARDS = Object.freeze([
   Object.freeze({ id: 'dependency', title: 'Dependency Guard' }),
+  Object.freeze({ id: 'database', title: 'Database Guard' }),
 ]);
 
 export function areaLabel(id) {
