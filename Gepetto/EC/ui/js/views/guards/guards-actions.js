@@ -35,7 +35,7 @@ export const SCHEDULE_CHOICES = Object.freeze([
  * A `cluster_not_granted` denial of the two actions. `observer_control` is a
  * system-managed cluster (MK system_permissions): the gate decides it from the
  * system declaration alone, so no Governance grant can change the outcome and
- * the text never advises one (WO-UI-E: Governance shows no system permission).
+ * the text never advises one (Governance shows no system permission).
  */
 export const SYSTEM_POLICY_WORD = 'Refused by system policy';
 export const SYSTEM_POLICY_TEXT = 'Refused by system policy: the Observer controls are system-managed, '

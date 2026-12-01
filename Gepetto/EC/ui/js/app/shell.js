@@ -156,11 +156,11 @@ export function actionsListRows(requests) {
     }));
 }
 
-/** The system warning's list key and badge word (BL-194 WO-UI-F). */
+/** The system warning's list key and badge word (BL-194). */
 export const SYSTEM_WARNING_KEY = 'system:policy';
 export const SYSTEM_WARNING_WORD = 'Warning';
 /**
- * The closed bell's system warning marker (BL-194 WO-UI-G): "!" in the most
+ * The closed bell's system warning marker (BL-194): "!" in the most
  * severe status colour (offline / failure, `--os-status-offline`), shown
  * while a system warning entry exists, whatever its source. Decoration: the
  * bell's name carries it.
@@ -170,7 +170,7 @@ export const BELL_MARKER_CLASS = 'os-bell-marker';
 export const BELL_MARKER_TEXT = '!';
 export const BELL_WARNING_NAME = 'system warning';
 /**
- * The Actions list's system warning (BL-194 WO-UI-F): one entry while the
+ * The Actions list's system warning (BL-194): one entry while the
  * summary's `systemPolicy.warning` is raised, none otherwise. Information
  * only: no action, no dismissal, never counted as a pending request.
  *
@@ -183,7 +183,7 @@ export function systemWarningRow(systemPolicy) {
   return {
     key: SYSTEM_WARNING_KEY,
     word: SYSTEM_WARNING_WORD,
-    status: 'offline',                   // WO-UI-G: a failure (every grant refused), as the bell marker
+    status: 'offline',                   // a failure (every grant refused), as the bell marker
     text: `System policy unavailable: ${reason}. Every capability grant is refused until `
       + 'the running Access service reports the system policy available again.',
   };
@@ -393,7 +393,7 @@ export function createShell({ doc, storage, statusSummary, navigate, routerClien
     const pending = snapshot && snapshot.pending;
     _setText(el.actionsSummary, actionsSummaryText(pending));
     const count = pending && !pending.hidden ? `, ${pending.text} pending` : '';
-    // WO-UI-G: one condition drives the marker, the name and the list entry:
+    // One condition drives the marker, the name and the list entry:
     // a system warning entry exists.
     const warning = systemWarningRow(snapshot && snapshot.systemPolicy);
     const named = warning ? `, ${BELL_WARNING_NAME}` : '';
@@ -403,7 +403,7 @@ export function createShell({ doc, storage, statusSummary, navigate, routerClien
     _paintList(snapshot && snapshot.requests, warning);
   }
 
-  // The closed bell's marker (WO-UI-G): beside the pending count, never
+  // The closed bell's marker: beside the pending count, never
   // instead of it; the entry's status, so the closed and the open bell agree.
   function _paintMarker(warning) {
     const marker = el.bellMarker;
@@ -416,7 +416,7 @@ export function createShell({ doc, storage, statusSummary, navigate, routerClien
     const list = el.actionsList;
     if (!list || !list.ownerDocument) return;
     while (list.firstChild) list.removeChild(list.firstChild);
-    // WO-UI-F: the system warning first, at most one (the list is rebuilt on
+    // The system warning first, at most one (the list is rebuilt on
     // every paint); the request rows follow in their own order.
     if (warning) {
       const li = list.ownerDocument.createElement('li');
@@ -470,7 +470,7 @@ export function createShell({ doc, storage, statusSummary, navigate, routerClien
     if (!el.shell) return;                            // no shell markup: views still run
     _readRelease();
 
-    // WO-UI-G: the bell's system warning marker, after the pending count;
+    // The bell's system warning marker, after the pending count;
     // text, not a control, hidden from the accessibility tree.
     if (el.actionsTrigger && !byId(BELL_MARKER_ID)) {
       el.bellMarker = _make('span', BELL_MARKER_ID, BELL_MARKER_CLASS);

@@ -24,12 +24,12 @@
 //! scope `all` maps to it, any other scope must name it, else `FOREIGN_SCOPE`.
 //! `configure_schedule` takes [`DATABASE_GUARD`] beside a world, with the same
 //! rule. Any other `guard` on `request_scan` is `UNKNOWN_GUARD`. Two switches
-//! gate it, one per kind: until [`DATABASE_SCANS_ENABLED`] is set (B1-4c wires
-//! the launch) a valid database scan is answered `GUARD_NOT_ENABLED` and nothing
-//! is queued; until [`DATABASE_SCHEDULES_ENABLED`] is set (after PL has ruled on
-//! the rollback loop of older binaries) a valid database schedule is answered
-//! `GUARD_NOT_ENABLED`, `schedule.json` is not written, and a database entry in
-//! it is never due.
+//! gate it, one per kind (both set in this build): while
+//! [`DATABASE_SCANS_ENABLED`] is off a valid database scan is answered
+//! `GUARD_NOT_ENABLED` and nothing is queued; while
+//! [`DATABASE_SCHEDULES_ENABLED`] is off a valid database schedule is answered
+//! `GUARD_NOT_ENABLED` and `schedule_database.json` is not written. A
+//! `database` entry in `schedule.json` is never due.
 
 use std::ffi::c_void;
 use std::io::{self, BufRead as _, BufReader, Write as _};
@@ -86,13 +86,14 @@ pub const DEPENDENCY_SELECTOR: &str = "dependency";
 /// (`collector::database`); it also enables the start collection.
 pub const DATABASE_SCANS_ENABLED: bool = true;
 /// Switch of database **schedules** (`configure_schedule` and `set-schedule`
-/// with guard `database`, and whether a `database` entry of `schedule.json` is
-/// ever due): while `false` a valid one is refused `GUARD_NOT_ENABLED`,
-/// `schedule.json` is not written, and such an entry is never queued or
-/// advanced. Kept separate from scans (PM1, WO-B1-4-B): an Observer of v1.8.0
-/// or older that meets a `database` entry re-queues its environment's
-/// Dependency batches without end (FACT_SHEET, Schedule); it stays off until
-/// PL has ruled on that rollback case.
+/// with guard `database`, and whether the `(database, <own>)` entry of
+/// `schedule_database.json` is ever due): while `false` a valid one is refused
+/// `GUARD_NOT_ENABLED`, `schedule_database.json` is not written, and such an
+/// entry is never queued or advanced. Kept separate from scans (PM1): an
+/// Observer of v1.8.0 or older that meets a `database` entry in `schedule.json`
+/// re-queues its environment's Dependency batches without end (FACT_SHEET,
+/// Schedule); hence database schedules live in `schedule_database.json` (PL
+/// ruling 2026-11-30) and a `database` entry in `schedule.json` is never due.
 pub const DATABASE_SCHEDULES_ENABLED: bool = true;
 
 /// This instance's own environment: the configured root that is its

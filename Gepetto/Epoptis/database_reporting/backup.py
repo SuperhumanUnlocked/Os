@@ -67,12 +67,11 @@ MAX_RECEIPTS = 64
 #: A record larger than this is not read (``unreadable``).
 MAX_RECORD_BYTES = 1 << 20
 
-_REPARSE_POINT = 0x400
 _SNAPSHOT_STAMP = "%Y%m%dT%H%M%SZ"
 # EC registry tooling's export name (``_BACKUP_NAME_RE`` there; EC cannot be imported here).
 _EXPORT_NAME = re.compile(r"^registry_(\d{8}_\d{6})_(.+)\.json$")
 
-#: The owner declarations found (WO-B1-3-A); none requires an artifact.
+#: The owner declarations found; none requires an artifact.
 DECLARATIONS: tuple[str, ...] = (
     "persistence snapshot / snapshot_producer: snapshots are best-effort restore points, verified "
     "(integrity_check) when written and deleted on failure; no persisted integrity record",
@@ -248,10 +247,6 @@ def _rel(path: Path, active: Path) -> str:
     return "/".join(parts) if parts is not None else str(path)
 
 
-def _linked(info: os.stat_result) -> bool:
-    return bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT) or stat.S_ISLNK(info.st_mode)
-
-
 def _snapshot_entry(stem: str):
     prefix, suffix = f"{stem}.", _snapshot.SNAPSHOT_SUFFIX
 
@@ -297,7 +292,7 @@ def _location(kind: ArtifactKind, directory: Path, active: Path, now: datetime, 
         return at(LocationState.ABSENT)
     except OSError as error:
         return at(LocationState.UNREADABLE, f"not inspectable ({error})")
-    if _linked(info):
+    if _inventory._is_reparse(info):
         foreign.append(ForeignArtifact(str(directory), "the location is reached through a link; not listed"))
         return at(LocationState.FOREIGN, "reached through a link")
     if not stat.S_ISDIR(info.st_mode):
@@ -319,7 +314,7 @@ def _location(kind: ArtifactKind, directory: Path, active: Path, now: datetime, 
                 except OSError as error:
                     foreign.append(ForeignArtifact(entry.path, f"not inspectable ({error})"))
                     continue
-                if _linked(entry_info) or not stat.S_ISREG(entry_info.st_mode):
+                if _inventory._is_reparse(entry_info) or not stat.S_ISREG(entry_info.st_mode):
                     foreign.append(ForeignArtifact(entry.path, "a link or not a regular file; not counted"))
                     continue
                 when, label, version = parsed
@@ -353,7 +348,7 @@ def _prod_root(binding: Any) -> Optional[Path]:
 
 def _read_record(path: Path) -> Any:
     info = os.lstat(path)
-    if _linked(info) or not stat.S_ISREG(info.st_mode):
+    if _inventory._is_reparse(info) or not stat.S_ISREG(info.st_mode):
         raise ValueError("a link or not a regular file")
     if info.st_size > MAX_RECORD_BYTES:
         raise ValueError(f"{info.st_size} bytes > {MAX_RECORD_BYTES}")
@@ -444,7 +439,7 @@ def _retained(binding: Any, role: str, store: Path, foreign: list[ForeignArtifac
             info = entry.stat(follow_symlinks=False)
         except OSError:
             continue
-        if _linked(info):
+        if _inventory._is_reparse(info):
             foreign.append(ForeignArtifact(entry.path, "a generation reached through a link; not listed"))
             continue
         if not stat.S_ISDIR(info.st_mode):

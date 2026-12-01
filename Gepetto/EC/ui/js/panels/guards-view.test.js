@@ -2,7 +2,7 @@
 // read loop, port contract, and (WO-7-D/7-G/7-H/7-I) the Home tile, the entry
 // level with one tile per Guard, the fixed compact Dependency Guard page with
 // its column filters, and the two governed actions through S1 (observer_control
-// is system-managed: no Governance grant), and (WO-UI-A) the Dependency view's
+// is system-managed: no Governance grant), and the Dependency view's
 // exclusion of the Database Guard's subject, schedule entry and batch entries.
 //
 // Runtime: Node's built-in test runner + assert. No npm, no package.json, no
@@ -318,7 +318,7 @@ test('environment lines: OK, deviations, not verifiable, outdated, scanning, no 
   assert.deepEqual([m.STATUS.UNKNOWN.word, m.STATUS.STALE.word], ['Not verifiable', 'Not current']);
 });
 
-// --- the Database Guard never reaches the Dependency view (WO-UI-A) -------------
+// --- the Database Guard never reaches the Dependency view ----------------------
 
 /** `database@<env>`: a Database Guard subject (database_rows, no rows or checks). */
 function databaseSubject(env, extra = {}) {
@@ -1146,7 +1146,7 @@ test('Dependency Guard: an unavailable Observer keeps the page with its cause an
   assert.equal(root.children.length, 0);
 });
 
-// --- the Database Guard (BL-194 B1-5, WO-UI-C; served values WO-UI-D) ---------------
+// --- the Database Guard (BL-194 B1-5) ----------------------------------------------
 // Fixtures in the shape the Observer serves (src/state/model.rs, SCREAMING_SNAKE_CASE
 // inner values). LANE1_DATABASE_SUBJECT is the subject `database@lane_1` as Lane 1's
 // Observer committed it (current.json generation 128, 2026-12-01T02:42:14.205Z, copied
@@ -1747,7 +1747,7 @@ test('Database Guard page: the tile, the own environment label, the Dependency p
   assert.ok(all(page, (n) => n.tagName === 'P' && n.textContent === 'As declared means the binding checks passed at the last observation; it is not continuous coverage.').length === 1);
   assert.deepEqual(options(byAria(page, 'Filter databases by environment')),
     ['All', 'Production', 'Development', 'Development Lane 1', 'Development Lane 2'],
-    'the Dependency page Environment filter (WO-B1-7-A)');
+    'the Dependency page Environment filter');
   assert.deepEqual(all(page, (n) => n.tagName === 'TH' && n.attributes.scope === 'col' && n.textContent)
     .map((n) => n.textContent).slice(0, 7), ['Environment', 'Area', 'Database', 'Observed', 'Declared', 'Backup', 'Status']);
   assert.deepEqual(dbRowsShown(root), [
@@ -1967,9 +1967,9 @@ test('database guard actions: the bodies carry guard database; without a guard t
   assert.deepEqual(a.recoverBody(), { scope: 'all', mode: 'recovery' }, 'Recover stays store-wide');
 });
 
-// --- the Database Guard across environments (BL-194 B1-7, WO-B1-7-A) ---------------
+// --- the Database Guard across environments (BL-194 B1-7) --------------------------
 // Fixtures are served /databases answers (fixtures/databases/):
-//   lane1-live.json        Lane 1's Observer, live, 2026-12-01T11:40Z (WO-B1-6-A):
+//   lane1-live.json        Lane 1's Observer, live, 2026-12-01T11:40Z:
 //                          own lane_1 OBSERVED, production and lane_2 UNREACHABLE;
 //   three-observed.json    the production instance of the Observer's own test
 //                          three_observers_exchange_…: all three OBSERVED (two relayed);
@@ -2413,7 +2413,7 @@ test('cascade guard: the hidden rule wins over every display rule that can match
     nodes.push(...all(root, (n) => n.everHidden));
     view.dispose();
   }
-  // The Database Guard page (WO-UI-C): data, no own environment, an unloadable schedule; a selection;
+  // The Database Guard page: data, no own environment, an unloadable schedule; a selection;
   // then unavailable and back, ready and paused.
   const paused = { ...ready({ readiness: 'PAUSED', pause: { reason: 'STORE_FAILED', detail: null } }), state: 'PAUSED' };
   for (const answer of [ready(), paused]) {
@@ -2540,7 +2540,7 @@ test('Dependency Guard: the figures are buttons that set the list filters; No de
   void client;
 });
 
-// --- WO-UI-E: the Guards tiles share one structure ---------------------------------
+// --- the Guards tiles share one structure ------------------------------------------
 
 // A tile's parts: the title band, the Unavailable strip, the blocks (an environment's
 // block or a gap block), each block's env and the tile's row count.

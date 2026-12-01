@@ -164,7 +164,7 @@ def _policy_router(gate: Mock) -> opr.OperationRouter:
 
 
 def test_system_policy_serves_the_gate_state_only() -> None:
-    """BL-194 B0-3 / WO-SP-1: system_policy reads the gate's state only --
+    """BL-194 B0-3: system_policy reads the gate's state only --
     available and reason, never the system clusters (not served) -- and
     decides nothing (no precheck, no store read)."""
     gate = Mock()

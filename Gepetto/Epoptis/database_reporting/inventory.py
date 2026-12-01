@@ -28,7 +28,7 @@ persistence seam that cannot be imported or resolved is an
 ``InventoryFailure`` -- never an empty or conforming inventory.
 
 ``verify_binding(inventory)`` re-applies the same binding checks to an issued
-inventory, for the acquisition and the publication step.
+inventory, for the acquisition and the backup evidence.
 """
 
 from __future__ import annotations

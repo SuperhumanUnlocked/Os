@@ -1122,7 +1122,7 @@ textarea.os-input { resize: vertical; }
   outline-offset: var(--os-focus-offset);
 }
 
-/* A card's title band (WO-UI-E): the look of the rail's selected item
+/* A card's title band: the look of the rail's selected item
  * (shell.css `.os-rail .os-btn.active`: --os-material-rail with the
  * --os-material-rail-shadow steel edge and accent bar, the .os-btn radius). */
 .os-card-band {
@@ -1132,7 +1132,7 @@ textarea.os-input { resize: vertical; }
   box-shadow: var(--os-material-rail-shadow);
   color: var(--os-color-text);
 }
-/* Fine separators between a card's sections (WO-UI-E): Home's divider line
+/* Fine separators between a card's sections: Home's divider line
  * beside "The Organism" (home.css `.os-home-tagline::before`,
  * --os-home-caption-line, 1 px), drawn above every section but the first. */
 .os-card-divided > * + * {

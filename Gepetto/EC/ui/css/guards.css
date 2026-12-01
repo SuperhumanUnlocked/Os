@@ -71,7 +71,7 @@
   gap: var(--os-space-2);
 }
 
-/* The entry level: one tile per Guard in a wrapping grid. WO-UI-E: the tiles
+/* The entry level: one tile per Guard in a wrapping grid. The tiles
  * of one grid row share its row tracks (subgrid): row 1 the title band, then
  * one row per environment in the same order (guards-view.js sets
  * --guards-tile-rows), so an environment's block starts at the same height

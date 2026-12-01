@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-194 WO-SP-1 (uiBuild `2026-12-01.9`)
+**Describes Code Version:** BL-194 (uiBuild `2026-12-01.10`)
 **Last Updated:** 2026-12-01
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-12-01.9` (since BL-194 WO-SP-1; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-12-01.10`; the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -207,10 +207,10 @@ The three pure helpers are ES modules passed in as ports:
 
 | Item | Rule | Source |
 |---|---|---|
-| Router dot | from the store's `statusQuality`: `INIT` → loading, `UNKNOWN_STATUS_STALE` → offline, otherwise online | `js/app/status-summary.js:55-60` |
-| Runtime state | published as `data-runtime-state` / `data-runtime-reason` on the header root (there is no dot in the markup) | `js/app/status-summary.js:69-79`; `index.html:21-30` |
-| Access dot | online **only** on the Access body (`status: 'healthy'` and `service: 'Gepetto Access Service'`); any other 200, or an error, is offline with a reason | `js/app/status-summary.js:37-40`, `:91-102`; `Gepetto/EC/file_service/adapters/http_adapter.py:172-196` |
-| Pending badge | the shared wording `formatPendingBadge` (`N` / `N+` / `?`); hidden only when both sources are complete and the total is 0 (`isPendingBadgeHidden`). A click opens Governance | `js/shared/pending-contract.js:67-103`; `js/app/status-summary.js:114-126`; `js/app/entry.js:225-231` |
+| Router dot | from the store's `statusQuality`: `INIT` → loading, `UNKNOWN_STATUS_STALE` → offline, otherwise online | `js/app/status-summary.js:100-105` |
+| Runtime state | published as `data-runtime-state` / `data-runtime-reason` on the header root (there is no dot in the markup) | `js/app/status-summary.js:114-124`, `:319-320`; `index.html:91-96` |
+| Access dot | online **only** on the Access body (`status: 'healthy'` and `service: 'Gepetto Access Service'`); any other 200, or an error, is offline with a reason | `js/app/status-summary.js:85`, `:136-147`; `Gepetto/EC/file_service/adapters/http_adapter.py:172-196` |
+| Pending badge | the shared wording `formatPendingBadge` (`N` / `N+` / `?`); hidden only when both sources are complete and the total is 0 (`isPendingBadgeHidden`). It sits inside the bell (`#actions-trigger`), whose click opens Actions | `js/shared/pending-contract.js:81-103`; `js/app/status-summary.js:159-171` |
 
 Governance shows the same count wording, a complete empty list included
 (`0`) (`js/views/governance/governance-view.js` `_summaryText`, `getPendingSummary`).
@@ -225,7 +225,7 @@ policy every 30 s and the write list plus session requests every 10 s
 (`status-summary.js:358-428`, timers `:447-448`, mount `:454-456`, becoming visible
 `:451`) and takes Router/Runtime from the RuntimeStatusStore (`:444`).
 
-- **Source and cadence** (BL-194 WO-UI-F). `readPolicy` (`status-summary.js:376`)
+- **Source and cadence** (BL-194). `readPolicy` (`status-summary.js:376`)
   reads GET `/ops/clients` (`AccessClient.getClientSettings`) with `/health`: at
   mount, on the existing 30 s Access timer and when the page becomes visible; never
   while hidden, never while its own previous read is in flight (`policyInFlight`),
@@ -255,13 +255,13 @@ policy every 30 s and the write list plus session requests every 10 s
   "System policy unavailable: <served reason>. Every capability grant is refused
   until the running Access service reports the system policy available again." and
   the shared badge `span.os-actions-state.os-badge[data-status="offline"]`
-  "Warning" (components.css, D5a; WO-UI-G: `offline`, the most severe status, as
-  the bell's marker; WO-UI-F had `degraded`). No action, no
+  "Warning" (components.css, D5a; `offline`, the most severe status, as the
+  bell's marker). No action, no
   dismissal, no focus stop (the rows are none); it is read as a row of the list
   "Observed requests". The request rows follow unchanged, in their order. It is
   not a pending request: the pending count and the pending line stay as without
   it.
-- **Attention** (BL-194 WO-UI-G, PL). While a system warning entry exists
+- **Attention** (BL-194, PL). While a system warning entry exists
   (`systemWarningRow` is not null: the one condition that also draws the entry;
   today only the system policy raises it) the closed bell carries
   `span#actions-warning-marker.os-bell-marker[aria-hidden="true"]`, the text "!",
@@ -304,7 +304,7 @@ reads never fabricate an empty complete count. Existing 2s/30s timers and owners
 scrollable list and one detail surface. Eligibility is is_bound && visible_in_ui,
 with no ID blacklist; name and unique client_id are shown. Selection survives
 refresh/reorder while eligible, falls back to the first eligible returned client,
-and handles empty/unavailable reads. The complete vocabulary, auto-only constraints,
+and handles empty/unavailable reads. The complete vocabulary,
 root preview/apply and explicit target IDs remain authoritative.
 
 `handleGrantChange`, `handleRevokeSession` and `showWorkspaceRootChangeModal` latch
@@ -314,21 +314,21 @@ selection/re-entry; newer settings reads and operation revisions fence stale res
 Root Apply requires the current matching preview; edited, obsolete or closed previews
 cannot enable another target.
 
-**System clusters** (BL-194 B0-3; WO-UI-E; WO-SP-1). GET `/ops/clients` serves
+**System clusters** (BL-194 B0-3). GET `/ops/clients` serves
 `system_policy` `{available, reason}` (read only by the Actions bell, §6 "Actions
 bell"); the system clusters themselves are not served.
-Governance shows nothing about system permissions, in no case (PL, WO-UI-E: the
-WO-UI-B block "System-managed permissions" is removed): no block, no notice, also
+Governance shows nothing about system permissions, in no case (PL): no block, no notice, also
 when the policy is unavailable (then every grant is refused and the grant editor is
 empty); with an available policy, or a response without the field, Client Approval
-Settings render as before WO-UI-B. Governance does not read `system_policy`:
+Settings render unchanged. Governance does not read `system_policy`:
 `renderGrantGroups` draws groups from `grant_vocabulary` alone, which the gate
 serves without any system cluster (`M2/policy/capability_gate.py`
 `grantable_clusters`), and grants only for its pairs, so no system cluster and no
 inert stored `observer_control` grant of a client is ever rendered; `internal_0` is
 served `visible_in_ui: false` and is never a settings client. Pinned by
-`js/panels/reconcile-pending.test.js` ("WO-UI-E …"). The view's code is again the one
-before WO-UI-B (`systemClusters` removed, WO-SP-1). Late successful root/revoke operations re-read through
+`js/panels/reconcile-pending.test.js` ("WO-UI-E …").
+
+Late successful root/revoke operations re-read through
 the current activation; disposed views perform no late DOM work. Feedback retains
 its existing bounded lifetime. Shared pending/runtime owners and backend policy do
 not change.
@@ -685,7 +685,7 @@ The Guard view reads the paired Observer (GET only,
 `ObserverClient`) and offers two governed actions through S1 (`AccessClient`,
 cluster `observer_control`).
 
-- **Levels** (PL ruling, WO-7-H; BL-194 B1-5 adds the Database Guard page),
+- **Levels** (PL ruling),
   states inside the one view, no navigation: `entry`, `dependency`,
   `database` (`guards-view.js` `refresh` dispatches on the level). Entering the view shows the entry level; a poll never changes
   the level. Both levels show the same read of the one loop (no extra request
@@ -706,7 +706,7 @@ cluster `observer_control`).
     text. Observer unavailable: the tile stays
     with `Unavailable`, no lines.
 
-    **Tile structure** (WO-UI-E, one shared rule for both tiles). A tile is a
+    **Tile structure** (one shared rule for both tiles). A tile is a
     title band (`span.os-card-title.os-card-band.guards-tile-title`), the
     Unavailable strip, then `span.os-card-divided.guards-tile-lines` with one
     block per environment: the configured `roots` in order, then any other
@@ -807,8 +807,8 @@ cluster `observer_control`).
   counted and never an issue: NOT_APPLICABLE subjects (keyed on
   `applicability`, whatever their conformity), NOT_DECLARED, OBSERVED,
   Deployed, No data yet, a missing latest.
-- **The Database Guard is not part of the Dependency view** (WO-UI-A,
-  `guards-model.js` `DATABASE_GUARD = 'database'`). Its subject
+- **The Database Guard is not part of the Dependency view** (`guards-model.js`
+  `DATABASE_GUARD = 'database'`). Its subject
   `database@<own>` (`database_rows`), its `/schedule` entry `(database, <own>)`
   and its `/batch` entries are skipped by every Dependency reader: `listRows`
   (no row, no count), `environmentLines` (`own` subjects: state, `Updated`,
@@ -846,19 +846,19 @@ cluster `observer_control`).
     | refused `observer_busy` | Busy | nothing was queued | `pending` |
     | refused `observer_refused` | Refused | the Observer's reason and detail | `degraded` |
     | refused `observer_unavailable` / `observer_wrong_instance` | Unavailable | the detail | `offline` |
-    | denied `cluster_not_granted` | Refused by system policy | "Refused by system policy: the Observer controls are system-managed, not granted in Governance." (WO-UI-E: "Governance shows the reason." removed) (`SYSTEM_POLICY_WORD`, `SYSTEM_POLICY_TEXT`) | `offline` |
+    | denied `cluster_not_granted` | Refused by system policy | "Refused by system policy: the Observer controls are system-managed, not granted in Governance." (`SYSTEM_POLICY_WORD`, `SYSTEM_POLICY_TEXT`) | `offline` |
     | other denials, the operator check's two-key 403 | Denied | the reason | `offline` |
     | anything else, `unsupported_action` (409) included | Not executed | the failure class (else `HTTP <status>`) | `offline` |
 
     `observer_control` is system-managed (MK `system_permissions`: holder
     `internal_0`, kinds `request_scan` and `configure_schedule`, mode `auto`,
     channel `http`); the gate decides it from that declaration alone, so no
-    text advises a Governance grant (WO-UI-A). `unsupported_action` cannot
+    text advises a Governance grant. `unsupported_action` cannot
     arise for it (the declared mode is always `auto`) and has no text of its
     own. The system policy state and, when it is unavailable, its reason are
-    served on GET `/ops/clients`; Governance shows nothing of them (WO-UI-E;
-    §6 "System clusters"); while the policy is unavailable the Actions bell
-    lists one system warning (WO-UI-F; §6 "Actions bell"); this view adds no
+    served on GET `/ops/clients`; Governance shows nothing of them (§6
+    "System clusters"); while the policy is unavailable the Actions bell
+    lists one system warning (§6 "Actions bell"); this view adds no
     explanation panel.
 
     After QUEUED or RECOVERED the read loop moves to its fast interval at
@@ -866,10 +866,9 @@ cluster `observer_control`).
     a tick that comes at once (`refreshSchedule`).
 - **Governance.** `observer_control` has no grant select: the gate's grant
   vocabulary omits every system-managed cluster, so the editor draws no group
-  for it. The former auto-only rule (`AUTO_ONLY_CLUSTERS`) is removed
-  (WO-UI-A); `grantModeOptions` (`js/views/governance/governance-view.js`)
+  for it. `grantModeOptions` (`js/views/governance/governance-view.js`)
   offers `Not granted` and every vocabulary mode for every cluster. The
-  cluster appears nowhere in Governance (WO-UI-E; §6 "System clusters").
+  cluster appears nowhere in Governance (§6 "System clusters").
 - **Status badges** (PL rulings, `guards-model.js` `STATUS`; word + shape +
   colour, never green for unknown or outdated):
 
@@ -912,7 +911,7 @@ cluster `observer_control`).
   scrolls sideways.
 
 
-- **Database Guard across environments** (BL-194 B1-7, WO-B1-7-A;
+- **Database Guard across environments** (BL-194 B1-7;
   `js/views/guards/database-environments.js`, pure and clock-free).
   - **Source.** The own Observer's `GET /databases` (Observer FACT_SHEET "Relay of
     database observations"): `{instance, published_at, environments[]}` with, per
@@ -923,7 +922,7 @@ cluster `observer_control`).
     accepted tick after `/schedule`, from the own Observer only. An Observer that
     answers 404 serves no `/databases`: it is not asked again until another
     Observer process answers. The page then shows the own environment from
-    `/current` (as WO-UI-C), with the `info` callout "Other environments are not
+    `/current` (as the Database Guard page below), with the `info` callout "Other environments are not
     reported by this Observer (it serves no /databases); only the own environment
     is shown." Before the first read it shows the own environment from `/current`
     without that callout. One source: with `/databases` served, the own
@@ -980,7 +979,7 @@ cluster `observer_control`).
   - **Tile.** One line per environment, as the Dependency tile (figures or the
     state word, and Updated).
   - **Fixtures** (`js/panels/fixtures/databases/`), all served `/databases` answers:
-    - `lane1-live.json`: Lane 1, live, WO-B1-6-A;
+    - `lane1-live.json`: Lane 1, live (2026-12-01);
     - `three-observed.json`, `not-current.json`, `older-and-paused.json`,
       `not-observed-yet.json`: captured from the Observer's own multi-instance
       tests (`tests/cli.rs`) while they ran.
@@ -988,7 +987,7 @@ cluster `observer_control`).
     OBSERVATION_FAILED, NOT_VERIFIABLE, PAUSED with a subject and an unknown
     state are derived from them in the tests.
 
-- **Database Guard page** (BL-194 B1-5, WO-UI-C). `js/views/guards/database-model.js`
+- **Database Guard page** (BL-194 B1-5). `js/views/guards/database-model.js`
   is pure and clock-free (the backup age takes the view's time); `database-view.js`
   is built and refreshed with this view's own helpers, action path and read
   state, so it has no request or poll of its own.
@@ -1039,7 +1038,7 @@ cluster `observer_control`).
     | Backup | the `DATABASE_SNAPSHOT` entry of `backup.locations`: `count · newest_time · age` (the age from the view's time); `None` when `ABSENT` or `EMPTY` or no snapshot location; `UNREADABLE` / `FOREIGN` → `Unreadable` / `Foreign`; `Optional evidence` while `backup.policy` is `NOT_DECLARED`; `–` without backup evidence |
     | Status | `conformity` with `freshness` and `historical` (below); a `Reference: optional evidence` tag for informational reference differences; the error or a bounded extraction as a meta line |
 
-  - **Served values** (WO-UI-D). Every inner value is read in the spelling the
+  - **Served values.** Every inner value is read in the spelling the
     Observer serves (`Gepetto/Epoptis/observer/src/state/model.rs`, serde
     `SCREAMING_SNAKE_CASE`). `database-model.js` `SERVED` is the one place that names
     them, each set with its Rust enum and the page's word:

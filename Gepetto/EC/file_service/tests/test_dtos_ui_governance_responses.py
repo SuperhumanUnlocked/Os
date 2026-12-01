@@ -440,10 +440,10 @@ class TestWorkspaceRootChangePreviewResponse:
 
 
 class TestSystemPolicyDTO:
-    """BL-194 B0-3 / WO-SP-1: the gate's system policy state on GET
+    """BL-194 B0-3: the gate's system policy state on GET
     /ops/clients, ``{available, reason}`` only. Fail closed in the shape
     itself: unavailable names its reason; available carries no reason; the
-    former permission list is not served (an extra field is rejected)."""
+    DTO serves no other field (an extra field is rejected)."""
 
     def test_construction_and_dump(self):
         resp = GovernanceClientListResponse(

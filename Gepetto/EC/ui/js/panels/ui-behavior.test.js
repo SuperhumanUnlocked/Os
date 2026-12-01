@@ -4323,11 +4323,11 @@ test('AP-X-3c: Gepetto.ico is retired (no served or documented reference); the f
   assert.ok(fs.existsSync(path.join(ui, 'assets', 'os.ico')));
 });
 
-// --- BL-194 WO-UI-F: the system policy warning in the Actions bell ------------------
+// --- BL-194: the system policy warning in the Actions bell -------------------------
 
 const UF_REASON = 'the declaration declares no system permission';
 const ufPolicy = (available, reason = available ? null : UF_REASON) => ({
-  status: 'success', clients: [], system_policy: { available, reason, permissions: [] },
+  status: 'success', clients: [], system_policy: { available, reason },
 });
 const UF_TEXT = (reason) => `System policy unavailable: ${reason}. Every capability grant is refused until `
   + 'the running Access service reports the system policy available again.';
@@ -4499,12 +4499,12 @@ test('WO-UI-F bell: one system warning entry, first, information only; repeated 
   assert.equal(entry.className, 'os-actions-item os-actions-warning');
   assert.equal(entry.children[0].textContent, UF_TEXT(UF_REASON), 'the served reason verbatim');
   assert.deepEqual([entry.children[1].className, entry.children[1].attributes['data-status'], entry.children[1].textContent],
-    ['os-actions-state os-badge', 'offline', 'Warning']);   // WO-UI-G: the marker's status (was degraded)
+    ['os-actions-state os-badge', 'offline', 'Warning']);   // the bell marker's status
   assert.equal(cvFind(entry, (n) => /^(button|a|input|select)$/i.test(n.tagName || n.tag || '')).length, 0,
     'no action, no dismissal');
   assert.equal(entry.attributes.tabindex, undefined, 'no new focus stop (the rows are none)');
-  // Not counted: the pending line and the pending part of the bell's name stay as they are; WO-UI-G
-  // adds only ", system warning" to the name (this pinned the whole name unchanged before).
+  // Not counted: the pending line and the pending part of the bell's name stay as they are; the
+  // warning adds only ", system warning" to the name.
   assert.deepEqual(view(), [withoutView[0], withoutView[1].replace(/^Actions/, 'Actions, system warning')], 'not counted');
   summary.emit({ ...base, systemPolicy: { state: 'unknown', reason: UF_REASON, warning: true } });
   assert.equal(rows()[0][0], SYSTEM_WARNING_KEY, 'an unknown read keeps it');
@@ -4550,7 +4550,7 @@ test('WO-UI-F boot: the real summary reads GET /access/ops/clients on the Access
   });
 });
 
-// --- BL-194 WO-UI-G: the closed Actions bell marks a system warning ------------------
+// --- BL-194: the closed Actions bell marks a system warning -------------------------
 
 test('WO-UI-G bell marker: "!" while a system warning entry exists, none for unknown or available; the row badge carries its status; name and title', async () => {
   const { createShell, BELL_MARKER_ID } = await shellModule;

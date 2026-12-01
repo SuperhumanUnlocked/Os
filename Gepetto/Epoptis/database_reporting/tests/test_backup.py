@@ -35,7 +35,7 @@ from Gepetto.persistence import (
 )
 from Gepetto.persistence.store_compare import compare_stores
 
-from .test_conformity import _build, checked, scratch, stores  # noqa: F401 (fixtures)
+from .test_conformity import checked, scratch, stores  # noqa: F401 (fixtures)
 from .test_inventory import (  # noqa: F401 (fixtures)
     _SIDECARS,
     COMMIT,
@@ -246,7 +246,7 @@ class TestHealthAndCycle:
         assert missing.backup is not None and missing.backup.policy is bk.BackupPolicy.NOT_DECLARED
 
     def test_an_owner_starts_writes_checkpoints_and_closes_after_an_acquisition(self, stores, tmp_path):
-        """WO-B1-2-D's cycle, the basis of the 0-byte -wal ruling: a store read at rest by the
+        """The cycle behind the 0-byte -wal ruling: a store read at rest by the
         collector, then used by an owner (persistence connect_write, per-operation), ends equal
         to a control store that saw the same writes without the acquisition, sidecar-free."""
         store = stores.stores["assessment"]

@@ -20,7 +20,7 @@
 //     read, and a source that could not be read keeps its last known rows;
 //   - `accessStatus` is a subscribable port; entry.js threads `get` into the
 //     shared view platform, so Governance needs no global.
-//   - the system policy (BL-194 WO-UI-F): GET /ops/clients on the Access
+//   - the system policy (BL-194): GET /ops/clients on the Access
 //     cadence (with /health, never overlapping itself), of which only
 //     `system_policy.available` and `.reason` are read; it publishes
 //     `systemPolicy` {state, reason, warning} for the Actions bell. The warning
@@ -171,7 +171,7 @@ export function pendingBadgeFrom(writeCls, sessionOk, sessionCount) {
 }
 
 /**
- * One GET /ops/clients answer's system policy (BL-194 WO-UI-F). Only
+ * One GET /ops/clients answer's system policy (BL-194). Only
  * `system_policy.available` and `system_policy.reason` decide, as the served
  * DTO pairs them (EC/file_service/dtos/ui/governance.py: available carries no
  * reason, unavailable a non-empty one); clients, grants and the vocabulary
@@ -267,7 +267,7 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
     // ('possibly_truncated') or unread this time ('unknown': its rows are the
     // last ones known). Only a 'complete' source proves a row is gone.
     requests: { loaded: false, items: [], sources: { write: 'unknown', session: 'unknown' } },
-    // WO-UI-F: unknown until the first confirmed answer.
+    // The system policy: unknown until the first confirmed answer.
     systemPolicy: { ...SYSTEM_POLICY_START },
   };
   let el = null;
@@ -371,7 +371,7 @@ export function createStatusSummary({ runtimeStore, accessClient, platform, conf
     _changed();
   }
 
-  // WO-UI-F: its own in-flight flag and its own promise, so a failed, slow or
+  // Its own in-flight flag and its own promise, so a failed, slow or
   // malformed answer touches only `systemPolicy` and delays no other read.
   async function readPolicy() {
     if (disposed || policyInFlight || !isVisible() || typeof accessClient.getClientSettings !== 'function') return;

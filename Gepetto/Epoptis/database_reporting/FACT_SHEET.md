@@ -1,7 +1,7 @@
 # Epoptis Database Reporting — FACT SHEET
 
-The Database Guard of Epoptis (BL-194 AP B1). This package names what the guard
-observes. Reading identity, integrity and backup evidence comes in later slices.
+The Database Guard of Epoptis (BL-194 AP B1): what it observes of the own
+instance's stores, read-only.
 - **AP B1-1, the inventory** (`inventory.py`): for the own instance, the
   target binding and one subject per managed SQLite store, from file-system
   metadata only. It opens no database.
@@ -22,8 +22,8 @@ observes. Reading identity, integrity and backup evidence comes in later slices.
   own locations hold, from file metadata and records only; plus basic health.
 - **AP B1-4, the result contract** (`result.py`, `__main__.py`): one typed
   document per observation of the own instance's stores, written atomically
-  for the Observer, which reads it with closed types (`report::database` in
-  the Observer; the Observer does not launch it yet).
+  for the Observer, which launches the entry and reads it with closed types
+  (`report::database` in the Observer).
 
 ## Import rule (PL ruling 2026-11-29)
 
@@ -32,13 +32,13 @@ observes. Reading identity, integrity and backup evidence comes in later slices.
 - The BL-162 rule "Epoptis imports neither persistence nor config" stays binding
   for `dependency_reporting`.
 - Only public persistence names: no underscore module, imported name or
-  attribute of a persistence import (WO-B1-2-C).
+  attribute of a persistence import.
 - `tests/test_inventory.py::TestImportFence` holds all three rules. It is needed
   because `tools/check_import_boundaries.py` does not scan `Gepetto/Epoptis`.
 - `inventory.py` imports persistence inside `take_inventory`, not at module
   scope. A seam that cannot be imported raises `InventoryFailure`, never an
-  empty or conforming inventory. `conformity.py` and `reference.py` import
-  persistence at module scope: without persistence they do not import, so there
+  empty or conforming inventory. `conformity.py`, `reference.py` and `backup.py`
+  import persistence at module scope: without persistence they do not import, so there
   is no result at all. `reference.py` imports `lane_reference` and
   `reference_intake`, which pull in MK, EC and config transitively.
 
@@ -316,8 +316,6 @@ owning services is established.
 ## Store conformity (`conformity.py`)
 
 `check_store(inventory, role, *, bounds=BOUNDS, cancel=None) -> StoreConformity`.
-`check_stores(inventory, ...)` gives one per declared subject, in inventory
-order.
 
 **Expected.**
 - The role's own chain (`DbSpec.migrations_dir`), applied by `MigrationRunner`
@@ -613,7 +611,7 @@ It is derived from those two only: no integrity verdict.
 (`result.EXIT`): 0 evaluated; 2 usage (argparse); 3 the binding was refused (a
 REFUSED document was written); 4 a failure (a FAILED document was written when
 the directory took one; an oversized or unwritable result is replaced by a
-FAILED document). The acquisition bounds are unchanged.
+FAILED document).
 
 **Launched by the Observer** (BL-194 B1-4c): `collector::database` runs this
 entry for its own environment from `<launcher_root>\.venv`, cwd `launcher_root`,
@@ -630,7 +628,7 @@ the shape the collector writes.
 - **The inventory reads metadata only.** No `sqlite3` connection, no read of
   database content, nothing written. A present file is not proved to be a
   database, and an undeclared candidate's engine is not asserted.
-- **Real stores.** Lane 1's own four stores were read once (WO-B1-2-E, PL
+- **Real stores.** Lane 1's own four stores were read once (PL
   admission after PL accepted the bounds); everything else is proven on synthetic
   databases. The backup evidence has been proven on synthetic trees only.
 - **The reader is in-package code.** The `ReadConnection` withholds the

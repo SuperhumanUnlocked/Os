@@ -730,7 +730,7 @@ fn one_request_per_peer_and_interval_a_hanging_peer_delays_no_other_and_a_stop_i
         "the answering peer is relayed at once, while the other hangs"
     );
     std::thread::sleep(Duration::from_millis(1850));
-    // 2 s at one request per 400 ms from t=0: at most 5 to each peer.
+    // 2 s at one request per 400 ms from t=0: 5, or 6 at the boundary, to the answering peer.
     let (good, hang) = (
         good_count.load(Ordering::SeqCst),
         hang_count.load(Ordering::SeqCst),

@@ -44,7 +44,7 @@ Every governed call, on every channel:
 
 Containment failures (step 2) end the call before any approval state exists.
 
-**System permissions** (BL-194 B0-2a). MK declares some clusters as immutable policy (`MK/governance/system_permissions.py`; today `observer_control`: holder `internal_0`, `request_scan` and `configure_schedule` `auto`, channel `http`). `CapabilityProjection` reads the declaration once, at construction, from the store it holds (`system_grants_from_store` → `{cluster: SystemGrant}`).
+**System permissions** (BL-194 B0-2a). MK declares some clusters as immutable policy (`MK/governance/system_permissions.py`; today `observer_control`: holder `internal_0`, `request_scan` and `configure_schedule` `auto`, channel `http`). `CapabilityProjection` reads the declaration once, at construction, from the store it holds (`read_system_grants` → `{cluster: SystemGrant}`, or `None` with the failed check).
 - For a system cluster the mode is the declared mode iff the client is the holder, the kind is declared and the composition's channel is the declared channel; otherwise `cluster_not_granted`. A stored `clients.grants` entry of the cluster neither allows nor denies.
 - The branch comes after kind resolution and client viability. It grants no client-wide privilege: the operator route's identity and governance checks run first, unchanged.
 - A declared mode is always `auto` (anything else invalidates the declaration), so a system permission is never pending and never needs a session. `authorize` recomputes the same decision through its fresh `precheck`.
@@ -109,7 +109,7 @@ A grant change reaches an MCP tool list only when the client reconnects (new ada
 
 **Grant vocabulary.** `grant_vocabulary()` lists every declared cluster except a system cluster, which is policy and not grantable. The catalog view (`clusters()`, `declared_kinds`, the descriptors) stays complete.
 
-**Policy state, read only** (BL-194 B0-3; WO-SP-1). `system_policy_available` and `system_policy_reason` are read by `flow.OperationRouter.system_policy()` for GET `/ops/clients` (`system_policy`, `{available, reason}`); the gate gains no accessor and decides nothing for it. Unavailable: the reason is the same text the composition warning logs. The system clusters themselves (`projection.system_grants`) are not served.
+**Policy state, read only** (BL-194 B0-3). `system_policy_available` and `system_policy_reason` are read by `flow.OperationRouter.system_policy()` for GET `/ops/clients` (`system_policy`, `{available, reason}`); the gate decides nothing for it. Unavailable: the reason is the same text the composition warning logs. The system clusters themselves (`projection.system_grants`) are not served.
 
 ---
 

@@ -166,7 +166,7 @@ body {
   font-size: var(--os-text-xs);
   line-height: 18px;
 }
-/* The bell's system warning marker (BL-194 WO-UI-G, PL): "!" in the most
+/* The bell's system warning marker (BL-194, PL): "!" in the most
  * severe status colour (offline / failure, --os-status-offline, as the
  * shared `.os-badge[data-status="offline"]`), outlined like the count's
  * unknown look, at the glyph's other corner, so the amber count keeps its

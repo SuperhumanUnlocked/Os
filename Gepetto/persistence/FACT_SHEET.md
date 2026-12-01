@@ -935,7 +935,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 **Used By:**
 - `python -m Gepetto.persistence` CLI (operator-driven)
 - the bootstrap campaign (`Gepetto/EC/bootstrap`) runs `release-identity` and `preflight --dry-run` to inform the start plan (exit 1 when a boot-gated DB would not boot; a restore plan counts as bootable only with a restore source, *Dry-run readiness*), then `preflight` (`preflight --release` for `start/restart --release`) as the mutating pre-spawn step (all as subprocesses)
-- library consumers in EC (registry, profiles, device_agents, file_service, router), MK/governance, M2 and E3 (state-root resolvers, `DEFAULT_DB_REGISTRY`, connection helpers, snapshot hooks)
+- library consumers in EC (registry, profiles, device_agents, file_service, router), MK/governance, M2 and E3 (state-root resolvers, `DEFAULT_DB_REGISTRY`, connection helpers, snapshot hooks); Epoptis `database_reporting`, read-only (the public names its FACT_SHEET lists)
 - test fixtures across EC, MK and E3 consume `DEFAULT_DB_REGISTRY` + `expected_version()` to avoid hardcoded version literals.
 
 ---

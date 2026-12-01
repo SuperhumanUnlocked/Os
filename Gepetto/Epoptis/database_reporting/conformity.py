@@ -275,15 +275,6 @@ def _check(inventory: _inventory.Inventory, role: str, *,
         reference=referenced, **facts)
 
 
-def check_stores(inventory: _inventory.Inventory, *,
-                 bounds: _acquisition.Bounds = _acquisition.BOUNDS,
-                 cancel: Optional[threading.Event] = None) -> tuple[StoreConformity, ...]:
-    """``check_store`` for every declared subject, in inventory order."""
-    roles = [s.role for s in getattr(inventory, "subjects", ())
-             if s.role is not None and s.classification is not _inventory.Classification.UNDECLARED]
-    return tuple(check_store(inventory, role, bounds=bounds, cancel=cancel) for role in roles)
-
-
 # --------------------------------------------------------------------------
 # Observed: the reader inside the seam's transaction
 # --------------------------------------------------------------------------

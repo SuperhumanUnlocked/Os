@@ -239,11 +239,6 @@ def read_system_grants(
     return MappingProxyType(grants), None
 
 
-def system_grants_from_store(store: Any) -> Optional[Mapping[str, SystemGrant]]:
-    """``read_system_grants`` without the reason: ``None`` when invalid."""
-    return read_system_grants(store)[0]
-
-
 def grant_declaration_issues(
     clients: Iterable[Any],
     descriptors: Mapping[str, CapabilityDescriptor],

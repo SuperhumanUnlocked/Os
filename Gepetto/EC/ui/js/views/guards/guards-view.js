@@ -7,7 +7,7 @@
 //   entry       the title with the Observer badge; one tile per Guard
 //               (guards-model.js GUARDS: the Dependency Guard and, BL-194
 //               B1-5, the Database Guard): per environment its line state and
-//               `Updated`. One control each. WO-UI-E: both tiles share one
+//               `Updated`. One control each. Both tiles share one
 //               structure, a title band then one block per configured
 //               environment in the same order (a gap block where a tile has no
 //               line for it), on one row grid, so an environment's block
@@ -522,7 +522,7 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   // line (none without an own environment). Rebuilt only when it changed.
   function _refreshTiles(envLines, visible) {
     const dbLines = visible ? databaseTileLines() : [];
-    // WO-UI-E: one environment order for both tiles (the configured roots,
+    // One environment order for both tiles (the configured roots,
     // then any other line's environment), so the same block sits in the same
     // row of the shared grid.
     const order = [..._roots()];
@@ -702,11 +702,11 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   // The Database Guard page: this view's helpers, its one action path and its
   // one read state (BL-194 B1-5); no request or poll of its own.
   const databasePage = createDatabasePage({
-    el: (...a) => _el(...a), on: (...a) => _on(...a), clear: (n) => _clear(n),
+    el: (...a) => _el(...a), clear: (n) => _clear(n),
     button: (...a) => _button(...a), badge: (...a) => _badge(...a), select: (...a) => _select(...a),
     fillOptions: (...a) => _fillOptions(...a), lock: (n) => _lock(n), lineState: (...a) => _lineState(...a),
     timeBadge: (...a) => _timeBadge(...a), updatedText: (l) => _updatedText(l), formatTime,
-    act: (send, body) => _act(send, body), controllable, paused, showsData, current: _current,
+    act: (send, body) => _act(send, body), paused, showsData,
     state: () => data, fillNotice: (s) => _fillNotice(s), fillObserverBadge: (b) => _fillObserverBadge(b),
     lastOutcome: () => action.last, back: () => _go('entry'), accessClient, now: () => p.now(),
     recoverText: RECOVER_TEXT, backText: BACK_TEXT,
@@ -763,6 +763,5 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   return {
     mount, activate, deactivate, dispose,
     getState: () => data, getFilters: () => ({ ...filters }), getLevel: () => level,
-    getDatabasePage: () => databasePage,
   };
 }

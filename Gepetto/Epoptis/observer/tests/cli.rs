@@ -1894,7 +1894,7 @@ fn an_unloadable_database_schedule_is_reported_and_repaired_by_a_verb() {
 }
 
 /// Every start collects the own database subject, collected before or not
-/// (WO-B1-4-E): a second start logs the start collection and publishes a
+/// (PL ruling 2026-11-30): a second start logs the start collection and publishes a
 /// newer observation.
 #[test]
 fn every_start_collects_the_own_database_subject_again() {

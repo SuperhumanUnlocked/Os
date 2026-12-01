@@ -506,9 +506,10 @@ impl Runner {
         (answer, lines)
     }
 
-    /// Initial collection: every configured target none of
-    /// whose subjects was ever collected successfully is queued once; the
-    /// coordinator runs them one after another.
+    /// Initial collection: every configured target none of whose Dependency
+    /// subjects was ever collected successfully is queued once, and the own
+    /// database subject at every start (`start_database`); the coordinator
+    /// runs them one after another.
     pub fn queue_initial_collections(&mut self, now: Timestamp) -> Vec<String> {
         let roots = self.source.roots().clone();
         let keys = initial_targets(&self.store, &roots);
@@ -1798,7 +1799,7 @@ mod tests {
         );
     }
 
-    // --- the start rule (WO-B1-4-E) -----------------------------------------
+    // --- the start rule -------------------------------------------------------
 
     /// Commit an observed Dependency subject `uv-world-root@<env>`.
     fn commit_dependency(lab: &mut Lab, env: &str, now: Timestamp) {

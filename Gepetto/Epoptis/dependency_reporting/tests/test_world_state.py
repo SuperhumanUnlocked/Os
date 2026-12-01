@@ -421,7 +421,7 @@ class TestReleaseSyncContractPin:
         assert keys == w._RELEASE_KEYS
 
 
-# --- the Observer lane command inside a release (BL-192 AP-9 WO-9-C) ---------
+# --- the Observer lane command inside a release (BL-192 AP-9) ----------------
 #
 # `Invoke-Observer.ps1` lives in this package. Every case runs the real script
 # under PowerShell 7 from a scratch root carrying a copy of it at its own place
@@ -660,7 +660,7 @@ class TestLaneCommandReleaseBuildForm:
 
 
 
-# --- the lane command's `probe` (BL-192 AP-9 WO-9-D) --------------------------
+# --- the lane command's `probe` (BL-192 AP-9) ---------------------------------
 #
 # The probe asks the binary's `control --action status` and then looks for the
 # Observer's stop event. The binary here is a stand-in executable compiled once

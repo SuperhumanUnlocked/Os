@@ -9,7 +9,7 @@ Exit codes (``result.EXIT``): 0 the stores were evaluated; 3 the binding was
 refused (a REFUSED document was written); 4 a failure (a FAILED document was
 written when the directory took one); 2 a usage error (argparse). Every
 document is at most ``result.MAX_RESULT_BYTES``. Only the own instance: the
-inventory refuses any other binding. The acquisition bounds are unchanged.
+inventory refuses any other binding.
 """
 
 from __future__ import annotations

@@ -167,7 +167,7 @@ _OPS = {"X-Access-Client-Id": "internal_0"}
 
 
 def test_ops_clients_serves_the_system_policy_of_the_mk_declaration(tmp_path):
-    """BL-194 B0-3 / WO-SP-1: GET /ops/clients serves the gate's system
+    """BL-194 B0-3: GET /ops/clients serves the gate's system
     policy state as the real S1 composition holds it from MK's declaration,
     ``{available, reason}`` only (no system cluster listed); the grant
     vocabulary omits the system cluster; internal_0's inert stored entry

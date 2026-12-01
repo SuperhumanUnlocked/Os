@@ -492,7 +492,7 @@ class TestImportFence:
         assert {f: n for f, n in foreign.items() if n} == {}
 
     def test_database_reporting_uses_no_private_persistence_name(self):
-        """A private persistence module, name or attribute is no contract: only public names (WO-B1-2-C)."""
+        """A private persistence module, name or attribute is no contract: only public names."""
 
         def private(dotted: str) -> bool:
             return any(part.startswith("_") for part in dotted.split("."))

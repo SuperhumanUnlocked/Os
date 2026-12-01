@@ -1430,9 +1430,9 @@ test('AP-X-1 I3 (F185-35): without a platform the view reads no global: Access i
   }
 });
 
-// --- BL-194 B0-3 / WO-UI-E / WO-SP-1: Governance shows no system permission ---------
-// PL (WO-UI-E): internal permissions that cannot be changed are not shown in
-// Governance, in no case. WO-SP-1: `system_policy` is served as {available,
+// --- BL-194 B0-3: Governance shows no system permission ----------------------------
+// PL: internal permissions that cannot be changed are not shown in
+// Governance, in no case. `system_policy` is served as {available,
 // reason} only; the grant editor draws its groups from `grant_vocabulary`
 // alone, which the gate serves without any system cluster
 // (M2/policy/capability_gate.py grantable_clusters).

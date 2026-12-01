@@ -16,7 +16,7 @@
 //
 // Every inner value is read in the spelling the Observer serves
 // (src/state/model.rs, serde SCREAMING_SNAKE_CASE): `SERVED` below is the one
-// place that names them (WO-UI-D). A value outside `SERVED` is shown as served
+// place that names them. A value outside `SERVED` is shown as served
 // with "(unrecognised)" and is never read as none, absent or conforming.
 //
 // Nothing is re-derived that the Observer states: a row's verdict is its
@@ -27,8 +27,6 @@
 
 import { DATABASE_GUARD, STATUS, countRows, envLabel, shortTime, statusKey } from './guards-model.js';
 
-/** The page's guard descriptor id (guards-model.js GUARDS). */
-export const DATABASE_GUARD_ID = DATABASE_GUARD;
 
 /** The area of each store role (PL ruling); an unmapped role is shown as it is. */
 export const DATABASE_AREAS = Object.freeze({

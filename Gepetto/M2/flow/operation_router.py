@@ -439,7 +439,7 @@ class OperationRouter:
         ``reason`` (the failed check when it was not, the text the gate logs
         at composition; ``None`` otherwise). Fail closed: unavailable means
         every capability is denied. The system-managed clusters themselves
-        are not served (WO-SP-1: no consumer; they are never displayed).
+        are not served.
         Reads the gate's state only -- no store read, no decision."""
         if not self._gate.system_policy_available:
             return {"available": False, "reason": self._gate.system_policy_reason}

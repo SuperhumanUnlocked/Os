@@ -57,8 +57,8 @@ export const DATABASE_HIDE_HOOKS = Object.freeze([
 ]);
 
 /**
- * @param {object} kit  the view's helpers: el, on, clear, button, badge, select, fillOptions, lock,
- *   lineState, timeBadge, updatedText, formatTime, act, controllable, paused, showsData, current,
+ * @param {object} kit  the view's helpers: el, clear, button, badge, select, fillOptions, lock,
+ *   lineState, timeBadge, updatedText, formatTime, act, paused, showsData,
  *   state, fillNotice, fillObserverBadge, lastOutcome, back, accessClient, now, recoverText, backText
  */
 export function createDatabasePage(kit) {

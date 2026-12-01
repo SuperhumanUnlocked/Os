@@ -1511,7 +1511,7 @@ impl RaceRig {
     }
 }
 
-/// F194-09, pinned (WO-B1-4-E; refused whole before): the tick that sees the
+/// F194-09, pinned (refused whole before): the tick that sees the
 /// Reporter's exit began before the Reporter wrote its rows (their
 /// `observed_at` is after that tick's time). That tick evaluates the result
 /// and delivers nothing; the next tick, whose time is taken after the

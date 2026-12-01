@@ -189,7 +189,7 @@ class SystemPolicyDTO(BaseModel):
     readable; ``reason`` -- the failed check when it was not (the text the
     gate logs at composition), else ``None``. Fail closed: unavailable means
     every capability is denied, and then ``reason`` is set. The
-    system-managed clusters are not served (WO-SP-1)."""
+    system-managed clusters are not served."""
 
     model_config = ConfigDict(
         extra="forbid",

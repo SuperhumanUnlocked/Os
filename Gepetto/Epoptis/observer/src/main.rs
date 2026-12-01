@@ -8,7 +8,9 @@
 //! read listener on `127.0.0.1:<port>` (`serve`; a port in use refuses the
 //! start, exit 1), starts the watches of every configured root (`change`),
 //! rechecks stored source identities, prints timestamped start facts, queues
-//! the initial collection of every target never collected, and then runs:
+//! the initial collection of every target never collected and of the own
+//! database subject (at every unpaused start), starts the relay of the other
+//! instances' database observations (`relay`), and then runs:
 //! hints, coverage, waits, the queue and the collector (`runner`, `collector`)
 //! until Ctrl+C, Ctrl+Break, the console closes or `stop` sets the event; a
 //! running collection is then ended and recorded as interrupted, the listener
@@ -18,6 +20,9 @@
 //! when it is not running, exit 5 when it did not end within [`STOP_WAIT`].
 //! `rebuild-state --config <path> --instance <id>` is the operator verb that
 //! writes a fresh, empty, unpaused generation and exits 0.
+//! `repair-database-schedule --config <path> --instance <id>` replaces an
+//! unloadable `schedule_database.json` by an empty database schedule and exits
+//! 0; a loadable or absent one is left as it is.
 //! `set-schedule --config <path> --instance <id> --guard <world|database> --environment
 //! <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>` sets one
 //! schedule entry and exits 0; an unknown guard, environment (`development`
