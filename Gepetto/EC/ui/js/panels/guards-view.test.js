@@ -1727,7 +1727,7 @@ const dbRowsShown = (root) => all(dbPage(root), (n) => n.tagName === 'TBODY')[0]
 const dbDetail = (root) => all(root, (n) => hasClass(n, 'guards-db-detail'))[0];
 const dbBody = (root) => all(root, (n) => hasClass(n, 'guards-db-body'))[0];
 
-test('Database Guard page: the tile, the own environment label without an environment filter, the columns, Issues by default', async () => {
+test('Database Guard page: the tile, the own environment label, the Dependency page environment filter, the columns, Issues by default', async () => {
   const { view, root } = await openDatabaseView();
   assert.equal(all(dbTile(root), (n) => hasClass(n, 'os-card-title'))[0].textContent, 'Database Guard');
   assert.deepEqual(all(dbTile(root), (n) => hasClass(n, 'guards-tile-line')).map((n) => [n.children[0].textContent, badges(n)]),
@@ -1745,16 +1745,17 @@ test('Database Guard page: the tile, the own environment label without an enviro
   assert.equal(li.children[2].textContent, UPDATED(LANE1_UPDATED), 'the last observation time');
   assert.equal(li.children[3].textContent, `Next scan ${shortTimeOf('2026-12-07T03:00:00.000Z')}`);
   assert.ok(all(page, (n) => n.tagName === 'P' && n.textContent === 'As declared means the binding checks passed at the last observation; it is not continuous coverage.').length === 1);
-  assert.equal(all(page, (n) => /environment/i.test(n.attributes['aria-label'] || '') && n.tagName === 'SELECT').length, 0,
-    'no environment filter');
+  assert.deepEqual(options(byAria(page, 'Filter databases by environment')),
+    ['All', 'Production', 'Development', 'Development Lane 1', 'Development Lane 2'],
+    'the Dependency page Environment filter (WO-B1-7-A)');
   assert.deepEqual(all(page, (n) => n.tagName === 'TH' && n.attributes.scope === 'col' && n.textContent)
-    .map((n) => n.textContent).slice(0, 6), ['Area', 'Database', 'Observed', 'Declared', 'Backup', 'Status']);
+    .map((n) => n.textContent).slice(0, 7), ['Environment', 'Area', 'Database', 'Observed', 'Declared', 'Backup', 'Status']);
   assert.deepEqual(dbRowsShown(root), [
-    ['Assessment Center', 'assessment', '7', '7', `None${'Optional evidence'}`, 'Deviation'],
-    ['Os', 'registry', 'File missing', '13', `None${'Optional evidence'}`, 'Not verifiable'],
+    ['Development Lane 1', 'Assessment Center', 'assessment', '7', '7', `None${'Optional evidence'}`, 'Deviation'],
+    ['Development Lane 1', 'Os', 'registry', 'File missing', '13', `None${'Optional evidence'}`, 'Not verifiable'],
   ], 'Issues by default');
   pick(byAria(page, 'Filter databases by status'), 'all');
-  assert.deepEqual(dbRowsShown(root).map((r) => [r[1], r[5]]), [['access', 'As declared'], ['assessment', 'Deviation'],
+  assert.deepEqual(dbRowsShown(root).map((r) => [r[2], r[6]]), [['access', 'As declared'], ['assessment', 'Deviation'],
     ['governance', 'As declared+Reference: optional evidence'], ['registry', 'Not verifiable']]);
   view.dispose();
 });
@@ -1766,14 +1767,14 @@ test('Database Guard page: a figure sets Issues; the counting rule of the Depend
   pick(byAria(page, 'Filter databases by status'), 'all');
   byAria(page, 'Show the 1 not verifiable databases of Development Lane 1').dispatch('click');
   assert.equal(byAria(page, 'Filter databases by status').value, 'issues');
-  assert.deepEqual(dbRowsShown(root).map((r) => r[1]), ['assessment', 'registry']);
+  assert.deepEqual(dbRowsShown(root).map((r) => r[2]), ['assessment', 'registry']);
   client.current_ = withDb(dbSubject('lane_1', [dbRow('access', { historical: true })], { conformity: 'CONFORMS' }));
   client.answer = ready({ generation: 8 });
   await platform.fire();
   client.current_ = withDb(dbSubject('lane_1', [dbRow('governance', { historical: true })], { conformity: 'CONFORMS' }));
   client.answer = ready({ generation: 9 });
   await platform.fire();
-  assert.deepEqual(dbRowsShown(root), [['Os', 'governance', '7', '7', `1 · ${shortTimeOf(GOV_SNAPSHOT)} · 0 s${'Optional evidence'}`, 'Not current']],
+  assert.deepEqual(dbRowsShown(root), [['Development Lane 1', 'Os', 'governance', '7', '7', `1 · ${shortTimeOf(GOV_SNAPSHOT)} · 0 s${'Optional evidence'}`, 'Not current']],
     'stale facts: Not current, an issue, never As declared');
   assert.ok(badges(all(page, (n) => n.tagName === 'LI')[0]).includes('stale:Not current'));
   view.dispose();
@@ -1788,7 +1789,7 @@ test('Database Guard page: the detail — selected region, heading names the dat
   wrap.scrollTop = 120;
   assert.equal(dbDetail(root).hidden, true, 'no detail before a selection');
   client.calls.length = 0;
-  byAria(page, 'Show the evidence of governance').dispatch('click');
+  byAria(page, 'Show the evidence of governance in Development Lane 1').dispatch('click');
   assert.deepEqual(client.calls, [], 'opening the detail sends no request');
   const detail = dbDetail(root);
   assert.equal(visibleIn(detail), true);
@@ -1796,9 +1797,9 @@ test('Database Guard page: the detail — selected region, heading names the dat
   const heading = all(detail, (n) => n.tagName === 'H3')[0];
   assert.equal(heading.textContent, 'governance · Os · Development Lane 1');
   assert.equal(doc.focused, heading, 'focus moves to the detail heading');
-  assert.equal(byAria(page, 'Show the evidence of governance').attributes['aria-pressed'], 'true', 'the selected state is visible');
+  assert.equal(byAria(page, 'Show the evidence of governance in Development Lane 1').attributes['aria-pressed'], 'true', 'the selected state is visible');
   assert.deepEqual(all(detail, (n) => n.tagName === 'H4').map((n) => n.textContent),
-    ['Provenance', 'Schema', 'Reference', 'Backup and recovery', 'Health']);
+    ['Source', 'Provenance', 'Schema', 'Reference', 'Backup and recovery', 'Health']);
   assert.ok(detail.textContent.includes('Optional evidence. Informational: no owner declaration requires these to be equal.'));
   assert.ok(detail.textContent.includes('external_9'));
   assert.ok(all(detail, (n) => n.tagName === 'SELECT' || (n.tagName === 'BUTTON' && n.textContent !== 'Back to results')).length === 0,
@@ -1810,8 +1811,8 @@ test('Database Guard page: the detail — selected region, heading names the dat
   assert.equal(hasClass(dbBody(root), 'guards-db-detail-open'), false);
   assert.equal(byAria(page, 'Filter databases by status').value, 'all', 'the filter stays');
   assert.equal(wrap.scrollTop, 120, 'the scroll stays');
-  assert.equal(byAria(page, 'Show the evidence of governance').attributes['aria-pressed'], 'true', 'the selection stays');
-  assert.equal(doc.focused, byAria(page, 'Show the evidence of governance'), 'focus returns to the row');
+  assert.equal(byAria(page, 'Show the evidence of governance in Development Lane 1').attributes['aria-pressed'], 'true', 'the selection stays');
+  assert.equal(doc.focused, byAria(page, 'Show the evidence of governance in Development Lane 1'), 'focus returns to the row');
   view.dispose();
 });
 
@@ -1820,7 +1821,7 @@ test('Database Guard page: the selection survives a refresh; a database no longe
   dbTile(root).dispatch('click');
   const page = dbPage(root);
   pick(byAria(page, 'Filter databases by status'), 'all');
-  byAria(page, 'Show the evidence of assessment').dispatch('click');
+  byAria(page, 'Show the evidence of assessment in Development Lane 1').dispatch('click');
   client.answer = ready({ generation: 8 });
   const changed = dbRows();
   changed[1] = dbRow('assessment', { conformity: 'DRIFT', schema: { ...changed[1].schema, differences: ['view x extra ()'] } });
@@ -1834,7 +1835,8 @@ test('Database Guard page: the selection survives a refresh; a database no longe
   client.current_ = withDb(dbSubject('lane_1', [dbRow('access'), dbRow('governance')]));
   await platform.fire();
   const detail = dbDetail(root);
-  assert.equal(all(detail, (n) => n.tagName === 'H3')[0].textContent, 'assessment');
+  assert.equal(all(detail, (n) => n.tagName === 'H3')[0].textContent, 'assessment · Development Lane 1',
+    'the removed record named with its environment');
   assert.ok(detail.textContent.includes('This database is no longer reported by the Observer. Its evidence is not shown.'));
   assert.equal(all(detail, (n) => n.tagName === 'H4').length, 0, 'no evidence section');
   assert.ok(!/access|governance/.test(detail.textContent), 'never another record\'s evidence');
@@ -1963,6 +1965,325 @@ test('database guard actions: the bodies carry guard database; without a guard t
   assert.equal(a.scanBody('lane_1', 'uv-world-root'), null, 'only the guards the page names');
   assert.equal(a.scheduleBody('lane_1', 'Mixed', 'database'), null);
   assert.deepEqual(a.recoverBody(), { scope: 'all', mode: 'recovery' }, 'Recover stays store-wide');
+});
+
+// --- the Database Guard across environments (BL-194 B1-7, WO-B1-7-A) ---------------
+// Fixtures are served /databases answers (fixtures/databases/):
+//   lane1-live.json        Lane 1's Observer, live, 2026-12-01T11:40Z (WO-B1-6-A):
+//                          own lane_1 OBSERVED, production and lane_2 UNREACHABLE;
+//   three-observed.json    the production instance of the Observer's own test
+//                          three_observers_exchange_…: all three OBSERVED (two relayed);
+//   not-current.json       lane-1 of a_stopped_peer_…: lane_2 NOT_CURRENT,
+//                          production NOT_CONFIGURED (no root);
+//   older-and-paused.json  lane-1 of a_paused_peer_and_an_older_peer_…: production
+//                          NOT_SUPPORTED (state schema 4), lane_2 PAUSED, own NOT_OBSERVED_YET;
+//   not-observed-yet.json  lane-1 at the start of three_observers_…: NOT_OBSERVED_YET, UNREACHABLE.
+// Derived here (the Observer's tests cannot produce them): OBSERVATION_FAILED,
+// NOT_VERIFIABLE, PAUSED with an attributed subject, an unknown state.
+
+const envModule = load('views/guards/database-environments.js');
+const servedFixture = (name) =>
+  JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'databases', name), 'utf8'));
+const ALL_ROOTS = ['production', 'lane_1', 'lane_2'];
+
+/** One entry of a served answer replaced by `change(entry)`. */
+function deriveEntry(doc, environment, change) {
+  const copy = JSON.parse(JSON.stringify(doc));
+  copy.environments = copy.environments.map((e) => (e.environment === environment ? change(e) : e));
+  return copy;
+}
+
+/** The view over a world whose own Observer serves `databases` (or answers 404 when `null`). */
+async function openRelayView({ databases, roots = ALL_ROOTS, current = currentDoc(), schedule = dbSchedule(),
+  answer = ready({ roots }), access = fakeAccess() } = {}) {
+  const { createGuardsView } = await viewModule;
+  const doc = fakeDocument();
+  const root = doc.createElement('div');
+  const platform = fakePlatform();
+  const client = {
+    calls: [], answer, current_: current, schedule_: schedule, databases_: databases,
+    batch_: { active: false, queued: [], waiting: [] },
+    async health() { this.calls.push('health'); return this.answer; },
+    async batch() { this.calls.push('batch'); return this.batch_; },
+    async current() { this.calls.push('current'); return { current: this.current_ }; },
+    async schedule() { this.calls.push('schedule'); return this.schedule_; },
+    async databases() {
+      this.calls.push('databases');
+      if (this.databases_ === null) throw Object.assign(new Error('HTTP 404'), { status: 404 });
+      return this.databases_;
+    },
+  };
+  const view = createGuardsView({ observerClient: client, accessClient: access, platform });
+  view.mount(root);
+  view.activate({ isCurrent: () => true });
+  await settle(); await settle(); await settle();
+  dbTile(root).dispatch('click');
+  return { view, root, doc, platform, client, access, page: dbPage(root) };
+}
+
+const envLine = (page, env) => all(page, (n) => n.tagName === 'LI' && n.attributes['data-env'] === env)[0];
+// The line's actions (a figure badge is a filter, not an action).
+const lineControls = (li) => all(li, (n) => (n.tagName === 'BUTTON' && !hasClass(n, 'os-badge-button')) || n.tagName === 'SELECT');
+
+test('database environments: the poller reads /databases once per accepted tick, from the own Observer only; a 404 is not asked again until another Observer start', async () => {
+  const { createGuardsPoller } = await pollerModule;
+  const platform = fakePlatform();
+  let health = ready();
+  let answer = servedFixture('three-observed.json');
+  const calls = [];
+  const client = {
+    async health() { calls.push('health'); return health; },
+    async batch() { calls.push('batch'); return { active: false, queued: [], waiting: [] }; },
+    async current() { calls.push('current'); return { current: currentDoc() }; },
+    async schedule() { calls.push('schedule'); return SCHEDULE; },
+    async databases() {
+      calls.push('databases');
+      if (answer === null) throw Object.assign(new Error('HTTP 404'), { status: 404 });
+      return answer;
+    },
+  };
+  const states = [];
+  const poller = createGuardsPoller({ client, platform, onUpdate: (s) => states.push(s) });
+  poller.start();
+  await settle(); await settle();
+  assert.deepEqual(calls, ['health', 'batch', 'current', 'schedule', 'databases'], 'first tick');
+  assert.equal(states.at(-1).databases.instance, 'production');
+  calls.length = 0;
+  await platform.fire();
+  assert.deepEqual(calls, ['health', 'batch', 'databases'], 'a tick of the same generation: one more read');
+  answer = null;
+  calls.length = 0;
+  await platform.fire();
+  assert.deepEqual(calls, ['health', 'batch', 'databases']);
+  assert.equal(states.at(-1).errors.databases.status, 404);
+  calls.length = 0;
+  await platform.fire();
+  assert.deepEqual(calls, ['health', 'batch'], 'an Observer without /databases is not asked again');
+  health = ready({ start_id: '2-2' });
+  answer = servedFixture('three-observed.json');
+  calls.length = 0;
+  await platform.fire();
+  assert.ok(calls.includes('databases'), 'another Observer process is asked again');
+  assert.deepEqual(Array.from(platform.timers.values()).map((t) => t.ms), [5000], 'one timer chain, the same interval');
+  poller.stop();
+
+  // The real client: GET /databases on the own Observer's base only.
+  const { ObserverClient } = await clientModule;
+  const asked = [];
+  const real = new ObserverClient({
+    location: PAGE,
+    fetch: async (url, init) => { asked.push([url, init.method]); return { status: 200, json: async () => ({ environments: [] }) }; },
+    now: () => 7,
+  });
+  await real.databases();
+  assert.deepEqual(asked, [['http://127.0.0.1:18900/databases?_=7', 'GET']]);
+});
+
+test('database environments: one line per configured environment in the Dependency order; the own line alone has Scan, schedule and Recover; another names its Observer and has no control', async () => {
+  const { view, page, root } = await openRelayView({ databases: servedFixture('three-observed.json') });
+  assert.deepEqual(all(page, (n) => n.tagName === 'LI').map((li) => li.attributes['data-env']),
+    ['production', 'lane_1', 'lane_2']);
+  const own = envLine(page, 'production');
+  assert.deepEqual(lineControls(own).map((n) => n.attributes['aria-label']),
+    ['Database schedule of Production', 'Scan the databases of Production']);
+  for (const [env, instance] of [['lane_1', 'lane-1'], ['lane_2', 'lane-2']]) {
+    const li = envLine(page, env);
+    assert.deepEqual(lineControls(li), [], `${env}: observation only`);
+    assert.equal(all(li, (n) => hasClass(n, 'guards-line-source'))[0].textContent, `Observed by the ${instance} Observer`);
+  }
+  // Figures per OBSERVED environment (counted rows): access UNKNOWN and not current.
+  assert.deepEqual(badges(envLine(page, 'lane_1').children[1]),
+    ['healthy:No deviations', 'unknown:1 not verifiable', 'stale:Not current']);
+  assert.equal(envLine(page, 'lane_1').children[2].textContent, UPDATED('2026-12-01T11:49:48.454Z'),
+    'the last observation time of that environment');
+  // The tile: one line per environment, as the Dependency tile.
+  byAria(page, 'Back to Epoptis Observer').dispatch('click');
+  assert.deepEqual(all(dbTile(root), (n) => hasClass(n, 'guards-tile-line')).map((n) => [n.children[0].textContent, badges(n)[0]]),
+    [['Production', 'healthy:No deviations'], ['Development Lane 1', 'healthy:No deviations'],
+      ['Development Lane 2', 'healthy:No deviations']]);
+  view.dispose();
+});
+
+test('database environments: an Observer without /databases leaves the page on the own environment and says the others are not reported', async () => {
+  const { view, page, client, platform } = await openRelayView({ databases: null, current: withDb() });
+  assert.deepEqual(all(page, (n) => n.tagName === 'LI').map((li) => li.attributes['data-env']), ['lane_1']);
+  const callout = all(page, (n) => hasClass(n, 'guards-db-not-reported'))[0];
+  assert.equal(visibleIn(callout), true);
+  assert.equal(callout.textContent,
+    'Other environments are not reported by this Observer (it serves no /databases); only the own environment is shown.');
+  assert.ok(dbRowsShown(root_(page)).length > 0, 'the own rows from /current');
+  client.calls.length = 0;
+  client.answer = ready({ generation: 8 });
+  await platform.fire();
+  assert.ok(!client.calls.includes('databases'), 'not asked again');
+  view.dispose();
+});
+// The page root of a page node (dbRowsShown takes the view root).
+function root_(page) { let n = page; while (n.parentNode) n = n.parentNode; return n; }
+
+test('database environments: every environment state has its own truthful words, no figures and no conformity', async () => {
+  const words = (page, env) => {
+    const li = envLine(page, env);
+    return [badges(li.children[1]), all(li, (n) => hasClass(n, 'guards-line-source'))[0]?.textContent];
+  };
+  const base = servedFixture('three-observed.json');
+  // (fixture, environment, badge, sentence, origin)
+  const cases = [
+    [servedFixture('lane1-live.json'), 'lane_2', 'unknown:No answer',
+      "Observed by the lane-2 Observer. No answer from the lane-2 Observer since this page's Observer started. It may not be running, or it did not answer in time."],
+    [servedFixture('not-current.json'), 'lane_2', 'stale:Not current',
+      `Observed by the lane-2 Observer. Not current: the lane-2 Observer has not answered since ${shortTimeOf('2026-12-01T11:49:31.709Z')}. Its last observation, committed ${shortTimeOf('2026-12-01T11:49:21.424Z')}, is shown and not counted.`],
+    [servedFixture('older-and-paused.json'), 'production', 'info:Not supported',
+      'Observed by the production Observer. The production Observer is an older version (state schema 4) without the Database Guard.'],
+    [servedFixture('older-and-paused.json'), 'lane_2', 'degraded:Paused',
+      'Observed by the lane-2 Observer. The lane-2 Observer is paused (CORRUPT_STATE: current.json: not JSON: expected ident at line 1 column 2): what it last committed is frozen and not counted.'],
+    [servedFixture('not-observed-yet.json'), 'production', 'info:No data yet',
+      'Observed by the production Observer. No database observation of this environment yet.'],
+    [deriveEntry(base, 'lane_2', (e) => ({ ...e, state: 'OBSERVATION_FAILED', conformity: null, subject: null,
+      reason: 'COLLECTION_FAILED: collector failed: MACHINE_CONFIG: roots' })), 'lane_2', 'offline:Observation failed',
+      'Observed by the lane-2 Observer. The database collection of this environment failed: COLLECTION_FAILED: collector failed: MACHINE_CONFIG: roots.'],
+    [deriveEntry(base, 'lane_2', (e) => ({ ...e, state: 'NOT_VERIFIABLE', conformity: null, subject: null,
+      reason: 'the answer names instance "lane-1", not the configured "lane-2"' })), 'lane_2', 'unknown:Not verifiable',
+      'Observed by the lane-2 Observer. The answer for this environment could not be verified as the lane-2 Observer\'s own observation: the answer names instance "lane-1", not the configured "lane-2".'],
+    [deriveEntry(base, 'lane_2', (e) => ({ ...e, state: 'STOLEN', subject: null })), 'lane_2', 'unknown:STOLEN (unrecognised)',
+      'Observed by the lane-2 Observer. State STOLEN is not known to this page.'],
+  ];
+  for (const [databases, env, badge, sentence] of cases) {
+    const roots = databases.environments.filter((e) => e.state !== 'NOT_CONFIGURED' || e.source).map((e) => e.environment);
+    const { view, page } = await openRelayView({ databases, roots: ALL_ROOTS.filter((r) => roots.includes(r)) });
+    const [shown, text] = words(page, env);
+    assert.deepEqual(shown, [badge], `${env}: its state word only, no figure`);
+    assert.equal(text, sentence);
+    assert.ok(!/stopped|deviation|As declared/i.test(text), 'never claims stopped, never counts');
+    view.dispose();
+  }
+  // NOT_CONFIGURED for a configured root no instance observes; the own NOT_OBSERVED_YET.
+  const nobody = deriveEntry(base, 'lane_2', (e) => ({ ...e, source: null, instance: null, state: 'NOT_CONFIGURED',
+    reason: 'no instance of the machine file observes this environment', conformity: null, subject: null,
+    schema_version: null, generation: null, committed_at: null, received_at: null, checked_at: null }));
+  const { view, page } = await openRelayView({ databases: nobody });
+  assert.deepEqual(words(page, 'lane_2'), [['info:Not configured'],
+    'No Observer instance of this machine observes this environment.'], 'no source instance named');
+  view.dispose();
+  const older = await openRelayView({ databases: servedFixture('older-and-paused.json') });
+  assert.deepEqual(badges(envLine(older.page, 'lane_1').children[1]), ['info:No data yet'], 'the own line too');
+  assert.equal(lineControls(envLine(older.page, 'lane_1')).length, 2, 'the own line keeps Scan and schedule');
+  older.view.dispose();
+});
+
+test('database environments: rows of a NOT_CURRENT or PAUSED environment read Not current, never As declared, and are not counted', async () => {
+  const d = await envModule;
+  const notCurrent = servedFixture('not-current.json');
+  const { view, page, root } = await openRelayView({ databases: notCurrent, roots: ['lane_1', 'lane_2'] });
+  pick(byAria(page, 'Filter databases by status'), 'all');
+  const lane2 = dbRowsShown(root).filter((r) => r[0] === 'Development Lane 2');
+  assert.deepEqual(lane2.map((r) => [r[2], r[6]]), [['access', 'Not verifiable+Not current'], ['assessment', 'Not current'],
+    ['governance', 'Not current'], ['registry', 'Not current']]);
+  pick(byAria(page, 'Filter databases by status'), 'issues');
+  assert.deepEqual(dbRowsShown(root).map((r) => [r[0], r[2]]), [['Development Lane 1', 'access']],
+    'Issues: counted issues of OBSERVED environments only');
+  assert.deepEqual(badges(envLine(page, 'lane_2').children[1]), ['stale:Not current'], 'no figures');
+  view.dispose();
+  // PAUSED with its attributed subject (derived from the NOT_CURRENT one).
+  const paused = deriveEntry(notCurrent, 'lane_2', (e) => ({ ...e, state: 'PAUSED', reason: 'INTERRUPTED_ATTEMPT: x' }));
+  const { entries } = d.environmentEntries({ health: { roots: ['lane_1', 'lane_2'] }, databases: paused, errors: {} });
+  const rows = d.environmentRows(entries, Date.parse('2026-12-01T12:00:00.000Z'));
+  const frozen = rows.filter((r) => r.env === 'lane_2');
+  assert.equal(frozen.length, 4);
+  assert.ok(frozen.every((r) => r.status !== 'OK' && r.stale && !r.counted), 'Not current, never As declared, not counted');
+  assert.deepEqual(d.countedFigures(rows, ['lane_2']), { deviations: 0, notVerifiable: 0, stale: 0 }, 'never zero-as-conforming: nothing counted');
+});
+
+test('database environments: figures and Issues count OBSERVED environments, per environment and for the filter in effect; the Environment filter and Development are the Dependency page\'s', async () => {
+  const d = await envModule;
+  const m = await modelModule;
+  assert.equal(d.environmentLines.length >= 0, true);
+  const { view, page, root } = await openRelayView({ databases: servedFixture('three-observed.json') });
+  assert.deepEqual(options(byAria(page, 'Filter databases by environment')),
+    ['All', 'Production', 'Development', 'Development Lane 1', 'Development Lane 2']);
+  const envsShown = () => Array.from(new Set(dbRowsShown(root).map((r) => r[0])));
+  assert.deepEqual(envsShown(), ['Production', 'Development Lane 1', 'Development Lane 2'], 'All, Issues');
+  pick(byAria(page, 'Filter databases by environment'), 'development');
+  assert.deepEqual(envsShown(), ['Development Lane 1', 'Development Lane 2'], 'the Development aggregate');
+  assert.deepEqual(m.scopeEnvironments('development', ALL_ROOTS), ['lane_1', 'lane_2'], 'the same model function');
+  pick(byAria(page, 'Filter databases by environment'), 'lane_2');
+  assert.deepEqual(envsShown(), ['Development Lane 2']);
+  // A figure sets that environment and Issues.
+  pick(byAria(page, 'Filter databases by environment'), 'all');
+  pick(byAria(page, 'Filter databases by status'), 'all');
+  byAria(page, 'Show the 1 not verifiable databases of Development Lane 1').dispatch('click');
+  assert.deepEqual([byAria(page, 'Filter databases by environment').value, byAria(page, 'Filter databases by status').value],
+    ['lane_1', 'issues']);
+  assert.deepEqual(dbRowsShown(root).map((r) => [r[0], r[2]]), [['Development Lane 1', 'access']]);
+  view.dispose();
+});
+
+test('database environments: the detail of another environment names its Observer and times; the selection survives refresh and filter; a record no longer served shows no other evidence', async () => {
+  const notCurrent = servedFixture('three-observed.json');
+  const { view, page, root, client, platform, access } = await openRelayView({ databases: notCurrent });
+  pick(byAria(page, 'Filter databases by status'), 'all');
+  client.calls.length = 0;
+  byAria(page, 'Show the evidence of governance in Development Lane 2').dispatch('click');
+  assert.deepEqual([client.calls, access.sent], [[], []], 'opening sends nothing');
+  const detail = dbDetail(root);
+  assert.equal(all(detail, (n) => n.tagName === 'H3')[0].textContent, 'governance · Os · Development Lane 2');
+  const source = all(detail, (n) => n.attributes['data-section'] === 'source')[0];
+  const facts = Object.fromEntries(all(source, (n) => n.tagName === 'DT')
+    .map((dt) => [dt.textContent, dt.parentNode.children[dt.parentNode.children.indexOf(dt) + 1].textContent]));
+  assert.deepEqual(facts, {
+    Environment: 'Development Lane 2', 'Observed by': 'the lane-2 Observer', 'Environment state': 'Observed',
+    Committed: shortTimeOf('2026-12-01T11:49:52.234Z'), Received: shortTimeOf('2026-12-01T11:50:02.413Z'),
+    Checked: shortTimeOf('2026-12-01T11:50:02.413Z'),
+  });
+  // A filter that hides the row keeps the selection and its detail.
+  pick(byAria(page, 'Filter databases by environment'), 'production');
+  assert.equal(all(dbDetail(root), (n) => n.tagName === 'H3')[0].textContent, 'governance · Os · Development Lane 2');
+  assert.ok(!dbDetail(root).hidden);
+  // The environment stops answering: same record, now Not current, still attributed.
+  client.databases_ = deriveEntry(notCurrent, 'lane_2', (e) => ({ ...e, state: 'NOT_CURRENT', conformity: null,
+    reason: 'no answer since 2026-12-01T11:50:02.413Z: no connection: connection timed out', checked_at: '2026-12-01T11:50:17.413Z' }));
+  await platform.fire();
+  const kept = dbDetail(root);
+  assert.equal(all(kept, (n) => n.tagName === 'H3')[0].textContent, 'governance · Os · Development Lane 2');
+  assert.ok(kept.textContent.includes('Not current: the lane-2 Observer has not answered since'), kept.textContent);
+  // No longer served: named, no evidence, never another record's.
+  client.databases_ = deriveEntry(notCurrent, 'lane_2', (e) => ({ ...e, state: 'UNREACHABLE', conformity: null, subject: null,
+    committed_at: null, received_at: null, reason: 'no connection: connection timed out' }));
+  await platform.fire();
+  const gone = dbDetail(root);
+  assert.equal(all(gone, (n) => n.tagName === 'H3')[0].textContent, 'governance · Development Lane 2');
+  assert.ok(gone.textContent.includes('This database is no longer reported by the Observer. Its evidence is not shown.'));
+  assert.equal(all(gone, (n) => n.tagName === 'H4').length, 0);
+  assert.ok(!/lane-1|Production|Development Lane 1/.test(gone.textContent), 'never another record\'s evidence');
+  view.dispose();
+});
+
+test('database environments: no action for another environment; the own Scan and schedule bodies are unchanged', async () => {
+  const { view, page, access } = await openRelayView({ databases: servedFixture('lane1-live.json') });
+  assert.deepEqual(all(page, (n) => n.tagName === 'BUTTON' && /^Scan the databases of /.test(n.attributes['aria-label'] || ''))
+    .map((n) => n.attributes['aria-label']), ['Scan the databases of Development Lane 1']);
+  assert.equal(all(page, (n) => n.tagName === 'SELECT' && /^Database schedule of /.test(n.attributes['aria-label'] || '')).length, 1);
+  byAria(page, 'Scan the databases of Development Lane 1').dispatch('click');
+  assert.deepEqual(access.sent, [['request-scan', { scope: 'lane_1', mode: 'normal', guard: 'database' }]]);
+  access.answer(200, { status: 'success', outcome: 'QUEUED', targets: [{ target: 'lane_1' }] });
+  await settle();
+  pick(byAria(page, 'Database schedule of Development Lane 1'), 'Daily');
+  assert.deepEqual(access.sent[1], ['configure-schedule', { scope: 'lane_1', cadence: 'Daily', guard: 'database' }]);
+  view.dispose();
+});
+
+test('database environments: the states the page knows are the EnvironmentState variants of the Observer\'s relay.rs', async () => {
+  const d = await envModule;
+  const rust = fs.readFileSync(path.join(ui, '..', '..', 'Epoptis', 'observer', 'src', 'relay.rs'), 'utf8');
+  const match = rust.match(/#\[serde\(rename_all = "SCREAMING_SNAKE_CASE"\)\]\s*pub enum EnvironmentState \{([^}]*)\}/);
+  assert.ok(match, 'EnvironmentState in relay.rs');
+  const variants = match[1].replace(/\/\/[^\n]*/g, '').split(',').map((v) => v.trim()).filter(Boolean)
+    .map((v) => v.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase());
+  assert.deepEqual(Object.keys(d.ENVIRONMENT_STATES).sort(), variants.sort());
+  // Every served fixture uses only those states.
+  for (const name of ['lane1-live.json', 'three-observed.json', 'not-current.json', 'older-and-paused.json', 'not-observed-yet.json']) {
+    for (const e of servedFixture(name).environments) assert.ok(d.isKnownState(e.state), `${name}: ${e.state}`);
+  }
 });
 
 // --- the hidden rule wins (WO-7-J) --------------------------------------------------

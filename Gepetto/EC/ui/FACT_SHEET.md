@@ -2,7 +2,7 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-194 WO-UI-D (uiBuild `2026-12-01.4`)
+**Describes Code Version:** BL-194 WO-B1-7-A (uiBuild `2026-12-01.5`)
 **Last Updated:** 2026-12-01
 **Maintainer:** Mirko Kubin
 **Status:** Active
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-12-01.4` (since BL-194 WO-UI-D; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-12-01.5` (since BL-194 WO-B1-7-A; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -185,7 +185,7 @@ The three pure helpers are ES modules passed in as ports:
 | 10 s | pending badge: write list at `PENDING_WRITE_LIMIT` + session requests | tab visible, as above | `js/app/status-summary.js:30`, `:271-272`, `:312` |
 | 2 s | Governance pending list | Governance active, Access not offline, tab visible | `js/views/governance/governance-view.js` `GOVERNANCE_PENDING_POLL_MS`, `_goOnline` |
 | 30 s | Governance sessions | Governance active, Access not offline | `js/views/governance/governance-view.js` `GOVERNANCE_SESSIONS_POLL_MS`, `_goOnline` |
-| 5 s / 2 s | Epoptis Observer view (both levels, one loop): Observer `/health` handshake + `/batch`; 2 s while a batch is active, queued or waiting; `/current` and `/schedule` when the generation or the Observer process changed, `/schedule` also every 60 s | The view active, tab visible (a hidden tick asks nothing and ends the chain; becoming visible ticks at once); released in `deactivate`. After a QUEUED or RECOVERED action the next tick moves to 2 s at once (`hurry`); after SCHEDULED a tick reads `/schedule` at once (`refreshSchedule`) | `js/views/guards/guards-poller.js` `HEALTH_IDLE_MS`, `HEALTH_BUSY_MS`, `SCHEDULE_REFRESH_MS` |
+| 5 s / 2 s | Epoptis Observer view (both levels, one loop): Observer `/health` handshake + `/batch`; 2 s while a batch is active, queued or waiting; `/current` and `/schedule` when the generation or the Observer process changed, `/schedule` also every 60 s; `/databases` on every accepted tick after them (BL-194 B1-7; not asked again after a 404 until another Observer process answers) | The view active, tab visible (a hidden tick asks nothing and ends the chain; becoming visible ticks at once); released in `deactivate`. After a QUEUED or RECOVERED action the next tick moves to 2 s at once (`hurry`); after SCHEDULED a tick reads `/schedule` at once (`refreshSchedule`) | `js/views/guards/guards-poller.js` `HEALTH_IDLE_MS`, `HEALTH_BUSY_MS`, `SCHEDULE_REFRESH_MS` |
 | 2 s | Chat recovery read (`resumePending`) | Chat active, a send pending and not in flight; a pending entry older than 5 min resolves as expired | `js/views/chat/chat-view.js:22`, `:778-780`; `js/views/chat/chat-session.js:30` |
 
 - `GET /api/profiles` is on **no** timer. It is fetched at hydrate,
@@ -442,7 +442,7 @@ separately from DOM tests.
 **Observer client rules** (`js/services/observer-client.js`; shapes: Observer FACT_SHEET, "Serving"):
 
 - **Base.** `http://127.0.0.1:${Number(location.port) + OBSERVER_PORT_OFFSET}` with `OBSERVER_PORT_OFFSET = 820`, the one copy of `OS_PORT_OFFSET` in `Gepetto/Epoptis/observer/src/port_contract.rs`; `js/panels/guards-view.test.js` fails when the two differ. Never `location.hostname`: a page opened on another host name (`localhost`) is UNAVAILABLE with that cause and asks nothing.
-- **Requests.** GET only; the one header is `X-Epoptis-Nonce` on `/health`; `credentials: 'omit'`, `cache: 'no-store'`; the cache buster is `_`; each request gives up after 4 s.
+- **Requests.** GET only (`/health`, `/current`, `/batch`, `/schedule`, `/databases`), to the own Observer only (the browser never asks another Observer: the own one relays the other environments); the one header is `X-Epoptis-Nonce` on `/health`; `credentials: 'omit'`, `cache: 'no-store'`; the cache buster is `_`; each request gives up after 4 s.
 - **Handshake.** Every `/health` carries a fresh nonce. The Observer is accepted only when the answer echoes that nonce and its `origin` equals `location.origin`. Liveness is `UNKNOWN` before the first answer, then `READY`, `PAUSED` or `NOT_LOADED` from `readiness`, or `UNAVAILABLE` with a cause: `no_answer`, `wrong_pairing` (another origin, a stale nonce, a 403/421), `localhost`, `no_port`, `bad_answer`. Every verdict carries its check time; an unavailable Observer keeps no data of the last one, so nothing is shown as current from a cached READY.
 - **Isolation.** The Observer being absent changes nothing else in Os: only the Epoptis Observer view reads it.
 
@@ -453,7 +453,7 @@ separately from DOM tests.
 | `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, views/home/{home-view,domain-map}, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
 | `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:15`, `:215` |
 | `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:12`, `:149-150`, `:276-277`, `:625` |
-| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view, database-model, database-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome (the system-policy refusal), AccessClient, Governance-mode (no auto-only rule), database-guard exclusion (WO-UI-A), read-loop and port-contract tables; the Database Guard (WO-UI-C: model columns, status, line, schedule callout, detail sections, guard bodies; the page, its detail and Back to results, the selection across refreshes and a removed database, Scan/schedule/Recover bodies and outcomes, the pause, no own environment, the one read loop); the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), re-entry through the existing Observer Guards navigation lifecycle, the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the system-policy refusal, PAUSED -> Recover, the unavailable page |
+| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view, database-model, database-environments, database-view} (on a minimal fake DOM), the served `/databases` answers in `js/panels/fixtures/databases/`, and `Gepetto/Epoptis/observer/src/{state/model.rs, relay.rs}` as text, views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome (the system-policy refusal), AccessClient, Governance-mode (no auto-only rule), database-guard exclusion (WO-UI-A), read-loop and port-contract tables; the Database Guard (WO-UI-C: model columns, status, line, schedule callout, detail sections, guard bodies; the page, its detail and Back to results, the selection across refreshes and a removed database, Scan/schedule/Recover bodies and outcomes, the pause, no own environment, the one read loop); the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), re-entry through the existing Observer Guards navigation lifecycle, the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the system-policy refusal, PAUSED -> Recover, the unavailable page |
 | `js/panels/runtime-launch-contract.test.js` (node) | views/runtime/runtime-view (import and source text), app/{navigation, factories, entry (text)}, `runtime-control-gating.js`, the services (store, heavy, api, router, runtime); reads `config.js` and `Gepetto/EC/caddy/Caddyfile` as text | `:18`, `:34`, `:201`, `:282-283`, `:357-434`, `:610-662`, `:711-716`, `:1480-1595`, `:1696` |
 | `tests/test_ui_external_consumer_ledger.py` (pytest) | `git grep`s `Gepetto/` and `tools/` for UI-byte readers outside this folder; each must be ledgered with a disposition and reason | `:23-24`, `:28-67`, `:70-85` |
 | `Gepetto/EC/router/tests/test_runtime_launch_contract.py` (pytest, `tier_b`) | reads 11 served files as text: `index.html`, `config/runtime_specs.v0.json`, `css/{runtime-launch,chat}.css`, `js/app/factories.js`, `js/views/{runtime/runtime-view,chat/chat-view}.js`, `js/services/{runtime-status-store,runtime-client,heavy-client}.js`, `js/panels/runtime-control-gating.js` | `:12`, `:15-19`, `:26-27`, `:82-87`, `:228-230` |
@@ -520,7 +520,7 @@ below is kept as history.
   never cancelled by navigation, New Chat or dispose
   (`js/views/chat/chat-session.js:4-10`).
 
-## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 62 files)
+## 14. Directory structure (`git ls-files Gepetto/EC/ui`, 68 files)
 
 Every tracked file, sorted; regenerated from `git ls-files` (X-3c), never edited by hand.
 
@@ -554,6 +554,11 @@ Gepetto/EC/ui/js/app/shell.js
 Gepetto/EC/ui/js/app/status-summary.js
 Gepetto/EC/ui/js/panels/completion-contract-view.js
 Gepetto/EC/ui/js/panels/completion-contract-view.test.js
+Gepetto/EC/ui/js/panels/fixtures/databases/lane1-live.json
+Gepetto/EC/ui/js/panels/fixtures/databases/not-current.json
+Gepetto/EC/ui/js/panels/fixtures/databases/not-observed-yet.json
+Gepetto/EC/ui/js/panels/fixtures/databases/older-and-paused.json
+Gepetto/EC/ui/js/panels/fixtures/databases/three-observed.json
 Gepetto/EC/ui/js/panels/guards-view.test.js
 Gepetto/EC/ui/js/panels/reconcile-pending.js
 Gepetto/EC/ui/js/panels/reconcile-pending.test.js
@@ -577,6 +582,7 @@ Gepetto/EC/ui/js/views/chat/chat-session.js
 Gepetto/EC/ui/js/views/chat/chat-view.js
 Gepetto/EC/ui/js/views/governance/action-outcomes.js
 Gepetto/EC/ui/js/views/governance/governance-view.js
+Gepetto/EC/ui/js/views/guards/database-environments.js
 Gepetto/EC/ui/js/views/guards/database-model.js
 Gepetto/EC/ui/js/views/guards/database-view.js
 Gepetto/EC/ui/js/views/guards/guards-actions.js
@@ -827,6 +833,82 @@ cluster `observer_control`).
   scrolls sideways.
 
 
+- **Database Guard across environments** (BL-194 B1-7, WO-B1-7-A;
+  `js/views/guards/database-environments.js`, pure and clock-free).
+  - **Source.** The own Observer's `GET /databases` (Observer FACT_SHEET "Relay of
+    database observations"): `{instance, published_at, environments[]}` with, per
+    environment, `source` (`own` | `peer`), `instance`, `state`, `reason`,
+    `conformity` (OBSERVED only), `schema_version`, `generation`, `committed_at`,
+    `received_at`, `checked_at` and `subject` (OBSERVED, NOT_CURRENT and PAUSED
+    only). It is read by the one read loop (`guards-poller.js`), one more GET per
+    accepted tick after `/schedule`, from the own Observer only. An Observer that
+    answers 404 serves no `/databases`: it is not asked again until another
+    Observer process answers. The page then shows the own environment from
+    `/current` (as WO-UI-C), with the `info` callout "Other environments are not
+    reported by this Observer (it serves no /databases); only the own environment
+    is shown." Before the first read it shows the own environment from `/current`
+    without that callout. One source: with `/databases` served, the own
+    environment and the others all come from it.
+  - **Lines.** One line per configured environment (`/health.roots`), in the
+    Dependency page's order. Each line has:
+    - the environment's name;
+    - its state: an OBSERVED environment shows the figures of its counted rows
+      (`No deviations` | `N deviations` | `No data yet`, `N not verifiable`,
+      `Not current`); any other state shows its word as one badge and no figure;
+    - `Updated <subject.last_success_at>` (`Not updated yet` without one).
+
+    The own line alone has `Next scan`, the schedule select and `Scan` (bodies
+    unchanged); `Recover` stays in the title line for the own store's pause.
+    Another line has no control (PL: other environments are observation only,
+    and the Observer would refuse them as `FOREIGN_SCOPE`). In
+    `span.guards-line-source` it reads "Observed by the <instance> Observer",
+    then the state's sentence; a line without a source instance names none.
+  - **States** (`ENVIRONMENT_STATES`, pinned against `relay.rs`
+    `EnvironmentState`), each with its word, badge and sentence; "<who>" is "this
+    Observer" for the own environment, else "the <instance> Observer":
+
+    | State | Badge (`data-status`) | Sentence |
+    |---|---|---|
+    | OBSERVED | the figures | none |
+    | NOT_CURRENT | Not current (`stale`) | "Not current: <who> has not answered since <received>. Its last observation, committed <committed>, is shown and not counted." |
+    | UNREACHABLE | No answer (`unknown`) | "No answer from <who> since this page's Observer started. It may not be running, or it did not answer in time." |
+    | PAUSED | Paused (`degraded`) | "<Who> is paused (<reason>): what it last committed is frozen and not counted." |
+    | NOT_SUPPORTED | Not supported (`info`) | "<Who> is an older version (state schema <n>) without the Database Guard." |
+    | NOT_OBSERVED_YET | No data yet (`info`) | "No database observation of this environment yet." |
+    | OBSERVATION_FAILED | Observation failed (`offline`) | "The database collection of this environment failed: <reason>." |
+    | NOT_VERIFIABLE | Not verifiable (`unknown`) | "The answer for this environment could not be verified as <who>'s own observation: <reason>." |
+    | NOT_CONFIGURED | Not configured (`info`) | "No Observer instance of this machine observes this environment." |
+    | another value | "<value> (unrecognised)" (`unknown`) | "State <value> is not known to this page." |
+
+  - **Counting.** Availability is not conformity. Only the rows of OBSERVED
+    environments are counted (`row.counted`): line figures per environment,
+    and Status `Issues` (counted issues in the Environment filter's
+    environments). Rows of a NOT_CURRENT or PAUSED environment read
+    `Not current` (`As declared` becomes `Not current`; any other verdict adds
+    `Not current`) and show under `All` only. No other state has rows.
+  - **Environment filter.** The Dependency page's: `showScopes` / `scopeEnvironments`
+    / `SHOW_LABELS` (`All | Production | Development | Development Lane 1 |
+    Development Lane 2`, only what the roots hold; Development = both lanes). A
+    figure sets that environment and Issues.
+  - **Detail.** The heading names database, area and environment (a record no
+    longer served: "<role> · <environment>" with "This database is no longer
+    reported by the Observer. Its evidence is not shown."). The first section is
+    **Source**: Environment, Observed by ("this Observer (<instance>)" | "the
+    <instance> Observer"), Environment state, Committed, and for another
+    environment Received and Checked. A note gives the state's sentence when the
+    environment is not OBSERVED. The selection (`<environment>|<role>`) survives
+    refreshes and filters (the detail reads every row, not only the shown ones).
+  - **Tile.** One line per environment, as the Dependency tile (figures or the
+    state word, and Updated).
+  - **Fixtures** (`js/panels/fixtures/databases/`), all served `/databases` answers:
+    - `lane1-live.json`: Lane 1, live, WO-B1-6-A;
+    - `three-observed.json`, `not-current.json`, `older-and-paused.json`,
+      `not-observed-yet.json`: captured from the Observer's own multi-instance
+      tests (`tests/cli.rs`) while they ran.
+
+    OBSERVATION_FAILED, NOT_VERIFIABLE, PAUSED with a subject and an unknown
+    state are derived from them in the tests.
+
 - **Database Guard page** (BL-194 B1-5, WO-UI-C). `js/views/guards/database-model.js`
   is pure and clock-free (the backup age takes the view's time); `database-view.js`
   is built and refreshed with this view's own helpers, action path and read
@@ -840,8 +922,8 @@ cluster `observer_control`).
     `Recover` with the pause line while PAUSED (the Dependency page's body
     `{scope: 'all', mode: 'recovery'}`). The Observer notice is the Dependency
     page's.
-  - **Upper box.** The own environment as a label (no environment filter) and
-    its line: `No deviations` | `N deviations` | `No data yet`, `N not
+  - **Upper box.** One line per environment (above); the own environment's
+    line: `No deviations` | `N deviations` | `No data yet`, `N not
     verifiable`, `Not current`, `Scanning` (a queued, waiting or running
     database collection), `Updated <time>`, `Next scan`. Then the schedule
     select (the database entry's cadence; `Not read yet` before `/schedule`)
@@ -862,11 +944,11 @@ cluster `observer_control`).
     scanned." (no line, no row). Never collected: "No database of this
     environment has been observed yet." (the line and `Scan` stay). An
     observation without rows: "The last observation names no database."
-  - **Results.** `table.os-table.os-compact.os-table-sticky`, columns Area |
-    Database | Observed | Declared | Backup | Status, one filter: Status
-    `Issues | All`, default Issues, with the Dependency page's `filterRows` and
-    `countRows`. An empty result: "No databases match the filter." (plus "Choose
-    All under Status to see every database." under Issues). Mapping from
+  - **Results.** `table.os-table.os-compact.os-table-sticky`, columns
+    Environment | Area | Database | Observed | Declared | Backup | Status, two
+    filters: Environment (the Dependency page's, above) and Status `Issues | All`,
+    default Issues. An empty result: "No databases match the filters." (plus
+    "Choose All under Status to see every database." under Issues). Mapping from
     `database_rows[]`:
 
     | Column | From |

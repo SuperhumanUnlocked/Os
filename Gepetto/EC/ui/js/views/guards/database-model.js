@@ -258,7 +258,15 @@ function detailLine(row) {
  * @param {number} now           the view's time (ms), for the backup age only
  */
 export function databaseRows(current, now) {
-  const subject = databaseSubject(current);
+  return subjectRows(databaseSubject(current), now);
+}
+
+/**
+ * The rows of one database subject (the own one from `/current`, or any
+ * environment's from `/databases`), one per served database, in the served
+ * (role) order; keyed `<environment>|<role>`.
+ */
+export function subjectRows(subject, now) {
   if (!subject) return [];
   const env = subject.physical_id;
   return list(subject.database_rows).filter((r) => r && typeof r.role === 'string').map((row) => {

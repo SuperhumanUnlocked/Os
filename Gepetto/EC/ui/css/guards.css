@@ -158,6 +158,9 @@
 .guards-view .guards-db-body.guards-db-detail-open:not([hidden]) {
   grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr);
 }
+/* Another environment's line (BL-194 B1-7): the Observer it was observed by
+ * and its state in words on a row of their own; no controls. */
+.guards-line > .guards-line-source { flex: 1 1 100%; overflow-wrap: anywhere; }
 .guards-db-results { min-width: 0; }
 .guards-db-table { min-width: 640px; }
 .guards-db-table tr[data-selected="true"] > td { background: var(--os-color-accent-soft); }

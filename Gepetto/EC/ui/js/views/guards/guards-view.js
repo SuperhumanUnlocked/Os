@@ -45,7 +45,9 @@ import {
   rowEnvironments, scopeEnvironments, shortTime, showScopes,
 } from './guards-model.js';
 import { SCHEDULE_CHOICES, actionOutcome, recoverBody, scanBody, scheduleBody } from './guards-actions.js';
-import { databaseLine } from './database-model.js';
+import {
+  environmentEntries, environmentLines as databaseEnvironmentLines, environmentRows,
+} from './database-environments.js';
 import { DATABASE_HIDE_HOOKS, createDatabasePage } from './database-view.js';
 
 export const GUARDS_VIEW_ID = 'guards';
@@ -259,11 +261,20 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   // show them. Rebuilt only when they changed, so a poll keeps the focus.
   function _lineState(slot, line, { page, onFigure = _showFigure }) {
     const key = JSON.stringify([page, line.state, line.stateText, line.updatesText, line.notVerifiableText,
-      line.outdated, line.busy]);
+      line.outdated, line.busy, line.availability]);
     if (slot.guardsKey === key) return;
     slot.guardsKey = key;
     _clear(slot);
     const label = line.label;
+    // An environment that is not OBSERVED (Database Guard, BL-194 B1-7): its
+    // state in words, no figures; never counted as conforming.
+    if (line.availability) {
+      const badge = _el('span', { className: 'os-badge', text: line.availability.word });
+      badge.setAttribute('data-status', line.availability.badge);
+      slot.appendChild(badge);
+      if (line.busy) slot.appendChild(_badge('SCANNING'));
+      return;
+    }
     if (page && line.state === 'DEVIATION') {
       slot.appendChild(_figure('DEVIATION', line.stateText, `Show the ${line.stateText} of ${label}`,
         () => onFigure(line.env, 'issues')));
@@ -507,14 +518,21 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   // line (none without an own environment). Rebuilt only when it changed.
   function _refreshTiles(envLines, visible) {
     _refreshTile(tiles.get(DEPENDENCY_GUARD), envLines, visible);
-    const dbLine = visible ? databaseLine(_current(), data.batch, data.schedule, p.now()) : null;
-    _refreshTile(tiles.get(DATABASE_GUARD_LEVEL), dbLine ? [dbLine] : [], visible);
+    _refreshTile(tiles.get(DATABASE_GUARD_LEVEL), visible ? databaseTileLines() : [], visible);
+  }
+
+  // The Database Guard tile: one line per environment, from the same read as
+  // its page (database-environments.js).
+  function databaseTileLines() {
+    const { entries } = environmentEntries(data);
+    const rows = environmentRows(entries, p.now());
+    return databaseEnvironmentLines(entries, rows, data.batch, data.schedule, formatTime);
   }
 
   function _refreshTile(tile, envLines, visible) {
     const unavailable = data.liveness.state === LIVENESS.UNAVAILABLE;
     const key = JSON.stringify([visible, unavailable,
-      envLines.map((l) => [l.label, l.state, l.stateText, l.updatesText, l.busy, l.updated])]);
+      envLines.map((l) => [l.label, l.state, l.stateText, l.updatesText, l.busy, l.updated, l.availability])]);
     if (key === tile.key) return;
     tile.key = key;
     _clear(tile.status);

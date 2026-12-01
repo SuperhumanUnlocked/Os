@@ -11,6 +11,12 @@
 // hidden stops, and becoming visible ticks at once. stop() ends the chain and
 // drops any answer still in flight.
 //
+// /databases (BL-194 B1-7) is read on every accepted tick after /schedule,
+// when the client offers it: one more GET per tick on the same chain, the own
+// Observer only (it relays the other environments itself). An Observer that
+// answers 404 does not serve it: it is not asked again until another Observer
+// process (start_id) answers.
+//
 // Two hooks for the view's actions: hurry() after a QUEUED or
 // RECOVERED answer moves the next tick to HEALTH_BUSY_MS at once (the
 // Observer's /health then decides again); refreshSchedule() after SCHEDULED
@@ -30,7 +36,8 @@ export function initialState() {
     current: null,
     batch: null,
     schedule: null,
-    errors: { current: null, batch: null, schedule: null },
+    databases: null,
+    errors: { current: null, batch: null, schedule: null, databases: null },
   };
 }
 
@@ -53,7 +60,7 @@ export function createGuardsPoller({ client, platform, onUpdate }) {
   let ticking = false;
   let epoch = 0;                    // bumps on stop(): answers of an older epoch are dropped
   let offVisibility = null;
-  let seen = { startId: null, generation: undefined, scheduleAt: null };
+  let seen = { startId: null, generation: undefined, scheduleAt: null, noDatabases: false };
   let again = null;                 // a hook's delay for the next tick, asked during a tick
   let scheduleWanted = false;       // refreshSchedule(): the next tick reads /schedule
 
@@ -93,7 +100,7 @@ export function createGuardsPoller({ client, platform, onUpdate }) {
       if (startId !== seen.startId) {
         // Another Observer process (or none): nothing read from the last one stays.
         state = { ...initialState(), liveness: state.liveness };
-        seen = { startId, generation: undefined, scheduleAt: null };
+        seen = { startId, generation: undefined, scheduleAt: null, noDatabases: false };
       }
       state = {
         ...state,
@@ -113,6 +120,10 @@ export function createGuardsPoller({ client, platform, onUpdate }) {
           scheduleWanted = false;
           if (!await _read('schedule', () => client.schedule(), mine)) return;
           if (!state.errors.schedule) seen.scheduleAt = now;
+        }
+        if (typeof client.databases === 'function' && !seen.noDatabases) {
+          if (!await _read('databases', () => client.databases(), mine)) return;
+          if (state.errors.databases && state.errors.databases.status === 404) seen.noDatabases = true;
         }
       }
       _publish();
