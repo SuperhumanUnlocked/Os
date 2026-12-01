@@ -1,8 +1,9 @@
 // The Os view "Epoptis Observer" (BL-192 AP-7): its Observer client, mapping,
 // read loop, port contract, and (WO-7-D/7-G/7-H/7-I) the Home tile, the entry
 // level with one tile per Guard, the fixed compact Dependency Guard page with
-// its column filters, and the two governed actions through S1, with
-// Governance's auto-only modes for observer_control.
+// its column filters, and the two governed actions through S1 (observer_control
+// is system-managed: no Governance grant), and (WO-UI-A) the Dependency view's
+// exclusion of the Database Guard's subject, schedule entry and batch entries.
 //
 // Runtime: Node's built-in test runner + assert. No npm, no package.json, no
 // build. Run from the repo root:
@@ -317,6 +318,82 @@ test('environment lines: OK, deviations, not verifiable, outdated, scanning, no 
   assert.deepEqual([m.STATUS.UNKNOWN.word, m.STATUS.STALE.word], ['Not verifiable', 'Not current']);
 });
 
+// --- the Database Guard never reaches the Dependency view (WO-UI-A) -------------
+
+/** `database@<env>`: a Database Guard subject (database_rows, no rows or checks). */
+function databaseSubject(env, extra = {}) {
+  return subject('database', env, {
+    last_success_at: '2026-11-25T12:00:00.000Z',
+    database_rows: [{ role: 'registry', path: 'C:\\x\\registry.db', conformity: 'DRIFT', freshness: 'FRESH' }],
+    ...extra,
+  });
+}
+const DATABASE_STATES = [
+  ['DRIFT', { conformity: 'DRIFT' }],
+  ['STALE', { conformity: 'CONFORMS', freshness: 'STALE', historical: true }],
+  ['UNKNOWN', { conformity: 'UNKNOWN', freshness: 'UNKNOWN' }],
+  ['RUNNING', { conformity: 'DRIFT', activity: 'RUNNING' }],
+  ['QUEUED', { conformity: 'UNKNOWN', activity: 'QUEUED' }],
+];
+const withDatabase = (env, extra) => {
+  const doc = currentDoc();
+  doc.subjects.unshift(databaseSubject(env, extra));
+  return doc;
+};
+const DATABASE_ENTRY = (env, cadence) => ({ guard_id: 'database', physical_environment_id: env, cadence,
+  next_due: cadence === 'No' ? null : '2026-11-23T11:00:00.000Z' });
+
+test('database guard: a database subject in DRIFT, STALE, UNKNOWN, RUNNING or QUEUED changes no Dependency row, figure, Updated or Scanning', async () => {
+  const m = await modelModule;
+  const baseRows = m.listRows(currentDoc(), ROOTS);
+  const baseLines = m.environmentLines(currentDoc(), null, SCHEDULE, ROOTS);
+  assert.equal(m.DATABASE_GUARD, 'database');
+  for (const [name, extra] of DATABASE_STATES) {
+    for (const env of ['lane_1', 'lane_2', 'production']) {
+      const doc = withDatabase(env, extra);
+      assert.deepEqual(m.listRows(doc, ROOTS), baseRows, `${name}@${env}: no row`);
+      assert.ok(!m.listRows(doc, ROOTS).some((r) => r.guard === 'database' || r.area === 'database'), `${name}@${env}`);
+      assert.deepEqual(m.countRows(m.listRows(doc, [env])), m.countRows(m.listRows(currentDoc(), [env])),
+        `${name}@${env}: no count`);
+      assert.deepEqual(m.environmentLines(doc, null, SCHEDULE, ROOTS), baseLines,
+        `${name}@${env}: lines (state, figures, Updated, Scanning) unchanged`);
+      assert.deepEqual(Array.from(m.busyEnvironments(null, doc)).sort(),
+        Array.from(m.busyEnvironments(null, currentDoc())).sort(), `${name}@${env}: no Dependency activity`);
+    }
+  }
+  // A database-only environment: never collected for the Dependency Guard.
+  const only = { subjects: [databaseSubject('lane_1')] };
+  assert.deepEqual([m.environmentLines(only, null, null, ['lane_1'])[0].state,
+    m.environmentLines(only, null, null, ['lane_1'])[0].updated], ['NO_DATA', null], 'database facts are no Dependency data');
+});
+
+test('database guard: a queued or waiting database batch entry marks no environment Scanning', async () => {
+  const m = await modelModule;
+  const batch = { active: true, queued: [{ guard: 'database', physical_id: 'lane_1' }],
+    waiting: [{ guard: 'database', physical_id: 'production' }] };
+  assert.deepEqual(Array.from(m.busyEnvironments(batch, currentDoc())).sort(),
+    Array.from(m.busyEnvironments(null, currentDoc())).sort(), 'database batch entries are no Dependency activity');
+  assert.deepEqual(m.environmentLines(currentDoc(), batch, SCHEDULE, ROOTS).map((l) => [l.env, l.busy]),
+    [['production', true], ['lane_1', false], ['lane_2', false]], 'production busy only from its queued tunnel-client');
+  const both = { ...batch, queued: [...batch.queued, { guard: 'uv-world-root', physical_id: 'lane_1' }] };
+  assert.equal(m.environmentLines(currentDoc(), both, SCHEDULE, ROOTS)[1].busy, true, 'a Dependency entry still counts');
+});
+
+test('database guard: a database schedule entry of any cadence changes no Dependency cadence or next scan; a world mix is still Mixed', async () => {
+  const m = await modelModule;
+  const base = m.environmentLines(currentDoc(), null, SCHEDULE, ROOTS);
+  for (const cadence of ['No', 'Daily', 'Weekly', 'Monthly']) {
+    const schedule = { entries: [...SCHEDULE.entries, DATABASE_ENTRY('lane_1', cadence)] };
+    const lines = m.environmentLines(currentDoc(), null, schedule, ROOTS);
+    assert.deepEqual(lines, base, `database ${cadence}: lines unchanged`);
+    assert.deepEqual([lines[1].cadence, lines[1].nextScan], ['Daily', '2026-11-24T03:00:00.000Z'],
+      `worlds Daily + database ${cadence}: one cadence, not Mixed; the database's earlier next_due is not the next scan`);
+  }
+  const worldMix = { entries: [...SCHEDULE.entries, DATABASE_ENTRY('lane_1', 'No'),
+    { guard_id: 'cargo-world-observer', physical_environment_id: 'lane_1', cadence: 'Weekly', next_due: null }] };
+  assert.equal(m.environmentLines(currentDoc(), null, worldMix, ROOTS)[1].cadence, 'Mixed', 'a real mix among the worlds');
+});
+
 test('filters: environment x area x search x Issues/All', async () => {
   const m = await modelModule;
   for (const [roots, scopes] of [
@@ -439,13 +516,15 @@ test('actions: one outcome mapping; the body decides, not the HTTP code', async 
       'unavailable', 'Unavailable', 'Unavailable: no answer on the control pipe', null],
     ['wrong instance', 200, { status: 'refused', failure: 'observer_wrong_instance', detail: 'lane-2 answered' },
       'unavailable', 'Unavailable', 'Unavailable: lane-2 answered', null],
-    ['not granted', 403, { status: 'denied', reason: 'cluster_not_granted' },
-      'denied', 'Not granted', 'Not granted: grant observer_control (auto) to internal_0 in Governance', null],
+    ['refused by system policy', 403, { status: 'denied', reason: 'cluster_not_granted' },
+      'denied', 'Refused by system policy', 'Refused by system policy: the Observer controls are system-managed, '
+      + 'not granted in Governance. Governance shows the reason.', null],
     ['other denial', 403, { status: 'denied', reason: 'kind_not_granted' }, 'denied', 'Denied', 'Denied: kind_not_granted', null],
     ['operator check (two keys)', 403, { status: 'denied', reason: 'not_governance_authorized' },
       'denied', 'Denied', 'Denied: not_governance_authorized', null],
-    ['mode not auto', 409, { status: 'error', failure_class: 'unsupported_action' },
-      'error', 'Not executed', 'The grant mode must be auto', null],
+    ['unsupported action: the generic error (it cannot arise for the system cluster)', 409,
+      { status: 'error', failure_class: 'unsupported_action' },
+      'error', 'Not executed', 'Not executed: unsupported_action', null],
     ['s1 unavailable', 503, { status: 'error', failure_class: 's1_unavailable' },
       'error', 'Not executed', 'Not executed: s1_unavailable', null],
     ['500', 500, { status: 'error', failure_class: 'internal_error' },
@@ -457,6 +536,7 @@ test('actions: one outcome mapping; the body decides, not the HTTP code', async 
     assert.deepEqual([outcome.kind, outcome.word, outcome.text, outcome.followUp], [kind, word, text, followUp], name);
     assert.ok(['healthy', 'pending', 'degraded', 'offline'].includes(outcome.badge), `${name}: a shared badge status`);
     assert.equal(outcome.badge === 'healthy', kind === 'success', `${name}: only success is green`);
+    assert.doesNotMatch(outcome.text, /grant .* in Governance|grant mode/i, `${name}: never advises a Governance grant`);
   }
 });
 
@@ -489,15 +569,14 @@ test('AccessClient: both calls POST to S1 and read the body on 200, 403, 409, 50
   }
 });
 
-test('Governance: for observer_control only the mode auto is offered', async () => {
-  const { grantModeOptions } = await governanceModule;
+test('Governance: every vocabulary cluster offers every mode; no auto-only rule for the system-managed observer_control', async () => {
+  const governance = await governanceModule;
   const modes = ['auto', 'session', 'confirmation'];
-  assert.deepEqual(grantModeOptions('observer_control', modes, ''), [['', false], ['auto', false]]);
-  assert.deepEqual(grantModeOptions('observer_control', modes, 'auto'), [['', false], ['auto', false]]);
-  assert.deepEqual(grantModeOptions('observer_control', modes, 'session'),
-    [['', false], ['auto', false], ['session', true]], 'a mode set before the rule is still shown, but cannot be chosen');
-  assert.deepEqual(grantModeOptions('file_access', modes, 'session'),
-    [['', false], ['auto', false], ['session', false], ['confirmation', false]], 'other clusters unchanged');
+  assert.equal(governance.AUTO_ONLY_CLUSTERS, undefined, 'the auto-only rule is gone');
+  for (const current of ['', 'auto', 'session']) {
+    assert.deepEqual(governance.grantModeOptions('file_access', modes, current),
+      [['', false], ['auto', false], ['session', false], ['confirmation', false]], `file_access, current ${current || 'none'}`);
+  }
 });
 
 // --- read loop -------------------------------------------------------------------
@@ -929,7 +1008,45 @@ test('Dependency Guard: column filters alone and combined; Spark agent rows as D
   view.dispose();
 });
 
-test('Dependency Guard actions: Scan all queues three targets; one at a time; Busy; a line\'s Scan and schedule; the grant hint', async () => {
+test('Dependency Guard page and tile: the database subject, its schedule entry and its batch entry change nothing; the schedule reads Daily, not Mixed', async () => {
+  const { view, root, client, platform, access } = await openView(ready());
+  const tileBefore = tileLines(root);
+  enter(root);
+  pick(byAria(root, 'Filter by status'), 'all');
+  const rowsBefore = bodyRows(root);
+  const statesBefore = pageStates(root);
+  const nextBefore = line(root, 'lane_1').children[3].textContent;
+  assert.equal(byAria(root, 'Schedule of Development Lane 1').value, 'Daily');
+
+  client.current = async function current() {
+    this.calls.push('current');
+    return { current: withDatabase('lane_1', { conformity: 'DRIFT', freshness: 'STALE', activity: 'RUNNING' }) };
+  };
+  client.batch = async function batch() {
+    this.calls.push('batch');
+    return { active: true, queued: [{ guard: 'database', physical_id: 'lane_1' }], waiting: [] };
+  };
+  client.schedule_ = { entries: [...SCHEDULE.entries, DATABASE_ENTRY('lane_1', 'No')] };
+  client.answer = ready({ generation: 9 });
+  await platform.fire();
+
+  assert.deepEqual(bodyRows(root), rowsBefore, 'no "database" row, no new count');
+  assert.ok(!bodyRows(root).some((r) => r.includes('database')));
+  assert.deepEqual(pageStates(root), statesBefore, 'line state, figures, Scanning and Updated unchanged');
+  assert.equal(line(root, 'lane_1').children[3].textContent, nextBefore, 'next scan unchanged');
+  assert.deepEqual(options(byAria(root, 'Schedule of Development Lane 1')), ['Off', 'Daily', 'Weekly', 'Monthly'],
+    'no (Mixed) option');
+  assert.equal(byAria(root, 'Schedule of Development Lane 1').value, 'Daily');
+  pick(byAria(root, 'Schedule of Development Lane 1'), 'Weekly');
+  assert.deepEqual(access.sent, [['configure-schedule', { scope: 'lane_1', cadence: 'Weekly' }]], 'the body is unchanged');
+  access.answer(200, { status: 'success', outcome: 'SCHEDULED', targets: [{ target: 'lane_1', next_due: null }] });
+  await settle();
+  button(root, 'Epoptis Observer').dispatch('click');
+  assert.deepEqual(tileLines(root), tileBefore, 'the entry tile reads the same lines');
+  view.dispose();
+});
+
+test('Dependency Guard actions: Scan all queues three targets; one at a time; Busy; a line\'s Scan and schedule; the system-policy refusal', async () => {
   const { view, root, doc, platform, client, access } = await openView(ready());
   enter(root);
   const controls = () => [button(root, 'Scan all'), byAria(root, 'Scan Production'),
@@ -980,7 +1097,8 @@ test('Dependency Guard actions: Scan all queues three targets; one at a time; Bu
   byAria(root, 'Scan Development Lane 1').dispatch('click');
   access.answer(403, { status: 'denied', reason: 'cluster_not_granted' });
   await settle();
-  assert.match(outcome.textContent, /Not granted: grant observer_control \(auto\) to internal_0 in Governance/);
+  assert.ok(badges(outcome).includes('offline:Refused by system policy'));
+  assert.match(outcome.textContent, /the Observer controls are system-managed, not granted in Governance\. Governance shows the reason\./);
   view.dispose();
 });
 

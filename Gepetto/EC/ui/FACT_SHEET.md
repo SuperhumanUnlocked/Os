@@ -2,8 +2,8 @@
 
 **Component:** Gepetto.EC.UI
 **Fact Sheet Version:** v4.0.0
-**Describes Code Version:** BL-202 AP-X-4 (uiBuild `2026-11-30.6`)
-**Last Updated:** 2026-11-30
+**Describes Code Version:** BL-194 WO-UI-A (uiBuild `2026-12-01.1`)
+**Last Updated:** 2026-12-01
 **Maintainer:** Mirko Kubin
 **Status:** Active
 
@@ -79,7 +79,7 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-11-30.6`; the fourteen existing index asset
+`config.js:33` carries uiBuild `2026-12-01.1` (since BL-194 WO-UI-A; `2026-11-30.6` at AP-7A1); the fourteen existing index asset
 queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
@@ -426,7 +426,7 @@ separately from DOM tests.
 | `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, views/home/{home-view,domain-map}, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998` |
 | `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:15`, `:215` |
 | `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:12`, `:149-150`, `:276-277`, `:625` |
-| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome, AccessClient, Governance-mode, read-loop and port-contract tables; the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), re-entry through the existing Observer Guards navigation lifecycle, the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the grant hint, PAUSED -> Recover, the unavailable page |
+| `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view} (on a minimal fake DOM), views/governance/governance-view; reads `Gepetto/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome (the system-policy refusal), AccessClient, Governance-mode (no auto-only rule), database-guard exclusion (WO-UI-A), read-loop and port-contract tables; the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), re-entry through the existing Observer Guards navigation lifecycle, the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the grant hint, PAUSED -> Recover, the unavailable page |
 | `js/panels/runtime-launch-contract.test.js` (node) | views/runtime/runtime-view (import and source text), app/{navigation, factories, entry (text)}, `runtime-control-gating.js`, the services (store, heavy, api, router, runtime); reads `config.js` and `Gepetto/EC/caddy/Caddyfile` as text | `:18`, `:34`, `:201`, `:282-283`, `:357-434`, `:610-662`, `:711-716`, `:1480-1595`, `:1696` |
 | `tests/test_ui_external_consumer_ledger.py` (pytest) | `git grep`s `Gepetto/` and `tools/` for UI-byte readers outside this folder; each must be ledgered with a disposition and reason | `:23-24`, `:28-67`, `:70-85` |
 | `Gepetto/EC/router/tests/test_runtime_launch_contract.py` (pytest, `tier_b`) | reads 11 served files as text: `index.html`, `config/runtime_specs.v0.json`, `css/{runtime-launch,chat}.css`, `js/app/factories.js`, `js/views/{runtime/runtime-view,chat/chat-view}.js`, `js/services/{runtime-status-store,runtime-client,heavy-client}.js`, `js/panels/runtime-control-gating.js` | `:12`, `:15-19`, `:26-27`, `:82-87`, `:228-230` |
@@ -691,6 +691,20 @@ cluster `observer_control`).
   counted and never an issue: NOT_APPLICABLE subjects (keyed on
   `applicability`, whatever their conformity), NOT_DECLARED, OBSERVED,
   Deployed, No data yet, a missing latest.
+- **The Database Guard is not part of the Dependency view** (WO-UI-A,
+  `guards-model.js` `DATABASE_GUARD = 'database'`). Its subject
+  `database@<own>` (`database_rows`), its `/schedule` entry `(database, <own>)`
+  and its `/batch` entries are skipped by every Dependency reader: `listRows`
+  (no row, no count), `environmentLines` (`own` subjects: state, `Updated`,
+  never collected; schedule entries: cadence and `Next scan`) and
+  `busyEnvironments` (`Scanning`). The page and its entry tile therefore depend
+  on Dependency subjects, schedule entries and batch entries only: a database
+  subject in any state, a database batch and a database schedule entry of any
+  cadence change nothing, and worlds on one cadence beside a database entry on
+  another read that one cadence, not `Mixed` (a mix among the worlds still
+  reads `Mixed`). Pinned by `js/panels/guards-view.test.js` ("database guard:
+  …" and "Dependency Guard page and tile: the database subject …"). The
+  Database Guard has no view of its own yet.
 - **Spark agent in production** (PL ruling, bound to the one subject
   `uv-world-device-agents` @ `production`, `SPARK_AGENT`): its PACKAGE rows
   with `installed` null show Installed `deployed`, Declared `declared.value`
@@ -716,18 +730,26 @@ cluster `observer_control`).
     | refused `observer_busy` | Busy | nothing was queued | `pending` |
     | refused `observer_refused` | Refused | the Observer's reason and detail | `degraded` |
     | refused `observer_unavailable` / `observer_wrong_instance` | Unavailable | the detail | `offline` |
-    | denied `cluster_not_granted` | Not granted | "Not granted: grant observer_control (auto) to internal_0 in Governance" | `offline` |
+    | denied `cluster_not_granted` | Refused by system policy | "Refused by system policy: the Observer controls are system-managed, not granted in Governance. Governance shows the reason." (`SYSTEM_POLICY_WORD`, `SYSTEM_POLICY_TEXT`) | `offline` |
     | other denials, the operator check's two-key 403 | Denied | the reason | `offline` |
-    | error `unsupported_action` (409) | Not executed | "The grant mode must be auto" | `offline` |
-    | anything else | Not executed | the failure class (else `HTTP <status>`) | `offline` |
+    | anything else, `unsupported_action` (409) included | Not executed | the failure class (else `HTTP <status>`) | `offline` |
+
+    `observer_control` is system-managed (MK `system_permissions`: holder
+    `internal_0`, kinds `request_scan` and `configure_schedule`, mode `auto`,
+    channel `http`); the gate decides it from that declaration alone, so no
+    text advises a Governance grant (WO-UI-A). `unsupported_action` cannot
+    arise for it (the declared mode is always `auto`) and has no text of its
+    own. The reason of a system-policy refusal is served and shown in
+    Governance by a later WO; this view adds no explanation panel.
 
     After QUEUED or RECOVERED the read loop moves to its fast interval at
     once (`guards-poller.js` `hurry`); after SCHEDULED `/schedule` is read on
     a tick that comes at once (`refreshSchedule`).
-- **Governance.** For the cluster `observer_control` the grant select offers
-  only `Not granted` and `Auto` (`js/views/governance/governance-view.js`
-  `AUTO_ONLY_CLUSTERS`, `grantModeOptions`); a mode set before the rule is
-  still shown, disabled.
+- **Governance.** `observer_control` has no grant select: the gate's grant
+  vocabulary omits every system-managed cluster, so the editor draws no group
+  for it. The former auto-only rule (`AUTO_ONLY_CLUSTERS`) is removed
+  (WO-UI-A); `grantModeOptions` (`js/views/governance/governance-view.js`)
+  offers `Not granted` and every vocabulary mode for every cluster.
 - **Status badges** (PL rulings, `guards-model.js` `STATUS`; word + shape +
   colour, never green for unknown or outdated):
 
