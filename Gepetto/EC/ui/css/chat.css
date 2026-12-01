@@ -11,7 +11,7 @@
  * the labelled budget, the worker notice row and a bounded reply column.
  * AP-X-2b-2 (premium refinement): replies on the shared tinted panel with
  * avatars (components.css), Copy at a reply's upper right, the composer as the
- * shared pill with a one- or two-line field (the thread keeps the room).
+ * shared Focus composer with a bounded field (the thread keeps the room).
  */
 
 /* The wrapper's height is the shell's (css/shell.css, F185-47); the view
@@ -45,9 +45,8 @@
   justify-content: space-between;
   gap: var(--os-space-4);
   min-width: 0;
-  padding: var(--os-space-3) var(--os-space-4);
-  border-radius: var(--os-radius-card);
-  background: var(--os-color-surface);
+  padding: var(--os-space-2) 0;
+  border-bottom: 1px solid var(--os-color-border);
 }
 
 /* The identity bar (X-3b): client tag · readiness pill · model meta, one row
@@ -213,26 +212,27 @@
   height: var(--os-logo-size);
 }
 
-/* --- composer: the shared pill; field, budget and Send ----------------------- */
+/* --- composer: the shared Focus surface; field, budget and Send ------------- */
 
 .chat-input-area {
-  padding: var(--os-space-2) var(--os-space-2) var(--os-space-2) var(--os-space-4);
+  padding: var(--os-space-3);
 }
 
 .chat-input-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   column-gap: var(--os-space-3);
+  row-gap: var(--os-space-2);
 }
 
-/* Two lines of room; a longer draft scrolls inside the field. */
+/* A bounded multi-line draft; longer content scrolls inside the field. */
 .chat-input {
   width: 100%;
-  height: 52px;
+  height: 72px;
   min-height: 0;
   max-height: 240px;
-  padding: var(--os-space-1) 0;
+  padding: var(--os-space-2) var(--os-space-3);
   line-height: 1.45;
 }
 
@@ -240,6 +240,8 @@
   display: flex;
   align-items: center;
   gap: var(--os-space-2);
+  justify-content: flex-end;
+  flex-wrap: wrap;
 }
 
 /* "Response length" names the budget select it wraps (F185-66). */
@@ -258,18 +260,8 @@
 @media (max-height: 560px) {
   .chat-view { row-gap: var(--os-space-2); }
   .status-bar { padding: var(--os-space-1) var(--os-space-3); }
-  .chat-input-area { padding: var(--os-space-1) var(--os-space-1) var(--os-space-1) var(--os-space-3); }
-  .chat-input { height: 44px; padding: 2px 0; line-height: 1.3; }   /* two compact lines */
-}
-
-/* Very narrow: the controls go under the field; the pill becomes a card. */
-@media (max-width: 480px) {
-  .chat-input-area { border-radius: var(--os-r-lg); }
-  .chat-input-row {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: var(--os-space-2);
-  }
-  .chat-input-controls { justify-content: flex-end; }
+  .chat-input-area { padding: var(--os-space-2); }
+  .chat-input { height: 44px; padding: 2px var(--os-space-3); line-height: 1.3; }   /* two compact lines */
 }
 
 @media (prefers-reduced-motion: reduce) {

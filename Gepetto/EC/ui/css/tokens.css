@@ -45,6 +45,7 @@
   /* --- typography (§6.1) --- */
   --os-font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --os-font-mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --os-font-identity: Georgia, "Times New Roman", serif;
   --os-font-size: 14px;
   --os-line-height: 21px;
   --os-font-size-meta: 13px;
@@ -148,6 +149,70 @@
   /* geometry */
   --os-icon-button: 32px;
   --os-pill-height: 22px;
+
+  /* Organic Continuity: task planes carry the light; reading/decision planes
+   * remain opaque and quiet. Contexts in components.css consume these through
+   * the existing component tokens. Root values stay stable for Variant 14. */
+  --os-material-task:
+    radial-gradient(ellipse at 18% 0%, rgba(90, 155, 255, .09), transparent 75%),
+    linear-gradient(155deg, #303F51, #253445);
+  --os-material-group: linear-gradient(180deg, rgba(90, 155, 255, .035), transparent);
+  --os-material-decision: linear-gradient(180deg, #2D3D50, #273648);
+  --os-material-workspace: linear-gradient(180deg, #202D3C, #192432);
+  --os-material-focus: linear-gradient(180deg, #202C3B, #1C2835);
+  --os-material-field: #25364A;
+  --os-field-boundary: color-mix(in srgb, var(--os-color-text) 40%, var(--os-color-surface));
+  --os-material-field-boundary: color-mix(in srgb, var(--os-color-text) 55%, var(--os-color-surface));
+  --os-material-decision-field: #223247;
+  --os-material-reply-base: #26384C;
+  --os-material-user: #253241;
+  --os-material-composer: #263548;
+  --os-material-focus-field: #202D3D;
+  --os-radius-reading: var(--os-radius-card);
+  --os-material-primary: linear-gradient(165deg, #A2C9FF, #70A8F3);
+  --os-material-task-shadow: inset 0 1px 0 rgba(143, 190, 255, .2),
+    inset 0 -1px 0 rgba(0, 0, 0, .3), 0 5px 16px rgba(0, 0, 0, .16);
+  --os-material-group-shadow: inset 0 1px 0 rgba(143, 190, 255, .11);
+  --os-material-header: linear-gradient(180deg, rgba(90, 155, 255, .025), transparent);
+  --os-material-rail: radial-gradient(ellipse at 0% 0%, rgba(90, 155, 255, .16), transparent 90%),
+    var(--os-color-accent-soft);
+  --os-material-rail-shadow: inset 0 0 0 1px rgba(143, 190, 255, .28),
+    inset 3px 0 0 var(--os-color-accent);
+  --os-material-scroll-thumb: rgba(143, 190, 255, .45);
+  --os-radius-task: 18px;
+  --os-type-workspace: 15px;
+  --os-leading-workspace: 1.55;
+  --os-type-workspace-title: 24px;
+  --os-tracking-workspace-title: -.022em;
+
+  /* BL-202 AP-1b-1: Variant 14 Home materials. Existing shared values above
+   * remain unchanged; SVG paint servers and CSS strips read this local palette. */
+  --os-home-cell-light: #3E4E63;
+  --os-home-cell-quiet-light: #3A4B60;
+  --os-home-cell-mid: #26394D;
+  --os-home-cell-low: #142331;
+  --os-home-rim-light: #B1D9FF;
+  --os-home-blue: #5A9BFF;
+  --os-home-coral: #FF6B6B;
+  --os-home-coral-light: #FF9C97;
+  --os-home-coral-rim: #FFB0AA;
+  --os-home-membrane-light: #223B54;
+  --os-home-membrane-mid: #1F2935;
+  --os-home-membrane-rim-light: #8BC5FF;
+  --os-home-machine-light: #2B3746;
+  --os-home-flow-blue: #83BBFF;
+  --os-home-arrow-blue: #9BC8FF;
+  --os-home-flow-secondary: #A1BDE2;
+  --os-home-caption: #E0EAF7;
+  --os-home-icon: #B8D8FF;
+  --os-home-icon-quiet: #A8BBD0;
+  --os-home-title-hover: #B4D8FF;
+  --os-home-strip-edge: rgba(135, 181, 238, .43);
+  --os-home-strip: linear-gradient(180deg, rgba(90, 155, 255, .19), rgba(11, 18, 32, .38));
+  --os-home-strip-hover: rgba(90, 155, 255, .28);
+  --os-home-info-edge: rgba(194, 206, 221, .21);
+  --os-home-info-plane: rgba(11, 18, 32, .21);
+  --os-home-caption-line: linear-gradient(90deg, transparent, #5A9BFF);
 }
 
 @media (prefers-reduced-motion: reduce) {

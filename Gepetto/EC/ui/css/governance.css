@@ -3,8 +3,8 @@
  * Every look (cards, buttons, badges, callouts, inputs, selects, the table,
  * the modal surface, toasts, the count) is the shared rule set of
  * css/components.css, built from css/tokens.css. This file places the pieces:
- * three sections in a reading column, the request cards, the client cards
- * with their grant rows, and the two modals' fields. No hex colour, no
+ * compact activity summaries, grouped detail surfaces, the selected client
+ * with its grant rows, and the modals' fields. No hex colour, no
  * important-flag override; the 93 rule blocks of the pre-AP-7 stylesheet were
  * replaced. The view's height is the shell's (css/shell.css, F185-47); the
  * page never scrolls, the workspace does. AP-X-2a: the three sections are
@@ -14,6 +14,7 @@
  */
 
 #governance-panel-container {
+  container: governance / inline-size;
   width: 100%;
   max-width: 1080px;
   margin: 0 auto;
@@ -27,6 +28,60 @@
 }
 /* The online / offline halves switch by `hidden`; keep it stronger than display. */
 .governance-content[hidden] { display: none; }
+
+.gov-activity-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--os-space-4);
+}
+.os-modal-backdrop > .gov-activity-surface {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--os-space-4);
+  width: min(960px, 100%);
+  max-height: calc(100dvh - 2 * var(--os-space-6));
+  min-height: 0;
+}
+.gov-activity-body { overflow: auto; min-width: 0; }
+.gov-activity-summary .os-section-actions { flex-wrap: wrap; max-width: 100%; }
+.gov-activity-group { display: grid; gap: var(--os-space-3); min-width: 0; }
+.gov-activity-group + .gov-activity-group { margin-top: var(--os-space-6); }
+.gov-activity-group > h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--os-space-2); }
+.gov-activity-items { display: grid; gap: var(--os-space-3); }
+.gov-activity-items > .request-card { background: var(--os-material-group); box-shadow: none; }
+.gov-activity-group .os-table { min-width: 40rem; }
+
+.gov-master-detail {
+  display: grid;
+  grid-template-columns: minmax(12rem, .7fr) minmax(0, 2fr);
+  align-items: start;
+  gap: var(--os-space-4);
+}
+.gov-client-list {
+  display: grid;
+  align-content: start;
+  gap: var(--os-space-2);
+  max-height: min(60dvh, 36rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.gov-client-option {
+  display: grid;
+  height: auto;
+  min-height: var(--os-control-height);
+  gap: var(--os-space-1);
+  justify-content: stretch;
+  padding: var(--os-space-3);
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.gov-client-option code { font: var(--os-text-xs)/1.4 var(--os-font-mono); }
+.gov-client-option[aria-pressed="true"] { background: var(--os-color-accent-soft); box-shadow: var(--os-material-rail-shadow); }
+.gov-selected-settings { min-width: 0; }
+.gov-selected-settings > .gov-client { background: transparent; box-shadow: none; padding: var(--os-space-3) 0 0; }
+.gov-selected-settings .gov-client-name { font-family: var(--os-font-identity); font-style: italic; font-weight: var(--os-weight-regular); }
+.gov-selected-settings .gov-cluster { background: var(--os-material-group); box-shadow: var(--os-material-group-shadow); }
 
 /* The section glyphs (shared .os-section-icon draws them): requests = a tray,
  * sessions = a key, clients = sliders. Inline masks, no file. */
@@ -90,12 +145,6 @@
 }
 
 /* --- client approval settings ------------------------------------------------------ */
-
-.gov-clients {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
-  gap: var(--os-space-4);
-}
 
 .gov-client {
   display: grid;
@@ -205,7 +254,15 @@
 
 /* --- narrow (1280x800 at 200 % zoom = 640x400) ----------------------------------------- */
 
+/* Fit the actual workspace after the rail/padding, not just window width. */
+@container governance (max-width: 48rem) {
+  .gov-activity-summary, .gov-master-detail { grid-template-columns: minmax(0, 1fr); }
+  .gov-client-list { max-height: 12rem; }
+}
+
 @media (max-width: 640px) {
+  .gov-activity-summary, .gov-master-detail { grid-template-columns: minmax(0, 1fr); }
+  .gov-client-list { max-height: 12rem; }
   .gov-grant-row { grid-template-columns: minmax(0, 1fr); row-gap: var(--os-space-1); }
   .gov-client-actions { grid-template-columns: minmax(0, 1fr); row-gap: var(--os-space-2); }
   .gov-client-actions > .os-btn { justify-self: end; }

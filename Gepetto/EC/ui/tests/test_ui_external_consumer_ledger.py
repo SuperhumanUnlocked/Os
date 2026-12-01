@@ -73,11 +73,17 @@ CONSUMERS = {
 
 def ui_readers(root: Path = ROOT) -> set[str]:
     """Tracked and non-ignored files outside the UI tree that name UI bytes."""
-    result = subprocess.run(
-        ["git", "grep", "-l", "--untracked", "--exclude-standard", "-I", "-E", UI_REFERENCE,
-         "--", "Gepetto", "tools"],
-        cwd=root, text=True, capture_output=True, check=True,
-    )
+    try:
+        result = subprocess.run(
+            ["git", "grep", "-l", "--untracked", "--exclude-standard", "-I", "-E", UI_REFERENCE,
+             "--", "Gepetto", "tools"],
+            cwd=root, text=True, capture_output=True, check=True,
+        )
+    except subprocess.CalledProcessError as error:
+        # Preserve the original failure and its decisive diagnostic, not the
+        # unrelated environment or captured matching file list.
+        error.add_note(f"git grep stderr:\n{error.stderr}")
+        raise
     return {path for path in result.stdout.splitlines() if not path.startswith(UI_PREFIX)}
 
 

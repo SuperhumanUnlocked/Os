@@ -730,7 +730,7 @@ function cvNode(doc, tag) {
   const listeners = new Map();
   return {
     tagName: tag, ownerDocument: doc, id: '', className: '', textContent: '', innerHTML: '',
-    value: '', disabled: false, placeholder: '', title: '', selected: false, style: {},
+    value: '', disabled: false, placeholder: '', title: '', selected: false, style: {}, dataset: {},
     attributes: {}, children: [], parentNode: null, scrollTop: 0, scrollHeight: 0, focused: 0,
     classList: {
       toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
@@ -767,6 +767,7 @@ function cvNode(doc, tag) {
 function cvDom() {
   const doc = {
     createElement(tag) { return cvNode(doc, tag); },
+    createElementNS(ns, tag) { return cvNode(doc, tag); },
     createTextNode(text) { const n = cvNode(doc, '#text'); n.textContent = text; return n; },
   };
   return { doc, root: cvNode(doc, 'main') };
@@ -1205,6 +1206,88 @@ async function withFetch(stub, fn) {
   try { return await fn(); } finally { globalThis.fetch = saved; }
 }
 
+test('BL202 AP-4a: Router release read uses only the paired base and forwards request controls and JSON', async () => {
+  const { RouterClient } = await smokeImport('../services/router-client.js');
+  const signal = new AbortController().signal;
+  const cases = [
+    [new RouterClient(), undefined, { kind: 'development', tag: null, rehearsal: null }],
+    [new RouterClient({ config: { clientId: 'c', services: { router: { primary: { baseUrl: '/router' } } } } }),
+      { signal }, { kind: 'release', tag: 'v1.8.0', rehearsal: true }],
+  ];
+  for (const [client, options, payload] of cases) {
+    const calls = [];
+    await withFetch(async (url, init) => {
+      calls.push([url, init]);
+      return { ok: true, json: async () => payload };
+    }, async () => {
+      assert.equal(calls.length, 0, 'construction makes no automatic request');
+      assert.equal(await client.getOsRelease(options), payload, 'successful JSON is returned unchanged');
+    });
+    assert.deepEqual(calls, [['/router/api/release', {
+      method: 'GET', headers: { 'Content-Type': 'application/json', 'X-Client-Id': client.clientId },
+      cache: 'no-store', redirect: 'error', signal: options?.signal,
+    }]]);
+  }
+  // Payload validation belongs to the future shell owner, not the transport.
+  const unvalidated = { legacy: 'not a D3 payload' };
+  await withFetch(async () => ({ ok: true, json: async () => unvalidated }), async () => {
+    assert.equal(await new RouterClient().getOsRelease(), unvalidated);
+  });
+});
+
+test('BL202 AP-4a: ineligible Router bases never fetch identity and retain other configured-base methods', async () => {
+  const { RouterClient } = await smokeImport('../services/router-client.js');
+  await withFetch(() => { assert.fail('ineligible identity read reached fetch'); }, async () => {
+    for (const baseUrl of ['https://foreign.example/router', '//foreign.example/router', '/router/',
+      '/Router', '/other', ' /router', '/router?x=1', '/router#x', 42]) {
+      const client = new RouterClient({ config: { services: { router: { primary: { baseUrl } } } } });
+      assert.deepEqual(await client.getOsRelease({ signal: new AbortController().signal }),
+        { kind: 'unknown', tag: null, rehearsal: null });
+    }
+    const client = new RouterClient();
+    client.baseUrl = '';
+    assert.deepEqual(await client.getOsRelease(), { kind: 'unknown', tag: null, rehearsal: null });
+  });
+  const client = new RouterClient({ config: { services: { router: { primary: { baseUrl: '/other' } } } } });
+  const calls = [];
+  await withFetch(async (url) => {
+    calls.push(url);
+    return { ok: true, json: async () => ({ status: 'healthy' }) };
+  }, async () => {
+    assert.deepEqual(await client.health(), { status: 'healthy' });
+    assert.deepEqual(await client.listModels(), { status: 'healthy' });
+  });
+  assert.deepEqual(calls, ['/other/api/health', '/other/api/models']);
+  assert.deepEqual(client.getRouterInfo(), { name: 'Router', contract: 'vnext' });
+});
+
+test('BL202 AP-4a: Router release HTTP, network, JSON and abort failures reject without retries', async () => {
+  const { RouterClient } = await smokeImport('../services/router-client.js');
+  const client = new RouterClient();
+  let calls = 0;
+  await withFetch(async () => {
+    calls += 1;
+    return { ok: false, status: 404, json: () => assert.fail('failed HTTP response was parsed') };
+  }, () => assert.rejects(client.getOsRelease(), /HTTP 404/));
+  const network = new TypeError('network unavailable');
+  const parsing = new SyntaxError('invalid JSON');
+  const abort = new DOMException('cancelled', 'AbortError');
+  const controller = new AbortController();
+  controller.abort();
+  for (const [failure, response, signal] of [
+    [network, null, undefined], [parsing, { ok: true, json: async () => { throw parsing; } }, undefined],
+    [abort, null, controller.signal],
+  ]) {
+    await withFetch(async (_url, init) => {
+      calls += 1;
+      assert.equal(init.signal, signal);
+      if (response) return response;
+      throw failure;
+    }, () => assert.rejects(client.getOsRelease({ signal }), (error) => error === failure));
+  }
+  assert.equal(calls, 4, 'one fetch per explicit call, no retries');
+});
+
 test('AP-4c-1 smoke: access-client exports its client and errors and requires config as before', async () => {
   const mod = await smokeImport('../services/access-client.js');
   const { GepettoApiClient } = await smokeImport('../services/api-client.js');
@@ -1394,7 +1477,15 @@ test('AP-4c-2 entry: boot renders the shell, mounts Chat and starts the one stor
     // X-3a: Home is the rail's first item; this host has no sessionStorage, so the
     // E25 rule cannot tell a new start and restores the last view (Chat) as before.
     assert.deepEqual(host.tabs.children.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch', 'guards']);
-    assert.deepEqual(host.tabs.children.map((t) => t.textContent), ['Home', 'Chat', 'Governance', 'RuntimeLaunch', 'Epoptis Observer'], 'X-1: the rail says "Chat" only');
+    assert.deepEqual(host.tabs.children.map((t) => {
+      const [label] = cvByClass(t, 'os-rail-label');
+      assert.equal(label.attributes['aria-hidden'], 'true', 'captions do not rename the button');
+      assert.equal(t.tagName, 'button');
+      assert.equal(t.attributes['aria-label'], label.children[0].textContent);
+      assert.equal(t.title, label.children[0].textContent);
+      return label.children.map((line) => line.textContent);
+    }), [['Home', 'The Organism'], ['Chat', 'Ergon Cheir'], ['Governance', 'Melissokómos'],
+      ['Runtime Launcher', 'Ergon Cheir'], ['Observer Guards', 'Epóptis']], 'approved two-line rail labels');
     const wrappers = host.content.children.filter((c) => c.className === 'panel-wrapper');
     assert.deepEqual(wrappers.map((w) => w.style.display), ['none', '', 'none', 'none', 'none'], 'only the active view shows');
     assert.ok(host.tabs.children[1].classList.contains('active'));
@@ -1823,6 +1914,21 @@ test('AP-5a entry: one summary mounted into the header; Governance reads its liv
     assert.equal(h.access.className, 'status-dot offline');
     assert.deepEqual([h.badge.textContent, h.badge.style.display], ['1', 'inline']);
     assert.equal(count('/access/ops/pending?limit=100'), 1, 'the badge reads at the server cap');
+    // Home must not acquire its own summary reads/subscriptions; the app owner
+    // continues to drive Access and pending information while Home is active.
+    const summary = booted.statusSummary;
+    const getSnapshot = summary.getSnapshot;
+    const subscribe = summary.subscribe;
+    let homeReads = 0, homeSubscriptions = 0;
+    summary.getSnapshot = () => { homeReads += 1; return getSnapshot(); };
+    summary.subscribe = (fn) => { homeSubscriptions += 1; return subscribe(fn); };
+    await booted.app.navigation.navigate('home');
+    await settle();
+    assert.deepEqual([homeReads, homeSubscriptions], [0, 0], 'Home has no status consumer');
+    summary.getSnapshot = getSnapshot;
+    summary.subscribe = subscribe;
+    assert.equal(every(30000).length, 1);
+    assert.equal(every(10000).length, 1);
 
     host.routes['/access/health'] = [200, { status: 'healthy', service: 'Gepetto Access Service' }];
     every(30000)[0].fn();
@@ -2051,6 +2157,7 @@ function shellPage() {
   header.className = 'global-header os-header';
   header.querySelector = (sel) => cvFind(header, (n) => `#${n.id}` === sel)[0] || null;
   shell.appendChild(header);
+  node(header, 'os-release-identity', 'span');
   const systemTrigger = node(header, 'system-trigger', 'button');
   node(systemTrigger, 'system-label', 'span');
   const actionsTrigger = node(header, 'actions-trigger', 'button');
@@ -2095,6 +2202,131 @@ const SH_OK = Object.freeze({
   runtime: { state: 'offline', reason: 'no runtime is active' },
   access: { state: 'online', reason: '' },
   pending: { completeness: 'complete', text: '0', hidden: true },
+});
+
+async function releaseShellFixture({ request, markup = true, label = true } = {}) {
+  const { createShell } = await shellModule;
+  const page = shellPage();
+  if (!label) page.header.removeChild(page.byId('os-release-identity'));
+  const gate = deferred();
+  const timers = new Map();
+  const cleared = [];
+  const calls = [];
+  const platform = {
+    setTimeout(fn, ms) { const id = timers.size; timers.set(id, { fn, ms }); return id; },
+    clearTimeout(id) { cleared.push(id); timers.delete(id); },
+  };
+  const summary = shellSummaryFake(SH_OK);
+  const shell = createShell({ doc: markup ? page.doc : { getElementById: () => null },
+    storage: bootStorage(), statusSummary: summary, platform,
+    routerClient: { getOsRelease(options) { calls.push(options); return request ? request(options) : gate.promise; } },
+  });
+  return { shell, page, gate, timers, cleared, calls, summary };
+}
+
+test('BL202 AP-4b release label: closed D3 mapping, exact tags, Unicode code-point limit and unsafe refusal', async () => {
+  const release = (tag, rehearsal = false) => ({ kind: 'release', tag, rehearsal });
+  const cases = [
+    [release('v1.8.0'), 'v1.8.0'], [release(' exact tag ', true), ' exact tag  · Rehearsal'],
+    [release('<b>literal</b>'), '<b>literal</b>'],
+    [release('😀'.repeat(128)), '😀'.repeat(128)],
+    [{ kind: 'development', tag: null, rehearsal: null }, 'DEV'],
+    [{ kind: 'unknown', tag: null, rehearsal: null }, 'Unknown'],
+  ];
+  const invalid = [null, undefined, [], 'v1.8.0', {},
+    { kind: 'release', tag: 'x' }, { ...release('x'), extra: null },
+    { ...release('x'), rehearsal: 'false' }, { ...release('x'), rehearsal: null },
+    release(''), release('   '), release(123), release('😀'.repeat(129)),
+    { kind: 'development', tag: 'DEV', rehearsal: null },
+    { kind: 'development', tag: null, rehearsal: false },
+    { kind: 'unknown', tag: null, rehearsal: false }, { kind: 'other', tag: null, rehearsal: null },
+    Object.assign(Object.create({ kind: 'release' }), { tag: 'x', rehearsal: false }),
+    { ...release('x'), [Symbol('extra')]: true },
+    ...['\u0000', '\n', '\u007f', '\u0085', '\u00ad', '\u200d', '\u202e', '\u2066', '\ufeff', '\u{e0001}']
+      .map((control) => release(`v1${control}tag`)),
+  ];
+  for (const [payload, expected] of [...cases, ...invalid.map((body) => [body, 'Unknown'])]) {
+    const f = await releaseShellFixture();
+    f.shell.mount();
+    assert.equal(f.page.byId('os-release-identity').textContent, 'Unknown');
+    f.gate.resolve(payload);
+    await settle();
+    const node = f.page.byId('os-release-identity');
+    assert.equal(node.textContent, expected);
+    assert.equal(node.title, expected, 'full exact label remains available');
+    assert.equal(node.attributes['aria-label'], `Os release identity: ${expected}`);
+    assert.equal(f.timers.size, 0, 'settlement clears even timer ID zero');
+    f.shell.dispose();
+  }
+});
+
+test('BL202 AP-4b release lifecycle: a queued deadline after settlement cannot replace the identity', async () => {
+  const f = await releaseShellFixture();
+  f.shell.mount();
+  const timeout = [...f.timers.values()][0].fn;
+  f.gate.resolve({ kind: 'development', tag: null, rehearsal: null });
+  await settle();
+  timeout();
+  assert.equal(f.page.byId('os-release-identity').textContent, 'DEV');
+  assert.equal(f.calls[0].signal.aborted, false);
+  f.shell.dispose();
+});
+
+test('BL202 AP-4b release lifecycle: mount is nonblocking and once, status remains live, timeout aborts and ignores late results', async () => {
+  const f = await releaseShellFixture();
+  assert.equal(f.shell.mount(), undefined, 'mount does not await the unresolved read');
+  f.shell.mount();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].signal.aborted, false);
+  assert.deepEqual([...f.timers.values()].map((t) => t.ms), [4000]);
+  assert.deepEqual([f.summary.reads, f.summary.subscribes], [1, 1]);
+  f.summary.emit({ ...SH_OK, access: { state: 'offline', reason: 'not available' } });
+  assert.equal(f.page.byId('system-label').textContent, 'Degraded', 'unsettled identity does not block status');
+  const timeout = [...f.timers.values()][0].fn;
+  timeout();
+  assert.equal(f.calls[0].signal.aborted, true);
+  assert.equal(f.timers.size, 0);
+  f.gate.resolve({ kind: 'release', tag: 'late', rehearsal: false });
+  await settle();
+  assert.equal(f.page.byId('os-release-identity').textContent, 'Unknown');
+  assert.equal(f.calls.length, 1, 'no retry after timeout/status changes');
+  f.shell.dispose();
+});
+
+test('BL202 AP-4b release lifecycle: rejection, synchronous failure, disposal and missing markup fail closed', async () => {
+  for (const request of [() => Promise.reject(new Error('no route')),
+    () => { throw new Error('synchronous transport failure'); }]) {
+    const f = await releaseShellFixture({ request });
+    f.shell.mount();
+    await settle();
+    assert.equal(f.page.byId('os-release-identity').textContent, 'Unknown');
+    assert.equal(f.timers.size, 0);
+    f.shell.dispose();
+  }
+  for (const rejectLate of [false, true]) {
+    const f = await releaseShellFixture();
+    f.shell.mount();
+    const timeout = [...f.timers.values()][0].fn;
+    f.shell.dispose();
+    f.shell.dispose();
+    assert.equal(f.calls[0].signal.aborted, true);
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.summary.listeners.size, 0);
+    timeout(); // already-queued callback must be harmless after disposal
+    if (rejectLate) f.gate.reject(new Error('late rejection'));
+    else f.gate.resolve({ kind: 'development', tag: null, rehearsal: null });
+    await settle();
+    f.shell.mount();
+    assert.equal(f.page.byId('os-release-identity').textContent, 'Unknown');
+    assert.equal(f.calls.length, 1);
+  }
+  for (const options of [{ markup: false }, { label: false }]) {
+    const f = await releaseShellFixture(options);
+    f.shell.mount();
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.timers.size, 0);
+    f.shell.dispose();
+  }
 });
 
 test('AP-5b shell: System is OK only when Router AND Access are proven healthy; unknown is never green', async () => {
@@ -2264,6 +2496,7 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
   host.document.body.removeChild(host.content);
   host.document.querySelector = (sel) => (sel === 'header.global-header' ? page.header : null);
   host.routes['/access/health'] = [200, {}];          // a 200 that is not the Access body
+  host.routes['/router/api/release'] = [200, { kind: 'release', tag: 'fixture-release', rehearsal: true }];
   host.routes['/access/ops/pending'] = [200, ssWrites(0)];
   host.routes['/access/ops/sessions/requests'] = [200, ssSessions(0)];
   await withFetch((url, init) => host.fetch(url, init), async () => {
@@ -2277,6 +2510,7 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
     assert.equal(by('access-reason').textContent, 'unexpected health body: not the Access service');
     assert.equal(by('runtime-state').textContent, 'Stopped');
     assert.equal(by('actions-summary').textContent, 'No pending requests.');
+    assert.equal(by('os-release-identity').textContent, 'fixture-release · Rehearsal', 'Entry passes its real RouterClient');
     const every = (ms) => Array.from(host.intervals.values()).filter((t) => t.ms === ms);
     assert.deepEqual([every(30000).length, every(10000).length], [1, 1], 'no poll was added');
 
@@ -2288,8 +2522,8 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
 
     const tabs = by('service-tabs').children;
     assert.deepEqual(tabs.map((t) => t.attributes['data-panel-id']), ['home', 'chat', 'governance', 'runtime-launch', 'guards']);
-    assert.deepEqual(tabs.map((t) => t.attributes['aria-label']), tabs.map((t) => t.textContent),
-      'each rail item keeps an accessible name');
+    assert.deepEqual(tabs.map((t) => t.attributes['aria-label']), tabs.map((t) => cvByClass(t, 'os-rail-primary')[0].textContent),
+      'each rail item keeps its primary accessible name independently of captions');
     assert.equal(by('service-content').children.filter((c) => c.className === 'panel-wrapper').length, 5);
 
     const calls = [];
@@ -2304,6 +2538,8 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
     assert.deepEqual(calls, ['runtime-launch', 'governance'], '"Open Governance" navigates once');
     assert.equal(by('actions-popover').hidden, true, 'and closes the popover');
     assert.equal(by('pending-badge').listenerCount('click'), 0, 'the badge has no click of its own');
+    assert.equal(by('os-release-identity').textContent, 'fixture-release · Rehearsal', 'header survives view changes');
+    assert.equal(host.fetched.filter(([, url]) => url === '/router/api/release').length, 1, 'no navigation/status-triggered release read');
 
     booted.dispose();
     assert.equal((host.docListeners.get('keydown') || new Set()).size, 0, 'dispose unregisters the shell');
@@ -2335,6 +2571,10 @@ test('AP-5b shell CSS: the five B references, no online font, rail 224/64, full-
   assert.match(rm, /\.os-shell \{ transition: none; \}/);
   assert.match(rm, /\.os-popover \{ animation: none; \}/);
   assert.match(tokens, /@media \(prefers-reduced-motion: reduce\)[\s\S]*--os-motion-rail: 0ms;/);
+  const components = fs.readFileSync(path.join(ui, 'css', 'components.css'), 'utf8');
+  const reducedComponents = components.slice(components.lastIndexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(components.slice(0, components.indexOf('@media (prefers-reduced-motion: reduce)')), /\.os-btn:active:not\(:disabled\) \{ transform: translateY\(1px\); \}/, 'normal press displacement remains');
+  assert.match(reducedComponents, /\.os-btn:active:not\(:disabled\) \{ transform: none; \}/, 'reduced motion suppresses positional press feedback');
   assert.ok(html.indexOf('href="css/tokens.css?') < html.indexOf('href="css/base.css?'), 'tokens load first');
   assert.ok(html.indexOf('<header') < html.indexOf('<nav') && html.indexOf('<nav') < html.indexOf('<main'),
     'Tab order: header, rail, workspace');
@@ -2839,7 +3079,8 @@ test('AP-7 D5a: governance.css is layout on tokens; the view wears only shared c
   // F185-47: exactly one wrapper-height rule, in the shell.
   const cssDir = path.join(ui, 'css');
   const wrapperRules = fs.readdirSync(cssDir).filter((n) => n.endsWith('.css'))
-    .flatMap((n) => (fs.readFileSync(path.join(cssDir, n), 'utf8').match(/\.panel-wrapper[^{]*\{[^}]*height:/g) || []).map(() => n));
+    .flatMap((n) => [...fs.readFileSync(path.join(cssDir, n), 'utf8').matchAll(/\.panel-wrapper[^{]*\{([^}]*)\}/g)]
+      .filter(([, body]) => /(?:^|;)\s*height:/.test(body)).map(() => n));
   assert.deepEqual(wrapperRules, ['shell.css']);
 });
 
@@ -3066,6 +3307,8 @@ test('AP-X-2b-1 status pill: one word per aggregate state from Router + Access o
   summary.emit({ ...SH_OK, pending: { completeness: 'unknown', text: '?', hidden: false } });
   assert.deepEqual([count.hidden, count.textContent, count.attributes['data-completeness']], [false, '?', 'unknown'],
     'unknown stays ?, never a 0');
+  summary.emit({ ...SH_OK, pending: { completeness: 'truncated', text: '100+', hidden: false } });
+  assert.deepEqual([count.hidden, count.textContent, count.attributes['data-completeness']], [false, '100+', 'truncated']);
   summary.emit({ ...SH_OK, pending: { completeness: 'complete', text: '0', hidden: true } });
   assert.equal(count.hidden, true);
   shell.dispose();
@@ -3153,7 +3396,9 @@ test('AP-X-2b-1 D5a: every sheet but tokens.css has 0 hex, 0 !important, no colo
   assert.match(html, /<main class="os-workspace os-window" id="service-content">/);
   const shellCss = fs.readFileSync(path.join(dir, 'shell.css'), 'utf8');
   assert.match(shellCss, /\.os-shell \{[^}]*background: var\(--os-bg-app\);/, 'the app background is behind everything');
-  assert.match(shellCss, /\.os-rail \.os-btn\.active \{[^}]*background: var\(--os-gradient-panel\);/);
+  assert.match(shellCss, /\.os-rail \.os-btn\.active \{[^}]*background: var\(--os-material-rail\);[^}]*box-shadow: var\(--os-material-rail-shadow\);/);
+  assert.match(tokens, /--os-material-rail-shadow:[^;]*inset 3px 0 0 var\(--os-color-accent\);/,
+    'Organic Continuity keeps the solid accent selection indicator');
 });
 
 test('AP-X-2b-1 wave: CSS only, between brand and actions, opacity <= .5, no pointer events, no motion', () => {
@@ -3234,7 +3479,7 @@ test('AP-X-2b-2 chat: Copy and Send are glyph icon buttons whose words stay thei
   assert.deepEqual(f.timers.copied, ['done']);
 });
 
-test('AP-X-2b-2 chat: English budget label and help (F185-72); the composer is the shared pill; no new storage, read or timer', async () => {
+test('AP-X-2b-2 chat: English budget label and help (F185-72); the composer is the shared Focus surface; no new storage, read or timer', async () => {
   const f = await chatViewFixture();
   f.view.mount(f.dom.root);
   f.view.activate({ isCurrent: () => true });
@@ -3268,7 +3513,8 @@ test('AP-X-2b-2 chat: English budget label and help (F185-72); the composer is t
   assert.ok(tint && Number(tint[1]) >= 92, 'E18: a light tint (>= 92 % panel), calm on long replies');
   assert.match(rule(components, '.os-prose-code'), /background: var\(--os-color-backdrop\);/, 'code keeps its own surface');
   assert.match(rule(components, '.os-avatar'), /width: var\(--os-logo-size\);[\s\S]*border-radius: 50%;/);
-  assert.match(rule(components, '.os-composer'), /border-radius: var\(--os-r-full\);/);
+  assert.match(rule(components, '.os-composer'), /border-radius: var\(--os-r-lg\);/,
+    'Organic Continuity: bounded reading/composer surface, shared geometry');
   assert.match(components, /\.os-composer:focus-within \{[^}]*var\(--os-focus-glow\)/, 'the pill shows the field\'s focus');
   assert.match(components, /\.os-btn\[data-glyph\] \{ font-size: 0; \}/);
   assert.ok(!/\[data-role="assistant"\] \{\s*padding-left: var\(--os-space-4\);\s*box-shadow: inset 2px/.test(components),
@@ -3393,7 +3639,13 @@ test('AP-X-2b-0b header: the wordmark image carries the name (alt "Os", 1x/2x/3x
   const srcset = (/\bsrcset="([^"]+)"/.exec(img) || [])[1] || '';
   assert.deepEqual(srcset.split(',').map((s) => s.trim().replace(/\?v=[^ ]+/, '')),
     ['assets/os-wordmark@1x.png 1x', 'assets/os-wordmark@2x.png 2x', 'assets/os-wordmark@3x.png 3x'], 'a 3-entry srcset');
-  const text = brand.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').trim();
+  const identity = brand.match(/<span id="os-release-identity"[\s\S]*?<\/span>/g) || [];
+  assert.equal(identity.length, 1, 'one persistent release label beside the wordmark');
+  assert.match(identity[0], /tabindex="0"/);
+  assert.match(identity[0], /aria-live="polite"/);
+  assert.match(identity[0], /aria-label="Os release identity: Unknown"/);
+  assert.match(identity[0], />Unknown<\/span>/, 'unread identity starts Unknown');
+  const text = brand.replace(identity[0], '').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').trim();
   assert.equal(text, '', 'no "Os" text label beside the wordmark');
   assert.ok(!/os-name/.test(html), 'the old text label is gone');
   assert.ok(!/class="os-logo-slot"[^>]*aria-hidden/.test(brand), 'the slot is no longer decorative: the image names it');
@@ -3482,8 +3734,8 @@ test('AP-X-1 I1: the Os avatar symbol is versioned at runtime with the config\'s
 
 test('AP-X-1 I7: the rail says "Chat" only, before and after the client name loads; no rename read', async () => {
   const { RAIL_TITLES } = await entryModule;
-  assert.deepEqual(RAIL_TITLES, { home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'RuntimeLaunch',
-    guards: 'Epoptis Observer' });
+  assert.deepEqual(RAIL_TITLES, { home: 'Home', chat: 'Chat', governance: 'Governance', 'runtime-launch': 'Runtime Launcher',
+    guards: 'Observer Guards' });
   const entry = fs.readFileSync(path.join(__dirname, '..', 'app', 'entry.js'), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
   assert.ok(!/getClientSettings|chatTitle|display_name/.test(entry), 'the post-load rename path is gone');
 });
@@ -3500,122 +3752,192 @@ test('AP-X-1 I6/I3: the dead avatar accent rule and the retired global read are 
 
 const homeModule = import(apUrl('views/home/home-view.js'));
 
-// A status summary double: getSnapshot + subscribe, and a push to its listeners.
-function homeSummary(snapshot) {
-  const listeners = new Set();
-  let snap = snapshot;
-  return {
-    listeners,
-    getSnapshot: () => snap,
-    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    push(next) { snap = next; Array.from(listeners).forEach((fn) => fn(next)); },
-  };
-}
-const HOME_UNKNOWN = {
-  router: { state: 'loading', reason: 'waiting for the first status read' },
-  access: { state: 'loading', reason: 'waiting for the first health read' },
-  pending: { completeness: 'unknown', text: '?', hidden: false },
-};
-
-test('AP-X-3a Home: mounts the wordmark (3x, native 144 x 108), the status line and one tile per rail view (BL-192 WO-7-I: + Epoptis Observer); each tile navigates once', async () => {
-  const { createHomeView, HOME_TILES, HOME_VIEW_ID } = await homeModule;
-  const { HOME_TARGET } = await shellModule;
-  assert.equal(HOME_VIEW_ID, 'home');
-  assert.equal(HOME_TARGET, HOME_VIEW_ID, 'the header button opens the same view id');
-  const { doc, root } = cvDom();
+test('BL-202 Home: every domain explains its boundaries; only evidenced destinations navigate, once, through the existing port', async () => {
+  const { createHomeView, HOME_VIEW_ID } = await homeModule;
+  const { RELATIONSHIPS } = await import(apUrl('views/home/domain-map.js'));
+  const { root, doc } = cvDom();
+  const documentEvents = cvNode(doc, '#document');
+  doc.addEventListener = documentEvents.addEventListener.bind(documentEvents);
+  doc.removeEventListener = documentEvents.removeEventListener.bind(documentEvents);
+  doc.defaultView = cvNode(doc, '#window');
   const calls = [];
-  const view = createHomeView({ statusSummary: homeSummary(HOME_UNKNOWN), navigate: (id) => { calls.push(id); }, config: { uiBuild: 'b-1' } });
+  const view = createHomeView({ navigate: (id) => { calls.push(id); }, config: { uiBuild: 'b-1' },
+    get statusSummary() { throw new Error('Home must not read an app status port'); } });
+  assert.equal(HOME_VIEW_ID, (await shellModule).HOME_TARGET);
   view.mount(root);
   view.mount(root);
-  void doc;
-  assert.equal(cvByClass(root, 'os-home').length, 1, 'mounted once');
+  view.activate();
+  view.activate();
+  assert.equal(cvByClass(root, 'os-home').length, 1);
   const [img] = cvFind(root, (n) => n.tagName === 'img');
   assert.deepEqual([img.attributes.src, img.attributes.alt, img.attributes.width, img.attributes.height],
-    ['assets/os-wordmark@3x.png?v=b-1', 'Os', '144', '108'], 'the existing @3x asset at its native size, versioned');
-  assert.equal(cvFind(root, (n) => n.tagName === 'h1').length, 1, 'the wordmark is the page heading');
-  assert.deepEqual(cvByClass(root, 'os-home-wave').map((w) => w.attributes['aria-hidden']), ['true', 'true'], 'decoration only');
-
-  const tiles = cvByClass(root, 'os-home-tile');
-  assert.deepEqual(tiles.map((t) => [t.tagName, t.attributes.type, t.attributes['data-target'], cvText(t.children[0])]),
-    [['button', 'button', 'chat', 'Chat'], ['button', 'button', 'governance', 'Governance'],
-      ['button', 'button', 'runtime-launch', 'Runtime'], ['button', 'button', 'guards', 'Epoptis Observer']],
-    'four native buttons: Enter and Space click them');
-  assert.ok(tiles.every((t) => ` ${t.className} `.includes(' os-card ')), 'elev-1 tiles (the shared card)');
-  assert.deepEqual(HOME_TILES.map((t) => t.id), ['chat', 'governance', 'runtime-launch', 'guards'], 'in the rail order');
-  for (const [i, tile] of tiles.entries()) {
-    assert.equal(tile.listenerCount('click'), 1);
-    tile.dispatch('click');
+    ['assets/os-wordmark@3x.png?v=b-1', 'Os', '144', '108']);
+  const [hero] = cvByClass(root, 'os-home-hero');
+  assert.deepEqual(hero.children.map((n) => n.tagName), ['h1', 'p'], 'identity contains only wordmark and caption');
+  assert.equal(cvFind(root, (n) => n.attributes.role === 'status').length, 0, 'no Home status presentation');
+  const cells = cvByClass(root, 'os-domain-node');
+  assert.deepEqual(cells.map((n) => n.attributes['data-domain']), ['cordis', 'mk', 'kalliope', 'epoptis', 'm2', 'e3', 'ec']);
+  const [detail] = cvByClass(root, 'os-home-detail');
+  const [title] = cvByClass(root, 'os-card-title');
+  const [chooser] = cvByClass(root, 'os-home-functions');
+  const [stage] = cvByClass(root, 'os-home-map-stage');
+  const [map] = cvByClass(root, 'os-domain-map');
+  const allowed = { cordis: [], mk: ['governance'], kalliope: [], epoptis: ['guards'], m2: [], e3: [], ec: ['chat', 'runtime-launch'] };
+  for (const cell of cells) {
+    const [select] = cvByClass(cell, 'os-domain-select');
+    const id = cell.attributes['data-domain'];
+    assert.equal(select.tagName, 'button', 'native Enter/Space activation');
+    const [information] = cvFind(select, (n) => n.attributes.class === 'os-domain-information');
+    assert.deepEqual([information.tagName, information.attributes['aria-hidden'], information.attributes.focusable],
+      ['svg', 'true', 'false'], 'information affordance shares the accessible selection action');
+    assert.equal(cvFind(select, (n) => n.tagName === 'button').length, 1, 'no duplicate information action');
+    select.dispatch('click');
+    assert.equal(detail.hidden, false);
+    assert.equal(stage.attributes['data-panel-open'], 'true', 'opens the local detail presentation');
+    assert.equal(select.attributes['aria-pressed'], 'true');
+    assert.equal(title.focused > 0, true, 'details receive keyboard focus');
+    assert.equal(cvFind(detail, (n) => n.tagName === 'button').length, 1, 'panel has close only, no destinations');
+    assert.deepEqual(cvByClass(detail, 'os-home-relations').map((list) => list.children.map(cvText)),
+      ['to', 'from'].map((direction) => RELATIONSHIPS.filter((e) => e[direction] === id).map((e) => {
+        const names = { cordis: 'CORDIS', mk: 'MK', kalliope: 'Kalliopē', epoptis: 'Epóptis', m2: 'M²', e3: 'E³', ec: 'EC' };
+        return `${names[e.from]} → ${names[e.to]}: ${e.payload} ${e.boundary}`;
+      })), 'incoming/outgoing retain exact payloads and boundaries');
+    const [strip] = cvByClass(cell, 'os-domain-strip');
+    const before = calls.length;
+    if (!allowed[id].length) assert.equal(strip.tagName, 'div', 'informational, no action');
+    else if (allowed[id].length === 1) {
+      strip.dispatch('click');
+      assert.deepEqual(calls.slice(before), allowed[id], 'single destination navigates directly once');
+    } else {
+      for (const target of allowed[id]) {
+        strip.dispatch('click');
+        assert.equal(chooser.hidden, false);
+        assert.equal(map.attributes['data-selection'], id, 'opening function chooser preserves selection');
+        assert.deepEqual(chooser.children.map((n) => n.attributes['data-target']), allowed[id]);
+        chooser.children.find((n) => n.attributes['data-target'] === target).dispatch('click');
+        assert.equal(chooser.hidden, true, 'navigation clears transient chooser');
+      }
+      assert.deepEqual(calls.slice(before), allowed[id], 'one navigation per chosen function');
+    }
+    assert.equal(map.attributes['data-selection'], id, 'function actions do not alter architectural selection');
     await cvFlush();
-    assert.deepEqual(calls, HOME_TILES.slice(0, i + 1).map((t) => t.id), `${tile.attributes['data-target']}: one navigate`);
+    if (id === 'cordis') {
+      assert.match(cvText(detail), /COherent Relational Dialectical Integrated System/);
+      assert.match(cvText(detail), /cordis.*of the heart/);
+      assert.match(cvText(detail), /M² Adaptive Membrane/);
+    }
+    if (id === 'ec') assert.match(cvText(detail), /M²-gated/);
+    const related = cvFind(root, (n) => n.attributes['data-related'] === 'true');
+    assert.ok(related.length > 0);
+    assert.ok(related.every((n) => n.attributes['data-from'] === id || n.attributes['data-to'] === id));
+    assert.ok(related.every((n) => n.attributes['data-visible'] === 'true' && n.attributes['data-muted'] === 'false'),
+      'F202-02: related primary AND secondary paths are visible at full emphasis');
+    const unrelatedSecondary = cvFind(root, (n) => n.attributes['data-primary'] === 'false' && n.attributes['data-related'] === 'false');
+    assert.ok(unrelatedSecondary.every((n) => n.attributes['data-visible'] === 'false'), 'unrelated secondary paths stay hidden');
+    const close = cvFind(detail, (n) => n.tagName === 'button' && n.textContent === 'Return to map')[0];
+    close.dispatch('click');
+    assert.equal(detail.hidden, true);
+    assert.equal(stage.attributes['data-panel-open'], 'false', 'return restores full map allocation');
+    assert.equal(cvByClass(root, 'os-domain-map')[0], map, 'return keeps the original map mounted');
+    assert.ok(cvFind(root, (n) => n.attributes['data-primary'] === 'false').every((n) => n.attributes['data-visible'] === 'false'),
+      'clearing selection hides all secondary paths again');
+    assert.ok(select.focused > 0, 'close returns focus to the invoking domain');
   }
-  const buttons = cvFind(root, (n) => n.tagName === 'button');
-  assert.equal(buttons.length, 4, 'informational: no action beyond the four tiles');
-
-  view.activate();
-  view.dispose();
-  assert.ok(tiles.every((t) => t.listenerCount('click') === 0), 'dispose releases the tiles');
-  const src = fs.readFileSync(path.join(__dirname, '..', 'views', 'home', 'home-view.js'), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
-  assert.ok(!/setInterval|setTimeout|fetch\(|accessClient|runtimeStore|localStorage|sessionStorage|window\.|globalThis/.test(src),
-    'no read, timer, poll, storage or global of its own');
-  assert.deepEqual(src.match(/^import .* from '([^']+)';/gm),
-    ["import { accessRow, actionsSummaryText, systemAggregate } from '../../app/shell.js';"], 'worded by the shell only');
-});
-
-test('AP-X-3a Home: the status line follows the summary snapshot in the shell\'s words; unknown is never green', async () => {
-  const { createHomeView, homeStatusLine } = await homeModule;
-  const shell = await shellModule;
-  const summary = homeSummary(HOME_UNKNOWN);
-  const { root } = cvDom();
-  const view = createHomeView({ statusSummary: summary, navigate: () => {} });
-  view.mount(root);
-  view.activate();
-  const line = () => {
-    const [system] = cvByClass(root, 'os-home-status-system');
-    const [access] = cvByClass(root, 'os-home-status-access');
-    const [pending] = cvByClass(root, 'os-home-status-pending');
-    return [system.attributes['data-status'], system.textContent, access.attributes['data-status'], access.textContent,
-      pending.textContent];
-  };
-  assert.deepEqual(line(), ['unknown', 'System Unknown', 'unknown', 'Access Unknown',
-    'Pending requests could not be read (?). Governance shows what is known.'], 'nothing read yet: unknown, not green');
-  assert.equal(summary.listeners.size, 1, 'one subscription while active');
-
-  const cases = [
-    [{ router: { state: 'online', reason: '' }, access: { state: 'online', reason: '' },
-      pending: { completeness: 'complete', text: '2', hidden: false } },
-    ['healthy', 'System Online', 'healthy', 'Access Healthy', '2 pending requests.']],
-    [{ router: { state: 'online', reason: '' }, access: { state: 'offline', reason: 'HTTP 502' },
-      pending: { completeness: 'possibly_truncated', text: '100', hidden: false } },
-    ['degraded', 'System Degraded', 'offline', 'Access Offline', 'At least 100 pending requests (N+).']],
-    [{ router: { state: 'online', reason: '' }, access: { state: 'loading', reason: '' },
-      pending: { completeness: 'complete', text: '0', hidden: true } },
-    ['unknown', 'System Unknown', 'unknown', 'Access Unknown', 'No pending requests.']],
-    [{ router: { state: 'offline', reason: 'stale' }, access: { state: 'offline', reason: 'down' },
-      pending: { completeness: 'unknown', text: '?', hidden: false } },
-    ['offline', 'System Offline', 'offline', 'Access Offline',
-      'Pending requests could not be read (?). Governance shows what is known.']],
-  ];
-  for (const [snap, want] of cases) {
-    summary.push(snap);
-    assert.deepEqual(line(), want);
-    // The same words the header pill and the popovers paint (shell.js).
-    assert.equal(`System ${shell.systemAggregate(snap).label}`, want[1]);
-    assert.equal(`Access ${shell.accessRow(snap.access).label}`, want[3]);
-    assert.equal(shell.actionsSummaryText(snap.pending), want[4]);
-    assert.deepEqual(homeStatusLine(snap).pending, want[4]);
-    if (want[0] !== 'healthy') assert.notEqual(line()[0], 'healthy', 'only a proven Online is green');
+  assert.equal(RELATIONSHIPS.length, 16);
+  assert.equal(RELATIONSHIPS.filter((e) => e.primary).length, 7);
+  assert.equal(RELATIONSHIPS.some((e) => e.from === 'mk' && e.to === 'ec'), false, 'no bypass execution authority');
+  assert.equal(new Set(RELATIONSHIPS.map((e) => `${e.from}:${e.to}`)).size, 16);
+  for (const edge of RELATIONSHIPS.filter((e) => (e.from === 'cordis' && e.to === 'e3') || (e.from === 'e3' && e.to === 'cordis') || (e.to === 'ec' && e.from !== 'm2'))) {
+    assert.match(edge.boundary, /M²/, 'protected semantic flows retain the membrane');
   }
-
+  const [select] = cvByClass(cells[1], 'os-domain-select');
+  select.dispatch('click');
+  let prevented = false;
+  stage.dispatch('keydown', { key: 'Escape', preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(detail.hidden, true);
+  select.dispatch('click');
+  const [ecStrip] = cvByClass(cells[6], 'os-domain-strip');
+  const [mkStrip] = cvByClass(cells[1], 'os-domain-strip');
+  const selection = map.attributes['data-selection'];
+  const key = (target, value, eventTarget) => target.dispatch('keydown', { key: value, target: eventTarget, preventDefault() {} });
+  // Synthetic rectangles exercise containment arithmetic, not browser layout.
+  stage.getBoundingClientRect = () => ({ left: 100, top: 100, right: 1100, bottom: 800, width: 1000, height: 700 });
+  root.getBoundingClientRect = () => ({ left: 100, top: 80, right: 1000, bottom: 650 });
+  root.style.overflowX = root.style.overflowY = 'auto';
+  doc.defaultView.getComputedStyle = (node) => node.style;
+  doc.defaultView.innerWidth = 1200;
+  doc.defaultView.innerHeight = 750;
+  ecStrip.getBoundingClientRect = () => ({ left: 950, top: 600, bottom: 640 });
+  chooser.getBoundingClientRect = () => ({ width: 280, height: 120 });
+  ecStrip.dispatch('click');
+  assert.deepEqual([chooser.style.left, chooser.style.top, chooser.style.maxWidth, chooser.style.maxHeight],
+    ['620px', '380px', '900px', '550px'], 'menu flips and clamps inside visible clipped Home');
+  const [chat, runtime] = chooser.children;
+  assert.ok(chat.focused > 0, 'first menu item receives focus');
+  key(chooser, 'ArrowDown', chat);
+  assert.ok(runtime.focused > 0, 'arrow keys move menu focus');
+  key(chooser, 'Home', runtime);
+  key(chooser, 'End', chat);
+  key(stage, 'Escape');
+  assert.equal(chooser.hidden, true);
+  assert.ok(ecStrip.focused > 0, 'Escape returns to function strip');
+  assert.equal(detail.hidden, false, 'chooser Escape does not close domain panel');
+  assert.equal(map.attributes['data-selection'], selection);
+  ecStrip.dispatch('click');
+  documentEvents.dispatch('pointerdown', { target: chat });
+  assert.equal(chooser.hidden, false, 'inside click keeps menu available');
+  documentEvents.dispatch('scroll', { target: chooser });
+  assert.equal(chooser.hidden, false, 'menu can scroll independently');
+  documentEvents.dispatch('pointerdown', { target: root });
+  assert.equal(chooser.hidden, true, 'outside pointer dismisses');
+  ecStrip.dispatch('click');
+  documentEvents.dispatch('focusin', { target: root });
+  assert.equal(chooser.hidden, true, 'focus leaving dismisses');
+  key(ecStrip, 'ArrowUp');
+  assert.equal(chooser.hidden, false, 'keyboard opens menu');
+  key(chooser, 'Tab', runtime);
+  assert.equal(chooser.hidden, true, 'Tab leaves menu naturally');
+  ecStrip.dispatch('click');
+  ecStrip.dispatch('click');
+  assert.equal(chooser.hidden, true, 'strip toggles menu closed');
+  ecStrip.dispatch('click');
+  cvByClass(root, 'os-home-map-viewport')[0].dispatch('scroll');
+  assert.equal(chooser.hidden, true, 'scrolled anchor dismisses');
+  ecStrip.dispatch('click');
+  doc.defaultView.dispatch('resize');
+  assert.equal(chooser.hidden, true, 'resized anchor dismisses');
+  assert.equal(detail.style.maxHeight, '550px', 'panel is bounded by visible workspace, not full scroll height');
+  assert.equal(map.attributes['data-selection'], selection, 'all menu dismissal paths preserve selection');
+  const before = calls.length;
+  ecStrip.dispatch('click');
   view.deactivate();
-  assert.equal(summary.listeners.size, 0, 'an inactive Home keeps no subscription');
-  summary.push(cases[0][0]);
-  assert.deepEqual(line()[1], 'System Offline', 'not repainted while inactive');
+  assert.equal(chooser.hidden, true);
+  chat.dispatch('click');
+  mkStrip.dispatch('click');
+  select.dispatch('click');
+  assert.equal(detail.hidden, true);
+  assert.equal(calls.length, before, 'inactive view cannot navigate');
   view.activate();
-  assert.deepEqual(line(), cases[0][1], 'activate repaints from getSnapshot()');
+  select.dispatch('click');
+  assert.equal(detail.hidden, false, 'reactivation restores interactions');
+  select.dispatch('click');
+  assert.equal(detail.hidden, true, 'name toggles architectural selection');
+  assert.equal(cvByClass(root, 'os-domain-map')[0], map, 'map stays mounted');
+  ecStrip.dispatch('click');
   view.dispose();
-  assert.equal(summary.listeners.size, 0);
+  view.dispose();
+  assert.equal(chooser.hidden, true);
+  assert.equal(documentEvents.listenerCount('pointerdown'), 0);
+  assert.equal(documentEvents.listenerCount('focusin'), 0);
+  assert.equal(documentEvents.listenerCount('scroll'), 0);
+  assert.equal(doc.defaultView.listenerCount('resize'), 0);
+  assert.ok(cvFind(root, (n) => n.tagName === 'button').every((n) => n.listenerCount('click') === 0), 'all mounted listeners released');
+  for (const file of ['home-view.js', 'domain-map.js']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'views', 'home', file), 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '');
+    assert.ok(!/setInterval|setTimeout|fetch\(|accessClient|runtimeStore|localStorage|sessionStorage|window\.|globalThis/.test(src), 'no reads, timers, storage or service clients');
+  }
 });
-
 // Boot the real entry with a per-tab sessionStorage double (E25).
 async function homeBoot({ local, session, sessionThrows = false } = {}) {
   const { bootWorkbench } = await entryModule;
@@ -3705,11 +4027,17 @@ test('AP-X-3a header: the wordmark is the Home button (accessible name, native b
   const logo = cvNode(host.document, 'button');
   logo.id = 'home-logo';
   page.header.appendChild(logo);
+  const back = cvNode(host.document, 'button');
+  back.id = 'back-to-organism';
+  back.hidden = true;
+  page.header.appendChild(back);
+  logo.focus = () => { logo.focused += 1; host.document.activeElement = logo; };
   await withFetch((url, init) => host.fetch(url, init), async () => {
     const booted = bootWorkbench({ host });
     await booted.ready;
     await settle();
     assert.equal(booted.app.navigation.getActiveId(), 'chat');
+    assert.equal(back.hidden, false, 'reload directly into a function exposes return');
     const calls = [];
     const real = booted.app.navigation.navigate.bind(booted.app.navigation);
     booted.app.navigation.navigate = (id) => { calls.push(id); return real(id); };
@@ -3718,8 +4046,42 @@ test('AP-X-3a header: the wordmark is the Home button (accessible name, native b
     await settle();
     assert.deepEqual(calls, ['home'], 'one navigate');
     assert.equal(booted.app.navigation.getActiveId(), 'home');
+    assert.deepEqual([back.hidden, back.attributes.tabindex], [true, '-1']);
+    assert.equal(logo.focused, 0, 'ordinary wordmark navigation does not steal focus');
+    for (const origin of ['home', 'rail']) {
+      for (const [target, domain] of [['chat', 'ec'], ['governance', 'mk'], ['runtime-launch', 'ec'], ['guards', 'epoptis']]) {
+        const cell = cvFind(host.document.body, (n) => n.attributes['data-domain'] === domain)[0];
+        cvByClass(cell, 'os-domain-select')[0].dispatch('click');
+        const focusedBefore = logo.focused;
+        host.document.activeElement = logo;
+        if (origin === 'rail') {
+          host.document.getElementById('service-tabs').children.find((n) => n.attributes['data-panel-id'] === target).dispatch('click');
+        } else {
+          cvByClass(cell, 'os-domain-strip')[0].dispatch('click');
+          if (domain === 'ec') cvFind(host.document.body, (n) => n.attributes['data-target'] === target)[0].dispatch('click');
+        }
+        await settle();
+        assert.equal(booted.app.navigation.getActiveId(), target, `${origin} -> ${target}`);
+        assert.deepEqual([back.hidden, back.attributes.tabindex], [false, '0']);
+        assert.equal(logo.focused, focusedBefore, 'function entry does not move stable Home focus');
+        const before = calls.length;
+        host.document.activeElement = back;
+        back.dispatch('click');
+        await settle();
+        assert.deepEqual(calls.slice(before), ['home'], 'one return activation, one Home navigation');
+        assert.equal(booted.app.navigation.getActiveId(), 'home');
+        assert.deepEqual([back.hidden, back.attributes.tabindex], [true, '-1']);
+        assert.equal(host.document.activeElement, logo, 'hidden action returns focus to stable wordmark');
+        assert.equal(cvByClass(host.document.body, 'os-domain-map')[0].attributes['data-selection'], '');
+        assert.equal(cvByClass(host.document.body, 'os-home-detail')[0].hidden, true);
+        assert.equal(cvByClass(host.document.body, 'os-home-functions')[0].hidden, true);
+        back.dispatch('click');
+        assert.equal(calls.length, before + 1, 'hidden return cannot navigate');
+      }
+    }
     booted.dispose();
     assert.equal(logo.listenerCount('click'), 0, 'dispose unregisters it');
+    assert.equal(back.listenerCount('click'), 0, 'dispose unregisters return action');
     await settle();
   });
   const html = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
@@ -3729,9 +4091,14 @@ test('AP-X-3a header: the wordmark is the Home button (accessible name, native b
   assert.match(button, /id="home-logo"/);
   assert.match(button, /aria-label="Os: open Home"/, 'its accessible name says where it goes');
   assert.ok(!/tabindex="-1"|aria-disabled/.test(button), 'focusable and enabled');
+  const returnButton = (/<button\b[^>]*id="back-to-organism"[^>]*>/.exec(html) || [''])[0];
+  assert.match(returnButton, /type="button"/);
+  assert.match(returnButton, /aria-label="Back to Organism"/);
+  assert.match(returnButton, /title="Back to Organism"/);
+  assert.match(returnButton, /hidden/, 'initial markup is hidden until active view is known');
 });
 
-test('AP-X-3a D5a: nine sheets, all tokens-only; home.css lays out on the app background, waves are the token (<= .5, no pointer, no motion)', () => {
+test('AP-X-3a D5a: nine sheets, all tokens-only; Home SVG waves stay decorative and flow visibility has no competing cascade', () => {
   const ui = path.join(__dirname, '..', '..');
   const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
   const linked = [...html.matchAll(/<link rel="stylesheet" href="css\/([^"?]+)\?v=[^"]+">/g)].map((m) => m[1]);
@@ -3748,13 +4115,24 @@ test('AP-X-3a D5a: nine sheets, all tokens-only; home.css lays out on the app ba
   const home = fs.readFileSync(path.join(dir, 'home.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = (sel) => { const at = home.indexOf(`${sel} {`); assert.ok(at >= 0, sel); return home.slice(at, home.indexOf('}', at)); };
   assert.match(rule('.os-home'), /background: var\(--os-bg-app\);/, 'Home lies on the app background');
-  for (const sel of ['.os-home-wave', '.os-home-wave-echo']) {
+  for (const sel of ['.os-home-wave']) {
     const opacity = Number((/opacity: ([\d.]+);/.exec(rule(sel)) || [])[1]);
     assert.ok(opacity > 0 && opacity <= 0.5, `${sel} opacity ${opacity}`);
   }
-  assert.match(rule('.os-home-wave'), /background: var\(--os-gradient-wave\);[\s\S]*pointer-events: none;/);
+  assert.match(rule('.os-home-wave'), /pointer-events: none;/);
+  // F202-02 was a CSS specificity defect: checking data-related alone missed it.
+  // These two disjoint state rules are the only rules that hide/dim flow groups.
+  const visibility = [...home.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selector, body]) => /\.os-map-flow(?=[\s.:[>]|$)/.test(selector) && /(?:opacity|display)\s*:/.test(body))
+    .map(([, selector, body]) => [selector.trim(), body.trim()]);
+  assert.deepEqual(visibility, [
+    ['.os-map-flow[data-visible="false"]', 'display: none;'],
+    ['.os-map-flow[data-muted="true"]', 'opacity: .13;'],
+  ], 'no higher-specificity selected-secondary hiding rule');
+  const source = fs.readFileSync(path.join(ui, 'js/views/home/domain-map.js'), 'utf8');
+  assert.equal(/#[0-9a-f]{3,8}\b/i.test(source), false, 'SVG colors also come from tokens');
   assert.ok(!/animation|@keyframes/.test(home), 'no motion');
-  assert.match(home, /@media \(prefers-reduced-motion: reduce\) \{\s*\.os-home-tile \{ transition: none; \}/);
+
   assert.match(rule('.os-home-wordmark'), /width: 144px;\s*height: 108px;/, 'the 3x asset at native size, no upscaling');
   assert.match(home, /#service-tabs \.service-tab\[data-panel-id="home"\] \{\s*--os-icon: url\("data:image\/svg\+xml,/,
     'the rail item wears the shell\'s icon family');

@@ -77,8 +77,8 @@ def test_runtime_client_has_no_profile_update_transport():
 # ---------------------------------------------------------------------------
 #
 # These are static guards, like the five above: they read the shipped JS as
-# text. They cannot prove the UI behaves correctly — no gate executes this
-# JavaScript (the .test.js files run under no runner). What they CAN do is
+# text. Node contract tests execute the served modules; these wiring guards
+# separately pin the relevant source boundaries. What they can do is
 # prevent the specific regressions AP-3 exists to remove from creeping back,
 # which is the property worth pinning.
 
@@ -258,13 +258,22 @@ def test_refusal_feedback_is_not_rendered_beneath_the_start_button():
     the accordion body, which the feedback path opens on its own."""
     view = _read(_RUNTIME_VIEW)
     feedback = view.split("function showFeedback(", 1)[1].split("\n  }\n", 1)[0]
-    assert "r.profileSelector.parentNode.insertBefore(fb, r.profileSelector.nextSibling);" in feedback
+    cached = view.split("function _paintCachedFeedback(", 1)[1].split("\n  }\n", 1)[0]
+    painter = view.split("function _paintFeedback(", 1)[1].split("\n  }\n", 1)[0]
+    # The origin-bound model opens the accordion, then delegates DOM placement.
     assert "r.accordion.open = true;" in feedback
+    assert "_paintCachedFeedback();" in feedback
+    assert "_paintFeedback(entry);" in cached
+    assert "const r = refs.get(entry.slot);" in painter
+    assert "r.rt !== entry.rt" in painter
+    assert "r.profileSelector.parentNode.insertBefore(fb, r.profileSelector.nextSibling);" in painter
+    assert "r.body.insertBefore(fb, r.body.firstChild);" in painter
     # Still reading the server's own words (WO-9b), not a fixed string.
     assert "commandFailureText(" in view
     assert "if (body && body.reason) {" in view
     # And never mounted into the button row.
-    assert "runtime-buttons" not in feedback
+    for owner in (feedback, cached, painter):
+        assert "runtime-buttons" not in owner
 
 
 def test_chat_load_indicator_reads_the_backend_state_vocabulary():
