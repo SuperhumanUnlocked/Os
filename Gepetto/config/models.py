@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ntpath
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -29,12 +30,56 @@ class _DomainModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+MACHINE_CONFIG_DIR_KEY = "machine_config_dir"
+MACHINE_CONFIG_LEAF = "machine-config"
+
+
+def machine_config_dir_refusal(value: object) -> str | None:
+    """Why ``value`` is no valid ``paths.machine_config_dir``; ``None`` if it is.
+
+    Valid (SET) is one value only: a fully qualified Windows path -- a drive
+    with a root (``D:\\...``) or a UNC share (``\\\\server\\share\\...``) --
+    whose leaf directory is ``machine-config`` (case-insensitive, as the lane
+    command compares it). Everything else is INVALID and never read as
+    absent: null, a non-string, an empty or whitespace-only string, a relative,
+    drive-relative (``D:x``) or root-relative (``\\x``) path, a wrong leaf.
+    Absence of the key (UNSET) is not a value and is never passed here.
+    """
+    if value is None:
+        return "must be a fully qualified path, not null (omit the key to leave it unset)"
+    if not isinstance(value, str):
+        return f"must be a fully qualified path string, not {type(value).__name__}"
+    if not value.strip():
+        return "must be a fully qualified path, not empty (omit the key to leave it unset)"
+    drive, rest = ntpath.splitdrive(value)
+    if not drive or rest[:1] not in ("\\", "/"):
+        return f"{value!r} is not a fully qualified path (drive with root, or UNC share)"
+    leaf = ntpath.basename(rest.rstrip("\\/"))
+    if leaf.casefold() != MACHINE_CONFIG_LEAF:
+        return f"{value!r}: the leaf directory must be named {MACHINE_CONFIG_LEAF}"
+    return None
+
+
 class RuntimePaths(_DomainModel):
     logs_dir: Path
     data_dir: Path
     caddy_bin: Path
     caddyfile: Path
     ui_root: Path
+    # Optional and machine-local (BL-203): the directory holding the Observer's
+    # machine file. Absent = unset; the loader admits it only from the
+    # instance runtime.local.json and never resolves it against the bundle.
+    machine_config_dir: Path | None = None
+
+    @field_validator(MACHINE_CONFIG_DIR_KEY, mode="before")
+    @classmethod
+    def _machine_config_dir(cls, value: object) -> object:
+        # Runs on every given value, an explicit null included; only the
+        # absent key takes the default.
+        reason = machine_config_dir_refusal(value)
+        if reason is not None:
+            raise ValueError(reason)
+        return value
 
 
 class ServiceEndpoint(_DomainModel):

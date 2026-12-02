@@ -334,7 +334,8 @@ WORKBENCH_UI: str = "http://{services.caddy.host}:{services.caddy.port}/"
 # The Epoptis Observer has no key in Gepetto/config and gets none: its port is
 # a fixed offset from the Os (Caddy) port, the pairing contract the Observer
 # itself enforces in reverse (port - 820 is its paired Os origin). The lane
-# command that starts and stops it lives in this code tree. Both are derived
+# command that starts and stops it lives in this code tree. Its machine file
+# follows the optional `paths.machine_config_dir`. All three are derived
 # here, once, under `_`-prefixed keys loader output can never carry.
 # ---------------------------------------------------------------------------
 
@@ -347,6 +348,10 @@ EPOPTIS_PORT_OFFSET: int = 820
 # this optional service, never a preflight failure. A string join, not
 # pathlib: this module stays free of OS access (test_plan purity guard).
 EPOPTIS_LANE_COMMAND: str = r"Epoptis\dependency_reporting\Invoke-Observer.ps1"
+# The Observer's machine file inside the optional `paths.machine_config_dir`
+# (BL-203). The lane command's own default is the same name in its default
+# directory, and it reads an empty third argument as "not given".
+EPOPTIS_MACHINE_FILE: str = "observer.local.json"
 
 
 def with_derived_keys(context: Mapping[str, Any]) -> dict[str, Any]:
@@ -355,8 +360,11 @@ def with_derived_keys(context: Mapping[str, Any]) -> dict[str, Any]:
     The single place those keys are built: preflight resolves the facts
     against its result, and lifecycle operations must use it too, because the
     sixth fact's port does not resolve against bare `config.as_context()`.
-    A key is omitted only when its source is missing (`services.caddy.port`,
-    `_bundle_root`), which loader output always carries.
+    `port` and `lane_command` are omitted only when their source is missing
+    (`services.caddy.port`, `_bundle_root`), which loader output always
+    carries. `machine_file` is always present: the Observer's machine file
+    under a set `paths.machine_config_dir`, else "" (unset), which the lane
+    command treats as not given, so its own default applies unchanged.
     """
     resolved = dict(context)
     derived: dict[str, Any] = {}
@@ -366,6 +374,12 @@ def with_derived_keys(context: Mapping[str, Any]) -> dict[str, Any]:
     bundle_root = context.get("_bundle_root")
     if isinstance(bundle_root, str) and bundle_root:
         derived["lane_command"] = bundle_root.rstrip("\\/") + "\\" + EPOPTIS_LANE_COMMAND
+    machine_config_dir = _lookup(context, "paths.machine_config_dir")
+    derived["machine_file"] = (
+        machine_config_dir.rstrip("\\/") + "\\" + EPOPTIS_MACHINE_FILE
+        if isinstance(machine_config_dir, str) and machine_config_dir
+        else ""
+    )
     resolved[EPOPTIS_KEY] = derived
     return resolved
 
@@ -493,13 +507,17 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
         launch=LaunchSpec(
             kind=LaunchKind.EXECUTABLE,
             target="{_epoptis.lane_command}",
-            # Positional port: the pane script quotes every argument, and a
-            # quoted '-Port' would reach PowerShell as a value.
-            args=("start", "{_epoptis.port}"),
+            # Positional port and machine file: the pane script quotes every
+            # argument, and a quoted '-Port' would reach PowerShell as a
+            # value. The machine file is "" unless `paths.machine_config_dir`
+            # is set; the lane command reads "" as its own default.
+            args=("start", "{_epoptis.port}", "{_epoptis.machine_file}"),
             owner_signature="epoptis-observer.exe",
             # No instance entry, no binary, a refused receipt: known before
             # start, so the campaign skips the pane instead of timing out.
-            start_check=("{_epoptis.lane_command}", "check", "{_epoptis.port}"),
+            start_check=(
+                "{_epoptis.lane_command}", "check", "{_epoptis.port}", "{_epoptis.machine_file}",
+            ),
         ),
         cwd=CwdAnchor.REPO_ROOT,
         port="_epoptis.port",
@@ -509,7 +527,9 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
         ),
         bootstrap_required=False,
         lifecycle=LifecycleFact(
-            stop_command=("{_epoptis.lane_command}", "stop", "{_epoptis.port}"),
+            stop_command=(
+                "{_epoptis.lane_command}", "stop", "{_epoptis.port}", "{_epoptis.machine_file}",
+            ),
             isolated=True,
         ),
     ),

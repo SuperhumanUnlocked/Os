@@ -77,6 +77,8 @@
     Observer port is Os + 820, but it never reads the machine file. No entry,
     or more than one, with that port is a refusal naming the port. start, stop
     and rebuild-state take exactly one of the two, and so does check.
+    -Config may also follow the port positionally (MainHost passes it so when
+    its paths.machine_config_dir is set); an empty -Config is the default.
 
     stop    Never builds; the same refusals as start. Then runs
 
@@ -153,7 +155,11 @@ param(
 
     [string]$Instance,
 
-    [string]$Config = 'D:\Gepetto_Local\machine-config\observer.local.json',
+    # Also positional after the port, for the same quoting reason: MainHost
+    # passes its paths.machine_config_dir file there, or '' when that is
+    # unset. Not given and '' are the same: the default is set below.
+    [Parameter(Position = 2)]
+    [string]$Config,
 
     # build only: the release build form, with the release's tag commit.
     [string]$ReleaseCommit
@@ -161,6 +167,10 @@ param(
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
+# The default machine file, for -Config not given or given as ''.
+if ([string]::IsNullOrEmpty($Config)) {
+    $Config = 'D:\Gepetto_Local\machine-config\observer.local.json'
+}
 # Read here: inside a function $PSBoundParameters is that function's own.
 $PORT_GIVEN = $PSBoundParameters.ContainsKey('Port')
 $RELEASE_COMMIT_GIVEN = $PSBoundParameters.ContainsKey('ReleaseCommit')

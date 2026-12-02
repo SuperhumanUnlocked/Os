@@ -250,11 +250,14 @@ Bare `config.as_context()` cannot resolve the sixth fact's port.
 |---|---|
 | `_epoptis.port` | `services.caddy.port + 820` (`EPOPTIS_PORT_OFFSET`). This is the pairing the Observer enforces in reverse. It has no config key and no ENV key, and is omitted only when the Caddy port itself is missing. |
 | `_epoptis.lane_command` | `<_bundle_root>\Epoptis\dependency_reporting\Invoke-Observer.ps1` (`EPOPTIS_LANE_COMMAND`, joined as a string; `facts.py` stays free of OS access). `_bundle_root` is the loader's `<code root>\Gepetto`. |
+| `_epoptis.machine_file` | `<paths.machine_config_dir>\observer.local.json` (`EPOPTIS_MACHINE_FILE`) when the instance `runtime.local.json` sets `paths.machine_config_dir` (BL-203; rule: `Gepetto/config/FACT_SHEET.md`), else `""`. Always present. |
 
-Both always resolve, so the Observer can never fail `facts_resolvable`. A
+All three always resolve, so the Observer can never fail `facts_resolvable`. A
 missing script, binary, receipt or machine-file entry is a start-time failure
 of that optional service, never a preflight failure. MainHost never reads the
-machine file: the lane command selects the instance by port.
+machine file: it only names it, and the lane command selects the instance by
+port. `""` reaches the lane command as an empty third argument, which it reads
+as not given: its default machine file applies, exactly as before the key existed.
 
 ---
 
@@ -864,7 +867,7 @@ print(start.verdict.value, start.cause.value,
 | `workerbee` | `-m Gepetto.EC.workerbee.http_adapter` | `services.workerbee.port` | `URL /health` | no | — | `core` |
 | `m2` | `-m Gepetto.M2.service` | `services.m2.port` | `URL /health` (503 = not ready, §5) | no | — | `core` |
 | `caddy` | `{paths.caddy_bin} run --config {paths.caddyfile}` | `services.caddy.port` | `URL /` | **yes** | — | `edge` |
-| `epoptis` | `{_epoptis.lane_command} start {_epoptis.port}` | `_epoptis.port` (derived, §3) | `URL http://127.0.0.1:<port>/health` | no | — | `edge` |
+| `epoptis` | `{_epoptis.lane_command} start {_epoptis.port} {_epoptis.machine_file}` | `_epoptis.port` (derived, §3) | `URL http://127.0.0.1:<port>/health` | no | — | `edge` |
 
 `router` evidence returns 200 for process liveness only; the backend verdict is
 in the body and is **not** a readiness contract — the bootstrap defines none of
@@ -876,8 +879,10 @@ remains independently bootstrap-required with its own `URL /health`.
 
 `epoptis` (BL-192 AP-8) is optional, so its failure leaves START
 DEGRADED_USABLE. Its pane runs the lane command, `Invoke-Observer.ps1 start
-<port>`, through the pane's own pwsh. The port is positional because the pane
-script quotes every argument, and a quoted `-Port` would arrive as a value.
+<port> <machine file>`, through the pane's own pwsh. Port and machine file
+(`-Config`, `''` when unset) are positional because the pane script quotes
+every argument, and a quoted `-Port` would arrive as a value. The check and
+stop commands below carry the same third argument.
 The lane command verifies the build receipt, so MainHost never builds.
 
 - **Owner signature:** `epoptis-observer.exe`, found through the port's
@@ -888,7 +893,7 @@ The lane command verifies the build receipt, so MainHost never builds.
   adds the non-default port), no `Origin`, no nonce. `/health` answers 200 in
   every readiness state, so MainHost has no nonce logic.
 - **`launch.start_check`** (the isolation marker):
-  `{_epoptis.lane_command} check {_epoptis.port}`, run before spawn. The lane
+  `{_epoptis.lane_command} check {_epoptis.port} {_epoptis.machine_file}`, run before spawn. The lane
   command's `check` verb selects the instance and verifies the binary and its
   receipt, and starts nothing.
   - A refusal (no instance entry with that port, no binary, a refused receipt)
@@ -914,7 +919,7 @@ The lane command verifies the build receipt, so MainHost never builds.
   - A port held by a foreign or unidentifiable owner is the ordinary optional
     `CONFLICT` / `BLOCKED` plan path: not started, named, `DEGRADED_USABLE`.
   - workerbee and m2 declare no check and are unchanged.
-- **`lifecycle.stop_command`:** `{_epoptis.lane_command} stop {_epoptis.port}`.
+- **`lifecycle.stop_command`:** `{_epoptis.lane_command} stop {_epoptis.port} {_epoptis.machine_file}`.
   It is the Observer's own orderly stop: 0 stopped, 4 not running, 5 not ended
   within 30 s, 1 error, 2 refused by the lane command. It never kills.
   - STOP runs it as the graceful step in place of CTRL_BREAK

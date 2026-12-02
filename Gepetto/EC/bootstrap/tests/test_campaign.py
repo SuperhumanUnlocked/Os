@@ -744,7 +744,7 @@ class TestStartCheck:
             plan, runtime_for(tmp_path, spawner=spawner, evidence=evidence, start_check=check)
         )
 
-        assert [argv[1:] for argv in checks] == [("check", str(EPOPTIS_PORT))]
+        assert [argv[1:] for argv in checks] == [("check", str(EPOPTIS_PORT), "")]
         assert checks[0][0].endswith("Invoke-Observer.ps1")
         five = [identity for identity in PORTS]
         expected = five if not check_ok else [*five, "epoptis"]

@@ -578,6 +578,35 @@ class TestLaneCommandLaneMode:
         assert f"[*] Observer: {bin_dir / 'epoptis-observer.exe'}" in result.stdout
         assert "[OK] check: instance=lane-1 binary verified" in result.stdout
 
+    @pytest.mark.parametrize("form", ["named", "after-the-port"])
+    def test_the_machine_file_binds_by_name_and_after_the_port(self, tmp_path, form):
+        """Failure mechanism: MainHost passes the machine file as the third
+        positional argument (its pane quotes every argument). Without that
+        position the call is refused before any check; bound anywhere else,
+        the lane would look for its Observer under another machine-local root."""
+        root = _lc_root(tmp_path, release=False)
+        bin_dir = _lc_lane_pair(tmp_path, root)
+        config = _lc_lane_config(tmp_path)
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"instances": {"lane-1": {"port": 47123}}}), encoding="utf-8")
+        given = ("-Config", str(config)) if form == "named" else (str(config),)
+        result = _lc_run(root, "check", "47123", *given)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"[*] Observer: {bin_dir / 'epoptis-observer.exe'}" in result.stdout
+        assert "[OK] check: instance=lane-1 port=47123 binary verified" in result.stdout
+
+    def test_an_empty_machine_file_is_the_default(self, tmp_path):
+        """Failure mechanism: MainHost passes '' while its machine-config dir
+        is unset; read as a path, '' would break every check, start and stop
+        that worked before. Only the default's derived location is looked at
+        (`-Instance` names the instance, so no machine file is read)."""
+        root = _lc_root(tmp_path, release=False)
+        key = hashlib.sha256(str(root).lower().encode("utf-8")).hexdigest()[:12]
+        default_bin = Path(r"D:\Gepetto_Local\epoptis-observer") / key / "bin"
+        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", "")
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert f"no binary at {default_bin / 'epoptis-observer.exe'}; run: build" in result.stdout
+
     def test_a_failed_build_keeps_the_previous_pair(self, tmp_path):
         """Failure mechanism: a build that wrote into bin\\ before it had a
         verified binary would leave a broken or mismatched pair behind."""
