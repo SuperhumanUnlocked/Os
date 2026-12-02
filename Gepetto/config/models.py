@@ -39,8 +39,10 @@ def machine_config_dir_refusal(value: object) -> str | None:
 
     Valid (SET) is one value only: a fully qualified Windows path -- a drive
     with a root (``D:\\...``) or a UNC share (``\\\\server\\share\\...``) --
-    whose leaf directory is ``machine-config`` (case-insensitive, as the lane
-    command compares it). Everything else is INVALID and never read as
+    whose leaf directory is ``machine-config``, compared case-insensitively in
+    ASCII only, as the release reader ``Get-MachineConfigDirProblem`` does: a
+    non-ASCII leaf (the ``fi`` ligature, a dotless ``i``) is a wrong leaf, even
+    where Unicode case folding would equate it. Everything else is INVALID and never read as
     absent: null, a non-string, an empty or whitespace-only string, a relative,
     drive-relative (``D:x``) or root-relative (``\\x``) path, a wrong leaf.
     Absence of the key (UNSET) is not a value and is never passed here.
@@ -55,7 +57,7 @@ def machine_config_dir_refusal(value: object) -> str | None:
     if not drive or rest[:1] not in ("\\", "/"):
         return f"{value!r} is not a fully qualified path (drive with root, or UNC share)"
     leaf = ntpath.basename(rest.rstrip("\\/"))
-    if leaf.casefold() != MACHINE_CONFIG_LEAF:
+    if not leaf.isascii() or leaf.lower() != MACHINE_CONFIG_LEAF:
         return f"{value!r}: the leaf directory must be named {MACHINE_CONFIG_LEAF}"
     return None
 

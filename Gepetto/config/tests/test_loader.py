@@ -504,6 +504,7 @@ MACHINE_CONFIG_DIR_VECTORS: tuple[tuple[str, str | None, str], ...] = (
     ("boolean", "true", "INVALID"),
     ("array", "[]", "INVALID"),
     ("wrong-leaf", r'"D:\\Gepetto_Local\\machine-conf"', "INVALID"),
+    ("ligature-leaf", r'"D:\\Gepetto_Local\\machine-con\ufb01g"', "INVALID"),
     ("drive", r'"D:\\Gepetto_Local\\machine-config"', "SET"),
     ("unc", r'"\\\\server\\share\\machine-config"', "SET"),
 )
