@@ -97,7 +97,8 @@ The options may come in any order; each must appear exactly once, with a non-emp
 ## Configuration file
 
 One JSON file per machine, `D:\Gepetto_Local\machine-config\observer.local.json` on this
-host. It sits beside the lane-provision inputs, which read only their own two named files
+host (the lane command's default; an instance whose `paths.machine_config_dir` names another
+`machine-config` directory uses `observer.local.json` there, *Lane command*). It sits beside the lane-provision inputs, which read only their own two named files
 (`client_topology.local.json`, `registry_placement.local.json`), so this file does not affect
 them. The schema is closed and typed:
 
@@ -794,9 +795,14 @@ and the machine file is never read.
 of `-Instance <id>` or a port (positional after the verb): the one entry under `instances` in
 `-Config` whose `port` is that port. No entry, or more than one, with that port is a refusal
 naming the port (`port <n>: no instance in <file> has this port`). `-Config` defaults to the
-machine file `D:\Gepetto_Local\machine-config\observer.local.json`. MainHost uses the port
-form: it knows its Os port and the Observer port is Os + 820, and it never reads the machine
-file.
+machine file `D:\Gepetto_Local\machine-config\observer.local.json`; it is given by name or
+positionally after the port, and an empty value (`''`) is the same as not given. MainHost uses
+the port form: it knows its Os port and the Observer port is Os + 820, and it never reads the
+machine file. It passes `<paths.machine_config_dir>\observer.local.json` as the third positional
+argument when its instance `runtime.local.json` sets `paths.machine_config_dir` (BL-203, rule in
+`Gepetto/config/FACT_SHEET.md`), else `''`. The release fence's `probe` gets the same file as
+`-Config` (`tools/release/README.md`, Fence). An operator call names `-Config` explicitly, e.g.
+`Invoke-Observer.ps1 check -Instance lane-1 -Config D:\Gepetto_Local\machine-config\observer.local.json`.
 
 **Two modes**, decided by the root (three levels above the script):
 

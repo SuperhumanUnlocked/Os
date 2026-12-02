@@ -1478,6 +1478,64 @@ function Get-StateRoot([string]$ProdRootFull) {
     return [System.IO.Path]::GetFullPath($dataDir).TrimEnd('\', '/')
 }
 
+# BL-203: the one value rule of paths.machine_config_dir, as
+# Gepetto/config/models.py machine_config_dir_refusal states it, read without
+# Python (the emergency fence runs no Python of any release).
+$MACHINE_CONFIG_LEAF = 'machine-config'
+$OBSERVER_MACHINE_FILE = 'observer.local.json'
+
+function Get-MachineConfigDirProblem($Value) {
+    <# Why $Value is no valid paths.machine_config_dir, or $null when it is:
+       a string that is a fully qualified path -- a drive with a root, or a
+       UNC share (ntpath.splitroot's drive and root both present) -- whose
+       leaf directory is machine-config, ASCII case ignored. Nothing is
+       coerced or trimmed. #>
+    if ($null -eq $Value) { return 'must be a fully qualified path, not null (omit the key to leave it unset)' }
+    if ($Value -isnot [string]) { return "must be a fully qualified path string, not $($Value.GetType().Name)" }
+    if ([string]::IsNullOrWhiteSpace($Value)) { return 'must be a fully qualified path, not empty (omit the key to leave it unset)' }
+    $norm = $Value.Replace('/', '\')
+    $rest = $null
+    if ($norm.StartsWith('\\')) {
+        # \\server\share\... and \\?\UNC\server\share\...; \\?\D: and \\.\device as ntpath splits them.
+        $start = if ($norm.Length -ge 8 -and $norm.Substring(0, 8).ToUpperInvariant() -eq '\\?\UNC\') { 8 } else { 2 }
+        $first = $norm.IndexOf('\', $start)
+        $second = if ($first -ge 0) { $norm.IndexOf('\', $first + 1) } else { -1 }
+        if ($second -ge 0) { $rest = $norm.Substring($second) }
+    } elseif ($norm.Length -ge 3 -and $norm[1] -eq ':' -and $norm[2] -eq '\') {
+        $rest = $norm.Substring(2)
+    }
+    if ($null -eq $rest) { return "'$Value' is not a fully qualified path (drive with root, or UNC share)" }
+    $trimmed = $rest.TrimEnd('\')
+    $leaf = $trimmed.Substring($trimmed.LastIndexOf('\') + 1)
+    if ($leaf -cnotmatch '^[Mm][Aa][Cc][Hh][Ii][Nn][Ee]-[Cc][Oo][Nn][Ff][Ii][Gg]$') {
+        return "'$Value': the leaf directory must be named $MACHINE_CONFIG_LEAF"
+    }
+    return $null
+}
+
+function Get-MachineConfigFile([string]$ProdRootFull) {
+    <# The Observer machine file the instance names: $null when
+       <ProdRoot>\instance\runtime.local.json has no paths.machine_config_dir
+       (UNSET), else <dir>\observer.local.json (SET). Refuses an unreadable,
+       non-JSON or non-object file, a `paths` that is not an object, and every
+       invalid value: never read as UNSET. #>
+    $path = Join-Path (Join-Path $ProdRootFull 'instance') 'runtime.local.json'
+    $doc = Read-JsonData $path
+    if ($null -eq $doc) {
+        Stop-Refused "paths.machine_config_dir cannot be read: $path is not a readable JSON object"
+    }
+    if (-not $doc.ContainsKey('paths')) { return $null }
+    $paths = $doc['paths']
+    if ($paths -isnot [System.Collections.IDictionary]) {
+        Stop-Refused "paths.machine_config_dir cannot be read: paths in $path is not an object"
+    }
+    if (-not $paths.Contains('machine_config_dir')) { return $null }
+    $value = $paths['machine_config_dir']
+    $problem = Get-MachineConfigDirProblem $value
+    if ($problem) { Stop-Refused "paths.machine_config_dir in ${path}: $problem" }
+    return (Join-Path ([System.IO.Path]::GetFullPath($value).TrimEnd('\', '/')) $OBSERVER_MACHINE_FILE)
+}
+
 function Get-GenerationDir([string]$StateRoot, [string]$Id) {
     <# <state root>\generations\<id> (state_root.generation_dir), a join. #>
     return Join-Path (Join-Path $StateRoot 'generations') $Id
@@ -1960,7 +2018,7 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
         Stop-Refused "BLOCKED: the Observer cannot be proven absent: the port/lock proof on $CodeRoot names no Observer port"
     }
     $origin = if ($observer['derived']) { "Caddy port + $OBSERVER_PORT_OFFSET, derived: $CodeRoot has no Observer fact" } else { "the Observer fact of $CodeRoot" }
-    Assert-ObserverAbsent ([int]$observerPort) @($observer['busy']) $origin
+    Assert-ObserverAbsent $ProdRootFull ([int]$observerPort) @($observer['busy']) $origin
     $writers = @(Get-RunningWriters $ProdRootFull)
     if ($writers.Count -gt 0) {
         $named = ($writers | ForEach-Object { "$($_.Kind) $($_.Name) pid $($_.Pid)" }) -join '; '
@@ -1981,19 +2039,24 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
     }
 }
 
-function Assert-ObserverAbsent([int]$Port, [object[]]$Holders, [string]$Origin) {
+function Assert-ObserverAbsent([string]$ProdRootFull, [int]$Port, [object[]]$Holders, [string]$Origin) {
     <# BL-192 Part B D1.2: before a pointer changes, the instance's Observer is
        proven absent: the `probe` of the lane command of the release or
        checkout this tool belongs to answers "not running" for the Observer
        port, AND nothing listens on that port. Read-only: probe signals and
        writes nothing, and this tool still stops nothing. Every other answer is
-       a refusal naming what was found. #>
+       a refusal naming what was found. BL-203: when the instance sets
+       paths.machine_config_dir, the probe reads that machine file (named
+       -Config); unset, the call is the one it always was. #>
+    $machineFile = Get-MachineConfigFile $ProdRootFull
     $lane = Join-Path (Get-ToolRoot) $OBSERVER_PROBE_COMMAND
     if (-not (Test-Path -LiteralPath $lane -PathType Leaf)) {
         Stop-Refused "BLOCKED: the Observer cannot be proven absent: no lane command at $lane"
     }
     $pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-    $lines = @(& $pwsh -NoProfile -NonInteractive -File $lane probe $Port 2>&1 | ForEach-Object { "$_" })
+    $probeArgs = @('probe', $Port)
+    if ($machineFile) { $probeArgs += @('-Config', $machineFile) }
+    $lines = @(& $pwsh -NoProfile -NonInteractive -File $lane @probeArgs 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
     $said = @($lines | Where-Object { $_.Trim() })
     $answer = @($said | Where-Object { $_.StartsWith('[probe]') }) | Select-Object -Last 1
@@ -2007,7 +2070,8 @@ function Assert-ObserverAbsent([int]$Port, [object[]]$Holders, [string]$Origin) 
     if ($held.Count -gt 0) {
         Stop-Refused "BLOCKED: $what is not running, but its port $Port is held (pid $($held -join ','))"
     }
-    Write-Host "[fence] Observer absent: port $Port free; $answer ($Origin; probe by $lane)"
+    $probeBy = if ($machineFile) { "$lane -Config $machineFile" } else { $lane }
+    Write-Host "[fence] Observer absent: port $Port free; $answer ($Origin; probe by $probeBy)"
 }
 
 # --------------------------------------------------------------------------- #
@@ -2303,7 +2367,7 @@ function Assert-EmergencyFence([string]$ProdRootFull, $Case, [string]$LockToken)
     }
     $holders = @($table | Where-Object { [int]$_.LocalPort -eq [int]$observerPort } | ForEach-Object { [uint32]$_.OwningProcess })
     $origin = if ($bound.Contains('epoptis')) { 'the bound Observer port' } else { "Caddy port + $OBSERVER_PORT_OFFSET, derived: the binding has no Observer port" }
-    Assert-ObserverAbsent ([int]$observerPort) $holders $origin
+    Assert-ObserverAbsent $ProdRootFull ([int]$observerPort) $holders $origin
     $writers = @(Get-RunningWriters $ProdRootFull)
     if ($writers.Count -gt 0) {
         $named = ($writers | ForEach-Object { "$($_.Kind) $($_.Name) pid $($_.Pid)" }) -join '; '

@@ -19,6 +19,7 @@ cases open a bare listening socket of their own.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -2215,14 +2216,22 @@ class TestEmergencyProof:
     as the flow leaves it (`_failed_attempt`)."""
 
     @_on_capable_releases(current="r2")
-    @pytest.mark.parametrize("interpreter", [True, False], ids=["probes-broken", "interpreter-removed"])
-    def test_a_quiet_host_switches_back_on_the_emergency_proof(self, prod, interpreter):
+    @pytest.mark.parametrize("interpreter,machine_config", [
+        pytest.param(True, False, id="probes-broken"),
+        pytest.param(False, False, id="interpreter-removed"),
+        # BL-203: the machine file reaches the probe with no Python of r2 at all.
+        pytest.param(False, True, id="interpreter-removed-machine-config-set"),
+    ])
+    def test_a_quiet_host_switches_back_on_the_emergency_proof(self, prod, interpreter, machine_config):
         receipt = _failed_attempt(prod)
+        machine_file = _set_machine_config_dir(prod) if machine_config else None
         r2 = prod.root / "releases" / "r2"
         if not interpreter:
             (r2 / ".venv" / "Scripts" / "python.exe").unlink()
         result = _switch_back_from(prod)
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        named = f" config={machine_file}" if machine_file else ""
+        assert prod.probe_calls() == [f"probe {prod.observer_port} root={r2}{named}"]
         out = result.stdout
         why = (f"BLOCKED: the port/lock proof failed on {r2} (exit 1)" if interpreter else
                f"the release tools need their root's interpreter: {r2 / '.venv' / 'Scripts' / 'python.exe'} is missing")
@@ -2572,6 +2581,27 @@ def _observer_unaware(release: Path) -> None:
     _reseal_inventory(release)
 
 
+def _machine_config_dir_vectors() -> tuple[tuple[str, str | None, str], ...]:
+    """`MACHINE_CONFIG_DIR_VECTORS` of Gepetto/config/tests/test_loader.py,
+    the one vector list of the Python rule, read as a literal from that file:
+    importing a test module here would add a consumer-map edge."""
+    path = REPO_ROOT / "Gepetto" / "config" / "tests" / "test_loader.py"
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", None) == "MACHINE_CONFIG_DIR_VECTORS":
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"no MACHINE_CONFIG_DIR_VECTORS in {path}")
+
+
+def _set_machine_config_dir(prod: Prod) -> Path:
+    """BL-203: the scratch instance names a machine-config directory of its
+    own, under a scratch machine-local root beside the scratch ProdRoot (never
+    D:\\Gepetto_Local). Returns the Observer machine file the probe must get."""
+    directory = prod.root.parent / "machine-local" / "machine-config"
+    _edit_json(prod.root, ("instance", "runtime.local.json"),
+               lambda doc: doc["paths"].update(machine_config_dir=str(directory)))
+    return directory / "observer.local.json"
+
+
 @contextmanager
 def _listening(port: int):
     with socket.socket() as listener:
@@ -2641,6 +2671,23 @@ class TestObserverAbsenceProof:
                 f"as the test set it (the Observer fact of {prod.root / 'releases' / 'r1'}; probe by "
                 f"{prod.tools / OBSERVER_LANE_COMMAND.replace('/', os.sep)})") in result.stdout
         assert prod.probe_calls() == [f"probe {port} root={prod.tools}"]
+
+    @_on_capable_releases
+    def test_a_set_machine_config_dir_reaches_the_cutover_probe(self, prod):
+        """BL-203. Failure mechanism: an instance whose Observer reads another
+        machine file than the default would be probed against the default
+        one, whose instance at that port is another (or none) -- "not
+        running" there proves nothing about this instance's Observer."""
+        machine_file = _set_machine_config_dir(prod)
+        prod.link("current", "r1")
+        prod.link("previous", "r2")
+        result = prod.activate("r2")
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert prod.junctions() == ("r2", "r1")
+        port = prod.observer_port
+        assert prod.probe_calls() == [f"probe {port} root={prod.tools} config={machine_file}"]
+        assert (f"probe by {prod.tools / OBSERVER_LANE_COMMAND.replace('/', os.sep)} -Config {machine_file})"
+                in result.stdout)
 
     @_on_capable_releases
     def test_an_outgoing_release_without_the_observer_fact_still_has_the_port_checked(self, prod):
@@ -4785,7 +4832,9 @@ def _generation_variants(prod: Path, state: Path) -> list[str]:
 class TestGenerationRulesContract:
     """Release-common's Get-StateRoot, generation path, freeze-record
     path and Get-GenerationProblem bind to persistence state_root and
-    store_generation for the same instance and trees."""
+    store_generation for the same instance and trees; its instance-file
+    reader Get-MachineConfigFile binds to the config rule of
+    paths.machine_config_dir (BL-203)."""
 
     def test_powershell_and_python_agree_on_paths_and_validity(self, tmp_path):
         prod, state = tmp_path / "prod", tmp_path / "state"
@@ -4809,6 +4858,48 @@ class TestGenerationRulesContract:
             assert os.path.normcase(os.path.abspath(ours[key])) == os.path.normcase(os.path.abspath(theirs[key])), key
         assert ours["valid"] == theirs["valid"]
         assert theirs["valid"]["g-valid"] and sum(theirs["valid"].values()) == 1, "the matrix must reach both verdicts"
+
+    def test_the_machine_config_dir_reader_gives_the_python_rule_s_verdicts(self, tmp_path):
+        """BL-203: Get-MachineConfigFile (the reader both fence paths use, no
+        Python) answers every vector of the Python rule
+        (`MACHINE_CONFIG_DIR_VECTORS`) with its verdict, and an instance
+        file it cannot read, or whose `paths` is no object, is a refusal.
+        Failure mechanism: a reader that read an invalid or unreadable value
+        as UNSET would probe the default machine file while MainHost runs the
+        Observer on another one."""
+        cases = {name: ('{"paths": {"data_dir": "D:/state"}}' if raw is None
+                        else '{"paths": {"data_dir": "D:/state", "machine_config_dir": %s}}' % raw, verdict)
+                 for name, raw, verdict in _machine_config_dir_vectors()}
+        cases |= {"no-paths": ("{}", "UNSET"), "unreadable": (None, "UNREADABLE"),
+                  "not-json": ("{cut off", "UNREADABLE"), "paths-not-an-object": ('{"paths": []}', "PATHS")}
+        for name, (text, _verdict) in cases.items():
+            (tmp_path / name / "instance").mkdir(parents=True)
+            if text is not None:
+                (tmp_path / name / "instance" / "runtime.local.json").write_text(text, encoding="utf-8")
+        script = (f". '{COMMON}'; $out = [ordered]@{{}}; foreach ($name in @({', '.join(repr(n) for n in cases)})) {{ "
+                  f"try {{ $file = Get-MachineConfigFile (Join-Path '{tmp_path}' $name); "
+                  "$out[$name] = if ($null -eq $file) { 'UNSET' } else { \"SET:$file\" } } "
+                  "catch { $out[$name] = $(if (Test-Refused $_) { 'REFUSED:' } else { 'ERROR:' }) + $_.Exception.Message } }; "
+                  "$out | ConvertTo-Json -Compress")
+        ps = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                            text=True, timeout=120, creationflags=NO_WINDOW)
+        assert ps.returncode == 0, ps.stderr
+        answers = json.loads(ps.stdout)
+        for name, (text, verdict) in cases.items():
+            answer = answers[name]
+            if verdict == "UNSET":
+                assert answer == "UNSET", name
+            elif verdict == "SET":
+                directory = json.loads(text)["paths"]["machine_config_dir"]
+                assert answer == f"SET:{directory}\\observer.local.json", name
+            elif verdict == "INVALID":
+                assert answer.startswith("REFUSED:paths.machine_config_dir in "), (name, answer)
+            elif verdict == "UNREADABLE":
+                assert answer.startswith("REFUSED:paths.machine_config_dir cannot be read: "), (name, answer)
+                assert "is not a readable JSON object" in answer, (name, answer)
+            else:
+                assert answer.startswith("REFUSED:paths.machine_config_dir cannot be read: paths in "), (name, answer)
+        assert {verdict for _text, verdict in cases.values()} >= {"UNSET", "SET", "INVALID"}
 
 
 # --------------------------------------------------------------------------- #
