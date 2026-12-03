@@ -786,7 +786,7 @@ class TestAccessDenial:
         seen = access_tree.test(root / "a" / "b" / "c" / "deep.txt", root / "a" / "b", root / "prot" / "inner" / "p.txt",
                                 root / "link" / "t.txt")
         assert seen["State"] == "DENIED", seen["Findings"]
-        assert {f["Operation"] for f in seen["Findings"]} == {"list", "create", "read"}
+        assert {f["Operation"] for f in seen["Findings"]} == {"list", "create", "read", "write", "execute"}
         assert _python_denials(root) == dict.fromkeys(
             ("open own.txt", "open deep.txt", "listdir root", "listdir link", "create"), "PermissionError")
         assert not (root / "a" / "b" / "c" / "deep.txt").exists() and not (root / "own.txt").exists()

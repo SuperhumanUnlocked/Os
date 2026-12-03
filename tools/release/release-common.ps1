@@ -886,6 +886,118 @@ function Get-RunningWriters([string]$ProdRootFull) {
     return $found
 }
 
+# The process kinds that can reach a root: interpreter (python*), shell
+# (pwsh, powershell, cmd: the gepetto.cmd forwarders), Caddy, the Epoptis
+# Observer, the tunnel client, MCP clients (Claude, and node, which runs the
+# Claude Desktop MCP servers setup.ps1 installs Node.js for) and ssh (the
+# device deploy). Matched on the image name, case ignored.
+$ROOT_PROCESS_KINDS = [ordered]@{
+    '^python\w*\.exe$' = 'interpreter'; '^(pwsh|powershell|cmd)\.exe$' = 'shell'; '^caddy\.exe$' = 'Caddy'
+    '^epoptis-observer\.exe$' = 'Observer'; '^tunnel-client\.exe$' = 'tunnel client'; '^(claude|node)\.exe$' = 'MCP client'
+    '^ssh\.exe$' = 'ssh'
+}
+
+function Get-RootProcessKind([string]$Name) {
+    foreach ($pattern in $ROOT_PROCESS_KINDS.Keys) { if ($Name -imatch $pattern) { return $ROOT_PROCESS_KINDS[$pattern] } }
+    return $null
+}
+
+function Test-TextNamesRoot([string]$Text, [string[]]$Roots) {
+    <# Whether $Text names one of $Roots (either slash, case ignored) as a
+       whole path component: the root followed by a separator, a quote,
+       whitespace or the end -- `<root>2` is another root. #>
+    foreach ($root in $Roots) {
+        foreach ($needle in @($root, $root.Replace('\', '/'))) {
+            $at = $Text.IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase)
+            while ($at -ge 0) {
+                $next = $at + $needle.Length
+                if ($next -ge $Text.Length -or $Text[$next] -in [char[]]@('\', '/', '"', "'", ' ', "`t")) { return $true }
+                $at = $Text.IndexOf($needle, $at + 1, [System.StringComparison]::OrdinalIgnoreCase)
+            }
+        }
+    }
+    return $false
+}
+
+function Get-RootReachingProcesses([string[]]$Roots) {
+    <# The current user's processes of the kinds of $ROOT_PROCESS_KINDS,
+       outside this process's own tree (its ancestors and its descendants),
+       whose image path or command line names one of $Roots, and those whose
+       command line cannot be read: each @{Kind; Pid; Name; Why}. The process
+       table not being readable is a refusal, never an empty list. A command
+       line read as empty is asked again a few times (a process shows none
+       while it is created or exits); one that has exited is dropped. Whose a
+       process is, is asked only for these findings (GetOwnerSid): another
+       identity's is dropped, and so is one whose owner this identity may
+       not read -- a token this non-elevated identity cannot query is not
+       its own (an elevated process of the same account is among them). #>
+    try {
+        $table = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    } catch {
+        Stop-Refused "BLOCKED: the process table cannot be read ($($_.Exception.Message))"
+    }
+    if ($table.Count -eq 0) { Stop-Refused 'BLOCKED: the process table came back empty' }
+    $byId = @{}
+    foreach ($process in $table) { $byId[[uint32]$process.ProcessId] = $process }
+    $own = [System.Collections.Generic.HashSet[uint32]]::new()
+    $id = [uint32]$PID
+    while ($byId.ContainsKey($id) -and $own.Add($id)) { $id = [uint32]$byId[$id].ParentProcessId }
+    # Descendants, from this process down only (an ancestor's other children
+    # are not this run's): a child names its parent and was created after it
+    # (a reused pid's "children" are older than it).
+    $below = [System.Collections.Generic.HashSet[uint32]]::new()
+    [void]$below.Add([uint32]$PID)
+    $grown = $true
+    while ($grown) {
+        $grown = $false
+        foreach ($process in $table) {
+            $pidValue = [uint32]$process.ProcessId
+            if ($below.Contains($pidValue)) { continue }
+            $parent = $byId[[uint32]$process.ParentProcessId]
+            if ($null -eq $parent -or -not $below.Contains([uint32]$parent.ProcessId) -or [uint32]$parent.ProcessId -eq $pidValue) { continue }
+            if ($null -eq $parent.CreationDate -or $null -eq $process.CreationDate -or $process.CreationDate -lt $parent.CreationDate) { continue }
+            [void]$below.Add($pidValue); $grown = $true
+        }
+    }
+    foreach ($pidValue in $below) { [void]$own.Add($pidValue) }
+    $judge = {
+        param($Process)
+        $kind = Get-RootProcessKind ([string]$Process.Name)
+        if (-not $kind) { return }
+        $line = [string]$Process.CommandLine
+        if ([string]::IsNullOrWhiteSpace($line)) { return [pscustomobject]@{ Kind = $kind; Pid = $Process.ProcessId; Name = $Process.Name; Why = 'its command line cannot be read' } }
+        if (Test-TextNamesRoot "$($Process.ExecutablePath) $line" $Roots) {
+            return [pscustomobject]@{ Kind = $kind; Pid = $Process.ProcessId; Name = $Process.Name; Why = "it names the root: $line" }
+        }
+        return
+    }
+    $found = @(foreach ($process in $table) {
+        if ($own.Contains([uint32]$process.ProcessId)) { continue }
+        & $judge $process
+    })
+    for ($round = 0; $round -lt 3 -and @($found | Where-Object { $_.Why -ceq 'its command line cannot be read' }).Count -gt 0; $round++) {
+        Start-Sleep -Milliseconds 300
+        $found = @(foreach ($item in $found) {
+            if ($item.Why -cne 'its command line cannot be read') { $item; continue }
+            if (Test-ProcessGone $item.Pid) { continue }
+            $now = @(Get-CimInstance Win32_Process -Filter "ProcessId=$($item.Pid)" -ErrorAction SilentlyContinue |
+                Where-Object { [uint32]$_.ProcessId -eq [uint32]$item.Pid }) | Select-Object -First 1
+            if ($null -eq $now) { continue }
+            & $judge $now
+        })
+    }
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    return @(foreach ($item in $found) {
+        if (Test-ProcessGone $item.Pid) { continue }
+        $record = $byId[[uint32]$item.Pid]
+        $owner = try { Invoke-CimMethod -InputObject $record -MethodName GetOwnerSid -ErrorAction Stop } catch { $null }
+        $readable = $null -ne $owner -and $owner.ReturnValue -eq 0
+        if ($readable -and $owner.Sid -cne $me) { continue }
+        if (-not $readable -and $item.Why -ceq 'its command line cannot be read') { continue }
+        $item
+    })
+}
+
 function Get-FileHold([string]$Path) {
     <# FREE (exclusive open succeeded), HELD (sharing/lock violation), ABSENT
        (not found) or UNKNOWN:<reason>. Opens no SQLite connection, so it
@@ -1895,6 +2007,11 @@ $CLAIM_KIND = 'gepetto.production-claim'
 $CLAIM_KEYS = 'created_at,handover_id,kind,schema_version,target_prod_root,target_state_root'
 $ADOPTION_KIND = 'gepetto.production-adoption'
 $ADOPTION_KEYS = 'commit,created_at,freeze_record,freeze_sha256,generation,handover_id,kind,manifest,schema_version,source_prod_root,source_state_root'
+# Written together by the adoption's step #10, before any access changes: the
+# access backup of the handed-over root and its state root, and the critical
+# paths step #12 tries once both are denied.
+$ADOPTION_ACCESS_KEYS = @('access_backup', 'access_backup_sha256', 'critical_paths')
+$ADOPTION_ACCESS_BACKUP = 'access-backup.json'
 $PRODUCTIVE_MARKER_NAME = 'gepetto-productive-state-root.json'
 $PRODUCTIVE_MARKER_KIND = 'gepetto.productive-state-root'
 # Under the state root: what a handover manifest lists besides the productive
@@ -2124,14 +2241,28 @@ function Read-HandoverClaim([string]$ProdRootFull) {
 
 function Read-AdoptionRecord([string]$ProdRootFull) {
     <# The pending adoption record at a target root, or $null when there is
-       none; any defect is a refusal naming the file. #>
+       none; any defect is a refusal naming the file. Its keys are
+       $ADOPTION_KEYS, or those and every one of $ADOPTION_ACCESS_KEYS (step
+       #10 written). #>
     $path = Get-AdoptionRecordPath $ProdRootFull
     if ($null -eq (Get-LinkAttributes $path)) { return $null }
     $doc = Read-JsonRecord $path
     $bad = { param($why) Stop-Refused "the pending adoption record $path is not valid: $why" }
     if ($null -eq $doc) { & $bad 'unreadable or not a JSON object' }
     $keys = @($doc.Keys | Sort-Object) -join ','
-    if ($keys -cne $ADOPTION_KEYS) { & $bad "keys $keys, expected $ADOPTION_KEYS" }
+    $withAccess = @(($ADOPTION_KEYS -split ',') + $ADOPTION_ACCESS_KEYS | Sort-Object) -join ','
+    if ($keys -cne $ADOPTION_KEYS -and $keys -cne $withAccess) { & $bad "keys $keys, expected $ADOPTION_KEYS (and $($ADOPTION_ACCESS_KEYS -join ', ') once step #10 is written)" }
+    if ($keys -ceq $withAccess) {
+        if (-not (Test-Text $doc['access_backup']) -or -not [System.IO.Path]::IsPathFullyQualified($doc['access_backup'])) { & $bad 'access_backup is not an absolute path' }
+        if ($doc['access_backup_sha256'] -cnotmatch $HEX64) { & $bad "access_backup_sha256 $($doc['access_backup_sha256'])" }
+        if ($doc['critical_paths'] -isnot [System.Collections.IList] -or $doc['critical_paths'].Count -eq 0) { & $bad 'critical_paths is not a non-empty list' }
+        foreach ($item in $doc['critical_paths']) {
+            if ($item -isnot [System.Collections.IDictionary] -or (@($item.Keys | Sort-Object) -join ',') -cne 'kind,path' -or
+                    $item['kind'] -cnotin 'directory', 'file' -or -not (Test-Text $item['path']) -or -not [System.IO.Path]::IsPathFullyQualified($item['path'])) {
+                & $bad 'a critical_paths entry is not {kind: directory | file, path: <absolute path>}'
+            }
+        }
+    }
     if ($doc['kind'] -cne $ADOPTION_KIND) { & $bad "kind $($doc['kind'])" }
     if (-not (Test-SchemaOne $doc['schema_version'])) { & $bad "schema_version $($doc['schema_version']), expected 1" }
     foreach ($key in 'handover_id', 'source_prod_root', 'source_state_root', 'generation', 'commit', 'freeze_sha256', 'freeze_record', 'created_at') {
@@ -2141,6 +2272,37 @@ function Read-AdoptionRecord([string]$ProdRootFull) {
     if ($doc['freeze_sha256'] -cnotmatch $HEX64) { & $bad "freeze_sha256 $($doc['freeze_sha256'])" }
     if ($doc['manifest'] -isnot [System.Collections.IList]) { & $bad 'manifest is not a list' }
     return $doc
+}
+
+function Get-AdoptionCriticalPaths([string]$AFull, [string]$AState, [string]$Generation) {
+    <# What an adoption tries once the handed-over root A and its state root
+       are denied, recorded while both are readable: A's root forwarder
+       gepetto.cmd (when present), `current`, current's interpreter
+       (.venv\Scripts\python.exe), release-ops, the freeze record of
+       $Generation, the state root's productive marker, every file of
+       generations\$Generation (its generation.json included) and
+       deployment_targets.yaml (when present). Each @{kind; path}; a missing
+       required path is a refusal. #>
+    $items = [System.Collections.Generic.List[object]]::new()
+    $add = {
+        param([string]$Path, [string]$Kind, [bool]$Required)
+        if ($null -eq (Get-LinkAttributes $Path)) {
+            if ($Required) { Stop-Refused "the critical path $Path of the handed-over root is missing" }
+            return
+        }
+        $items.Add([ordered]@{ kind = $Kind; path = $Path })
+    }
+    & $add (Join-Path $AFull 'gepetto.cmd') 'file' $false
+    & $add (Join-Path $AFull 'current') 'directory' $true
+    & $add (Join-Path $AFull 'current\.venv\Scripts\python.exe') 'file' $true
+    & $add (Join-Path $AFull $RECEIPT_DIR) 'directory' $true
+    & $add (Get-FreezeRecordPath $AFull $Generation) 'file' $true
+    & $add (Join-Path $AState $PRODUCTIVE_MARKER_NAME) 'file' $true
+    $generationDir = Get-GenerationDir $AState $Generation
+    & $add (Join-Path $generationDir $GENERATION_RECORD) 'file' $true
+    foreach ($file in @((Get-GenerationFiles $generationDir $Generation).ToArray() | Sort-Object Path)) { & $add $file.Path 'file' $true }
+    & $add (Join-Path $AState $MANIFEST_OPTIONAL_FILE) 'file' $false
+    return , $items.ToArray()
 }
 
 # --------------------------------------------------------------------------- #
@@ -2808,9 +2970,11 @@ function Write-Journal([string]$ProdRootFull, $Journal) {
     Write-DurableFile (Get-JournalPath $ProdRootFull) (($document | ConvertTo-Json) + "`n") -Replace
 }
 
-function Complete-Journal([string]$ProdRootFull, $Journal) {
+function Complete-Journal([string]$ProdRootFull, $Journal, [string]$Until = 'done') {
     <# Drives the journal from its recorded step to done. Every decision comes
-       from the journal; the junctions on disk are only ever overwritten. #>
+       from the journal; the junctions on disk are only ever overwritten.
+       -Until current_done stops after `current` (an adoption writes its
+       cut-over record there; a second call finishes the journal). #>
     if ($Journal.step -ceq 'intent') {
         if ($Journal.old_current) {
             Set-ReleaseJunction $ProdRootFull 'previous' $Journal.old_current
@@ -2827,7 +2991,7 @@ function Complete-Journal([string]$ProdRootFull, $Journal) {
         $Journal.step = 'current_done'
         Write-Journal $ProdRootFull $Journal
     }
-    if ($Journal.step -ceq 'current_done') {
+    if ($Journal.step -ceq 'current_done' -and $Until -ceq 'done') {
         $Journal.step = 'done'
         Write-Journal $ProdRootFull $Journal
     }
@@ -2902,6 +3066,13 @@ function Resume-Journal([string]$ProdRootFull, [string]$LockToken, $Expected, [s
     # A pending journal: the target's stores are checked, the fence on old_current
     # has switch-back's emergency branch, and a thaw follows only a durable
     # approval of its operation. No prompt, no new freeze record, no guard.
+    if ($pending -and $null -ne (Get-LinkAttributes (Get-AdoptionRecordPath $ProdRootFull))) {
+        # An adoption's cut-over: only the adoption's own -Resume proves the
+        # handed-over root unreachable before it finishes the journal.
+        Stop-Refused ("the interrupted $($journal.op) -> $($journal.target) at step $($journal.step) is the cut-over of an adoption " +
+            "($(Get-AdoptionRecordPath $ProdRootFull)): only activate -Tag $($journal.target) -ProdRoot $ProdRootFull -AdoptFrom <handed-over root> " +
+            "-Resume finishes it; the journal and the pointers are left as they are")
+    }
     if ($pending) {
         Assert-ResumableJournal $ProdRootFull $journal $Expected
         Assert-ResumeStores $ProdRootFull $journal
@@ -2983,7 +3154,7 @@ function Write-StartHint([string]$ProdRootFull) {
 
 # --------------------------------------------------------------------------- #
 # Access denial: a tree made inaccessible to the operating identity and
-# restored exactly (primitives; nothing in the release tools calls them yet)
+# restored exactly (activate -AdoptFrom denies the handed-over root with them)
 # --------------------------------------------------------------------------- #
 #
 # Save-AccessState records the access-control state, Deny-Access adds one
@@ -3020,6 +3191,45 @@ function Test-PathWithin([string]$Path, [string]$Root) {
     $p = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
     $r = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
     return $p -ieq $r -or $p.StartsWith($r + '\', [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Resolve-PhysicalPath([string]$Path) {
+    <# $Path as the file system holds it: every component's own name (case as
+       stored) and every reparse point on the way (junction, symbolic link)
+       replaced by its target, again until none is left. Each component is
+       found by listing its parent, so a root whose own access is denied
+       still resolves. A component that does not exist under its long name
+       (an 8.3 short name included), a reparse point without a readable
+       target or more than 32 redirections is a refusal. #>
+    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    for ($hops = 0; $hops -le 32; $hops++) {
+        $root = [System.IO.Path]::GetPathRoot($full)
+        $parts = @($full.Substring($root.Length).Split('\', [System.StringSplitOptions]::RemoveEmptyEntries))
+        $current = $root.TrimEnd('\')
+        $redirected = $false
+        for ($i = 0; $i -lt $parts.Count; $i++) {
+            $part = $parts[$i]
+            $entries = @(if ($part.IndexOfAny([char[]]'*?') -lt 0) {
+                try { [System.IO.DirectoryInfo]::new("$current\").EnumerateFileSystemInfos($part) } catch { }
+            })
+            if ($entries.Count -ne 1) { Stop-Refused "$Path cannot be resolved: $current\$part is not an existing path component (long name)" }
+            $entry = $entries[0]
+            $next = "$current\$($entry.Name)"
+            if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                $target = $entry.LinkTarget
+                if (-not $target) { Stop-Refused "$Path cannot be resolved: $next is a reparse point with no readable target" }
+                foreach ($prefix in '\\?\', '\??\') { if ($target.StartsWith($prefix)) { $target = $target.Substring($prefix.Length) } }
+                if (-not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $current $target }
+                $rest = @($parts | Select-Object -Skip ($i + 1)) -join '\'
+                $full = [System.IO.Path]::GetFullPath($(if ($rest) { Join-Path $target $rest } else { $target })).TrimEnd('\')
+                $redirected = $true
+                break
+            }
+            $current = $next
+        }
+        if (-not $redirected) { return $(if ($parts.Count -eq 0) { $root } else { $current }) }
+    }
+    Stop-Refused "$Path cannot be resolved: more than 32 reparse points on the way"
 }
 
 function Get-AccessWalk([string]$Root) {
@@ -3157,9 +3367,15 @@ function Format-ComparableSddl([string]$Sddl) {
     return [regex]::Replace($Sddl, 'D:([A-Z]*)(?=\(|$)', { param($m) 'D:' + $m.Groups[1].Value.Replace('AI', '') })
 }
 
-function Get-AccessDrift($Backup) {
+function Get-AccessDrift($Backup, [switch]$Structure, [string[]]$Tolerated = @()) {
     <# How the present state differs from the backup (fresh walks), as lines;
-       empty = equal. A walk that cannot complete is a difference. #>
+       empty = equal. A walk that cannot complete is a difference.
+       -Structure: the structure too -- as many items walked as the backup
+       walked, and no item owned by another identity that the backup does not
+       list as such. A path of $Tolerated (an adoption's own lock file at the
+       handed-over root, held while the backup was written and released
+       since) may count in the backup, now, both or neither: the only
+       tolerated difference in the count. #>
     $lines = [System.Collections.Generic.List[string]]::new()
     foreach ($root in $Backup['roots']) {
         try {
@@ -3182,6 +3398,21 @@ function Get-AccessDrift($Backup) {
             }
         }
         foreach ($path in @($now.Keys | Sort-Object)) { $lines.Add("$(Get-AccessItemPath $root['root'] $path): own rules not in the backup ($($now[$path].sddl))") }
+        if ($Structure) {
+            # Each tolerated path inside this root may have been walked into
+            # the backup or not, and may be there now or not.
+            $inside = @($Tolerated | Where-Object { Test-PathWithin $_ $root['root'] })
+            $present = @($inside | Where-Object { $null -ne (Get-LinkAttributes $_) }).Count
+            $gone = $inside.Count - $present
+            $delta = $walk.Walked - [long]$root['walked']
+            if ($delta -lt -$gone -or $delta -gt $present) {
+                $lines.Add("$($root['root']): $($walk.Walked) item(s) walked now, the backup walked $($root['walked'])$(if ($inside.Count) { " (tolerated: $($inside -join ', '))" })")
+            }
+            $known = @($root['foreign_owned'])
+            foreach ($path in $walk.Foreign) {
+                if ($known -cnotcontains $path) { $lines.Add("$(Get-AccessItemPath $root['root'] $path): owned by another identity, not so in the backup") }
+            }
+        }
     }
     return [string[]]$lines
 }
@@ -3238,18 +3469,23 @@ function Get-AccessAttempt([scriptblock]$Attempt) {
     }
 }
 
-function Test-AccessDenied([string]$BackupFile, [string[]]$CriticalPaths = @()) {
+function Test-AccessDenied([string]$BackupFile, [string[]]$CriticalPaths = @(), [System.Collections.IList]$CriticalItems = @()) {
     <# Real attempts on every root, every recorded item and every critical
-       path: a directory is listed and a file is created in it, a file is
-       opened for read; a critical path of unknown kind is listed, then
-       created in (a directory) or read (anything else). Returns @{ State =
-       DENIED (every attempt denied) | OPEN (none) | PARTIAL; Findings }. #>
+       path: a directory is listed and a file is created in it; a file is
+       opened for read, opened for write (nothing written) and opened with the
+       execute right (what the loader needs to map an image); a critical path
+       of unknown kind ($CriticalPaths) is listed, then created in (a
+       directory) or tried as a file (anything else). $CriticalItems are
+       critical paths whose kind was recorded before the denial, each
+       @{kind = directory | file; path}. Returns @{ State = DENIED (every
+       attempt denied) | OPEN (none) | PARTIAL; Findings }. #>
     $backup = Read-AccessBackup $BackupFile
     $targets = [System.Collections.Generic.List[object]]::new()
     foreach ($root in $backup['roots']) {
         foreach ($item in $root['items']) { $targets.Add(@((Get-AccessItemPath $root['root'] $item['path']), $item['kind'])) }
     }
     foreach ($path in @($CriticalPaths)) { $targets.Add(@([System.IO.Path]::GetFullPath($path), 'auto')) }
+    foreach ($item in @($CriticalItems)) { $targets.Add(@([System.IO.Path]::GetFullPath([string]$item['path']), [string]$item['kind'])) }
     $findings = [System.Collections.Generic.List[object]]::new()
     foreach ($target in $targets) {
         $path, $kind = $target
@@ -3260,11 +3496,18 @@ function Test-AccessDenied([string]$BackupFile, [string[]]$CriticalPaths = @()) 
             Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
         }
         $read = { [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite).Dispose() }
+        $write = { [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite).Dispose() }
+        $execute = {
+            [System.IO.FileSystemAclExtensions]::Create([System.IO.FileInfo]::new($path), [System.IO.FileMode]::Open,
+                [System.Security.AccessControl.FileSystemRights]::ExecuteFile, [System.IO.FileShare]::ReadWrite, 4096,
+                [System.IO.FileOptions]::None, $null).Dispose()
+        }
         $ops = [ordered]@{}
-        if ($kind -ceq 'file') { $ops['read'] = $read } elseif ($kind -cne 'auto') { $ops['list'] = $list; $ops['create'] = $create } else {
+        $asFile = { $ops['read'] = $read; $ops['write'] = $write; $ops['execute'] = $execute }
+        if ($kind -ceq 'file') { & $asFile } elseif ($kind -cne 'auto') { $ops['list'] = $list; $ops['create'] = $create } else {
             $listed = Get-AccessAttempt $list
             $findings.Add([pscustomobject]@{ Path = $path; Operation = 'list'; Outcome = $listed })
-            if ($listed -ceq 'open') { $ops['create'] = $create } elseif ($listed -cne 'denied') { $ops['read'] = $read }
+            if ($listed -ceq 'open') { $ops['create'] = $create } elseif ($listed -cne 'denied') { & $asFile }
         }
         foreach ($name in @($ops.Keys)) { $findings.Add([pscustomobject]@{ Path = $path; Operation = $name; Outcome = (Get-AccessAttempt $ops[$name]) }) }
     }
