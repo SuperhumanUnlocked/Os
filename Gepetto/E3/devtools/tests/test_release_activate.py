@@ -5855,3 +5855,423 @@ class TestProductionHandover:
             assert freeze.read_bytes() == kept, name
         assert prod.junctions() == ("r2", "r1") and not prod.journal.exists()
         assert (_handover_dir(prod) / "handover.json").exists()
+
+
+# --------------------------------------------------------------------------- #
+# Production adoption, prepared (activate -AdoptFrom)
+# --------------------------------------------------------------------------- #
+
+
+class Target:
+    """X: a new root holding the release tree r2 of A (`prod`) and nothing
+    else, its own instance and ports; Y: X's state root, empty until
+    `copy_from` places the marker, the frozen generation and the manifest
+    files of A's handover there."""
+
+    def __init__(self, prod: Prod, base: Path) -> None:
+        self.prod = prod
+        self.root = base / "x"
+        self.state = base / "y"
+        self.temp = base / "x-temp"
+        _copy_release(prod.root / "releases" / "r2", self.root / "releases" / "r2")
+        self.ports = _reserved_service_ports()
+        write(self.root / "instance" / "runtime.local.json", json.dumps({
+            "paths": {"data_dir": self.state.as_posix()},
+            "services": {name: {"port": self.ports[name]} for name in CONFIGURED},
+        }))
+        self.state.mkdir(parents=True)
+
+    def copy_from(self, record: dict) -> None:
+        """The copy step: A's frozen generation and every manifest file,
+        byte for byte, under Y."""
+        shutil.copytree(self.prod.state / "generations" / record["generation"],
+                        self.state / "generations" / record["generation"])
+        for entry in record["manifest"]:
+            target = self.state / entry["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.prod.state / entry["path"], target)
+
+    @property
+    def claim(self) -> Path:
+        return _handover_dir(self.prod) / "claim.json"
+
+    @property
+    def pending(self) -> Path:
+        return self.root / "release-ops" / "handover" / "pending.json"
+
+    def adopt(self, temp: Path, answers: str, *args: str, x: Path | None = None) -> subprocess.CompletedProcess:
+        """activate.ps1 of the capable tool checkout in its -AdoptFrom mode,
+        the PL's typed answers on stdin."""
+        script = self.prod.tools / "tools" / "release" / "activate.ps1"
+        temp.mkdir(parents=True, exist_ok=True)
+        return subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                               "-Tag", "r2", "-ProdRoot", str(x or self.root), "-AdoptFrom", str(self.prod.root), *args],
+                              input=answers, capture_output=True, text=True, env=child_env(temp), timeout=900,
+                              creationflags=NO_WINDOW)
+
+    def untouched(self) -> tuple:
+        """What a refused or check-only adoption must leave as it was."""
+        return (_tree_bytes(self.prod.root / "release-ops"), self.prod.junctions(),
+                self.claim.exists(), self.pending.exists(),
+                sorted(p.relative_to(self.root).as_posix() for p in (self.root / "release-ops").rglob("*"))
+                if (self.root / "release-ops").exists() else [],
+                os.path.lexists(self.root / "current"), os.path.lexists(self.root / "activation.json"))
+
+    def no_locks(self) -> bool:
+        return not self.prod.release_lock.exists() and not (self.root / "release.lock").exists()
+
+
+def _adoptable(prod: Prod, tmp_path: Path, before_handover=None) -> tuple[Target, dict]:
+    """A handed over on r2 (r1 previous), X and Y prepared and copied."""
+    _on_r2(prod)
+    write(prod.state / "deployment_targets.yaml", "targets: []\n")
+    write(prod.state / "release" / "note.txt", "kept")
+    if before_handover:
+        before_handover(prod)
+    record = _handed_over(prod, tmp_path / "hand")
+    target = Target(prod, tmp_path)
+    target.copy_from(record)
+    return target, record
+
+
+def _junction(link: Path, target: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                   check=True, capture_output=True, creationflags=NO_WINDOW)
+
+
+def _refused_unwritten(target: Target, result: subprocess.CompletedProcess, before: tuple, named: str, case: str) -> None:
+    assert result.returncode == EXIT_REFUSED, (case, result.stdout + result.stderr)
+    assert named in result.stderr, (case, result.stderr)
+    assert "[confirm]" not in result.stdout, case
+    assert target.untouched() == before, case
+    assert target.no_locks(), case
+
+
+class TestProductionAdoption:
+    """activate -Tag <id> -ProdRoot <X> -AdoptFrom <A> prepares an adoption up
+    to PREPARED: every rule checked under both locks, then A's claim and X's
+    pending record; never a journal, `current` or a freeze record at X."""
+
+    @_on_capable_releases(current="r2")
+    def test_check_only_passes_and_writes_nothing_and_a_declined_confirmation_neither(self, prod, tmp_path):
+        target, record = _adoptable(prod, tmp_path)
+        before = target.untouched()
+        checked = target.adopt(tmp_path / "check", "", "-CheckOnly")
+        assert checked.returncode == EXIT_OK, checked.stdout + checked.stderr
+        assert "CHECK PASSED" in checked.stdout and "[confirm]" not in checked.stdout
+        assert f"[verify] PASS: handover {record['handover_id']}" in checked.stdout, "#5 ran A's own verify"
+        assert target.untouched() == before and target.no_locks()
+
+        declined = target.adopt(tmp_path / "declined", "no\n")
+        assert declined.returncode == EXIT_REFUSED, declined.stdout + declined.stderr
+        assert f"not confirmed with 'adopt {record['handover_id']}'" in declined.stderr
+        assert target.untouched() == before and target.no_locks()
+
+    @_on_capable_releases(current="r2")
+    def test_a_prepared_adoption_reruns_refuses_activate_and_revoke_and_cancels_back_to_handed_over(self, prod, tmp_path):
+        target, record = _adoptable(prod, tmp_path)
+        hid = record["handover_id"]
+        freeze = prod.root / "release-ops" / "generation-frozen" / "r2.json"
+        kept = ((_handover_dir(prod) / "handover.json").read_bytes(), freeze.read_bytes())
+
+        prepared = target.adopt(tmp_path / "adopt", f"adopt {hid}\n")
+        assert prepared.returncode == EXIT_OK, prepared.stdout + prepared.stderr
+        assert prepared.stdout.rstrip().endswith("PREPARED: authorization is not part of this build")
+        claim = json.loads(target.claim.read_text(encoding="utf-8"))
+        assert sorted(claim) == ["created_at", "handover_id", "kind", "schema_version", "target_prod_root",
+                                 "target_state_root"]
+        assert (claim["kind"], claim["schema_version"], claim["handover_id"]) == ("gepetto.production-claim", 1, hid)
+        assert Path(claim["target_prod_root"]) == target.root and Path(claim["target_state_root"]) == target.state
+        pending = json.loads(target.pending.read_text(encoding="utf-8"))
+        assert (pending["kind"], pending["schema_version"], pending["handover_id"]) == ("gepetto.production-adoption", 1, hid)
+        assert Path(pending["source_prod_root"]) == prod.root and Path(pending["source_state_root"]) == prod.state
+        assert {k: pending[k] for k in ("generation", "commit", "freeze_sha256", "manifest")} == {
+            k: record[k] for k in ("generation", "commit", "freeze_sha256", "manifest")}
+        assert pending["freeze_record"] == freeze.read_bytes().decode("utf-8")
+        assert not os.path.lexists(target.root / "current") and not os.path.lexists(target.root / "previous")
+        assert not (target.root / "activation.json").exists()
+        assert not (target.root / "release-ops" / "generation-frozen").exists()
+        assert sorted(p.name for p in (target.root / "release-ops").rglob("*") if p.is_file()) == ["pending.json"]
+        assert ((_handover_dir(prod) / "handover.json").read_bytes(), freeze.read_bytes()) == kept
+        assert prod.junctions() == ("r2", "r1") and target.no_locks()
+
+        written = (target.claim.read_bytes(), target.pending.read_bytes())
+        rerun = target.adopt(tmp_path / "rerun", f"adopt {hid}\n")
+        assert rerun.returncode == EXIT_OK, rerun.stdout + rerun.stderr
+        assert "already this adoption's" in rerun.stdout
+        assert (target.claim.read_bytes(), target.pending.read_bytes()) == written
+
+        standalone = run_script(prod.tools / "tools" / "release" / "activate.ps1", tmp_path / "standalone",
+                                "-Tag", "r2", "-ProdRoot", str(target.root))
+        assert standalone.returncode == EXIT_REFUSED, standalone.stdout + standalone.stderr
+        assert "this ProdRoot is PREPARED for an adoption" in standalone.stderr
+        assert not os.path.lexists(target.root / "current") and not (target.root / "activation.json").exists()
+
+        revoke = _handover_tool(prod, tmp_path / "revoke", "revoke r2\n", "-Revoke")
+        assert revoke.returncode == EXIT_REFUSED and "the handover is claimed" in revoke.stderr, revoke.stderr
+
+        write(target.root / "activation.json", "{}")
+        late = target.adopt(tmp_path / "late", f"cancel {hid}\n", "-Cancel")
+        assert late.returncode == EXIT_REFUSED, late.stdout + late.stderr
+        assert "exists at the target root: the adoption is past PREPARED" in late.stderr
+        assert (target.claim.read_bytes(), target.pending.read_bytes()) == written
+        (target.root / "activation.json").unlink()
+
+        cancelled = target.adopt(tmp_path / "cancel", f"cancel {hid}\n", "-Cancel")
+        assert cancelled.returncode == EXIT_OK, cancelled.stdout + cancelled.stderr
+        assert not target.pending.exists() and not target.claim.exists()
+        assert (_handover_dir(prod) / "archive" / f"{hid}-claim-cancelled.json").read_bytes() == written[0]
+        assert target.no_locks()
+
+        revoked = _handover_tool(prod, tmp_path / "revoked", "revoke r2\n", "-Revoke")
+        assert revoked.returncode == EXIT_OK, revoked.stdout + revoked.stderr
+        assert not freeze.exists() and (_handover_dir(prod) / "archive" / f"{hid}-revoked.json").exists()
+
+    @_on_capable_releases(current="r2")
+    def test_the_state_root_and_the_target_root_refuse_each_rule(self, prod, tmp_path):
+        """#2 (Y) and #3 (X), one refusal per rule, each before any question."""
+        target, record = _adoptable(prod, tmp_path)
+        answers = f"adopt {record['handover_id']}\n"
+        instance = target.root / "instance" / "runtime.local.json"
+        config = instance.read_bytes()
+        marker = target.state / sr.PRODUCTIVE_MARKER_NAME
+        manifest = target.root / "releases" / "r2" / "release.json"
+        capability = target.root / "releases" / "r2" / _CAPABILITY
+
+        def data_dir(path: Path) -> None:
+            doc = json.loads(config)
+            doc["paths"]["data_dir"] = path.as_posix()
+            instance.write_text(json.dumps(doc), encoding="utf-8")
+
+        def restore_config() -> None:
+            instance.write_bytes(config)
+
+        cases = [
+            ("marker-missing", lambda: marker.rename(marker.with_suffix(".off")),
+             lambda: marker.with_suffix(".off").rename(marker), "no productive marker at "),
+            ("marker-invalid", lambda: write(marker, '{"kind": "other", "schema_version": 1}'),
+             lambda: shutil.copyfile(prod.state / sr.PRODUCTIVE_MARKER_NAME, marker), "is not exactly {kind: "),
+            ("y-inside-x", lambda: (mark_state_root(target.root / "inner"), data_dir(target.root / "inner")),
+             lambda: (restore_config(), shutil.rmtree(target.root / "inner")), "lies inside the target root"),
+            ("y-is-a-state", lambda: data_dir(prod.state), restore_config, "overlaps) the state root"),
+            ("base-store", lambda: write(target.state / "registry" / "registry.db", b""),
+             lambda: shutil.rmtree(target.state / "registry"), "holds base stores: "),
+            ("second-generation", lambda: (target.state / "generations" / "r1").mkdir(),
+             lambda: (target.state / "generations" / "r1").rmdir(), "expected only the directory r2"),
+            ("generation-invalid", lambda: (target.state / "generations" / "r2" / "access" / "access.db").rename(
+                target.state / "generations" / "r2" / "access" / "access.off"),
+             lambda: (target.state / "generations" / "r2" / "access" / "access.off").rename(
+                 target.state / "generations" / "r2" / "access" / "access.db"), "is not valid and COMPLETE for releases\\r2"),
+            ("current", lambda: _junction(target.root / "current", target.root / "releases" / "r2"),
+             lambda: os.rmdir(target.root / "current"), "current exists: the target root is not empty"),
+            ("previous", lambda: _junction(target.root / "previous", target.root / "releases" / "r2"),
+             lambda: os.rmdir(target.root / "previous"), "previous exists: the target root is not empty"),
+            ("journal", lambda: write(target.root / "activation.json", "{}"),
+             lambda: (target.root / "activation.json").unlink(), "activation.json exists: the target root is not empty"),
+            ("receipt", lambda: write(target.root / "release-ops" / "r.json", "{}"),
+             lambda: shutil.rmtree(target.root / "release-ops"), "holds files (r.json)"),
+            ("frozen", lambda: write(target.root / "release-ops" / "generation-frozen" / "r2.json", "{}"),
+             lambda: shutil.rmtree(target.root / "release-ops"), "holds files (r2.json)"),
+            ("second-release", lambda: (target.root / "releases" / "r1").mkdir(),
+             lambda: (target.root / "releases" / "r1").rmdir(), "expected only the directory r2"),
+            ("not-capable", lambda: capability.rename(capability.with_suffix(".off")),
+             lambda: capability.with_suffix(".off").rename(capability), "is not capable of store generations"),
+            ("rehearsal", lambda: _rewrite_manifest(target.root / "releases" / "r2", rehearsal=True),
+             lambda: _rewrite_manifest(target.root / "releases" / "r2", rehearsal=False), "is a rehearsal"),
+        ]
+        for case, apply, undo, named in cases:
+            before = target.untouched()
+            apply()
+            result = target.adopt(tmp_path / case, answers)
+            undo()
+            _refused_unwritten(target, result, before, named, case)
+        same = target.adopt(tmp_path / "same", answers, x=prod.root)
+        assert same.returncode == EXIT_REFUSED and "are the same root or nested" in same.stderr, same.stderr
+        assert manifest.exists() and not target.claim.exists() and target.no_locks()
+
+    @_on_capable_releases(current="r2")
+    def test_the_handed_over_root_refuses_each_rule_and_a_foreign_claim(self, prod, tmp_path):
+        """#4: A's current, its commit, its journal, its handover record, the
+        freeze record's sha256 and the claim."""
+        target, record = _adoptable(prod, tmp_path)
+        answers = f"adopt {record['handover_id']}\n"
+        handover = _handover_dir(prod) / "handover.json"
+        kept_record = handover.read_bytes()
+        freeze = prod.root / "release-ops" / "generation-frozen" / "r2.json"
+        kept_freeze = freeze.read_bytes()
+        a_manifest = prod.root / "releases" / "r2" / "release.json"
+        kept_manifest = a_manifest.read_bytes()
+        foreign = {"kind": "gepetto.production-claim", "schema_version": 1, "handover_id": record["handover_id"],
+                   "target_prod_root": str(tmp_path / "other"), "target_state_root": str(tmp_path / "other-y"),
+                   "created_at": "2026-12-03T00:00:00.000Z"}
+
+        def edit_record(**fields) -> None:
+            handover.write_text(json.dumps(json.loads(kept_record) | fields), encoding="utf-8")
+
+        cases = [
+            ("current", lambda: prod.link("current", "r1"), lambda: prod.link("current", "r2"),
+             "the current release of the handed-over root "),
+            ("commit", lambda: _rewrite_manifest(prod.root / "releases" / "r2", commit="0" * 40),
+             lambda: a_manifest.write_bytes(kept_manifest), "names commit " + "0" * 40),
+            ("journal", lambda: prod.write_journal(op="activate", target="r2", old_current="r1", step="previous_done"),
+             lambda: prod.journal.unlink(), "of the handed-over root is pending"),
+            ("no-record", lambda: handover.rename(handover.with_suffix(".off")),
+             lambda: handover.with_suffix(".off").rename(handover), "is not handed over"),
+            ("record-invalid", lambda: write(handover, "{}"), lambda: handover.write_bytes(kept_record),
+             "the handover record "),
+            ("record-names-other", lambda: edit_record(state_root=str(tmp_path / "elsewhere")),
+             lambda: handover.write_bytes(kept_record), "names state_root "),
+            ("freeze-sha", lambda: freeze.write_bytes(kept_freeze + b"\n"), lambda: freeze.write_bytes(kept_freeze),
+             "the handover " + record["handover_id"] + " recorded "),
+            ("foreign-claim", lambda: write(target.claim, json.dumps(foreign)), lambda: target.claim.unlink(),
+             "is claimed by another adoption"),
+        ]
+        for case, apply, undo, named in cases:
+            before = target.untouched()
+            apply()
+            during = target.untouched()
+            result = target.adopt(tmp_path / case, answers)
+            assert target.untouched() == during, case
+            undo()
+            _refused_unwritten(target, result, before, named, case)
+
+    @_on_capable_releases(current="r2")
+    def test_a_handed_over_root_changed_after_the_handover_fails_its_verify(self, prod, tmp_path):
+        """#5: A's own handover -Verify, a direct child under A's lock, refuses
+        a manifest file changed at A after the handover; nothing is written."""
+        target, record = _adoptable(prod, tmp_path)
+        before = target.untouched()
+        write(prod.state / "release" / "note.txt", "changed at A")
+        result = target.adopt(tmp_path / "changed", f"adopt {record['handover_id']}\n")
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert "is not silent and unchanged since the handover: handover -Verify exited 2" in result.stderr
+        assert "the handover manifest differs: release/note.txt: " in result.stderr
+        assert "[confirm]" not in result.stdout
+        assert target.untouched() == before and target.no_locks()
+
+    @_on_capable_releases(current="r2")
+    def test_the_target_preconditions_fence_and_instance_text_refuse(self, prod, tmp_path):
+        """#6: X's release integrity, X's fence (no current at X: the probes run
+        on the tool's tree), an instance file of X naming A."""
+        target, record = _adoptable(prod, tmp_path)
+        answers = f"adopt {record['handover_id']}\n"
+        stray = target.root / "releases" / "r2" / "stray.txt"
+        extra = target.root / "instance" / "extra.json"
+        for case, named in (("integrity", "release r2 failed verification"),
+                            ("fence", "services are running: listener on port "),
+                            ("instance-names-a", "(the handed-over root or its state root)"),
+                            ("instance-names-a-state", "(the handed-over root or its state root)")):
+            before = target.untouched()
+            if case == "integrity":
+                write(stray, "x")
+            elif case == "instance-names-a":
+                write(extra, json.dumps({"source": str(prod.root)}))
+            elif case == "instance-names-a-state":
+                write(extra, json.dumps({"source": prod.state.as_posix()}))
+            if case == "fence":
+                with _listening(target.ports["router"]):
+                    result = target.adopt(tmp_path / case, answers)
+            else:
+                result = target.adopt(tmp_path / case, answers)
+            stray.unlink(missing_ok=True)
+            extra.unlink(missing_ok=True)
+            _refused_unwritten(target, result, before, named, case)
+
+    @_on_capable_releases(current="r2")
+    def test_the_copy_at_y_and_the_access_of_a_refuse(self, prod, tmp_path):
+        """#7: a changed store file, a changed manifest file, an extra file and
+        a reparse point at Y; #7b: a reparse point of A whose target lies
+        outside A and its state root."""
+        target, record = _adoptable(prod, tmp_path)
+        answers = f"adopt {record['handover_id']}\n"
+        registry = target.state / "generations" / "r2" / "registry" / db_file_name("registry")
+        kept_registry = registry.read_bytes()
+        note = target.state / "release" / "note.txt"
+        extra = target.state / "assessment" / "inputs" / "extra.json"
+        link = target.state / "release" / "link"
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        a_link = prod.root / "outside-link"
+        cases = [
+            ("store", lambda: registry.write_bytes(kept_registry + b"changed"), lambda: registry.write_bytes(kept_registry),
+             "against the freeze record "),
+            ("manifest-file", lambda: note.write_text("changed at Y", encoding="utf-8"),
+             lambda: note.write_text("kept", encoding="utf-8"), "does not hold at "),
+            ("extra-file", lambda: write(extra, "{}"), lambda: shutil.rmtree(target.state / "assessment"),
+             "assessment/inputs/extra.json: not in the manifest"),
+            ("reparse", lambda: _junction(link, outside), lambda: os.rmdir(link), "release/link: a reparse point"),
+            ("access-outside", lambda: _junction(a_link, outside), lambda: os.rmdir(a_link),
+             f"outside-link: a reparse point to {outside}"),
+        ]
+        for case, apply, undo, named in cases:
+            before = target.untouched()
+            apply()
+            result = target.adopt(tmp_path / case, answers)
+            undo()
+            _refused_unwritten(target, result, before, named, case)
+        if (target.state / "release" / "note.txt").exists():
+            assert (target.state / "release" / "note.txt").read_text(encoding="utf-8") == "kept"
+
+    @_on_capable_releases(current="r2")
+    def test_revoke_shares_the_record_validation_and_thaws_a_complete_handover_freeze_only_on_proven(self, prod, tmp_path):
+        """A record naming another commit refuses Verify and Revoke alike; a
+        COMPLETE handover freeze without its record is thawed only when its
+        integrity is PROVEN."""
+        _on_r2(prod)
+        doc = _handed_over(prod, tmp_path / "hand")
+        record = _handover_dir(prod) / "handover.json"
+        freeze = prod.root / "release-ops" / "generation-frozen" / "r2.json"
+        kept = (record.read_bytes(), freeze.read_bytes())
+        record.write_text(json.dumps(json.loads(kept[0]) | {"commit": "0" * 40}), encoding="utf-8")
+        for name, args, answers in (("verify", ("-Verify",), ""), ("revoke", ("-Revoke",), "revoke r2\n")):
+            result = _handover_tool(prod, tmp_path / name, answers, *args)
+            assert result.returncode == EXIT_REFUSED, (name, result.stdout + result.stderr)
+            assert f"names commit {'0' * 40}, the ProdRoot has {doc['commit']}" in result.stderr, (name, result.stderr)
+            assert freeze.read_bytes() == kept[1] and not _thaw_records(prod), name
+        record.unlink()
+
+        registry = prod.state / "generations" / "r2" / "registry" / db_file_name("registry")
+        original = registry.read_bytes()
+        registry.write_bytes(original + b"changed")
+        differ = _handover_tool(prod, tmp_path / "differ", "revoke r2\n", "-Revoke")
+        assert differ.returncode == EXIT_REFUSED, differ.stdout + differ.stderr
+        assert "the frozen integrity of r2 is DIFFER" in differ.stderr and "is not thawed" in differ.stderr
+        assert "[confirm]" not in differ.stdout and freeze.read_bytes() == kept[1] and not _thaw_records(prod)
+        registry.write_bytes(original)
+
+        thawed = _handover_tool(prod, tmp_path / "proven", "revoke r2\n", "-Revoke")
+        assert thawed.returncode == EXIT_OK, thawed.stdout + thawed.stderr
+        assert "the complete freeze of the handover " + doc["handover_id"] in thawed.stdout
+        [thaw] = _thaw_records(prod)
+        assert (thaw["generation"], thaw["freeze_sha256"]) == ("r2", doc["freeze_sha256"])
+        assert (thaw["detail"]["integrity"], thaw["detail"]["complete"]) == ("PROVEN", True)
+        assert not freeze.exists() and prod.junctions() == ("r2", "r1") and not prod.release_lock.exists()
+
+    @_on_capable_releases(current="r2")
+    def test_verify_refuses_a_manifest_that_is_no_exact_set(self, prod, tmp_path):
+        """Item 3 at A: a file added under a manifest tree, a reparse point in
+        one, and a duplicated manifest path each refuse -Verify."""
+        _on_r2(prod)
+        write(prod.state / "assessment" / "derived" / "d.json", "{}")
+        _handed_over(prod, tmp_path / "hand")
+        record = _handover_dir(prod) / "handover.json"
+        kept = record.read_bytes()
+        added = prod.state / "assessment" / "derived" / "added.json"
+        write(added, "{}")
+        result = _handover_tool(prod, tmp_path / "added", "", "-Verify")
+        assert result.returncode == EXIT_REFUSED and "assessment/derived/added.json: not in the manifest" in result.stderr, result.stderr
+        added.unlink()
+        link = prod.state / "assessment" / "derived" / "link"
+        _junction(link, prod.state / "generations")
+        result = _handover_tool(prod, tmp_path / "reparse", "", "-Verify")
+        assert result.returncode == EXIT_REFUSED and "assessment/derived/link: a reparse point" in result.stderr, result.stderr
+        os.rmdir(link)
+        doc = json.loads(kept)
+        doc["manifest"].append(doc["manifest"][0])
+        record.write_text(json.dumps(doc), encoding="utf-8")
+        result = _handover_tool(prod, tmp_path / "twice", "", "-Verify")
+        assert result.returncode == EXIT_REFUSED and ": listed twice" in result.stderr, result.stderr
+        record.write_bytes(kept)
+        result = _handover_tool(prod, tmp_path / "kept", "", "-Verify")
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr

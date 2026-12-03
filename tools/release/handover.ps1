@@ -25,9 +25,15 @@
       freeze PROVEN: the freeze thawed (thaw record first) and the handover
       record archived as release-ops\handover\archive\<handover_id>-revoked.json;
       (b) no handover record, an incomplete freeze record of the current
-      generation carrying a handover operation id: thawed only; (c) a handover
-      record without its freeze record: archived only. DIFFER or NOT_PROVEN
-      refuses; no y/n question.
+      generation carrying a handover operation id: thawed only; (b') no
+      handover record, a COMPLETE freeze record of the current generation
+      carrying a handover operation id: thawed only when its integrity is
+      PROVEN; (c) a handover record without its freeze record: archived
+      only. DIFFER or NOT_PROVEN refuses; no y/n question. -Verify and
+      -Revoke share one validation of a record: it names the present state
+      root, current, generation and commit (Assert-HandoverRecordCurrent).
+      The manifest is checked as an exact set (Get-ManifestDifferences): no
+      file added under its trees, no path twice, no reparse point.
 
     While the handover record exists, the resume thaws (Resolve-FrozenCurrent,
     Resolve-ResumedTarget), the flow's Resolve-FreezeEnd and `release` before
@@ -70,118 +76,6 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'release-common.ps1')
-
-$RECORD_KEYS = 'commit,created_at,current,freeze_sha256,generation,handover_id,kind,manifest,prod_root,schema_version,state_root'
-$ENTRY_KEYS = 'bytes,path,sha256'
-$HEX64 = '^[0-9a-f]{64}$'
-# Under the state root: what the manifest lists besides the productive marker
-# and the generation's generation.json.
-$MANIFEST_OPTIONAL_FILE = 'deployment_targets.yaml'
-$MANIFEST_TREES = @('assessment\inputs', 'assessment\derived', 'release')
-
-function Confirm-ByPL([string]$Token, [string]$What) {
-    <# The PL types $Token at the console; anything else, an empty line or
-       end of input, is a refusal before any change. #>
-    [Console]::Out.Write("[confirm] type '$Token' to $What (anything else cancels): ")
-    $line = [Console]::In.ReadLine()
-    [Console]::Out.WriteLine()
-    if ($line -cne $Token) { Stop-Refused "not confirmed with '$Token'; nothing was changed" }
-}
-
-function Get-HandoverCurrent([string]$ProdRootFull) {
-    <# `current` as the handover needs it: present, capable of store
-       generations, its generation valid and COMPLETE. #>
-    $current = Get-ReleaseJunction $ProdRootFull 'current'
-    if (-not $current) { Stop-Refused "no current release at $(Join-Path $ProdRootFull 'current'): there is nothing to hand over" }
-    $state = Get-StateRoot $ProdRootFull
-    $side = Get-CutoverSide $ProdRootFull $state $current
-    if (-not $side.Capable) {
-        Stop-Refused "the current release $current is not capable of store generations: a handover hands over a store generation"
-    }
-    $release = Join-Path (Join-Path $ProdRootFull 'releases') $current
-    $problem = Get-GenerationProblem $state $release
-    if ($problem) { Stop-Refused "the store generation of releases\$current is not valid and COMPLETE: $problem" }
-    $manifest = Read-JsonData (Join-Path $release $MANIFEST_NAME)
-    return @{ Current = $current; State = $state; Side = $side; Release = $release; Commit = [string]$manifest['commit'] }
-}
-
-function Get-FileEntry([string]$StateRoot, [string]$Path) {
-    $relative = [System.IO.Path]::GetRelativePath($StateRoot, $Path).Replace('\', '/')
-    return [ordered]@{ path = $relative; bytes = (Get-Item -LiteralPath $Path -Force).Length; sha256 = (Get-Sha256Hex $Path) }
-}
-
-function Get-HandoverManifest([string]$StateRoot, [string]$Generation) {
-    <# What an adoption copies besides the frozen stores, relative to the
-       state root: the productive marker, the generation's generation.json,
-       deployment_targets.yaml if present, every file under assessment\inputs,
-       assessment\derived and release\ if present. A reparse point refuses. #>
-    $marker = Join-Path $StateRoot 'gepetto-productive-state-root.json'
-    if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { Stop-Refused "no productive marker at ${marker}: the state root is not productive" }
-    $paths = [System.Collections.Generic.List[string]]::new()
-    $paths.Add($marker)
-    $paths.Add((Join-Path (Get-GenerationDir $StateRoot $Generation) $GENERATION_RECORD))
-    $optional = Join-Path $StateRoot $MANIFEST_OPTIONAL_FILE
-    if (Test-Path -LiteralPath $optional -PathType Leaf) { $paths.Add($optional) }
-    foreach ($tree in $MANIFEST_TREES) {
-        $dir = Join-Path $StateRoot $tree
-        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
-        if ((Get-Item -LiteralPath $dir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { Stop-Refused "$dir is a reparse point" }
-        foreach ($item in @(Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction Stop)) {
-            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { Stop-Refused "$($item.FullName) is a reparse point" }
-            if (-not $item.PSIsContainer) { $paths.Add($item.FullName) }
-        }
-    }
-    $entries = @(foreach ($path in $paths) { Get-FileEntry $StateRoot $path })
-    return @($entries | Sort-Object { $_.path } -CaseSensitive)
-}
-
-function Get-ManifestDifferences([string]$StateRoot, $Manifest) {
-    return @(foreach ($entry in $Manifest) {
-        $path = Join-Path $StateRoot ([string]$entry['path']).Replace('/', '\')
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { "$($entry['path']): missing"; continue }
-        $bytes = (Get-Item -LiteralPath $path -Force).Length
-        if ($bytes -ne [long]$entry['bytes']) { "$($entry['path']): $bytes bytes, recorded $($entry['bytes'])"; continue }
-        $sha = try { Get-Sha256Hex $path } catch { $null }
-        if ($null -eq $sha) { "$($entry['path']): cannot be read"; continue }
-        if ($sha -cne $entry['sha256']) { "$($entry['path']): sha256 $sha, recorded $($entry['sha256'])" }
-    })
-}
-
-function Read-HandoverRecord([string]$ProdRootFull) {
-    <# The handover record, its shape checked; any defect is a refusal
-       naming the record. #>
-    $path = Get-HandoverRecordPath $ProdRootFull
-    # Strings stay strings (-DateKind, PowerShell 7.5+): created_at is a
-    # timestamp string, not a date to be re-rendered.
-    $dates = if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { @{ DateKind = 'String' } } else { @{} }
-    $doc = try { [System.IO.File]::ReadAllText($path, $script:UTF8) | ConvertFrom-Json -AsHashtable @dates } catch { $null }
-    $bad = { param($why) Stop-Refused "the handover record $path is not valid: $why" }
-    if ($doc -isnot [System.Collections.IDictionary]) { & $bad 'unreadable or not a JSON object' }
-    $keys = @($doc.Keys | Sort-Object) -join ','
-    if ($keys -cne $RECORD_KEYS) { & $bad "keys $keys, expected $RECORD_KEYS" }
-    if ($doc['kind'] -cne $HANDOVER_KIND) { & $bad "kind $($doc['kind'])" }
-    if (($doc['schema_version'] -isnot [long] -and $doc['schema_version'] -isnot [int]) -or $doc['schema_version'] -ne 1) {
-        & $bad "schema_version $($doc['schema_version']), expected 1"
-    }
-    foreach ($key in 'handover_id', 'prod_root', 'state_root', 'generation', 'commit', 'current', 'freeze_sha256', 'created_at') {
-        if (-not (Test-Text $doc[$key])) { & $bad "$key is not a non-empty string" }
-    }
-    if ($doc['handover_id'] -cnotmatch $HANDOVER_ID_PATTERN) { & $bad "handover_id $($doc['handover_id'])" }
-    if ($doc['freeze_sha256'] -cnotmatch $HEX64) { & $bad "freeze_sha256 $($doc['freeze_sha256'])" }
-    if (-not [string]::Equals($doc['prod_root'], $ProdRootFull, [System.StringComparison]::OrdinalIgnoreCase)) {
-        & $bad "it hands over $($doc['prod_root']), not $ProdRootFull"
-    }
-    if ($doc['manifest'] -isnot [System.Collections.IList]) { & $bad 'manifest is not a list' }
-    foreach ($entry in $doc['manifest']) {
-        if ($entry -isnot [System.Collections.IDictionary] -or (@($entry.Keys | Sort-Object) -join ',') -cne $ENTRY_KEYS -or
-                -not (Test-Text $entry['path']) -or [System.IO.Path]::IsPathRooted([string]$entry['path']) -or
-                ([string]$entry['path']).Split('/') -contains '..' -or
-                ($entry['bytes'] -isnot [long] -and $entry['bytes'] -isnot [int]) -or [string]$entry['sha256'] -cnotmatch $HEX64) {
-            & $bad 'a manifest entry is not {path relative to the state root, bytes, sha256}'
-        }
-    }
-    return $doc
-}
 
 function Invoke-Handover([string]$ProdRootFull) {
     Assert-ToolTreeCapable
@@ -251,12 +145,7 @@ function Invoke-Verify([string]$ProdRootFull, [string]$CallerLock) {
     $record = Get-HandoverRecordPath $ProdRootFull
     if ($null -eq (Get-LinkAttributes $record)) { Stop-Refused "no handover record at ${record}: this ProdRoot is not handed over" }
     $doc = Read-HandoverRecord $ProdRootFull
-    $here = Get-HandoverCurrent $ProdRootFull
-    foreach ($check in @(@('state_root', $here.State), @('current', $here.Current), @('generation', $here.Side.Generation), @('commit', $here.Commit))) {
-        $recorded = [string]$doc[$check[0]]
-        $same = if ($check[0] -ceq 'state_root') { [string]::Equals($recorded, $check[1], [System.StringComparison]::OrdinalIgnoreCase) } else { $recorded -ceq $check[1] }
-        if (-not $same) { Stop-Refused "the handover record $record names $($check[0]) $recorded, the ProdRoot has $($check[1])" }
-    }
+    $here = Assert-HandoverRecordCurrent $ProdRootFull $doc
     $generation = $doc['generation']
     $freezeRecord = Get-FreezeRecordPath $ProdRootFull $generation
     if (-not (Test-Path -LiteralPath $freezeRecord -PathType Leaf)) { Stop-Refused "the freeze record $freezeRecord of the handover $($doc['handover_id']) is missing" }
@@ -266,9 +155,9 @@ function Invoke-Verify([string]$ProdRootFull, [string]$CallerLock) {
     if ($seen.State -cne 'PROVEN') { Stop-Refused "the frozen integrity of $generation is $($seen.State): $($seen.Lines -join '; ')" }
     Write-Host "[verify] integrity proven: every file of $generation equals its freeze record $freezeRecord"
     Assert-CutoverFence $ProdRootFull (Get-OutgoingRoot $ProdRootFull $null) $token
-    $differences = @(Get-ManifestDifferences $doc['state_root'] $doc['manifest'])
+    $differences = @(Get-ManifestDifferences $doc['state_root'] $doc['manifest'] $generation)
     if ($differences.Count -gt 0) { Stop-Refused "the handover manifest differs: $($differences -join '; ')" }
-    Write-Host "[verify] every manifest file is unchanged ($(@($doc['manifest']).Count) file(s))"
+    Write-Host "[verify] the manifest holds as an exact set: every file unchanged, none added ($(@($doc['manifest']).Count) file(s))"
     Write-Host "[verify] PASS: handover $($doc['handover_id']) of releases\$($doc['current']), generation $generation"
 }
 
@@ -285,6 +174,7 @@ function Invoke-Revoke([string]$ProdRootFull) {
     $state = Get-StateRoot $ProdRootFull
     if ($null -ne (Get-LinkAttributes $record)) {
         $doc = Read-HandoverRecord $ProdRootFull
+        [void](Assert-HandoverRecordCurrent $ProdRootFull $doc)
         $id = $doc['handover_id']
         $generation = $doc['generation']
         $archive = Join-Path (Join-Path (Get-HandoverDir $ProdRootFull) 'archive') "$id-revoked.json"
@@ -323,9 +213,22 @@ function Invoke-Revoke([string]$ProdRootFull) {
     $operation = if ($freeze -is [System.Collections.IDictionary]) { $freeze['operation'] } else { $null }
     $operationId = if ($operation -is [System.Collections.IDictionary]) { [string]$operation['id'] } else { '' }
     if ($null -eq $freeze -or $freeze['kind'] -cne $FREEZE_KIND -or $freeze['generation'] -cne $side.Generation -or
-            $freeze['complete'] -ne $false -or $operationId -cnotmatch $HANDOVER_ID_PATTERN) {
-        Stop-Refused ("no handover record at $record and no incomplete freeze record of a handover for the current generation " +
+            $freeze['complete'] -isnot [bool] -or $operationId -cnotmatch $HANDOVER_ID_PATTERN) {
+        Stop-Refused ("no handover record at $record and no freeze record of a handover for the current generation " +
             "$($side.Generation) ($freezeRecord): nothing to revoke; nothing was changed")
+    }
+    if ($freeze['complete']) {
+        # A handover whose record is gone (archived by hand, or never
+        # written after a complete freeze): thawed only on PROVEN.
+        $seen = Get-FreezeComparison $freezeRecord $side.Source $side.Generation
+        if ($seen.State -cne 'PROVEN') {
+            Stop-Refused ("the frozen integrity of $($side.Generation) is $($seen.State): $($seen.Lines -join '; '); the freeze of the " +
+                "handover $operationId is not thawed; nothing was changed")
+        }
+        Write-Host "[revoke] the freeze record $freezeRecord is the complete freeze of the handover $operationId, without its handover record; integrity proven"
+        Confirm-ByPL "revoke $($side.Generation)" "thaw $($side.Generation), frozen by the handover $operationId whose record is gone"
+        Invoke-Thaw $ProdRootFull $freezeRecord $side.Generation "handover $operationId revoked (no handover record)" ([ordered]@{ handover_record = $null; integrity = 'PROVEN'; complete = $true })
+        return
     }
     Write-Host "[revoke] the freeze record $freezeRecord is the incomplete freeze of the handover $operationId (no handover record was written)"
     Confirm-ByPL "revoke $($side.Generation)" "thaw $($side.Generation), frozen by the unfinished handover $operationId"

@@ -1885,6 +1885,264 @@ function Assert-NoHandover([string]$ProdRootFull) {
     if ($refusal) { Stop-Refused $refusal }
 }
 
+# The shared validation of a handover (handover -Verify / -Revoke, and the
+# adoption activate -AdoptFrom prepares), its claim at the handed-over root
+# and the adoption's pending record at the target root.
+$HANDOVER_PENDING = 'pending.json'
+$HANDOVER_RECORD_KEYS = 'commit,created_at,current,freeze_sha256,generation,handover_id,kind,manifest,prod_root,schema_version,state_root'
+$HANDOVER_ENTRY_KEYS = 'bytes,path,sha256'
+$CLAIM_KIND = 'gepetto.production-claim'
+$CLAIM_KEYS = 'created_at,handover_id,kind,schema_version,target_prod_root,target_state_root'
+$ADOPTION_KIND = 'gepetto.production-adoption'
+$ADOPTION_KEYS = 'commit,created_at,freeze_record,freeze_sha256,generation,handover_id,kind,manifest,schema_version,source_prod_root,source_state_root'
+$PRODUCTIVE_MARKER_NAME = 'gepetto-productive-state-root.json'
+$PRODUCTIVE_MARKER_KIND = 'gepetto.productive-state-root'
+# Under the state root: what a handover manifest lists besides the productive
+# marker and the generation's generation.json.
+$MANIFEST_OPTIONAL_FILE = 'deployment_targets.yaml'
+$MANIFEST_TREES = @('assessment\inputs', 'assessment\derived', 'release')
+
+function Read-JsonRecord([string]$Path) {
+    <# A JSON object read as data, its strings kept as written (-DateKind
+       String, PowerShell 7.5+: a timestamp stays a string), or $null. #>
+    $dates = if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { @{ DateKind = 'String' } } else { @{} }
+    $doc = try { [System.IO.File]::ReadAllText($Path, $script:UTF8) | ConvertFrom-Json -AsHashtable @dates } catch { $null }
+    if ($doc -isnot [System.Collections.IDictionary]) { return $null }
+    return $doc
+}
+
+function Test-SchemaOne($Value) { return ($Value -is [long] -or $Value -is [int]) -and $Value -eq 1 }
+
+function Test-SamePath([string]$Left, [string]$Right) {
+    return [string]::Equals($Left, $Right, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Get-ProductiveMarkerProblem([string]$StateRoot) {
+    <# Why $StateRoot carries no valid productive marker of its own, or $null:
+       a plain file <state root>\gepetto-productive-state-root.json holding
+       exactly {kind, schema_version 1} (state_root._marker_problem). #>
+    $marker = Join-Path $StateRoot $PRODUCTIVE_MARKER_NAME
+    $attributes = Get-LinkAttributes $marker
+    if ($null -eq $attributes) { return "no productive marker at $marker" }
+    if ($attributes -band ([System.IO.FileAttributes]::Directory -bor [System.IO.FileAttributes]::ReparsePoint)) { return "$marker is not a plain file" }
+    $doc = Read-JsonRecord $marker
+    if ($null -eq $doc -or (@($doc.Keys | Sort-Object) -join ',') -cne 'kind,schema_version' -or
+            $doc['kind'] -cne $PRODUCTIVE_MARKER_KIND -or -not (Test-SchemaOne $doc['schema_version'])) {
+        return "the productive marker $marker is not exactly {kind: $PRODUCTIVE_MARKER_KIND, schema_version: 1}"
+    }
+    return $null
+}
+
+function Confirm-ByPL([string]$Token, [string]$What) {
+    <# The PL types $Token at the console; anything else, an empty line or
+       end of input, is a refusal before any change. #>
+    [Console]::Out.Write("[confirm] type '$Token' to $What (anything else cancels): ")
+    $line = [Console]::In.ReadLine()
+    [Console]::Out.WriteLine()
+    if ($line -cne $Token) { Stop-Refused "not confirmed with '$Token'; nothing was changed" }
+}
+
+function Get-HandoverCurrent([string]$ProdRootFull) {
+    <# `current` as a handover needs it: present, capable of store
+       generations, its generation valid and COMPLETE. #>
+    $current = Get-ReleaseJunction $ProdRootFull 'current'
+    if (-not $current) { Stop-Refused "no current release at $(Join-Path $ProdRootFull 'current'): there is nothing to hand over" }
+    $state = Get-StateRoot $ProdRootFull
+    $side = Get-CutoverSide $ProdRootFull $state $current
+    if (-not $side.Capable) {
+        Stop-Refused "the current release $current is not capable of store generations: a handover hands over a store generation"
+    }
+    $release = Join-Path (Join-Path $ProdRootFull 'releases') $current
+    $problem = Get-GenerationProblem $state $release
+    if ($problem) { Stop-Refused "the store generation of releases\$current is not valid and COMPLETE: $problem" }
+    $manifest = Read-JsonData (Join-Path $release $MANIFEST_NAME)
+    return @{ Current = $current; State = $state; Side = $side; Release = $release; Commit = [string]$manifest['commit'] }
+}
+
+function Get-HandoverFileEntry([string]$StateRoot, [string]$Path) {
+    $relative = [System.IO.Path]::GetRelativePath($StateRoot, $Path).Replace('\', '/')
+    return [ordered]@{ path = $relative; bytes = (Get-Item -LiteralPath $Path -Force).Length; sha256 = (Get-Sha256Hex $Path) }
+}
+
+function Get-HandoverManifest([string]$StateRoot, [string]$Generation) {
+    <# What an adoption copies besides the frozen stores, relative to the
+       state root: the productive marker, the generation's generation.json,
+       deployment_targets.yaml if present, every file under assessment\inputs,
+       assessment\derived and release\ if present. A reparse point refuses. #>
+    $marker = Join-Path $StateRoot $PRODUCTIVE_MARKER_NAME
+    if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { Stop-Refused "no productive marker at ${marker}: the state root is not productive" }
+    $paths = [System.Collections.Generic.List[string]]::new()
+    $paths.Add($marker)
+    $paths.Add((Join-Path (Get-GenerationDir $StateRoot $Generation) $GENERATION_RECORD))
+    $optional = Join-Path $StateRoot $MANIFEST_OPTIONAL_FILE
+    if (Test-Path -LiteralPath $optional -PathType Leaf) { $paths.Add($optional) }
+    foreach ($tree in $MANIFEST_TREES) {
+        $dir = Join-Path $StateRoot $tree
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        if ((Get-Item -LiteralPath $dir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { Stop-Refused "$dir is a reparse point" }
+        foreach ($item in @(Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction Stop)) {
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { Stop-Refused "$($item.FullName) is a reparse point" }
+            if (-not $item.PSIsContainer) { $paths.Add($item.FullName) }
+        }
+    }
+    $entries = @(foreach ($path in $paths) { Get-HandoverFileEntry $StateRoot $path })
+    return @($entries | Sort-Object { $_.path } -CaseSensitive)
+}
+
+function Get-ManifestDifferences([string]$StateRoot, $Manifest, [string]$Generation) {
+    <# The manifest as an exact set at $StateRoot, each difference one line
+       (none: the manifest holds there). Every entry's file present, a plain
+       file with the recorded bytes and sha256; no path listed twice; no
+       entry outside what a manifest lists, and the marker and generation.json
+       listed; under the manifest trees no file it does not list, and
+       deployment_targets.yaml not present unlisted; any reparse point (a
+       listed file, a tree, anything under one) is a difference. #>
+    $out = [System.Collections.Generic.List[string]]::new()
+    $listed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $required = @($PRODUCTIVE_MARKER_NAME, "generations/$Generation/$GENERATION_RECORD")
+    $trees = @($MANIFEST_TREES | ForEach-Object { $_.Replace('\', '/') + '/' })
+    foreach ($entry in $Manifest) {
+        $relative = [string]$entry['path']
+        if (-not $listed.Add($relative)) { $out.Add("${relative}: listed twice"); continue }
+        $inTree = @($trees | Where-Object { $relative.StartsWith($_, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+        if (-not $inTree -and @($required + $MANIFEST_OPTIONAL_FILE | Where-Object { Test-SamePath $_ $relative }).Count -eq 0) {
+            $out.Add("${relative}: not a path a handover manifest lists"); continue
+        }
+        $path = Join-Path $StateRoot $relative.Replace('/', '\')
+        $attributes = Get-LinkAttributes $path
+        if ($null -eq $attributes -or ($attributes -band [System.IO.FileAttributes]::Directory -and -not ($attributes -band [System.IO.FileAttributes]::ReparsePoint))) {
+            $out.Add("${relative}: missing"); continue
+        }
+        if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { $out.Add("${relative}: a reparse point"); continue }
+        $bytes = (Get-Item -LiteralPath $path -Force).Length
+        if ($bytes -ne [long]$entry['bytes']) { $out.Add("${relative}: $bytes bytes, recorded $($entry['bytes'])"); continue }
+        $sha = try { Get-Sha256Hex $path } catch { $null }
+        if ($null -eq $sha) { $out.Add("${relative}: cannot be read"); continue }
+        if ($sha -cne $entry['sha256']) { $out.Add("${relative}: sha256 $sha, recorded $($entry['sha256'])") }
+    }
+    foreach ($name in $required) { if (-not $listed.Contains($name)) { $out.Add("${name}: not listed") } }
+    if (-not $listed.Contains($MANIFEST_OPTIONAL_FILE) -and $null -ne (Get-LinkAttributes (Join-Path $StateRoot $MANIFEST_OPTIONAL_FILE))) {
+        $out.Add("${MANIFEST_OPTIONAL_FILE}: present, not in the manifest")
+    }
+    $options = [System.IO.EnumerationOptions]@{ RecurseSubdirectories = $false; AttributesToSkip = 0; IgnoreInaccessible = $false }
+    foreach ($tree in $MANIFEST_TREES) {
+        $dir = Join-Path $StateRoot $tree
+        $top = $tree.Replace('\', '/')
+        $attributes = Get-LinkAttributes $dir
+        if ($null -eq $attributes) { continue }
+        if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { $out.Add("${top}: a reparse point"); continue }
+        if (-not ($attributes -band [System.IO.FileAttributes]::Directory)) { $out.Add("${top}: not a directory"); continue }
+        $stack = [System.Collections.Generic.Stack[object]]::new()
+        $stack.Push(@($dir, $top))
+        while ($stack.Count -gt 0) {
+            $folder, $prefix = $stack.Pop()
+            try {
+                $children = @([System.IO.DirectoryInfo]::new($folder).EnumerateFileSystemInfos('*', $options))
+            } catch {
+                $out.Add("${prefix}: cannot be listed ($($_.Exception.Message))"); continue
+            }
+            foreach ($child in $children) {
+                $relative = "$prefix/$($child.Name)"
+                if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { $out.Add("${relative}: a reparse point") }
+                elseif ($child.Attributes -band [System.IO.FileAttributes]::Directory) { $stack.Push(@($child.FullName, $relative)) }
+                elseif (-not $listed.Contains($relative)) { $out.Add("${relative}: not in the manifest") }
+            }
+        }
+    }
+    return @($out)
+}
+
+function Read-HandoverRecord([string]$ProdRootFull) {
+    <# The handover record, its shape checked; any defect is a refusal
+       naming the record. #>
+    $path = Get-HandoverRecordPath $ProdRootFull
+    $doc = Read-JsonRecord $path
+    $bad = { param($why) Stop-Refused "the handover record $path is not valid: $why" }
+    if ($null -eq $doc) { & $bad 'unreadable or not a JSON object' }
+    $keys = @($doc.Keys | Sort-Object) -join ','
+    if ($keys -cne $HANDOVER_RECORD_KEYS) { & $bad "keys $keys, expected $HANDOVER_RECORD_KEYS" }
+    if ($doc['kind'] -cne $HANDOVER_KIND) { & $bad "kind $($doc['kind'])" }
+    if (-not (Test-SchemaOne $doc['schema_version'])) { & $bad "schema_version $($doc['schema_version']), expected 1" }
+    foreach ($key in 'handover_id', 'prod_root', 'state_root', 'generation', 'commit', 'current', 'freeze_sha256', 'created_at') {
+        if (-not (Test-Text $doc[$key])) { & $bad "$key is not a non-empty string" }
+    }
+    if ($doc['handover_id'] -cnotmatch $HANDOVER_ID_PATTERN) { & $bad "handover_id $($doc['handover_id'])" }
+    if ($doc['freeze_sha256'] -cnotmatch $HEX64) { & $bad "freeze_sha256 $($doc['freeze_sha256'])" }
+    if (-not (Test-SamePath $doc['prod_root'] $ProdRootFull)) { & $bad "it hands over $($doc['prod_root']), not $ProdRootFull" }
+    if ($doc['manifest'] -isnot [System.Collections.IList]) { & $bad 'manifest is not a list' }
+    foreach ($entry in $doc['manifest']) {
+        if ($entry -isnot [System.Collections.IDictionary] -or (@($entry.Keys | Sort-Object) -join ',') -cne $HANDOVER_ENTRY_KEYS -or
+                -not (Test-Text $entry['path']) -or [System.IO.Path]::IsPathRooted([string]$entry['path']) -or
+                ([string]$entry['path']).Split('/') -contains '..' -or
+                ($entry['bytes'] -isnot [long] -and $entry['bytes'] -isnot [int]) -or [string]$entry['sha256'] -cnotmatch $HEX64) {
+            & $bad 'a manifest entry is not {path relative to the state root, bytes, sha256}'
+        }
+    }
+    return $doc
+}
+
+function Assert-HandoverRecordCurrent([string]$ProdRootFull, $Doc) {
+    <# The one validation handover -Verify and -Revoke share: the record names
+       the present state root, current, generation and commit. Returns
+       Get-HandoverCurrent's answer. #>
+    $record = Get-HandoverRecordPath $ProdRootFull
+    $here = Get-HandoverCurrent $ProdRootFull
+    foreach ($check in @(@('state_root', $here.State), @('current', $here.Current), @('generation', $here.Side.Generation), @('commit', $here.Commit))) {
+        $recorded = [string]$Doc[$check[0]]
+        $same = if ($check[0] -ceq 'state_root') { Test-SamePath $recorded $check[1] } else { $recorded -ceq $check[1] }
+        if (-not $same) { Stop-Refused "the handover record $record names $($check[0]) $recorded, the ProdRoot has $($check[1])" }
+    }
+    return $here
+}
+
+function Get-HandoverClaimPath([string]$ProdRootFull) {
+    return Join-Path (Get-HandoverDir $ProdRootFull) $HANDOVER_CLAIM
+}
+
+function Get-AdoptionRecordPath([string]$ProdRootFull) {
+    return Join-Path (Get-HandoverDir $ProdRootFull) $HANDOVER_PENDING
+}
+
+function Read-HandoverClaim([string]$ProdRootFull) {
+    <# The claim at a handed-over root, or $null when there is none; any
+       defect is a refusal naming the file. #>
+    $path = Get-HandoverClaimPath $ProdRootFull
+    if ($null -eq (Get-LinkAttributes $path)) { return $null }
+    $doc = Read-JsonRecord $path
+    $bad = { param($why) Stop-Refused "the handover claim $path is not valid: $why" }
+    if ($null -eq $doc) { & $bad 'unreadable or not a JSON object' }
+    $keys = @($doc.Keys | Sort-Object) -join ','
+    if ($keys -cne $CLAIM_KEYS) { & $bad "keys $keys, expected $CLAIM_KEYS" }
+    if ($doc['kind'] -cne $CLAIM_KIND) { & $bad "kind $($doc['kind'])" }
+    if (-not (Test-SchemaOne $doc['schema_version'])) { & $bad "schema_version $($doc['schema_version']), expected 1" }
+    foreach ($key in 'handover_id', 'target_prod_root', 'target_state_root', 'created_at') {
+        if (-not (Test-Text $doc[$key])) { & $bad "$key is not a non-empty string" }
+    }
+    if ($doc['handover_id'] -cnotmatch $HANDOVER_ID_PATTERN) { & $bad "handover_id $($doc['handover_id'])" }
+    return $doc
+}
+
+function Read-AdoptionRecord([string]$ProdRootFull) {
+    <# The pending adoption record at a target root, or $null when there is
+       none; any defect is a refusal naming the file. #>
+    $path = Get-AdoptionRecordPath $ProdRootFull
+    if ($null -eq (Get-LinkAttributes $path)) { return $null }
+    $doc = Read-JsonRecord $path
+    $bad = { param($why) Stop-Refused "the pending adoption record $path is not valid: $why" }
+    if ($null -eq $doc) { & $bad 'unreadable or not a JSON object' }
+    $keys = @($doc.Keys | Sort-Object) -join ','
+    if ($keys -cne $ADOPTION_KEYS) { & $bad "keys $keys, expected $ADOPTION_KEYS" }
+    if ($doc['kind'] -cne $ADOPTION_KIND) { & $bad "kind $($doc['kind'])" }
+    if (-not (Test-SchemaOne $doc['schema_version'])) { & $bad "schema_version $($doc['schema_version']), expected 1" }
+    foreach ($key in 'handover_id', 'source_prod_root', 'source_state_root', 'generation', 'commit', 'freeze_sha256', 'freeze_record', 'created_at') {
+        if (-not (Test-Text $doc[$key])) { & $bad "$key is not a non-empty string" }
+    }
+    if ($doc['handover_id'] -cnotmatch $HANDOVER_ID_PATTERN) { & $bad "handover_id $($doc['handover_id'])" }
+    if ($doc['freeze_sha256'] -cnotmatch $HEX64) { & $bad "freeze_sha256 $($doc['freeze_sha256'])" }
+    if ($doc['manifest'] -isnot [System.Collections.IList]) { & $bad 'manifest is not a list' }
+    return $doc
+}
+
 # --------------------------------------------------------------------------- #
 # Resume and thaw of a capable tool tree
 # --------------------------------------------------------------------------- #
