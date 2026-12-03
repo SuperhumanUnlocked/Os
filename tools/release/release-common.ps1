@@ -16,7 +16,9 @@
     * store generations: the capability test, FREEZE of the outgoing
       generation (freeze record v1, the held files, the comparison an
       end before SWITCH reads), retirement, the standalone cut-over,
-      resume and thaw.
+      resume and thaw;
+    * the production handover record (handover.ps1) the resume, thaw and
+      release paths refuse on.
 
     JOURNAL: shape, steps and resume table in README.md ("activate,
     switch-back, resume"). Its key set is closed because sealed releases read
@@ -464,6 +466,23 @@ for name in db_registry.DEFAULT_DB_REGISTRY:
 print(json.dumps(out))
 '@
 
+# FREEZE step 1: every outgoing store folded by the OUTGOING
+# release's own checkpoint_wal (persistence _db, in every release since
+# v1.0.0), on its own interpreter. False for a WAL store SQLite could not
+# fold completely.
+$FOLD_SNIPPET = @'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from Gepetto.persistence import db_registry
+from Gepetto.persistence._db import checkpoint_wal
+out = {}
+for name in db_registry.DEFAULT_DB_REGISTRY:
+    db = Path(db_registry.DEFAULT_DB_REGISTRY[name].db_path)
+    out[name] = {"db": str(db), "folded": bool(checkpoint_wal(db))}
+print(json.dumps(out))
+'@
+
 function Get-ToolRoot {
     return [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 }
@@ -581,6 +600,16 @@ function Invoke-RootPython([string]$Root, [string]$InstanceDir, [string]$Snippet
         [void](Set-ProcessEnvironment $saved)
     }
     return @{ Code = $code; Lines = $lines }
+}
+
+function Invoke-OutgoingPython([string]$Snippet, [string[]]$Arguments) {
+    return Invoke-RootPython $script:OutgoingFull $script:InstanceDir $Snippet $Arguments
+}
+
+function Read-OutgoingJson([string]$What, [string]$Snippet, [string[]]$Arguments) {
+    $answer = Invoke-OutgoingPython $Snippet $Arguments
+    if ($answer.Code -ne 0 -or $answer.Lines.Count -eq 0) { throw "$What failed on the outgoing release (exit $($answer.Code))" }
+    return ($answer.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
 
 function Get-ServicesProblem($Answer) {
@@ -1816,6 +1845,47 @@ function Complete-StandaloneCutover($Context) {
 }
 
 # --------------------------------------------------------------------------- #
+# Production handover (handover.ps1)
+# --------------------------------------------------------------------------- #
+#
+# While release-ops\handover\handover.json exists the ProdRoot is handed over:
+# its current generation stays frozen for an adoption at another root, so
+# nothing here thaws it and no release starts. Only `handover -Revoke` ends
+# the handover. The receipt readers list release-ops\ without recursing, so
+# the handover directory is no receipt.
+
+$HANDOVER_DIR = 'handover'
+$HANDOVER_RECORD = 'handover.json'
+$HANDOVER_CLAIM = 'claim.json'
+$HANDOVER_KIND = 'gepetto.production-handover'
+# The id of a handover, also its freeze record's operation id and its lock's
+# attempt id (New-AttemptId 'handover').
+$HANDOVER_ID_PATTERN = '^[0-9]{8}T[0-9]{6}Z-handover-[0-9a-f]{8}$'
+
+function Get-HandoverDir([string]$ProdRootFull) {
+    return Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) $HANDOVER_DIR
+}
+
+function Get-HandoverRecordPath([string]$ProdRootFull) {
+    return Join-Path (Get-HandoverDir $ProdRootFull) $HANDOVER_RECORD
+}
+
+function Get-HandoverRefusal([string]$ProdRootFull) {
+    <# Why nothing may thaw or release at this ProdRoot, or $null: the
+       handover record exists (any entry under its name counts; an error
+       other than "not found" is thrown, never read as absence). #>
+    $record = Get-HandoverRecordPath $ProdRootFull
+    if ($null -eq (Get-LinkAttributes $record)) { return $null }
+    return ("the production handover record $record exists: this ProdRoot is handed over and its current " +
+        "generation stays frozen; only ``handover -Revoke`` (tools\release\handover.ps1 -Revoke) ends the handover")
+}
+
+function Assert-NoHandover([string]$ProdRootFull) {
+    $refusal = Get-HandoverRefusal $ProdRootFull
+    if ($refusal) { Stop-Refused $refusal }
+}
+
+# --------------------------------------------------------------------------- #
 # Resume and thaw of a capable tool tree
 # --------------------------------------------------------------------------- #
 #
@@ -1918,7 +1988,9 @@ function Assert-ResumeFence([string]$ProdRootFull, $Journal, [string]$LockToken)
 
 function Resolve-ResumedTarget([string]$ProdRootFull, $Journal) {
     <# After a resumed journal: the target is thawed only on the cut-over
-       record of exactly this operation naming the freeze record present. #>
+       record of exactly this operation naming the freeze record present.
+       Refused while the ProdRoot is handed over. #>
+    Assert-NoHandover $ProdRootFull
     $state = Get-StateRoot $ProdRootFull
     $side = Get-CutoverSide $ProdRootFull $state $Journal.target
     $record = Get-FreezeRecordPath $ProdRootFull $side.Generation
@@ -1936,7 +2008,9 @@ function Resolve-FrozenCurrent([string]$ProdRootFull, $Journal) {
        cut-over record of the journal's last completed operation naming the
        present freeze record thaws it; otherwise its frozen integrity decides
        (PROVEN thaws; DIFFER / NOT_PROVEN ask y/n). Each thaw is recorded
-       durably before the freeze record is removed. #>
+       durably before the freeze record is removed. Refused while the
+       ProdRoot is handed over. #>
+    Assert-NoHandover $ProdRootFull
     $current = Get-ReleaseJunction $ProdRootFull 'current'
     if (-not $current) { return }
     $state = Get-StateRoot $ProdRootFull

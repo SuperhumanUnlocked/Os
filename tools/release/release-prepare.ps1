@@ -90,6 +90,8 @@ $work = $null
 try {
     if ($Tag -notmatch $SAFE_NAME) { Stop-Refused "release tag '$Tag' is not a safe release name ($SAFE_NAME)" }
     $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
+    # A handed-over ProdRoot releases nothing: refused before the first write.
+    Assert-NoHandover $prodFull
     $sourceFull = [System.IO.Path]::GetFullPath($Source).TrimEnd('\')
     $script:Git = Resolve-Tool 'git'
 

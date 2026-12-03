@@ -5635,3 +5635,223 @@ class TestEmergencyAttribution:
             first.kill()
             first.wait(timeout=30)
         assert prod.junctions() == ("r2", "r1")
+
+
+# --------------------------------------------------------------------------- #
+# Production handover (handover.ps1)
+# --------------------------------------------------------------------------- #
+
+_HANDOVER_OPERATION = "20261203T000000Z-handover-0a1b2c3d"
+
+
+def _handover_tool(prod: Prod, temp: Path, answers: str, *args: str) -> subprocess.CompletedProcess:
+    """handover.ps1 of the capable tool checkout, the PL's typed answers on stdin."""
+    script = prod.tools / "tools" / "release" / "handover.ps1"
+    temp.mkdir(parents=True, exist_ok=True)
+    return subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script),
+                           *args, "-ProdRoot", str(prod.root)], input=answers, capture_output=True, text=True,
+                          env=child_env(temp), timeout=600, creationflags=NO_WINDOW)
+
+
+def _handover_dir(prod: Prod) -> Path:
+    return prod.root / "release-ops" / "handover"
+
+
+def _handed_over(prod: Prod, temp: Path) -> dict:
+    """r2 current (r1 previous, left by the product), handed over: returns the
+    handover record."""
+    result = _handover_tool(prod, temp, "handover r2\n")
+    assert result.returncode == EXIT_OK, result.stdout + result.stderr
+    return json.loads((_handover_dir(prod) / "handover.json").read_text(encoding="utf-8"))
+
+
+def _on_r2(prod: Prod) -> None:
+    prod.link("current", "r2")
+    prod.link("previous", "r1")
+
+
+class TestProductionHandover:
+    """handover.ps1 freezes the current generation for an adoption elsewhere
+    without moving `current`; while its record exists nothing thaws or
+    releases; -Verify proves the frozen state read-only; -Revoke ends it."""
+
+    @_on_capable_releases(current="r2")
+    def test_a_handover_freezes_current_in_place_and_records_what_an_adoption_copies(self, prod, tmp_path):
+        _on_r2(prod)
+        write(prod.state / "deployment_targets.yaml", "targets: []\n")
+        write(prod.state / "assessment" / "inputs" / "suite" / "a.json", "{}")
+        write(prod.state / "release" / "note.txt", "kept")
+        frozen_before = _frozen_names(prod)
+        doc = _handed_over(prod, tmp_path / "hand")
+
+        freeze = prod.root / "release-ops" / "generation-frozen" / "r2.json"
+        manifest = json.loads((prod.root / "releases" / "r2" / "release.json").read_text(encoding="utf-8"))
+        assert {k: doc[k] for k in ("kind", "schema_version", "generation", "current", "commit")} == {
+            "kind": "gepetto.production-handover", "schema_version": 1, "generation": "r2", "current": "r2",
+            "commit": manifest["commit"]}
+        assert Path(doc["prod_root"]) == prod.root and Path(doc["state_root"]) == prod.state
+        assert re.fullmatch(r"\d{8}T\d{6}Z-handover-[0-9a-f]{8}", doc["handover_id"])
+        assert doc["freeze_sha256"] == hashlib.sha256(freeze.read_bytes()).hexdigest()
+        record = json.loads(freeze.read_text(encoding="utf-8"))
+        assert (record["operation"], record["complete"]) == ({"kind": "cutover", "id": doc["handover_id"]}, True)
+        listed = {entry["path"]: entry for entry in doc["manifest"]}
+        assert sorted(listed) == ["assessment/inputs/suite/a.json", "deployment_targets.yaml",
+                                  "generations/r2/generation.json", sr.PRODUCTIVE_MARKER_NAME, "release/note.txt"]
+        for path, entry in listed.items():
+            data = (prod.state / path).read_bytes()
+            assert (entry["bytes"], entry["sha256"]) == (len(data), hashlib.sha256(data).hexdigest()), path
+        assert prod.junctions() == ("r2", "r1") and not prod.journal.exists() and not prod.release_lock.exists()
+        assert _frozen_names(prod) == sorted([*frozen_before, "r2.json"])
+        assert _admits(prod, "r2", tmp_path / "opens")["refused"] == sr.GENERATION_FROZEN
+
+        before = (_tree_bytes(prod.root / "release-ops"), _tree_bytes(prod.state / "generations" / "r2"))
+        verified = _handover_tool(prod, tmp_path / "verify", "", "-Verify")
+        assert verified.returncode == EXIT_OK, verified.stdout + verified.stderr
+        assert f"[verify] PASS: handover {doc['handover_id']} of releases\\r2, generation r2" in verified.stdout
+        assert (_tree_bytes(prod.root / "release-ops"), _tree_bytes(prod.state / "generations" / "r2")) == before
+        assert not prod.release_lock.exists()
+
+    @pytest.mark.parametrize("case, named", [
+        ("no-current", "no current release at "),
+        ("pending-journal", "a handover never finishes a cut-over"),
+        ("already-frozen", "the current store generation r2 is already frozen"),
+        ("record-present", "this ProdRoot is already handed over"),
+        ("fence", "services are running: listener on port "),
+        ("not-folded", "store could not be folded completely"),
+    ])
+    @_on_capable_releases(current="r2")
+    def test_a_handover_that_cannot_hold_refuses_and_changes_nothing(self, prod, tmp_path, case, named):
+        _on_r2(prod)
+        record = _handover_dir(prod) / "handover.json"
+        if case == "no-current":
+            prod.link("current", None)
+        elif case == "pending-journal":
+            prod.write_journal(op="activate", target="r2", old_current="r1", step="previous_done")
+        elif case == "already-frozen":
+            write(prod.root / "release-ops" / "generation-frozen" / "r2.json", "{}")
+        elif case == "record-present":
+            write(record, "{}")
+        elif case == "not-folded":
+            db = prod.root / "releases" / "r2" / "Gepetto" / "persistence" / "_db.py"
+            db.write_bytes(db.read_bytes() + b"\n\ndef checkpoint_wal(db_path):\n    return False\n")
+        before = (prod.junctions(), _frozen_names(prod), record.read_bytes() if record.exists() else None,
+                  prod.journal.read_bytes() if prod.journal.exists() else None)
+        if case == "fence":
+            with _listening(prod.ports["router"]):
+                result = _handover_tool(prod, tmp_path / "hand", "handover r2\n")
+        else:
+            result = _handover_tool(prod, tmp_path / "hand", "handover r2\n")
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert named in result.stderr, result.stderr
+        assert "[freeze] r2 (" not in result.stdout
+        assert (prod.junctions(), _frozen_names(prod), record.read_bytes() if record.exists() else None,
+                prod.journal.read_bytes() if prod.journal.exists() else None) == before
+        assert not prod.release_lock.exists()
+
+    @_on_capable_releases(current="r2")
+    def test_verify_passes_only_on_the_unchanged_frozen_state_under_its_own_lock(self, prod, tmp_path):
+        """A caller's lock (this process stands in for AP-2b's tool, the
+        parent of handover.ps1) is used, never released; a foreign token is
+        refused. A changed manifest file and a changed store file refuse."""
+        _on_r2(prod)
+        write(prod.state / "assessment" / "derived" / "d.json", "{}")
+        _handed_over(prod, tmp_path / "hand")
+        lock = _flow_lock(prod, token="a" * 32)
+        own = _handover_tool(prod, tmp_path / "own", "", "-Verify", "-ReleaseLock", "a" * 32)
+        assert own.returncode == EXIT_OK, own.stdout + own.stderr
+        foreign = _handover_tool(prod, tmp_path / "foreign", "", "-Verify", "-ReleaseLock", "b" * 32)
+        assert foreign.returncode == EXIT_REFUSED, foreign.stdout + foreign.stderr
+        assert "a release operation holds " in foreign.stderr
+        assert prod.release_lock.read_bytes() == lock, "the caller's lock is never taken over or removed"
+        prod.release_lock.unlink()
+
+        derived = prod.state / "assessment" / "derived" / "d.json"
+        derived.write_text('{"changed": true}', encoding="utf-8")
+        changed = _handover_tool(prod, tmp_path / "manifest", "", "-Verify")
+        assert changed.returncode == EXIT_REFUSED, changed.stdout + changed.stderr
+        assert "the handover manifest differs: assessment/derived/d.json: " in changed.stderr
+        derived.write_text("{}", encoding="utf-8")
+
+        registry = prod.state / "generations" / "r2" / "registry" / db_file_name("registry")
+        with registry.open("ab") as handle:
+            handle.write(b"changed")
+        store = _handover_tool(prod, tmp_path / "store", "", "-Verify")
+        assert store.returncode == EXIT_REFUSED, store.stdout + store.stderr
+        assert "the frozen integrity of r2 is DIFFER: registry/registry.db: " in store.stderr
+        assert not prod.release_lock.exists()
+
+    @_on_capable_releases(current="r2")
+    def test_revoke_thaws_and_archives_only_what_the_handover_left(self, prod, tmp_path):
+        """Refused while claimed and on DIFFER (no question); then (a) record
+        and PROVEN freeze: thaw record first, record archived; (c) record
+        without its freeze: archived only; (b) an incomplete handover freeze
+        without a record: thawed only."""
+        _on_r2(prod)
+        freeze = prod.root / "release-ops" / "generation-frozen" / "r2.json"
+        doc = _handed_over(prod, tmp_path / "hand")
+        record = _handover_dir(prod) / "handover.json"
+        kept = (record.read_bytes(), freeze.read_bytes())
+
+        claim = _handover_dir(prod) / "claim.json"
+        write(claim, "{}")
+        claimed = _handover_tool(prod, tmp_path / "claimed", "revoke r2\n", "-Revoke")
+        assert claimed.returncode == EXIT_REFUSED and "the handover is claimed" in claimed.stderr, claimed.stderr
+        claim.unlink()
+        registry = prod.state / "generations" / "r2" / "registry" / db_file_name("registry")
+        original = registry.read_bytes()
+        registry.write_bytes(original + b"changed")
+        differ = _handover_tool(prod, tmp_path / "differ", "revoke r2\n", "-Revoke")
+        assert differ.returncode == EXIT_REFUSED and "the frozen integrity of r2 is DIFFER" in differ.stderr, differ.stderr
+        assert "[confirm]" not in differ.stdout and "y/yes" not in differ.stdout
+        assert (record.read_bytes(), freeze.read_bytes()) == kept and not _thaw_records(prod)
+        registry.write_bytes(original)
+
+        revoked = _handover_tool(prod, tmp_path / "a", "revoke r2\n", "-Revoke")
+        assert revoked.returncode == EXIT_OK, revoked.stdout + revoked.stderr
+        archived = _handover_dir(prod) / "archive" / f"{doc['handover_id']}-revoked.json"
+        assert archived.read_bytes() == kept[0] and not record.exists() and not freeze.exists()
+        [thaw] = _thaw_records(prod)
+        assert (thaw["generation"], thaw["freeze_sha256"]) == ("r2", doc["freeze_sha256"])
+        assert prod.junctions() == ("r2", "r1") and not prod.journal.exists()
+
+        second = _handed_over(prod, tmp_path / "hand2")
+        freeze.unlink()
+        only = _handover_tool(prod, tmp_path / "c", "revoke r2\n", "-Revoke")
+        assert only.returncode == EXIT_OK, only.stdout + only.stderr
+        assert (_handover_dir(prod) / "archive" / f"{second['handover_id']}-revoked.json").exists()
+        assert not record.exists() and len(_thaw_records(prod)) == 1
+
+        write(freeze, json.dumps({"kind": "gepetto.generation-freeze", "schema_version": 1, "generation": "r2",
+                                  "operation": {"kind": "cutover", "id": _HANDOVER_OPERATION},
+                                  "frozen_at": "2026-12-03T00:00:00.000Z", "complete": False, "files": []}))
+        incomplete = _handover_tool(prod, tmp_path / "b", "revoke r2\n", "-Revoke")
+        assert incomplete.returncode == EXIT_OK, incomplete.stdout + incomplete.stderr
+        assert not freeze.exists() and _thaw_records(prod)[-1]["generation"] == "r2"
+        assert not prod.release_lock.exists()
+
+    @_on_capable_releases(current="r2")
+    def test_a_handed_over_prod_root_neither_thaws_nor_releases_nor_cuts_over(self, prod, tmp_path):
+        _on_r2(prod)
+        _handed_over(prod, tmp_path / "hand")
+        freeze = prod.root / "release-ops" / "generation-frozen" / "r2.json"
+        kept = freeze.read_bytes()
+        for name, script, args in (("activate-resume", ACTIVATE, ("-Resume",)),
+                                   ("switch-back-resume", SWITCH_BACK, ("-Resume",))):
+            result = prod.run(script, *args)
+            assert result.returncode == EXIT_REFUSED, (name, result.stdout + result.stderr)
+            assert "the production handover record " in result.stderr and "handover -Revoke" in result.stderr, name
+            assert freeze.read_bytes() == kept and not _thaw_records(prod), name
+        temp = tmp_path / "release"
+        prepare = prod.tools / "tools" / "release" / "release-prepare.ps1"
+        released = run_script(prepare, temp, "-Tag", "v9.9.9", "-Source", str(prod.root), "-ProdRoot", str(prod.root))
+        assert released.returncode == EXIT_REFUSED, released.stdout + released.stderr
+        assert "release: refused: the production handover record " in released.stderr
+        assert not list(temp.glob("gepetto-release-prepare-*")), "refused before the first write"
+        for name, script, args in (("activate", ACTIVATE, ("-Tag", "r1")), ("switch-back", SWITCH_BACK, ())):
+            result = prod.run(script, *args)
+            assert result.returncode == EXIT_REFUSED, (name, result.stdout + result.stderr)
+            assert ("the generation being left, r2, cannot be frozen: the outgoing generation r2 is already "
+                    "frozen") in result.stderr, name
+            assert freeze.read_bytes() == kept, name
+        assert prod.junctions() == ("r2", "r1") and not prod.journal.exists()
+        assert (_handover_dir(prod) / "handover.json").exists()
