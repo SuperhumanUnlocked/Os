@@ -31,8 +31,11 @@ differently:
 **Fail-closed on the release root.** A remote mutation happens only when
 `is_production_root()` says this code runs from a materialized release (a
 valid, non-rehearsal `release.json` beside it, no `.git` at or above it, the release its
-ProdRoot's `current` names, the state root outside it). Nothing overrides
-it: `--allow-dev-root` is accepted and has no effect. A
+ProdRoot's `current` names, the state root outside it) AND
+`productive_root_problem()` finds its configured state root an existing
+directory with a valid marker of its own -- the deploy gate's rule, so a
+`--db` outside the state root cannot reach a device from an unmarked root.
+Nothing overrides it: `--allow-dev-root` is accepted and has no effect. A
 dev lane holds test rows; without this gate, running the suite could deploy
 them to a real device.
 
@@ -153,33 +156,67 @@ NOT_PRODUCTION_DETAIL = (
 )
 
 
+# BL-203 F203-08: the active production release whose configured state root is
+# absent, unmarked or carries an invalid marker. The spelling of
+# `state_root.UNMARKED_PRODUCTION_ROOT` and of the deploy gate
+# (`device_agents/deploy/binding.production_refusal`), held here as a literal.
+UNMARKED_PRODUCTION_ROOT = "UNMARKED_PRODUCTION_ROOT"
+
+
 def production_refusal(is_production: Optional[Callable[[], bool]] = None) -> Optional[str]:
     """D1 at an entry: ``None`` when this code may mutate a device, else why not.
 
-    The one predicate is `persistence.state_root.is_production_root`, imported
-    at the call so importing this module resolves nothing; `is_production` is
-    the test seam the per-leg check already had. Asked FIRST by every entry,
-    before a binding read, a store open or an Agent call.
+    Two questions, in order, the deploy gate's own: is this code the active
+    production release (`persistence.state_root.is_production_root`; refusal
+    `NOT_PRODUCTION_DETAIL`), and may it use its configured state root
+    (`state_root.productive_root_problem`; refusal
+    ``UNMARKED_PRODUCTION_ROOT: <problem>``, a check that raises refusing
+    too). Without the second, `--db` outside the state root and a binding file
+    in an unmarked root still reached a device and its deploy lock.
+
+    Both are imported at the call so importing this module resolves nothing;
+    `is_production` is the test seam the per-leg check already had and
+    replaces the first question only. Asked FIRST by every entry, before a
+    binding read, a store open or an Agent call. Nothing overrides it.
     """
-    if is_production is None:
-        from Gepetto.persistence.state_root import is_production_root as is_production
-    return None if is_production() else NOT_PRODUCTION_DETAIL
+    from Gepetto.persistence.state_root import (
+        is_production_root,
+        productive_root_problem,
+    )
+
+    if not (is_production or is_production_root)():
+        return NOT_PRODUCTION_DETAIL
+    try:
+        problem = productive_root_problem()
+    except Exception as exc:  # noqa: BLE001 - a failed check refuses, never deploys
+        problem = f"the state root check failed ({type(exc).__name__}: {exc})"
+    if problem is None:
+        return None
+    return (
+        f"{UNMARKED_PRODUCTION_ROOT}: {problem}; refusing to mutate a device "
+        "-- nothing overrides this"
+    )
 
 
-def not_production_sync(clients: Any = ()) -> ProfileSyncResult:
+def not_production_sync(clients: Any = (), detail: Optional[str] = None) -> ProfileSyncResult:
     """The run a D1 refusal reports: every named client NOT_PRODUCTION_ROOT.
 
-    The leg status and its degrading class are the ones `reconcile_client`
-    has always returned, so the CLI exits 2 and the boot campaign stays
-    tolerant (a warning, never a failed start). No client universe is
-    computed -- that would need the binding file and the Registry -- so the
-    operator CLI names none and says so in the message.
+    `detail` is the refusal `production_refusal` returned; left out (the
+    operator CLI, which only tests it for None), it is asked again with the
+    real predicates. Both refusals keep the leg status and degrading class
+    `reconcile_client` has always returned -- the guard held, nothing was
+    deployed -- so the CLI exits 2 and the boot campaign stays tolerant (a
+    warning, never a failed start); the detail says which rule refused. No
+    client universe is computed -- that would need the binding file and the
+    Registry -- so the operator CLI names none and says so in the message.
     """
+    if detail is None:
+        detail = production_refusal() or NOT_PRODUCTION_DETAIL
     results = tuple(
         ClientSyncResult(
             client_id=client_id,
             status=ClientSyncStatus.NOT_PRODUCTION_ROOT,
-            detail=NOT_PRODUCTION_DETAIL,
+            detail=detail,
         )
         for client_id in sorted(clients)
     )
@@ -188,7 +225,7 @@ def not_production_sync(clients: Any = ()) -> ProfileSyncResult:
         per_client={r.client_id: r.status for r in results},
         message=(
             f"{ProfileSyncStatus.DEGRADED.value}: "
-            f"{ClientSyncStatus.NOT_PRODUCTION_ROOT.value}: {NOT_PRODUCTION_DETAIL}; "
+            f"{ClientSyncStatus.NOT_PRODUCTION_ROOT.value}: {detail}; "
             "no binding read, no Registry opened, no device contacted"
         ),
         clients=results,
@@ -312,12 +349,9 @@ def reconcile_client(
     # half-registered emitter table — which would have produced a bundle that
     # silently omitted a whole runtime family and still looked complete.
     from Gepetto.EC.registry.generator import generate_client_release
-    from Gepetto.persistence.state_root import is_production_root
 
     if deploy is None:
         from Gepetto.EC.device_agents.deploy.ops import deploy_profiles as deploy
-    if is_production is None:
-        is_production = is_production_root
 
     rows = _client_rows(store, client_id)
     profile_ids = tuple(row.runtime_profile_id for row in rows)
@@ -371,13 +405,14 @@ def reconcile_client(
                 detail="no deployment binding configured for this client",
             )
 
-        if not is_production():
+        refusal = production_refusal(is_production)
+        if refusal is not None:
             return ClientSyncResult(
                 client_id=client_id,
                 status=ClientSyncStatus.NOT_PRODUCTION_ROOT,
                 profile_bundle_id=release.profile_bundle_id,
                 profile_ids=profile_ids,
-                detail=NOT_PRODUCTION_DETAIL,
+                detail=refusal,
             )
 
         outcome = deploy(binding, release_dir, budget=budget)
@@ -594,8 +629,9 @@ def make_reconcile_hook(
             )
         # D1 before the binding file is read: the write is committed, and a
         # host that may not mutate a device reports so for every target.
-        if production_refusal(is_production) is not None:
-            return not_production_sync(targets)
+        refusal = production_refusal(is_production)
+        if refusal is not None:
+            return not_production_sync(targets, refusal)
         try:
             return reconcile_all(
                 store=store,
@@ -699,8 +735,9 @@ def reconcile_client_bundle(
     read or the Registry opened -- the same leg a bound client already got
     from `reconcile_client`, so no caller sees a new vocabulary.
     """
-    if production_refusal() is not None:
-        return ClientBundleOutcome(client_id=client_id, sync=not_production_sync({client_id}))
+    refusal = production_refusal()
+    if refusal is not None:
+        return ClientBundleOutcome(client_id=client_id, sync=not_production_sync({client_id}, refusal))
 
     from Gepetto.EC.device_agents.deploy.binding import BindingError
     from Gepetto.EC.registry.store import RegistryStore

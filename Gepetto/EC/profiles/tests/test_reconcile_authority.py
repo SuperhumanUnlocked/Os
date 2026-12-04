@@ -307,3 +307,86 @@ class TestTheWriteHookCarriesTheTypedStatus:
 
         assert deploy.calls == [CLIENT]
         assert result.per_client == {CLIENT: ClientSyncStatus.ACTIVATED}
+
+
+# =====================================================================
+# The state root rule at production (BL-203 F-c)
+# =====================================================================
+
+class TestProductionNeedsAnAdmittedStateRoot:
+
+    @pytest.mark.parametrize("shape, refusal", [
+        ("absent", "does not exist"),
+        ("unmarked", "of its own"),
+        ("invalid", "is invalid"),
+        ("valid", None),
+    ])
+    def test_production_needs_an_admitted_state_root(
+        self, store, tmp_path, monkeypatch, capsys, shape, refusal
+    ):
+        """BL-203 F-c: the active production release reconciles only from a
+        state root that exists and carries a valid marker of its own -- the
+        deploy gate's rule. Refused: the operator CLI with `--db` outside the
+        state root (the F-c path) answers exit 2, DEGRADED -- what the boot
+        campaign takes as a warning -- with nothing read; the write hook
+        reports every target without calling the binding loader. Valid: the
+        gate passes and the hook goes on to the loader."""
+        import _winapi
+        import json
+
+        from Gepetto.EC.profiles import reconcile as reconcile_mod
+        from Gepetto.persistence import state_root
+
+        prod, state = tmp_path / "prod", tmp_path / "prod-state"
+        release = prod / "releases" / "r1"
+        release.mkdir(parents=True)
+        digest = "sha256:" + "a" * 64
+        (release / "release.json").write_text(json.dumps({
+            "schema_version": 1, "tag": "v2026.12.04", "commit": "0" * 40,
+            "source_digest": digest, "tree_digest": digest, "lock_digest": digest,
+            "python": "3.12.7", "uv_version": "0.9.0", "materializer_version": "1",
+            "caddy": {"version": "2.8.4", "sha256": "d" * 64}, "venv_digest": digest,
+            "rehearsal": False, "materialized_at": "2026-12-04T00:00:00Z",
+        }), encoding="utf-8")
+        _winapi.CreateJunction(str(release), str(prod / "current"))
+        monkeypatch.setattr(state_root, "_code_root", lambda: prod / "current")
+        monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+        if shape != "absent":
+            state.mkdir()
+        if shape in ("invalid", "valid"):
+            (state / state_root.PRODUCTIVE_MARKER_NAME).write_text(
+                "{not json" if shape == "invalid"
+                else '{"kind": "gepetto.productive-state-root", "schema_version": 1}',
+                encoding="utf-8")
+        assert state_root.is_production_root()
+        assert reconcile_mod.UNMARKED_PRODUCTION_ROOT == state_root.UNMARKED_PRODUCTION_ROOT
+
+        got = reconcile_mod.production_refusal()
+        loaded: list[bool] = []
+        hook = make_reconcile_hook(
+            store=store, bindings_loader=lambda: loaded.append(True) or {},
+            deploy=_FakeDeploy(), is_authoritative=lambda: True,
+        )
+        result = hook(_change())
+        if refusal is None:
+            assert got is None and loaded == [True]
+            return
+        assert got.startswith(f"{reconcile_mod.UNMARKED_PRODUCTION_ROOT}: ")
+        assert refusal in got and str(state) in got
+        assert loaded == [] and result.status is ProfileSyncStatus.DEGRADED
+        assert result.per_client == {CLIENT: ClientSyncStatus.NOT_PRODUCTION_ROOT}
+        assert result.clients[0].detail == got
+
+        def tripwire(*_a, **_k):
+            raise AssertionError("reached past the D1 gate")
+
+        monkeypatch.setattr(cli, "load_bindings_or_empty", tripwire)
+        monkeypatch.setattr(cli, "reconcile_all", tripwire)
+        monkeypatch.setattr("Gepetto.EC.registry.store.RegistryStore", tripwire)
+        capsys.readouterr()
+        code = cli.main(["--db", str(tmp_path / "elsewhere.db"), "reconcile", "--all", "--json"])
+        assert code == cli.EXIT_DEGRADED
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == "DEGRADED" and payload["clients"] == []
+        assert got in payload["message"]
+        assert not (shape == "absent" and state.exists())
