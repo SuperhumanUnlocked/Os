@@ -64,6 +64,10 @@ MAX_LISTED = 64
 #: Directory entries looked at per location, and receipts read (newest first).
 MAX_SCANNED = 10_000
 MAX_RECEIPTS = 64
+#: The release tools' cut-over and thaw records share release-ops with the
+#: receipts but are none (release-common.ps1 Get-ReceiptFiles skips them too):
+#: neither read nor counted, nor do they take a receipt's place in the window.
+_NOT_RECEIPTS = ("cutover-", "thaw-")
 #: A record larger than this is not read (``unreadable``).
 MAX_RECORD_BYTES = 1 << 20
 
@@ -364,7 +368,8 @@ def _receipts(binding: Any, role: str, store: Path, foreign: list[ForeignArtifac
     directory = prod / _admission.RECEIPT_DIR
     try:
         names = sorted((e.name for e in os.scandir(directory)
-                        if e.name.lower().endswith(".json") and e.is_file(follow_symlinks=False)), reverse=True)
+                        if e.name.lower().endswith(".json") and not e.name.lower().startswith(_NOT_RECEIPTS)
+                        and e.is_file(follow_symlinks=False)), reverse=True)
     except FileNotFoundError:
         return {}, ReceiptEvidence("absent", 0, (), ())
     except OSError as error:
