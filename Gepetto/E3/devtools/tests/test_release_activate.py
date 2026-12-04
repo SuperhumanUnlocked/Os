@@ -5993,6 +5993,7 @@ def _prepared_by_hand(target: Target, record: dict) -> None:
     write(target.pending, json.dumps({
         "kind": "gepetto.production-adoption", "schema_version": 1, "handover_id": hid,
         "source_prod_root": str(prod.root), "source_state_root": str(prod.state),
+        "target_prod_root": str(target.root), "target_state_root": str(target.state),
         **{k: record[k] for k in ("generation", "commit", "freeze_sha256")},
         "freeze_record": freeze.read_bytes().decode("utf-8"), "manifest": record["manifest"], "created_at": _stamp()}))
 
@@ -6107,6 +6108,7 @@ class TestProductionAdoption:
         pending = json.loads(target.pending.read_text(encoding="utf-8"))
         assert (pending["kind"], pending["schema_version"], pending["handover_id"]) == ("gepetto.production-adoption", 1, hid)
         assert Path(pending["source_prod_root"]) == prod.root and Path(pending["source_state_root"]) == prod.state
+        assert Path(pending["target_prod_root"]) == target.root and Path(pending["target_state_root"]) == target.state
         assert {k: pending[k] for k in ("generation", "commit", "freeze_sha256", "manifest")} == {
             k: record[k] for k in ("generation", "commit", "freeze_sha256", "manifest")}
         assert pending["freeze_record"] == freeze.read_bytes().decode("utf-8")
@@ -6424,9 +6426,11 @@ class TestProductionAdoption:
     def test_a_full_adoption_denies_a_and_sa_and_switches_x_through_the_first_cutover(self, prod, tmp_path, unseal_after):
         """#1-#14 in one run: A and SA denied to this account (every attempt
         on both roots and the critical paths), then `current` at X through
-        the first-cut-over branch with the cut-over record naming A; after a
-        restore from the archived backup A is exactly as handed over and
-        claimed, no lock left."""
+        the first-cut-over branch with the cut-over record naming A. -Resume
+        after the journal is done finishes an archiving left part-way (both
+        files left, or the pending record alone), which a plain re-run
+        refuses. After a restore from the archived backup A is exactly as
+        handed over and claimed, no lock left."""
         target, record = _adoptable(prod, tmp_path)
         unseal_after.extend([prod.root, prod.state])
         hid = record["handover_id"]
@@ -6443,6 +6447,20 @@ class TestProductionAdoption:
 
         again = target.adopt(tmp_path / "again", "", "-Resume")
         assert again.returncode == EXIT_OK and "nothing left to finish" in again.stdout, again.stdout + again.stderr
+
+        # The journal done, the archiving not (both files at their place; the
+        # backup archived, the pending record not): only -Resume finishes.
+        live = {"pending": target.pending, "access-backup": _backup(target)}
+        for case, back in (("both-live", ("pending", "access-backup")), ("backup-archived", ("pending",))):
+            for what in back:
+                _archived(target, hid, what).rename(live[what])
+            plain = target.adopt(tmp_path / f"plain-{case}", f"adopt {hid}\n")
+            assert plain.returncode == EXIT_REFUSED and "is past its commit point" in plain.stderr, (case, plain.stderr)
+            assert all(live[what].exists() for what in back) and "[confirm]" not in plain.stdout, case
+            resumed = target.adopt(tmp_path / f"resume-{case}", "", "-Resume")
+            self._assert_adopted(target, record, resumed)
+            assert "(already written)" in resumed.stdout and "[confirm]" not in resumed.stdout, case
+            assert sum(line.startswith("[archive] ") for line in resumed.stdout.splitlines()) == len(back), case
 
         restored = _rc(prod, f"Restore-Access '{_ps(_archived(target, hid, 'access-backup'))}'")
         assert restored["State"] == "PASS"
@@ -6470,7 +6488,7 @@ class TestProductionAdoption:
         pending = target.pending.read_bytes()
         partial = target.adopt(tmp_path / "partial", f"adopt {hid}\n")
         assert partial.returncode == EXIT_REFUSED, partial.stdout + partial.stderr
-        assert "is incomplete (" in partial.stderr and "only -Cancel ends it" in partial.stderr
+        assert "is incomplete or was never started (PARTIAL: " in partial.stderr and "only -Cancel ends it" in partial.stderr
         assert "[confirm]" not in partial.stdout and target.pending.read_bytes() == pending
         assert not (target.root / "activation.json").exists() and not (target.root / "release.lock").exists()
 
@@ -6495,15 +6513,15 @@ class TestProductionAdoption:
         assert revoked.returncode == EXIT_OK, revoked.stdout + revoked.stderr
 
     @_on_capable_releases(current="r2")
-    def test_a_pending_record_that_differs_and_access_changed_after_the_backup_refuse_before_any_denial(
-            self, prod, tmp_path, unseal_after):
+    def test_a_pending_record_that_differs_or_names_another_target_refuses_before_anything(self, prod, tmp_path):
         """A2: a present pending record unequal in one field to what this run
-        writes refuses at #4. #11: a rule added at A after the backup (#10)
-        refuses before the Deny -- nothing denied. Failure mechanism: a Deny
-        and a later restore against a backup that no longer describes A
-        would leave A's access different from what was handed over."""
+        writes refuses at #4. Item 1: the record keeps the X and Y the PL
+        confirmed; a run (#4, and -Resume past the commit point) whose X or Y
+        is physically another directory refuses, one that reaches them
+        through a junction passes. Failure mechanism: once A is denied its
+        claim is unreadable, and a changed instance file would switch the
+        adoption to a Y the PL never confirmed."""
         target, record = _adoptable(prod, tmp_path)
-        unseal_after.extend([prod.root, prod.state])
         hid = record["handover_id"]
         _prepared_by_hand(target, record)
         kept = target.pending.read_bytes()
@@ -6516,25 +6534,93 @@ class TestProductionAdoption:
         target.pending.write_bytes(kept)
         _refused_unwritten(target, differs, before, "differs from what this adoption writes: freeze_record;", "a2")
 
-        _backed_up_by_hand(target, record)
-        drift = prod.root / "drift.txt"
-        write(drift, "d")
-        _rc(prod, f"$f = [System.IO.FileInfo]::new('{_ps(drift)}'); $a = [System.IO.FileSystemAclExtensions]::GetAccessControl($f); "
+        y2, x2, alias = tmp_path / "y2", tmp_path / "x2", tmp_path / "y-alias"
+        y2.mkdir()
+        x2.mkdir()
+        _junction(alias, target.state)
+
+        def bound(**fields) -> None:
+            target.pending.write_text(json.dumps(json.loads(kept) | fields), encoding="utf-8")
+
+        journal = target.root / "activation.json"
+        cases = [
+            ("other-y", {"target_state_root": str(y2)}, (), f"target_state_root {y2} is not this run's Y "),
+            ("other-x", {"target_prod_root": str(x2)}, (), f"target_prod_root {x2} is not this run's X "),
+            ("resume-other-y", {"target_state_root": str(y2)}, ("-Resume",), f"target_state_root {y2} is not this run's Y "),
+        ]
+        for case, fields, args, named in cases:
+            bound(**fields)
+            if args:
+                write(journal, json.dumps({"op": "activate", "target": "r2", "old_current": None, "step": "intent",
+                                           "started_at": _stamp(), "updated_at": _stamp()}))
+            during = target.untouched()
+            result = target.adopt(tmp_path / case, f"adopt {hid}\n", *args)
+            assert target.untouched() == during, case
+            assert "was written for another target: " in result.stderr, (case, result.stderr)
+            target.pending.write_bytes(kept)
+            if args:
+                journal.unlink()
+            _refused_unwritten(target, result, before, named, case)
+
+        bound(target_state_root=str(alias))
+        aliased = target.adopt(tmp_path / "aliased", "", "-CheckOnly")
+        assert aliased.returncode == EXIT_OK and "CHECK PASSED" in aliased.stdout, aliased.stdout + aliased.stderr
+        target.pending.write_bytes(kept)
+        assert target.untouched() == before and target.no_locks()
+
+    @_on_capable_releases(current="r2")
+    def test_a_recorded_backup_on_a_sealed_undenied_a_refuses_naming_cancel_and_writes_nothing_into_a(
+            self, prod, tmp_path, unseal_after):
+        """Item 4: pending.json names an access backup and A was never denied
+        (a run stopped between #10 and #11). A's release tree carries the
+        seal, so the undenied A reads PARTIAL; the re-run refuses and names
+        -Cancel, and its access check writes nothing into A or SA (no create
+        attempt in a directory whose listing is open, no probe left). The
+        cancel restores the recorded state: A is handed over again. Failure
+        mechanism: a re-run that ran again from #1 over a recorded backup, or
+        took the sealed undenied A for a denial of its own, or probed A by
+        writing into it."""
+        target, record = _adoptable(prod, tmp_path)
+        unseal_after.extend([prod.root, prod.state])
+        hid = record["handover_id"]
+        release = prod.root / "releases" / "r2"
+        _rc(prod, f"$d = [System.IO.DirectoryInfo]::new('{_ps(release)}'); "
+                  "$a = [System.IO.FileSystemAclExtensions]::GetAccessControl($d); "
                   "$a.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new("
-                  "[System.Security.Principal.SecurityIdentifier]'S-1-5-32-545', 'Read', 'Allow')); "
-                  "[System.IO.FileSystemAclExtensions]::SetAccessControl($f, $a); $true")
-        drifted = target.adopt(tmp_path / "drift", f"adopt {hid}\n")
-        assert drifted.returncode == EXIT_REFUSED, drifted.stdout + drifted.stderr
-        assert "the access of the handed-over root changed since its backup " in drifted.stderr
-        assert f"{drift}: own rules not in the backup" in drifted.stderr and "nothing was denied" in drifted.stderr
-        assert "[adopt] access backup " in drifted.stdout and "already recorded" in drifted.stdout
-        assert _denial(prod, _backup(target))["State"] == "OPEN"
+                  "[System.Security.Principal.WindowsIdentity]::GetCurrent().User, "
+                  "'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles', "
+                  "'ContainerInherit, ObjectInherit', 'None', 'Deny')); "
+                  "[System.IO.FileSystemAclExtensions]::SetAccessControl($d, $a); $true")
+        before = tmp_path / "access-before.json"
+        _rc(prod, f"[void](Save-AccessState @('{_ps(prod.root)}', '{_ps(prod.state)}') '{_ps(before)}'); $true")
+        handover = (_handover_dir(prod) / "handover.json").read_bytes()
+        _prepared_by_hand(target, record)
+        _backed_up_by_hand(target, record)
+        pending = target.pending.read_bytes()
+        dirs = [Path(d) for root in (prod.root, prod.state) for d, _, _ in os.walk(root)]
+        stamps = {d: d.stat().st_mtime_ns for d in dirs}
+
+        rerun = target.adopt(tmp_path / "rerun", f"adopt {hid}\n")
+        assert rerun.returncode == EXIT_REFUSED, rerun.stdout + rerun.stderr
+        assert "is incomplete or was never started (PARTIAL: " in rerun.stderr
+        assert f"-AdoptFrom {prod.root} -Cancel restores both from {_backup(target)}; nothing was changed" in rerun.stderr
+        assert "[confirm]" not in rerun.stdout and target.pending.read_bytes() == pending
         assert not (target.root / "activation.json").exists() and target.no_locks()
+        assert {d: d.stat().st_mtime_ns for d in dirs} == stamps, "nothing created in or removed from A or SA"
+        assert [p for root in (prod.root, prod.state) for p in root.rglob(".access-probe-*")] == []
+
+        cancelled = target.adopt(tmp_path / "cancel", f"cancel {hid}\n", "-Cancel")
+        assert cancelled.returncode == EXIT_OK, cancelled.stdout + cancelled.stderr
+        assert "[cancel] access restored from " in cancelled.stdout
+        assert _drift(prod, before) == [] and not target.pending.exists() and not _backup(target).exists()
+        assert not target.claim.exists() and len(list((_handover_dir(prod) / "archive").glob(f"{hid}-claim-*-cancelled.json"))) == 1
+        assert (_handover_dir(prod) / "handover.json").read_bytes() == handover and target.no_locks()
 
     @_on_capable_releases(current="r2")
     def test_a_journal_at_x_is_continued_only_by_resume_and_only_while_a_is_unreachable(self, prod, tmp_path, unseal_after):
-        """C2: a complete denial without a journal asks the PL again (declined:
-        nothing moves). C1: with the journal intent at X a plain re-run, the
+        """C2: a complete denial without a journal checks X empty again (a
+        `current` that appeared since refuses) and asks the PL again
+        (declined: nothing moves). C1: with the journal intent at X a plain re-run, the
         standalone activate and the cancel refuse; -Resume refuses while A is
         reachable in any attempt, and completes the adoption once it is not."""
         target, record = _adoptable(prod, tmp_path)
@@ -6543,6 +6629,13 @@ class TestProductionAdoption:
         _prepared_by_hand(target, record)
         _backed_up_by_hand(target, record)
         _rc(prod, f"Deny-Access '{_ps(_backup(target))}'")
+
+        _junction(target.root / "current", target.root / "releases" / "r2")
+        grown = target.adopt(tmp_path / "grown", f"adopt {hid}\n")
+        assert grown.returncode == EXIT_REFUSED, grown.stdout + grown.stderr
+        assert f"{target.root / 'current'} exists: the target root is not empty" in grown.stderr
+        assert "[confirm]" not in grown.stdout and not (target.root / "activation.json").exists()
+        os.rmdir(target.root / "current")
 
         declined = target.adopt(tmp_path / "declined", "no\n")
         assert declined.returncode == EXIT_REFUSED, declined.stdout + declined.stderr

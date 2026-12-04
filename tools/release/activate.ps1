@@ -61,10 +61,14 @@
     then the journal intent at X (the commit point), `current`, the cut-over
     record with adopted_from, the journal done, and pending.json and the
     backup archived under X\release-ops\handover\archive. No `previous`, never
-    a freeze record at X. A re-run is decided under X's lock first: a journal
-    at X only -Resume continues; A and SA denied completely continues at the
-    denial checks after the PL's confirmation again; a partial denial only
-    -Cancel ends; no denial runs every check from the start.
+    a freeze record at X. pending.json also records X and Y (target_prod_root,
+    target_state_root); every later run of the adoption but -Cancel refuses
+    when the present X or Y is physically another directory. A re-run is
+    decided under X's lock first: a journal at X only -Resume continues; with
+    a recorded access backup, A and SA denied completely continue at the
+    denial checks after the PL's confirmation again, and anything less (a
+    denial part-way or never started) only -Cancel ends; no recorded backup
+    runs every check from the start.
 
 .PARAMETER CheckOnly
     With -AdoptFrom: every check up to the confirmation, nothing written but
@@ -124,10 +128,12 @@ $ErrorActionPreference = 'Stop'
 #           record naming A -> journal done -> pending record and backup
 #           archived. No `previous`; never a freeze record at X.
 #
-# A re-run is decided under X's lock before anything else: a journal at X
-# only -Resume continues (X's lock only); a complete denial continues at #12
-# after the PL's confirmation again (X's lock only); a partial denial only
-# -Cancel ends; no denial runs from #1 with every check.
+# A re-run is decided under X's lock before anything else, after the present
+# X and Y are held to those the pending record keeps (physically): a journal
+# at X only -Resume continues (X's lock only); with a recorded access backup,
+# a complete denial continues at #12 after the PL's confirmation again (X's
+# lock only) and anything less only -Cancel ends; no recorded backup runs
+# from #1 with every check.
 
 $script:AdoptLocks = [System.Collections.Generic.List[object]]::new()
 
@@ -257,30 +263,56 @@ function New-AdoptionRecordCore($Ctx, $Doc, [string]$FreezeText) {
     return [ordered]@{
         kind = $ADOPTION_KIND; schema_version = 1; handover_id = [string]$Doc['handover_id']
         source_prod_root = $Ctx.A; source_state_root = (Get-StateRoot $Ctx.A)
+        target_prod_root = $Ctx.X; target_state_root = $Ctx.Y
         generation = [string]$Doc['generation']; commit = [string]$Doc['commit']; freeze_sha256 = [string]$Doc['freeze_sha256']
         freeze_record = $FreezeText; manifest = @($Doc['manifest'])
     }
 }
 
-function Get-AdoptionRecordDifferences($Ctx, $Pending, $Expected, $Doc) {
+function Get-PhysicalRootProblem([string]$Recorded, [string]$Present) {
+    <# $null when the recorded root and the present one are physically the
+       same directory (Resolve-PhysicalPath: every reparse point followed),
+       else why not. A path that cannot be resolved is a difference. #>
+    $resolve = { param($Path) try { Resolve-PhysicalPath $Path } catch { if (-not (Test-Refused $_)) { throw }; $null } }
+    $left = & $resolve $Recorded
+    $right = & $resolve $Present
+    if ($null -eq $left) { return "$Recorded cannot be resolved" }
+    if ($null -eq $right) { return "$Present cannot be resolved" }
+    if (-not (Test-SamePath $left $right)) { return "physically $left, not $right" }
+    return $null
+}
+
+function Assert-AdoptionTargetBound($Ctx, $Pending) {
+    <# Item 1: every run that finds a pending record of A (#4, the
+       continuation, -Resume) holds the present X and Y to the target the PL
+       confirmed, which the record keeps (A's claim is unreadable once A is
+       denied): by physical path, else a refusal. #>
+    $problems = @(foreach ($pair in @(@('target_prod_root', 'X', $Ctx.X), @('target_state_root', 'Y', $Ctx.Y))) {
+        $key, $label, $present = $pair
+        $problem = Get-PhysicalRootProblem ([string]$Pending[$key]) $present
+        if ($problem) { "$key $($Pending[$key]) is not this run's $label $present ($problem)" }
+    })
+    if ($problems.Count -gt 0) {
+        Stop-Refused "the pending record $(Get-AdoptionRecordPath $Ctx.X) was written for another target: $($problems -join '; '); nothing was changed"
+    }
+}
+
+function Get-AdoptionRecordDifferences($Pending, $Expected) {
     <# A2: every field of the present pending record against what this run
-       would write -- the core fields, and the fields of #10 when present
-       (the backup's path and sha256, the critical paths). #>
+       would write; the roots by path, X and Y by physical path. (A record
+       that names an access backup never reaches #4: the re-run rules in
+       Invoke-AdoptionEntry decide it.) #>
     $json = { param($Value) ConvertTo-Json -InputObject $Value -Depth 8 -Compress }
     $differences = [System.Collections.Generic.List[string]]::new()
     foreach ($key in $Expected.Keys) {
-        $same = if ($key -cin 'source_prod_root', 'source_state_root') { Test-SamePath ([string]$Pending[$key]) ([string]$Expected[$key]) } else {
+        $same = if ($key -cin 'source_prod_root', 'source_state_root') {
+            Test-SamePath ([string]$Pending[$key]) ([string]$Expected[$key])
+        } elseif ($key -cin 'target_prod_root', 'target_state_root') {
+            $null -eq (Get-PhysicalRootProblem ([string]$Pending[$key]) ([string]$Expected[$key]))
+        } else {
             (& $json $Pending[$key]) -ceq (& $json $Expected[$key])
         }
         if (-not $same) { $differences.Add($key) }
-    }
-    if ($Pending.Contains('access_backup')) {
-        $path = Get-AdoptionBackupPath $Ctx.X
-        if (-not (Test-SamePath $Pending['access_backup'] $path)) { $differences.Add("access_backup (not $path)") }
-        elseif (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $differences.Add("access_backup (no file at $path)") }
-        elseif ((Get-Sha256Hex $path) -cne $Pending['access_backup_sha256']) { $differences.Add('access_backup_sha256') }
-        $critical = Get-AdoptionCriticalPaths $Ctx.A (Get-StateRoot $Ctx.A) ([string]$Doc['generation'])
-        if ((& $json @($Pending['critical_paths'])) -cne (& $json @($critical))) { $differences.Add('critical_paths') }
     }
     return $differences.ToArray()
 }
@@ -289,14 +321,14 @@ function Assert-AdoptionSource($Ctx, $XManifest) {
     <# #4: A is bound to this adoption: current = <id> with X's commit, its
        journal settled, its handover record valid and naming the present
        state, the freeze record's sha256 the recorded one, no claim or one
-       naming this X and Y. X's pending record, if present, equals in every
-       field what this run would write (A2). #>
+       naming this X and Y (physically). X's pending record, if present,
+       equals in every field what this run would write (A2). #>
     $AFull = $Ctx.A; $XFull = $Ctx.X; $Id = $Ctx.Id
     $current = Get-ReleaseJunction $AFull 'current'
     if ($current -cne $Id) { Stop-Refused "the current release of the handed-over root $AFull is $(Format-Pointer $current), not $Id" }
     $aManifest = Read-JsonData (Join-Path (Join-Path (Join-Path $AFull 'releases') $Id) $MANIFEST_NAME)
     $aCommit = if ($null -ne $aManifest) { [string]$aManifest['commit'] } else { '' }
-    if ($aCommit -cne [string]$XManifest['commit']) {
+    if (-not $aCommit -or $aCommit -cne [string]$XManifest['commit']) {
         Stop-Refused "releases\$Id of $AFull names commit $aCommit, releases\$Id of $XFull names $($XManifest['commit'])"
     }
     $journal = Read-Journal $AFull
@@ -313,8 +345,8 @@ function Assert-AdoptionSource($Ctx, $XManifest) {
     $sha = Get-Sha256Hex $freeze
     if ($sha -cne $doc['freeze_sha256']) { Stop-Refused "the freeze record $freeze has sha256 $sha, the handover $id recorded $($doc['freeze_sha256'])" }
     $claim = Read-HandoverClaim $AFull
-    if ($null -ne $claim -and ($claim['handover_id'] -cne $id -or -not (Test-SamePath $claim['target_prod_root'] $XFull) -or
-            -not (Test-SamePath $claim['target_state_root'] $Ctx.Y))) {
+    if ($null -ne $claim -and ($claim['handover_id'] -cne $id -or $null -ne (Get-PhysicalRootProblem $claim['target_prod_root'] $XFull) -or
+            $null -ne (Get-PhysicalRootProblem $claim['target_state_root'] $Ctx.Y))) {
         Stop-Refused ("the handover $id is claimed by another adoption ($(Get-HandoverClaimPath $AFull): handover $($claim['handover_id']), " +
             "target $($claim['target_prod_root']), state root $($claim['target_state_root'])); nothing was changed")
     }
@@ -326,7 +358,7 @@ function Assert-AdoptionSource($Ctx, $XManifest) {
     $freezeText = [System.IO.File]::ReadAllText($freeze, $script:UTF8)
     $expected = New-AdoptionRecordCore $Ctx $doc $freezeText
     if ($null -ne $pending) {
-        $differences = @(Get-AdoptionRecordDifferences $Ctx $pending $expected $doc)
+        $differences = @(Get-AdoptionRecordDifferences $pending $expected)
         if ($differences.Count -gt 0) {
             Stop-Refused "the pending record $(Get-AdoptionRecordPath $XFull) differs from what this adoption writes: $($differences -join ', '); nothing was changed"
         }
@@ -473,12 +505,12 @@ function Get-AdoptionBackupFile($Ctx, $Pending) {
     Stop-Refused "the access backup $live the pending record names is missing"
 }
 
-function Save-AdoptionAccess($Ctx, $Source) {
+function Save-AdoptionAccess($Ctx) {
     <# #10, after the verify and the process check: the access backup of A and
        SA (Save-AccessState: durable, read back) beside the pending record,
        then the pending record rewritten durably with its path, sha256 and
-       the critical paths, read back. A re-run whose pending record already
-       names a backup keeps it (A2 proved path, sha256 and critical paths). A
+       the critical paths, read back. (A record that names a backup never
+       gets here: the re-run rules in Invoke-AdoptionEntry decide it.) A
        backup file the record does not name was left by a run that stopped
        before the rewrite: nothing was denied on it, it is written anew.
        Returns the pending record. #>
@@ -486,10 +518,7 @@ function Save-AdoptionAccess($Ctx, $Source) {
     $pendingPath = Get-AdoptionRecordPath $XFull
     $pending = Read-AdoptionRecord $XFull
     $path = Get-AdoptionBackupPath $XFull
-    if ($pending.Contains('access_backup')) {
-        Write-Host "[adopt] access backup $path already recorded (sha256 $($pending['access_backup_sha256']))"
-        return $pending
-    }
+    if ($pending.Contains('access_backup')) { throw "the pending record $pendingPath names an access backup at #10" }
     if ($null -ne (Get-LinkAttributes $path)) {
         Remove-Item -LiteralPath $path -Force
         Write-Host "[adopt] removed ${path}: an earlier run wrote it and stopped before recording it; nothing was denied on it"
@@ -549,19 +578,39 @@ function Assert-AdoptionDenied($Ctx, $Pending, [string]$Way) {
     Assert-NoSourceProcess $Ctx
 }
 
+function Assert-AdoptionTargetRelease($Ctx, $Pending) {
+    <# X's releases\<id> still the tree the PL confirmed: its manifest names
+       the commit the pending record keeps, and rehearsal false. #>
+    $tree = Join-Path (Join-Path $Ctx.X 'releases') $Ctx.Id
+    $manifest = Read-JsonData (Join-Path $tree $MANIFEST_NAME)
+    if ($null -eq $manifest) { Stop-Refused "releases\$($Ctx.Id) of $($Ctx.X) has no readable $MANIFEST_NAME" }
+    if (-not (Test-Text $manifest['commit']) -or [string]$manifest['commit'] -cne [string]$Pending['commit']) {
+        Stop-Refused "releases\$($Ctx.Id) of $($Ctx.X) names commit $($manifest['commit']), the pending record $(Get-AdoptionRecordPath $Ctx.X) $($Pending['commit'])"
+    }
+    if ($manifest['rehearsal'] -ne $false) { Stop-Refused "releases\$($Ctx.Id) of $($Ctx.X) is a rehearsal (or names no rehearsal false): an adoption adopts production" }
+}
+
 function Assert-AdoptionRecheck($Ctx, $Pending) {
     <# #13: #6 and #7 again in full; #7 against the pending record (A is
-       unreadable); #7b does not apply to a denied root. #>
+       unreadable); #7b does not apply to a denied root. Also #2 (Y) and X's
+       release bound to the pending record's commit: a continuation and
+       -Resume come here without #1-#4. #>
+    Assert-AdoptionStateRoot $Ctx
+    Assert-AdoptionTargetRelease $Ctx $Pending
     Assert-AdoptionTargetFence $Ctx
     Assert-AdoptionIntegrityFromRecord $Ctx $Pending
 }
 
 function Find-AdoptionCutoverRecord([string]$XFull, [string]$AFull, [string]$HandoverId, [string]$Id) {
     <# X's cut-over record of this adoption (adopted_from naming A and, when
-       given, the handover), or $null. #>
-    foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $XFull $RECEIPT_DIR) -Filter 'cutover-*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+       given, the handover), or $null. A record that cannot be read refuses:
+       it may be this adoption's, and a second one is never written. #>
+    $ops = Join-Path $XFull $RECEIPT_DIR
+    if (-not (Test-Path -LiteralPath $ops -PathType Container)) { return $null }
+    foreach ($file in @(Get-ChildItem -LiteralPath $ops -Filter 'cutover-*.json' -File | Sort-Object Name)) {
         $doc = Read-JsonData $file.FullName
-        if ($doc -isnot [System.Collections.IDictionary] -or $doc['operation'] -cne 'activate' -or $doc['target'] -cne $Id) { continue }
+        if ($doc -isnot [System.Collections.IDictionary]) { Stop-Refused "the cut-over record $($file.FullName) cannot be read; nothing was changed" }
+        if ($doc['operation'] -cne 'activate' -or $doc['target'] -cne $Id) { continue }
         $from = $doc['adopted_from']
         if ($from -isnot [System.Collections.IDictionary] -or -not (Test-SamePath ([string]$from['prod_root']) $AFull)) { continue }
         if ($HandoverId -and $from['handover_id'] -cne $HandoverId) { continue }
@@ -584,12 +633,15 @@ function Complete-AdoptionCommit($Ctx, $Pending, $Journal) {
         $recordId = New-AttemptId 'activate'
         $record = Join-Path (Join-Path $XFull $RECEIPT_DIR) "cutover-$recordId.json"
         $generation = [string]$Pending['generation']
+        # Y as the PL confirmed it (the pending record; Assert-AdoptionTargetBound
+        # proved the present Y physically the same).
+        $y = [string]$Pending['target_state_root']
         $doc = [ordered]@{
             record_id = $recordId; operation = 'activate'; target = $Ctx.Id; old_current = $null
             adopted_from = [ordered]@{ prod_root = $Ctx.A; state_root = $Ctx.AState; handover_id = $hid; freeze_sha256 = [string]$Pending['freeze_sha256'] }
             left = $null
-            target_side = [ordered]@{ generation = $generation; state_root = $Ctx.Y; freeze_record = $null; freeze_sha256 = $null
-                                      files = @(Get-FileEntries (Get-GenerationFiles (Get-GenerationDir $Ctx.Y $generation) $generation)) }
+            target_side = [ordered]@{ generation = $generation; state_root = $y; freeze_record = $null; freeze_sha256 = $null
+                                      files = @(Get-FileEntries (Get-GenerationFiles (Get-GenerationDir $y $generation) $generation)) }
             potential_data_loss = @(); answers = [ordered]@{ adopt = 'confirmed' }; outcome = 'CONFIRMED'; written_at = (Get-UtcStamp)
         }
         Write-DurableFile $record (($doc | ConvertTo-Json -Depth 8) + "`n")
@@ -679,7 +731,7 @@ function Invoke-Adoption($Ctx, [bool]$Check) {
     # 10: A's verify again, the process check, the access backup; A's lock released.
     Invoke-SourceVerify $AFull $Id $aLock.Token
     Assert-NoSourceProcess $Ctx
-    $pending = Save-AdoptionAccess $Ctx $source
+    $pending = Save-AdoptionAccess $Ctx
     Exit-AdoptionLock $aLock
     # 11: the walk against the backup, then the denial.
     Invoke-AdoptionDeny $Ctx $pending
@@ -696,6 +748,8 @@ function Invoke-AdoptionContinue($Ctx, $Pending, [bool]$Check) {
             "a re-run without -CheckOnly continues at #12, -Cancel restores both; nothing was changed")
     }
     Write-Host "[adopt] $($Ctx.A) and $($Ctx.AState) are denied completely and X has no journal: the adoption continues at #12 (X's lock only)"
+    # #3 again: nothing (a `current` above all) appeared at X since run 1.
+    [void](Assert-AdoptionTargetEmpty $Ctx)
     Write-AdoptionSummary $Ctx $hid
     Confirm-ByPL "adopt $hid" "continue the adoption of $($Ctx.A) into $($Ctx.X): switch current at X to releases\$($Ctx.Id) (A and its state root stay denied)"
     Invoke-AdoptionCommit $Ctx $Pending
@@ -734,6 +788,14 @@ function Invoke-AdoptionResume($Ctx, $Journal, $Pending, [bool]$Resume, [bool]$C
     if ($Journal.step -cne 'done') {
         Assert-ResumableJournal $XFull $Journal $null
         Assert-AdoptionRecheck $Ctx $Pending
+    } else {
+        # A done journal: the pointers must still be what it left.
+        $current = Get-ReleaseJunction $XFull 'current'
+        $previous = Get-ReleaseJunction $XFull 'previous'
+        if ($current -cne $Ctx.Id -or $null -ne $previous) {
+            Stop-Refused ("the journal $(Get-JournalPath $XFull) is done, and current is $(Format-Pointer $current), previous $(Format-Pointer $previous) " +
+                "(expected releases\$($Ctx.Id), absent); nothing was changed")
+        }
     }
     Complete-AdoptionCommit $Ctx $Pending $Journal
 }
@@ -762,6 +824,13 @@ function Invoke-AdoptionCancel($Ctx, $Journal, $Pending) {
     }
     if (-not $handoverId) { Stop-Refused "no pending adoption at $(Get-AdoptionRecordPath $XFull) and no claim at $(Get-HandoverClaimPath $AFull): nothing to cancel" }
     $restore = $null -ne $Pending -and $Pending.Contains('access_backup')
+    if ($null -eq $Pending -and $null -ne (Get-LinkAttributes (Get-AdoptionBackupPath $XFull))) {
+        # #10 writes the backup only beside a pending record: without one,
+        # nothing says whether A was denied, and the backup may be the only
+        # way back. It is never removed here.
+        Stop-Refused ("the access backup $(Get-AdoptionBackupPath $XFull) exists and no pending record names it: A may be denied; " +
+            "Restore-Access of that file restores A and its state root; nothing was changed")
+    }
     Write-Host "[cancel] adoption of $AFull (handover $handoverId) into $XFull"
     Confirm-ByPL "cancel $handoverId" "cancel the adoption of $AFull into $XFull$(if ($restore) { ', restoring the access of A and its state root from the backup' }) (the handover $handoverId stays)"
     $backup = Get-AdoptionBackupPath $XFull
@@ -780,7 +849,7 @@ function Invoke-AdoptionCancel($Ctx, $Journal, $Pending) {
     }
     $aLock = Enter-AdoptionLock $AFull $Ctx.Id
     $claim = Read-HandoverClaim $AFull
-    $ours = $null -ne $claim -and $claim['handover_id'] -ceq $handoverId -and (Test-SamePath $claim['target_prod_root'] $XFull)
+    $ours = $null -ne $claim -and $claim['handover_id'] -ceq $handoverId -and $null -eq (Get-PhysicalRootProblem $claim['target_prod_root'] $XFull)
     if ($null -ne $claim -and -not $ours) {
         Stop-Refused "the claim $(Get-HandoverClaimPath $AFull) names handover $($claim['handover_id']) for $($claim['target_prod_root']), not this adoption; nothing was changed"
     }
@@ -831,20 +900,25 @@ function Invoke-AdoptionEntry([string]$XFull, [string]$AFull, [string]$Id, [bool
         Stop-Refused "the pending record $(Get-AdoptionRecordPath $XFull) changed while this run waited for the lock; nothing was changed"
     }
     if ($CancelIt) { Invoke-AdoptionCancel $ctx $journal $pending; return }
+    $ofA = $null -ne $pending -and (Test-SamePath $pending['source_prod_root'] $AFull)
+    # Item 1: the X and Y the PL confirmed (kept in the pending record) bind
+    # every later run of this adoption; the cancel restores A whatever they are.
+    if ($ofA) { Assert-AdoptionTargetBound $ctx $pending }
     if ($null -ne $journal) { Invoke-AdoptionResume $ctx $journal $pending $Resume $Check; return }
     if ($Resume) {
         Stop-Refused "nothing to resume at ${XFull}: there is no journal; -Resume continues an adoption past its commit point only"
     }
-    if ($null -ne $pending -and (Test-SamePath $pending['source_prod_root'] $AFull) -and $pending.Contains('access_backup')) {
+    if ($ofA -and $pending.Contains('access_backup')) {
+        # A recorded backup: only a complete denial continues. Anything less
+        # -- part-way, or never started (release trees carry the seal, so an
+        # undenied A reads PARTIAL as well as OPEN) -- only -Cancel ends.
         $file = Get-AdoptionBackupFile $ctx $pending
         $seen = Test-AccessDenied $file @() $pending['critical_paths']
         $denied = @($seen.Findings | Where-Object { $_.Outcome -ceq 'denied' }).Count
         Write-Host "[adopt] access of A and SA: $($seen.State) ($denied of $(@($seen.Findings).Count) attempt(s) denied)"
         if ($seen.State -ceq 'DENIED') { Invoke-AdoptionContinue $ctx $pending $Check; return }
-        if ($seen.State -ceq 'PARTIAL') {
-            Stop-Refused ("the denial of $AFull and $aState is incomplete ($denied of $(@($seen.Findings).Count) attempt(s) denied): " +
-                "only -Cancel ends it: activate -Tag $Id -ProdRoot $XFull -AdoptFrom $AFull -Cancel restores both from $file; nothing was changed")
-        }
+        Stop-Refused ("the denial of $AFull and $aState is incomplete or was never started ($($seen.State): $denied of $(@($seen.Findings).Count) attempt(s) denied): " +
+            "only -Cancel ends it: activate -Tag $Id -ProdRoot $XFull -AdoptFrom $AFull -Cancel restores both from $file; nothing was changed")
     }
     Invoke-Adoption $ctx $Check
 }

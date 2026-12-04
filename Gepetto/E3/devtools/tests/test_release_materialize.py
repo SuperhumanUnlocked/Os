@@ -791,6 +791,51 @@ class TestAccessDenial:
             ("open own.txt", "open deep.txt", "listdir root", "listdir link", "create"), "PermissionError")
         assert not (root / "a" / "b" / "c" / "deep.txt").exists() and not (root / "own.txt").exists()
 
+    def test_a_directory_is_written_into_only_when_its_listing_is_denied_and_a_probe_never_stays(self, access_tree):
+        """Test-AccessDenied on an undenied tree creates nothing: a directory
+        whose listing is open is not written into. A directory whose listing
+        alone is denied takes the create attempt; the probe counts as open and
+        is removed. A probe that cannot be removed fails (exit 1) naming the
+        file. Failure mechanism: the check, run on an undenied handed-over
+        root, wrote into it, or left a probe there whose removal failed
+        silently."""
+        root, target = access_tree.root, access_tree.root / "a"
+        access_tree.save()
+        stamps = {d: d.stat().st_mtime_ns for d in (root, target, root / "prot")}
+        seen = access_tree.test(target)
+        assert seen["State"] == "OPEN" and "create" not in {f["Operation"] for f in seen["Findings"]}, seen["Findings"]
+        assert {d: d.stat().st_mtime_ns for d in stamps} == stamps, "nothing is created in an open directory"
+
+        deny = ("$d = [System.IO.DirectoryInfo]::new('{path}'); $x = [System.IO.FileSystemAclExtensions]::GetAccessControl($d); "
+                "$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User; {rules}"
+                "[System.IO.FileSystemAclExtensions]::SetAccessControl($d, $x); $true")
+        no_list = "$x.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($me, 'ListDirectory', 'Deny')); "
+        no_delete = ("$x.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($me, "
+                     "'Delete, DeleteSubdirectoriesAndFiles', 'ObjectInherit', 'None', 'Deny')); ")
+        unseal = ["icacls", str(target), "/remove:d", f"*{operator_sid()}", "/t", "/c", "/q"]
+        probes = lambda: sorted(p.name for p in target.iterdir() if p.name.startswith(".access-probe-"))  # noqa: E731
+        as_directory = (f"Test-AccessDenied '{_ps(str(access_tree.backup))}' @() "
+                        f"@(@{{ kind = 'directory'; path = '{_ps(str(target))}' }})")
+
+        _value(_access(deny.format(path=_ps(str(target)), rules=no_list)))
+        try:
+            seen = _value(_access(as_directory))
+        finally:
+            subprocess.run(unseal, capture_output=True, creationflags=_NO_WINDOW)
+        outcomes = {f["Operation"]: f["Outcome"] for f in seen["Findings"] if f["Path"] == str(target)}
+        assert outcomes == {"list": "denied", "create": "open"}, seen["Findings"]
+        assert probes() == [], "the probe that came into being is removed"
+
+        _value(_access(deny.format(path=_ps(str(target)), rules=no_list + no_delete)))
+        try:
+            stuck = _access(as_directory)
+        finally:
+            subprocess.run(unseal, capture_output=True, creationflags=_NO_WINDOW)
+        [left] = probes()
+        assert stuck.returncode == EXIT_FAILED, stuck.stdout + stuck.stderr
+        assert f"the access probe {target / left} was created and cannot be removed" in stuck.stderr
+        (target / left).unlink()
+
     def test_restore_from_denied_is_exact_readable_and_repeatable(self, access_tree):
         access_tree.save()
         assert access_tree.deny().returncode == 0

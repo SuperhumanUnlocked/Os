@@ -926,7 +926,8 @@ function Get-RootReachingProcesses([string[]]$Roots) {
        command line cannot be read: each @{Kind; Pid; Name; Why}. The process
        table not being readable is a refusal, never an empty list. A command
        line read as empty is asked again a few times (a process shows none
-       while it is created or exits); one that has exited is dropped. Whose a
+       while it is created or exits); one proven ended is dropped, one whose
+       re-query fails or finds nothing stays a finding. Whose a
        process is, is asked only for these findings (GetOwnerSid): another
        identity's is dropped, and so is one whose owner this identity may
        not read -- a token this non-elevated identity cannot query is not
@@ -975,14 +976,20 @@ function Get-RootReachingProcesses([string[]]$Roots) {
         if ($own.Contains([uint32]$process.ProcessId)) { continue }
         & $judge $process
     })
+    # A finding leaves only on proof: the process has ended (Test-ProcessGone,
+    # or its pid now names a younger process -- that one is judged in its
+    # place), or a re-read shows a command line that names no root. A re-query
+    # that fails or finds no row proves nothing: the finding stays.
     for ($round = 0; $round -lt 3 -and @($found | Where-Object { $_.Why -ceq 'its command line cannot be read' }).Count -gt 0; $round++) {
         Start-Sleep -Milliseconds 300
         $found = @(foreach ($item in $found) {
             if ($item.Why -cne 'its command line cannot be read') { $item; continue }
             if (Test-ProcessGone $item.Pid) { continue }
-            $now = @(Get-CimInstance Win32_Process -Filter "ProcessId=$($item.Pid)" -ErrorAction SilentlyContinue |
-                Where-Object { [uint32]$_.ProcessId -eq [uint32]$item.Pid }) | Select-Object -First 1
-            if ($null -eq $now) { continue }
+            $now = try {
+                @(Get-CimInstance Win32_Process -Filter "ProcessId=$($item.Pid)" -ErrorAction Stop |
+                    Where-Object { [uint32]$_.ProcessId -eq [uint32]$item.Pid }) | Select-Object -First 1
+            } catch { $null }
+            if ($null -eq $now) { $item; continue }
             & $judge $now
         })
     }
@@ -2006,7 +2013,9 @@ $HANDOVER_ENTRY_KEYS = 'bytes,path,sha256'
 $CLAIM_KIND = 'gepetto.production-claim'
 $CLAIM_KEYS = 'created_at,handover_id,kind,schema_version,target_prod_root,target_state_root'
 $ADOPTION_KIND = 'gepetto.production-adoption'
-$ADOPTION_KEYS = 'commit,created_at,freeze_record,freeze_sha256,generation,handover_id,kind,manifest,schema_version,source_prod_root,source_state_root'
+# target_prod_root and target_state_root bind the record to the X and Y the PL
+# confirmed: once A is denied its claim (which names them too) is unreadable.
+$ADOPTION_KEYS = 'commit,created_at,freeze_record,freeze_sha256,generation,handover_id,kind,manifest,schema_version,source_prod_root,source_state_root,target_prod_root,target_state_root'
 # Written together by the adoption's step #10, before any access changes: the
 # access backup of the handed-over root and its state root, and the critical
 # paths step #12 tries once both are denied.
@@ -2265,8 +2274,11 @@ function Read-AdoptionRecord([string]$ProdRootFull) {
     }
     if ($doc['kind'] -cne $ADOPTION_KIND) { & $bad "kind $($doc['kind'])" }
     if (-not (Test-SchemaOne $doc['schema_version'])) { & $bad "schema_version $($doc['schema_version']), expected 1" }
-    foreach ($key in 'handover_id', 'source_prod_root', 'source_state_root', 'generation', 'commit', 'freeze_sha256', 'freeze_record', 'created_at') {
+    foreach ($key in 'handover_id', 'source_prod_root', 'source_state_root', 'target_prod_root', 'target_state_root', 'generation', 'commit', 'freeze_sha256', 'freeze_record', 'created_at') {
         if (-not (Test-Text $doc[$key])) { & $bad "$key is not a non-empty string" }
+    }
+    foreach ($key in 'target_prod_root', 'target_state_root') {
+        if (-not [System.IO.Path]::IsPathFullyQualified($doc[$key])) { & $bad "$key is not an absolute path" }
     }
     if ($doc['handover_id'] -cnotmatch $HANDOVER_ID_PATTERN) { & $bad "handover_id $($doc['handover_id'])" }
     if ($doc['freeze_sha256'] -cnotmatch $HEX64) { & $bad "freeze_sha256 $($doc['freeze_sha256'])" }
@@ -3469,13 +3481,32 @@ function Get-AccessAttempt([scriptblock]$Attempt) {
     }
 }
 
+function Remove-AccessProbe([string]$Probe) {
+    <# A probe file Test-AccessDenied's create attempt brought into being:
+       removed, and the removal proven (opening it again reports not found).
+       Either failing throws, naming the file: it is never left silently. #>
+    try {
+        [System.IO.File]::Delete($Probe)
+    } catch {
+        throw "the access probe $Probe was created and cannot be removed: $($_.Exception.Message); remove it by hand"
+    }
+    $left = Get-AccessAttempt { [System.IO.File]::Open($Probe, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite).Dispose() }
+    if ($left -cne 'not found') {
+        throw "the access probe $Probe was created and its removal cannot be proven (opening it again: $left); remove it by hand"
+    }
+}
+
 function Test-AccessDenied([string]$BackupFile, [string[]]$CriticalPaths = @(), [System.Collections.IList]$CriticalItems = @()) {
     <# Real attempts on every root, every recorded item and every critical
-       path: a directory is listed and a file is created in it; a file is
-       opened for read, opened for write (nothing written) and opened with the
-       execute right (what the loader needs to map an image); a critical path
-       of unknown kind ($CriticalPaths) is listed, then created in (a
-       directory) or tried as a file (anything else). $CriticalItems are
+       path. A directory is listed first; only when the listing is denied is
+       a file created in it (an open directory is not written into); a probe
+       that came into being counts as open and is removed, the removal proven
+       (Remove-AccessProbe throws otherwise). A file is opened for read,
+       opened for write (nothing written) and opened with the execute right
+       (what the loader needs to map an image). A critical path of unknown
+       kind ($CriticalPaths) is listed and never created in (a denied listing
+       cannot tell a directory from a file); it is tried as a file when the
+       listing is neither open nor denied. $CriticalItems are
        critical paths whose kind was recorded before the denial, each
        @{kind = directory | file; path}. Returns @{ State = DENIED (every
        attempt denied) | OPEN (none) | PARTIAL; Findings }. #>
@@ -3490,11 +3521,6 @@ function Test-AccessDenied([string]$BackupFile, [string[]]$CriticalPaths = @(), 
     foreach ($target in $targets) {
         $path, $kind = $target
         $list = { [void][System.IO.Directory]::EnumerateFileSystemEntries($path).GetEnumerator().MoveNext() }
-        $create = {
-            $probe = Join-Path $path ".access-probe-$([guid]::NewGuid().ToString('N'))"
-            [System.IO.File]::Open($probe, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None).Dispose()
-            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
-        }
         $read = { [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite).Dispose() }
         $write = { [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite).Dispose() }
         $execute = {
@@ -3504,10 +3530,23 @@ function Test-AccessDenied([string]$BackupFile, [string[]]$CriticalPaths = @(), 
         }
         $ops = [ordered]@{}
         $asFile = { $ops['read'] = $read; $ops['write'] = $write; $ops['execute'] = $execute }
-        if ($kind -ceq 'file') { & $asFile } elseif ($kind -cne 'auto') { $ops['list'] = $list; $ops['create'] = $create } else {
+        if ($kind -ceq 'file') { & $asFile } else {
             $listed = Get-AccessAttempt $list
             $findings.Add([pscustomobject]@{ Path = $path; Operation = 'list'; Outcome = $listed })
-            if ($listed -ceq 'open') { $ops['create'] = $create } elseif ($listed -cne 'denied') { & $asFile }
+            if ($listed -ceq 'denied' -and $kind -cne 'auto') {
+                $probe = Join-Path $path ".access-probe-$([guid]::NewGuid().ToString('N'))"
+                $made = @{ Created = $false }
+                $created = Get-AccessAttempt {
+                    $handle = [System.IO.File]::Open($probe, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+                    $made.Created = $true
+                    $handle.Dispose()
+                }
+                if ($made.Created) {
+                    $created = 'open'
+                    Remove-AccessProbe $probe
+                }
+                $findings.Add([pscustomobject]@{ Path = $path; Operation = 'create'; Outcome = $created })
+            } elseif ($kind -ceq 'auto' -and $listed -cnotin 'open', 'denied') { & $asFile }
         }
         foreach ($name in @($ops.Keys)) { $findings.Add([pscustomobject]@{ Path = $path; Operation = $name; Outcome = (Get-AccessAttempt $ops[$name]) }) }
     }
