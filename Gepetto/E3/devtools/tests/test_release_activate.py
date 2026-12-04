@@ -5976,38 +5976,13 @@ def _refused_unwritten(target: Target, result: subprocess.CompletedProcess, befo
     assert target.no_locks(), case
 
 
-# release-common.ps1 of the capable tool checkout dot-sourced, one block run,
-# its value as one JSON line (refusal exit 2, other failure 1): the states of
-# an adoption past #9 are built with the tool's own primitives.
-_RC_HARNESS = """\
-$ErrorActionPreference = 'Stop'
-. '{common}'
-try {{
-    $value = & {{ {body} }}
-    [Console]::Out.WriteLine((ConvertTo-Json -InputObject $value -Depth 8 -Compress))
-    exit 0
-}} catch {{
-    if (Test-Refused $_) {{ [Console]::Error.WriteLine("refused: $($_.Exception.Message)"); exit 2 }}
-    [Console]::Error.WriteLine("failed: $($_.Exception.Message)")
-    exit 1
-}}
-"""
-
-
-def _ps(value: Path | str) -> str:
-    return str(value).replace("'", "''")
-
-
-def _rc(prod: Prod, body: str):
-    script = _RC_HARNESS.format(common=prod.tools / "tools" / "release" / "release-common.ps1", body=body)
-    result = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True,
-                            timeout=300, creationflags=NO_WINDOW)
-    assert result.returncode == 0, result.stdout + result.stderr
-    return json.loads(result.stdout.strip().splitlines()[-1])
-
-
 def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _relocated(path: Path, hid: str) -> Path:
+    """A' (SA'): the name an adoption of the handover `hid` renames a root to."""
+    return path.with_name(f"{path.name}.relocated-{hid}")
 
 
 def _prepared_by_hand(target: Target, record: dict) -> None:
@@ -6022,51 +5997,24 @@ def _prepared_by_hand(target: Target, record: dict) -> None:
         "kind": "gepetto.production-adoption", "schema_version": 1, "handover_id": hid,
         "source_prod_root": str(prod.root), "source_state_root": str(prod.state),
         "target_prod_root": str(target.root), "target_state_root": str(target.state),
+        "relocated_prod_root": str(_relocated(prod.root, hid)), "relocated_state_root": str(_relocated(prod.state, hid)),
         **{k: record[k] for k in ("generation", "commit", "freeze_sha256")},
         "freeze_record": freeze.read_bytes().decode("utf-8"), "manifest": record["manifest"], "created_at": _stamp()}))
 
 
-def _backup(target: Target) -> Path:
-    return target.root / "release-ops" / "handover" / "access-backup.json"
+def _renamed_by_hand(target: Target, record: dict, *, state: bool = True) -> tuple[Path, Path]:
+    """#11's end state: A renamed to A', then SA to SA' (state False: a run
+    stopped between the two renames)."""
+    hid = record["handover_id"]
+    a_rel, sa_rel = _relocated(target.prod.root, hid), _relocated(target.prod.state, hid)
+    target.prod.root.rename(a_rel)
+    if state:
+        target.prod.state.rename(sa_rel)
+    return a_rel, sa_rel
 
 
 def _archived(target: Target, hid: str, what: str) -> Path:
     return target.root / "release-ops" / "handover" / "archive" / f"{hid}-{what}-adopted.json"
-
-
-def _backed_up_by_hand(target: Target, record: dict) -> None:
-    """#10's end state: the access backup of A and SA beside the pending
-    record, which names it and the critical paths."""
-    prod = target.prod
-    critical = _rc(prod, f"[void](Save-AccessState @('{_ps(prod.root)}', '{_ps(prod.state)}') '{_ps(_backup(target))}'); "
-                         f"Get-AdoptionCriticalPaths '{_ps(prod.root)}' '{_ps(prod.state)}' '{record['generation']}'")
-    doc = json.loads(target.pending.read_text(encoding="utf-8"))
-    doc |= {"access_backup": str(_backup(target)), "access_backup_sha256": hashlib.sha256(_backup(target).read_bytes()).hexdigest(),
-            "critical_paths": critical}
-    target.pending.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
-
-
-def _denial(prod: Prod, backup: Path, critical: list | None = None) -> dict:
-    items = ", ".join(f"@{{ kind = '{c['kind']}'; path = '{_ps(c['path'])}' }}" for c in critical or [])
-    return _rc(prod, f"Test-AccessDenied '{_ps(backup)}' @() @({items})")
-
-
-def _drift(prod: Prod, backup: Path) -> list[str]:
-    return _rc(prod, f"$d = @(Get-AccessDrift (Read-AccessBackup '{_ps(backup)}')); ,$d")
-
-
-@pytest.fixture
-def unseal_after():
-    """Roots a case may leave denied: every Deny ACE of this account removed
-    in teardown (the documented unseal), then each root must list again --
-    a temporary tree that stays denied fails the case."""
-    roots: list[Path] = []
-    yield roots
-    for root in roots:
-        subprocess.run(["icacls", str(root), "/remove:d", f"*{operator_sid()}", "/t", "/c", "/q"],
-                       capture_output=True, creationflags=NO_WINDOW)
-    for root in roots:
-        os.listdir(root)
 
 
 @contextmanager
@@ -6107,10 +6055,10 @@ class TestProductionAdoption:
     def test_a_process_naming_a_stops_at_10_and_the_prepared_adoption_reruns_refuses_and_cancels(self, prod, tmp_path):
         """#10's process check: a live interpreter whose command line names A
         (outside the adoption's own process tree) refuses after #9, before any
-        backup or denial. Failure mechanism: a process still working in A
-        keeps reaching it through handles and paths a later Deny cannot take
-        back. The PREPARED state it leaves re-runs, refuses the standalone
-        activate and the revoke, and cancels back to handed over."""
+        rename. Failure mechanism: a process still working in A keeps
+        reaching it through paths the rename does not take back. The PREPARED
+        state it leaves re-runs, refuses the standalone activate and the
+        revoke, and cancels back to handed over."""
         target, record = _adoptable(prod, tmp_path)
         hid = record["handover_id"]
         freeze = prod.root / "release-ops" / "generation-frozen" / "r2.json"
@@ -6127,7 +6075,7 @@ class TestProductionAdoption:
             assert rerun.returncode == EXIT_REFUSED and f"pid {process.pid} (it names the root: " in rerun.stderr, rerun.stderr
             assert "already this adoption's" in rerun.stdout and "pending record this adoption's in every field" in rerun.stdout
             assert (target.claim.read_bytes(), target.pending.read_bytes()) == written
-        assert not _backup(target).exists() and os.listdir(prod.root), "nothing backed up, nothing denied"
+        assert prod.root.is_dir() and not os.path.lexists(_relocated(prod.root, hid)), "nothing renamed"
         claim = json.loads(target.claim.read_text(encoding="utf-8"))
         assert sorted(claim) == ["created_at", "handover_id", "kind", "schema_version", "target_prod_root",
                                  "target_state_root"]
@@ -6140,7 +6088,8 @@ class TestProductionAdoption:
         assert {k: pending[k] for k in ("generation", "commit", "freeze_sha256", "manifest")} == {
             k: record[k] for k in ("generation", "commit", "freeze_sha256", "manifest")}
         assert pending["freeze_record"] == freeze.read_bytes().decode("utf-8")
-        assert "access_backup" not in pending
+        assert (pending["relocated_prod_root"], pending["relocated_state_root"]) == (
+            str(_relocated(prod.root, hid)), str(_relocated(prod.state, hid)))
         assert not os.path.lexists(target.root / "current") and not os.path.lexists(target.root / "previous")
         assert not (target.root / "activation.json").exists()
         assert not (target.root / "release-ops" / "generation-frozen").exists()
@@ -6236,7 +6185,7 @@ class TestProductionAdoption:
     def test_the_four_roots_must_be_physically_disjoint(self, prod, tmp_path):
         """A1, before any lock: each pair of A, SA, X and Y equal, nested or
         around refuses, and so does a Y that is SA through a junction.
-        Failure mechanism: an overlap means denying A (or SA) also denies
+        Failure mechanism: an overlap means renaming A (or SA) also moves
         part of X or Y -- or a later write at X lands inside A."""
         target, record = _adoptable(prod, tmp_path)
         answers = f"adopt {record['handover_id']}\n"
@@ -6385,10 +6334,9 @@ class TestProductionAdoption:
         assert any(call.endswith(f" config={machine}") for call in calls), ("X's fence probe got the machine file", calls)
 
     @_on_capable_releases(current="r2")
-    def test_the_copy_at_y_and_the_access_of_a_refuse(self, prod, tmp_path):
+    def test_the_copy_at_y_refuses(self, prod, tmp_path):
         """#7: a changed store file, a changed manifest file, an extra file and
-        a reparse point at Y; #7b: a reparse point of A whose target lies
-        outside A and its state root."""
+        a reparse point at Y."""
         target, record = _adoptable(prod, tmp_path)
         answers = f"adopt {record['handover_id']}\n"
         registry = target.state / "generations" / "r2" / "registry" / db_file_name("registry")
@@ -6398,7 +6346,6 @@ class TestProductionAdoption:
         link = target.state / "release" / "link"
         outside = tmp_path / "outside"
         outside.mkdir()
-        a_link = prod.root / "outside-link"
         cases = [
             ("store", lambda: registry.write_bytes(kept_registry + b"changed"), lambda: registry.write_bytes(kept_registry),
              "against the freeze record "),
@@ -6407,8 +6354,6 @@ class TestProductionAdoption:
             ("extra-file", lambda: write(extra, "{}"), lambda: shutil.rmtree(target.state / "assessment"),
              "assessment/inputs/extra.json: not in the manifest"),
             ("reparse", lambda: _junction(link, outside), lambda: os.rmdir(link), "release/link: a reparse point"),
-            ("access-outside", lambda: _junction(a_link, outside), lambda: os.rmdir(a_link),
-             f"outside-link: a reparse point to {outside}"),
         ]
         for case, apply, undo, named in cases:
             before = target.untouched()
@@ -6421,10 +6366,11 @@ class TestProductionAdoption:
 
     def _assert_adopted(self, target: Target, record: dict, result: subprocess.CompletedProcess) -> dict:
         """The end state of #14: current at X, the journal done, the cut-over
-        record naming A, the pending record and the backup archived, no
-        previous, no freeze record and no lock at X, A and SA denied. Returns
-        the archived pending record."""
+        record naming A, A' and SA', the pending record archived, no
+        previous, no freeze record and no lock at X; A and SA absent, A' and
+        SA' holding them. Returns the archived pending record."""
         prod, hid = target.prod, record["handover_id"]
+        a_rel, sa_rel = _relocated(prod.root, hid), _relocated(prod.state, hid)
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         assert f"ADOPTED: {target.root} runs releases\\r2 on {target.state}, adopted from {prod.root} (handover {hid})" in result.stdout
         assert Path(os.readlink(target.root / "current")).name == "r2" and not os.path.lexists(target.root / "previous")
@@ -6433,112 +6379,75 @@ class TestProductionAdoption:
         [cutover] = (target.root / "release-ops").glob("cutover-*.json")
         doc = json.loads(cutover.read_text(encoding="utf-8"))
         assert (doc["operation"], doc["target"], doc["old_current"], doc["outcome"]) == ("activate", "r2", None, "CONFIRMED")
-        assert doc["adopted_from"] == {"prod_root": str(prod.root), "state_root": str(prod.state), "handover_id": hid,
-                                       "freeze_sha256": record["freeze_sha256"]}
-        assert not target.pending.exists() and not _backup(target).exists()
+        assert doc["adopted_from"] == {"prod_root": str(prod.root), "state_root": str(prod.state),
+                                       "relocated_prod_root": str(a_rel), "relocated_state_root": str(sa_rel),
+                                       "handover_id": hid, "freeze_sha256": record["freeze_sha256"]}
+        assert not target.pending.exists()
         pending = json.loads(_archived(target, hid, "pending").read_text(encoding="utf-8"))
-        backup = _archived(target, hid, "access-backup")
-        assert pending["access_backup"] == str(_backup(target))
-        assert pending["access_backup_sha256"] == hashlib.sha256(backup.read_bytes()).hexdigest()
+        assert (pending["relocated_prod_root"], pending["relocated_state_root"]) == (str(a_rel), str(sa_rel))
+        assert sorted(p.name for p in (target.root / "release-ops" / "handover").rglob("*")) == sorted([
+            "archive", f"{hid}-pending-adopted.json"])
         assert not (target.root / "release-ops" / "generation-frozen").exists()
         assert not (target.root / "release.lock").exists()
-        for root in (prod.root, prod.state):
-            with pytest.raises(PermissionError):
-                os.listdir(root)
-        seen = _denial(prod, backup, pending["critical_paths"])
-        assert seen["State"] == "DENIED", seen["Findings"]
-        assert {f["Operation"] for f in seen["Findings"]} == {"list", "create", "read", "write", "execute"}
+        assert not os.path.lexists(prod.root) and not os.path.lexists(prod.state)
+        assert (a_rel / "release-ops" / "handover" / "claim.json").is_file() and (sa_rel / sr.PRODUCTIVE_MARKER_NAME).is_file()
+        assert not (a_rel / "release.lock").exists()
         return pending
 
     @_on_capable_releases(current="r2")
-    def test_a_full_adoption_denies_a_and_sa_and_switches_x_through_the_first_cutover(self, prod, tmp_path, unseal_after):
-        """#1-#14 in one run: A and SA denied to this account (every attempt
-        on both roots and the critical paths), then `current` at X through
-        the first-cut-over branch with the cut-over record naming A. -Resume
-        after the journal is done finishes an archiving left part-way (both
-        files left, or the pending record alone), which a plain re-run
-        refuses. After a restore from the archived backup A is exactly as
-        handed over and claimed, no lock left."""
+    def test_a_full_adoption_renames_a_and_sa_and_switches_x_through_the_first_cutover(self, prod, tmp_path):
+        """#1-#14. An open handle under A refuses #11 with nothing renamed;
+        one under SA refuses the second rename and A' is renamed back at
+        once. Failure mechanism: a rename half done leaves A renamed while SA
+        stays live under its old name, and a later run builds on it. Then the
+        adoption renames both and switches X through the first-cut-over
+        branch, the cut-over record naming A, A' and SA'. -Resume after the
+        journal is done finishes an archiving left part-way, which a plain
+        re-run refuses."""
         target, record = _adoptable(prod, tmp_path)
-        unseal_after.extend([prod.root, prod.state])
         hid = record["handover_id"]
-        kept = ((_handover_dir(prod) / "handover.json").read_bytes(), prod.junctions())
+        a_rel, sa_rel = _relocated(prod.root, hid), _relocated(prod.state, hid)
+        handover = _handover_dir(prod) / "handover.json"
+        kept = handover.read_bytes()
+
+        def unrenamed(case: str) -> None:
+            assert prod.root.is_dir() and prod.state.is_dir(), case
+            assert not os.path.lexists(a_rel) and not os.path.lexists(sa_rel), case
+            assert target.claim.exists() and target.pending.exists() and target.no_locks(), case
+            assert not (target.root / "activation.json").exists() and not os.path.lexists(target.root / "current"), case
+
+        with open(handover, "rb"):
+            held = target.adopt(tmp_path / "held-a", f"adopt {hid}\n")
+        assert held.returncode == EXIT_REFUSED, held.stdout + held.stderr
+        assert f"the handed-over root {prod.root} cannot be renamed to {a_rel}: " in held.stderr
+        assert "nothing was renamed" in held.stderr
+        unrenamed("held-a")
+        with open(prod.state / sr.PRODUCTIVE_MARKER_NAME, "rb"):
+            second = target.adopt(tmp_path / "held-sa", f"adopt {hid}\n")
+        assert second.returncode == EXIT_REFUSED, second.stdout + second.stderr
+        assert f"[adopt] renamed {prod.root} -> {a_rel}" in second.stdout
+        assert f"the state root {prod.state} cannot be renamed to {sa_rel}: " in second.stderr
+        assert f"{a_rel} was renamed back to {prod.root}: nothing is renamed" in second.stderr
+        unrenamed("held-sa")
+
         adopted = target.adopt(tmp_path / "adopt", f"adopt {hid}\n")
-        pending = self._assert_adopted(target, record, adopted)
+        self._assert_adopted(target, record, adopted)
         assert "previous stays absent (first cut-over)" in adopted.stdout
         assert "[journal] activate -> r2 (old current: none): the adoption's commit point" in adopted.stdout
-        assert [c["path"] for c in pending["critical_paths"] if not c["path"].endswith("gepetto.cmd")][:5] == [
-            str(prod.root / "current"), str(prod.root / "current" / ".venv" / "Scripts" / "python.exe"),
-            str(prod.root / "release-ops"), str(prod.root / "release-ops" / "generation-frozen" / "r2.json"),
-            str(prod.state / sr.PRODUCTIVE_MARKER_NAME)]
-        assert str(prod.state / "deployment_targets.yaml") == pending["critical_paths"][-1]["path"]
+        assert (a_rel / "release-ops" / "handover" / "handover.json").read_bytes() == kept
 
         again = target.adopt(tmp_path / "again", "", "-Resume")
         assert again.returncode == EXIT_OK and "nothing left to finish" in again.stdout, again.stdout + again.stderr
 
-        # The journal done, the archiving not (both files at their place; the
-        # backup archived, the pending record not): only -Resume finishes.
-        live = {"pending": target.pending, "access-backup": _backup(target)}
-        for case, back in (("both-live", ("pending", "access-backup")), ("backup-archived", ("pending",))):
-            for what in back:
-                _archived(target, hid, what).rename(live[what])
-            plain = target.adopt(tmp_path / f"plain-{case}", f"adopt {hid}\n")
-            assert plain.returncode == EXIT_REFUSED and "is past its commit point" in plain.stderr, (case, plain.stderr)
-            assert all(live[what].exists() for what in back) and "[confirm]" not in plain.stdout, case
-            resumed = target.adopt(tmp_path / f"resume-{case}", "", "-Resume")
-            self._assert_adopted(target, record, resumed)
-            assert "(already written)" in resumed.stdout and "[confirm]" not in resumed.stdout, case
-            assert sum(line.startswith("[archive] ") for line in resumed.stdout.splitlines()) == len(back), case
-
-        restored = _rc(prod, f"Restore-Access '{_ps(_archived(target, hid, 'access-backup'))}'")
-        assert restored["State"] == "PASS"
-        assert ((_handover_dir(prod) / "handover.json").read_bytes(), prod.junctions()) == kept
-        assert json.loads(target.claim.read_text(encoding="utf-8"))["target_prod_root"] == str(target.root)
-        assert not prod.release_lock.exists()
-
-    @_on_capable_releases(current="r2")
-    def test_cancel_restores_a_partial_and_a_complete_denial_twice_and_a_is_handed_over_again(
-            self, prod, tmp_path, unseal_after):
-        """A partial denial (A denied, SA open): a re-run refuses and names
-        -Cancel; the cancel restores both exactly. A second adoption, denied
-        completely, cancels again (its claim archived under its own name), and
-        the revoke then succeeds. States past #9 are built with the tool's
-        own primitives."""
-        target, record = _adoptable(prod, tmp_path)
-        unseal_after.extend([prod.root, prod.state])
-        hid = record["handover_id"]
-        before = tmp_path / "access-before.json"
-        _rc(prod, f"[void](Save-AccessState @('{_ps(prod.root)}', '{_ps(prod.state)}') '{_ps(before)}'); $true")
-
-        _prepared_by_hand(target, record)
-        _backed_up_by_hand(target, record)
-        _rc(prod, f"Add-AccessDeny '{_ps(prod.root)}' 'directory'; $true")
-        pending = target.pending.read_bytes()
-        partial = target.adopt(tmp_path / "partial", f"adopt {hid}\n")
-        assert partial.returncode == EXIT_REFUSED, partial.stdout + partial.stderr
-        assert "is incomplete or was never started (PARTIAL: " in partial.stderr and "only -Cancel ends it" in partial.stderr
-        assert "[confirm]" not in partial.stdout and target.pending.read_bytes() == pending
-        assert not (target.root / "activation.json").exists() and not (target.root / "release.lock").exists()
-
-        claims = []
-        for case in ("partial", "complete"):
-            if case == "complete":
-                _prepared_by_hand(target, record)
-                _backed_up_by_hand(target, record)
-                claims.append(target.claim.read_bytes())
-                _rc(prod, f"Deny-Access '{_ps(_backup(target))}'")
-                assert _denial(prod, _backup(target))["State"] == "DENIED"
-            cancelled = target.adopt(tmp_path / f"cancel-{case}", f"cancel {hid}\n", "-Cancel")
-            assert cancelled.returncode == EXIT_OK, (case, cancelled.stdout + cancelled.stderr)
-            assert "[cancel] access restored from " in cancelled.stdout, case
-            assert not target.pending.exists() and not _backup(target).exists() and not target.claim.exists(), case
-            assert _drift(prod, before) == [], case
-            assert target.no_locks() and os.listdir(prod.root) and os.listdir(prod.state), case
-        archived = sorted((_handover_dir(prod) / "archive").glob(f"{hid}-claim-*-cancelled.json"))
-        assert len(archived) == 2 and claims[0] in [p.read_bytes() for p in archived]
-
-        revoked = _handover_tool(prod, tmp_path / "revoke", "revoke r2\n", "-Revoke")
-        assert revoked.returncode == EXIT_OK, revoked.stdout + revoked.stderr
+        # The journal done, the pending record not archived: only -Resume finishes.
+        _archived(target, hid, "pending").rename(target.pending)
+        plain = target.adopt(tmp_path / "plain", f"adopt {hid}\n")
+        assert plain.returncode == EXIT_REFUSED and "is past its commit point" in plain.stderr, plain.stderr
+        assert target.pending.exists() and "[confirm]" not in plain.stdout
+        resumed = target.adopt(tmp_path / "resume", "", "-Resume")
+        self._assert_adopted(target, record, resumed)
+        assert "(already written)" in resumed.stdout and "[confirm]" not in resumed.stdout
+        assert sum(line.startswith("[archive] ") for line in resumed.stdout.splitlines()) == 1
 
     @_on_capable_releases(current="r2")
     def test_a_pending_record_that_differs_or_names_another_target_refuses_before_anything(self, prod, tmp_path):
@@ -6546,9 +6455,8 @@ class TestProductionAdoption:
         writes refuses at #4. Item 1: the record keeps the X and Y the PL
         confirmed; a run (#4, and -Resume past the commit point) whose X or Y
         is physically another directory refuses, one that reaches them
-        through a junction passes. Failure mechanism: once A is denied its
-        claim is unreadable, and a changed instance file would switch the
-        adoption to a Y the PL never confirmed."""
+        through a junction passes. Failure mechanism: a changed instance file
+        would switch the adoption to a Y the PL never confirmed."""
         target, record = _adoptable(prod, tmp_path)
         hid = record["handover_id"]
         _prepared_by_hand(target, record)
@@ -6597,80 +6505,39 @@ class TestProductionAdoption:
         assert target.untouched() == before and target.no_locks()
 
     @_on_capable_releases(current="r2")
-    def test_a_recorded_backup_on_a_sealed_undenied_a_refuses_naming_cancel_and_writes_nothing_into_a(
-            self, prod, tmp_path, unseal_after):
-        """Item 4: pending.json names an access backup and A was never denied
-        (a run stopped between #10 and #11). A's release tree carries the
-        seal, so the undenied A reads PARTIAL; the re-run refuses and names
-        -Cancel, and its access check writes nothing into A or SA (no create
-        attempt in a directory whose listing is open, no probe left). The
-        cancel restores the recorded state: A is handed over again. Failure
-        mechanism: a re-run that ran again from #1 over a recorded backup, or
-        took the sealed undenied A for a denial of its own, or probed A by
-        writing into it."""
+    def test_only_a_renamed_or_a_recreated_old_path_refuses_and_cancel_renames_back(self, prod, tmp_path):
+        """Only A renamed (a run stopped between its renames): a re-run
+        refuses naming -Cancel; the cancel renames A' back. Both renamed with
+        a journal intent at X: only -Resume continues (a plain re-run, the
+        standalone activate and the cancel refuse). An old path re-created
+        beside its renamed counterpart refuses the re-run, -Resume and
+        -Cancel alike and changes nothing. Without the journal the cancel
+        renames SA' and A' back, and the revoke then succeeds. Failure
+        mechanism: a run that overwrites or builds on a re-created path, a
+        cancel that renames onto an existing name, or a state only manual
+        repair leaves."""
         target, record = _adoptable(prod, tmp_path)
-        unseal_after.extend([prod.root, prod.state])
         hid = record["handover_id"]
-        release = prod.root / "releases" / "r2"
-        _rc(prod, f"$d = [System.IO.DirectoryInfo]::new('{_ps(release)}'); "
-                  "$a = [System.IO.FileSystemAclExtensions]::GetAccessControl($d); "
-                  "$a.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new("
-                  "[System.Security.Principal.WindowsIdentity]::GetCurrent().User, "
-                  "'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles', "
-                  "'ContainerInherit, ObjectInherit', 'None', 'Deny')); "
-                  "[System.IO.FileSystemAclExtensions]::SetAccessControl($d, $a); $true")
-        before = tmp_path / "access-before.json"
-        _rc(prod, f"[void](Save-AccessState @('{_ps(prod.root)}', '{_ps(prod.state)}') '{_ps(before)}'); $true")
-        handover = (_handover_dir(prod) / "handover.json").read_bytes()
         _prepared_by_hand(target, record)
-        _backed_up_by_hand(target, record)
+        a_rel, sa_rel = _renamed_by_hand(target, record, state=False)
         pending = target.pending.read_bytes()
-        dirs = [Path(d) for root in (prod.root, prod.state) for d, _, _ in os.walk(root)]
-        stamps = {d: d.stat().st_mtime_ns for d in dirs}
-
-        rerun = target.adopt(tmp_path / "rerun", f"adopt {hid}\n")
-        assert rerun.returncode == EXIT_REFUSED, rerun.stdout + rerun.stderr
-        assert "is incomplete or was never started (PARTIAL: " in rerun.stderr
-        assert f"-AdoptFrom {prod.root} -Cancel restores both from {_backup(target)}; nothing was changed" in rerun.stderr
-        assert "[confirm]" not in rerun.stdout and target.pending.read_bytes() == pending
+        partial = target.adopt(tmp_path / "partial", f"adopt {hid}\n")
+        assert partial.returncode == EXIT_REFUSED, partial.stdout + partial.stderr
+        assert "stopped part-way through its renames (" in partial.stderr
+        assert f"-AdoptFrom {prod.root} -Cancel renames back what was renamed; nothing was changed" in partial.stderr
+        assert "[confirm]" not in partial.stdout and target.pending.read_bytes() == pending
+        assert a_rel.is_dir() and not os.path.lexists(prod.root) and prod.state.is_dir() and not os.path.lexists(sa_rel)
         assert not (target.root / "activation.json").exists() and target.no_locks()
-        assert {d: d.stat().st_mtime_ns for d in dirs} == stamps, "nothing created in or removed from A or SA"
-        assert [p for root in (prod.root, prod.state) for p in root.rglob(".access-probe-*")] == []
 
-        cancelled = target.adopt(tmp_path / "cancel", f"cancel {hid}\n", "-Cancel")
+        cancelled = target.adopt(tmp_path / "cancel-partial", f"cancel {hid}\n", "-Cancel")
         assert cancelled.returncode == EXIT_OK, cancelled.stdout + cancelled.stderr
-        assert "[cancel] access restored from " in cancelled.stdout
-        assert _drift(prod, before) == [] and not target.pending.exists() and not _backup(target).exists()
-        assert not target.claim.exists() and len(list((_handover_dir(prod) / "archive").glob(f"{hid}-claim-*-cancelled.json"))) == 1
-        assert (_handover_dir(prod) / "handover.json").read_bytes() == handover and target.no_locks()
+        assert f"[cancel] renamed {a_rel} -> {prod.root}" in cancelled.stdout
+        assert prod.root.is_dir() and not os.path.lexists(a_rel) and prod.state.is_dir()
+        assert not target.pending.exists() and not target.claim.exists() and target.no_locks()
 
-    @_on_capable_releases(current="r2")
-    def test_a_journal_at_x_is_continued_only_by_resume_and_only_while_a_is_unreachable(self, prod, tmp_path, unseal_after):
-        """C2: a complete denial without a journal checks X empty again (a
-        `current` that appeared since refuses) and asks the PL again
-        (declined: nothing moves). C1: with the journal intent at X a plain re-run, the
-        standalone activate and the cancel refuse; -Resume refuses while A is
-        reachable in any attempt, and completes the adoption once it is not."""
-        target, record = _adoptable(prod, tmp_path)
-        unseal_after.extend([prod.root, prod.state])
-        hid = record["handover_id"]
         _prepared_by_hand(target, record)
-        _backed_up_by_hand(target, record)
-        _rc(prod, f"Deny-Access '{_ps(_backup(target))}'")
-
-        _junction(target.root / "current", target.root / "releases" / "r2")
-        grown = target.adopt(tmp_path / "grown", f"adopt {hid}\n")
-        assert grown.returncode == EXIT_REFUSED, grown.stdout + grown.stderr
-        assert f"{target.root / 'current'} exists: the target root is not empty" in grown.stderr
-        assert "[confirm]" not in grown.stdout and not (target.root / "activation.json").exists()
-        os.rmdir(target.root / "current")
-
-        declined = target.adopt(tmp_path / "declined", "no\n")
-        assert declined.returncode == EXIT_REFUSED, declined.stdout + declined.stderr
-        assert "are denied completely and X has no journal: the adoption continues at #12" in declined.stdout
-        assert f"not confirmed with 'adopt {hid}'" in declined.stderr
-        assert not (target.root / "activation.json").exists() and not os.path.lexists(target.root / "current")
-
+        _renamed_by_hand(target, record)
+        pending = target.pending.read_bytes()
         journal = target.root / "activation.json"
         write(journal, json.dumps({"op": "activate", "target": "r2", "old_current": None, "step": "intent",
                                    "started_at": _stamp(), "updated_at": _stamp()}))
@@ -6681,22 +6548,73 @@ class TestProductionAdoption:
         standalone = run_script(prod.tools / "tools" / "release" / "activate.ps1", tmp_path / "standalone",
                                 "-Tag", "r2", "-ProdRoot", str(target.root))
         assert standalone.returncode == EXIT_REFUSED and "is the cut-over of an adoption" in standalone.stderr, standalone.stderr
+        late = target.adopt(tmp_path / "late", f"cancel {hid}\n", "-Cancel")
+        assert late.returncode == EXIT_REFUSED and "no tool takes it back" in late.stderr, late.stderr
+
+        prod.root.mkdir()
+        for case, answers, args in (("run", f"adopt {hid}\n", ()), ("resume", "", ("-Resume",)),
+                                    ("cancel", f"cancel {hid}\n", ("-Cancel",))):
+            result = target.adopt(tmp_path / f"recreated-{case}", answers, *args)
+            assert result.returncode == EXIT_REFUSED, (case, result.stdout + result.stderr)
+            assert f"{prod.root} exists beside {a_rel}, its renamed counterpart" in result.stderr, (case, result.stderr)
+            assert "nothing was changed" in result.stderr and "[confirm]" not in result.stdout, case
+            assert os.listdir(prod.root) == [] and a_rel.is_dir() and sa_rel.is_dir(), case
+            assert journal.read_bytes() == kept and target.pending.read_bytes() == pending, case
+            assert not os.path.lexists(target.root / "current") and target.no_locks(), case
+        prod.root.rmdir()
+        journal.unlink()
+
+        cancelled = target.adopt(tmp_path / "cancel-both", f"cancel {hid}\n", "-Cancel")
+        assert cancelled.returncode == EXIT_OK, cancelled.stdout + cancelled.stderr
+        assert cancelled.stdout.index(f"[cancel] renamed {sa_rel} -> {prod.state}") < cancelled.stdout.index(
+            f"[cancel] renamed {a_rel} -> {prod.root}")
+        assert prod.root.is_dir() and prod.state.is_dir() and not os.path.lexists(a_rel) and not os.path.lexists(sa_rel)
+        assert not target.pending.exists() and not target.claim.exists() and target.no_locks()
+        assert len(list((_handover_dir(prod) / "archive").glob(f"{hid}-claim-*-cancelled.json"))) == 2
+
+        revoked = _handover_tool(prod, tmp_path / "revoke", "revoke r2\n", "-Revoke")
+        assert revoked.returncode == EXIT_OK, revoked.stdout + revoked.stderr
+
+    @_on_capable_releases(current="r2")
+    def test_both_renamed_continue_at_12_and_a_recreated_a_stops_resume(self, prod, tmp_path):
+        """Both renamed and no journal (a run stopped after #11): a `current`
+        that appeared at X since refuses (#3 again); a declined confirmation
+        moves nothing; the continuation (X's lock only) finishes #12-#14,
+        #7 against the freeze record at A'. Afterwards a plain re-run and the
+        cancel refuse, and -Resume refuses once A exists again. Failure
+        mechanism: a continuation that skips #3 or the PL, or a -Resume that
+        goes on while something re-created A."""
+        target, record = _adoptable(prod, tmp_path)
+        hid = record["handover_id"]
+        _prepared_by_hand(target, record)
+        a_rel, _ = _renamed_by_hand(target, record)
+
+        _junction(target.root / "current", target.root / "releases" / "r2")
+        grown = target.adopt(tmp_path / "grown", f"adopt {hid}\n")
+        assert grown.returncode == EXIT_REFUSED, grown.stdout + grown.stderr
+        assert f"{target.root / 'current'} exists: the target root is not empty" in grown.stderr
+        assert "[confirm]" not in grown.stdout and not (target.root / "activation.json").exists()
+        os.rmdir(target.root / "current")
+
+        declined = target.adopt(tmp_path / "declined", "no\n")
+        assert declined.returncode == EXIT_REFUSED, declined.stdout + declined.stderr
+        assert "are renamed and X has no journal: the adoption continues at #12" in declined.stdout
+        assert f"not confirmed with 'adopt {hid}'" in declined.stderr
+        assert not (target.root / "activation.json").exists() and not os.path.lexists(target.root / "current")
+
+        continued = target.adopt(tmp_path / "continued", f"adopt {hid}\n")
+        self._assert_adopted(target, record, continued)
+        assert "the adoption continues at #12" in continued.stdout
+
+        plain = target.adopt(tmp_path / "plain", f"adopt {hid}\n")
+        assert plain.returncode == EXIT_REFUSED and "has adopted " in plain.stderr, plain.stderr
         cancel = target.adopt(tmp_path / "cancel", f"cancel {hid}\n", "-Cancel")
         assert cancel.returncode == EXIT_REFUSED and "no tool takes it back" in cancel.stderr, cancel.stderr
-        assert journal.read_bytes() == kept and not os.path.lexists(target.root / "current") and target.pending.exists()
-
-        subprocess.run(["icacls", str(prod.root), "/remove:d", f"*{operator_sid()}", "/c", "/q"],
-                       check=True, capture_output=True, creationflags=NO_WINDOW)
-        reachable = target.adopt(tmp_path / "reachable", "", "-Resume")
-        assert reachable.returncode == EXIT_REFUSED, reachable.stdout + reachable.stderr
-        assert "the handed-over root is reachable (PARTIAL)" in reachable.stderr
-        assert "-Resume continues only while both roots are unreachable" in reachable.stderr
-        assert journal.read_bytes() == kept and not os.path.lexists(target.root / "current")
-
-        _rc(prod, f"Add-AccessDeny '{_ps(prod.root)}' 'directory'; $true")
-        resumed = target.adopt(tmp_path / "resumed", "", "-Resume")
-        self._assert_adopted(target, record, resumed)
-        assert "[resume] the adoption of " in resumed.stdout and "[confirm]" not in resumed.stdout
+        prod.root.mkdir()
+        resumed = target.adopt(tmp_path / "resume", "", "-Resume")
+        assert resumed.returncode == EXIT_REFUSED, resumed.stdout + resumed.stderr
+        assert f"{prod.root} exists beside {a_rel}, its renamed counterpart" in resumed.stderr
+        assert os.listdir(prod.root) == [] and a_rel.is_dir()
 
     @_on_capable_releases(current="r2")
     def test_revoke_shares_the_record_validation_and_thaws_a_complete_handover_freeze_only_on_proven(self, prod, tmp_path):

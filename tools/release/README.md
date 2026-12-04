@@ -16,7 +16,7 @@ new release once. Operator Golden Paths (cutover, abort, emergency restart):
 | `activate.ps1` | journaled cut-over `current` → `releases\<id>` (`previous` → the old current); with `-AdoptFrom` the adoption of a handed-over root |
 | `switch-back.ps1` | journaled cut-over back to `previous` (current ↔ previous) |
 | `handover.ps1` | hands a ProdRoot's current store generation over for an adoption at another root (frozen, `current` unmoved); `-Verify`, `-Revoke` |
-| `release-common.ps1` | shared verification, release fence, journal and junction code, handover records and the access denial (dot-sourced) |
+| `release-common.ps1` | shared verification, release fence, journal and junction code and handover records (dot-sourced) |
 | `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`: binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
 | `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: preview → confirmation → stop → snapshots → FREEZE → rehearsal → BUILD → SWITCH → start → identity → retirement (*Stages of the flow* below); receipt in `release-ops\` |
@@ -468,8 +468,9 @@ pwsh -NoProfile -File tools\release\activate.ps1 -Tag <id> -ProdRoot <X> -AdoptF
 Production moves from root A to a new root X without a release. A = the handed-over ProdRoot, SA = its
 state root, X = the target ProdRoot, Y = X's state root (each state root is `paths.data_dir` of the
 root's `instance\runtime.local.json`). A hands over its current store generation (frozen, `current`
-unmoved); the operator copies it to Y; X adopts it: A and SA are denied to the operating account,
-then a first cut-over at X makes `releases\<id>` current. This is the only way a root without
+unmoved); the operator copies it to Y; X adopts it: A and SA are renamed aside to A' =
+`<A>.relocated-<handover_id>` and SA' = `<SA>.relocated-<handover_id>` (same parent), then a first
+cut-over at X makes `releases\<id>` current. This is the only way a root without
 `current` takes production over: `release` refuses it (prepare step 1) and a standalone `activate`
 refuses a target that was never current (*Standalone cut-over*).
 
@@ -484,7 +485,7 @@ input refuses (exit 2) before the change it guards.
 | `handover` | `handover <current id>` | 0 handed over · 1 failed (a FREEZE that fails after its record was written leaves that incomplete freeze record and no handover record: `-Revoke` thaws it) · 2 refused, nothing changed |
 | `handover -Verify` | — | 0 `[verify] PASS: …` · 2 refused · 1 failed; writes nothing (its own lock aside) |
 | `handover -Revoke` | `revoke <generation>` | 0 · 1 · 2 as above |
-| `activate -AdoptFrom` | `adopt <handover_id>` (again on a continuation) | 0 `ADOPTED: …` · 1 failed: a denial that stopped part-way (only `-Cancel` ends it) or a failure after the commit point (`FAILED after the commit point`; only `-Resume` finishes it) · 2 refused — nothing changed before #9; from #9 on, what earlier steps wrote stays (claim, pending record, access backup, denial) and the message names the way on |
+| `activate -AdoptFrom` | `adopt <handover_id>` (again on a continuation) | 0 `ADOPTED: …` · 1 failed: the second rename failed and renaming A' back failed too (only `-Cancel` ends it), or a failure after the commit point (`FAILED after the commit point`; only `-Resume` finishes it) · 2 refused — nothing changed before #9; from #9 on, what earlier steps wrote stays (claim, pending record, renames) and the message names the way on |
 | `… -CheckOnly` | — | 0 `CHECK PASSED` · 1 · 2; nothing written but the two locks |
 | `… -Cancel` | `cancel <handover_id>` | 0 `CANCELLED: …` · 1 · 2 |
 | `… -Resume` | — (no question) | 0 · 1 · 2 |
@@ -526,10 +527,9 @@ exists refuses):
 |---|---|---|---|
 | handover record | `<A>\release-ops\handover\handover.json` | `handover`; archived by `-Revoke`; an adoption leaves it | kind `gepetto.production-handover`, `schema_version` 1, `handover_id`, `prod_root`, `state_root`, `generation`, `commit`, `current`, `freeze_sha256`, `created_at`, `manifest [{path, bytes, sha256}]` — relative to SA: the productive marker, the generation's `generation.json`, `deployment_targets.yaml` if present, every file under `assessment\inputs`, `assessment\derived` and `release\` if present (a reparse point refuses) |
 | its freeze record | `<A>\release-ops\generation-frozen\<generation>.json` | the handover's FREEZE; removed by `-Revoke` after its thaw record `release-ops\thaw-<yyyyMMddTHHmmssZ>-thaw-<8 hex>.json`; an adoption leaves it | freeze record v1 (*Store generations and freeze records*) |
-| claim | `<A>\release-ops\handover\claim.json` | adoption #9; archived by `-Cancel` as `archive\<handover_id>-claim-<created_at, letters and digits only>-cancelled.json`; an adoption leaves it | kind `gepetto.production-claim`, `schema_version` 1, `handover_id`, `target_prod_root`, `target_state_root`, `created_at` |
-| pending record | `<X>\release-ops\handover\pending.json` | adoption #9, rewritten at #10; removed by `-Cancel`; archived by #14 as `archive\<handover_id>-pending-adopted.json` | kind `gepetto.production-adoption`, `schema_version` 1, `handover_id`, `source_prod_root`, `source_state_root`, `target_prod_root`, `target_state_root`, `generation`, `commit`, `freeze_sha256`, `freeze_record` (the freeze record's text), `manifest`, `created_at`; from #10 also `access_backup`, `access_backup_sha256`, `critical_paths [{kind directory \| file, path}]` |
-| access backup | `<X>\release-ops\handover\access-backup.json` | adoption #10; written back and removed by `-Cancel`; archived by #14 as `archive\<handover_id>-access-backup-adopted.json` | kind `gepetto.access-state`, `schema_version` 1, `sid` (the operating account), `created_at`, `roots [{root, walked, foreign_owned, items [{path, kind, owner, protected, sddl}]}]` for A and SA; an item is recorded when it is the root, a reparse point, or carries explicit rules or protected inheritance |
-| cut-over record | `<X>\release-ops\cutover-<yyyyMMddTHHmmssZ>-activate-<8 hex>.json` | adoption #14, once | the standalone record's keys (*Standalone cut-over*) with `old_current` and `left` null, `target_side {generation, state_root, freeze_record null, freeze_sha256 null, files}`, `potential_data_loss` empty, `answers {adopt: confirmed}`, outcome CONFIRMED, plus `adopted_from {prod_root, state_root, handover_id, freeze_sha256}` |
+| claim | `<A>\release-ops\handover\claim.json` | adoption #9; archived by `-Cancel` as `archive\<handover_id>-claim-<created_at, letters and digits only>-cancelled.json`; an adoption leaves it (at A') | kind `gepetto.production-claim`, `schema_version` 1, `handover_id`, `target_prod_root`, `target_state_root`, `created_at` |
+| pending record | `<X>\release-ops\handover\pending.json` | adoption #9; removed by `-Cancel`; archived by #14 as `archive\<handover_id>-pending-adopted.json` | kind `gepetto.production-adoption`, `schema_version` 1, `handover_id`, `source_prod_root`, `source_state_root`, `target_prod_root`, `target_state_root`, `relocated_prod_root` (A', exactly `<source_prod_root>.relocated-<handover_id>`), `relocated_state_root` (SA', likewise), `generation`, `commit`, `freeze_sha256`, `freeze_record` (the freeze record's text), `manifest`, `created_at` — exactly these keys |
+| cut-over record | `<X>\release-ops\cutover-<yyyyMMddTHHmmssZ>-activate-<8 hex>.json` | adoption #14, once | the standalone record's keys (*Standalone cut-over*) with `old_current` and `left` null, `target_side {generation, state_root, freeze_record null, freeze_sha256 null, files}`, `potential_data_loss` empty, `answers {adopt: confirmed}`, outcome CONFIRMED, plus `adopted_from {prod_root, state_root, relocated_prod_root, relocated_state_root, handover_id, freeze_sha256}` |
 
 The receipt readers list `release-ops\` without recursing: nothing under `handover\` is a receipt.
 
@@ -539,57 +539,55 @@ The receipt readers list `release-ops\` without recursing: nothing under `handov
 2. **Copy** — no tool does it: `<SA>\generations\<generation>` and every manifest file to the same
    relative paths under Y; X holds `releases\<id>` of A's current commit (materialized for
    `-ProdRoot <X>`) and its own `instance\`.
-3. **Check**: `activate -AdoptFrom … -CheckOnly`, steps A1–#7b.
-4. **Adoption**: `activate -AdoptFrom …`, run from a tool tree outside A and SA (the access backup
-   refuses a root around the running tool tree):
+3. **Check**: `activate -AdoptFrom … -CheckOnly`, steps A1–#7.
+4. **Adoption**: `activate -AdoptFrom …`, run from a tool tree outside A and SA (#7 refuses a root
+   around the running tool tree):
 
 | Step | Proves or changes |
 |---|---|
-| A1 | before any lock: A, SA, X and Y pairwise disjoint as physical paths (every reparse point followed, long names). SA is read from A's instance, or — A denied — from X's pending record of A, or X's cut-over record of an adoption of A |
+| A1 | before any lock: A, SA, X and Y pairwise disjoint as physical paths (every reparse point followed, long names); a renamed root is held by its present name A' (SA'), one under neither name overlaps nothing. SA, A' and SA' are read from X's pending record of A, or X's cut-over record of an adoption of A; otherwise SA from A's instance (no root at A then refuses) |
 | #1 | X's lock, then A's |
 | #2 | Y: its own valid productive marker; no base `<role>.db`; under `generations\` only `<id>`, valid and COMPLETE for X's tree |
-| #3 | X holds the release and nothing else: no `current`, `previous` or journal, no top-level file in `release-ops\`, no file under `generation-frozen\`, under `releases\` only `<id>`, capable, `rehearsal` false; under `release-ops\handover\` only its own pending record and access backup |
+| #3 | X holds the release and nothing else: no `current`, `previous` or journal, no top-level file in `release-ops\`, no file under `generation-frozen\`, under `releases\` only `<id>`, capable, `rehearsal` false; under `release-ops\handover\` only its own pending record |
 | #4 | A bound to this adoption: `current` = `<id>` with X's commit; journal settled; handover record valid and naming the present state; freeze record with the recorded sha256; no claim, or this adoption's (handover id; X and Y physically); a pending record at X equal in every field to what this run writes |
 | #5 | `handover -Verify -ReleaseLock` of A's own current tree (`<A>\releases\<id>\tools\release\handover.ps1`) as a direct child under A's lock: exit 0 |
-| #6 | at X: the cut-over preconditions of `releases\<id>` and the fence (no `current`: the probes run on this tool's tree), Y's generation free; no `<X>\instance\*.json` and no machine file X's instance names contains A or SA (as given, with `\\` or `/`, case ignored) |
-| #7 | Y's generation PROVEN against A's freeze record; the manifest an exact set at Y |
-| #7b | read-only access walk of A and SA: no item owned by another identity, no reparse point whose target lies outside both |
+| #6 | at X: the cut-over preconditions of `releases\<id>` and the fence (no `current`: the probes run on this tool's tree), Y's generation free; no `<X>\instance\*.json` and no machine file X's instance names contains A, SA, A' or SA' (as given, with `\\` or `/`, case ignored) |
+| #7 | Y's generation PROVEN against A's freeze record; the manifest an exact set at Y; A' and SA' do not exist (a rename never meets an existing name); A and SA each their own physical path (a rename of a junction would leave the tree reachable) and neither around the running tool tree |
 | #8 | the PL's `adopt <handover_id>` after a summary of A, X, Y and the handover |
 | #9 | A's claim, then X's pending record, each durable (kept when #4 proved them this adoption's): `[adopt] PREPARED` |
-| #10 | #5 again; the process check; the access backup of A and SA, read back; the pending record rewritten naming it (path, sha256) and the critical paths: A's `gepetto.cmd` if present, `current`, its `.venv\Scripts\python.exe`, `release-ops`, the freeze record, SA's marker, the generation's `generation.json` and every file, `deployment_targets.yaml` if present; A's lock released |
-| #11 | a fresh walk equal to the backup — rules, owners and structure, this run's released lock file at A the only tolerated difference — then one Deny ACE for this account on every recorded item, each root before its items, inherited by children: read, list, attributes, execute and the seal's write side, never READ_CONTROL, WRITE_DAC, WRITE_OWNER or SYNCHRONIZE (the same account restores it unelevated). A Deny that stops part-way fails (1) |
-| #12 | every attempt denied on every recorded item and critical path: a directory listed (and, when the listing is denied, a file created in it; a probe that appears counts as open and is removed), a file opened for read, write and execute; then the process check again |
-| #13 | #2; X's release still names the pending record's commit, `rehearsal` false; #6; #7 against the freeze record text and manifest the pending record keeps (its text must have the recorded `freeze_sha256`; A is unreadable) |
-| #14 | the journal intent at X (`activate → <id>`, old current none): **the commit point**; `current` (no `previous`); the cut-over record; journal done; the backup, then the pending record, archived. `ADOPTED: <X> runs releases\<id> on <Y>, adopted from <A> (handover <id>)` and the start hint. Never a freeze record at X; nothing is started |
+| #10 | #5 again; the process check; A's lock released |
+| #11 | A renamed to A', then SA to SA' (one rename each, no retry, nothing else written to either root). A failed rename refuses naming the root (an open handle anywhere under it blocks it: `nothing was renamed`); when the second fails, A' is renamed back at once (`nothing is renamed`); if that fails too, exit 1 naming both paths. The order never leaves SA under its old name without A |
+| #12 | A and SA absent; A' and SA' present, A' carrying this adoption's claim (handover id; X and Y physically) and its handover record of A; then the process check again, on all four names |
+| #13 | #2; X's release still names the pending record's commit, `rehearsal` false; #6; #7 against the freeze record and the handover manifest at A', each equal to the copy the pending record keeps |
+| #14 | A and SA still absent, directly before the journal intent at X (`activate → <id>`, old current none): **the commit point**; `current` (no `previous`); the cut-over record; journal done; the pending record archived. `ADOPTED: <X> runs releases\<id> on <Y>, adopted from <A> (handover <id>)` and the start hint. Never a freeze record at X; nothing is started |
 
 The process check (#10, #12): no process of this account of the root-reaching kinds whose image path
-or command line names A or SA, this run's own process tree aside; one of those kinds whose command
+or command line names A, SA, A' or SA', this run's own process tree aside; one of those kinds whose command
 line cannot be read refuses too (*Known limits*).
 
 **Re-runs.** Every run but `-Cancel` first holds the present X and Y physically to the
 `target_prod_root` and `target_state_root` a pending record of A keeps (`was written for another
-target`, refused); a pending record whose source state root changed while the run waited for X's lock
-refuses. Then,
-under X's lock:
+target`, refused); a pending record whose source state root or renamed names changed while the run
+waited for X's lock refuses. Then, under X's lock, the pending record and the four paths decide:
 
-| Found at X | Runs |
+| Found | Runs |
 |---|---|
-| no access backup recorded (no pending record, or one written before #10) | from #1 with every check and both locks; claim and pending record kept when #4 proves them this adoption's; a backup file the record does not name is removed at #10 (`nothing was denied on it`) and written anew |
-| a backup recorded, every attempt denied (DENIED) | the continuation, X's lock only: #3 again, the PL's `adopt <handover_id>` again, then #12, #13, #14. `-CheckOnly` refuses |
-| a backup recorded, the denial PARTIAL or OPEN (stopped part-way, or never started: release trees carry the seal, so an undenied A reads PARTIAL as well) | refused; only `-Cancel` ends it |
-| a journal | only `-Resume` continues, X's lock only: the journal must be `activate → <id>` with no old current and the pending record must name a backup; #12 in full (`-Resume continues only while both roots are unreachable`); a pending journal: the resumable-journal check and #13, then the rest of #14; a done journal: `current` = `<id>` and no `previous`, then a missing cut-over record written and an unarchived backup and pending record archived. Every other mode, `-CheckOnly` included, is refused naming `-Resume`. Without a pending record: a done journal with this adoption's cut-over record answers `nothing left to finish` on `-Resume` and refuses otherwise; anything else refuses (`the target root is not empty`) |
+| an old path beside its renamed counterpart (A and A', or SA and SA') | every run refuses, `-Cancel` and `-Resume` included, naming both (`exists beside …, its renamed counterpart`); nothing is changed: something re-created the old path |
+| a journal at X | only `-Resume` continues, X's lock only: the journal must be `activate → <id>` with no old current; #12 (`-Resume continues only while A and SA are absent …`); a pending journal: the resumable-journal check and #13, then the rest of #14; a done journal: `current` = `<id>` and no `previous`, then a missing cut-over record written and an unarchived pending record archived. Every other mode, `-CheckOnly` included, is refused naming `-Resume`. Without a pending record: a done journal with this adoption's cut-over record answers `nothing left to finish` on `-Resume` (refused while A or SA exists again) and refuses otherwise; anything else refuses (`the target root is not empty`) |
+| no pending record of A, or A and SA present (A' and SA' absent) | from #1 with every check and both locks; claim and pending record kept when #4 proves them this adoption's |
+| A and SA absent, A' and SA' present | the continuation, X's lock only: #3 again, the PL's `adopt <handover_id>` again, then #12, #13, #14. `-CheckOnly` refuses |
+| any other layout (only A renamed: a run stopped between its renames) | refused; only `-Cancel` ends it |
 
 `-Resume` with no journal at X refuses (`nothing to resume`).
 
-**-Cancel**: X's lock; refused when X has a journal at any step, or when the pending record adopts
-another root. The handover id comes from the pending record, else from A's claim; neither → `nothing to
-cancel`. No pending record but an access backup → refused (`A may be denied; Restore-Access of that file
-restores A and its state root`); that backup is never removed here. Then `cancel <handover_id>`; with a
-recorded backup: its sha256, the recorded access of A and SA written back (each root first, parents
-before children) and proven equal to the backup — a failure refuses and keeps the pending record and the
-backup. Then A's lock (a claim of another adoption refuses), the pending record and the backup
-removed, the claim archived, A's lock released: `CANCELLED: <A> is handed over again` (`-Revoke`
-works again). From PREPARED, after a complete or a partial denial alike.
+**-Cancel**: X's lock; refused when X has a journal at any step, when an old path exists beside its
+renamed counterpart, or when the pending record adopts another root. The handover id comes from the
+pending record, else from A's claim; neither → `nothing to cancel`. A claim of another adoption
+(read where A is now, A or A') refuses before anything. Then `cancel <handover_id>`; SA' renamed
+back to SA, then A' to A, each only if renamed and its old name absent (a root under neither name
+refuses before the question); a failed rename back refuses and keeps the pending record (`-Cancel`
+again continues). Then A's lock, the pending record removed, the claim archived, A's lock released:
+`CANCELLED: <A> is handed over again` (`-Revoke` works again). Never overwrites.
 
 **Refusals in force.** At a handed-over root (`handover.json` present):
 
@@ -612,10 +610,11 @@ At a prepared target (`pending.json` present):
   with no journal runs the fence and changes nothing.
 
 **What no verb does.** Nothing takes an adoption back once its journal intent is written: `-Cancel`
-refuses any journal at X, and only `-Resume` continues. A stays denied after an adoption: no verb
-removes its Deny ACEs (`Restore-Access` in `release-common.ps1` is called only by `-Cancel`; the
-archived backup is the record of A's earlier access), and A keeps its handover record, claim and
-freeze record. No tool copies the generation, materializes X, writes X's instance or starts a service.
+refuses any journal at X, and only `-Resume` continues. A and SA stay renamed after an adoption: no
+verb renames them back or removes A' or SA', and A' keeps A's handover record, claim and freeze
+record. Junctions under A' keep their absolute targets under the old names and dangle, and A's
+`instance\runtime.local.json` still names SA. No tool copies the generation, materializes X, writes
+X's instance or starts a service.
 
 ### Known limits
 
@@ -624,36 +623,28 @@ freeze record. No tool copies the generation, materializes X, writes X's instanc
   that reaches A is not looked at. Only this account's processes count: one whose owner reads as
   another identity is dropped; one whose owner cannot be read (an elevated process of the same account
   among them) is dropped when its command line cannot be read either, and stays a finding when its
-  command line names a root. Naming is textual: A or SA as given (either slash, case ignored, as a
+  command line names a root. Naming is textual: A, SA, A' or SA' as given (either slash, case ignored, as a
   whole path component) in the image path or command line. Another spelling — an 8.3 short name, a
   path through a junction, a substituted or mapped drive, a relative path from a working directory
   inside A — and a working directory or open handle the command line does not show are not seen. An
   empty command line is read again three times; the finding leaves when the process has ended, when
   the pid now names a younger process (that one is judged in its place), or when the re-read command
   line is readable and names no root; a re-query that fails or returns nothing keeps it.
-- **The drift check** (#11; also the proof inside `Deny-Access` and after `Restore-Access`) compares
-  only the recorded items (kind, owner, rules; the DACL's AI flag ignored). Items that only inherit
-  are counted, not recorded: #11 compares the number of items walked and the foreign owners, so one
-  such item removed and another added, or a rename, passes; the proofs of `Deny-Access` and
-  `Restore-Access` compare no count at all. #12 tries the recorded items and the critical paths; an
-  item that only inherits is denied by inheritance and not tried.
-- **The pending record vouches for itself** once A is denied: #13 and `-Resume` hold Y to the freeze
-  record text and the manifest the pending record keeps, and that text only to the pending record's
-  own `freeze_sha256`.
-- **-Cancel** writes the recorded access back before it takes A's lock and over whatever the present
-  state is: nothing compares the present state with the backup before the write; the proof after it
-  compares the recorded items only.
+- **The rename** takes only the old names away: a handle opened under A or SA before #11 blocks the
+  rename (a process whose working directory lies inside the root holds one), and a process that
+  reaches the tree by a path resolved earlier is what the process check looks for. Every run of the
+  adoption, `-Resume` included, re-checks that A and SA are absent; once the adoption is done and its
+  pending record archived, nothing watches the old names (A' still has an `instance
+untime.local.json`
+  naming SA: anything started from A' may re-create SA).
 - **States only manual recovery leaves** (no verb ends them; the journal, pointers and records stay):
-  - an item of the backup deleted by an administrator while A is denied: `-Cancel`'s write-back cannot
-    restore it and refuses, keeping the pending record and the backup; the continuation sees the
-    denial PARTIAL (`not found`) and sends to `-Cancel`; `-Resume` refuses at #12;
-  - the denial removed by hand after the journal intent: `-Resume` refuses at #12 (A reachable),
-    `-Cancel` refuses the journal;
-  - an access backup without a pending record — the pending record removed by hand, or a `-Cancel`
-    interrupted after it removed the pending record and before the backup: `-Cancel` refuses it
-    (`Restore-Access of that file restores A and its state root`), and `handover -Revoke` refuses
-    while the claim stays. A new adoption run cannot read a denied A; with A readable it removes that
-    backup at #10 as one nothing was denied on.
+  - an old path re-created beside its renamed counterpart (A and A', or SA and SA') while the adoption
+    is pending: every run refuses, `-Cancel` and `-Resume` included, and nothing is overwritten. Move
+    the re-created path away by hand, then re-run;
+  - the pending record removed by hand after #11: a run finds no record naming A' and SA' and refuses
+    (`no AdoptFrom root at …`); rename A' and SA' back by hand, then `-Cancel`;
+  - A' or SA' removed or renamed by hand while the adoption is pending: `-Cancel` refuses (`neither …
+    nor … exists`), a re-run refuses (only `-Cancel`), `-Resume` refuses at #12.
 
 ## release: the host entry
 

@@ -2016,13 +2016,10 @@ $CLAIM_KIND = 'gepetto.production-claim'
 $CLAIM_KEYS = 'created_at,handover_id,kind,schema_version,target_prod_root,target_state_root'
 $ADOPTION_KIND = 'gepetto.production-adoption'
 # target_prod_root and target_state_root bind the record to the X and Y the PL
-# confirmed: once A is denied its claim (which names them too) is unreadable.
-$ADOPTION_KEYS = 'commit,created_at,freeze_record,freeze_sha256,generation,handover_id,kind,manifest,schema_version,source_prod_root,source_state_root,target_prod_root,target_state_root'
-# Written together by the adoption's step #10, before any access changes: the
-# access backup of the handed-over root and its state root, and the critical
-# paths step #12 tries once both are denied.
-$ADOPTION_ACCESS_KEYS = @('access_backup', 'access_backup_sha256', 'critical_paths')
-$ADOPTION_ACCESS_BACKUP = 'access-backup.json'
+# confirmed; relocated_prod_root and relocated_state_root name A' and SA', the
+# names the adoption renames A and its state root to (<root>.relocated-<id>),
+# so that no later run derives them.
+$ADOPTION_KEYS = 'commit,created_at,freeze_record,freeze_sha256,generation,handover_id,kind,manifest,relocated_prod_root,relocated_state_root,schema_version,source_prod_root,source_state_root,target_prod_root,target_state_root'
 $PRODUCTIVE_MARKER_NAME = 'gepetto-productive-state-root.json'
 $PRODUCTIVE_MARKER_KIND = 'gepetto.productive-state-root'
 # Under the state root: what a handover manifest lists besides the productive
@@ -2043,6 +2040,50 @@ function Test-SchemaOne($Value) { return ($Value -is [long] -or $Value -is [int]
 
 function Test-SamePath([string]$Left, [string]$Right) {
     return [string]::Equals($Left, $Right, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-PathWithin([string]$Path, [string]$Root) {
+    $p = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $r = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
+    return $p -ieq $r -or $p.StartsWith($r + '\', [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Resolve-PhysicalPath([string]$Path) {
+    <# $Path as the file system holds it: every component's own name (case as
+       stored) and every reparse point on the way (junction, symbolic link)
+       replaced by its target, again until none is left. Each component is
+       found by listing its parent. A component that does not exist under its long name
+       (an 8.3 short name included), a reparse point without a readable
+       target or more than 32 redirections is a refusal. #>
+    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    for ($hops = 0; $hops -le 32; $hops++) {
+        $root = [System.IO.Path]::GetPathRoot($full)
+        $parts = @($full.Substring($root.Length).Split('\', [System.StringSplitOptions]::RemoveEmptyEntries))
+        $current = $root.TrimEnd('\')
+        $redirected = $false
+        for ($i = 0; $i -lt $parts.Count; $i++) {
+            $part = $parts[$i]
+            $entries = @(if ($part.IndexOfAny([char[]]'*?') -lt 0) {
+                try { [System.IO.DirectoryInfo]::new("$current\").EnumerateFileSystemInfos($part) } catch { }
+            })
+            if ($entries.Count -ne 1) { Stop-Refused "$Path cannot be resolved: $current\$part is not an existing path component (long name)" }
+            $entry = $entries[0]
+            $next = "$current\$($entry.Name)"
+            if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                $target = $entry.LinkTarget
+                if (-not $target) { Stop-Refused "$Path cannot be resolved: $next is a reparse point with no readable target" }
+                foreach ($prefix in '\\?\', '\??\') { if ($target.StartsWith($prefix)) { $target = $target.Substring($prefix.Length) } }
+                if (-not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $current $target }
+                $rest = @($parts | Select-Object -Skip ($i + 1)) -join '\'
+                $full = [System.IO.Path]::GetFullPath($(if ($rest) { Join-Path $target $rest } else { $target })).TrimEnd('\')
+                $redirected = $true
+                break
+            }
+            $current = $next
+        }
+        if (-not $redirected) { return $(if ($parts.Count -eq 0) { $root } else { $current }) }
+    }
+    Stop-Refused "$Path cannot be resolved: more than 32 reparse points on the way"
 }
 
 function Get-ProductiveMarkerProblem([string]$StateRoot) {
@@ -2180,9 +2221,11 @@ function Get-ManifestDifferences([string]$StateRoot, $Manifest, [string]$Generat
     return @($out)
 }
 
-function Read-HandoverRecord([string]$ProdRootFull) {
-    <# The handover record, its shape checked; any defect is a refusal
-       naming the record. #>
+function Read-HandoverRecord([string]$ProdRootFull, [string]$HandedOver = '') {
+    <# The handover record under $ProdRootFull, its shape checked; any defect
+       is a refusal naming the record. It must hand over $HandedOver (default
+       $ProdRootFull): an adopted root renamed to A' still names A. #>
+    if (-not $HandedOver) { $HandedOver = $ProdRootFull }
     $path = Get-HandoverRecordPath $ProdRootFull
     $doc = Read-JsonRecord $path
     $bad = { param($why) Stop-Refused "the handover record $path is not valid: $why" }
@@ -2196,7 +2239,7 @@ function Read-HandoverRecord([string]$ProdRootFull) {
     }
     if ($doc['handover_id'] -cnotmatch $HANDOVER_ID_PATTERN) { & $bad "handover_id $($doc['handover_id'])" }
     if ($doc['freeze_sha256'] -cnotmatch $HEX64) { & $bad "freeze_sha256 $($doc['freeze_sha256'])" }
-    if (-not (Test-SamePath $doc['prod_root'] $ProdRootFull)) { & $bad "it hands over $($doc['prod_root']), not $ProdRootFull" }
+    if (-not (Test-SamePath $doc['prod_root'] $HandedOver)) { & $bad "it hands over $($doc['prod_root']), not $HandedOver" }
     if ($doc['manifest'] -isnot [System.Collections.IList]) { & $bad 'manifest is not a list' }
     foreach ($entry in $doc['manifest']) {
         if ($entry -isnot [System.Collections.IDictionary] -or (@($entry.Keys | Sort-Object) -join ',') -cne $HANDOVER_ENTRY_KEYS -or
@@ -2252,71 +2295,32 @@ function Read-HandoverClaim([string]$ProdRootFull) {
 
 function Read-AdoptionRecord([string]$ProdRootFull) {
     <# The pending adoption record at a target root, or $null when there is
-       none; any defect is a refusal naming the file. Its keys are
-       $ADOPTION_KEYS, or those and every one of $ADOPTION_ACCESS_KEYS (step
-       #10 written). #>
+       none; any defect is a refusal naming the file. Its keys are exactly
+       $ADOPTION_KEYS. #>
     $path = Get-AdoptionRecordPath $ProdRootFull
     if ($null -eq (Get-LinkAttributes $path)) { return $null }
     $doc = Read-JsonRecord $path
     $bad = { param($why) Stop-Refused "the pending adoption record $path is not valid: $why" }
     if ($null -eq $doc) { & $bad 'unreadable or not a JSON object' }
     $keys = @($doc.Keys | Sort-Object) -join ','
-    $withAccess = @(($ADOPTION_KEYS -split ',') + $ADOPTION_ACCESS_KEYS | Sort-Object) -join ','
-    if ($keys -cne $ADOPTION_KEYS -and $keys -cne $withAccess) { & $bad "keys $keys, expected $ADOPTION_KEYS (and $($ADOPTION_ACCESS_KEYS -join ', ') once step #10 is written)" }
-    if ($keys -ceq $withAccess) {
-        if (-not (Test-Text $doc['access_backup']) -or -not [System.IO.Path]::IsPathFullyQualified($doc['access_backup'])) { & $bad 'access_backup is not an absolute path' }
-        if ($doc['access_backup_sha256'] -cnotmatch $HEX64) { & $bad "access_backup_sha256 $($doc['access_backup_sha256'])" }
-        if ($doc['critical_paths'] -isnot [System.Collections.IList] -or $doc['critical_paths'].Count -eq 0) { & $bad 'critical_paths is not a non-empty list' }
-        foreach ($item in $doc['critical_paths']) {
-            if ($item -isnot [System.Collections.IDictionary] -or (@($item.Keys | Sort-Object) -join ',') -cne 'kind,path' -or
-                    $item['kind'] -cnotin 'directory', 'file' -or -not (Test-Text $item['path']) -or -not [System.IO.Path]::IsPathFullyQualified($item['path'])) {
-                & $bad 'a critical_paths entry is not {kind: directory | file, path: <absolute path>}'
-            }
-        }
-    }
+    if ($keys -cne $ADOPTION_KEYS) { & $bad "keys $keys, expected $ADOPTION_KEYS" }
     if ($doc['kind'] -cne $ADOPTION_KIND) { & $bad "kind $($doc['kind'])" }
     if (-not (Test-SchemaOne $doc['schema_version'])) { & $bad "schema_version $($doc['schema_version']), expected 1" }
-    foreach ($key in 'handover_id', 'source_prod_root', 'source_state_root', 'target_prod_root', 'target_state_root', 'generation', 'commit', 'freeze_sha256', 'freeze_record', 'created_at') {
+    foreach ($key in 'handover_id', 'source_prod_root', 'source_state_root', 'target_prod_root', 'target_state_root',
+            'relocated_prod_root', 'relocated_state_root', 'generation', 'commit', 'freeze_sha256', 'freeze_record', 'created_at') {
         if (-not (Test-Text $doc[$key])) { & $bad "$key is not a non-empty string" }
     }
-    foreach ($key in 'target_prod_root', 'target_state_root') {
+    foreach ($key in 'target_prod_root', 'target_state_root', 'relocated_prod_root', 'relocated_state_root') {
         if (-not [System.IO.Path]::IsPathFullyQualified($doc[$key])) { & $bad "$key is not an absolute path" }
     }
     if ($doc['handover_id'] -cnotmatch $HANDOVER_ID_PATTERN) { & $bad "handover_id $($doc['handover_id'])" }
+    foreach ($pair in @(@('relocated_prod_root', 'source_prod_root'), @('relocated_state_root', 'source_state_root'))) {
+        $expected = "$([string]$doc[$pair[1]]).relocated-$($doc['handover_id'])"
+        if (-not (Test-SamePath $doc[$pair[0]] $expected)) { & $bad "$($pair[0]) $($doc[$pair[0]]), expected $expected" }
+    }
     if ($doc['freeze_sha256'] -cnotmatch $HEX64) { & $bad "freeze_sha256 $($doc['freeze_sha256'])" }
     if ($doc['manifest'] -isnot [System.Collections.IList]) { & $bad 'manifest is not a list' }
     return $doc
-}
-
-function Get-AdoptionCriticalPaths([string]$AFull, [string]$AState, [string]$Generation) {
-    <# What an adoption tries once the handed-over root A and its state root
-       are denied, recorded while both are readable: A's root forwarder
-       gepetto.cmd (when present), `current`, current's interpreter
-       (.venv\Scripts\python.exe), release-ops, the freeze record of
-       $Generation, the state root's productive marker, every file of
-       generations\$Generation (its generation.json included) and
-       deployment_targets.yaml (when present). Each @{kind; path}; a missing
-       required path is a refusal. #>
-    $items = [System.Collections.Generic.List[object]]::new()
-    $add = {
-        param([string]$Path, [string]$Kind, [bool]$Required)
-        if ($null -eq (Get-LinkAttributes $Path)) {
-            if ($Required) { Stop-Refused "the critical path $Path of the handed-over root is missing" }
-            return
-        }
-        $items.Add([ordered]@{ kind = $Kind; path = $Path })
-    }
-    & $add (Join-Path $AFull 'gepetto.cmd') 'file' $false
-    & $add (Join-Path $AFull 'current') 'directory' $true
-    & $add (Join-Path $AFull 'current\.venv\Scripts\python.exe') 'file' $true
-    & $add (Join-Path $AFull $RECEIPT_DIR) 'directory' $true
-    & $add (Get-FreezeRecordPath $AFull $Generation) 'file' $true
-    & $add (Join-Path $AState $PRODUCTIVE_MARKER_NAME) 'file' $true
-    $generationDir = Get-GenerationDir $AState $Generation
-    & $add (Join-Path $generationDir $GENERATION_RECORD) 'file' $true
-    foreach ($file in @((Get-GenerationFiles $generationDir $Generation).ToArray() | Sort-Object Path)) { & $add $file.Path 'file' $true }
-    & $add (Join-Path $AState $MANIFEST_OPTIONAL_FILE) 'file' $false
-    return , $items.ToArray()
 }
 
 # --------------------------------------------------------------------------- #
@@ -3164,426 +3168,4 @@ function Write-StartHint([string]$ProdRootFull) {
     Write-Host '  a v1.0.x release (no --release):       first & $GP -m Gepetto.persistence preflight --dry-run (that release''s operator shell);'
     Write-Host "                                         a planned restore -> attended & `$GP -m Gepetto.persistence recover --db <db>; then `"$entry`" start"
     Write-Host '  Runbook: Golden Path: Release switch (step 5); Golden Path: Bridge release (back-out)'
-}
-
-# --------------------------------------------------------------------------- #
-# Access denial: a tree made inaccessible to the operating identity and
-# restored exactly (activate -AdoptFrom denies the handed-over root with them)
-# --------------------------------------------------------------------------- #
-#
-# Save-AccessState records the access-control state, Deny-Access adds one
-# explicit Deny ACE for the current user, Test-AccessDenied tries real opens,
-# Restore-Access writes the recorded state back and proves it equal.
-#
-# The Deny mask is the seal's ($SEAL_RIGHTS in materialize.ps1: write, append,
-# attributes, delete, delete-child) plus the read side: list/read data, read
-# attributes, read extended attributes, traverse/execute. It never contains
-# READ_CONTROL, WRITE_DAC, WRITE_OWNER or SYNCHRONIZE: the same non-elevated
-# identity still reads and rewrites every DACL it denied (it owns every item,
-# which Deny-Access requires), so Restore-Access needs no privilege. Paths are
-# opened by name; .NET reads and writes a junction's own security descriptor
-# and inheritance does not propagate through it, so a junction's target is
-# never changed -- and a path through a junction to a target outside the
-# roots stays as open as that target is.
-
-$ACCESS_KIND = 'gepetto.access-state'
-$ACCESS_DENY_RIGHTS = [System.Security.AccessControl.FileSystemRights](
-    'ReadData, ReadExtendedAttributes, ReadAttributes, ExecuteFile, ' +
-    'WriteData, AppendData, WriteExtendedAttributes, WriteAttributes, Delete, DeleteSubdirectoriesAndFiles')
-$ACCESS_SECTIONS = [System.Security.AccessControl.AccessControlSections]'Owner, Access'
-
-function Get-AccessFsInfo([string]$Path, [string]$Kind) {
-    if ($Kind -ceq 'file') { return [System.IO.FileInfo]::new($Path) }
-    return [System.IO.DirectoryInfo]::new($Path)
-}
-
-function Get-AccessDescriptor([string]$Path, [string]$Kind) {
-    return [System.IO.FileSystemAclExtensions]::GetAccessControl((Get-AccessFsInfo $Path $Kind), $ACCESS_SECTIONS)
-}
-
-function Test-PathWithin([string]$Path, [string]$Root) {
-    $p = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
-    $r = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
-    return $p -ieq $r -or $p.StartsWith($r + '\', [System.StringComparison]::OrdinalIgnoreCase)
-}
-
-function Resolve-PhysicalPath([string]$Path) {
-    <# $Path as the file system holds it: every component's own name (case as
-       stored) and every reparse point on the way (junction, symbolic link)
-       replaced by its target, again until none is left. Each component is
-       found by listing its parent, so a root whose own access is denied
-       still resolves. A component that does not exist under its long name
-       (an 8.3 short name included), a reparse point without a readable
-       target or more than 32 redirections is a refusal. #>
-    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
-    for ($hops = 0; $hops -le 32; $hops++) {
-        $root = [System.IO.Path]::GetPathRoot($full)
-        $parts = @($full.Substring($root.Length).Split('\', [System.StringSplitOptions]::RemoveEmptyEntries))
-        $current = $root.TrimEnd('\')
-        $redirected = $false
-        for ($i = 0; $i -lt $parts.Count; $i++) {
-            $part = $parts[$i]
-            $entries = @(if ($part.IndexOfAny([char[]]'*?') -lt 0) {
-                try { [System.IO.DirectoryInfo]::new("$current\").EnumerateFileSystemInfos($part) } catch { }
-            })
-            if ($entries.Count -ne 1) { Stop-Refused "$Path cannot be resolved: $current\$part is not an existing path component (long name)" }
-            $entry = $entries[0]
-            $next = "$current\$($entry.Name)"
-            if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-                $target = $entry.LinkTarget
-                if (-not $target) { Stop-Refused "$Path cannot be resolved: $next is a reparse point with no readable target" }
-                foreach ($prefix in '\\?\', '\??\') { if ($target.StartsWith($prefix)) { $target = $target.Substring($prefix.Length) } }
-                if (-not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $current $target }
-                $rest = @($parts | Select-Object -Skip ($i + 1)) -join '\'
-                $full = [System.IO.Path]::GetFullPath($(if ($rest) { Join-Path $target $rest } else { $target })).TrimEnd('\')
-                $redirected = $true
-                break
-            }
-            $current = $next
-        }
-        if (-not $redirected) { return $(if ($parts.Count -eq 0) { $root } else { $current }) }
-    }
-    Stop-Refused "$Path cannot be resolved: more than 32 reparse points on the way"
-}
-
-function Get-AccessWalk([string]$Root) {
-    <# Every item under $Root (the root included) without following reparse
-       points: @{ Items (the recorded ones: the root, every reparse point and
-       every item with explicit access rules or protected inheritance, each
-       @{path; kind; owner; protected; sddl}); Walked; Foreign (paths not owned
-       by the current user) }. Any item that cannot be listed or read throws:
-       an incomplete walk is never returned. #>
-    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $items = [System.Collections.Generic.List[object]]::new()
-    $foreign = [System.Collections.Generic.List[string]]::new()
-    $walked = 0
-    $visit = {
-        param([string]$Path, [string]$Relative, [string]$Kind)
-        $sd = Get-AccessDescriptor $Path $Kind
-        $owner = $sd.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-        if ($owner -cne $me) { $foreign.Add($Relative) }
-        $explicit = @($sd.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier])).Count
-        if ($Relative -ceq '.' -or $Kind -ceq 'reparse' -or $explicit -gt 0 -or $sd.AreAccessRulesProtected) {
-            $items.Add([ordered]@{ path = $Relative; kind = $Kind; owner = $owner; protected = $sd.AreAccessRulesProtected
-                                   sddl = $sd.GetSecurityDescriptorSddlForm($ACCESS_SECTIONS) })
-        }
-        return $sd
-    }
-    $stack = [System.Collections.Generic.Stack[object]]::new()
-    [void](& $visit $Root '.' 'directory')
-    $walked++
-    $stack.Push(@($Root, ''))
-    while ($stack.Count -gt 0) {
-        $dir, $prefix = $stack.Pop()
-        foreach ($entry in [System.IO.DirectoryInfo]::new($dir).EnumerateFileSystemInfos('*', [System.IO.EnumerationOptions]@{
-                    RecurseSubdirectories = $false; AttributesToSkip = 0; IgnoreInaccessible = $false })) {
-            $relative = if ($prefix) { "$prefix/$($entry.Name)" } else { $entry.Name }
-            $kind = if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { 'reparse' }
-                    elseif ($entry.Attributes -band [System.IO.FileAttributes]::Directory) { 'directory' } else { 'file' }
-            [void](& $visit $entry.FullName $relative $kind)
-            $walked++
-            if ($kind -ceq 'directory') { $stack.Push(@($entry.FullName, $relative)) }
-        }
-    }
-    $sorted = @($items | Sort-Object { if ($_.path -ceq '.') { '' } else { $_.path } } -CaseSensitive)
-    return @{ Items = $sorted; Walked = $walked; Foreign = @($foreign) }
-}
-
-function Assert-AccessRoots([string[]]$Roots, [string]$BackupFile) {
-    <# Full paths of $Roots, each an existing directory that is no reparse
-       point, no drive root, not inside another root and not around the
-       running tool tree; the backup file lies outside every root. #>
-    if (@($Roots).Count -eq 0) { Stop-Refused 'no root to record' }
-    $tool = Get-ToolRoot
-    $full = @(foreach ($root in $Roots) {
-        if (-not [System.IO.Path]::IsPathFullyQualified($root)) { Stop-Refused "root '$root' is not an absolute path" }
-        $path = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
-        if ([System.IO.Path]::GetPathRoot($path).TrimEnd('\') -ieq $path) { Stop-Refused "root $path is a drive root" }
-        $attributes = Get-LinkAttributes $path
-        if ($null -eq $attributes -or ($attributes -band [System.IO.FileAttributes]::Directory) -eq 0) { Stop-Refused "root $path does not exist as a directory" }
-        if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { Stop-Refused "root $path is a reparse point" }
-        if (Test-PathWithin $tool $path) { Stop-Refused "root $path contains the running tool tree $tool" }
-        if ($BackupFile -and (Test-PathWithin $BackupFile $path)) { Stop-Refused "the backup file $BackupFile lies inside the root $path" }
-        $path
-    })
-    foreach ($a in $full) { foreach ($b in $full) {
-        if ($a -cne $b -and (Test-PathWithin $a $b)) { Stop-Refused "root $a lies inside the root $b" }
-    } }
-    return $full
-}
-
-function Save-AccessState([string[]]$Roots, [string]$BackupFile) {
-    <# The access-control state of every root, recorded for an exact restore,
-       written durably and read back. Returns @{ Path; Walked; Recorded;
-       Milliseconds }. #>
-    if (-not [System.IO.Path]::IsPathFullyQualified($BackupFile)) { Stop-Refused "the backup file '$BackupFile' is not an absolute path" }
-    $BackupFile = [System.IO.Path]::GetFullPath($BackupFile)
-    $full = Assert-AccessRoots $Roots $BackupFile
-    if ($null -ne (Get-LinkAttributes $BackupFile)) { Stop-Refused "the backup file $BackupFile already exists" }
-    $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    $records = [System.Collections.Generic.List[object]]::new()
-    $walked = 0; $recorded = 0
-    foreach ($root in $full) {
-        try {
-            $walk = Get-AccessWalk $root
-        } catch {
-            Stop-Refused "the access state of $root cannot be recorded completely: $($_.Exception.Message)"
-        }
-        $records.Add([ordered]@{ root = $root; walked = $walk.Walked; foreign_owned = @($walk.Foreign); items = @($walk.Items) })
-        $walked += $walk.Walked; $recorded += @($walk.Items).Count
-    }
-    $doc = [ordered]@{ kind = $ACCESS_KIND; schema_version = 1
-                       sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-                       created_at = (Get-UtcStamp); roots = @($records) }
-    $text = ($doc | ConvertTo-Json -Depth 8) + "`n"
-    Write-DurableFile $BackupFile $text
-    if ([System.IO.File]::ReadAllText($BackupFile, $script:UTF8) -cne $text) { throw "the backup file $BackupFile does not read back as written" }
-    [void](Read-AccessBackup $BackupFile)
-    $clock.Stop()
-    return @{ Path = $BackupFile; Walked = $walked; Recorded = $recorded; Milliseconds = $clock.ElapsedMilliseconds }
-}
-
-function Read-AccessBackup([string]$BackupFile) {
-    <# The backup, its shape checked, for the current user; any defect is a
-       refusal naming the file. #>
-    $dates = if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { @{ DateKind = 'String' } } else { @{} }
-    $doc = try { [System.IO.File]::ReadAllText($BackupFile, $script:UTF8) | ConvertFrom-Json -AsHashtable @dates } catch { $null }
-    $bad = { param($why) Stop-Refused "the access backup $BackupFile is not valid: $why" }
-    if ($doc -isnot [System.Collections.IDictionary]) { & $bad 'missing, unreadable or not a JSON object' }
-    if ($doc['kind'] -cne $ACCESS_KIND -or $doc['schema_version'] -ne 1) { & $bad "kind $($doc['kind']) / schema_version $($doc['schema_version'])" }
-    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    if ($doc['sid'] -cne $me) { & $bad "it was recorded for $($doc['sid']), this is $me" }
-    if ($doc['roots'] -isnot [System.Collections.IList] -or $doc['roots'].Count -eq 0) { & $bad 'it records no root' }
-    foreach ($root in $doc['roots']) {
-        if ($root -isnot [System.Collections.IDictionary] -or -not (Test-Text $root['root']) -or $root['items'] -isnot [System.Collections.IList]) { & $bad 'a root entry is malformed' }
-        $first = @($root['items'])[0]
-        if ($first -isnot [System.Collections.IDictionary] -or $first['path'] -cne '.') { & $bad "the root $($root['root']) has no state of its own" }
-        foreach ($item in $root['items']) {
-            if ($item -isnot [System.Collections.IDictionary] -or -not (Test-Text $item['path']) -or $item['kind'] -cnotin 'directory', 'file', 'reparse' -or
-                    -not (Test-Text $item['sddl']) -or ([string]$item['path']).Split('/') -contains '..' -or [System.IO.Path]::IsPathRooted([string]$item['path'])) {
-                & $bad "an item of $($root['root']) is malformed"
-            }
-        }
-    }
-    return $doc
-}
-
-function Get-AccessItemPath([string]$Root, [string]$Relative) {
-    if ($Relative -ceq '.') { return $Root }
-    return Join-Path $Root $Relative.Replace('/', '\')
-}
-
-function Format-ComparableSddl([string]$Sddl) {
-    <# $Sddl without the DACL's AI (SE_DACL_AUTO_INHERITED) control flag:
-       SetNamedSecurityInfo sets it on every DACL it writes, while an item
-       created by CreateDirectory/CreateFile carries none. Owner, the
-       protection flag P and every ACE in order are compared exactly. #>
-    return [regex]::Replace($Sddl, 'D:([A-Z]*)(?=\(|$)', { param($m) 'D:' + $m.Groups[1].Value.Replace('AI', '') })
-}
-
-function Get-AccessDrift($Backup, [switch]$Structure, [string[]]$Tolerated = @()) {
-    <# How the present state differs from the backup (fresh walks), as lines;
-       empty = equal. A walk that cannot complete is a difference.
-       -Structure: the structure too -- as many items walked as the backup
-       walked, and no item owned by another identity that the backup does not
-       list as such. A path of $Tolerated (an adoption's own lock file at the
-       handed-over root, held while the backup was written and released
-       since) may count in the backup, now, both or neither: the only
-       tolerated difference in the count. #>
-    $lines = [System.Collections.Generic.List[string]]::new()
-    foreach ($root in $Backup['roots']) {
-        try {
-            $walk = Get-AccessWalk $root['root']
-        } catch {
-            $lines.Add("$($root['root']): cannot be walked ($($_.Exception.Message))"); continue
-        }
-        $now = @{}
-        foreach ($item in $walk.Items) { $now[$item.path] = $item }
-        foreach ($item in $root['items']) {
-            $present = $now[$item['path']]
-            $now.Remove($item['path'])
-            $where = Get-AccessItemPath $root['root'] $item['path']
-            if ($null -eq $present) { $lines.Add("${where}: recorded, now without own rules or missing"); continue }
-            foreach ($key in 'kind', 'owner') {
-                if ([string]$present[$key] -cne [string]$item[$key]) { $lines.Add("${where}: $key $($present[$key]), recorded $($item[$key])") }
-            }
-            if ((Format-ComparableSddl $present['sddl']) -cne (Format-ComparableSddl $item['sddl'])) {
-                $lines.Add("${where}: sddl $($present['sddl']), recorded $($item['sddl'])")
-            }
-        }
-        foreach ($path in @($now.Keys | Sort-Object)) { $lines.Add("$(Get-AccessItemPath $root['root'] $path): own rules not in the backup ($($now[$path].sddl))") }
-        if ($Structure) {
-            # Each tolerated path inside this root may have been walked into
-            # the backup or not, and may be there now or not.
-            $inside = @($Tolerated | Where-Object { Test-PathWithin $_ $root['root'] })
-            $present = @($inside | Where-Object { $null -ne (Get-LinkAttributes $_) }).Count
-            $gone = $inside.Count - $present
-            $delta = $walk.Walked - [long]$root['walked']
-            if ($delta -lt -$gone -or $delta -gt $present) {
-                $lines.Add("$($root['root']): $($walk.Walked) item(s) walked now, the backup walked $($root['walked'])$(if ($inside.Count) { " (tolerated: $($inside -join ', '))" })")
-            }
-            $known = @($root['foreign_owned'])
-            foreach ($path in $walk.Foreign) {
-                if ($known -cnotcontains $path) { $lines.Add("$(Get-AccessItemPath $root['root'] $path): owned by another identity, not so in the backup") }
-            }
-        }
-    }
-    return [string[]]$lines
-}
-
-function Add-AccessDeny([string]$Path, [string]$Kind) {
-    <# One explicit Deny ACE of $ACCESS_DENY_RIGHTS for the current user,
-       inherited by children of a directory. #>
-    $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-    $inherit = if ($Kind -ceq 'file') { 'None' } else { 'ContainerInherit, ObjectInherit' }
-    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, $ACCESS_DENY_RIGHTS,
-        [System.Security.AccessControl.InheritanceFlags]$inherit, [System.Security.AccessControl.PropagationFlags]::None,
-        [System.Security.AccessControl.AccessControlType]::Deny)
-    $info = Get-AccessFsInfo $Path $Kind
-    $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl($info, [System.Security.AccessControl.AccessControlSections]::Access)
-    $acl.AddAccessRule($rule)
-    [System.IO.FileSystemAclExtensions]::SetAccessControl($info, $acl)
-}
-
-function Deny-Access([string]$BackupFile) {
-    <# Refused unless the backup is valid, every root is still acceptable,
-       the present state equals the backup and every item is the current
-       user's. Then the Deny on each root, then on every recorded item.
-       Returns the denied paths. #>
-    $backup = Read-AccessBackup $BackupFile
-    [void](Assert-AccessRoots @($backup['roots'] | ForEach-Object { $_['root'] }) $BackupFile)
-    $foreign = @(foreach ($root in $backup['roots']) { foreach ($p in @($root['foreign_owned'])) { Get-AccessItemPath $root['root'] $p } })
-    if ($foreign.Count -gt 0) {
-        Stop-Refused "items owned by another identity cannot be denied and restored by this one: $($foreign -join '; ')"
-    }
-    $drift = @(Get-AccessDrift $backup)
-    if ($drift.Count -gt 0) { Stop-Refused "the present access state does not match the backup ${BackupFile}: $($drift -join '; ')" }
-    $denied = [System.Collections.Generic.List[string]]::new()
-    foreach ($root in $backup['roots']) {
-        foreach ($item in $root['items']) {
-            $path = Get-AccessItemPath $root['root'] $item['path']
-            Add-AccessDeny $path $item['kind']
-            $denied.Add($path)
-        }
-    }
-    return [string[]]$denied
-}
-
-function Get-AccessAttempt([scriptblock]$Attempt) {
-    <# 'denied' (access denied), 'open' (it worked), or what else failed. #>
-    try {
-        & $Attempt
-        return 'open'
-    } catch {
-        $e = $_.Exception
-        while ($e -is [System.Management.Automation.MethodInvocationException] -and $e.InnerException) { $e = $e.InnerException }
-        if ($e -is [System.UnauthorizedAccessException] -or ($e -is [System.IO.IOException] -and ($e.HResult -band 0xFFFF) -eq 5)) { return 'denied' }
-        if ($e -is [System.IO.FileNotFoundException] -or $e -is [System.IO.DirectoryNotFoundException]) { return 'not found' }
-        return "error $($e.GetType().Name) (0x$('{0:X8}' -f $e.HResult)): $($e.Message)"
-    }
-}
-
-function Remove-AccessProbe([string]$Probe) {
-    <# A probe file Test-AccessDenied's create attempt brought into being:
-       removed, and the removal proven (opening it again reports not found).
-       Either failing throws, naming the file: it is never left silently. #>
-    try {
-        [System.IO.File]::Delete($Probe)
-    } catch {
-        throw "the access probe $Probe was created and cannot be removed: $($_.Exception.Message); remove it by hand"
-    }
-    $left = Get-AccessAttempt { [System.IO.File]::Open($Probe, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite).Dispose() }
-    if ($left -cne 'not found') {
-        throw "the access probe $Probe was created and its removal cannot be proven (opening it again: $left); remove it by hand"
-    }
-}
-
-function Test-AccessDenied([string]$BackupFile, [string[]]$CriticalPaths = @(), [System.Collections.IList]$CriticalItems = @()) {
-    <# Real attempts on every root, every recorded item and every critical
-       path. A directory is listed first; only when the listing is denied is
-       a file created in it (an open directory is not written into); a probe
-       that came into being counts as open and is removed, the removal proven
-       (Remove-AccessProbe throws otherwise). A file is opened for read,
-       opened for write (nothing written) and opened with the execute right
-       (what the loader needs to map an image). A critical path of unknown
-       kind ($CriticalPaths) is listed and never created in (a denied listing
-       cannot tell a directory from a file); it is tried as a file when the
-       listing is neither open nor denied. $CriticalItems are
-       critical paths whose kind was recorded before the denial, each
-       @{kind = directory | file; path}. Returns @{ State = DENIED (every
-       attempt denied) | OPEN (none) | PARTIAL; Findings }. #>
-    $backup = Read-AccessBackup $BackupFile
-    $targets = [System.Collections.Generic.List[object]]::new()
-    foreach ($root in $backup['roots']) {
-        foreach ($item in $root['items']) { $targets.Add(@((Get-AccessItemPath $root['root'] $item['path']), $item['kind'])) }
-    }
-    foreach ($path in @($CriticalPaths)) { $targets.Add(@([System.IO.Path]::GetFullPath($path), 'auto')) }
-    foreach ($item in @($CriticalItems)) { $targets.Add(@([System.IO.Path]::GetFullPath([string]$item['path']), [string]$item['kind'])) }
-    $findings = [System.Collections.Generic.List[object]]::new()
-    foreach ($target in $targets) {
-        $path, $kind = $target
-        $list = { [void][System.IO.Directory]::EnumerateFileSystemEntries($path).GetEnumerator().MoveNext() }
-        $read = { [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite).Dispose() }
-        $write = { [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite).Dispose() }
-        $execute = {
-            [System.IO.FileSystemAclExtensions]::Create([System.IO.FileInfo]::new($path), [System.IO.FileMode]::Open,
-                [System.Security.AccessControl.FileSystemRights]::ExecuteFile, [System.IO.FileShare]::ReadWrite, 4096,
-                [System.IO.FileOptions]::None, $null).Dispose()
-        }
-        $ops = [ordered]@{}
-        $asFile = { $ops['read'] = $read; $ops['write'] = $write; $ops['execute'] = $execute }
-        if ($kind -ceq 'file') { & $asFile } else {
-            $listed = Get-AccessAttempt $list
-            $findings.Add([pscustomobject]@{ Path = $path; Operation = 'list'; Outcome = $listed })
-            if ($listed -ceq 'denied' -and $kind -cne 'auto') {
-                $probe = Join-Path $path ".access-probe-$([guid]::NewGuid().ToString('N'))"
-                $made = @{ Created = $false }
-                $created = Get-AccessAttempt {
-                    $handle = [System.IO.File]::Open($probe, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
-                    $made.Created = $true
-                    $handle.Dispose()
-                }
-                if ($made.Created) {
-                    $created = 'open'
-                    Remove-AccessProbe $probe
-                }
-                $findings.Add([pscustomobject]@{ Path = $path; Operation = 'create'; Outcome = $created })
-            } elseif ($kind -ceq 'auto' -and $listed -cnotin 'open', 'denied') { & $asFile }
-        }
-        foreach ($name in @($ops.Keys)) { $findings.Add([pscustomobject]@{ Path = $path; Operation = $name; Outcome = (Get-AccessAttempt $ops[$name]) }) }
-    }
-    $denied = @($findings | Where-Object { $_.Outcome -ceq 'denied' }).Count
-    $state = if ($denied -eq $findings.Count -and $denied -gt 0) { 'DENIED' } elseif ($denied -eq 0) { 'OPEN' } else { 'PARTIAL' }
-    return @{ State = $state; Findings = @($findings) }
-}
-
-function Restore-Access([string]$BackupFile) {
-    <# Every recorded state written back, roots first and parents before
-       children (a recorded DACL re-inherits from its restored parent), from
-       DENIED or PARTIAL, repeatable; then the present state compared with
-       the backup: equal = PASS, else a refusal naming the differences.
-       Returns @{ State = 'PASS'; Restored }. #>
-    $backup = Read-AccessBackup $BackupFile
-    $failures = [System.Collections.Generic.List[string]]::new()
-    $restored = 0
-    foreach ($root in $backup['roots']) {
-        $ordered = @($root['items'] | Sort-Object { if ($_['path'] -ceq '.') { 0 } else { ([string]$_['path']).Split('/').Count } }, { $_['path'] })
-        foreach ($item in $ordered) {
-            $path = Get-AccessItemPath $root['root'] $item['path']
-            try {
-                $info = Get-AccessFsInfo $path $item['kind']
-                $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl($info, [System.Security.AccessControl.AccessControlSections]::Access)
-                $acl.SetSecurityDescriptorSddlForm($item['sddl'], [System.Security.AccessControl.AccessControlSections]::Access)
-                [System.IO.FileSystemAclExtensions]::SetAccessControl($info, $acl)
-                $restored++
-            } catch {
-                $failures.Add("${path}: $($_.Exception.Message)")
-            }
-        }
-    }
-    $drift = @(Get-AccessDrift $backup)
-    if ($drift.Count -gt 0 -or $failures.Count -gt 0) {
-        Stop-Refused "the access state is not restored: $(@($failures) + @($drift) -join '; ')"
-    }
-    return @{ State = 'PASS'; Restored = $restored }
 }
