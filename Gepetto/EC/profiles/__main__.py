@@ -120,10 +120,12 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     operator asked for a reconciliation and is owed a classified answer, and an
     unhandled traceback out of a boot step is indistinguishable from a crash.
 
-    The production predicate is asked FIRST: off the active production
-    release nothing is read -- no binding file, no Registry -- and the run reports
-    NOT_PRODUCTION_ROOT, exit 2, which every lane and rehearsal boot already
-    tolerates as a warning.
+    The production gate is asked FIRST, with its two refusals: not the active
+    production release, or production whose configured state root is absent,
+    unmarked or invalidly marked (UNMARKED_PRODUCTION_ROOT). On either nothing
+    is read -- no binding file, no Registry -- and the run reports
+    NOT_PRODUCTION_ROOT with the refusal as its detail, exit 2, which every
+    lane and rehearsal boot already tolerates as a warning.
     """
     if production_refusal() is not None:
         print(_render(not_production_sync(), as_json=args.json))
