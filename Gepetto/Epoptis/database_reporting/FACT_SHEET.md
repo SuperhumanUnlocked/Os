@@ -494,6 +494,9 @@ changed binding reads nothing):
   this store. Reported apart (`retained_generations`); a generation is not a
   backup and is never counted.
 - **Release receipts** (production): `<ProdRoot>/release-ops/*.json`, newest 64.
+  The cut-over and thaw records `cutover-*.json` and `thaw-*.json` there are not
+  receipts: they are skipped (prefix, case ignored) before the newest 64 are
+  taken, and nothing under a subdirectory is read.
   Each snapshot entry of this store (`db`, `path`, `integrity`, `bytes`,
   `sha256`, `at`) is the only bound integrity record there is.
 
