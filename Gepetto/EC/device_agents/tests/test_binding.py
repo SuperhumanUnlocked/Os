@@ -239,3 +239,60 @@ def test_load_target_manifest_refuses_a_duplicate_key(tmp_path, monkeypatch):
 
     with pytest.raises(ConstructorError, match="duplicate key 'platform'"):
         load_target_manifest("dgx_spark")
+
+
+# === production gate: the state root (BL-203 F203-08) ===
+
+def _active_release(prod):
+    """A scratch active release: ``prod/releases/r1/release.json`` (a
+    structurally valid manifest v1) and the ``prod/current`` junction on it."""
+    import _winapi
+    import json
+
+    root = prod / "releases" / "r1"
+    root.mkdir(parents=True)
+    digest = "sha256:" + "a" * 64
+    (root / "release.json").write_text(json.dumps({
+        "schema_version": 1, "tag": "v2026.12.04", "commit": "0" * 40,
+        "source_digest": digest, "tree_digest": digest, "lock_digest": digest,
+        "python": "3.12.7", "uv_version": "0.9.0", "materializer_version": "1",
+        "caddy": {"version": "2.8.4", "sha256": "d" * 64}, "venv_digest": digest,
+        "rehearsal": False, "materialized_at": "2026-12-04T00:00:00Z",
+    }), encoding="utf-8")
+    _winapi.CreateJunction(str(root), str(prod / "current"))
+
+
+@pytest.mark.parametrize("shape, refusal", [
+    ("absent", "does not exist"),
+    ("unmarked", "of its own"),
+    ("invalid", "is invalid"),
+    ("valid", None),
+])
+def test_production_refusal_requires_an_admitted_state_root(tmp_path, monkeypatch, shape, refusal):
+    """The active production release deploys only from a state root that
+    exists and carries a valid marker of its own -- an invalid marker included,
+    which the release predicate alone let through."""
+    from Gepetto.persistence import state_root
+
+    state = tmp_path / "prod-state"
+    monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
+    prod = tmp_path / "prod"
+    _active_release(prod)
+    monkeypatch.setattr(state_root, "_code_root", lambda: prod / "current")
+    if shape != "absent":
+        state.mkdir()
+    marker = state / state_root.PRODUCTIVE_MARKER_NAME
+    if shape == "invalid":
+        marker.write_text("{not json", encoding="utf-8")
+    elif shape == "valid":
+        marker.write_text(
+            '{"kind": "gepetto.productive-state-root", "schema_version": 1}', encoding="utf-8")
+    assert state_root.is_production_root()
+    got = binding_mod.production_refusal()
+    if refusal is None:
+        assert got is None
+    else:
+        assert got.startswith(f"{binding_mod.UNMARKED_PRODUCTION_ROOT}: ")
+        assert refusal in got and str(state) in got
+        assert binding_mod.UNMARKED_PRODUCTION_ROOT == state_root.UNMARKED_PRODUCTION_ROOT
+    assert not (shape == "absent" and state.exists())

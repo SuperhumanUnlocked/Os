@@ -133,13 +133,172 @@ class TestAdmitStatePath:
         its admission at once."""
         monkeypatch.setattr(sr, "_code_root", lambda: production / "releases" / "r1")
         target = state / "registry.db"
-        assert sr.admit_state_path(target) is None
+        with pytest.raises(sr.UnmarkedProductionRoot):
+            sr.admit_state_path(target)
         mark_state_root(state)
         assert sr.admit_state_path(target) is not None
         other = prod_release(production, "r2")
         (production / "current").rmdir()
         junction(production / "current", other)
         _refused(target, sr.MarkedStateReason.NOT_PRODUCTION)
+
+
+# ==========================================================================
+# BL-203 F203-08: the active release on its own absent or unmarked state root
+# ==========================================================================
+
+
+@pytest.fixture
+def unmarked_root(tmp_path, monkeypatch) -> Path:
+    """The configured state root, NOT created: each case shapes it."""
+    root = tmp_path / "prod-state"
+    monkeypatch.setattr(sr, "resolve_state_root", lambda **_: root)
+    return root
+
+
+def _shape(root: Path, shape: str) -> None:
+    if shape == "absent":
+        return
+    if shape == "ancestor-marked":
+        mark_state_root(root.parent)
+    root.mkdir()
+    if shape == "invalid":
+        mark_state_root(root, "{not json")
+    elif shape == "valid":
+        mark_state_root(root)
+
+
+def _run_as(code: str, tmp_path: Path, monkeypatch) -> None:
+    """Point ``state_root._code_root`` at a scratch release of class ``code``;
+    ``worktree`` keeps this checkout's own code (a ``.git``, no manifest)."""
+    prod = tmp_path / "prod"
+    if code == "worktree":
+        return
+    if code == "active":
+        active_release(prod)
+        monkeypatch.setattr(sr, "_code_root", lambda: prod / "current")
+    elif code == "rehearsal":
+        active_release(prod, manifest_doc(rehearsal=True))
+        monkeypatch.setattr(sr, "_code_root", lambda: prod / "current")
+    elif code == "inactive":
+        active_release(prod)
+        other = prod_release(prod, "r2")
+        monkeypatch.setattr(sr, "_code_root", lambda: other)
+
+
+def _specs(root: Path) -> dict[str, DbSpec]:
+    from dataclasses import replace
+
+    from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+
+    return {
+        name: replace(DEFAULT_DB_REGISTRY[name], db_path=root / name / f"{name}.db")
+        for name in ("registry", "governance", "access")
+    }
+
+
+class TestUnmarkedProductionRoot:
+    """The active release never treats its own configured state root as
+    development state: absent or without a valid marker of its own, every
+    gate built on ``admit_state_path`` refuses and nothing is created there."""
+
+    @pytest.mark.parametrize("shape, expected", [
+        ("absent", "does not exist"),
+        ("unmarked", "carries no gepetto-productive-state-root.json of its own"),
+        ("ancestor-marked", "carries no gepetto-productive-state-root.json of its own"),
+        ("invalid", "is invalid: unreadable"),
+        ("valid", None),
+    ])
+    def test_the_problem_names_the_root_and_the_reason(
+        self, tmp_path, monkeypatch, unmarked_root, shape, expected
+    ):
+        _run_as("active", tmp_path, monkeypatch)
+        _shape(unmarked_root, shape)
+        problem = sr.productive_root_problem()
+        if expected is None:
+            assert problem is None
+        else:
+            assert expected in problem and str(unmarked_root) in problem
+
+    @pytest.mark.parametrize("code", ["worktree", "rehearsal", "inactive"])
+    @pytest.mark.parametrize("shape", ["absent", "unmarked"])
+    def test_code_that_is_not_the_active_release_keeps_development_admission(
+        self, tmp_path, monkeypatch, unmarked_root, code, shape
+    ):
+        _run_as(code, tmp_path, monkeypatch)
+        _shape(unmarked_root, shape)
+        assert sr.productive_root_problem() is None
+        assert sr.admit_state_path(unmarked_root / "registry" / "registry.db") is None
+        connect_write(_mkparent(unmarked_root / "registry" / "registry.db")).close()
+
+    @pytest.mark.parametrize("argv", [
+        ["migrate", "up", "--db", "registry"],
+        ["migrate", "up", "--db", "access"],
+        ["status"],
+        ["snapshot", "--db", "registry"],
+        ["preflight"],
+    ], ids=" ".join)
+    @pytest.mark.parametrize("shape", ["absent", "unmarked"])
+    def test_the_cli_refuses_and_creates_nothing(
+        self, tmp_path, monkeypatch, unmarked_root, shape, argv, capsys
+    ):
+        from Gepetto.persistence.cli import main
+
+        _run_as("active", tmp_path, monkeypatch)
+        _shape(unmarked_root, shape)
+        before = _tree(tmp_path)
+        assert main(argv, db_registry=_specs(unmarked_root)) == 1
+        assert _tree(tmp_path) == before
+        captured = capsys.readouterr()
+        text = captured.out + captured.err
+        assert f"| REFUSED | {sr.UNMARKED_PRODUCTION_ROOT} |" in captured.err
+        assert str(unmarked_root) in captured.err
+        assert "migrate up --db" not in text
+
+    @pytest.mark.parametrize("connect", [connect_read, connect_write, connect_provision])
+    @pytest.mark.parametrize("shape", ["absent", "unmarked"])
+    def test_every_framework_open_refuses_before_any_open(
+        self, tmp_path, monkeypatch, unmarked_root, shape, connect
+    ):
+        _run_as("active", tmp_path, monkeypatch)
+        _shape(unmarked_root, shape)
+        before = _tree(tmp_path)
+        with pytest.raises(sr.UnmarkedProductionRoot) as caught:
+            connect(unmarked_root / "access" / "access.db")
+        error = caught.value
+        assert isinstance(error, sr.MarkedStateRefused)
+        assert error.code == sr.UNMARKED_PRODUCTION_ROOT
+        assert error.reason is sr.MarkedStateReason.UNMARKED_PRODUCTION_ROOT
+        assert error.root == unmarked_root and str(unmarked_root) in error.detail
+        assert _tree(tmp_path) == before
+
+    def test_a_path_outside_the_state_root_is_unchanged(
+        self, tmp_path, monkeypatch, unmarked_root
+    ):
+        _run_as("active", tmp_path, monkeypatch)
+        elsewhere = tmp_path / "scratch" / "x.db"
+        assert sr.admit_state_path(elsewhere) is None
+        connect_write(_mkparent(elsewhere)).close()
+        assert elsewhere.is_file() and not unmarked_root.exists()
+
+    def test_a_judgement_that_fails_refuses(self, tmp_path, monkeypatch):
+        """The active release whose state root cannot be resolved: no path is
+        admitted as development state, wherever it lies."""
+        _run_as("active", tmp_path, monkeypatch)
+
+        def unresolvable(**_):
+            raise RuntimeError("config unreadable")
+
+        monkeypatch.setattr(sr, "resolve_state_root", unresolvable)
+        assert "cannot be resolved" in sr.productive_root_problem()
+        with pytest.raises(sr.UnmarkedProductionRoot) as caught:
+            sr.admit_state_path(tmp_path / "anywhere" / "x.db")
+        assert caught.value.root is None and "config unreadable" in caught.value.detail
+
+
+def _mkparent(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def prod_release(prod: Path, release_id: str) -> Path:

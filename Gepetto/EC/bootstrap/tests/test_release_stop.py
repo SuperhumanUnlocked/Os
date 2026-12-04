@@ -178,3 +178,116 @@ class TestTheStop:
         err = io.StringIO()
         assert cli.main(["start"], stdout=io.StringIO(), stderr=err) == 1
         assert "release | INVALID | x" in err.getvalue()
+
+
+# ==========================================================================
+# BL-203 F203-08: the state-root stop beside R-3
+# ==========================================================================
+
+_ROOT_OK = f"{probes.STATE_ROOT_OK_MARKER}\n"
+_ROOT_REFUSED = (
+    f"{probes.STATE_ROOT_REFUSED_MARKER} the configured state root D:/S does not exist\n"
+)
+
+
+class TestTheStateRootProbe:
+    def test_no_manifest_boots_on_without_a_process(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(probes.subprocess, "run", _never_run)
+        assert probes.check_productive_root("py", root=tmp_path) is None
+
+    def test_exit_zero_with_the_ok_line_boots_on(self, tmp_path, monkeypatch):
+        seen = []
+
+        def fake_run(argv, **_):
+            seen.append(argv)
+            return _completed(0, _ROOT_OK)
+
+        monkeypatch.setattr(probes.subprocess, "run", fake_run)
+        assert probes.check_productive_root("py", root=_release_root(tmp_path)) is None
+        assert seen == [["py", "-c", probes._STATE_ROOT_PROBE]]
+
+    def test_the_refused_line_is_the_reason(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(probes.subprocess, "run", lambda argv, **_: _completed(1, _ROOT_REFUSED))
+        stop = probes.check_productive_root("py", root=_release_root(tmp_path))
+        assert stop == _ROOT_REFUSED.strip()
+
+    @pytest.mark.parametrize("probe", [
+        pytest.param(lambda argv, **_: _completed(1, "", "Traceback (most recent call last):\n  ImportError: boom\n"), id="crash"),
+        pytest.param(lambda argv, **_: _completed(0, ""), id="silent-ok"),
+        pytest.param(lambda argv, **_: _completed(0, _ROOT_REFUSED), id="refused-line-exit-zero"),
+        pytest.param(lambda argv, **_: _completed(3, _ROOT_OK), id="ok-line-bad-exit"),
+        pytest.param(_hang, id="timeout"),
+        pytest.param(_cannot_start, id="probe-cannot-run"),
+    ])
+    def test_anything_without_a_definitive_answer_refuses(self, tmp_path, monkeypatch, probe):
+        monkeypatch.setattr(probes.subprocess, "run", probe)
+        stop = probes.check_productive_root("py", timeout=5, root=_release_root(tmp_path))
+        assert stop is not None and stop.startswith("state root probe failed: ")
+
+    @pytest.mark.tier_b
+    def test_the_real_child_answers_for_this_checkout(self, tmp_path):
+        """The probe script itself runs: this checkout is no release, so the
+        child's `productive_root_problem()` answers the OK line."""
+        assert probes.check_productive_root(root=_release_root(tmp_path)) is None
+
+
+class TestTheStateRootStop:
+    @pytest.mark.parametrize("verb", ["start", "restart"])
+    def test_a_refused_state_root_stops_the_boot_with_exit_one(self, verb):
+        lifecycle = _Lifecycle()
+        err = io.StringIO()
+        code = cli.main(
+            [verb], stdout=io.StringIO(), stderr=err, lifecycle=lifecycle,
+            release_check=lambda: None, root_check=lambda: _ROOT_REFUSED.strip(),
+        )
+        assert code == cli.EXIT_FAILED == 1
+        assert lifecycle.calls == []
+        text = err.getvalue()
+        assert "boot stopped" in text and "nothing was locked, stopped or spawned" in text
+        assert _ROOT_REFUSED.strip() in text
+
+    def test_a_check_that_raises_stops_the_boot(self):
+        def broken():
+            raise RuntimeError("probe bug")
+
+        lifecycle = _Lifecycle()
+        err = io.StringIO()
+        code = cli.main(
+            ["start"], stdout=io.StringIO(), stderr=err, lifecycle=lifecycle,
+            release_check=lambda: None, root_check=broken,
+        )
+        assert code == 1 and lifecycle.calls == []
+        assert "state root probe failed: RuntimeError: probe bug" in err.getvalue()
+
+    @pytest.mark.parametrize("verb", ["status", "stop"])
+    def test_non_boot_verbs_are_not_gated(self, verb):
+        asked = []
+        cli.main(
+            [verb], stdout=io.StringIO(), stderr=io.StringIO(),
+            lifecycle=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("ran")),
+            root_check=lambda: asked.append(verb) or "stop",
+        )
+        assert asked == []
+
+    def test_the_productive_composition_stops_before_anything_is_written(
+        self, tmp_path, monkeypatch
+    ):
+        """No seam injected: after a passing R-3 check `probes.check_productive_root`
+        is consulted, and its stop comes before the lifecycle operation that
+        takes the lock and writes the campaign capture and logs -- nothing
+        appears under the absent state root."""
+        absent = tmp_path / "prod-state"
+        monkeypatch.setattr(probes, "check_release_identity", lambda: None)
+        monkeypatch.setattr(
+            probes, "check_productive_root",
+            lambda: f"{probes.STATE_ROOT_REFUSED_MARKER} the configured state root {absent} does not exist",
+        )
+
+        def no_operations(*_a, **_k):
+            raise AssertionError("MainHostOperations must not run")
+
+        monkeypatch.setattr(cli.MainHostOperations, "run", no_operations)
+        err = io.StringIO()
+        assert cli.main(["start"], stdout=io.StringIO(), stderr=err) == 1
+        assert str(absent) in err.getvalue()
+        assert not absent.exists()

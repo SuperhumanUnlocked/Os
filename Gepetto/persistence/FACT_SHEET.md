@@ -100,6 +100,27 @@ and classification-manifest loading).
     `is_production_root()` (`EC/registry` FACT_SHEET), and so does the
     persistence CLI for every store-opening command (Interface → CLI,
     productive-state guard).
+  - `productive_root_problem()` (BL-203 F203-08) is the one answer to "may
+    production use its state root". `None` unless the code is the active
+    production release (`production_identity`); for that release, the
+    reason (naming the root) when the configured state root
+    (`resolve_state_root`) is not an existing directory, has no marker file
+    of its **own** (`<root>\gepetto-productive-state-root.json`; a marker on
+    an ancestor does not count) or its own marker is invalid. An active
+    release whose state root cannot be resolved also gets a reason (the
+    judgement failed, so it refuses). Reads only, no cache. Its consumers:
+    `admit_state_path` (`UNMARKED_PRODUCTION_ROOT`, below), the MainHost boot
+    stop (`EC/bootstrap`, `probes.check_productive_root`, before any lock,
+    capture or log is written; exit 1) and the deploy gate
+    (`EC/device_agents/deploy/binding.production_refusal`, refusal
+    `UNMARKED_PRODUCTION_ROOT`, exit 3). The active release never treats its
+    own configured state root as development state: absent or unmarked, it
+    is refused, never created. Unchanged: a dev lane (`data_dir` unset),
+    `lane provision`, a rehearsal release, an inactive release, worktree
+    code, any path outside the configured state root, and all self-healing
+    inside a valid marked root (recover, restore, a missing role or log
+    directory). The operator places the marker before the first boot of a
+    new production root, as before.
 - `db_registry.py` owns repository-relative migration, seed, classification and
   baseline locations for the four registered database roles; every `db_path`
   comes from `state_root`. `expected_version()` derives its value from the
@@ -157,9 +178,9 @@ Exit codes: `0` success, `1` operational failure (and the productive-state refus
 - the registry, when a governance DB is in scope (its semantic gate reads the registry);
 - the `restore --snapshot` file.
 
-If `admit_state_path` refuses any of those paths (invalid marker, executing code not `is_production_root()` i.e. not the active CURRENT, or a marked root that is not this release's configured state root: `NOT_PRODUCTION_ROOT`; a store-generation rule: its own code, *Store generations* below), the command prints `<command> | REFUSED | <code> | <path> <detail>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's release-manifest check. An admitted store a handler finds absent ends with `<command> | REFUSED | STORE_MISSING | <path> <detail>`, exit `1`; a marked store is created only by a qualified recovery's own replacement path (`recover`), and `migrate up` creates only unmarked stores.
+If `admit_state_path` refuses any of those paths (invalid marker, executing code not `is_production_root()` i.e. not the active CURRENT, or a marked root that is not this release's configured state root: `NOT_PRODUCTION_ROOT`; a store-generation rule: its own code, *Store generations* below; an unmarked path inside the active release's own configured state root while `productive_root_problem()` names a problem: `UNMARKED_PRODUCTION_ROOT`, an `UnmarkedProductionRoot`, so `status` gives no `migrate up` advice and `migrate up` creates nothing there), the command prints `<command> | REFUSED | <code> | <path> <detail>` to stderr and exits `1`. No handler runs and no file is touched, not even preflight's release-manifest check. An admitted store a handler finds absent ends with `<command> | REFUSED | STORE_MISSING | <path> <detail>`, exit `1`; a marked store is created only by a qualified recovery's own replacement path (`recover`), and `migrate up` creates only unmarked stores.
 - An invalid or unreadable marker still marks (fail closed).
-- The marker is checked first, so an unmarked dev or test root never reads a release manifest.
+- The marker is checked first. An unmarked path then asks `productive_root_problem()`, which reads the release manifest beside the code (a dev checkout has none and passes at once); only the active release goes on to check its state root and whether the path lies inside it (resolved and absolute spellings). A failure while judging that refuses (`UNMARKED_PRODUCTION_ROOT`), never passes.
 - Nothing is cached.
 
 | Commands | Guard |
@@ -173,7 +194,7 @@ The read paths are guarded too, because none of them is write-free on every stor
 **Limits:**
 - Library calls outside the CLI meet the same admission at every framework open (`_db._open` → `admit_state_path`). The guard adds only that a refusal happens before any handler.
 - Admission alone does not let a CURRENT migrate its marked stores. `MigrationRunner.migrate_up` on a marked path reads its pending work from a byte copy. It applies nothing without a `MigrationAuthority` from `migration_admission.authorize_build_migration` (re-checked before the hook), so only a release's `release-build` migrates a productive store, in its own store generation. A marked store is never created by a migration; the one exception is a `RecoveryAuthority` building its own replacement path.
-- Only marked roots are protected. A missing marker is no proof of a non-productive root.
+- Marked roots are protected, and so is the active release's own configured state root while it is absent or unmarked (`UNMARKED_PRODUCTION_ROOT`). Any other unmarked path is development state: a missing marker is no proof of a non-productive root.
 
 ### Library
 
@@ -917,7 +938,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `classification.py` | DB classification manifest: `load_manifest`, `parse_manifest`, `validate_manifest`. |
 | `baseline.py` | `export_baseline()`, `project_curated()`. |
 | `seed_validation.py` | Export validation gate: `validate_export()`, `GateFault`, semantic-check protocol. |
-| `state_root.py` | State-root resolvers (`generation_id()`, `generation_dir()`, `store_dir()`), `SNAPSHOTS_DIR_NAME` / `BACKUPS_DIR_NAME` (public names of the two directory names below a role directory), release identity, `is_production_root()`, `dev_checkout_refusal()`, `productive_marker()`, `admit_state_path()` with `GenerationRefused` and build admission. |
+| `state_root.py` | State-root resolvers (`generation_id()`, `generation_dir()`, `store_dir()`), `SNAPSHOTS_DIR_NAME` / `BACKUPS_DIR_NAME` (public names of the two directory names below a role directory), release identity, `is_production_root()`, `dev_checkout_refusal()`, `productive_marker()`, `productive_root_problem()`, `admit_state_path()` with `GenerationRefused`, `UnmarkedProductionRoot` and build admission. |
 | `store_generation.py` | Store-generation layout, `generation.json` and freeze-record v1 formats, capability test, base-store list, `validity_problem()`, `complete_record_problem()` (its record half, read-only, for the Epoptis inventory), `building_problem()`, `freeze_problem()`, `build_integrity_problem()`, `frozen_integrity_problem()`. Stdlib only. |
 | `generation_build.py` | `open_build_context()`, `BuildContext`, `build_generation()`, `BuildSteps`, `BuildFailed`, `GenerationRecord` — a candidate's build of its own store generation. |
 | `lane_reference.py` | `load_lane_reference()`, `LaneReference`, `LaneReferenceRefused`, `LaneRefusal` — read-only composition of a dev lane's roster + machine input; public file-only loaders `load_reference_baseline()`, `load_reference_manifest()`, `ReferenceBaseline`, `ReferenceSource`; the Registry row proof `prove_registry_row()`; `authz_role_columns(role)`, MK's `authz_manifest.role_columns` re-exported (the C2 expectation of one role) for readers that import persistence but not MK. |

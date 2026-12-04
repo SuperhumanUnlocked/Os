@@ -875,15 +875,26 @@ class TestProductiveStateGuardRealHandlers:
 
 
 def _production_state(tmp_path: Path, monkeypatch) -> Path:
-    """The state root this code -- the active release of a scratch ProdRoot --
-    is configured for, not yet marked: stores an ordinary runner must build
-    are built before the operator marks the root."""
+    """The state root this code -- release r1 of a scratch ProdRoot -- is
+    configured for, not yet marked and r1 not yet active: stores an ordinary
+    runner must build are built first; ``_activate`` then marks the root and
+    points ``current`` at r1. The active release never builds them on an
+    unmarked root (``UNMARKED_PRODUCTION_ROOT``, BL-203 F203-08)."""
     state = tmp_path / "prod-state"
     state.mkdir()
     monkeypatch.setattr(state_root, "resolve_state_root", lambda **_: state)
     prod = tmp_path / "prod"
-    junction(prod / "current", _release(prod, "r1"))
-    monkeypatch.setattr(state_root, "_code_root", lambda: prod / "current")
+    release = _release(prod, "r1")
+    monkeypatch.setattr(state_root, "_code_root", lambda: release)
+    assert not state_root.is_production_root()
+    return state
+
+
+def _activate(state: Path) -> Path:
+    """The operator marks ``state`` and r1 becomes the active release."""
+    mark_state_root(state)
+    prod = state.parent / "prod"
+    junction(prod / "current", prod / "releases" / "r1")
     assert state_root.is_production_root()
     return state
 
@@ -895,8 +906,7 @@ def production_state(tmp_path, monkeypatch) -> Path:
 
 @pytest.fixture
 def productive(production_state) -> Path:
-    mark_state_root(production_state)
-    return production_state
+    return _activate(production_state)
 
 
 def _real_specs(base: Path) -> dict[str, DbSpec]:
@@ -952,7 +962,7 @@ class TestPreflightCreatesNothing:
     ):
         state = _root(tmp_path, monkeypatch, marked)
         if marked:
-            mark_state_root(state)
+            _activate(state)
         specs = _real_specs(state)
         before = _entries(state)
         assert main(["preflight", "--dry-run"], db_registry=specs) == 1
@@ -967,7 +977,7 @@ class TestPreflightCreatesNothing:
         gov = _governance_copy(governance_template, state / "governance")
         stamp_identity(gov, db_role="governance", schema_owner="MK")
         if marked:
-            mark_state_root(state)
+            _activate(state)
         before = set(_entries(state))
         main(["preflight", "--dry-run"], db_registry=specs)
         assert set(_entries(state)) == before
@@ -985,7 +995,7 @@ class TestMarkedMissingStore:
 
     def test_a_healthy_marked_root_passes_preflight(self, production_state):
         specs = _healthy(production_state)
-        mark_state_root(production_state)
+        _activate(production_state)
         assert main(["preflight"], db_registry=specs) == 0
 
     @pytest.mark.parametrize("argv", [
@@ -1000,7 +1010,7 @@ class TestMarkedMissingStore:
         reg = specs["registry"]
         _snapshot(reg)
         reg.db_path.unlink()
-        mark_state_root(production_state)
+        _activate(production_state)
         before = _entries(production_state)
         assert main(argv, db_registry=specs) == 1
         assert _entries(production_state) == before
@@ -1028,7 +1038,7 @@ class TestMarkedMissingStore:
             reg.db_path.unlink()
         else:
             reg.db_path.write_bytes(b"corrupt header garbage" + b"\x00" * 4000)
-        mark_state_root(production_state)
+        _activate(production_state)
         assert main(argv, db_registry=specs) == 0
         assert _classify_spec(reg).category is IntegrityCategory.OK
         assert not list(reg.db_path.parent.glob("registry.db.restore-tmp.*"))
@@ -1110,7 +1120,7 @@ class TestMigrateUpProvisioning:
         MigrationRunner(reg.db_path, _migrations_to(production_state, 3)).migrate_up(target=store_at)
         stamp_identity(reg.db_path, db_role="registry", schema_owner="EC")
         _hold_in_wal(reg.db_path, "INSERT INTO widgets (name) VALUES ('held')")
-        mark_state_root(production_state)
+        _activate(production_state)
         before = _entries(production_state)
         assert main(["migrate", "up", "--db", "registry", *extra], db_registry=specs) == exit_code
         captured = capsys.readouterr()

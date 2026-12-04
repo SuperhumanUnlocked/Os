@@ -999,6 +999,27 @@ class TestRegistryOpenGuard:
         assert (_tree(parent) if parent.exists() else None) == before
         return exc.value
 
+    @pytest.mark.parametrize("present", [False, True], ids=["absent", "unmarked"])
+    def test_the_active_release_is_refused_its_unmarked_state_root(
+        self, tmp_path, monkeypatch, present
+    ):
+        """BL-203 F203-08: the default registry of the active release on an
+        absent or unmarked state root is refused with its own code, and nothing
+        is created (`create=True` included)."""
+        state = tmp_path / "prod-state"
+        if present:
+            state.mkdir()
+        _set_ambient(state)
+        prod = tmp_path / "prod"
+        active_release(prod)
+        monkeypatch.setattr(sr, "_code_root", lambda: prod / "current")
+        for create in (False, True):
+            with pytest.raises(sr.UnmarkedProductionRoot) as exc:
+                self.store_mod.RegistryStore(create=create)
+            assert exc.value.code == sr.UNMARKED_PRODUCTION_ROOT
+            assert isinstance(exc.value, self.store_mod.OPEN_REFUSALS)
+        assert (_tree(state) == []) if present else not state.exists()
+
     def test_dev_opens_its_own_registry(self, tmp_path):
         _set_ambient(tmp_path / "state")
         db = self._db(sr.registry_db_path())

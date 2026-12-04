@@ -30,13 +30,17 @@ resolves there and ``admit_state_path`` admits only that generation. The
 format, the capability test and the base-store list are defined once, in
 ``store_generation``. A tree without the capability file, a rehearsal, a
 development checkout and an unmarked state root resolve and admit exactly as
-before: ``<state root>/<role>``.
+before: ``<state root>/<role>`` -- except that the active production release
+is refused its own configured state root while that root is absent or has no
+valid marker of its own (``productive_root_problem``,
+``UNMARKED_PRODUCTION_ROOT``, BL-203 F203-08).
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import stat
 import sys
 from dataclasses import dataclass
 from datetime import datetime
@@ -449,6 +453,25 @@ def production_identity(
     (``root`` is a test seam), and ``bundle_root`` only selects the config the
     state root is resolved from.
     """
+    ident = _active_release_identity(root)
+    if ident is None:
+        return None
+    try:
+        state = resolve_state_root(bundle_root=bundle_root).resolve()
+    except Exception:
+        return None
+    if state.is_relative_to(ident.root):
+        return None
+    return ident
+
+
+def _active_release_identity(root: Optional[Path]) -> Optional[ReleaseIdentity]:
+    """The first four conditions of ``production_identity`` (all but the state root).
+
+    The identity iff the code at ``root`` carries a valid manifest that is not
+    a rehearsal, has no ``.git`` at or above it and is the active release of
+    its ProdRoot; ``None`` otherwise (fail closed, as there).
+    """
     try:
         ident = release_identity(root=root)
     except ReleaseManifestError:
@@ -456,12 +479,6 @@ def production_identity(
     if ident is None or ident.rehearsal or _inside_vcs_tree(ident.root):
         return None
     if not _is_active_release(ident.root):
-        return None
-    try:
-        state = resolve_state_root(bundle_root=bundle_root).resolve()
-    except Exception:
-        return None
-    if state.is_relative_to(ident.root):
         return None
     return ident
 
@@ -578,6 +595,60 @@ def productive_marker(path: str | Path) -> Optional[ProductiveMarker]:
     return None
 
 
+def productive_root_problem(
+    *, root: Optional[Path] = None, bundle_root: Optional[Path] = None
+) -> Optional[str]:
+    """Why the active production release may NOT use its configured state root.
+
+    BL-203 F203-08: the one answer to "may production use its state root".
+    ``None`` unless this code is the active production release
+    (``production_identity``): a development checkout, a rehearsal, an
+    inactive release and a state root inside the code tree are never judged
+    here and keep their behaviour. For the active release, the reason, naming
+    the root, when the configured state root (``resolve_state_root``):
+
+    * cannot be resolved -- the judgement itself failed, so it refuses;
+    * is not an existing directory;
+    * has no marker file of its OWN (``<root>/PRODUCTIVE_MARKER_NAME``; a
+      marker on an ancestor does not count);
+    * has its own marker, but that marker is invalid.
+
+    ``None`` for a valid own marker. Nothing is created; not cached.
+    ``root`` and ``bundle_root`` are the seams of ``production_identity``.
+    """
+    ident = _active_release_identity(root)
+    if ident is None:
+        return None
+    try:
+        configured = resolve_state_root(bundle_root=bundle_root)
+        state = configured.resolve()
+    except Exception as error:  # noqa: BLE001 - fail closed: refuse, never pass
+        return (f"the configured state root cannot be resolved "
+                f"({type(error).__name__}: {error})")
+    if state.is_relative_to(ident.root):
+        return None                             # not production (see there)
+    try:
+        if not stat.S_ISDIR(os.stat(state).st_mode):
+            return f"the configured state root {state} is not a directory"
+    except (FileNotFoundError, NotADirectoryError):
+        return f"the configured state root {state} does not exist"
+    except OSError as error:
+        return f"the configured state root {state} cannot be inspected ({error})"
+    marker = state / PRODUCTIVE_MARKER_NAME
+    try:
+        os.lstat(marker)
+    except (FileNotFoundError, NotADirectoryError):
+        return (f"the configured state root {state} carries no "
+                f"{PRODUCTIVE_MARKER_NAME} of its own (a marker on an ancestor "
+                "does not count)")
+    except OSError as error:
+        return f"the marker {marker} of the configured state root cannot be inspected ({error})"
+    problem = _marker_problem(marker)
+    if problem is not None:
+        return f"the marker {marker} of the configured state root is invalid: {problem}"
+    return None
+
+
 # ==========================================================================
 # Marked-state admission
 # ==========================================================================
@@ -592,6 +663,10 @@ STORE_MISSING = "STORE_MISSING"
 GENERATION_FROZEN = "GENERATION_FROZEN"
 GENERATION_INCOMPLETE = "GENERATION_INCOMPLETE"
 FOREIGN_GENERATION = "FOREIGN_GENERATION"
+# The active release on its own configured state root while that root is
+# absent or carries no valid marker of its own (``productive_root_problem``):
+# production never treats its own state root as development state (F203-08).
+UNMARKED_PRODUCTION_ROOT = "UNMARKED_PRODUCTION_ROOT"
 
 
 # Operator wording for a productive store, the one source for persistence and
@@ -634,6 +709,9 @@ class MarkedStateReason(str, Enum):
     GENERATION_FROZEN = "generation_frozen"
     GENERATION_INCOMPLETE = "generation_incomplete"
     FOREIGN_GENERATION = "foreign_generation"
+    # No marker above the path, but it lies in the active release's own
+    # configured state root, which is not admitted (``UnmarkedProductionRoot``).
+    UNMARKED_PRODUCTION_ROOT = "unmarked_production_root"
 
 
 class MarkedStateError(RuntimeError):
@@ -688,6 +766,34 @@ class GenerationRefused(MarkedStateRefused):
         super().__init__(path, marker, reason, detail)
 
 
+class UnmarkedProductionRoot(MarkedStateRefused):
+    """The active release asked for a path in its own configured state root,
+    and that root is absent or has no valid marker of its own.
+
+    A ``MarkedStateRefused`` so every existing catch still refuses; ``code`` is
+    ``UNMARKED_PRODUCTION_ROOT``. No marker classified the path, so ``marker``
+    names the marker file the root lacks (``valid`` False, ``detail`` the
+    problem); ``root`` is the configured state root (``None`` when it could not
+    be resolved) and ``problem`` is ``productive_root_problem``'s answer.
+    """
+
+    code = UNMARKED_PRODUCTION_ROOT
+
+    def __init__(self, path: Path, root: Optional[Path], problem: str) -> None:
+        where = path if root is None else root / PRODUCTIVE_MARKER_NAME
+        super().__init__(
+            path, ProductiveMarker(where, False, problem),
+            MarkedStateReason.UNMARKED_PRODUCTION_ROOT,
+            f"lies in the configured state root {root if root is not None else '(unresolved)'} "
+            f"of the active production release, which is not admitted: {problem}. "
+            "Production never treats its own state root as development state: "
+            f"the operator places a valid {PRODUCTIVE_MARKER_NAME} at that root "
+            "(or points paths.data_dir at the marked root)",
+        )
+        self.root = root
+        self.problem = problem
+
+
 class MarkedStoreMissing(MarkedStateError):
     """Admitted productive state, but the store file does not exist.
 
@@ -703,6 +809,14 @@ def admit_state_path(path: str | Path) -> Optional[ProductiveMarker]:
 
     ``None``: no marker above ``path`` -- dev/test state, opened as before. A
     returned marker: productive state this code may open, never create.
+
+    One exception to ``None`` (BL-203 F203-08): when this code is the active
+    production release and its configured state root is absent or has no
+    valid marker of its own (``productive_root_problem``), a path inside that
+    root is refused with ``UnmarkedProductionRoot`` (``UNMARKED_PRODUCTION_ROOT``)
+    instead of being treated as development state. A failure while judging
+    refuses too. Paths outside the configured root, and all code that is not
+    the active release, are unchanged.
 
     A marked path is admitted only when all three hold: the marker is valid,
     this code is the active production release (``is_production_root``), and
@@ -735,6 +849,7 @@ def admit_state_path(path: str | Path) -> Optional[ProductiveMarker]:
     given = Path(path)
     marker = productive_marker(given)
     if marker is None:
+        _refuse_unmarked_production_root(given)
         return None
     if not marker.valid:
         raise MarkedStateRefused(
@@ -767,6 +882,35 @@ def admit_state_path(path: str | Path) -> Optional[ProductiveMarker]:
         )
     _admit_generation(given, marker, configured)
     return marker
+
+
+def _refuse_unmarked_production_root(given: Path) -> None:
+    """The F203-08 arm of ``admit_state_path`` for a path with no marker above it.
+
+    Returns (``admit_state_path`` then answers ``None``, as before) unless
+    ``productive_root_problem`` names a problem AND ``given`` lies inside the
+    configured state root, in its resolved or absolute spelling, measured
+    against the root's configured or resolved spelling. Then, or when placing
+    ``given`` against the root fails, raises ``UnmarkedProductionRoot``.
+    """
+    # Outside the catch-all: code that is not the active release must never be
+    # refused because an unrelated error was raised; ``productive_root_problem``
+    # answers every failure of its own judgement as a problem.
+    problem = productive_root_problem()
+    if problem is None:
+        return
+    root: Optional[Path] = None
+    try:
+        root = resolve_state_root()
+        absolute = Path(os.path.abspath(given))
+        paths = (absolute, absolute.resolve())
+        roots = (Path(os.path.abspath(root)), root.resolve())
+        if all(_below(p, r) is None for p in paths for r in roots):
+            return                              # outside the state root: unchanged
+    except Exception as error:  # noqa: BLE001 - a failed judgement refuses, never passes
+        problem = (f"the admission of {given} could not be judged "
+                   f"({type(error).__name__}: {error})")
+    raise UnmarkedProductionRoot(given, root, problem)
 
 
 _BUILD_MODULE = "Gepetto.persistence.generation_build"
