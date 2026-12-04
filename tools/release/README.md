@@ -618,7 +618,9 @@ freeze record. No tool copies the generation, materializes X, writes X's instanc
   whole path component) in the image path or command line. Another spelling — an 8.3 short name, a
   path through a junction, a substituted or mapped drive, a relative path from a working directory
   inside A — and a working directory or open handle the command line does not show are not seen. An
-  empty command line is read again three times and dropped only when the process has ended.
+  empty command line is read again three times; the finding leaves when the process has ended, when
+  the pid now names a younger process (that one is judged in its place), or when the re-read command
+  line is readable and names no root; a re-query that fails or returns nothing keeps it.
 - **The drift check** (#11; also the proof inside `Deny-Access` and after `Restore-Access`) compares
   only the recorded items (kind, owner, rules; the DACL's AI flag ignored). Items that only inherit
   are counted, not recorded: #11 compares the number of items walked and the foreign owners, so one

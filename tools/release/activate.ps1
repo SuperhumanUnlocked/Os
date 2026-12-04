@@ -82,7 +82,13 @@
 
 .NOTES
     Exit codes: 0 done; 1 a re-point failed (the journal keeps the step; any
-    release tool started again finishes it); 2 refused, nothing changed.
+    release tool started again finishes it), or an adoption's denial stopped
+    part-way (only -Cancel ends it); 2 refused. Outside an adoption, and in
+    one before #9, a refusal changed nothing. From #9 on (A's claim and X's
+    pending record written) what the earlier steps wrote stays: the claim,
+    the pending record, the access backup and any denial. The way on is a
+    re-run, decided by the re-run rules above, or -Cancel; the refusals of
+    #12 and the denial stopped part-way name it in their message.
 #>
 
 #Requires -Version 7.4

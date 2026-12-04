@@ -929,9 +929,11 @@ function Get-RootReachingProcesses([string[]]$Roots) {
        while it is created or exits); one proven ended is dropped, one whose
        re-query fails or finds nothing stays a finding. Whose a
        process is, is asked only for these findings (GetOwnerSid): another
-       identity's is dropped, and so is one whose owner this identity may
-       not read -- a token this non-elevated identity cannot query is not
-       its own (an elevated process of the same account is among them). #>
+       identity's is dropped. One whose owner this identity may not read (an
+       elevated process of the same account among them) is dropped only when
+       its command line cannot be read either -- nothing then ties it to this
+       identity or to a root; with a command line naming a root it stays a
+       finding. #>
     try {
         $table = @(Get-CimInstance Win32_Process -ErrorAction Stop)
     } catch {
