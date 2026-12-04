@@ -82,6 +82,16 @@ fence (*Fence*, row Observer).
 | Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `D:\Gepetto_PM\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `D:\Gepetto_State` |
 | A dev lane | `<lane root>\Gepetto\bin\gepetto.cmd …` | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
 
+**A root without a usable `current`** (a prepared new root, a renamed old root whose junction
+dangles, a `current` without the wrapper): the forwarder tests each target before it launches it and
+refuses at once — exit 2, one line on stderr naming the missing target and the ProdRoot, nothing on
+stdout — `gepetto: no usable current release under ProdRoot "<ProdRoot>\": "<target>" does not exist`
+(lifecycle: `current\Gepetto\bin\gepetto.cmd`; `mcp`: `current\Gepetto\bin\gepetto-mcp.cmd`; the
+release verb: `current` itself, "is missing or dangling"). Every launch is followed by an exit,
+so no path continues after a failed launch; before WO-2-F a failed launch fell through the labels back
+into itself and an MCP client hung on a cmd.exe burning CPU. A reached target's exit code is the
+forwarder's, unchanged.
+
 Audit triad for every productive path: **code origin** = `D:\Gepetto_Prod\current` (the release
 wrapper or `& $GP -c "import Gepetto;print(Gepetto.__file__)"`, never a worktree) · **mutation
 destination** = `D:\Gepetto_State\<role>` · **binding verified** = `release-identity` ends
@@ -665,8 +675,8 @@ Refused before any further action (exit 2, `release: refused: …` on stderr, no
 tag, a tag that is not a safe release name, a second tag, no `--source` or no path after it, a second
 `--source`, any other argument, a relative or missing source, a source without `.git` or without
 `tools\release\materialize.ps1`, a source inside the ProdRoot, and a line that does not start with
-the `-ProdRoot <ProdRoot>` pair. The forwarder itself refuses (exit 2, stderr) when the active release
-ships no entry — true of every release up to `v1.0.1`. After the checks the entry hands over,
+the `-ProdRoot <ProdRoot>` pair. The forwarder itself refuses (exit 2, stderr) when `current` is missing
+or dangling, and when the active release ships no entry — true of every release up to `v1.0.1`. After the checks the entry hands over,
 in-process, to `release-prepare.ps1` beside it (`-Tag -Source -ProdRoot`, the stage's exit code is the
 entry's); a release without that stage refuses "carries no release flow yet". The entry itself never
 materializes, stops a service or moves a junction.

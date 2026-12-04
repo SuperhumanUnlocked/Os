@@ -1360,6 +1360,34 @@ class TestActivationCycle:
         assert result.returncode == 0
         assert result.stdout == payload.encode("utf-8")
 
+    # A root without a usable `current` (a prepared new root, a renamed old
+    # one whose junction dangles): the failed launch used to fall through the
+    # labels back into itself -- an MCP client hung on a cmd.exe burning CPU.
+    # Now each route ends at once, naming its target and the ProdRoot on
+    # stderr, nothing on stdout. A scratch root: only the forwarder.
+    @pytest.mark.parametrize("line,target", [
+        pytest.param("status --service router", r"current\Gepetto\bin\gepetto.cmd", id="lifecycle"),
+        pytest.param("mcp", r"current\Gepetto\bin\gepetto-mcp.cmd", id="mcp"),
+        pytest.param("release v9.9.9 --source x", "current", id="release"),
+    ])
+    @pytest.mark.parametrize("current", ["missing", "dangling"])
+    def test_the_forwarder_ends_at_once_without_a_usable_current(self, tmp_path, current, line, target):
+        root = tmp_path / "prod root"
+        root.mkdir()
+        shutil.copyfile(TOOLS / "gepetto.cmd", root / "gepetto.cmd")
+        if current == "dangling":
+            (root / "releases" / "gone").mkdir(parents=True)
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "current"), str(root / "releases" / "gone")],
+                           check=True, capture_output=True, creationflags=NO_WINDOW)
+            (root / "releases" / "gone").rmdir()
+        result = subprocess.run(f'cmd.exe /d /s /c ""{root / "gepetto.cmd"}" {line}"', cwd=tmp_path,
+                                capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
+        assert result.returncode == EXIT_REFUSED, result.stderr[:2000]
+        assert result.stdout == ""
+        assert result.stderr.splitlines() == [
+            f'gepetto: no usable current release under ProdRoot "{root}\\": "{root / target}" '
+            + ("is missing or dangling" if target == "current" else "does not exist")]
+
     @pytest.mark.tier_b
     def test_the_forwarder_carries_no_absolute_path_and_is_crlf(self):
         raw = (TOOLS / "gepetto.cmd").read_bytes()
