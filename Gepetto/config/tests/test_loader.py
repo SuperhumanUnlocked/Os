@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent.parent))
 from Gepetto.config.loader import (
     _assemble_config,
     _deep_merge,
+    _hydrate_config,
     _set_nested,
     load_config,
     print_resolved_config,
@@ -482,3 +483,73 @@ class TestLogsDirDefault:
         _write_local(bundle_root / "config",
                      {"paths": {"data_dir": state.as_posix(), "logs_dir": logs.as_posix()}})
         assert load_config(bundle_root=bundle_root).paths.logs_dir == logs
+
+
+# ---------------------------------------------------------------------------
+# BL-203 AP-1a: paths.machine_config_dir
+# ---------------------------------------------------------------------------
+
+# The one vector list for the value rule: (id, value as JSON text or None for
+# "key absent", verdict). JSON text on purpose: the lane command's PowerShell
+# reader (AP-1b) holds itself to these same vectors and reads the same bytes.
+MACHINE_CONFIG_DIR_VECTORS: tuple[tuple[str, str | None, str], ...] = (
+    ("absent", None, "UNSET"),
+    ("null", "null", "INVALID"),
+    ("empty", '""', "INVALID"),
+    ("whitespace", '"   "', "INVALID"),
+    ("drive-relative", '"D:rel"', "INVALID"),
+    ("root-relative", r'"\\rootrel"', "INVALID"),
+    ("relative", '"rel/path"', "INVALID"),
+    ("number", "123", "INVALID"),
+    ("boolean", "true", "INVALID"),
+    ("array", "[]", "INVALID"),
+    ("wrong-leaf", r'"D:\\Gepetto_Local\\machine-conf"', "INVALID"),
+    ("ligature-leaf", r'"D:\\Gepetto_Local\\machine-con\ufb01g"', "INVALID"),
+    ("drive", r'"D:\\Gepetto_Local\\machine-config"', "SET"),
+    ("unc", r'"\\\\server\\share\\machine-config"', "SET"),
+)
+
+
+class TestMachineConfigDir:
+    """Failure mechanism: the value names the Observer's machine file, so
+    which machine-local root and instances MainHost's Observer runs with. An
+    invalid value read as unset would silently fall back to the default
+    machine file; a relative one resolved against the bundle would point into
+    the code tree; a value in the committed runtime.json would apply to every
+    machine that checks the code out."""
+
+    @pytest.mark.parametrize(
+        ("raw", "verdict"),
+        [pytest.param(raw, verdict, id=name) for name, raw, verdict in MACHINE_CONFIG_DIR_VECTORS],
+    )
+    def test_each_value_is_unset_set_or_refused_by_name(self, bundle_root, clean_env, raw, verdict):
+        expected = None if verdict != "SET" else Path(json.loads(raw))
+        # The model, for a mapping no loader assembled.
+        mapping = _assemble_config(bundle_root=bundle_root)
+        if raw is not None:
+            mapping["paths"]["machine_config_dir"] = json.loads(raw)
+        if verdict == "INVALID":
+            with pytest.raises(ConfigValidationError) as invalid:
+                _hydrate_config(mapping)
+            assert [issue.path for issue in invalid.value.issues] == ["paths.machine_config_dir"]
+        else:
+            assert _hydrate_config(mapping).paths.machine_config_dir == expected
+        # The loader, from the instance runtime.local.json.
+        local = '{"paths": {}}' if raw is None else '{"paths": {"machine_config_dir": %s}}' % raw
+        (bundle_root / "config" / "runtime.local.json").write_text(local, encoding="utf-8")
+        if verdict == "INVALID":
+            with pytest.raises(ConfigSourceError) as refused:
+                load_config(bundle_root=bundle_root)
+            assert (refused.value.source, refused.value.path) == (
+                "runtime.local.json", "paths.machine_config_dir")
+        else:
+            assert load_config(bundle_root=bundle_root).paths.machine_config_dir == expected
+
+    def test_the_committed_runtime_json_may_not_carry_it(self, bundle_root, clean_env):
+        runtime = bundle_root / "config" / "runtime.json"
+        base = json.loads(runtime.read_text(encoding="utf-8"))
+        base["paths"]["machine_config_dir"] = r"D:\Gepetto_Local\machine-config"
+        runtime.write_text(json.dumps(base), encoding="utf-8")
+        with pytest.raises(ConfigSourceError) as refused:
+            load_config(bundle_root=bundle_root)
+        assert (refused.value.source, refused.value.path) == ("runtime.json", "paths.machine_config_dir")

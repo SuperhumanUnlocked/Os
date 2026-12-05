@@ -224,6 +224,20 @@ class TestProduction:
         (artifact,) = _kinds(result)[bk.ArtifactKind.DATABASE_SNAPSHOT].artifacts
         assert artifact.integrity is integrity
 
+    def test_cutover_and_thaw_records_beside_the_receipts_are_no_receipts(self, production):
+        """release-ops also holds the release tools' cut-over and thaw records
+        (every adoption and standalone cut-over writes one). Failure mechanism:
+        read as receipts they fail the receipt_version check, and the receipt
+        evidence of a healthy ProdRoot reports itself partly unreadable."""
+        _receipt(production.prod, "20261129T055900Z-v9-cccc", [])
+        for name in ("cutover-20261129T060000Z-activate-0a1b2c3d", "thaw-20261129T061000Z-thaw-0a1b2c3d"):
+            _file(production.prod / "release-ops" / f"{name}.json",
+                  json.dumps({"record_id": name, "operation": "activate", "outcome": "CONFIRMED"}).encode())
+
+        result = read_only(production.prod.parent, observed(production, "production"), "registry")
+
+        assert (result.receipts.state, result.receipts.read, result.receipts.problems) == ("read", 1, ())
+
     def test_a_changed_binding_reads_nothing(self, production):
         inventory = observed(production, "production")
         record = production.prod / "release-ops" / "generation-frozen" / "v9.json"

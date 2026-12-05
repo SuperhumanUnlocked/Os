@@ -41,23 +41,40 @@ class BindingError(Exception):
 # in `__main__` because this file already holds the deploy path's one edge onto
 # `persistence.state_root`.
 NOT_PRODUCTION_ROOT = "NOT_PRODUCTION_ROOT"
+# BL-203 F203-08: the active production release whose configured state root
+# is absent or has no valid marker of its own (`state_root.productive_root_problem`;
+# the same spelling as `state_root.UNMARKED_PRODUCTION_ROOT`).
+UNMARKED_PRODUCTION_ROOT = "UNMARKED_PRODUCTION_ROOT"
 
 
 def production_refusal() -> Optional[str]:
-    """``None`` when this code is the active production release, else why not.
+    """``None`` when this code is the active production release on an admitted
+    state root, else why not.
 
-    `is_production_root` is read off its module at the call, so a test's patch
-    of `Gepetto.persistence.state_root.is_production_root` is what is asked.
-    Nothing overrides it: there is no flag, no environment variable and no
-    dry run that turns a refusal into a deploy.
+    Two refusals: not the active production release (`NOT_PRODUCTION_ROOT`),
+    or production whose configured state root is absent, unmarked or carries
+    an invalid marker (`UNMARKED_PRODUCTION_ROOT`); a check that raises
+    refuses with the latter. Both functions are read off their module at the
+    call, so a test's patch of `Gepetto.persistence.state_root` is what is
+    asked. Nothing overrides them: there is no flag, no environment variable
+    and no dry run that turns a refusal into a deploy.
     """
     from Gepetto.persistence import state_root
 
-    if state_root.is_production_root():
+    if not state_root.is_production_root():
+        return (
+            f"{NOT_PRODUCTION_ROOT}: not the active production release; refusing "
+            "to mutate a device (no binding read, no Agent contacted)"
+        )
+    try:
+        problem = state_root.productive_root_problem()
+    except Exception as exc:  # noqa: BLE001 - a failed check refuses, never deploys
+        problem = f"the state root check failed ({type(exc).__name__}: {exc})"
+    if problem is None:
         return None
     return (
-        f"{NOT_PRODUCTION_ROOT}: not the active production release; refusing "
-        "to mutate a device (no binding read, no Agent contacted)"
+        f"{UNMARKED_PRODUCTION_ROOT}: {problem}; refusing to mutate a device "
+        "(no binding read, no Agent contacted)"
     )
 
 

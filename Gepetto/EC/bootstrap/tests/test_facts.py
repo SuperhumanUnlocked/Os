@@ -22,7 +22,7 @@ from Gepetto.EC.bootstrap.facts import (
     placeholder_paths,
     resolve_placeholders,
 )
-from Gepetto.EC.bootstrap.tests.support import make_context
+from Gepetto.EC.bootstrap.tests.support import EPOPTIS_PORT, make_config, make_context
 
 MANAGED = {"access", "router", "workerbee", "m2", "caddy", "epoptis"}
 CADDYFILE = Path(__file__).resolve().parents[2] / "caddy" / "Caddyfile"
@@ -238,6 +238,24 @@ def test_the_observer_port_offset_is_the_observer_s_port_contract():
     ).read_text(encoding="utf-8")
     declared = re.findall(r"pub const OS_PORT_OFFSET: u16 = (\d+);", rust)
     assert declared == [str(EPOPTIS_PORT_OFFSET)]
+
+
+@pytest.mark.parametrize(("machine_config_dir", "machine_file"), [
+    pytest.param(None, "", id="unset"),
+    pytest.param(r"D:\Local\machine-config", r"D:\Local\machine-config\observer.local.json", id="set"),
+])
+def test_every_observer_command_passes_the_machine_file_third(machine_config_dir, machine_file):
+    """BL-203: the lane command's -Config follows the port positionally.
+    Failure mechanism: a command that dropped it would run that Observer
+    against the default machine file although `paths.machine_config_dir`
+    names another; an unset value that failed resolution, or passed anything
+    but "", would no longer start, check or stop as before."""
+    overrides = {} if machine_config_dir is None else {"paths": {"machine_config_dir": machine_config_dir}}
+    context = make_context(make_config(**overrides))
+    fact = fact_for("epoptis")
+    for argv in (fact.launch.args, fact.launch.start_check[1:], fact.lifecycle.stop_command[1:]):
+        resolved = tuple(resolve_placeholders(item, context) for item in argv)
+        assert resolved[1:] == (str(EPOPTIS_PORT), machine_file)
 
 
 def _served_apps() -> list[tuple[str, str]]:

@@ -221,6 +221,83 @@ def check_release_identity(
     )
 
 
+# BL-203 F203-08: the answer lines of the state-root probe below. The child
+# asks `state_root.productive_root_problem` -- the one place that decides
+# whether the active production release may use its configured state root --
+# across the same process boundary as the release-identity probe, so this
+# package still takes no import edge on persistence.
+STATE_ROOT_OK_MARKER = "state-root | OK |"
+STATE_ROOT_REFUSED_MARKER = "state-root | REFUSED |"
+_STATE_ROOT_PROBE = (
+    "import sys\n"
+    "from Gepetto.persistence.state_root import productive_root_problem\n"
+    "problem = productive_root_problem()\n"
+    f"print({STATE_ROOT_OK_MARKER!r} if problem is None "
+    f"else {STATE_ROOT_REFUSED_MARKER!r} + ' ' + ' | '.join(problem.splitlines()))\n"
+    "sys.exit(0 if problem is None else 1)\n"
+)
+
+
+def check_productive_root(
+    interpreter: str | None = None,
+    *,
+    timeout: float = 60.0,
+    root: Path | None = None,
+) -> str | None:
+    """`None` to boot on, else why the production state root is not admitted.
+
+    The active production release never boots on its own configured state
+    root while that root is absent or carries no valid marker of its own
+    (`productive_root_problem`). Fail-closed like `check_release_identity`:
+
+      * no `release.json` beside the code (a filesystem check, no process):
+        not a release, so never production -- boot on;
+      * the child answers exit 0 WITH the OK line -- boot on (this covers a
+        rehearsal, an inactive release and a valid marked root);
+      * the REFUSED line with exit 1 -- stop with its reason, which names the
+        root;
+      * anything else (other exit, missing line, timeout, missing
+        interpreter, exception) -- stop.
+
+    Reads only: the child creates nothing. `root` is a test seam.
+    """
+    base = _code_root() if root is None else Path(root)
+    if not (base / RELEASE_MANIFEST_NAME).exists():
+        return None
+
+    argv = [interpreter or sys.executable, "-c", _STATE_ROOT_PROBE]
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            argv,
+            cwd=_code_root(),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            creationflags=NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired:
+        return f"state root probe failed: no answer within {timeout:g} s"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"state root probe failed: {type(exc).__name__}: {exc}"
+
+    lines = [
+        line for line in (completed.stdout + completed.stderr).splitlines() if line.strip()
+    ]
+    if completed.returncode == 0 and any(
+        line.startswith(STATE_ROOT_OK_MARKER) for line in lines
+    ):
+        return None
+    refused = [line for line in lines if line.startswith(STATE_ROOT_REFUSED_MARKER)]
+    if completed.returncode == 1 and refused:
+        return "\n".join(refused)
+    tail = " | ".join(lines[-3:]) or "no output"
+    return (
+        f"state root probe failed: exit {completed.returncode} without a "
+        f"definitive answer ({tail})"
+    )
+
+
 def prove_port_usable(
     port: int, host: str = "127.0.0.1", *, attempts: int = 3, timeout: float = 0.25
 ) -> PortUsabilityProof:

@@ -162,23 +162,6 @@ print(json.dumps({"integrity": result, "sha256": hashlib.sha256(path.read_bytes(
                   "bytes": path.stat().st_size}))
 '@
 
-# FREEZE step 1: every outgoing store folded by the OUTGOING
-# release's own checkpoint_wal (persistence _db, in every release since
-# v1.0.0), on its own interpreter. False for a WAL store SQLite could not
-# fold completely.
-$FOLD_SNIPPET = @'
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from pathlib import Path
-from Gepetto.persistence import db_registry
-from Gepetto.persistence._db import checkpoint_wal
-out = {}
-for name in db_registry.DEFAULT_DB_REGISTRY:
-    db = Path(db_registry.DEFAULT_DB_REGISTRY[name].db_path)
-    out[name] = {"db": str(db), "folded": bool(checkpoint_wal(db))}
-print(json.dumps(out))
-'@
-
 # BUILD step 4: the new generation's build integrity and validity,
 # judged by the CANDIDATE's own store_generation.
 $BUILD_INTEGRITY_SNIPPET = @'
@@ -219,16 +202,6 @@ function Read-Answer([string]$Prompt) {
 
 function Format-Prune($Stores) {
     return @(foreach ($name in $Stores.Keys) { foreach ($file in $Stores[$name].prune) { "${name}: $file" } })
-}
-
-function Invoke-OutgoingPython([string]$Snippet, [string[]]$Arguments) {
-    return Invoke-RootPython $script:OutgoingFull $script:InstanceDir $Snippet $Arguments
-}
-
-function Read-OutgoingJson([string]$What, [string]$Snippet, [string[]]$Arguments) {
-    $answer = Invoke-OutgoingPython $Snippet $Arguments
-    if ($answer.Code -ne 0 -or $answer.Lines.Count -eq 0) { throw "$What failed on the outgoing release (exit $($answer.Code))" }
-    return ($answer.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
 
 function Read-CandidateProbes {
@@ -492,10 +465,18 @@ function Resolve-FreezeEnd {
        compared with the files. PROVEN: thawed (the record removed) and said
        so. DIFFER: INTEGRITY WARNING with every differing file, thawed only on
        y. NOT_PROVEN (the record missing or incomplete): never called proven,
-       thawed only on y. $script:Thawed says whether the record is gone. #>
+       thawed only on y. $script:Thawed says whether the record is gone.
+       A handed-over ProdRoot is never thawed here: refused, kept frozen,
+       no question. #>
     $freeze = $script:GenerationFreeze
     if ($null -eq $freeze -or -not $freeze.Written -or $script:CutoverCalled) { return }
     Exit-GenerationFreeze
+    $handover = Get-HandoverRefusal $script:ProdFull
+    if ($handover) {
+        Write-Host "    freeze     refused: $handover; the outgoing generation $($freeze.Generation) stays frozen ($($freeze.Path))"
+        Add-Observation 'outgoing generation at the end' ([ordered]@{ generation = $freeze.Generation; integrity = 'NOT_JUDGED'; differences = @(); thawed = $false; handover = $handover }) 'release-common handover record'
+        return
+    }
     $seen = Get-FreezeComparison $freeze.Path $freeze.Source $freeze.Generation
     $thaw = $false
     switch ($seen.State) {

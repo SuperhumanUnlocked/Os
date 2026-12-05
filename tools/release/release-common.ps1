@@ -16,7 +16,9 @@
     * store generations: the capability test, FREEZE of the outgoing
       generation (freeze record v1, the held files, the comparison an
       end before SWITCH reads), retirement, the standalone cut-over,
-      resume and thaw.
+      resume and thaw;
+    * the production handover record (handover.ps1) the resume, thaw and
+      release paths refuse on.
 
     JOURNAL: shape, steps and resume table in README.md ("activate,
     switch-back, resume"). Its key set is closed because sealed releases read
@@ -464,6 +466,23 @@ for name in db_registry.DEFAULT_DB_REGISTRY:
 print(json.dumps(out))
 '@
 
+# FREEZE step 1: every outgoing store folded by the OUTGOING
+# release's own checkpoint_wal (persistence _db, in every release since
+# v1.0.0), on its own interpreter. False for a WAL store SQLite could not
+# fold completely.
+$FOLD_SNIPPET = @'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from Gepetto.persistence import db_registry
+from Gepetto.persistence._db import checkpoint_wal
+out = {}
+for name in db_registry.DEFAULT_DB_REGISTRY:
+    db = Path(db_registry.DEFAULT_DB_REGISTRY[name].db_path)
+    out[name] = {"db": str(db), "folded": bool(checkpoint_wal(db))}
+print(json.dumps(out))
+'@
+
 function Get-ToolRoot {
     return [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 }
@@ -581,6 +600,16 @@ function Invoke-RootPython([string]$Root, [string]$InstanceDir, [string]$Snippet
         [void](Set-ProcessEnvironment $saved)
     }
     return @{ Code = $code; Lines = $lines }
+}
+
+function Invoke-OutgoingPython([string]$Snippet, [string[]]$Arguments) {
+    return Invoke-RootPython $script:OutgoingFull $script:InstanceDir $Snippet $Arguments
+}
+
+function Read-OutgoingJson([string]$What, [string]$Snippet, [string[]]$Arguments) {
+    $answer = Invoke-OutgoingPython $Snippet $Arguments
+    if ($answer.Code -ne 0 -or $answer.Lines.Count -eq 0) { throw "$What failed on the outgoing release (exit $($answer.Code))" }
+    return ($answer.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
 }
 
 function Get-ServicesProblem($Answer) {
@@ -855,6 +884,127 @@ function Get-RunningWriters([string]$ProdRootFull) {
         })
     }
     return $found
+}
+
+# The process kinds that can reach a root: interpreter (python*), shell
+# (pwsh, powershell, cmd: the gepetto.cmd forwarders), Caddy, the Epoptis
+# Observer, the tunnel client, MCP clients (Claude, and node, which runs the
+# Claude Desktop MCP servers setup.ps1 installs Node.js for) and ssh (the
+# device deploy). Matched on the image name, case ignored.
+$ROOT_PROCESS_KINDS = [ordered]@{
+    '^python\w*\.exe$' = 'interpreter'; '^(pwsh|powershell|cmd)\.exe$' = 'shell'; '^caddy\.exe$' = 'Caddy'
+    '^epoptis-observer\.exe$' = 'Observer'; '^tunnel-client\.exe$' = 'tunnel client'; '^(claude|node)\.exe$' = 'MCP client'
+    '^ssh\.exe$' = 'ssh'
+}
+
+function Get-RootProcessKind([string]$Name) {
+    foreach ($pattern in $ROOT_PROCESS_KINDS.Keys) { if ($Name -imatch $pattern) { return $ROOT_PROCESS_KINDS[$pattern] } }
+    return $null
+}
+
+function Test-TextNamesRoot([string]$Text, [string[]]$Roots) {
+    <# Whether $Text names one of $Roots (either slash, case ignored) as a
+       whole path component: the root followed by a separator, a quote,
+       whitespace or the end -- `<root>2` is another root. #>
+    foreach ($root in $Roots) {
+        foreach ($needle in @($root, $root.Replace('\', '/'))) {
+            $at = $Text.IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase)
+            while ($at -ge 0) {
+                $next = $at + $needle.Length
+                if ($next -ge $Text.Length -or $Text[$next] -in [char[]]@('\', '/', '"', "'", ' ', "`t")) { return $true }
+                $at = $Text.IndexOf($needle, $at + 1, [System.StringComparison]::OrdinalIgnoreCase)
+            }
+        }
+    }
+    return $false
+}
+
+function Get-RootReachingProcesses([string[]]$Roots) {
+    <# The current user's processes of the kinds of $ROOT_PROCESS_KINDS,
+       outside this process's own tree (its ancestors and its descendants),
+       whose image path or command line names one of $Roots, and those whose
+       command line cannot be read: each @{Kind; Pid; Name; Why}. The process
+       table not being readable is a refusal, never an empty list. A command
+       line read as empty is asked again a few times (a process shows none
+       while it is created or exits); one proven ended is dropped, one whose
+       re-query fails or finds nothing stays a finding. Whose a
+       process is, is asked only for these findings (GetOwnerSid): another
+       identity's is dropped. One whose owner this identity may not read (an
+       elevated process of the same account among them) is dropped only when
+       its command line cannot be read either -- nothing then ties it to this
+       identity or to a root; with a command line naming a root it stays a
+       finding. #>
+    try {
+        $table = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    } catch {
+        Stop-Refused "BLOCKED: the process table cannot be read ($($_.Exception.Message))"
+    }
+    if ($table.Count -eq 0) { Stop-Refused 'BLOCKED: the process table came back empty' }
+    $byId = @{}
+    foreach ($process in $table) { $byId[[uint32]$process.ProcessId] = $process }
+    $own = [System.Collections.Generic.HashSet[uint32]]::new()
+    $id = [uint32]$PID
+    while ($byId.ContainsKey($id) -and $own.Add($id)) { $id = [uint32]$byId[$id].ParentProcessId }
+    # Descendants, from this process down only (an ancestor's other children
+    # are not this run's): a child names its parent and was created after it
+    # (a reused pid's "children" are older than it).
+    $below = [System.Collections.Generic.HashSet[uint32]]::new()
+    [void]$below.Add([uint32]$PID)
+    $grown = $true
+    while ($grown) {
+        $grown = $false
+        foreach ($process in $table) {
+            $pidValue = [uint32]$process.ProcessId
+            if ($below.Contains($pidValue)) { continue }
+            $parent = $byId[[uint32]$process.ParentProcessId]
+            if ($null -eq $parent -or -not $below.Contains([uint32]$parent.ProcessId) -or [uint32]$parent.ProcessId -eq $pidValue) { continue }
+            if ($null -eq $parent.CreationDate -or $null -eq $process.CreationDate -or $process.CreationDate -lt $parent.CreationDate) { continue }
+            [void]$below.Add($pidValue); $grown = $true
+        }
+    }
+    foreach ($pidValue in $below) { [void]$own.Add($pidValue) }
+    $judge = {
+        param($Process)
+        $kind = Get-RootProcessKind ([string]$Process.Name)
+        if (-not $kind) { return }
+        $line = [string]$Process.CommandLine
+        if ([string]::IsNullOrWhiteSpace($line)) { return [pscustomobject]@{ Kind = $kind; Pid = $Process.ProcessId; Name = $Process.Name; Why = 'its command line cannot be read' } }
+        if (Test-TextNamesRoot "$($Process.ExecutablePath) $line" $Roots) {
+            return [pscustomobject]@{ Kind = $kind; Pid = $Process.ProcessId; Name = $Process.Name; Why = "it names the root: $line" }
+        }
+        return
+    }
+    $found = @(foreach ($process in $table) {
+        if ($own.Contains([uint32]$process.ProcessId)) { continue }
+        & $judge $process
+    })
+    # A finding leaves only on proof: the process has ended (Test-ProcessGone,
+    # or its pid now names a younger process -- that one is judged in its
+    # place), or a re-read shows a command line that names no root. A re-query
+    # that fails or finds no row proves nothing: the finding stays.
+    for ($round = 0; $round -lt 3 -and @($found | Where-Object { $_.Why -ceq 'its command line cannot be read' }).Count -gt 0; $round++) {
+        Start-Sleep -Milliseconds 300
+        $found = @(foreach ($item in $found) {
+            if ($item.Why -cne 'its command line cannot be read') { $item; continue }
+            if (Test-ProcessGone $item.Pid) { continue }
+            $now = try {
+                @(Get-CimInstance Win32_Process -Filter "ProcessId=$($item.Pid)" -ErrorAction Stop |
+                    Where-Object { [uint32]$_.ProcessId -eq [uint32]$item.Pid }) | Select-Object -First 1
+            } catch { $null }
+            if ($null -eq $now) { $item; continue }
+            & $judge $now
+        })
+    }
+    $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    return @(foreach ($item in $found) {
+        if (Test-ProcessGone $item.Pid) { continue }
+        $record = $byId[[uint32]$item.Pid]
+        $owner = try { Invoke-CimMethod -InputObject $record -MethodName GetOwnerSid -ErrorAction Stop } catch { $null }
+        $readable = $null -ne $owner -and $owner.ReturnValue -eq 0
+        if ($readable -and $owner.Sid -cne $me) { continue }
+        if (-not $readable -and $item.Why -ceq 'its command line cannot be read') { continue }
+        $item
+    })
 }
 
 function Get-FileHold([string]$Path) {
@@ -1478,6 +1628,64 @@ function Get-StateRoot([string]$ProdRootFull) {
     return [System.IO.Path]::GetFullPath($dataDir).TrimEnd('\', '/')
 }
 
+# BL-203: the one value rule of paths.machine_config_dir, as
+# Gepetto/config/models.py machine_config_dir_refusal states it, read without
+# Python (the emergency fence runs no Python of any release).
+$MACHINE_CONFIG_LEAF = 'machine-config'
+$OBSERVER_MACHINE_FILE = 'observer.local.json'
+
+function Get-MachineConfigDirProblem($Value) {
+    <# Why $Value is no valid paths.machine_config_dir, or $null when it is:
+       a string that is a fully qualified path -- a drive with a root, or a
+       UNC share (ntpath.splitroot's drive and root both present) -- whose
+       leaf directory is machine-config, ASCII case ignored. Nothing is
+       coerced or trimmed. #>
+    if ($null -eq $Value) { return 'must be a fully qualified path, not null (omit the key to leave it unset)' }
+    if ($Value -isnot [string]) { return "must be a fully qualified path string, not $($Value.GetType().Name)" }
+    if ([string]::IsNullOrWhiteSpace($Value)) { return 'must be a fully qualified path, not empty (omit the key to leave it unset)' }
+    $norm = $Value.Replace('/', '\')
+    $rest = $null
+    if ($norm.StartsWith('\\')) {
+        # \\server\share\... and \\?\UNC\server\share\...; \\?\D: and \\.\device as ntpath splits them.
+        $start = if ($norm.Length -ge 8 -and $norm.Substring(0, 8).ToUpperInvariant() -eq '\\?\UNC\') { 8 } else { 2 }
+        $first = $norm.IndexOf('\', $start)
+        $second = if ($first -ge 0) { $norm.IndexOf('\', $first + 1) } else { -1 }
+        if ($second -ge 0) { $rest = $norm.Substring($second) }
+    } elseif ($norm.Length -ge 3 -and $norm[1] -eq ':' -and $norm[2] -eq '\') {
+        $rest = $norm.Substring(2)
+    }
+    if ($null -eq $rest) { return "'$Value' is not a fully qualified path (drive with root, or UNC share)" }
+    $trimmed = $rest.TrimEnd('\')
+    $leaf = $trimmed.Substring($trimmed.LastIndexOf('\') + 1)
+    if ($leaf -cnotmatch '^[Mm][Aa][Cc][Hh][Ii][Nn][Ee]-[Cc][Oo][Nn][Ff][Ii][Gg]$') {
+        return "'$Value': the leaf directory must be named $MACHINE_CONFIG_LEAF"
+    }
+    return $null
+}
+
+function Get-MachineConfigFile([string]$ProdRootFull) {
+    <# The Observer machine file the instance names: $null when
+       <ProdRoot>\instance\runtime.local.json has no paths.machine_config_dir
+       (UNSET), else <dir>\observer.local.json (SET). Refuses an unreadable,
+       non-JSON or non-object file, a `paths` that is not an object, and every
+       invalid value: never read as UNSET. #>
+    $path = Join-Path (Join-Path $ProdRootFull 'instance') 'runtime.local.json'
+    $doc = Read-JsonData $path
+    if ($null -eq $doc) {
+        Stop-Refused "paths.machine_config_dir cannot be read: $path is not a readable JSON object"
+    }
+    if (-not $doc.ContainsKey('paths')) { return $null }
+    $paths = $doc['paths']
+    if ($paths -isnot [System.Collections.IDictionary]) {
+        Stop-Refused "paths.machine_config_dir cannot be read: paths in $path is not an object"
+    }
+    if (-not $paths.Contains('machine_config_dir')) { return $null }
+    $value = $paths['machine_config_dir']
+    $problem = Get-MachineConfigDirProblem $value
+    if ($problem) { Stop-Refused "paths.machine_config_dir in ${path}: $problem" }
+    return (Join-Path ([System.IO.Path]::GetFullPath($value).TrimEnd('\', '/')) $OBSERVER_MACHINE_FILE)
+}
+
 function Get-GenerationDir([string]$StateRoot, [string]$Id) {
     <# <state root>\generations\<id> (state_root.generation_dir), a join. #>
     return Join-Path (Join-Path $StateRoot 'generations') $Id
@@ -1758,6 +1966,364 @@ function Complete-StandaloneCutover($Context) {
 }
 
 # --------------------------------------------------------------------------- #
+# Production handover (handover.ps1)
+# --------------------------------------------------------------------------- #
+#
+# While release-ops\handover\handover.json exists the ProdRoot is handed over:
+# its current generation stays frozen for an adoption at another root, so
+# nothing here thaws it and no release starts. Only `handover -Revoke` ends
+# the handover. The receipt readers list release-ops\ without recursing, so
+# the handover directory is no receipt.
+
+$HANDOVER_DIR = 'handover'
+$HANDOVER_RECORD = 'handover.json'
+$HANDOVER_CLAIM = 'claim.json'
+$HANDOVER_KIND = 'gepetto.production-handover'
+# The id of a handover, also its freeze record's operation id and its lock's
+# attempt id (New-AttemptId 'handover').
+$HANDOVER_ID_PATTERN = '^[0-9]{8}T[0-9]{6}Z-handover-[0-9a-f]{8}$'
+
+function Get-HandoverDir([string]$ProdRootFull) {
+    return Join-Path (Join-Path $ProdRootFull $RECEIPT_DIR) $HANDOVER_DIR
+}
+
+function Get-HandoverRecordPath([string]$ProdRootFull) {
+    return Join-Path (Get-HandoverDir $ProdRootFull) $HANDOVER_RECORD
+}
+
+function Get-HandoverRefusal([string]$ProdRootFull) {
+    <# Why nothing may thaw or release at this ProdRoot, or $null: the
+       handover record exists (any entry under its name counts; an error
+       other than "not found" is thrown, never read as absence). #>
+    $record = Get-HandoverRecordPath $ProdRootFull
+    if ($null -eq (Get-LinkAttributes $record)) { return $null }
+    return ("the production handover record $record exists: this ProdRoot is handed over and its current " +
+        "generation stays frozen; only ``handover -Revoke`` (tools\release\handover.ps1 -Revoke) ends the handover")
+}
+
+function Assert-NoHandover([string]$ProdRootFull) {
+    $refusal = Get-HandoverRefusal $ProdRootFull
+    if ($refusal) { Stop-Refused $refusal }
+}
+
+# The shared validation of a handover (handover -Verify / -Revoke, and the
+# adoption activate -AdoptFrom prepares), its claim at the handed-over root
+# and the adoption's pending record at the target root.
+$HANDOVER_PENDING = 'pending.json'
+$HANDOVER_RECORD_KEYS = 'commit,created_at,current,freeze_sha256,generation,handover_id,kind,manifest,prod_root,schema_version,state_root'
+$HANDOVER_ENTRY_KEYS = 'bytes,path,sha256'
+$CLAIM_KIND = 'gepetto.production-claim'
+$CLAIM_KEYS = 'created_at,handover_id,kind,schema_version,target_prod_root,target_state_root'
+$ADOPTION_KIND = 'gepetto.production-adoption'
+# target_prod_root and target_state_root bind the record to the X and Y the PL
+# confirmed; relocated_prod_root and relocated_state_root name A' and SA', the
+# names the adoption renames A and its state root to (<root>.relocated-<id>),
+# so that no later run derives them.
+$ADOPTION_KEYS = 'commit,created_at,freeze_record,freeze_sha256,generation,handover_id,kind,manifest,relocated_prod_root,relocated_state_root,schema_version,source_prod_root,source_state_root,target_prod_root,target_state_root'
+$PRODUCTIVE_MARKER_NAME = 'gepetto-productive-state-root.json'
+$PRODUCTIVE_MARKER_KIND = 'gepetto.productive-state-root'
+# Under the state root: what a handover manifest lists besides the productive
+# marker and the generation's generation.json.
+$MANIFEST_OPTIONAL_FILE = 'deployment_targets.yaml'
+$MANIFEST_TREES = @('assessment\inputs', 'assessment\derived', 'release')
+
+function Read-JsonRecord([string]$Path) {
+    <# A JSON object read as data, its strings kept as written (-DateKind
+       String, PowerShell 7.5+: a timestamp stays a string), or $null. #>
+    $dates = if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) { @{ DateKind = 'String' } } else { @{} }
+    $doc = try { [System.IO.File]::ReadAllText($Path, $script:UTF8) | ConvertFrom-Json -AsHashtable @dates } catch { $null }
+    if ($doc -isnot [System.Collections.IDictionary]) { return $null }
+    return $doc
+}
+
+function Test-SchemaOne($Value) { return ($Value -is [long] -or $Value -is [int]) -and $Value -eq 1 }
+
+function Test-SamePath([string]$Left, [string]$Right) {
+    return [string]::Equals($Left, $Right, [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-PathWithin([string]$Path, [string]$Root) {
+    $p = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $r = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
+    return $p -ieq $r -or $p.StartsWith($r + '\', [System.StringComparison]::OrdinalIgnoreCase)
+}
+
+function Resolve-PhysicalPath([string]$Path) {
+    <# $Path as the file system holds it: every component's own name (case as
+       stored) and every reparse point on the way (junction, symbolic link)
+       replaced by its target, again until none is left. Each component is
+       found by listing its parent. A component that does not exist under its long name
+       (an 8.3 short name included), a reparse point without a readable
+       target or more than 32 redirections is a refusal. #>
+    $full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    for ($hops = 0; $hops -le 32; $hops++) {
+        $root = [System.IO.Path]::GetPathRoot($full)
+        $parts = @($full.Substring($root.Length).Split('\', [System.StringSplitOptions]::RemoveEmptyEntries))
+        $current = $root.TrimEnd('\')
+        $redirected = $false
+        for ($i = 0; $i -lt $parts.Count; $i++) {
+            $part = $parts[$i]
+            $entries = @(if ($part.IndexOfAny([char[]]'*?') -lt 0) {
+                try { [System.IO.DirectoryInfo]::new("$current\").EnumerateFileSystemInfos($part) } catch { }
+            })
+            if ($entries.Count -ne 1) { Stop-Refused "$Path cannot be resolved: $current\$part is not an existing path component (long name)" }
+            $entry = $entries[0]
+            $next = "$current\$($entry.Name)"
+            if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                $target = $entry.LinkTarget
+                if (-not $target) { Stop-Refused "$Path cannot be resolved: $next is a reparse point with no readable target" }
+                foreach ($prefix in '\\?\', '\??\') { if ($target.StartsWith($prefix)) { $target = $target.Substring($prefix.Length) } }
+                if (-not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $current $target }
+                $rest = @($parts | Select-Object -Skip ($i + 1)) -join '\'
+                $full = [System.IO.Path]::GetFullPath($(if ($rest) { Join-Path $target $rest } else { $target })).TrimEnd('\')
+                $redirected = $true
+                break
+            }
+            $current = $next
+        }
+        if (-not $redirected) { return $(if ($parts.Count -eq 0) { $root } else { $current }) }
+    }
+    Stop-Refused "$Path cannot be resolved: more than 32 reparse points on the way"
+}
+
+function Get-ProductiveMarkerProblem([string]$StateRoot) {
+    <# Why $StateRoot carries no valid productive marker of its own, or $null:
+       a plain file <state root>\gepetto-productive-state-root.json holding
+       exactly {kind, schema_version 1} (state_root._marker_problem). #>
+    $marker = Join-Path $StateRoot $PRODUCTIVE_MARKER_NAME
+    $attributes = Get-LinkAttributes $marker
+    if ($null -eq $attributes) { return "no productive marker at $marker" }
+    if ($attributes -band ([System.IO.FileAttributes]::Directory -bor [System.IO.FileAttributes]::ReparsePoint)) { return "$marker is not a plain file" }
+    $doc = Read-JsonRecord $marker
+    if ($null -eq $doc -or (@($doc.Keys | Sort-Object) -join ',') -cne 'kind,schema_version' -or
+            $doc['kind'] -cne $PRODUCTIVE_MARKER_KIND -or -not (Test-SchemaOne $doc['schema_version'])) {
+        return "the productive marker $marker is not exactly {kind: $PRODUCTIVE_MARKER_KIND, schema_version: 1}"
+    }
+    return $null
+}
+
+function Confirm-ByPL([string]$Token, [string]$What) {
+    <# The PL types $Token at the console; anything else, an empty line or
+       end of input, is a refusal before any change. #>
+    [Console]::Out.Write("[confirm] type '$Token' to $What (anything else cancels): ")
+    $line = [Console]::In.ReadLine()
+    [Console]::Out.WriteLine()
+    if ($line -cne $Token) { Stop-Refused "not confirmed with '$Token'; nothing was changed" }
+}
+
+function Get-HandoverCurrent([string]$ProdRootFull) {
+    <# `current` as a handover needs it: present, capable of store
+       generations, its generation valid and COMPLETE. #>
+    $current = Get-ReleaseJunction $ProdRootFull 'current'
+    if (-not $current) { Stop-Refused "no current release at $(Join-Path $ProdRootFull 'current'): there is nothing to hand over" }
+    $state = Get-StateRoot $ProdRootFull
+    $side = Get-CutoverSide $ProdRootFull $state $current
+    if (-not $side.Capable) {
+        Stop-Refused "the current release $current is not capable of store generations: a handover hands over a store generation"
+    }
+    $release = Join-Path (Join-Path $ProdRootFull 'releases') $current
+    $problem = Get-GenerationProblem $state $release
+    if ($problem) { Stop-Refused "the store generation of releases\$current is not valid and COMPLETE: $problem" }
+    $manifest = Read-JsonData (Join-Path $release $MANIFEST_NAME)
+    return @{ Current = $current; State = $state; Side = $side; Release = $release; Commit = [string]$manifest['commit'] }
+}
+
+function Get-HandoverFileEntry([string]$StateRoot, [string]$Path) {
+    $relative = [System.IO.Path]::GetRelativePath($StateRoot, $Path).Replace('\', '/')
+    return [ordered]@{ path = $relative; bytes = (Get-Item -LiteralPath $Path -Force).Length; sha256 = (Get-Sha256Hex $Path) }
+}
+
+function Get-HandoverManifest([string]$StateRoot, [string]$Generation) {
+    <# What an adoption copies besides the frozen stores, relative to the
+       state root: the productive marker, the generation's generation.json,
+       deployment_targets.yaml if present, every file under assessment\inputs,
+       assessment\derived and release\ if present. A reparse point refuses. #>
+    $marker = Join-Path $StateRoot $PRODUCTIVE_MARKER_NAME
+    if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { Stop-Refused "no productive marker at ${marker}: the state root is not productive" }
+    $paths = [System.Collections.Generic.List[string]]::new()
+    $paths.Add($marker)
+    $paths.Add((Join-Path (Get-GenerationDir $StateRoot $Generation) $GENERATION_RECORD))
+    $optional = Join-Path $StateRoot $MANIFEST_OPTIONAL_FILE
+    if (Test-Path -LiteralPath $optional -PathType Leaf) { $paths.Add($optional) }
+    foreach ($tree in $MANIFEST_TREES) {
+        $dir = Join-Path $StateRoot $tree
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+        if ((Get-Item -LiteralPath $dir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { Stop-Refused "$dir is a reparse point" }
+        foreach ($item in @(Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction Stop)) {
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { Stop-Refused "$($item.FullName) is a reparse point" }
+            if (-not $item.PSIsContainer) { $paths.Add($item.FullName) }
+        }
+    }
+    $entries = @(foreach ($path in $paths) { Get-HandoverFileEntry $StateRoot $path })
+    return @($entries | Sort-Object { $_.path } -CaseSensitive)
+}
+
+function Get-ManifestDifferences([string]$StateRoot, $Manifest, [string]$Generation) {
+    <# The manifest as an exact set at $StateRoot, each difference one line
+       (none: the manifest holds there). Every entry's file present, a plain
+       file with the recorded bytes and sha256; no path listed twice; no
+       entry outside what a manifest lists, and the marker and generation.json
+       listed; under the manifest trees no file it does not list, and
+       deployment_targets.yaml not present unlisted; any reparse point (a
+       listed file, a tree, anything under one) is a difference. #>
+    $out = [System.Collections.Generic.List[string]]::new()
+    $listed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $required = @($PRODUCTIVE_MARKER_NAME, "generations/$Generation/$GENERATION_RECORD")
+    $trees = @($MANIFEST_TREES | ForEach-Object { $_.Replace('\', '/') + '/' })
+    foreach ($entry in $Manifest) {
+        $relative = [string]$entry['path']
+        if (-not $listed.Add($relative)) { $out.Add("${relative}: listed twice"); continue }
+        $inTree = @($trees | Where-Object { $relative.StartsWith($_, [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+        if (-not $inTree -and @($required + $MANIFEST_OPTIONAL_FILE | Where-Object { Test-SamePath $_ $relative }).Count -eq 0) {
+            $out.Add("${relative}: not a path a handover manifest lists"); continue
+        }
+        $path = Join-Path $StateRoot $relative.Replace('/', '\')
+        $attributes = Get-LinkAttributes $path
+        if ($null -eq $attributes -or ($attributes -band [System.IO.FileAttributes]::Directory -and -not ($attributes -band [System.IO.FileAttributes]::ReparsePoint))) {
+            $out.Add("${relative}: missing"); continue
+        }
+        if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { $out.Add("${relative}: a reparse point"); continue }
+        $bytes = (Get-Item -LiteralPath $path -Force).Length
+        if ($bytes -ne [long]$entry['bytes']) { $out.Add("${relative}: $bytes bytes, recorded $($entry['bytes'])"); continue }
+        $sha = try { Get-Sha256Hex $path } catch { $null }
+        if ($null -eq $sha) { $out.Add("${relative}: cannot be read"); continue }
+        if ($sha -cne $entry['sha256']) { $out.Add("${relative}: sha256 $sha, recorded $($entry['sha256'])") }
+    }
+    foreach ($name in $required) { if (-not $listed.Contains($name)) { $out.Add("${name}: not listed") } }
+    if (-not $listed.Contains($MANIFEST_OPTIONAL_FILE) -and $null -ne (Get-LinkAttributes (Join-Path $StateRoot $MANIFEST_OPTIONAL_FILE))) {
+        $out.Add("${MANIFEST_OPTIONAL_FILE}: present, not in the manifest")
+    }
+    $options = [System.IO.EnumerationOptions]@{ RecurseSubdirectories = $false; AttributesToSkip = 0; IgnoreInaccessible = $false }
+    foreach ($tree in $MANIFEST_TREES) {
+        $dir = Join-Path $StateRoot $tree
+        $top = $tree.Replace('\', '/')
+        $attributes = Get-LinkAttributes $dir
+        if ($null -eq $attributes) { continue }
+        if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { $out.Add("${top}: a reparse point"); continue }
+        if (-not ($attributes -band [System.IO.FileAttributes]::Directory)) { $out.Add("${top}: not a directory"); continue }
+        $stack = [System.Collections.Generic.Stack[object]]::new()
+        $stack.Push(@($dir, $top))
+        while ($stack.Count -gt 0) {
+            $folder, $prefix = $stack.Pop()
+            try {
+                $children = @([System.IO.DirectoryInfo]::new($folder).EnumerateFileSystemInfos('*', $options))
+            } catch {
+                $out.Add("${prefix}: cannot be listed ($($_.Exception.Message))"); continue
+            }
+            foreach ($child in $children) {
+                $relative = "$prefix/$($child.Name)"
+                if ($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { $out.Add("${relative}: a reparse point") }
+                elseif ($child.Attributes -band [System.IO.FileAttributes]::Directory) { $stack.Push(@($child.FullName, $relative)) }
+                elseif (-not $listed.Contains($relative)) { $out.Add("${relative}: not in the manifest") }
+            }
+        }
+    }
+    return @($out)
+}
+
+function Read-HandoverRecord([string]$ProdRootFull, [string]$HandedOver = '') {
+    <# The handover record under $ProdRootFull, its shape checked; any defect
+       is a refusal naming the record. It must hand over $HandedOver (default
+       $ProdRootFull): an adopted root renamed to A' still names A. #>
+    if (-not $HandedOver) { $HandedOver = $ProdRootFull }
+    $path = Get-HandoverRecordPath $ProdRootFull
+    $doc = Read-JsonRecord $path
+    $bad = { param($why) Stop-Refused "the handover record $path is not valid: $why" }
+    if ($null -eq $doc) { & $bad 'unreadable or not a JSON object' }
+    $keys = @($doc.Keys | Sort-Object) -join ','
+    if ($keys -cne $HANDOVER_RECORD_KEYS) { & $bad "keys $keys, expected $HANDOVER_RECORD_KEYS" }
+    if ($doc['kind'] -cne $HANDOVER_KIND) { & $bad "kind $($doc['kind'])" }
+    if (-not (Test-SchemaOne $doc['schema_version'])) { & $bad "schema_version $($doc['schema_version']), expected 1" }
+    foreach ($key in 'handover_id', 'prod_root', 'state_root', 'generation', 'commit', 'current', 'freeze_sha256', 'created_at') {
+        if (-not (Test-Text $doc[$key])) { & $bad "$key is not a non-empty string" }
+    }
+    if ($doc['handover_id'] -cnotmatch $HANDOVER_ID_PATTERN) { & $bad "handover_id $($doc['handover_id'])" }
+    if ($doc['freeze_sha256'] -cnotmatch $HEX64) { & $bad "freeze_sha256 $($doc['freeze_sha256'])" }
+    if (-not (Test-SamePath $doc['prod_root'] $HandedOver)) { & $bad "it hands over $($doc['prod_root']), not $HandedOver" }
+    if ($doc['manifest'] -isnot [System.Collections.IList]) { & $bad 'manifest is not a list' }
+    foreach ($entry in $doc['manifest']) {
+        if ($entry -isnot [System.Collections.IDictionary] -or (@($entry.Keys | Sort-Object) -join ',') -cne $HANDOVER_ENTRY_KEYS -or
+                -not (Test-Text $entry['path']) -or [System.IO.Path]::IsPathRooted([string]$entry['path']) -or
+                ([string]$entry['path']).Split('/') -contains '..' -or
+                ($entry['bytes'] -isnot [long] -and $entry['bytes'] -isnot [int]) -or [string]$entry['sha256'] -cnotmatch $HEX64) {
+            & $bad 'a manifest entry is not {path relative to the state root, bytes, sha256}'
+        }
+    }
+    return $doc
+}
+
+function Assert-HandoverRecordCurrent([string]$ProdRootFull, $Doc) {
+    <# The one validation handover -Verify and -Revoke share: the record names
+       the present state root, current, generation and commit. Returns
+       Get-HandoverCurrent's answer. #>
+    $record = Get-HandoverRecordPath $ProdRootFull
+    $here = Get-HandoverCurrent $ProdRootFull
+    foreach ($check in @(@('state_root', $here.State), @('current', $here.Current), @('generation', $here.Side.Generation), @('commit', $here.Commit))) {
+        $recorded = [string]$Doc[$check[0]]
+        $same = if ($check[0] -ceq 'state_root') { Test-SamePath $recorded $check[1] } else { $recorded -ceq $check[1] }
+        if (-not $same) { Stop-Refused "the handover record $record names $($check[0]) $recorded, the ProdRoot has $($check[1])" }
+    }
+    return $here
+}
+
+function Get-HandoverClaimPath([string]$ProdRootFull) {
+    return Join-Path (Get-HandoverDir $ProdRootFull) $HANDOVER_CLAIM
+}
+
+function Get-AdoptionRecordPath([string]$ProdRootFull) {
+    return Join-Path (Get-HandoverDir $ProdRootFull) $HANDOVER_PENDING
+}
+
+function Read-HandoverClaim([string]$ProdRootFull) {
+    <# The claim at a handed-over root, or $null when there is none; any
+       defect is a refusal naming the file. #>
+    $path = Get-HandoverClaimPath $ProdRootFull
+    if ($null -eq (Get-LinkAttributes $path)) { return $null }
+    $doc = Read-JsonRecord $path
+    $bad = { param($why) Stop-Refused "the handover claim $path is not valid: $why" }
+    if ($null -eq $doc) { & $bad 'unreadable or not a JSON object' }
+    $keys = @($doc.Keys | Sort-Object) -join ','
+    if ($keys -cne $CLAIM_KEYS) { & $bad "keys $keys, expected $CLAIM_KEYS" }
+    if ($doc['kind'] -cne $CLAIM_KIND) { & $bad "kind $($doc['kind'])" }
+    if (-not (Test-SchemaOne $doc['schema_version'])) { & $bad "schema_version $($doc['schema_version']), expected 1" }
+    foreach ($key in 'handover_id', 'target_prod_root', 'target_state_root', 'created_at') {
+        if (-not (Test-Text $doc[$key])) { & $bad "$key is not a non-empty string" }
+    }
+    if ($doc['handover_id'] -cnotmatch $HANDOVER_ID_PATTERN) { & $bad "handover_id $($doc['handover_id'])" }
+    return $doc
+}
+
+function Read-AdoptionRecord([string]$ProdRootFull) {
+    <# The pending adoption record at a target root, or $null when there is
+       none; any defect is a refusal naming the file. Its keys are exactly
+       $ADOPTION_KEYS. #>
+    $path = Get-AdoptionRecordPath $ProdRootFull
+    if ($null -eq (Get-LinkAttributes $path)) { return $null }
+    $doc = Read-JsonRecord $path
+    $bad = { param($why) Stop-Refused "the pending adoption record $path is not valid: $why" }
+    if ($null -eq $doc) { & $bad 'unreadable or not a JSON object' }
+    $keys = @($doc.Keys | Sort-Object) -join ','
+    if ($keys -cne $ADOPTION_KEYS) { & $bad "keys $keys, expected $ADOPTION_KEYS" }
+    if ($doc['kind'] -cne $ADOPTION_KIND) { & $bad "kind $($doc['kind'])" }
+    if (-not (Test-SchemaOne $doc['schema_version'])) { & $bad "schema_version $($doc['schema_version']), expected 1" }
+    foreach ($key in 'handover_id', 'source_prod_root', 'source_state_root', 'target_prod_root', 'target_state_root',
+            'relocated_prod_root', 'relocated_state_root', 'generation', 'commit', 'freeze_sha256', 'freeze_record', 'created_at') {
+        if (-not (Test-Text $doc[$key])) { & $bad "$key is not a non-empty string" }
+    }
+    foreach ($key in 'target_prod_root', 'target_state_root', 'relocated_prod_root', 'relocated_state_root') {
+        if (-not [System.IO.Path]::IsPathFullyQualified($doc[$key])) { & $bad "$key is not an absolute path" }
+    }
+    if ($doc['handover_id'] -cnotmatch $HANDOVER_ID_PATTERN) { & $bad "handover_id $($doc['handover_id'])" }
+    foreach ($pair in @(@('relocated_prod_root', 'source_prod_root'), @('relocated_state_root', 'source_state_root'))) {
+        $expected = "$([string]$doc[$pair[1]]).relocated-$($doc['handover_id'])"
+        if (-not (Test-SamePath $doc[$pair[0]] $expected)) { & $bad "$($pair[0]) $($doc[$pair[0]]), expected $expected" }
+    }
+    if ($doc['freeze_sha256'] -cnotmatch $HEX64) { & $bad "freeze_sha256 $($doc['freeze_sha256'])" }
+    if ($doc['manifest'] -isnot [System.Collections.IList]) { & $bad 'manifest is not a list' }
+    return $doc
+}
+
+# --------------------------------------------------------------------------- #
 # Resume and thaw of a capable tool tree
 # --------------------------------------------------------------------------- #
 #
@@ -1860,7 +2426,9 @@ function Assert-ResumeFence([string]$ProdRootFull, $Journal, [string]$LockToken)
 
 function Resolve-ResumedTarget([string]$ProdRootFull, $Journal) {
     <# After a resumed journal: the target is thawed only on the cut-over
-       record of exactly this operation naming the freeze record present. #>
+       record of exactly this operation naming the freeze record present.
+       Refused while the ProdRoot is handed over. #>
+    Assert-NoHandover $ProdRootFull
     $state = Get-StateRoot $ProdRootFull
     $side = Get-CutoverSide $ProdRootFull $state $Journal.target
     $record = Get-FreezeRecordPath $ProdRootFull $side.Generation
@@ -1878,7 +2446,9 @@ function Resolve-FrozenCurrent([string]$ProdRootFull, $Journal) {
        cut-over record of the journal's last completed operation naming the
        present freeze record thaws it; otherwise its frozen integrity decides
        (PROVEN thaws; DIFFER / NOT_PROVEN ask y/n). Each thaw is recorded
-       durably before the freeze record is removed. #>
+       durably before the freeze record is removed. Refused while the
+       ProdRoot is handed over. #>
+    Assert-NoHandover $ProdRootFull
     $current = Get-ReleaseJunction $ProdRootFull 'current'
     if (-not $current) { return }
     $state = Get-StateRoot $ProdRootFull
@@ -1960,7 +2530,7 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
         Stop-Refused "BLOCKED: the Observer cannot be proven absent: the port/lock proof on $CodeRoot names no Observer port"
     }
     $origin = if ($observer['derived']) { "Caddy port + $OBSERVER_PORT_OFFSET, derived: $CodeRoot has no Observer fact" } else { "the Observer fact of $CodeRoot" }
-    Assert-ObserverAbsent ([int]$observerPort) @($observer['busy']) $origin
+    Assert-ObserverAbsent $ProdRootFull ([int]$observerPort) @($observer['busy']) $origin
     $writers = @(Get-RunningWriters $ProdRootFull)
     if ($writers.Count -gt 0) {
         $named = ($writers | ForEach-Object { "$($_.Kind) $($_.Name) pid $($_.Pid)" }) -join '; '
@@ -1981,19 +2551,24 @@ function Assert-CutoverFence([string]$ProdRootFull, [string]$CodeRoot, [string]$
     }
 }
 
-function Assert-ObserverAbsent([int]$Port, [object[]]$Holders, [string]$Origin) {
+function Assert-ObserverAbsent([string]$ProdRootFull, [int]$Port, [object[]]$Holders, [string]$Origin) {
     <# BL-192 Part B D1.2: before a pointer changes, the instance's Observer is
        proven absent: the `probe` of the lane command of the release or
        checkout this tool belongs to answers "not running" for the Observer
        port, AND nothing listens on that port. Read-only: probe signals and
        writes nothing, and this tool still stops nothing. Every other answer is
-       a refusal naming what was found. #>
+       a refusal naming what was found. BL-203: when the instance sets
+       paths.machine_config_dir, the probe reads that machine file (named
+       -Config); unset, the call is the one it always was. #>
+    $machineFile = Get-MachineConfigFile $ProdRootFull
     $lane = Join-Path (Get-ToolRoot) $OBSERVER_PROBE_COMMAND
     if (-not (Test-Path -LiteralPath $lane -PathType Leaf)) {
         Stop-Refused "BLOCKED: the Observer cannot be proven absent: no lane command at $lane"
     }
     $pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-    $lines = @(& $pwsh -NoProfile -NonInteractive -File $lane probe $Port 2>&1 | ForEach-Object { "$_" })
+    $probeArgs = @('probe', $Port)
+    if ($machineFile) { $probeArgs += @('-Config', $machineFile) }
+    $lines = @(& $pwsh -NoProfile -NonInteractive -File $lane @probeArgs 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
     $said = @($lines | Where-Object { $_.Trim() })
     $answer = @($said | Where-Object { $_.StartsWith('[probe]') }) | Select-Object -Last 1
@@ -2007,7 +2582,8 @@ function Assert-ObserverAbsent([int]$Port, [object[]]$Holders, [string]$Origin) 
     if ($held.Count -gt 0) {
         Stop-Refused "BLOCKED: $what is not running, but its port $Port is held (pid $($held -join ','))"
     }
-    Write-Host "[fence] Observer absent: port $Port free; $answer ($Origin; probe by $lane)"
+    $probeBy = if ($machineFile) { "$lane -Config $machineFile" } else { $lane }
+    Write-Host "[fence] Observer absent: port $Port free; $answer ($Origin; probe by $probeBy)"
 }
 
 # --------------------------------------------------------------------------- #
@@ -2303,7 +2879,7 @@ function Assert-EmergencyFence([string]$ProdRootFull, $Case, [string]$LockToken)
     }
     $holders = @($table | Where-Object { [int]$_.LocalPort -eq [int]$observerPort } | ForEach-Object { [uint32]$_.OwningProcess })
     $origin = if ($bound.Contains('epoptis')) { 'the bound Observer port' } else { "Caddy port + $OBSERVER_PORT_OFFSET, derived: the binding has no Observer port" }
-    Assert-ObserverAbsent ([int]$observerPort) $holders $origin
+    Assert-ObserverAbsent $ProdRootFull ([int]$observerPort) $holders $origin
     $writers = @(Get-RunningWriters $ProdRootFull)
     if ($writers.Count -gt 0) {
         $named = ($writers | ForEach-Object { "$($_.Kind) $($_.Name) pid $($_.Pid)" }) -join '; '
@@ -2412,9 +2988,11 @@ function Write-Journal([string]$ProdRootFull, $Journal) {
     Write-DurableFile (Get-JournalPath $ProdRootFull) (($document | ConvertTo-Json) + "`n") -Replace
 }
 
-function Complete-Journal([string]$ProdRootFull, $Journal) {
+function Complete-Journal([string]$ProdRootFull, $Journal, [string]$Until = 'done') {
     <# Drives the journal from its recorded step to done. Every decision comes
-       from the journal; the junctions on disk are only ever overwritten. #>
+       from the journal; the junctions on disk are only ever overwritten.
+       -Until current_done stops after `current` (an adoption writes its
+       cut-over record there; a second call finishes the journal). #>
     if ($Journal.step -ceq 'intent') {
         if ($Journal.old_current) {
             Set-ReleaseJunction $ProdRootFull 'previous' $Journal.old_current
@@ -2431,7 +3009,7 @@ function Complete-Journal([string]$ProdRootFull, $Journal) {
         $Journal.step = 'current_done'
         Write-Journal $ProdRootFull $Journal
     }
-    if ($Journal.step -ceq 'current_done') {
+    if ($Journal.step -ceq 'current_done' -and $Until -ceq 'done') {
         $Journal.step = 'done'
         Write-Journal $ProdRootFull $Journal
     }
@@ -2506,6 +3084,13 @@ function Resume-Journal([string]$ProdRootFull, [string]$LockToken, $Expected, [s
     # A pending journal: the target's stores are checked, the fence on old_current
     # has switch-back's emergency branch, and a thaw follows only a durable
     # approval of its operation. No prompt, no new freeze record, no guard.
+    if ($pending -and $null -ne (Get-LinkAttributes (Get-AdoptionRecordPath $ProdRootFull))) {
+        # An adoption's cut-over: only the adoption's own -Resume proves the
+        # handed-over root unreachable before it finishes the journal.
+        Stop-Refused ("the interrupted $($journal.op) -> $($journal.target) at step $($journal.step) is the cut-over of an adoption " +
+            "($(Get-AdoptionRecordPath $ProdRootFull)): only activate -Tag $($journal.target) -ProdRoot $ProdRootFull -AdoptFrom <handed-over root> " +
+            "-Resume finishes it; the journal and the pointers are left as they are")
+    }
     if ($pending) {
         Assert-ResumableJournal $ProdRootFull $journal $Expected
         Assert-ResumeStores $ProdRootFull $journal

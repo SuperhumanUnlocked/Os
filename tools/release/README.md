@@ -3,8 +3,9 @@
 This README is the canonical FACT_SHEET for `tools/release/`.
 
 `materialize`, `activate` and `switch-back` turn a git tag into a sealed, self-verifying release
-root and switch a production root between releases; they never start, stop or restart a service
-and print the next command. `<ProdRoot>\gepetto.cmd release` is the single address of a whole
+root and switch a production root between releases; `handover` and `activate -AdoptFrom` move
+production from one root to a new one (*Handover and adoption*). They never start, stop or restart a
+service and print the next command. `<ProdRoot>\gepetto.cmd release` is the single address of a whole
 release operation: its flow stops production once, after a typed PL confirmation, and starts the
 new release once. Operator Golden Paths (cutover, abort, emergency restart):
 `D:\Gepetto_PM\Core\Runbook.md`.
@@ -12,9 +13,10 @@ new release once. Operator Golden Paths (cutover, abort, emergency restart):
 | File | Role |
 |---|---|
 | `materialize.ps1` | tag → `<ProdRoot>\releases\<id>\`: export, venv, bytecode, Caddy, inventory, manifest, seal, forwarder |
-| `activate.ps1` | journaled cut-over `current` → `releases\<id>` (`previous` → the old current) |
+| `activate.ps1` | journaled cut-over `current` → `releases\<id>` (`previous` → the old current); with `-AdoptFrom` the adoption of a handed-over root |
 | `switch-back.ps1` | journaled cut-over back to `previous` (current ↔ previous) |
-| `release-common.ps1` | shared verification, release fence, journal and junction code (dot-sourced) |
+| `handover.ps1` | hands a ProdRoot's current store generation over for an adoption at another root (frozen, `current` unmoved); `-Verify`, `-Revoke` |
+| `release-common.ps1` | shared verification, release fence, journal and junction code and handover records (dot-sourced) |
 | `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`: binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
 | `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: preview → confirmation → stop → snapshots → FREEZE → rehearsal → BUILD → SWITCH → start → identity → retirement (*Stages of the flow* below); receipt in `release-ops\` |
@@ -25,7 +27,8 @@ All of them need PowerShell 7.4+ and run without elevation. `materialize.ps1` ru
 from a dev checkout (it needs git, uv and `%SystemRoot%\System32\tar.exe`) and
 refuses while `tools/release` has uncommitted changes. `activate.ps1` and
 `switch-back.ps1` call Python only by subprocess: the manifest reader on their own
-root's interpreter (`<root>\.venv`), the fence's probes on the outgoing release's; every release carries them under
+root's interpreter (`<root>\.venv`), the fence's probes on the outgoing release's (`handover.ps1`
+likewise: the fence's probes and the store fold on the current release's); every release carries them under
 `releases\<id>\tools\release\`, so they also run from a release, independent of
 any worktree. They run only from a tree that carries `tools\release\store-generations.v1` (every
 release and checkout of this code): any other tree is refused before the lock is taken or anything is
@@ -78,6 +81,16 @@ fence (*Fence*, row Observer).
 | Release operation (once the bridge below is done) | `D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
 | Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `D:\Gepetto_PM\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `D:\Gepetto_State` |
 | A dev lane | `<lane root>\Gepetto\bin\gepetto.cmd …` | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
+
+**A root without a usable `current`** (a prepared new root, a renamed old root whose junction
+dangles, a `current` without the wrapper): the forwarder tests each target before it launches it and
+refuses at once — exit 2, one line on stderr naming the missing target and the ProdRoot, nothing on
+stdout — `gepetto: no usable current release under ProdRoot "<ProdRoot>\": "<target>" does not exist`
+(lifecycle: `current\Gepetto\bin\gepetto.cmd`; `mcp`: `current\Gepetto\bin\gepetto-mcp.cmd`; the
+release verb: `current` itself, "is missing or dangling"). Every launch is followed by an exit,
+so no path continues after a failed launch; before WO-2-F a failed launch fell through the labels back
+into itself and an MCP client hung on a cmd.exe burning CPU. A reached target's exit code is the
+forwarder's, unchanged.
 
 Audit triad for every productive path: **code origin** = `D:\Gepetto_Prod\current` (the release
 wrapper or `& $GP -c "import Gepetto;print(Gepetto.__file__)"`, never a worktree) · **mutation
@@ -209,9 +222,11 @@ generation is valid when its `generation.json` has exactly the v1 keys, kind
 
 The fence's Observer proof runs the lane command of the root the running tool belongs to: in a
 release its sealed binary (step 6c). Run from a worktree (`tools\release\activate.ps1` above), it
-needs that worktree's own Observer binary: build it first
-(`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build`), else the fence refuses with
-`… the lane command refused: no binary at …`.
+needs that worktree's own Observer binary: build it first, with the machine file the instance
+names (`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -Config <machine-config dir>\observer.local.json`;
+by default `-Config D:\Gepetto_Local\machine-config\observer.local.json`), else the fence refuses with
+`… the lane command refused: no binary at …`. A lane keeps its binary under the parent of the
+`machine-config` directory, so a build for one machine file is not found through another.
 
 **Fence** — immediately before every journal resume (and on every `-Resume`) and again
 immediately before every new cut-over; any failure = exit 2, no junction and no journal changed:
@@ -221,7 +236,7 @@ immediately before every new cut-over; any failure = exit 2, no junction and no 
 | release lock | missing, or not this operation's |
 | instance | `instance\runtime.local.json` missing |
 | services | a listener on any port the instance configures, or a live / unverifiable lifecycle lock; or a port observation that was not made or not reported (`cannot prove the services stopped: the port observation was not made (<by>: <reason>)` / `… does not say whether it was made`) — the TCP table could not be run, exited non-zero or had no readable row; configuration that does not load refuses the same way. When the answering release's `PortObservation` has no `unobserved` field, a witness read of the TCP table through psutil decides (`the witness TCP table (psutil) could not be read: …` / `answered without a row`), and its listeners on those ports count too. A pass prints `[fence] port observation made (by the probe\|witness)` |
-| Observer | the instance's Observer is not proven absent. The Observer port is the outgoing code's Observer fact, else Caddy + 820, derived by the fence itself (an outgoing release older than the Observer). The proof is the `probe <port>` of the Observer lane command (`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1`) of the release or checkout the running tool belongs to: read-only, it stops, signals and writes nothing. It passes only on "not running" (exit 4: no control pipe and no stop event) **and** no listener on that port. It refuses, naming what was found: `… is running: <probe line>` (also an Observer without its listener), `… the probe cannot tell: …`, `… the lane command refused: …` (no instance entry for the port in the machine file, binary or receipt missing), `no lane command at <path>`, or `… is not running, but its port <n> is held (pid …)`. A pass prints `[fence] Observer absent: port <n> free; <probe line> (<where the port came from>; probe by <lane command>)`. The same proof runs in switch-back's emergency fence, with the binding's Observer port, else its Caddy port + 820. There is no target check for older releases: they pass the same fence |
+| Observer | the instance's Observer is not proven absent. The Observer port is the outgoing code's Observer fact, else Caddy + 820, derived by the fence itself (an outgoing release older than the Observer). The proof is the `probe <port>` of the Observer lane command (`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1`) of the release or checkout the running tool belongs to: read-only, it stops, signals and writes nothing. It passes only on "not running" (exit 4: no control pipe and no stop event) **and** no listener on that port. It refuses, naming what was found: `… is running: <probe line>` (also an Observer without its listener), `… the probe cannot tell: …`, `… the lane command refused: …` (no instance entry for the port in the machine file, binary or receipt missing), `no lane command at <path>`, or `… is not running, but its port <n> is held (pid …)`. A pass prints `[fence] Observer absent: port <n> free; <probe line> (<where the port came from>; probe by <lane command>)`. The same proof runs in switch-back's emergency fence, with the binding's Observer port, else its Caddy port + 820. There is no target check for older releases: they pass the same fence. **Machine file (BL-203):** in both fence paths the probe reads the machine file the instance names. `Get-MachineConfigFile` reads `paths.machine_config_dir` from `instance\runtime.local.json` with PowerShell alone (no Python of any release; the rule of `Gepetto/config/FACT_SHEET.md`): key absent → the probe call is unchanged (the lane command's default machine file); a fully qualified path (drive with root, or UNC share) whose leaf directory is `machine-config` → `probe <port> -Config <dir>\observer.local.json`, and the pass line ends `probe by <lane command> -Config <file>)`. Everything else refuses before the probe, naming the file: `paths.machine_config_dir in <file>: <reason>` (null, not a string, empty or whitespace-only, relative, drive-relative `D:x`, root-relative `\x`, another leaf) or `paths.machine_config_dir cannot be read: …` (the instance file unreadable, not JSON, not an object, or its `paths` not an object). Nothing is coerced to unset |
 | writers | any MCP adapter, tunnel or uninspectable python of this ProdRoot (the flow's writer rules below); one check, no prompt; never ended |
 | stores | any DbSpec file or sidecar HELD or UNKNOWN (the flow's holder probe below); an absent store is held by nobody and is printed `ABSENT` — the tools never create or restore one, and a switch says nothing about instance readiness (the flow's snapshot stage still needs all four present) |
 | target generation | a capable target (a new cut-over or a pending journal's target): any file of its `generations\<id>` not FREE (an exclusive open fails); a pass prints `[fence] the target's store generation <dir>: every file free`. Not part of the fence of a `-Resume` with nothing pending |
@@ -339,6 +354,7 @@ create, so finishing twice is finishing once. Nothing ever switches back by itse
 |---|---|
 | none / `done` | without `-Resume`: the tool's own work. On `-Resume`: the fence on `current`, then the thaw of a frozen current generation (*Resume and thaw* below); pointers and journal unchanged |
 | `intent` / `previous_done` / `current_done` | finished from the journal alone, then the tool's own work (an `activate` of the release just finished then refuses "already current") — only if the pointers are a state that interruption leaves (`intent` current = old current; `previous_done` previous = old current, current old / absent / target; `current_done` both re-pointed), **and** the target has stores to run on (a capable target a valid generation, a pre-generation target its four base `<role>.db`: `the interrupted <op> -> <target> is not finished: …; the journal and the pointers are left as they are`), **and** its target passes the preconditions above (manifest, rehearsal rule, full verification, interpreter; "already current" is not one of them), **and** the fence on `old_current` passes, with switch-back's emergency branch for a probe that did not run and a capable target's generation held to it as at a new cut-over (row *target generation*). A failing target refuses naming the check; journal and pointers stay byte-equal; way out: Runbook, Golden Path: Release Roots. Afterwards the target's freeze record, if any, is removed only on the confirmed cut-over record of exactly this operation (*Resume and thaw*); no question is asked, no new freeze record is written and the failed-release guard is not asked |
+| `intent` / `previous_done` / `current_done` beside an adoption's pending record (`release-ops\handover\pending.json`) | refused at every tool start: only `activate -Tag <target> -ProdRoot <ProdRoot> -AdoptFrom <handed-over root> -Resume` finishes it (*Handover and adoption*); journal and pointers kept |
 | unparsable | refused naming the file, never rewritten |
 | orphaned (a release it names is missing), pointers that contradict it, or — inside a release operation — another cut-over or a target that is not `-Tag @ -Commit` | refused, kept as it is |
 
@@ -393,6 +409,9 @@ record of that generation, an incomplete one, a file that cannot be read).
 - Every thaw `-Resume` decides is recorded before the freeze record is removed:
   `release-ops\thaw-<yyyyMMddTHHmmssZ>-thaw-<8 hex>.json` = `{thaw_id, generation, freeze_record,
   freeze_sha256, decision, detail, at}` (decision: the cut-over record, `integrity proven` or `y`).
+- **A handed-over ProdRoot** (`release-ops\handover\handover.json` present) is never thawed here:
+  both thaws above refuse (exit 2) naming the record, and only `handover -Revoke` ends the handover
+  (*Handover and adoption*).
 
 ### Standalone cut-over
 
@@ -404,7 +423,8 @@ own lock, and its target must have stores to return to.
   (<record>): it was never active and left`); a pre-generation target needs the four base
   `<role>.db` **and** `base.json` (`… it was never left by a capable release`). A capable tree whose
   `tools\release` is gone counts as capable when its `generations\<id>\generation.json` exists. A
-  release that was never current therefore goes live only through the release flow.
+  release that was never current therefore goes live only through the release flow — or, at a new
+  root without `current`, by an adoption (*Handover and adoption*).
 - **After the fence**, in this order:
   1. **FREEZE of the side being left** (current's generation, or the base layout), as found: no fold,
      no at-rest check — a `-wal` with content or a recovery marker is recorded as it is; a file held
@@ -436,6 +456,195 @@ own lock, and its target must have stores to return to.
   cannot be frozen: <path> is held for writing; …; nothing was changed`): that freeze record is removed,
   nothing moved, and no cut-over record is written.
 
+## Handover and adoption
+
+```powershell
+pwsh -NoProfile -File tools\release\handover.ps1 -ProdRoot <A>
+pwsh -NoProfile -File tools\release\handover.ps1 -ProdRoot <A> -Verify [-ReleaseLock <token>]
+pwsh -NoProfile -File tools\release\handover.ps1 -ProdRoot <A> -Revoke
+pwsh -NoProfile -File tools\release\activate.ps1 -Tag <id> -ProdRoot <X> -AdoptFrom <A> [-CheckOnly | -Cancel | -Resume]
+```
+
+Production moves from root A to a new root X without a release. A = the handed-over ProdRoot, SA = its
+state root, X = the target ProdRoot, Y = X's state root (each state root is `paths.data_dir` of the
+root's `instance\runtime.local.json`). A hands over its current store generation (frozen, `current`
+unmoved); the operator copies it to Y; X adopts it: A and SA are renamed aside to A' =
+`<A>.relocated-<handover_id>` and SA' = `<SA>.relocated-<handover_id>` (same parent), then a first
+cut-over at X makes `releases\<id>` current. This is the only way a root without
+`current` takes production over: `release` refuses it (prepare step 1) and a standalone `activate`
+refuses a target that was never current (*Standalone cut-over*).
+
+`-ProdRoot` is mandatory in both modes (no default) and must be absolute; `-Tag` (alias `-ReleaseId`)
+a safe release name; `-CheckOnly`, `-Cancel` and `-Resume` exclude each other. Both tools refuse a tool
+tree that is not capable of store generations (`handover -Verify` excepted). PL authorization is the
+release tools' own: the PL types the token at the console; anything else, an empty line or end of
+input refuses (exit 2) before the change it guards.
+
+| Command | Typed token | Exit |
+|---|---|---|
+| `handover` | `handover <current id>` | 0 handed over · 1 failed (a FREEZE that fails after its record was written leaves that incomplete freeze record and no handover record: `-Revoke` thaws it) · 2 refused, nothing changed |
+| `handover -Verify` | — | 0 `[verify] PASS: …` · 2 refused · 1 failed; writes nothing (its own lock aside) |
+| `handover -Revoke` | `revoke <generation>` | 0 · 1 · 2 as above |
+| `activate -AdoptFrom` | `adopt <handover_id>` (again on a continuation) | 0 `ADOPTED: …` · 1 failed: the second rename failed and renaming A' back failed too (only `-Cancel` ends it), or a failure after the commit point (`FAILED after the commit point`; only `-Resume` finishes it) · 2 refused — nothing changed before #9; from #9 on, what earlier steps wrote stays (claim, pending record, renames) and the message names the way on |
+| `… -CheckOnly` | — | 0 `CHECK PASSED` · 1 · 2; nothing written but the two locks |
+| `… -Cancel` | `cancel <handover_id>` | 0 `CANCELLED: …` · 1 · 2 |
+| `… -Resume` | — (no question) | 0 · 1 · 2 |
+
+**handover** (default), under A's `release.lock` (op `activate`; its attempt id is the handover id
+`<yyyyMMddTHHmmssZ>-handover-<8 hex>`): refused when A's journal is pending (`a handover never finishes
+a cut-over; finish it with activate -Resume first`), `current` is missing, not capable or its
+generation not valid and COMPLETE, the handover record exists, the current generation already has a
+freeze record, or the fence on `current` fails (*Fence*). Then the PL's `handover <current id>`; every
+store folded by the current release's own `checkpoint_wal` on its interpreter (a store not folded
+completely refuses before any record); the FREEZE of the current generation as the flow freezes (at
+rest required; operation `{kind cutover, id <handover id>}`; *Store generations and freeze records*);
+then the handover record, durably. No journal, no pointer change, no thaw: `current` stays and its
+generation stays frozen until it is adopted or the handover revoked.
+
+**-Verify** writes nothing. The lock is the caller's (`-ReleaseLock <token>`, as `activate
+-ReleaseLock`) or taken and released here. PASS only when the handover record is valid and names the
+present state root, `current`, generation and commit; the freeze record is present with the recorded
+sha256; the frozen integrity is PROVEN; the fence on `current` passes; the manifest holds as an exact
+set (every file unchanged, none added under its trees, no path twice, no reparse point).
+
+**-Revoke**: the lock; the fence; refused while `claim.json` exists (`an adoption has started at another
+root`). The record, if any, must name the present state root, `current`, generation and commit (the one
+validation `-Verify`, `-Revoke` and the adoption share). No y/n question: DIFFER or NOT_PROVEN refuses.
+
+| Found | After `revoke <generation>` |
+|---|---|
+| handover record, its freeze record with the recorded sha256, PROVEN | thaw record first, freeze record removed; the handover record moved to `release-ops\handover\archive\<handover_id>-revoked.json` |
+| handover record, freeze record gone | the record archived only |
+| handover record, a freeze record with another sha256 | refused (`not its freeze`) |
+| no handover record; an incomplete freeze record of the current generation whose operation id is a handover id | thawed (a FREEZE that failed before the handover record) |
+| no handover record; such a freeze record, complete | thawed only on PROVEN (a record archived by hand, or never written) |
+| none of these | refused, nothing to revoke |
+
+**Records** (every write durable: temp file beside it, flushed, renamed; an archive entry that already
+exists refuses):
+
+| Record | Path | Written / ended by | Content |
+|---|---|---|---|
+| handover record | `<A>\release-ops\handover\handover.json` | `handover`; archived by `-Revoke`; an adoption leaves it | kind `gepetto.production-handover`, `schema_version` 1, `handover_id`, `prod_root`, `state_root`, `generation`, `commit`, `current`, `freeze_sha256`, `created_at`, `manifest [{path, bytes, sha256}]` — relative to SA: the productive marker, the generation's `generation.json`, `deployment_targets.yaml` if present, every file under `assessment\inputs`, `assessment\derived` and `release\` if present (a reparse point refuses) |
+| its freeze record | `<A>\release-ops\generation-frozen\<generation>.json` | the handover's FREEZE; removed by `-Revoke` after its thaw record `release-ops\thaw-<yyyyMMddTHHmmssZ>-thaw-<8 hex>.json`; an adoption leaves it | freeze record v1 (*Store generations and freeze records*) |
+| claim | `<A>\release-ops\handover\claim.json` | adoption #9; archived by `-Cancel` as `archive\<handover_id>-claim-<created_at, letters and digits only>-cancelled.json`; an adoption leaves it (at A') | kind `gepetto.production-claim`, `schema_version` 1, `handover_id`, `target_prod_root`, `target_state_root`, `created_at` |
+| pending record | `<X>\release-ops\handover\pending.json` | adoption #9; removed by `-Cancel`; archived by #14 as `archive\<handover_id>-pending-adopted.json` | kind `gepetto.production-adoption`, `schema_version` 1, `handover_id`, `source_prod_root`, `source_state_root`, `target_prod_root`, `target_state_root`, `relocated_prod_root` (A', exactly `<source_prod_root>.relocated-<handover_id>`), `relocated_state_root` (SA', likewise), `generation`, `commit`, `freeze_sha256`, `freeze_record` (the freeze record's text), `manifest`, `created_at` — exactly these keys |
+| cut-over record | `<X>\release-ops\cutover-<yyyyMMddTHHmmssZ>-activate-<8 hex>.json` | adoption #14, once | the standalone record's keys (*Standalone cut-over*) with `old_current` and `left` null, `target_side {generation, state_root, freeze_record null, freeze_sha256 null, files}`, `potential_data_loss` empty, `answers {adopt: confirmed}`, outcome CONFIRMED, plus `adopted_from {prod_root, state_root, relocated_prod_root, relocated_state_root, handover_id, freeze_sha256}` |
+
+The receipt readers list `release-ops\` without recursing: nothing under `handover\` is a receipt.
+
+**The sequence.**
+
+1. **Handover** at A (above): A's services stopped (the fence), its current generation frozen.
+2. **Copy** — no tool does it: `<SA>\generations\<generation>` and every manifest file to the same
+   relative paths under Y; X holds `releases\<id>` of A's current commit (materialized for
+   `-ProdRoot <X>`) and its own `instance\`.
+3. **Check**: `activate -AdoptFrom … -CheckOnly`, steps A1–#7.
+4. **Adoption**: `activate -AdoptFrom …`, run from a tool tree outside A and SA (#7 refuses a root
+   around the running tool tree):
+
+| Step | Proves or changes |
+|---|---|
+| A1 | before any lock: A, SA, X and Y pairwise disjoint as physical paths (every reparse point followed, long names); a renamed root is held by its present name A' (SA'), one under neither name overlaps nothing. SA, A' and SA' are read from X's pending record of A, or X's cut-over record of an adoption of A; otherwise SA from A's instance (no root at A then refuses) |
+| #1 | X's lock, then A's |
+| #2 | Y: its own valid productive marker; no base `<role>.db`; under `generations\` only `<id>`, valid and COMPLETE for X's tree |
+| #3 | X holds the release and nothing else: no `current`, `previous` or journal, no top-level file in `release-ops\`, no file under `generation-frozen\`, under `releases\` only `<id>`, capable, `rehearsal` false; under `release-ops\handover\` only its own pending record |
+| #4 | A bound to this adoption: `current` = `<id>` with X's commit; journal settled; handover record valid and naming the present state; freeze record with the recorded sha256; no claim, or this adoption's (handover id; X and Y physically); a pending record at X equal in every field to what this run writes |
+| #5 | `handover -Verify -ReleaseLock` of A's own current tree (`<A>\releases\<id>\tools\release\handover.ps1`) as a direct child under A's lock: exit 0 |
+| #6 | at X: the cut-over preconditions of `releases\<id>` and the fence (no `current`: the probes run on this tool's tree), Y's generation free; no `<X>\instance\*.json` and no machine file X's instance names contains A, SA, A' or SA' (as given, with `\\` or `/`, case ignored) |
+| #7 | Y's generation PROVEN against A's freeze record; the manifest an exact set at Y; A' and SA' do not exist (a rename never meets an existing name); A and SA each their own physical path (a rename of a junction would leave the tree reachable) and neither around the running tool tree |
+| #8 | the PL's `adopt <handover_id>` after a summary of A, X, Y and the handover |
+| #9 | A's claim, then X's pending record, each durable (kept when #4 proved them this adoption's): `[adopt] PREPARED` |
+| #10 | #5 again; the process check; A's lock released |
+| #11 | A renamed to A', then SA to SA' (one rename each, no retry, nothing else written to either root). A failed rename refuses naming the root (an open handle anywhere under it blocks it: `nothing was renamed`); when the second fails, A' is renamed back at once (`nothing is renamed`); if that fails too, exit 1 naming both paths. The order never leaves SA under its old name without A |
+| #12 | A and SA absent; A' and SA' present, A' carrying this adoption's claim (handover id; X and Y physically) and its handover record of A; then the process check again, on all four names |
+| #13 | #2; X's release still names the pending record's commit, `rehearsal` false; #6; #7 against the freeze record and the handover manifest at A', each equal to the copy the pending record keeps |
+| #14 | A and SA still absent, directly before the journal intent at X (`activate → <id>`, old current none): **the commit point**; `current` (no `previous`); the cut-over record; journal done; the pending record archived. `ADOPTED: <X> runs releases\<id> on <Y>, adopted from <A> (handover <id>)` and the start hint. Never a freeze record at X; nothing is started |
+
+The process check (#10, #12): no process of this account of the root-reaching kinds whose image path
+or command line names A, SA, A' or SA', this run's own process tree aside; one of those kinds whose command
+line cannot be read refuses too (*Known limits*).
+
+**Re-runs.** Every run but `-Cancel` first holds the present X and Y physically to the
+`target_prod_root` and `target_state_root` a pending record of A keeps (`was written for another
+target`, refused); a pending record whose source state root or renamed names changed while the run
+waited for X's lock refuses. Then, under X's lock, the pending record and the four paths decide:
+
+| Found | Runs |
+|---|---|
+| an old path beside its renamed counterpart (A and A', or SA and SA') | every run refuses, `-Cancel` and `-Resume` included, naming both (`exists beside …, its renamed counterpart`); nothing is changed: something re-created the old path |
+| a journal at X | only `-Resume` continues, X's lock only: the journal must be `activate → <id>` with no old current; #12 (`-Resume continues only while A and SA are absent …`); a pending journal: the resumable-journal check and #13, then the rest of #14; a done journal: `current` = `<id>` and no `previous`, then a missing cut-over record written and an unarchived pending record archived. Every other mode, `-CheckOnly` included, is refused naming `-Resume`. Without a pending record: a done journal with this adoption's cut-over record answers `nothing left to finish` on `-Resume` (refused while A or SA exists again) and refuses otherwise; anything else refuses (`the target root is not empty`) |
+| no pending record of A, or A and SA present (A' and SA' absent) | from #1 with every check and both locks; claim and pending record kept when #4 proves them this adoption's |
+| A and SA absent, A' and SA' present | the continuation, X's lock only: #3 again, the PL's `adopt <handover_id>` again, then #12, #13, #14. `-CheckOnly` refuses |
+| any other layout (only A renamed: a run stopped between its renames) | refused; only `-Cancel` ends it |
+
+`-Resume` with no journal at X refuses (`nothing to resume`).
+
+**-Cancel**: X's lock; refused when X has a journal at any step, when an old path exists beside its
+renamed counterpart, or when the pending record adopts another root. The handover id comes from the
+pending record, else from A's claim; neither → `nothing to cancel`. A claim of another adoption
+(read where A is now, A or A') refuses before anything. Then `cancel <handover_id>`; SA' renamed
+back to SA, then A' to A, each only if renamed and its old name absent (a root under neither name
+refuses before the question); a failed rename back refuses and keeps the pending record (`-Cancel`
+again continues). Then A's lock, the pending record removed, the claim archived, A's lock released:
+`CANCELLED: <A> is handed over again` (`-Revoke` works again). Never overwrites.
+
+**Refusals in force.** At a handed-over root (`handover.json` present):
+
+- `release`: prepare refuses before anything is read or written, naming the record and `handover
+  -Revoke`.
+- a standalone `activate` or `switch-back`: no check of its own names the handover; after the fence the
+  FREEZE of the generation being left refuses, because the handover holds it frozen (`the generation
+  being left, <generation>, cannot be frozen: … is already frozen …; nothing was changed`).
+- `-Resume` (activate, switch-back) with nothing pending: the fence, then refused — no thaw of the
+  current generation (*Resume and thaw*); the flow's end before SWITCH never thaws it either.
+- `handover` again: refused (the record exists). `-Revoke` while `claim.json` exists: refused.
+
+At a prepared target (`pending.json` present):
+
+- `activate -Tag <id>` without `-AdoptFrom`: refused (`this ProdRoot is PREPARED for an adoption …: only
+  activate -AdoptFrom continues or cancels it`), after its journal check.
+- a pending journal: every tool start refuses to finish it (the journal table above) — only the
+  adoption's `-Resume`.
+- `release`: prepare step 1, no `current`. `switch-back`: no `previous`. A plain `activate -Resume`
+  with no journal runs the fence and changes nothing.
+
+**What no verb does.** Nothing takes an adoption back once its journal intent is written: `-Cancel`
+refuses any journal at X, and only `-Resume` continues. A and SA stay renamed after an adoption: no
+verb renames them back or removes A' or SA', and A' keeps A's handover record, claim and freeze
+record. Junctions under A' keep their absolute targets under the old names and dangle, and A's
+`instance\runtime.local.json` still names SA. No tool copies the generation, materializes X, writes
+X's instance or starts a service.
+
+### Known limits
+
+- **The process check** sees only images of its kinds (`python*`, `pwsh` / `powershell` / `cmd`,
+  `caddy`, `epoptis-observer`, `tunnel-client`, `claude` / `node`, `ssh`, case ignored); any other image
+  that reaches A is not looked at. Only this account's processes count: one whose owner reads as
+  another identity is dropped; one whose owner cannot be read (an elevated process of the same account
+  among them) is dropped when its command line cannot be read either, and stays a finding when its
+  command line names a root. Naming is textual: A, SA, A' or SA' as given (either slash, case ignored, as a
+  whole path component) in the image path or command line. Another spelling — an 8.3 short name, a
+  path through a junction, a substituted or mapped drive, a relative path from a working directory
+  inside A — and a working directory or open handle the command line does not show are not seen. An
+  empty command line is read again three times; the finding leaves when the process has ended, when
+  the pid now names a younger process (that one is judged in its place), or when the re-read command
+  line is readable and names no root; a re-query that fails or returns nothing keeps it.
+- **The rename** takes only the old names away: a handle opened under A or SA before #11 blocks the
+  rename (a process whose working directory lies inside the root holds one), and a process that
+  reaches the tree by a path resolved earlier is what the process check looks for. Every run of the
+  adoption, `-Resume` included, re-checks that A and SA are absent; once the adoption is done and its
+  pending record archived, nothing watches the old names (A' still has an `instance\runtime.local.json`
+  naming SA: anything started from A' may re-create SA).
+- **States only manual recovery leaves** (no verb ends them; the journal, pointers and records stay):
+  - an old path re-created beside its renamed counterpart (A and A', or SA and SA') while the adoption
+    is pending: every run refuses, `-Cancel` and `-Resume` included, and nothing is overwritten. Move
+    the re-created path away by hand, then re-run;
+  - the pending record removed by hand after #11: a run finds no record naming A' and SA' and refuses
+    (`no AdoptFrom root at …`); rename A' and SA' back by hand, then `-Cancel`;
+  - A' or SA' removed or renamed by hand while the adoption is pending: `-Cancel` refuses (`neither …
+    nor … exists`), a re-run refuses (only `-Cancel`), `-Resume` refuses at #12.
+
 ## release: the host entry
 
 ```powershell
@@ -456,8 +665,8 @@ Refused before any further action (exit 2, `release: refused: …` on stderr, no
 tag, a tag that is not a safe release name, a second tag, no `--source` or no path after it, a second
 `--source`, any other argument, a relative or missing source, a source without `.git` or without
 `tools\release\materialize.ps1`, a source inside the ProdRoot, and a line that does not start with
-the `-ProdRoot <ProdRoot>` pair. The forwarder itself refuses (exit 2, stderr) when the active release
-ships no entry — true of every release up to `v1.0.1`. After the checks the entry hands over,
+the `-ProdRoot <ProdRoot>` pair. The forwarder itself refuses (exit 2, stderr) when `current` is missing
+or dangling, and when the active release ships no entry — true of every release up to `v1.0.1`. After the checks the entry hands over,
 in-process, to `release-prepare.ps1` beside it (`-Tag -Source -ProdRoot`, the stage's exit code is the
 entry's); a release without that stage refuses "carries no release flow yet". The entry itself never
 materializes, stops a service or moves a junction.
@@ -466,7 +675,7 @@ materializes, stops a service or moves a junction.
 
 | Step | Does | Refusal (exit 2) / failure (exit 1) |
 |---|---|---|
-| 1 | `current` and its absolute `releases\<id>` path (the outgoing release) | no `current`; `current` is already `<tag>`; `releases\<tag>` exists — an inactive one is named with its exact unseal + delete line (`icacls … /remove:d *<SID of its Deny ACE> /t; Remove-Item … -Recurse -Force`), the previous release never |
+| 1 | `current` and its absolute `releases\<id>` path (the outgoing release) | a handed-over ProdRoot (`release-ops\handover\handover.json` present; checked right after the tag's name, before anything is read or written); no `current` (release never creates a first `current`; a new root takes production over only by `activate -AdoptFrom`); `current` is already `<tag>`; `releases\<tag>` exists — an inactive one is named with its exact unseal + delete line (`icacls … /remove:d *<SID of its Deny ACE> /t; Remove-Item … -Recurse -Force`), the previous release never |
 | 2 | `refs/tags/<tag>` → one commit in the source; prints the **local** `origin/master` tip and when that ref was last updated (reflog; commit date without one) — nothing is fetched | no such tag; no `origin/master`; the commit is not contained in it |
 | 3 | `git clone --local --no-hardlinks --no-checkout` of the source into `%TEMP%\gepetto-release-prepare-<guid>\source`, detached at the commit (never inside the source or `releases\`); a dirty source worktree does not matter | clone not at the commit (1) |
 | 4 | the clone's own `tools\release\materialize.ps1 -Tag <tag> -ProdRoot <ProdRoot>` (the tag's materializer, unchanged, never `-ForceForwarder`); the clone's HEAD is checked before and after | materializer refusal → 2, failure → 1 (it removes its own partial release) |
@@ -750,8 +959,10 @@ same-user change of both files.
 
 ### One-time forwarder bridge (PL)
 
-The verb governs the releases after the first one that ships it; that first release goes live by the
-manual Golden Path (Runbook, Release switch; the legacy rules below). Afterwards,
+The verb governs the releases after the first one that ships it. These tools make no first release
+current by hand: a standalone `activate` refuses a release that was never current (*Standalone
+cut-over*), and a root without `current` takes production over only by `activate -AdoptFrom`
+(*Handover and adoption*). Once `current` ships the entry,
 in a window with Claude Desktop closed and the tunnel stopped (cmd reads a running batch file by
 offset), from the production operator shell:
 
@@ -834,7 +1045,9 @@ provenance recorded. No tool makes or reads it, and it is not the flow's stop-st
 `D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` (*release: the host entry* above;
 `D:\Gepetto_PM\Core\Runbook.md`, Golden Path: Release with one command), then the health and
 post-start checks. A release that was never current goes live only through the verb: a standalone
-`activate` refuses it (*Standalone cut-over*). On **DEFER** production stays on its current release; a later release
+`activate` refuses it (*Standalone cut-over*); the one exception is a new root without `current`,
+which takes production over by an adoption of the tag its handed-over root runs (*Handover and
+adoption*). On **DEFER** production stays on its current release; a later release
 may carry several integrated BLs. A failed or blocked activation is an operational incident: no
 automatic rollback, recovery or restore.
 

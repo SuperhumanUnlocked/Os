@@ -179,17 +179,32 @@ this gate, running a suite could deploy them to a real device. A rehearsal
 release (`"rehearsal": true`) and an inactive release both report
 `NOT_PRODUCTION_ROOT`.
 
+**And on an admitted state root** (BL-203 F203-08, WO-2-F). The active
+production release mutates a device only when
+`state_root.productive_root_problem()` is `None`: its configured state root
+exists as a directory and carries a valid marker of its own. Otherwise — absent,
+not a directory, unmarked, an invalid marker, or a check that raises —
+`production_refusal()` returns `UNMARKED_PRODUCTION_ROOT: <problem>; refusing to
+mutate a device -- nothing overrides this`. The deploy gate
+(`EC/device_agents/deploy/binding.production_refusal`) asks the same two
+questions in the same order. Without the second, `--db` outside the state root
+and a binding file in an unmarked root reached the device and its deploy lock.
+The leg status stays `NOT_PRODUCTION_ROOT` (the closed `ClientSyncStatus`
+vocabulary has no other); the detail and the message carry the
+`UNMARKED_PRODUCTION_ROOT` refusal. The `is_production` test seam replaces the
+first question only.
+
 **Checked first at every entry.** `production_refusal()` is asked before any
 binding read, Registry open or Agent call by:
 
-| Entry | Answer off the active production release |
+| Entry | Answer off the active production release, or on an unadmitted state root |
 |---|---|
 | operator CLI `cmd_reconcile` | exit 2 (`DEGRADED`); the report names no clients and carries the refusal as its message (`--json` too) |
 | service entry `reconcile_client_bundle` | the client's leg `NOT_PRODUCTION_ROOT`, the shape a bound client always got off production |
 | write hook (`make_reconcile_hook`) | every target `NOT_PRODUCTION_ROOT`, the binding loader never called; a change touching no client returns `UNCHANGED` before the check |
 
-The per-leg check in `reconcile_client` stays as the backstop for a direct
-`reconcile_all` caller. A lane or rehearsal boot therefore always reports the
+The per-leg check in `reconcile_client` (the same `production_refusal`) stays
+as the backstop for a direct `reconcile_all` caller. A lane or rehearsal boot therefore always reports the
 refusal as a reconcile **warning** and starts: the campaign treats exit 2 as
 degraded, not failed (`EC/bootstrap/campaign.py`, profile reconcile step).
 

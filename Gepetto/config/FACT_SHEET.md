@@ -78,6 +78,7 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 | `paths.caddy_bin` | Caddy executable | `EC/caddy/runtime/caddy.exe` |
 | `paths.caddyfile` | Caddyfile path | `EC/caddy/Caddyfile` |
 | `paths.ui_root` | UI files directory | `EC/ui` |
+| `paths.machine_config_dir` | Optional (BL-203): the machine-local directory of the Epoptis Observer's machine file; MainHost passes `<dir>\observer.local.json` to the Observer's lane command (`_epoptis.machine_file`, `Gepetto/EC/bootstrap/FACT_SHEET.md` §3). **Instance `runtime.local.json` only** — refused in `runtime.json`, no ENV mapping, never normalized against BundleRoot | absent = unset (the lane command keeps its own default) |
 | `services.access.{host,port}` | S1 endpoint | `127.0.0.1:8100` |
 | `services.router.{host,port}` | S2 endpoint | `127.0.0.1:8000` |
 | `services.m2.{host,port}` | M² endpoint | `127.0.0.1:8200` |
@@ -206,7 +207,7 @@ the binding, generate, deploy): `Gepetto/EC/registry/FACT_SHEET.md`.
 ## Key Concepts
 
 - **BundleRoot:** Auto-detected by walking up from `__file__` looking for `config/runtime.json` marker. Overridable via `GEPETTO_ROOT`.
-- **Path normalization:** Keys under `paths.*` are resolved to OS-native absolute paths relative to BundleRoot (when `normalize_paths=True`, default).
+- **Path normalization:** Keys under `paths.*` are resolved to OS-native absolute paths relative to BundleRoot (when `normalize_paths=True`, default) — except `paths.machine_config_dir`, which is checked raw at assembly and never resolved against BundleRoot.
 - **Secret redaction:** `print_resolved_config()` redacts values whose key matches `secret`, `token`, `password`, `key`, or `credential`.
 - **No machine-specific IPs in Git:** `runtime.local.json` is gitignored; safe default = `127.0.0.1`.
 
@@ -243,6 +244,7 @@ independent child hydration must agree with that fingerprint before use.
 - **ENV wins** — the bootstrap campaign exports ENV from config; ENV overrides everything.
 - **Every direct ENV read in production code is registered** — `os.getenv`, `os.environ.get`, `os.environ[...]` and a bare `os.environ` outside `loader.py` each need a `(file, key)` row in `env_registry.DIRECT_ENV_REGISTRY` with its reason. A whole-environment copy is key `"*"`: `EC/bootstrap/spawn.py` (the child service environment) and `Epoptis/dependency_reporting/probes.py` (the observed-environment child envelope, the parent environment minus the removed Python/uv variables), both `PROCESS_BOUNDARY`. `test_env_architecture.py::test_every_direct_production_env_read_is_registered` refuses an unregistered read. Its Family `config.direct_env_registration` (E3 catalog) selects it on every `.py` change, not only on changes under `Gepetto/config/`.
 - **`GEPETTO_UI_ROOT` and `GEPETTO_INSTANCE_DIR` must be absolute** — a relative value raises `ConfigSourceError` ("override must be an absolute path") at load time.
+- **`paths.machine_config_dir` is unset, set or refused — never silently unset** — absent key = unset. Set = a fully qualified path (drive with root, or UNC share) whose leaf directory is `machine-config` (case-insensitive in ASCII only, as the release reader compares it: a non-ASCII look-alike such as the `ﬁ` ligature is another leaf). Anything else — `null`, a non-string, `""`, whitespace-only, relative, drive-relative (`D:x`), root-relative (`\x`), another leaf — raises `CONFIG_SOURCE_ERROR[runtime.local.json] at paths.machine_config_dir: <reason>`; in `runtime.json` the key itself is `CONFIG_SOURCE_ERROR[runtime.json] at paths.machine_config_dir`. The rule is `models.machine_config_dir_refusal`, also the `RuntimePaths` validator for mappings no loader assembled. The shared vector list is `tests/test_loader.py::MACHINE_CONFIG_DIR_VECTORS`.
 - **Router and Caddy bind loopback only** — `services.router.host` and `services.caddy.host` must be exactly `127.0.0.1` (the Router control surface is unauthenticated); any other value, from `runtime.local.json` or `GEPETTO_ROUTER_HOST`/`GEPETTO_CADDY_HOST`, is a `ConfigValidationError`. Access, M2 and WorkerBee hosts are not restricted by config.
 - **Neutral projection** — admitted consumers use `RuntimeTargetConfig.project()` with semantic target, capability, and `mainhost` network context. Agent uses the supplier endpoint directly; Ollama and Registry Heavy retain their authoritative scheme/port/path while only the routable address is projected.
 - **Retired facts** — `spark.host`, `spark.agent_port`, `spark.timeout_ms`, and `GEPETTO_SPARK_HOST` are rejected/absent rather than reinterpreted or defaulted. `test_connectivity.py` guards the production surface only; it no longer scans test files.

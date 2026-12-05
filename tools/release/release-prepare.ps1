@@ -90,13 +90,18 @@ $work = $null
 try {
     if ($Tag -notmatch $SAFE_NAME) { Stop-Refused "release tag '$Tag' is not a safe release name ($SAFE_NAME)" }
     $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
+    # A handed-over ProdRoot releases nothing: refused before the first write.
+    Assert-NoHandover $prodFull
     $sourceFull = [System.IO.Path]::GetFullPath($Source).TrimEnd('\')
     $script:Git = Resolve-Tool 'git'
 
     # -- 1: target and outgoing release ----------------------------------------
     $releases = Join-Path $prodFull 'releases'
     $current = Get-ReleaseJunction $prodFull 'current'
-    if (-not $current) { Stop-Refused "no current release at $(Join-Path $prodFull 'current'); the first release goes live by the manual Golden Path" }
+    if (-not $current) {
+        Stop-Refused ("no current release at $(Join-Path $prodFull 'current'); release never creates a first current: a new root " +
+            "takes production over only by activate -AdoptFrom (tools\release\README.md, Handover and adoption)")
+    }
     if ($current -ceq $Tag) { Stop-Refused "release $Tag is already current" }
     $candidate = Join-Path $releases $Tag
     if (Test-Path -LiteralPath $candidate) {

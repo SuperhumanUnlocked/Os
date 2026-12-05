@@ -27,6 +27,9 @@ rem     (exit 2) before anything runs.
 rem
 rem STDOUT belongs to the MCP client's JSON-RPC stream: this file prints
 rem nothing on it, on any path. Exit codes are the callee's, unchanged.
+rem A target that does not exist -- `current` missing, dangling or without
+rem the file -- is refused before anything runs: exit 2, one line on stderr
+rem naming the target and the ProdRoot. No path continues after a launch.
 rem ---------------------------------------------------------------------------
 
 set "GEPETTO_INSTANCE_DIR=%~dp0instance"
@@ -42,8 +45,17 @@ if /i "%GEPETTO_FORWARD_ARGS%"=="?mcp?" goto :mcp_quoted
 set "GEPETTO_FORWARD_ARGS="
 
 rem Lifecycle: the whole line as typed, again without `call` (see :mcp_exec).
+rem Every launch is preceded by a test of its target and followed by an exit:
+rem a launch that fails returns to the next line, and without them control
+rem would fall through :mcp and :release_verb back here, for ever. A root
+rem whose `current` is missing, dangling or incomplete answers at once.
 :forward
+if not exist "%~dp0current\Gepetto\bin\gepetto.cmd" (
+    >&2 echo gepetto: no usable current release under ProdRoot "%~dp0": "%~dp0current\Gepetto\bin\gepetto.cmd" does not exist
+    exit /b 2
+)
 "%~dp0current\Gepetto\bin\gepetto.cmd" %*
+exit /b %ERRORLEVEL%
 
 rem The rest of the line as typed: all arguments minus the first, cut at the
 rem verb's own spelling. Only delimiters (space , ; =) can precede it, so the
@@ -62,7 +74,12 @@ rem Expanded when this line is read, then cleared, so the child never sees it.
 rem No `call`: it would double carets and expand percent signs twice. Without it
 rem control passes to the wrapper for good; its exit code is the process's.
 :mcp_exec
+if not exist "%~dp0current\Gepetto\bin\gepetto-mcp.cmd" (
+    >&2 echo gepetto: no usable current release under ProdRoot "%~dp0": "%~dp0current\Gepetto\bin\gepetto-mcp.cmd" does not exist
+    exit /b 2
+)
 set "GEPETTO_FORWARD_ARGS=" & "%~dp0current\Gepetto\bin\gepetto-mcp.cmd" %GEPETTO_FORWARD_ARGS%
+exit /b %ERRORLEVEL%
 
 rem The release verb, decided exactly like `mcp`: `release` or `"release"`
 rem only; an unbalanced `"release` is no verb and goes to the wrapper.
@@ -88,6 +105,10 @@ rem code is handed on explicitly. `-ProdRoot` comes first and from this file's
 rem own location; the entry refuses a second one typed on the line. The
 rem trailing dot keeps the closing quote from being escaped by a backslash.
 :release_exec
+if not exist "%~dp0current\*" (
+    >&2 echo gepetto: no usable current release under ProdRoot "%~dp0": "%~dp0current" is missing or dangling
+    exit /b 2
+)
 if not exist "%~dp0current\tools\release\release-entry.ps1" (
     >&2 echo gepetto: the current release carries no release entry: "%~dp0current\tools\release\release-entry.ps1"
     >&2 echo   the release verb exists only from the first release that ships it; see tools\release\README.md

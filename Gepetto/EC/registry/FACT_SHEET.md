@@ -99,8 +99,9 @@ the hook `_reconcile_hook_for` selects (see *Reconcile authority*), so a
 generator-relevant write converges the device before the command returns and
 the CLI prints the `sync` block. The hook asks the production gate first
 (`EC/profiles` `production_refusal`, before the binding file is read): off the
-active production release every touched client reports `NOT_PRODUCTION_ROOT`
-and no device is contacted. `--no-reconcile` is the opt-out and is the only way
+active production release, or on one whose state root is absent or unmarked
+(`UNMARKED_PRODUCTION_ROOT`), every touched client reports `NOT_PRODUCTION_ROOT`
+with that refusal as its detail and no device is contacted. `--no-reconcile` is the opt-out and is the only way
 a write still returns `sync=None`.
 
 `RegistryTooling`'s two hooks have deliberately opposite failure contracts:

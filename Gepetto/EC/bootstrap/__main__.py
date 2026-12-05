@@ -429,6 +429,7 @@ def main(
     lifecycle: Callable[..., OperationResult] | None = None,
     open_ui: Callable[[], str] = open_workbench_ui,
     release_check: Callable[[], str | None] | None = None,
+    root_check: Callable[[], str | None] | None = None,
 ) -> int:
     """Run one verb. Returns the process exit code; never calls `sys.exit`.
 
@@ -444,6 +445,14 @@ def main(
     The productive composition (neither `lifecycle` nor `campaign` injected)
     always gets `probes.check_release_identity`; an injected seam gets only
     what the test passes, so a fake never spawns the real check.
+
+    `root_check` is the state-root stop (BL-203 F203-08), asked right after
+    the R-3 stop and equally before any lock, capture or log is written: the
+    active production release whose configured state root is absent or has
+    no valid marker of its own (or a check that itself raised) stops the boot
+    with the same exit 1, so a start never creates `log` under an absent
+    root. Wired like `release_check`: the productive composition always gets
+    `probes.check_productive_root`, an injected seam only what the test passes.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     out = sys.stdout if stdout is None else stdout
@@ -466,6 +475,8 @@ def main(
     if lifecycle is None:
         if release_check is None and campaign is run_campaign:
             release_check = probes.check_release_identity
+        if root_check is None and campaign is run_campaign:
+            root_check = probes.check_productive_root
         start_fn = campaign if campaign is run_campaign else _adapt_start(campaign)
         if release:
             start_fn = functools.partial(start_fn, release=True)
@@ -488,6 +499,21 @@ def main(
             print(
                 "gepetto: boot stopped -- the release identity of this root "
                 "could not be proven (R-3); nothing was locked, stopped or "
+                "spawned.",
+                file=err,
+            )
+            print(stop, file=err)
+            return EXIT_FAILED
+    if verb in ("start", "restart") and root_check is not None:
+        try:
+            stop = root_check()
+        except Exception as exc:  # noqa: BLE001 - fail closed, never a traceback
+            stop = f"state root probe failed: {type(exc).__name__}: {exc}"
+        if stop is not None:
+            print(
+                "gepetto: boot stopped -- the active production release may not "
+                "use its configured state root (absent, or no valid marker of "
+                "its own; BL-203 F203-08); nothing was locked, stopped or "
                 "spawned.",
                 file=err,
             )

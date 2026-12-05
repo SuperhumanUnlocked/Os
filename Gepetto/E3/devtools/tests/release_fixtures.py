@@ -238,16 +238,18 @@ OBSERVER_FILES = (f"{OBSERVER_BIN}/epoptis-observer.exe", f"{OBSERVER_BIN}/epopt
 # (run_script gives every tool its own TEMP) -- `not-running` when there is no
 # such file, else `running`, `cannot-tell` or `refused` -- with the real
 # command's exit codes 4 / 0 / 5 / 2. Each call is recorded in
-# `observer-probe.calls` there (port and the stand-in's root).
+# `observer-probe.calls` there (port, the stand-in's root and, only when the
+# caller named one, ` config=<-Config>`).
 OBSERVER_PROBE_ANSWER = "observer-probe.answer"
 OBSERVER_PROBE_CALLS = "observer-probe.calls"
 OBSERVER_STAND_IN = r"""param([Parameter(Position = 0)][string]$Verb, [Parameter(Position = 1)][string]$Port,
-    [string]$ReleaseCommit, [string]$Commit = '')
+    [string]$ReleaseCommit, [string]$Commit = '', [Parameter(Position = 2)][string]$Config)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.Parent.FullName
 if ($Verb -eq 'probe') {
     $temp = [System.IO.Path]::GetTempPath()
-    [System.IO.File]::AppendAllText((Join-Path $temp 'observer-probe.calls'), "probe $Port root=$root`n")
+    $named = if ($PSBoundParameters.ContainsKey('Config')) { " config=$Config" } else { '' }
+    [System.IO.File]::AppendAllText((Join-Path $temp 'observer-probe.calls'), "probe $Port root=$root$named`n")
     $file = Join-Path $temp 'observer-probe.answer'
     $answer = if (Test-Path -LiteralPath $file) { (Get-Content -LiteralPath $file -Raw).Trim() } else { 'not-running' }
     $codes = @{ 'not-running' = 4; 'running' = 0; 'cannot-tell' = 5; 'refused' = 2 }

@@ -24,11 +24,13 @@ from .errors import (
     RuntimeConfigError,
 )
 from .models import (
+    MACHINE_CONFIG_DIR_KEY,
     MainHostConfig,
     OllamaConfig,
     RuntimeConfig,
     RuntimeTargetConfig,
     UiConfig,
+    machine_config_dir_refusal,
 )
 
 logger = logging.getLogger(__name__)
@@ -179,6 +181,10 @@ def _normalize_paths(config: Dict, bundle_root: Path) -> Dict:
     if not isinstance(paths_section, dict):
         raise ConfigSourceError("assembled", "paths must be a JSON object", path="paths")
     for key, value in paths_section.items():
+        # Machine-local and fully qualified by its own rule (checked at
+        # assembly): never made absolute against the bundle root.
+        if key == MACHINE_CONFIG_DIR_KEY:
+            continue
         if isinstance(value, str) and value:
             # Normalize any slash style to OS-native, then make absolute
             normalized = value.replace("\\", "/").replace("/", os.sep)
@@ -230,10 +236,12 @@ def _assemble_config(
     config = _read_json_object(
         bundle_root / "config" / "runtime.json", "runtime.json", required=True
     )
+    _check_machine_config_dir(config, "runtime.json", admitted=False)
     instance_dir = resolve_instance_dir(bundle_root)
     local_path = instance_dir / LOCAL_CONFIG_FILE
     if local_path.is_file():
         local = _read_json_object(local_path, LOCAL_CONFIG_FILE, required=False)
+        _check_machine_config_dir(local, LOCAL_CONFIG_FILE, admitted=True)
         config = _deep_merge(config, local)
         _default_logs_dir_onto_data_dir(config, local)
     if apply_env:
@@ -264,6 +272,32 @@ def _assemble_config(
         config = _normalize_paths(config, bundle_root)
         config["_bundle_root"] = str(bundle_root)
     return config
+
+
+def _check_machine_config_dir(
+    source_doc: Mapping[str, Any], source: str, *, admitted: bool
+) -> None:
+    """Refuse ``paths.machine_config_dir`` where it must not be or is invalid.
+
+    Only the instance ``runtime.local.json`` may carry the key (``admitted``);
+    the committed bundle ``runtime.json`` is shared by every machine and is
+    refused outright. There is no ENV mapping. An admitted value is checked
+    here, raw, before merge and path normalization: an INVALID value refuses
+    the load and never falls back to unset.
+    """
+    paths = source_doc.get("paths")
+    if not isinstance(paths, dict) or MACHINE_CONFIG_DIR_KEY not in paths:
+        return
+    dotted = f"paths.{MACHINE_CONFIG_DIR_KEY}"
+    if not admitted:
+        raise ConfigSourceError(
+            source,
+            f"{dotted} is machine-local; only the instance {LOCAL_CONFIG_FILE} may set it",
+            path=dotted,
+        )
+    reason = machine_config_dir_refusal(paths[MACHINE_CONFIG_DIR_KEY])
+    if reason is not None:
+        raise ConfigSourceError(source, reason, path=dotted)
 
 
 def _default_logs_dir_onto_data_dir(config: Dict, local: Mapping[str, Any]) -> None:
