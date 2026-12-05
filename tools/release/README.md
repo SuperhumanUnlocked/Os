@@ -634,8 +634,7 @@ X's instance or starts a service.
   rename (a process whose working directory lies inside the root holds one), and a process that
   reaches the tree by a path resolved earlier is what the process check looks for. Every run of the
   adoption, `-Resume` included, re-checks that A and SA are absent; once the adoption is done and its
-  pending record archived, nothing watches the old names (A' still has an `instance
-untime.local.json`
+  pending record archived, nothing watches the old names (A' still has an `instance\runtime.local.json`
   naming SA: anything started from A' may re-create SA).
 - **States only manual recovery leaves** (no verb ends them; the journal, pointers and records stay):
   - an old path re-created beside its renamed counterpart (A and A', or SA and SA') while the adoption
