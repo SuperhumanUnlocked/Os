@@ -6034,9 +6034,15 @@ def _naming(root: Path):
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
 class TestProductionAdoption:
-    """activate -Tag <id> -ProdRoot <X> -AdoptFrom <A> prepares an adoption up
-    to PREPARED: every rule checked under both locks, then A's claim and X's
-    pending record; never a journal, `current` or a freeze record at X."""
+    """activate -Tag <id> -ProdRoot <X> -AdoptFrom <A> adopts the handed-over
+    root: every rule checked under X's lock and A's (the four roots disjoint,
+    Y, X, A's handover and claim, A's own -Verify, X's fence, the copy at Y),
+    then A's claim and X's pending record (PREPARED); A renamed to A' and SA
+    to SA' (a failed second rename takes A' back at once); the first
+    cut-over at X, the journal written only once A and SA are absent. Re-runs
+    continue after both renames, refuse a re-created old path or only A
+    renamed, -Cancel renames back, and -Resume finishes an archiving left
+    part-way but refuses once A exists again."""
 
     @_on_capable_releases(current="r2")
     def test_check_only_passes_and_writes_nothing_and_a_declined_confirmation_neither(self, prod, tmp_path):
