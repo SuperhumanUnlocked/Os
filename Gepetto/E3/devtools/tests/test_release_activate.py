@@ -5698,6 +5698,7 @@ def _on_r2(prod: Prod) -> None:
     prod.link("previous", "r1")
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.integrity")
 class TestProductionHandover:
     """handover.ps1 freezes the current generation for an adoption elsewhere
     without moving `current`; while its record exists nothing thaws or
@@ -6031,6 +6032,7 @@ def _naming(root: Path):
         process.wait(timeout=30)
 
 
+@pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
 class TestProductionAdoption:
     """activate -Tag <id> -ProdRoot <X> -AdoptFrom <A> prepares an adoption up
     to PREPARED: every rule checked under both locks, then A's claim and X's
