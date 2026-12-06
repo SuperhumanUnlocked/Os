@@ -112,14 +112,19 @@ function Invoke-WorldSync([string]$What, [string]$ProjectDir) {
     <# `uv sync` of the release's own project, never an inherited environment.
        Removed, not set to $null: PowerShell hands
        [Environment]::SetEnvironmentVariable an empty string for $null, and uv
-       reads an empty UV_PROJECT as a flag that lacks its value. #>
+       reads an empty UV_PROJECT as a flag that lacks its value.
+       `--link-mode copy` is an argument, so it beats any UV_LINK_MODE the
+       caller sets: a sealed release must be physically independent of mutable
+       dependency caches, wherever they lie. On one volume uv's default links
+       venv files to its cache, and the release would then share file objects
+       with a cache that uv prunes and rewrites (F203-17/F203-18). #>
     $saved = @{}
     foreach ($name in @('VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT', 'UV_PROJECT', 'PYTHONPATH', 'PYTHONHOME')) {
         $saved[$name] = [Environment]::GetEnvironmentVariable($name)
         Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
     }
     try {
-        Invoke-Native $What $script:Uv @('sync', '--frozen', '--no-dev',
+        Invoke-Native $What $script:Uv @('sync', '--frozen', '--no-dev', '--link-mode', 'copy',
             '--python-preference', 'only-managed', '--project', $ProjectDir) $ProjectDir | Out-Null
     } finally {
         foreach ($name in $saved.Keys) {

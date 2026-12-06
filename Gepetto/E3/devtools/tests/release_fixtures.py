@@ -370,9 +370,10 @@ def run_script(script: Path, temp: Path, *args: str, **env: str) -> subprocess.C
     )
 
 
-def materialize(repo: Path, temp: Path, *args: str) -> subprocess.CompletedProcess:
-    """The scratch repository's own copy: the materializer archives its repo."""
-    return run_script(repo / "tools" / "release" / "materialize.ps1", temp, *args)
+def materialize(repo: Path, temp: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
+    """The scratch repository's own copy: the materializer archives its repo.
+    `env` adds variables to the child's environment (`run_script`)."""
+    return run_script(repo / "tools" / "release" / "materialize.ps1", temp, *args, **env)
 
 
 # --------------------------------------------------------------------------- #

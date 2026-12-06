@@ -2,8 +2,9 @@
 
 BL-162 AP-3 WO-3-B1/B2. Every case drives the real script under PowerShell 7
 against a scratch repository built in `tmp_path` (a copy of the script, a fixture
-`caddy.lock`, a dependency-free root uv project, an Assessment project pinning
-one wheel, a lightweight tag) and a scratch
+`caddy.lock`, a root uv project -- dependency-free, except that the shared
+`released` fixture pins one wheel so both worlds carry cache-sourced files --
+an Assessment project pinning one wheel, a lightweight tag) and a scratch
 ProdRoot beside it. No case runs the script with the operator's `D:\\Gepetto_Prod`
 as its target: the default-ProdRoot refusal is proven on the shared guard at unit
 level, and its place ahead of any filesystem access by a source-order pin.
@@ -49,6 +50,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     TAG,
     TOOLS,
     build_repo,
+    child_env,
     expected_assessment_venv_paths,
     expected_tree_listing,
     expected_venv_listing,
@@ -96,9 +98,12 @@ class Materialized:
 @pytest.fixture(scope="module")
 def released(tmp_path_factory) -> Materialized:
     base = tmp_path_factory.mktemp("materialize")
-    repo = build_repo(base)
+    # Both worlds install a cached wheel (pyyaml, like the Assessment world), and
+    # the caller asks uv to hardlink: the copy-mode proof then has cache-sourced
+    # files to inspect in each venv (`TestDigestsRecompute`).
+    repo = build_repo(base, dependencies=("pyyaml",))
     prod, temp = base / "prod", base / "temp"
-    result = materialize(repo, temp, "-Tag", TAG, "-ProdRoot", str(prod))
+    result = materialize(repo, temp, "-Tag", TAG, "-ProdRoot", str(prod), UV_LINK_MODE="hardlink")
     assert result.returncode == EXIT_OK, result.stdout + result.stderr
     yield Materialized(repo, prod, temp, prod / "releases" / TAG, result)
     unseal(prod / "releases" / TAG)
@@ -340,6 +345,25 @@ class TestDigestsRecompute:
 
     def test_venv_digest_recomputes(self, released):
         assert released.manifest["venv_digest"] == _digest_text(expected_venv_listing(released.release))
+
+    @pytest.mark.parametrize("venv", [".venv", f"{ASSESSMENT}/.venv"], ids=["root", "assessment"])
+    def test_no_venv_file_shares_its_file_object(self, released, venv):
+        """F203-18: a venv file hardlinked to uv's cache is one file object with
+        the cache entry, so a cache prune or rewrite changes or deletes a sealed
+        release's file (F203-17). The fixture asks for hardlinks through
+        UV_LINK_MODE; materialize's `--link-mode copy` must win. Across volumes uv
+        cannot link at all, so the proof could not fail there: it skips, visibly."""
+        cache = Path(subprocess.run([_UV, "cache", "dir"], capture_output=True, text=True, check=True,
+                                    env=child_env(released.temp), creationflags=_NO_WINDOW).stdout.strip())
+        assert cache.is_dir(), f"uv names a cache directory that does not exist: {cache}"
+        if cache.stat().st_dev != released.release.stat().st_dev:
+            pytest.skip(f"uv cache {cache} and release {released.release} are not on one volume: "
+                        "uv cannot hardlink across volumes, so this proof cannot fail here")
+        root = released.release / venv
+        files = [p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
+        assert [p for p in files if p.match("*/site-packages/yaml/__init__.py")], f"no cached wheel in {root}"
+        linked = sorted(str(p.relative_to(root)) for p in files if p.stat().st_nlink > 1)
+        assert linked == [], f"{len(linked)} files of {venv} share their file object: {linked[:5]}"
 
     def test_a_changed_file_no_longer_matches_its_listing(self, released, tmp_path):
         """The recompute is load-bearing: one byte moves the tree listing."""

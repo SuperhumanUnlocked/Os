@@ -120,7 +120,7 @@ pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> [-ProdRoot D:\Gep
 | 1 | refuse when `releases\<id>` exists, then create it |
 | 2 | `git archive --format=tar -o <tmp>\<tag>.tar refs/tags/<tag>` with `core.autocrlf=false`, `core.eol=lf` → `source_digest` |
 | 3 | `tar.exe -xf` into the release; `uv.lock` → `lock_digest` |
-| 4 | `uv sync --frozen --no-dev --python-preference only-managed` (root world) |
+| 4 | `uv sync --frozen --no-dev --link-mode copy --python-preference only-managed` (root world). Invariant: a sealed release is physically independent of mutable dependency caches, regardless of their filesystem location. Every venv file is a copy, never a link into uv's cache; `--link-mode copy` is an argument, so a caller's `UV_LINK_MODE` cannot change it. The base interpreter stays outside the release (step 6b) |
 | 5 | `python -m compileall -q Gepetto` |
 | 5b | the same sync for the Assessment world, `--project Gepetto\E3\assessment` → `Gepetto\E3\assessment\.venv`; after step 5 so compileall never walks the nested venv; its files are tree content (step 7), not part of `venv_digest` |
 | 6 | Caddy from `caddy.lock`: cache hit when `zip_sha256` matches (a mismatching cache entry is discarded), else one download, verified, cached; `caddy.exe` verified against `exe_sha256` and placed at `Gepetto\EC\caddy\runtime\caddy.exe` |
