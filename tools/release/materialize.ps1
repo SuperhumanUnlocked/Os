@@ -38,11 +38,13 @@
     commit is refused.
 
 .PARAMETER ProdRoot
-    The production root holding releases\. Defaults to D:\Gepetto_Prod.
+    The production root holding releases\. Required, absolute: there is no
+    default root; a call without it is refused before anything is created.
 
 .PARAMETER Rehearsal
     Marks the release as a rehearsal (manifest rehearsal:true, never a
-    production root). Refused on the default ProdRoot.
+    production root). Refused at a root that shows production authority
+    (release-common.ps1 Get-RehearsalTargetProblem), before anything is created.
 
 .PARAMETER ReleaseId
     Names the release directory of a rehearsal. Only with -Rehearsal; defaults
@@ -67,7 +69,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Tag,
-    [string]$ProdRoot = 'D:\Gepetto_Prod',
+    [string]$ProdRoot,
     [switch]$Rehearsal,
     [string]$ReleaseId = '',
     [switch]$NoSeal,
@@ -350,11 +352,10 @@ $workDir = $null
 try {
     # -- arguments -----------------------------------------------------------
     if ($Tag -notmatch $SAFE_NAME) { Stop-Refused "tag '$Tag' is not a safe release name ($SAFE_NAME)" }
-    $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
-    $isDefaultRoot = [string]::Equals($prodFull, $DEFAULT_PROD_ROOT, [System.StringComparison]::OrdinalIgnoreCase)
-    # The shared rule (release-common.ps1), first and before any filesystem
-    # access: its tests then never need to point this tool at the real root.
-    Assert-NotRehearsalOnDefault ([bool]$Rehearsal) $prodFull
+    $prodFull = Assert-ProdRootArgument $ProdRoot
+    # The shared rehearsal guard (release-common.ps1), before anything is
+    # created: it only reads what the target root holds.
+    if ($Rehearsal) { Assert-RehearsalTargetAllowed $prodFull }
     if ($ReleaseId -and -not $Rehearsal) { Stop-Refused '-ReleaseId names a rehearsal release; it needs -Rehearsal' }
     if ($NoSeal -and -not $Rehearsal) { Stop-Refused '-NoSeal is for tests only and needs -Rehearsal; a release that may be activated is always sealed' }
     $id = if ($ReleaseId) { $ReleaseId } else { $Tag }
@@ -533,8 +534,7 @@ try {
     $script:CurrentStep = '9 (report)'
     $kind = if ($Rehearsal) { 'rehearsal release' } else { 'release' }
     Write-Host "[9] materialized $kind $id ($Tag @ $commit)"
-    $activate = "pwsh -NoProfile -File tools\release\activate.ps1 -ReleaseId $id"
-    if (-not $isDefaultRoot) { $activate += " -ProdRoot `"$prodFull`"" }
+    $activate = "pwsh -NoProfile -File tools\release\activate.ps1 -ReleaseId $id -ProdRoot `"$prodFull`""
     Write-Host "next: $activate"
     exit $EXIT_OK
 } catch {

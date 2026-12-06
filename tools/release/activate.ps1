@@ -35,7 +35,8 @@
     this tool takes the lock itself.
 
 .PARAMETER ProdRoot
-    The production root. Defaults to D:\Gepetto_Prod.
+    The production root. Required, absolute: there is no default root; a
+    call without it is refused before anything is created or changed.
 
 .PARAMETER Resume
     Only finish an interrupted cut-over recorded in the journal, then exit.
@@ -111,7 +112,7 @@ param(
     [Parameter(ParameterSetName = 'Adopt')][switch]$CheckOnly,
     [Parameter(ParameterSetName = 'Adopt')][switch]$Cancel,
     [Parameter(ParameterSetName = 'Activate')][Parameter(ParameterSetName = 'Resume')]
-    [Parameter(ParameterSetName = 'Adopt', Mandatory = $true)][string]$ProdRoot = 'D:\Gepetto_Prod'
+    [Parameter(ParameterSetName = 'Adopt')][string]$ProdRoot
 )
 
 Set-StrictMode -Version Latest
@@ -966,8 +967,11 @@ function Invoke-AdoptionEntry([string]$XFull, [string]$AFull, [string]$Id, [bool
 
 $lock = $null
 try {
+    # No default root (BL-203): a missing, blank or relative -ProdRoot is
+    # refused here, before any filesystem access.
+    $prodFull = Assert-ProdRootArgument $ProdRoot
     if ($PSCmdlet.ParameterSetName -ceq 'Adopt') {
-        $xFull = Get-AbsoluteRoot $ProdRoot 'ProdRoot'
+        $xFull = Get-AbsoluteRoot $prodFull 'ProdRoot'
         $aFull = Get-AbsoluteRoot $AdoptFrom 'AdoptFrom root' -MayBeAbsent
         if (@($CheckOnly, $Cancel, $Resume | Where-Object { $_ }).Count -gt 1) { Stop-Refused '-CheckOnly, -Cancel and -Resume exclude each other' }
         if ($Tag -notmatch $SAFE_NAME) { Stop-Refused "release '$Tag' is not a safe release name ($SAFE_NAME)" }
@@ -975,11 +979,13 @@ try {
         Invoke-AdoptionEntry $xFull $aFull $Tag ([bool]$CheckOnly) ([bool]$Cancel) ([bool]$Resume)
         exit $EXIT_OK
     }
-    $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
     if (-not (Test-Path -LiteralPath $prodFull -PathType Container)) { Stop-Refused "no ProdRoot at $prodFull" }
     Assert-ToolTreeCapable
     if (-not $Resume -and $Tag -notmatch $SAFE_NAME) { Stop-Refused "release '$Tag' is not a safe release name ($SAFE_NAME)" }
     if ($Commit -and $Commit -cnotmatch $HEX40) { Stop-Refused "commit '$Commit' is not a full commit id" }
+    # The rehearsal guard before the lock or any journal step (BL-203); it is
+    # checked again, under the lock, in Assert-CutoverPreconditions.
+    Assert-RehearsalAuthorityEarly $prodFull @($Tag)
     $token = $ReleaseLock
     if (-not $token) {
         $lock = Enter-ReleaseLock $prodFull 'activate' $(if ($Resume) { '' } else { $Tag })

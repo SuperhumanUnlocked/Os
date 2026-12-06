@@ -35,7 +35,6 @@
     an import edge.
 #>
 
-$DEFAULT_PROD_ROOT = 'D:\Gepetto_Prod'
 $EXIT_OK = 0
 $EXIT_FAILED = 1
 $EXIT_REFUSED = 2
@@ -635,10 +634,195 @@ function Get-ServicesProblem($Answer) {
     return $null
 }
 
-function Assert-NotRehearsalOnDefault([bool]$IsRehearsal, [string]$ProdRootFull) {
-    if ($IsRehearsal -and [string]::Equals($ProdRootFull.TrimEnd('\'), $DEFAULT_PROD_ROOT,
-            [System.StringComparison]::OrdinalIgnoreCase)) {
-        Stop-Refused "a rehearsal release is never materialized or activated on the default ProdRoot ($DEFAULT_PROD_ROOT)"
+# --------------------------------------------------------------------------- #
+# The ProdRoot argument and the rehearsal guard (BL-203)
+# --------------------------------------------------------------------------- #
+
+$PROD_ROOT_REQUIRED = '-ProdRoot is required and must be an absolute path: the release tools have no default root'
+
+function Assert-ProdRootArgument([string]$Value) {
+    <# The one rule for a direct call's -ProdRoot: given, not blank, fully
+       qualified. Returns the full path without a trailing backslash. Pure:
+       string and path arithmetic only, no filesystem access. #>
+    if ([string]::IsNullOrWhiteSpace($Value) -or -not [System.IO.Path]::IsPathFullyQualified($Value)) {
+        Stop-Refused "$PROD_ROOT_REQUIRED (given: '$Value'); nothing was changed"
+    }
+    return [System.IO.Path]::GetFullPath($Value).TrimEnd('\')
+}
+
+function Get-ManifestRehearsal([string]$ReleaseDir) {
+    <# The manifest's rehearsal property read as data, no code: $true or
+       $false, or $null when release.json is missing, not a readable JSON
+       object, or has no boolean `rehearsal`. #>
+    $doc = Read-JsonRecord (Join-Path $ReleaseDir $MANIFEST_NAME)
+    if ($null -eq $doc -or -not $doc.Contains('rehearsal') -or $doc['rehearsal'] -isnot [bool]) { return $null }
+    return $doc['rehearsal']
+}
+
+function Find-ProductiveMarkerEntry([string]$DataDir) {
+    <# The productive marker entry governing $DataDir, or $null: any entry
+       named gepetto-productive-state-root.json -- valid, damaged, unreadable,
+       a directory -- in $DataDir or an ancestor, on its spelled path and on
+       its physical path (junctions, symbolic links and short names resolved
+       on its deepest existing component), so an alias does not hide it. #>
+    $spelled = [System.IO.Path]::GetFullPath($DataDir).TrimEnd('\')
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    $existing = $null
+    for ($p = $spelled; $p; ) {
+        $candidates.Add($p)
+        if (-not $existing) {
+            try {
+                if ($null -ne (Get-LinkAttributes $p)) { $existing = $p }
+            } catch {
+                return $p   # a component whose attributes cannot be read hides nothing: refuse
+            }
+        }
+        $parent = [System.IO.Path]::GetDirectoryName($p)
+        if (-not $parent -or $parent -eq $p) { break }
+        $p = $parent
+    }
+    if ($existing) {
+        $physical = try { (Resolve-PhysicalPath $existing).TrimEnd('\') } catch { $null }
+        if (-not $physical) { return $existing }   # an alias that cannot be resolved hides nothing: refuse
+        for ($p = $physical; $p; ) {
+            $candidates.Add($p)
+            $parent = [System.IO.Path]::GetDirectoryName($p)
+            if (-not $parent -or $parent -eq $p) { break }
+            $p = $parent
+        }
+    }
+    foreach ($dir in $candidates) {
+        $marker = Join-Path $dir $PRODUCTIVE_MARKER_NAME
+        try {
+            if ($null -ne (Get-LinkAttributes $marker)) { return $marker }
+        } catch {
+            return $marker   # present but not even its attributes are readable
+        }
+    }
+    return $null
+}
+
+function Get-RehearsalTargetProblem([string]$ProdRootFull) {
+    <# Why a rehearsal release may not be materialized or made current at
+       $ProdRootFull, or $null. The PL invariant: rehearsal and production
+       release authority stay separated independently of filesystem location,
+       so the root is judged by what it holds, never by its name. Allowed: an
+       absent or empty root, or one holding only valid rehearsal releases and
+       no productive state binding. Reads data only (no Python of any
+       release), so switch-back's emergency proof runs it too. #>
+    if ($null -eq (Get-LinkAttributes $ProdRootFull)) { return $null }
+    $releases = Join-Path $ProdRootFull 'releases'
+    $releasesAttributes = Get-LinkAttributes $releases
+    $held = 0
+    if ($null -ne $releasesAttributes) {
+        if (($releasesAttributes -band [System.IO.FileAttributes]::Directory) -eq 0 -or
+                ($releasesAttributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            return "$releases is not a plain directory"
+        }
+        foreach ($entry in [System.IO.DirectoryInfo]::new($releases).EnumerateFileSystemInfos()) {
+            if (($entry.Attributes -band [System.IO.FileAttributes]::Directory) -eq 0 -or
+                    ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                return "$($entry.FullName) is not a plain release directory"
+            }
+            $held++
+            $kind = Get-ManifestRehearsal $entry.FullName
+            if ($false -eq $kind) { return "release $($entry.Name) is a production release (its manifest says rehearsal: false)" }
+            if ($null -eq $kind) { return "release $($entry.Name) has no readable manifest with a rehearsal property" }
+        }
+    }
+    foreach ($name in 'current', 'previous') {
+        $link = Join-Path $ProdRootFull $name
+        $attributes = Get-LinkAttributes $link
+        if ($null -eq $attributes) { continue }
+        if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) { return "$link exists but is not a junction" }
+        $target = [System.IO.DirectoryInfo]::new($link).LinkTarget
+        if (-not $target) { return "$link is a reparse point with no readable target" }
+        foreach ($prefix in '\\?\', '\??\') { if ($target.StartsWith($prefix)) { $target = $target.Substring($prefix.Length) } }
+        $target = [System.IO.Path]::GetFullPath($target).TrimEnd('\')
+        if (-not (Test-SamePath ([System.IO.Path]::GetDirectoryName($target)) $releases) -or
+                [System.IO.Path]::GetFileName($target) -notmatch $SAFE_NAME) {
+            return "$link names $target, which is not a release of this root"
+        }
+        if ($null -eq (Get-LinkAttributes $target)) { return "$link names $target, which does not exist" }
+        if ((Get-ManifestRehearsal $target) -ne $true) { return "$link names $target, which is not a valid rehearsal release" }
+    }
+    $instance = Join-Path $ProdRootFull 'instance'
+    $config = Join-Path $instance 'runtime.local.json'
+    $instanceAttributes = Get-LinkAttributes $instance
+    if ($null -ne $instanceAttributes -and ($instanceAttributes -band [System.IO.FileAttributes]::Directory) -eq 0) {
+        return "$instance is not a directory"
+    }
+    if ($null -ne $instanceAttributes -and $null -ne (Get-LinkAttributes $config)) {
+        $doc = Read-JsonData $config
+        if ($null -eq $doc) { return "the instance configuration $config is not a readable JSON object" }
+        # The same reading as Get-StateRoot: a configuration that names no
+        # absolute paths.data_dir is invalid here too.
+        $paths = $doc['paths']
+        $dataDir = if ($paths -is [System.Collections.IDictionary]) { $paths['data_dir'] } else { $null }
+        if ($dataDir -isnot [string] -or -not $dataDir -or -not [System.IO.Path]::IsPathFullyQualified($dataDir)) {
+            return "the instance configuration $config names no absolute paths.data_dir"
+        }
+        $marker = Find-ProductiveMarkerEntry $dataDir
+        if ($marker) { return "the instance configuration $config binds the state root $dataDir, governed by the productive marker $marker" }
+    }
+    if ($held -eq 0) {
+        # No release (no releases folder, or an empty one) but a journal or
+        # handover/adoption records: what is left of production authority.
+        foreach ($record in (Join-Path $ProdRootFull $JOURNAL_NAME), (Get-HandoverDir $ProdRootFull)) {
+            if ($null -ne (Get-LinkAttributes $record)) { return "$ProdRootFull holds no release but carries $record" }
+        }
+    }
+    return $null
+}
+
+function Assert-RehearsalTargetAllowed([string]$ProdRootFull) {
+    <# Refuses, before anything is changed, a rehearsal release at a root that
+       shows production evidence (Get-RehearsalTargetProblem). #>
+    $problem = try {
+        Get-RehearsalTargetProblem $ProdRootFull
+    } catch {
+        if (Test-Refused $_) { throw }
+        "$ProdRootFull cannot be read completely ($(@("$($_.Exception.Message)" -split '\r?\n')[0]))"
+    }
+    if ($problem) {
+        Stop-Refused "a rehearsal release is never materialized or activated at a root that shows production authority: $problem; nothing was changed"
+    }
+}
+
+function Assert-RehearsalAuthorityEarly([string]$ProdRootFull, [string[]]$Ids, [string[]]$Junctions = @(),
+                                       [switch]$JournalOldCurrent) {
+    <# The same guard before the release lock is taken: when the release a
+       tool is about to make current (an id, or the leaf a named junction
+       points at), or a pending journal's target, is a rehearsal by its
+       manifest (read as data), the root must allow it. A pending journal (any
+       step but done; a finished one stays on disk and names nothing to come)
+       adds its target, the release a resume makes current; with
+       -JournalOldCurrent (switch-back) also its old_current, what `previous`
+       names once that resume finished and so what switch-back then makes
+       current. Nothing here refuses a damaged junction or journal: the
+       tool's own checks do that. Assert-CutoverPreconditions repeats it on
+       the verified manifest. #>
+    $journal = Read-JsonRecord (Join-Path $ProdRootFull $JOURNAL_NAME)
+    $targets = @($Ids)
+    if ($null -ne $journal -and $journal['step'] -is [string] -and $journal['step'] -cne 'done') {
+        foreach ($key in @('target') + @(if ($JournalOldCurrent) { 'old_current' })) {
+            if ($journal[$key] -is [string]) { $targets += $journal[$key] }
+        }
+    }
+    foreach ($name in $Junctions) {
+        try {
+            $linkTarget = [System.IO.DirectoryInfo]::new((Join-Path $ProdRootFull $name)).LinkTarget
+            if ($linkTarget) { $targets += [System.IO.Path]::GetFileName($linkTarget.TrimEnd('\')) }
+        } catch {
+            continue
+        }
+    }
+    foreach ($id in $targets) {
+        if (-not $id -or $id -notmatch $SAFE_NAME) { continue }
+        if ((Get-ManifestRehearsal (Join-Path (Join-Path $ProdRootFull 'releases') $id)) -eq $true) {
+            Assert-RehearsalTargetAllowed $ProdRootFull
+            return
+        }
     }
 }
 
@@ -3070,7 +3254,7 @@ function Assert-ResumeTarget([string]$ProdRootFull, $Journal) {
         if (-not (Test-Refused $_) -or (Test-ProbeNotRun $_)) { throw }
         Stop-Refused ("the interrupted $($Journal.op) -> $($Journal.target) (step $($Journal.step)) is not finished: " +
             "$($_.Exception.Message). $(Get-JournalPath $ProdRootFull) and the pointers are left as they are. Way out: " +
-            "D:\Gepetto_PM\Core\Runbook.md, Golden Path: Release Roots (resume) -- repair or re-materialize " +
+            "<GEPETTO_PM_HOME>\Core\Runbook.md, Golden Path: Release Roots (resume) -- repair or re-materialize " +
             "releases\$($Journal.target), or set current/previous by hand and only then remove the journal")
     }
 }
@@ -3138,7 +3322,7 @@ function Assert-CutoverPreconditions([string]$ProdRootFull, [string]$Id, [switch
     }
     if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { Stop-Refused "$releaseDir is a reparse point, not a release" }
     $manifest = Read-ReleaseManifest $releaseDir -OwnInterpreter:$OwnReader
-    Assert-NotRehearsalOnDefault ([bool]$manifest.rehearsal) $ProdRootFull
+    if ($manifest.rehearsal) { Assert-RehearsalTargetAllowed $ProdRootFull }
     try {
         $problem = Get-ReleaseIntegrityProblem $releaseDir $manifest.tree_digest $manifest.venv_digest $manifest.caddy.sha256
     } catch {

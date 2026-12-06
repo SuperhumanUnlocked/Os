@@ -8,9 +8,11 @@ documented unseal, and the independent Python oracle for the tree and venv
 listings (materialize step 7).
 
 Nothing here touches the network: the fixture lock's `url` is a `file:///` URI
-to a deterministic ZIP built below. Nothing here writes the operator's
-`D:\\Gepetto_Prod`; every caller passes a scratch ProdRoot, and
-`default_root_state` only lists it.
+to a deterministic ZIP built below. The release tools have no default root
+(BL-203): every caller passes a scratch ProdRoot, and nothing here names a
+production root of the host. `rehearsal_target_root` builds the isolated
+production-like roots the rehearsal guard is proven on; `tree_state` is the
+oracle that a refusal left such a root unchanged.
 """
 
 from __future__ import annotations
@@ -34,7 +36,6 @@ TOOLS = REPO_ROOT / "tools" / "release"
 # materialized from this code is capable; a fixture repo carries it only when
 # `build_repo(capable=True)` asks for it.
 CAPABILITY_FILE = "store-generations.v1"
-DEFAULT_PROD_ROOT = Path("D:/Gepetto_Prod")
 
 PWSH = shutil.which("pwsh")
 GIT = shutil.which("git")
@@ -50,26 +51,6 @@ SKIP_UNLESS_TOOLING = [
     pytest.mark.skipif(PWSH is None, reason="PowerShell 7 (pwsh) not available"),
     pytest.mark.skipif(GIT is None or UV is None, reason="git and uv are required"),
 ]
-
-
-def default_root_state() -> tuple | None:
-    """What a refusal must leave untouched on the operator's real ProdRoot.
-
-    ``None`` when `D:\\Gepetto_Prod` is absent (a test host); otherwise its own
-    mtime and every top-level entry with its kind and mtime, links read as
-    links (lstat). Read-only: one directory listing, never a write and never a
-    follow. Taken before and after a case, it is the oracle that holds with and
-    without a production root on the host.
-    """
-    if not os.path.lexists(DEFAULT_PROD_ROOT):
-        return None
-    with os.scandir(DEFAULT_PROD_ROOT) as entries:
-        listing = sorted(
-            (entry.name, entry.is_junction(), entry.is_dir(follow_symlinks=False),
-             entry.stat(follow_symlinks=False).st_mtime_ns)
-            for entry in entries
-        )
-    return os.lstat(DEFAULT_PROD_ROOT).st_mtime_ns, tuple(listing)
 
 
 def _fixture_zip() -> tuple[bytes, bytes]:
@@ -464,3 +445,160 @@ def venv_home(venv: Path) -> Path:
 
 def digest_text(text: str) -> str:
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# --------------------------------------------------------------------------- #
+# The rehearsal guard's target roots (BL-203)
+# --------------------------------------------------------------------------- #
+
+PRODUCTIVE_MARKER = "gepetto-productive-state-root.json"
+
+
+def junction(link: Path, target: Path) -> None:
+    """A directory junction, made the way the release tools make theirs."""
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                   check=True, capture_output=True, creationflags=NO_WINDOW)
+
+
+def tree_state(base: Path) -> tuple:
+    """Every entry under `base` (itself included) with its kind and bytes:
+    files by content, junctions by their target (never followed), directories
+    by name. Taken before and after a refusal, it proves nothing was created,
+    removed or changed -- listing and bytes."""
+    entries = []
+    if not os.path.lexists(base):
+        return ()
+    stack = [base]
+    while stack:
+        path = stack.pop()
+        rel = path.relative_to(base).as_posix()
+        if path.is_junction() or path.is_symlink():
+            entries.append((rel, "link", os.readlink(path)))
+        elif path.is_dir():
+            entries.append((rel, "dir", ""))
+            stack.extend(sorted(path.iterdir()))
+        else:
+            entries.append((rel, "file", hashlib.sha256(path.read_bytes()).hexdigest()))
+    return tuple(sorted(entries))
+
+
+def _rehearsal_manifest(rid: str, rehearsal: object = True) -> str:
+    return json.dumps({"schema": 1, "tag": TAG, "release_id": rid, "rehearsal": rehearsal}) + "\n"
+
+
+# Each case: what the root shows (WO MUST 2 a-f) or an allowed shape. The
+# base shape -- releases r1 and r2 (rehearsal manifests), `previous` -> r2 and
+# an instance binding an unmarked state root -- is itself allowed.
+REHEARSAL_TARGET_CASES = {
+    "a-production-release": "a",
+    "b-current-production": "b",
+    "b-current-outside-releases": "b",
+    "b-previous-dangling": "b",
+    "b-current-not-a-junction": "b",
+    "c-manifest-missing": "c",
+    "c-manifest-unreadable": "c",
+    "c-manifest-without-rehearsal": "c",
+    "c-rehearsal-not-a-boolean": "c",
+    "d-marker-on-the-state-root": "d",
+    "d-marker-damaged": "d",
+    "d-marker-a-directory": "d",
+    "d-marker-on-an-ancestor": "d",
+    "d-state-root-behind-a-junction": "d",
+    "d-state-root-below-a-junction": "d",
+    "e-config-not-json": "e",
+    "e-config-not-an-object": "e",
+    "e-config-without-data-dir": "e",
+    "e-data-dir-relative": "e",
+    "f-journal-without-releases": "f",
+    "f-handover-without-releases": "f",
+    "f-journal-with-empty-releases": "f",
+    "allowed-absent-root": None,
+    "allowed-empty-root": None,
+    "allowed-rehearsals-only": None,
+    "allowed-rehearsals-current-and-previous": None,
+}
+
+
+def rehearsal_target_root(base: Path, case: str) -> Path:
+    """An isolated production-like ProdRoot under `base` showing `case`
+    (`REHEARSAL_TARGET_CASES`); the state root and any alias live beside it,
+    under `base`, so `tree_state(base)` covers everything a tool could touch."""
+    root, state = base / "prod", base / "state"
+    if case == "allowed-absent-root":
+        base.mkdir(parents=True, exist_ok=True)
+        return root
+    root.mkdir(parents=True)
+    if case == "allowed-empty-root":
+        return root
+    if case.startswith("f-"):
+        if case == "f-journal-with-empty-releases":
+            (root / "releases").mkdir()
+        if case in ("f-journal-without-releases", "f-journal-with-empty-releases"):
+            write(root / "activation.json", json.dumps({"op": "activate", "target": "r1", "old_current": "",
+                                                        "step": "intent", "started_at": "", "updated_at": ""}))
+        else:
+            (root / "release-ops" / "handover").mkdir(parents=True)
+        return root
+    for rid in ("r1", "r2"):
+        write(root / "releases" / rid / "release.json", _rehearsal_manifest(rid))
+    junction(root / "previous", root / "releases" / "r2")
+    data_dir = state
+    state.mkdir()
+    if case == "allowed-rehearsals-current-and-previous":
+        junction(root / "current", root / "releases" / "r1")
+    elif case == "a-production-release":
+        write(root / "releases" / "p1" / "release.json", _rehearsal_manifest("p1", False))
+    elif case == "b-current-production":
+        # A production release `current` names, kept outside `releases\` so
+        # only the pointer shows it (case a would see it first otherwise).
+        write(base / "elsewhere" / "p1" / "release.json", _rehearsal_manifest("p1", False))
+        junction(root / "current", base / "elsewhere" / "p1")
+    elif case == "b-current-outside-releases":
+        (base / "elsewhere").mkdir()
+        junction(root / "current", base / "elsewhere")
+    elif case == "b-previous-dangling":
+        os.rmdir(root / "previous")
+        (root / "releases" / "gone").mkdir()
+        junction(root / "previous", root / "releases" / "gone")
+        os.rmdir(root / "releases" / "gone")
+    elif case == "b-current-not-a-junction":
+        (root / "current").mkdir()
+    elif case == "c-manifest-missing":
+        (root / "releases" / "r3").mkdir()
+    elif case == "c-manifest-unreadable":
+        write(root / "releases" / "r3" / "release.json", "{broken")
+    elif case == "c-manifest-without-rehearsal":
+        write(root / "releases" / "r3" / "release.json", json.dumps({"schema": 1, "tag": TAG}))
+    elif case == "c-rehearsal-not-a-boolean":
+        write(root / "releases" / "r3" / "release.json", _rehearsal_manifest("r3", "true"))
+    elif case == "d-marker-on-the-state-root":
+        write(state / PRODUCTIVE_MARKER, json.dumps({"schema": 1}))
+    elif case == "d-marker-damaged":
+        write(state / PRODUCTIVE_MARKER, b"\x00not json")
+    elif case == "d-marker-a-directory":
+        (state / PRODUCTIVE_MARKER).mkdir()
+    elif case == "d-marker-on-an-ancestor":
+        data_dir = state / "below"
+        data_dir.mkdir()
+        write(state / PRODUCTIVE_MARKER, json.dumps({"schema": 1}))
+    elif case in ("d-state-root-behind-a-junction", "d-state-root-below-a-junction"):
+        # data_dir spells an alias of hall/state; the marker sits on hall, an
+        # ancestor only of the physical path, so the spelled walk misses it.
+        hall = base / "hall"
+        write(hall / PRODUCTIVE_MARKER, json.dumps({"schema": 1}))
+        (hall / "state").mkdir()
+        junction(base / "alias", hall / "state")
+        data_dir = base / "alias"
+        if case == "d-state-root-below-a-junction":
+            data_dir = data_dir / "not-yet"   # absent: its deepest existing component is resolved
+    config = {"paths": {"data_dir": data_dir.as_posix()}}
+    if case == "e-config-not-json":
+        config = "{broken"
+    elif case == "e-config-not-an-object":
+        config = "[]"
+    elif case == "e-config-without-data-dir":
+        config = {"paths": {}}
+    elif case == "e-data-dir-relative":
+        config = {"paths": {"data_dir": "state"}}
+    write(root / "instance" / "runtime.local.json", config if isinstance(config, str) else json.dumps(config))
+    return root

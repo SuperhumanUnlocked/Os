@@ -14,7 +14,8 @@
     prints the start command.
 
 .PARAMETER ProdRoot
-    The production root. Defaults to D:\Gepetto_Prod.
+    The production root. Required, absolute: there is no default root; a
+    call without it is refused before anything is created or changed.
 
 .PARAMETER Resume
     Only finish an interrupted cut-over recorded in the journal, then exit.
@@ -28,7 +29,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$ProdRoot = 'D:\Gepetto_Prod',
+    [string]$ProdRoot,
     [switch]$Resume
 )
 
@@ -39,9 +40,14 @@ $ErrorActionPreference = 'Stop'
 
 $lock = $null
 try {
-    $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
+    # No default root (BL-203): a missing, blank or relative -ProdRoot is
+    # refused here, before any filesystem access.
+    $prodFull = Assert-ProdRootArgument $ProdRoot
     if (-not (Test-Path -LiteralPath $prodFull -PathType Container)) { Stop-Refused "no ProdRoot at $prodFull" }
     Assert-ToolTreeCapable
+    # The rehearsal guard before the lock or any journal step (BL-203); it is
+    # checked again, under the lock, in Assert-CutoverPreconditions.
+    Assert-RehearsalAuthorityEarly $prodFull @() -Junctions @('previous') -JournalOldCurrent:(-not $Resume)
     $lock = Enter-ReleaseLock $prodFull 'switch-back' ''
     $script:Uv = Resolve-Tool 'uv'
     [void](Resume-Journal $prodFull $lock.Token $null -Always:$Resume)

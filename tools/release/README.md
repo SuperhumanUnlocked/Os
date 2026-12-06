@@ -111,8 +111,13 @@ exits 4 for a reports or cache dir inside a release.
 ## materialize
 
 ```powershell
-pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> [-ProdRoot D:\Gepetto_Prod] [-ForceForwarder]
+pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> -ProdRoot <ProdRoot> [-ForceForwarder]
 ```
+
+`-ProdRoot` is required and absolute in `materialize`, `activate` and `switch-back`: the release
+tools have no default root. A call without it, or with an empty or relative one, is refused with
+one line (exit 2) before anything is read, created or changed. Every printed next step names
+`-ProdRoot`.
 
 | Step | Does |
 |---|---|
@@ -185,9 +190,9 @@ release never started. Remove the `current`/`previous` junctions as links
 ## activate, switch-back, resume
 
 ```powershell
-pwsh -NoProfile -File tools\release\activate.ps1 -ReleaseId <id> [-ProdRoot D:\Gepetto_Prod]
-pwsh -NoProfile -File tools\release\switch-back.ps1 [-ProdRoot D:\Gepetto_Prod]
-pwsh -NoProfile -File tools\release\activate.ps1 -Resume [-ProdRoot D:\Gepetto_Prod]
+pwsh -NoProfile -File tools\release\activate.ps1 -ReleaseId <id> -ProdRoot <ProdRoot>
+pwsh -NoProfile -File tools\release\switch-back.ps1 -ProdRoot <ProdRoot>
+pwsh -NoProfile -File tools\release\activate.ps1 -Resume -ProdRoot <ProdRoot>
 ```
 
 Each run holds `<ProdRoot>\release.lock` (created exclusively; an existing one is refused and never
@@ -196,7 +201,7 @@ lock (token and parent pid must match), checks the target manifest is `-Tag @ -C
 any pending journal that is not that cut-over.
 
 Preconditions of the target (refusal = exit 2, nothing changed): `releases\<id>\release.json` is
-manifest v1; not a rehearsal on the default ProdRoot; full verification (canonical list =
+manifest v1; a rehearsal only at a root without production authority (*Rehearsal mode*); full verification (canonical list =
 `tree_digest`, every listed file matches, no unlisted file, `venv_digest`, `caddy.exe`) naming the
 first mismatching path; the step-6b interpreter check; not already current. `switch-back` refuses
 when there is no `previous` or `previous` is `current`. A new cut-over checks, in this order: the
@@ -1068,17 +1073,37 @@ are not write-free (`connect_read` opens the store read-write).
 ## Rehearsal mode
 
 ```powershell
-pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> -Rehearsal -ReleaseId r1 -ProdRoot D:\Gepetto_Prod_Rehearsal
+pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> -Rehearsal -ReleaseId r1 -ProdRoot <rehearsal root>
 ```
 
-`-Rehearsal` requires a non-default `-ProdRoot`, lets `-ReleaseId` name the
+`-Rehearsal` lets `-ReleaseId` name the
 directory (one tag under two names for an activate/switch-back cycle) and writes
 `"rehearsal": true`. A rehearsal release boots, but is never production:
 `is_production_root()` answers `False`, so the boot's profile reconcile reports
 `NOT_PRODUCTION_ROOT` (exit 2, startup continues) and no device is touched. The same holds for a
 non-rehearsal release that `current` does not name; its pane titles read `DEV <release folder>`, not `PROD` (`EC/bootstrap/campaign.py::instance_label_from`).
-`activate` refuses a rehearsal manifest on the default ProdRoot. `-NoSeal` is
-for tests only and needs `-Rehearsal`.
+`-NoSeal` is for tests only and needs `-Rehearsal`.
+
+Rehearsal and production release authority stay apart by what the target root holds, not by
+where it is (`release-common.ps1`, `Get-RehearsalTargetProblem`). A rehearsal release is refused
+(exit 2, nothing changed) by `materialize -Rehearsal`, by `activate` and `switch-back` before the
+lock (when the target's manifest -- for a pending journal its target, for `switch-back` also its old
+current -- reads as a rehearsal; a journal at step `done` names nothing) and again on the verified
+manifest under the lock, and by a journal resume, when the root
+shows any of (a read the guard cannot complete refuses the same way):
+
+| Case | The root shows |
+|---|---|
+| a | a release under `releases\` whose manifest says `rehearsal: false` |
+| b | `current` or `previous` naming a non-rehearsal release, or present but not a junction to a readable `releases\<id>` |
+| c | a release whose manifest is missing, unreadable or has no boolean `rehearsal`; an entry under `releases\` that is not a plain folder |
+| d | `instance\runtime.local.json` binding a state root (`paths.data_dir`) that carries `gepetto-productive-state-root.json`, damaged or unreadable included, on the spelled path or its resolved physical path (junctions and aliases) or any ancestor of either |
+| e | `instance\runtime.local.json` present but unreadable, not JSON, or without an absolute `paths.data_dir`; `instance` not a folder |
+| f | no release (no `releases\` folder, or an empty one) but `activation.json` or `release-ops\handover\` |
+
+Allowed: an absent or empty root, and a root holding only valid rehearsal releases and no
+productive binding. The other direction is not guarded: a non-rehearsal release may be
+materialized and activated at a root that holds rehearsal releases.
 
 ## Tests
 
