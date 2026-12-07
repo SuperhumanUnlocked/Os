@@ -53,7 +53,7 @@
     .\Invoke-DependencyReport.ps1 --repo-root D:\Temp\bl121-fixture --reports-dir D:\Temp\bl121-out
 
 .EXAMPLE
-    .\Invoke-DependencyReport.ps1 --repo-root D:\Gepetto_Prod\current -ToolsRoot D:\Gepetto_Prod\tools -InstanceRoot D:\Gepetto_Prod\instance -ReportsDir D:\Gepetto_State\epoptis\reports -CacheDir D:\Gepetto_State\epoptis\cache
+    .\Invoke-DependencyReport.ps1 --repo-root <ProdRoot>\current -ToolsRoot <ProdRoot>\tools -InstanceRoot <ProdRoot>\instance -ReportsDir <StateRoot>\epoptis\reports -CacheDir <StateRoot>\epoptis\cache
 
 .NOTES
     Exit codes

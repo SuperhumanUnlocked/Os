@@ -8,7 +8,7 @@ production from one root to a new one (*Handover and adoption*). They never star
 service and print the next command. `<ProdRoot>\gepetto.cmd release` is the single address of a whole
 release operation: its flow stops production once, after a typed PL confirmation, and starts the
 new release once. Operator Golden Paths (cutover, abort, emergency restart):
-`D:\Gepetto_PM\Core\Runbook.md`.
+`<GEPETTO_PM_HOME>\Core\Runbook.md`.
 
 | File | Role |
 |---|---|
@@ -44,7 +44,7 @@ replaces as stale.
 ## Layout
 
 ```text
-D:\Gepetto_Prod\
+<ProdRoot>\
   releases\<tag>\    sealed: git-archive export + .venv + pyc + Caddy + Observer + release.json + release.files.sha256
   current  -> releases\<tag>    junction (the launch address)
   previous -> releases\<old>    junction (last known-good; absent until the first cut-over after v1.0.0)
@@ -54,10 +54,10 @@ D:\Gepetto_Prod\
   gepetto.cmd        forwarder (stable address for shortcut and MCP clients)
   tools\cache\       verified Caddy archive (caddy-<version>.zip)
   tools\OpenAITunnelclient\   machine-local tunnel drop (no script creates or restores it)
-D:\Gepetto_State\    data_dir: registry\ governance\ access\ assessment\ log\ epoptis\ dist\ release\ deploy-locks\ deployment_targets.yaml
+<StateRoot>\    data_dir: registry\ governance\ access\ assessment\ log\ epoptis\ dist\ release\ deploy-locks\ deployment_targets.yaml
                      gepetto-productive-state-root.json (operator-created marker)
                      epoptis\observer\ (the production Observer's state_dir; created by its first start)
-D:\Gepetto_Local\machine-config\observer.local.json
+<MachineLocal>\machine-config\observer.local.json
                      the Observer's machine file (machine-local, never in a release or in Git): one
                      entry per instance; production's is `production` (port 8900)
 ```
@@ -76,10 +76,10 @@ fence (*Fence*, row Observer).
 
 | Who | Entry | Runs |
 |---|---|---|
-| Production lifecycle | `D:\Gepetto_Prod\gepetto.cmd start\|stop\|status\|restart` | forwarder → `current\Gepetto\bin\gepetto.cmd` (release wrapper) with `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance` |
-| Production MCP clients | `D:\Gepetto_Prod\gepetto.cmd mcp` (command + single arg `mcp`) | forwarder → `current\Gepetto\bin\gepetto-mcp.cmd`; prints nothing on stdout |
-| Release operation (once the bridge below is done) | `D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
-| Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `D:\Gepetto_PM\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `D:\Gepetto_State` |
+| Production lifecycle | `<ProdRoot>\gepetto.cmd start\|stop\|status\|restart` | forwarder → `current\Gepetto\bin\gepetto.cmd` (release wrapper) with `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance` |
+| Production MCP clients | `<ProdRoot>\gepetto.cmd mcp` (command + single arg `mcp`) | forwarder → `current\Gepetto\bin\gepetto-mcp.cmd`; prints nothing on stdout |
+| Release operation (once the bridge below is done) | `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
+| Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `<GEPETTO_PM_HOME>\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `<StateRoot>` |
 | A dev lane | `<lane root>\Gepetto\bin\gepetto.cmd …` | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
 
 **A root without a usable `current`** (a prepared new root, a renamed old root whose junction
@@ -92,9 +92,9 @@ so no path continues after a failed launch; before WO-2-F a failed launch fell t
 into itself and an MCP client hung on a cmd.exe burning CPU. A reached target's exit code is the
 forwarder's, unchanged.
 
-Audit triad for every productive path: **code origin** = `D:\Gepetto_Prod\current` (the release
+Audit triad for every productive path: **code origin** = `<ProdRoot>\current` (the release
 wrapper or `& $GP -c "import Gepetto;print(Gepetto.__file__)"`, never a worktree) · **mutation
-destination** = `D:\Gepetto_State\<role>` · **binding verified** = `release-identity` ends
+destination** = `<StateRoot>\<role>` · **binding verified** = `release-identity` ends
 `production=True`.
 
 **Refusals in force.** Off the active CURRENT (a dev lane, a rehearsal, or a materialized but
@@ -111,8 +111,13 @@ exits 4 for a reports or cache dir inside a release.
 ## materialize
 
 ```powershell
-pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> [-ProdRoot D:\Gepetto_Prod] [-ForceForwarder]
+pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> -ProdRoot <ProdRoot> [-ForceForwarder]
 ```
+
+`-ProdRoot` is required and absolute in `materialize`, `activate` and `switch-back`: the release
+tools have no default root. A call without it, or with an empty or relative one, is refused with
+one line (exit 2) before anything is read, created or changed. Every printed next step names
+`-ProdRoot`.
 
 | Step | Does |
 |---|---|
@@ -120,7 +125,7 @@ pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> [-ProdRoot D:\Gep
 | 1 | refuse when `releases\<id>` exists, then create it |
 | 2 | `git archive --format=tar -o <tmp>\<tag>.tar refs/tags/<tag>` with `core.autocrlf=false`, `core.eol=lf` → `source_digest` |
 | 3 | `tar.exe -xf` into the release; `uv.lock` → `lock_digest` |
-| 4 | `uv sync --frozen --no-dev --python-preference only-managed` (root world) |
+| 4 | `uv sync --frozen --no-dev --link-mode copy --python-preference only-managed` (root world). Invariant: a sealed release is physically independent of mutable dependency caches, regardless of their filesystem location. Every venv file is a copy, never a link into uv's cache; `--link-mode copy` is an argument, so a caller's `UV_LINK_MODE` cannot change it. The base interpreter stays outside the release (step 6b) |
 | 5 | `python -m compileall -q Gepetto` |
 | 5b | the same sync for the Assessment world, `--project Gepetto\E3\assessment` → `Gepetto\E3\assessment\.venv`; after step 5 so compileall never walks the nested venv; its files are tree content (step 7), not part of `venv_digest` |
 | 6 | Caddy from `caddy.lock`: cache hit when `zip_sha256` matches (a mismatching cache entry is discarded), else one download, verified, cached; `caddy.exe` verified against `exe_sha256` and placed at `Gepetto\EC\caddy\runtime\caddy.exe` |
@@ -174,8 +179,8 @@ every runtime write into itself (no bytecode, no logs, no Caddy state).
 one `icacls` per Deny-ACE SID, for an inactive `releases\<tag>` it refuses to overwrite):
 
 ```powershell
-icacls "D:\Gepetto_Prod\releases\<id>" /remove:d *<operator SID> /t
-Remove-Item -LiteralPath "D:\Gepetto_Prod\releases\<id>" -Recurse -Force
+icacls "<ProdRoot>\releases\<id>" /remove:d *<operator SID> /t
+Remove-Item -LiteralPath "<ProdRoot>\releases\<id>" -Recurse -Force
 ```
 
 Only a release that neither `current` nor `previous` names, with production's services stopped or the
@@ -185,9 +190,9 @@ release never started. Remove the `current`/`previous` junctions as links
 ## activate, switch-back, resume
 
 ```powershell
-pwsh -NoProfile -File tools\release\activate.ps1 -ReleaseId <id> [-ProdRoot D:\Gepetto_Prod]
-pwsh -NoProfile -File tools\release\switch-back.ps1 [-ProdRoot D:\Gepetto_Prod]
-pwsh -NoProfile -File tools\release\activate.ps1 -Resume [-ProdRoot D:\Gepetto_Prod]
+pwsh -NoProfile -File tools\release\activate.ps1 -ReleaseId <id> -ProdRoot <ProdRoot>
+pwsh -NoProfile -File tools\release\switch-back.ps1 -ProdRoot <ProdRoot>
+pwsh -NoProfile -File tools\release\activate.ps1 -Resume -ProdRoot <ProdRoot>
 ```
 
 Each run holds `<ProdRoot>\release.lock` (created exclusively; an existing one is refused and never
@@ -196,7 +201,8 @@ lock (token and parent pid must match), checks the target manifest is `-Tag @ -C
 any pending journal that is not that cut-over.
 
 Preconditions of the target (refusal = exit 2, nothing changed): `releases\<id>\release.json` is
-manifest v1; not a rehearsal on the default ProdRoot; full verification (canonical list =
+manifest v1; a rehearsal only at a root without production authority, a new production release only at
+a root that holds no rehearsal and can be classified (*Rehearsal mode*); full verification (canonical list =
 `tree_digest`, every listed file matches, no unlisted file, `venv_digest`, `caddy.exe`) naming the
 first mismatching path; the step-6b interpreter check; not already current. `switch-back` refuses
 when there is no `previous` or `previous` is `current`. A new cut-over checks, in this order: the
@@ -224,7 +230,7 @@ The fence's Observer proof runs the lane command of the root the running tool be
 release its sealed binary (step 6c). Run from a worktree (`tools\release\activate.ps1` above), it
 needs that worktree's own Observer binary: build it first, with the machine file the instance
 names (`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -Config <machine-config dir>\observer.local.json`;
-by default `-Config D:\Gepetto_Local\machine-config\observer.local.json`), else the fence refuses with
+there is no default machine file), else the fence refuses with
 `… the lane command refused: no binary at …`. A lane keeps its binary under the parent of the
 `machine-config` directory, so a build for one machine file is not found through another.
 
@@ -236,7 +242,7 @@ immediately before every new cut-over; any failure = exit 2, no junction and no 
 | release lock | missing, or not this operation's |
 | instance | `instance\runtime.local.json` missing |
 | services | a listener on any port the instance configures, or a live / unverifiable lifecycle lock; or a port observation that was not made or not reported (`cannot prove the services stopped: the port observation was not made (<by>: <reason>)` / `… does not say whether it was made`) — the TCP table could not be run, exited non-zero or had no readable row; configuration that does not load refuses the same way. When the answering release's `PortObservation` has no `unobserved` field, a witness read of the TCP table through psutil decides (`the witness TCP table (psutil) could not be read: …` / `answered without a row`), and its listeners on those ports count too. A pass prints `[fence] port observation made (by the probe\|witness)` |
-| Observer | the instance's Observer is not proven absent. The Observer port is the outgoing code's Observer fact, else Caddy + 820, derived by the fence itself (an outgoing release older than the Observer). The proof is the `probe <port>` of the Observer lane command (`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1`) of the release or checkout the running tool belongs to: read-only, it stops, signals and writes nothing. It passes only on "not running" (exit 4: no control pipe and no stop event) **and** no listener on that port. It refuses, naming what was found: `… is running: <probe line>` (also an Observer without its listener), `… the probe cannot tell: …`, `… the lane command refused: …` (no instance entry for the port in the machine file, binary or receipt missing), `no lane command at <path>`, or `… is not running, but its port <n> is held (pid …)`. A pass prints `[fence] Observer absent: port <n> free; <probe line> (<where the port came from>; probe by <lane command>)`. The same proof runs in switch-back's emergency fence, with the binding's Observer port, else its Caddy port + 820. There is no target check for older releases: they pass the same fence. **Machine file (BL-203):** in both fence paths the probe reads the machine file the instance names. `Get-MachineConfigFile` reads `paths.machine_config_dir` from `instance\runtime.local.json` with PowerShell alone (no Python of any release; the rule of `Gepetto/config/FACT_SHEET.md`): key absent → the probe call is unchanged (the lane command's default machine file); a fully qualified path (drive with root, or UNC share) whose leaf directory is `machine-config` → `probe <port> -Config <dir>\observer.local.json`, and the pass line ends `probe by <lane command> -Config <file>)`. Everything else refuses before the probe, naming the file: `paths.machine_config_dir in <file>: <reason>` (null, not a string, empty or whitespace-only, relative, drive-relative `D:x`, root-relative `\x`, another leaf) or `paths.machine_config_dir cannot be read: …` (the instance file unreadable, not JSON, not an object, or its `paths` not an object). Nothing is coerced to unset |
+| Observer | the instance's Observer is not proven absent. The Observer port is the outgoing code's Observer fact, else Caddy + 820, derived by the fence itself (an outgoing release older than the Observer). The proof is the `probe <port>` of the Observer lane command (`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1`) of the release or checkout the running tool belongs to: read-only, it stops, signals and writes nothing. It passes only on "not running" (exit 4: no control pipe and no stop event) **and** no listener on that port. It refuses, naming what was found: `… is running: <probe line>` (also an Observer without its listener), `… the probe cannot tell: …`, `… the lane command refused: …` (no instance entry for the port in the machine file, binary or receipt missing), `no lane command at <path>`, or `… is not running, but its port <n> is held (pid …)`. A pass prints `[fence] Observer absent: port <n> free; <probe line> (<where the port came from>; probe by <lane command> -Config <machine file>)`. The same proof runs in switch-back's emergency fence, with the binding's Observer port, else its Caddy port + 820. There is no target check for older releases: they pass the same fence. **Machine file (BL-203):** in both fence paths the probe reads the machine file the instance names. `Get-MachineConfigFile` reads `paths.machine_config_dir` from `instance\runtime.local.json` with PowerShell alone (no Python of any release; the rule of `Gepetto/config/FACT_SHEET.md`): key absent → refused before the lane command is called: `paths.machine_config_dir is not set in <file>: the Observer cannot be proven absent; nothing was changed` (the lane command has no default machine file, F203-02, so nothing would name the file the instance's Observer reads); a fully qualified path (drive with root, or UNC share) whose leaf directory is `machine-config` → `probe <port> -Config <dir>\observer.local.json`, and the pass line ends `probe by <lane command> -Config <file>)`. The probe is the one verb of the lane command that may ask about another tree's instance (the outgoing release's), so the tool's own lane command can answer for it. Everything else refuses before the probe, naming the file: `paths.machine_config_dir in <file>: <reason>` (null, not a string, empty or whitespace-only, relative, drive-relative `D:x`, root-relative `\x`, another leaf) or `paths.machine_config_dir cannot be read: …` (the instance file unreadable, not JSON, not an object, or its `paths` not an object). Nothing is coerced to unset |
 | writers | any MCP adapter, tunnel or uninspectable python of this ProdRoot (the flow's writer rules below); one check, no prompt; never ended |
 | stores | any DbSpec file or sidecar HELD or UNKNOWN (the flow's holder probe below); an absent store is held by nobody and is printed `ABSENT` — the tools never create or restore one, and a switch says nothing about instance readiness (the flow's snapshot stage still needs all four present) |
 | target generation | a capable target (a new cut-over or a pending journal's target): any file of its `generations\<id>` not FREE (an exclusive open fails); a pass prints `[fence] the target's store generation <dir>: every file free`. Not part of the fence of a `-Resume` with nothing pending |
@@ -648,7 +654,7 @@ X's instance or starts a service.
 ## release: the host entry
 
 ```powershell
-D:\Gepetto_Prod\gepetto.cmd release <tag> --source <absolute path of the source worktree>
+<ProdRoot>\gepetto.cmd release <tag> --source <absolute path of the source worktree>
 ```
 
 The forwarder routes a leading `release` / `"release"` (any case) to
@@ -967,7 +973,7 @@ in a window with Claude Desktop closed and the tunnel stopped (cmd reads a runni
 offset), from the production operator shell:
 
 ```powershell
-$P = 'D:\Gepetto_Prod'
+$P = '<ProdRoot>'                                                 # set: this machine's ProdRoot
 Test-Path "$P\current\tools\release\release-entry.ps1"            # True, else stop: no bridge yet
 # 1 backup, hash-proven
 $old = (Get-FileHash "$P\gepetto.cmd" -Algorithm SHA256).Hash.ToLower()
@@ -1039,11 +1045,11 @@ Rules for a cut-over without the verb (Runbook, Golden Path: Release switch):
 
 A BL merged to master after T3 is **RELEASE PENDING**; nothing in a BL activates production. Before
 **PL GO** the PL confirms a separately made, independent **external full backup** of the productive
-state (`D:\Gepetto_State` and `D:\Gepetto_Prod\instance`) with its presence, readability and
+state (`<StateRoot>` and `<ProdRoot>\instance`) with its presence, readability and
 provenance recorded. No tool makes or reads it, and it is not the flow's stop-state snapshots. On
 **PL GO** the operator runs
-`D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` (*release: the host entry* above;
-`D:\Gepetto_PM\Core\Runbook.md`, Golden Path: Release with one command), then the health and
+`<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` (*release: the host entry* above;
+`<GEPETTO_PM_HOME>\Core\Runbook.md`, Golden Path: Release with one command), then the health and
 post-start checks. A release that was never current goes live only through the verb: a standalone
 `activate` refuses it (*Standalone cut-over*); the one exception is a new root without `current`,
 which takes production over by an adoption of the tag its handed-over root runs (*Handover and
@@ -1062,23 +1068,79 @@ executing release), so:
 | after activation | the **new CURRENT** | `persistence status` (and the post-start checks) |
 
 The candidate must not run `persistence status`, any `--dry-run` or any other store command against
-`D:\Gepetto_State`: they are refused there (`NOT_PRODUCTION_ROOT`), and they
+`<StateRoot>`: they are refused there (`NOT_PRODUCTION_ROOT`), and they
 are not write-free (`connect_read` opens the store read-write).
 
 ## Rehearsal mode
 
 ```powershell
-pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> -Rehearsal -ReleaseId r1 -ProdRoot D:\Gepetto_Prod_Rehearsal
+pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> -Rehearsal -ReleaseId r1 -ProdRoot <rehearsal root>
 ```
 
-`-Rehearsal` requires a non-default `-ProdRoot`, lets `-ReleaseId` name the
+`-Rehearsal` lets `-ReleaseId` name the
 directory (one tag under two names for an activate/switch-back cycle) and writes
 `"rehearsal": true`. A rehearsal release boots, but is never production:
 `is_production_root()` answers `False`, so the boot's profile reconcile reports
 `NOT_PRODUCTION_ROOT` (exit 2, startup continues) and no device is touched. The same holds for a
 non-rehearsal release that `current` does not name; its pane titles read `DEV <release folder>`, not `PROD` (`EC/bootstrap/campaign.py::instance_label_from`).
-`activate` refuses a rehearsal manifest on the default ProdRoot. `-NoSeal` is
-for tests only and needs `-Rehearsal`.
+`-NoSeal` is for tests only and needs `-Rehearsal`.
+
+Rehearsal and production release authority stay apart by what the target root holds, not by
+where it is (`release-common.ps1`, `Get-RehearsalTargetProblem`). A rehearsal release is refused
+(exit 2, nothing changed) by `materialize -Rehearsal`, by `activate` and `switch-back` before the
+lock (when the target's manifest -- for a pending journal its target, for `switch-back` also its old
+current -- reads as a rehearsal; a journal at step `done` names nothing) and again on the verified
+manifest under the lock, and by a journal resume, when the root
+shows any of (a read the guard cannot complete refuses the same way):
+
+| Case | The root shows |
+|---|---|
+| a | a release under `releases\` whose manifest says `rehearsal: false` |
+| b | `current` or `previous` naming a non-rehearsal release, or present but not a junction to a readable `releases\<id>` |
+| c | a release whose manifest is missing, unreadable or has no boolean `rehearsal`; an entry under `releases\` that is not a plain folder |
+| d | `instance\runtime.local.json` binding a state root (`paths.data_dir`) that carries `gepetto-productive-state-root.json`, damaged or unreadable included, on the spelled path or its resolved physical path (junctions and aliases) or any ancestor of either |
+| e | `instance\runtime.local.json` present but unreadable, not JSON, or without an absolute `paths.data_dir`; `instance` not a folder |
+| f | no release (no `releases\` folder, or an empty one) but `activation.json` or `release-ops\handover\` |
+
+Allowed: an absent or empty root, and a root holding only valid rehearsal releases and no
+productive binding.
+
+The other direction is guarded by the same reading (`Get-ProductionTargetProblem`). A new production
+operation -- `materialize` without `-Rehearsal`, `release <tag>` (its prepare), or `activate` of a target
+whose manifest does not say `rehearsal: true`, standalone or inside the release flow -- is refused
+(exit 2) when the root shows:
+
+| Case | The root shows |
+|---|---|
+| a | an entry under `releases\` whose manifest (read through a junction too) says `rehearsal: true` |
+| b | `current` or `previous` naming a release whose manifest says `rehearsal: true` |
+| c | a release that cannot be classified (an entry under `releases\` that is not a plain folder, or one without a readable manifest with a boolean `rehearsal`; `releases` itself not a plain folder), or a `current`/`previous` that is present but not a junction (or other directory link, as `Get-ReleaseJunction` reads it) to a release of this root with such a manifest (dangling, outside the root, a plain folder), at a root without positive production evidence; behind a `releases` junction the entries are still read for a, but none is evidence |
+
+Positive production evidence only classifies the root and replaces no other check: a manifest saying
+`rehearsal: false` (never the activation target's own, its name compared case-insensitively), or a valid productive marker (exactly
+`{kind, schema_version: 1}`, read without Python) on the state root `instance\runtime.local.json`
+binds. A damaged, unreadable or ancestor-only marker is no evidence (it still refuses a rehearsal).
+Allowed: an absent or empty root, production releases only, and production evidence beside damaged
+releases. With positive evidence a pointer of case c is allowed here; the activation and recovery guards
+(`Get-ReleaseJunction`) stay binding and unchanged. `materialize` and `release` (prepare) refuse
+before anything is created; `activate` refuses before its own lock
+(inside the release flow the flow's lock is already held) and before the implicit resume of a pending
+journal (which stays for an explicit `-Resume`), and again under the lock on the verified manifest
+right before the fence, naming what that run already changed. Refusal text: `<tool>: refused: a production
+release is never materialized or activated at a root that holds rehearsal releases or cannot be
+classified: <problem>; nothing was changed`.
+
+Recovery is not judged by this rule: an explicit `-Resume`, `switch-back` (its emergency proof
+included), an adoption's `-Resume` and `-Cancel` and the resume fence run as before, with every check
+they had; a damaged release beside production evidence blocks neither them nor a new production
+release. An adoption needs no rule of its own: its target root holds only the adopted release, with
+`rehearsal: false`, and no `current`/`previous` (#3); `rehearsal: false` is checked again at #13.
+Inside `release <tag>` the rule runs in the active release's `release-prepare.ps1`, after the handover
+check and before anything is written, and -- when the tag carries it -- again in the tag's own
+`materialize.ps1` and the candidate's own `activate.ps1` (the flow). Version boundary: the prepare check is the active
+release's, so it protects a candidate tag whose own tools predate the rule for as long as the active
+release carries it; returning to older release tooling (an active release from before it) restores
+that tooling's former guarantees, no more.
 
 ## Tests
 

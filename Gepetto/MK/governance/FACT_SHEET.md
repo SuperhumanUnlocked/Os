@@ -158,7 +158,7 @@ python -m Gepetto.MK.governance apply-topology      [--check] [--reset-grants] [
 
 `set-authz` accepts short flag names: `worker`, `governance`, `registry`. Mapped to DB column names internally. `--actor` defaults to `operator`.
 
-Global `--db-path PATH` override, placed before the command (default: `DEFAULT_DB_REGISTRY["governance"].db_path` = `<state root>/governance/governance.db` — productive `D:\Gepetto_State\governance\governance.db`, dev lane `<BundleRoot>/var/data/governance/governance.db`; no module derives its own path).
+Global `--db-path PATH` override, placed before the command (default: `DEFAULT_DB_REGISTRY["governance"].db_path` = `<state root>/governance/governance.db` — productive `<StateRoot>\governance\governance.db`, dev lane `<BundleRoot>/var/data/governance/governance.db`; no module derives its own path).
 
 Exit codes: `0` success, `1` operational failure (`FileNotFoundError`, `ValueError` and its subclasses `TopologyError`, `TopologyFileError`, `ManifestError`, `GrantsParseError`, `RuntimeError`), `2` argparse or handler-level usage error.
 
@@ -166,7 +166,7 @@ Exit codes: `0` success, `1` operational failure (`FileNotFoundError`, `ValueErr
 
 | Input | Path |
 |---|---|
-| Topology | `client_topology.local.json` in the instance dir when `GEPETTO_INSTANCE_DIR` is set (productive: `D:\Gepetto_Prod\instance\client_topology.local.json`), else `MK/governance/config/` (dev lane; `topology_local.resolve_topology_path()`). An absent live file falls back to the tracked `config/client_topology.local.template.json` and prints `LOCAL_TOPOLOGY_TEMPLATE_ONLY`. `--topology-path` overrides. |
+| Topology | `client_topology.local.json` in the instance dir when `GEPETTO_INSTANCE_DIR` is set (productive: `<ProdRoot>\instance\client_topology.local.json`), else `MK/governance/config/` (dev lane; `topology_local.resolve_topology_path()`). An absent live file falls back to the tracked `config/client_topology.local.template.json` and prints `LOCAL_TOPOLOGY_TEMPLATE_ONLY`. `--topology-path` overrides. |
 | Manifest | `MK/governance/authz_manifest.json` of the executing code (never the instance dir); `--manifest-path` overrides. |
 
 It applies the topology first (create missing clients, replace bindings, set `workspace_root`, display name, description and visibility — `internal_0`'s seed-owned visibility is skipped), then `authz_manifest.json` — the only grant step. `authz_manifest.json` is provisioning intent; `governance.db` is the runtime truth and the manifest is never read at runtime. It needs an existing, migrated DB and runs neither the seed (stage 1) nor the registry baseline import (stage 4); it warns when `internal_2` is absent afterwards, because the registry import would then fail its client foreign key.

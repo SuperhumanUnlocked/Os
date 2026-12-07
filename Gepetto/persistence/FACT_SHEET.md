@@ -22,7 +22,7 @@ Currently managed:
 | `access` | `access` / EC | `store_dir("access")/access.db` (+ `pending_payloads/` beside it) | `Gepetto/EC/file_service/migrations/` | — | — |
 | `assessment` | `assessment` / E3 | `store_dir("assessment")/assessment.db` — `boot_gate=False` | `Gepetto/E3/assessment/migrations/` | — | — |
 
-Every `db_path` is live state on the configured state root: productive `D:\Gepetto_State\<role>\<role>.db` (registry: `registry\registry.db`) for a release without store generations, `D:\Gepetto_State\generations\<release id>\<role>\<role>.db` for a capable one (*Store generations* below), dev lane `<BundleRoot>\var\data\<role>\<role>.db`. No module derives a DB path of its own; `DEFAULT_DB_REGISTRY[name].db_path` is the only address (`db_file_name(role)` gives the bare file name for scratch copies). Snapshots (`snapshots/`), the recovery breaker and panic marker, and the WAL sidecars sit beside the DB, so relocating a store means moving its directory.
+Every `db_path` is live state on the configured state root: productive `<StateRoot>\<role>\<role>.db` (registry: `registry\registry.db`) for a release without store generations, `<StateRoot>\generations\<release id>\<role>\<role>.db` for a capable one (*Store generations* below), dev lane `<BundleRoot>\var\data\<role>\<role>.db`. No module derives a DB path of its own; `DEFAULT_DB_REGISTRY[name].db_path` is the only address (`db_file_name(role)` gives the bare file name for scratch copies). Snapshots (`snapshots/`), the recovery breaker and panic marker, and the WAL sidecars sit beside the DB, so relocating a store means moving its directory.
 
 The DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: Mapping[str, DbSpec]` (public alias `DEFAULT_DB_REGISTRY`) — a neutral seam, because production code must never import the CLI (only `__main__.py` may; enforced by `tests/test_db_registry_guard.py`). It is a read-only `Mapping`: every spec is built on access, so its `db_path` comes from the state root resolved at that moment (cached against the path it was built from). Every consumer form works: `reg[name]`, `name in reg`, `sorted(reg)`, `reg.keys()`, passing it whole into `main(db_registry=...)`.
 
@@ -95,7 +95,7 @@ and classification-manifest loading).
     Classification only, no cache (a marker placed while a process runs
     counts from the next call), grants no release authority. The operator
     places it at the productive state root (e.g.
-    `D:\Gepetto_State\gepetto-productive-state-root.json`); no code creates
+    `<StateRoot>\gepetto-productive-state-root.json`); no code creates
     one. `RegistryStore` refuses a marked registry to code that is not
     `is_production_root()` (`EC/registry` FACT_SHEET), and so does the
     persistence CLI for every store-opening command (Interface → CLI,

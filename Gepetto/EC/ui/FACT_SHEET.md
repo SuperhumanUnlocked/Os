@@ -550,7 +550,7 @@ below is kept as history.
   `pytest:Gepetto/EC/ui` (F185-32).
 - **Who edits the catalog.** DevInfra is Lane 9's: catalog rows change in
   the DevInfra repository under a Lane-9 WO, never from a product lane
-  (`D:\Gepetto_PM\master.md` §2.8, `:175-176`).
+  (`<GEPETTO_PM_HOME>\master.md` §2.8, `:175-176`).
 
 ## 13. Gotchas
 
@@ -658,9 +658,9 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
 
 | Field | Production | A dev lane |
 |---|---|---|
-| Target | `"D:\Gepetto_Prod\gepetto.cmd" start` | `"<lane root>\Gepetto\bin\gepetto.cmd" start` |
-| Start in | `D:\Gepetto_Prod` | `<lane root>` |
-| Icon | `D:\Gepetto_Prod\current\Gepetto\EC\ui\assets\os.ico` | `<lane root>\Gepetto\EC\ui\assets\os.ico` |
+| Target | `"<ProdRoot>\gepetto.cmd" start` | `"<lane root>\Gepetto\bin\gepetto.cmd" start` |
+| Start in | `<ProdRoot>` | `<lane root>` |
+| Icon | `<ProdRoot>\current\Gepetto\EC\ui\assets\os.ico` | `<lane root>\Gepetto\EC\ui\assets\os.ico` |
 
 1. Right-click the desktop: New → Shortcut. As the location enter the Target
    above, then name it `Os`.
@@ -673,7 +673,7 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
   path goes through the `current` junction, so it follows every activation and
   switch-back without being edited.
 - **Taskbar pin.** Windows does not pin a `.cmd` target. To pin, use
-  `%SystemRoot%\System32\cmd.exe /c ""D:\Gepetto_Prod\gepetto.cmd" start"` as
+  `%SystemRoot%\System32\cmd.exe /c ""<ProdRoot>\gepetto.cmd" start"` as
   the Target, with the same icon.
 
 ## 16. Epoptis Observer view (BL-192 AP-7)

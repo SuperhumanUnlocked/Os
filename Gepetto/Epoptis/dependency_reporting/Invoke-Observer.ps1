@@ -16,8 +16,7 @@
             CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS. Everything of the
             lane's Observer lives outside the repository and outside every
             temporary directory, under the machine-local root (the directory
-            that holds machine-config, i.e. the parent of -Config's directory;
-            by default D:\Gepetto_Local):
+            that holds machine-config, i.e. the parent of -Config's directory):
 
                 <machine-local root>\epoptis-observer\<lane key>\target\   CARGO_TARGET_DIR (disposable)
                 <machine-local root>\epoptis-observer\<lane key>\bin\      binary and receipt
@@ -49,7 +48,29 @@
             and removes its CARGO_TARGET_DIR, which belongs to that release
             directory alone (unchanged by BL-194 B0-E: <tree drive>\Temp\
             epoptis-observer\<first 12 hex of sha256(lowercase tree root)>,
-            gone when the build ends; it reads no machine file).
+            gone when the build ends). It needs no -Config, and a given one
+            is neither read nor resolved.
+
+    Machine file (F203-02): there is no default. Every other verb needs
+    -Config <machine-config>\observer.local.json by name (MainHost and the
+    release tools take it from paths.machine_config_dir); not given, or
+    given as '', it refuses with one line, exit 2, and changes nothing:
+        [BLOCKED] no machine file: name -Config <machine-config>\observer.local.json
+        (MainHost and the release tools take it from paths.machine_config_dir)
+
+    Instance ownership (F203-02): check, start, stop and rebuild-state act
+    only on an instance of this code tree, however it is selected. The
+    instance's launcher_root in -Config and this tree (three levels above
+    this file, never the working directory) must name the same directory once
+    both are resolved physically (junctions followed, so a production
+    instance whose launcher_root is <ProdRoot>\current belongs to the release
+    current points at). A missing, invalid or unresolvable launcher_root
+    refuses too. The check reads only -Config and runs before the binary is
+    touched; a refusal is one line, exit 2:
+        [BLOCKED] instance <id> belongs to <launcher_root>, not to this tree <code root>; nothing was changed
+    build is not concerned. probe is exempt from this comparison alone (the
+    release fence asks the running tool's own lane command about the
+    outgoing release's instance); its other checks stay.
 
     Release mode: a `release.json` at the command's root (a materialized
     release). There check, start, stop and rebuild-state use the two tree
@@ -67,8 +88,7 @@
             in the foreground of THIS terminal (no service, no detached
             process) until it is ended, and returns its exit code. Two ways
             end an instance: Ctrl+C in this terminal (or closing it), or the
-            stop verb from another terminal. -Config defaults to the machine
-            file.
+            stop verb from another terminal.
 
     The instance is named by -Instance <id>, or selected by -Port <n>
     (positional after the verb): the one entry under `instances` in -Config
@@ -77,8 +97,8 @@
     Observer port is Os + 820, but it never reads the machine file. No entry,
     or more than one, with that port is a refusal naming the port. start, stop
     and rebuild-state take exactly one of the two, and so does check.
-    -Config may also follow the port positionally (MainHost passes it so when
-    its paths.machine_config_dir is set); an empty -Config is the default.
+    -Config may also follow the port positionally (MainHost passes it so,
+    or '' when its paths.machine_config_dir is unset: a refusal, see above).
 
     stop    Never builds; the same refusals as start. Then runs
 
@@ -107,7 +127,8 @@
 
     probe   Starts nothing, builds nothing, signals nothing, writes nothing
             (the release fence's absence proof). The same
-            instance selection and refusals as start, then one answer:
+            instance selection and refusals as start but the ownership check
+            (an instance of another tree may be asked), then one answer:
               exit 0  running: the instance's control pipe answered `status`
                       (so also an Observer without its listener), or no pipe
                       but its stop event exists (starting or shutting down);
@@ -120,27 +141,28 @@
             own name for it (FNV-1a 64 of the canonical state directory).
 
     Exit codes: 0 success (check; start, stop, rebuild-state: the Observer's
-    own code), 1 build or tool failure, 2 refused (missing or conflicting
-    instance argument, no or several instances with the given port, an
-    unreadable machine file, missing binary, receipt or hash mismatch, or
+    own code), 1 build or tool failure, 2 refused (no machine file, missing or
+    conflicting instance argument, no or several instances with the given
+    port, an unreadable machine file, an instance of another tree, missing
+    binary, receipt or hash mismatch, or
     PowerShell older than 7.1: every verb needs
     the .NET 5 SHA256.HashData of the lane key, and the refusal names the
     required and the found version).
 
 .EXAMPLE
-    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build
+    pwsh -NoProfile -File <lane root>\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -Config <machine-config>\observer.local.json
 
 .EXAMPLE
-    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 start -Instance lane-1
+    pwsh -NoProfile -File <lane root>\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 start -Instance lane-1 -Config <machine-config>\observer.local.json
 
 .EXAMPLE
-    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 stop -Instance lane-1
+    pwsh -NoProfile -File <lane root>\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 stop -Instance lane-1 -Config <machine-config>\observer.local.json
 
 .EXAMPLE
-    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 rebuild-state -Instance lane-1
+    pwsh -NoProfile -File <lane root>\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 rebuild-state -Instance lane-1 -Config <machine-config>\observer.local.json
 
 .EXAMPLE
-    pwsh -NoProfile -File D:\Gepetto_Os\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 stop 18900
+    pwsh -NoProfile -File <lane root>\Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 stop 18900 <machine-config>\observer.local.json
 #>
 [CmdletBinding()]
 param(
@@ -157,7 +179,8 @@ param(
 
     # Also positional after the port, for the same quoting reason: MainHost
     # passes its paths.machine_config_dir file there, or '' when that is
-    # unset. Not given and '' are the same: the default is set below.
+    # unset. Not given and '' are the same: no machine file (refused below,
+    # except by the release build form, which never needs one).
     [Parameter(Position = 2)]
     [string]$Config,
 
@@ -167,10 +190,6 @@ param(
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
-# The default machine file, for -Config not given or given as ''.
-if ([string]::IsNullOrEmpty($Config)) {
-    $Config = 'D:\Gepetto_Local\machine-config\observer.local.json'
-}
 # Read here: inside a function $PSBoundParameters is that function's own.
 $PORT_GIVEN = $PSBoundParameters.ContainsKey('Port')
 $RELEASE_COMMIT_GIVEN = $PSBoundParameters.ContainsKey('ReleaseCommit')
@@ -186,6 +205,14 @@ $MIN_POWERSHELL = [version]'7.1'
 if ($PSVersionTable.PSVersion -lt $MIN_POWERSHELL) {
     Write-Host ("[BLOCKED] Invoke-Observer.ps1 needs PowerShell $MIN_POWERSHELL or later (pwsh); " +
         "this is $($PSVersionTable.PSEdition) PowerShell $($PSVersionTable.PSVersion)") -ForegroundColor Red
+    exit 2
+}
+
+# F203-02: there is no default machine file. Every verb but the release build
+# form needs one by name; that form reads none and derives no path from it.
+if ([string]::IsNullOrEmpty($Config) -and -not $RELEASE_COMMIT_GIVEN) {
+    Write-Host ("[BLOCKED] no machine file: name -Config <machine-config>\observer.local.json " +
+        "(MainHost and the release tools take it from paths.machine_config_dir)") -ForegroundColor Red
     exit 2
 }
 
@@ -222,11 +249,16 @@ $isRelease = Test-Path -LiteralPath $manifestPath -PathType Leaf
 # The machine-local root is the one source that also locates the machine file:
 # -Config is <machine-local root>\machine-config\observer.local.json. A lane
 # keeps its Observer there (BL-194 B0-E: nothing under a temporary directory).
-# The release build form keeps its own disposable target, which it removes.
+# The release build form keeps its own disposable target, which it removes,
+# and never resolves -Config, given or not.
 $MACHINE_CONFIG_DIR = 'machine-config'
 $OBSERVER_DIR = 'epoptis-observer'
-$configDir = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($Config))
-$machineRoot = [System.IO.Path]::GetDirectoryName($configDir)
+$configDir = $null
+$machineRoot = $null
+if (-not $RELEASE_COMMIT_GIVEN) {
+    $configDir = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($Config))
+    $machineRoot = [System.IO.Path]::GetDirectoryName($configDir)
+}
 $laneDir = if ($machineRoot) { Join-Path $machineRoot "$OBSERVER_DIR\$laneKey" } else { $null }
 $laneBinDir = if ($laneDir) { Join-Path $laneDir 'bin' } else { $null }
 $targetDir = if ($RELEASE_COMMIT_GIVEN) {
@@ -492,11 +524,69 @@ function Resolve-Instance {
     return $matched[0]
 }
 
-# The checks check, start, stop and rebuild-state share: an instance, and the binary
-# that the receipt of the last build names, built from this lane's Cargo.lock.
-# Returns the receipt.
+# A directory as the file system finally names it (GetFinalPathNameByHandle,
+# junctions and other links followed), without the `\\?\` prefix. Throws when
+# it cannot be opened.
+function Get-PhysicalPath([string]$Path) {
+    if (-not ('EpoptisStopEventProbe' -as [type])) { Add-Type -TypeDefinition $STOP_EVENT_PROBE -Language CSharp }
+    $final = [EpoptisStopEventProbe]::Canonical($Path)
+    if ($final.StartsWith('\\?\UNC\', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $final = '\\' + $final.Substring(8)
+    } elseif ($final.StartsWith('\\?\')) {
+        $final = $final.Substring(4)
+    }
+    return $final.TrimEnd('\')
+}
+
+# F203-02: check, start, stop and rebuild-state act only on an instance of this
+# code tree. The instance's launcher_root (the root whose Dependency Reporter
+# it collects, a lane root or a production `current`) and this tree (three
+# levels above $PSScriptRoot, never the working directory) must be the same
+# directory once both are resolved physically, so production passes through
+# its `current` junction. Read-only; it runs before the binary is touched.
+function Assert-OwnInstance {
+    $unchanged = 'nothing was changed'
+    try {
+        $machine = Get-Content -LiteralPath $Config -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+    } catch {
+        Write-Refusal "instance ${Instance}: machine file $Config is not readable JSON ($($_.Exception.Message)); $unchanged"
+    }
+    $instances = if ($machine -is [System.Collections.IDictionary]) { $machine['instances'] } else { $null }
+    $entry = if ($instances -is [System.Collections.IDictionary] -and $instances.Contains($Instance)) {
+        $instances[$Instance]
+    } else { $null }
+    if ($entry -isnot [System.Collections.IDictionary]) {
+        Write-Refusal "instance $Instance is not an entry of instances in $Config, so it names no launcher_root; $unchanged"
+    }
+    $launcherRoot = if ($entry.Contains('launcher_root')) { $entry['launcher_root'] } else { $null }
+    if ($launcherRoot -isnot [string] -or -not [System.IO.Path]::IsPathFullyQualified($launcherRoot)) {
+        $shown = if ($null -eq $launcherRoot) { 'missing' } else { "'$launcherRoot' is not a fully qualified path" }
+        Write-Refusal "instance $Instance has no valid launcher_root in $Config ($shown); $unchanged"
+    }
+    try {
+        $physicalLauncher = Get-PhysicalPath $launcherRoot
+    } catch {
+        Write-Refusal "instance ${Instance}: its launcher_root $launcherRoot cannot be resolved ($($_.Exception.Message)); $unchanged"
+    }
+    try {
+        $physicalTree = Get-PhysicalPath $laneRoot
+    } catch {
+        Write-Refusal "instance ${Instance}: this tree $laneRoot cannot be resolved ($($_.Exception.Message)); $unchanged"
+    }
+    if (-not [string]::Equals($physicalLauncher, $physicalTree, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Refusal "instance $Instance belongs to $launcherRoot, not to this tree $laneRoot; $unchanged"
+    }
+}
+
+# The checks check, start, stop, rebuild-state and probe share: an instance (of
+# this tree, except for probe), and the binary that the receipt of the last
+# build names, built from this lane's Cargo.lock. Returns the receipt.
 function Assert-BuiltObserver {
     $script:Instance = Resolve-Instance
+    # probe alone may ask about another tree's instance: the release fence
+    # proves an outgoing release's Observer absent with the running tool's own
+    # lane command, and probe starts, signals and writes nothing.
+    if ($Verb -ne 'probe') { Assert-OwnInstance }
     if (-not (Test-Path -LiteralPath $binaryPath -PathType Leaf)) {
         Write-Refusal "no binary at $binaryPath; $rebuildHint"
     }
@@ -585,7 +675,8 @@ function Invoke-Check {
 # gives it (`epoptis-observer` stop.rs: `Local\epoptis-observer-stop-` + the
 # 16-hex FNV-1a 64 of the canonical, lowercased state directory, the hash
 # of state/lock.rs). The canonical form is what Rust's fs::canonicalize
-# returns on Windows: GetFinalPathNameByHandle, `\\?\` prefix included.
+# returns on Windows: GetFinalPathNameByHandle, `\\?\` prefix included. The
+# same Canonical serves the instance ownership check (Get-PhysicalPath).
 $STOP_EVENT_PROBE = @'
 using System;
 using System.Runtime.InteropServices;

@@ -141,11 +141,11 @@ Framing: each element contributes an 8-byte big-endian length before its bytes, 
 ## Deploy channel (Golden Path: `Core/Runbook.md`, production operator shell)
 Device mutation (`deploy`, `deploy-profiles`, `bootstrap`) runs **only from the production operator
 shell** — the release interpreter of the active CURRENT with the instance dir, defined once in
-`Core/Runbook.md` §Golden Path: Production operator shell (`$GP` = `D:\Gepetto_Prod\current\.venv\Scripts\python.exe`,
+`Core/Runbook.md` §Golden Path: Production operator shell (`$GP` = `<ProdRoot>\current\.venv\Scripts\python.exe`,
 cwd outside every worktree). From any other root (a dev lane, a rehearsal or a materialized but
 inactive release) these three refuse `NOT_PRODUCTION_ROOT`, exit 3, before the binding is read
 (below). `generate` and `build` touch no device: in the production shell they read the productive
-Registry (`D:\Gepetto_State\registry`) and write to `D:\Gepetto_State\dist`; in a lane they read
+Registry (`<StateRoot>\registry`) and write to `<StateRoot>\dist`; in a lane they read
 the lane's dev Registry and write to `<lane root>\Gepetto\var\data\dist`.
 ```powershell
 # production operator shell (Core/Runbook.md) -- $GP, GEPETTO_INSTANCE_DIR, PYTHONPATH, cwd set there
@@ -155,9 +155,9 @@ the lane's dev Registry and write to `<lane root>\Gepetto\var\data\dist`.
 & $GP -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle <path>
 curl http://192.168.50.151:8000/info
 ```
-- **Audit triad (productive deploy):** code origin = `D:\Gepetto_Prod\current` (`& $GP -c "import Gepetto;print(Gepetto.__file__)"`
+- **Audit triad (productive deploy):** code origin = `<ProdRoot>\current` (`& $GP -c "import Gepetto;print(Gepetto.__file__)"`
   names the release, never a worktree) · mutation destination = the device named by the binding in
-  `D:\Gepetto_State\deployment_targets.yaml` · binding verified = `& $GP -m Gepetto.persistence release-identity`
+  `<StateRoot>\deployment_targets.yaml` · binding verified = `& $GP -m Gepetto.persistence release-identity`
   ends `production=True`; anything else and the deploy refuses by itself.
 - **Host-side invocation:** the canonical form is the direct interpreter call above.
   `uv run` is not part of the host path — `--locked` silently resyncs the `.venv`,
@@ -168,7 +168,7 @@ curl http://192.168.50.151:8000/info
   device can still affect productive workloads. Lane ports (18xxx/28xxx) separate MainHost
   services, never the device.
 - **Bundle kinds:** `--kind full` = `agent/` + `profiles/` + activation tooling. `--kind profiles` = `profiles/` + activation tooling only — no agent payload, no agent version, `release_id` is `None`. Both carry the same `profile_bundle_id` for the same release. `--profiles-dir` and `--client-id` are required for both; `--target-type` only for `full`. An unrecognised file in the release dir refuses the build rather than being dropped. Flat release → `profiles/specs/` (`*.yaml` except `*.llmargs.yaml`) + `profiles/scripts/` (`*.sh` + `*.llmargs.yaml`); a TensorRT entry names its config in `ProfileEntry.config`.
-- **Bundle output:** `--output` defaults to `<data_dir>\dist\bundle-<release_id>.tar.gz`, or `profiles-<client_id>-<profile_bundle_id[:12]>.tar.gz` for a profiles bundle (`build.py::_dist_dir` → `persistence.state_root.dist_dir()`): production `D:\Gepetto_State\dist`, a dev lane `<lane root>\Gepetto\var\data\dist` (gitignored). Never inside a sealed release; `*.tar.gz` is ignored too for explicit outputs elsewhere.
+- **Bundle output:** `--output` defaults to `<data_dir>\dist\bundle-<release_id>.tar.gz`, or `profiles-<client_id>-<profile_bundle_id[:12]>.tar.gz` for a profiles bundle (`build.py::_dist_dir` → `persistence.state_root.dist_dir()`): production `<StateRoot>\dist`, a dev lane `<lane root>\Gepetto\var\data\dist` (gitignored). Never inside a sealed release; `*.tar.gz` is ignored too for explicit outputs elsewhere.
 - **Source provenance:** every bundle built from a git checkout records `source` in `release-manifest.json` — `branch`, full `commit`, `dirty`, `built_at` (UTC ISO). **Final deploys originate from verified `master`.** A build from a feature branch is a TEST deploy and is self-identifying through that block; a dirty worktree is allowed but sets `dirty=true` and prints a WARN. The field is additive-optional: a bundle without `source` stays valid, and a build where git provenance cannot be read (not a checkout, or the 30 s git read timed out) omits the block with a WARN rather than failing.
 - **`~/.gepetto-deploy` is a machine-wide singleton** on the device: one deploy at a time, `SERIAL_GLOBAL`. The staging directory is shared and is wiped and re-unpacked by every deploy, so two overlapping deploys would delete each other's staged bundle mid-flight.
 - **MainHost single-flight per target device.** `deploy/single_flight.py` serialises the whole dangerous sequence. Key = `<ssh_user>@<host>` — the account whose home holds the staging directory, because that account and nothing else determines which directory is contended; `device_id` would let two bindings for one host take two locks and still race. Lock file: `<active state root>/deploy-locks/<key>.<sha256[:12]>.lock`, on the state root so two worktrees of one repository contend on ONE file.

@@ -12,7 +12,7 @@ copy contract content into it.
 
 ## Canonical executor contract — READ IT FIRST
 
-    D:\Gepetto_PM\master.md §3
+    <GEPETTO_PM_HOME>\master.md §3
 
 Read §3 at the start of every executor session together with the current WO.
 Read §6 only when required by the WO's declared evidence or gates.
@@ -20,7 +20,9 @@ Do not bootstrap-read BL concepts, backlog, prior WOs, mailbox, or history.
 
 ## PM truth
 
-    GEPETTO_PM_HOME=D:\Gepetto_PM
+GEPETTO_PM_HOME is machine-local and not recorded in this repo. The current WO
+names it, and so does the untracked workspace pointer in the parent folder of
+this worktree (`..\CLAUDE.md`).
 
 Governing documents (master.md, BacklogMaster.md, concepts, architecture,
 contracts) live there and are **not** tracked in this repo. Never derive a PM

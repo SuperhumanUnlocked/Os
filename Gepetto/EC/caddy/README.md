@@ -30,7 +30,7 @@ All variables **must** be set before starting Caddy. The Bootstrap campaign (`Ge
 
 **Ports per instance.** The examples are the defaults of `config/runtime.json`, which production
 uses: Caddy 8080, Access 8100, Router 8000, M2 8200 (WorkerBee 8300, not behind Caddy) — set in
-`D:\Gepetto_Prod\instance\runtime.local.json`. Dev lanes override all five in
+`<ProdRoot>\instance\runtime.local.json`. Dev lanes override all five in
 `<lane root>\Gepetto\config\runtime.local.json`: Lane 1 18080/18100/18000/18200/18300, Lane 2
 28080/28100/28000/28200/28300. The campaign exports the executing instance's values; nothing in the
 Caddyfile names a port. Lane ports separate MainHost listeners only, never the shared Spark device.
@@ -78,9 +78,9 @@ this section, and the Epoptis `caddy` row together.
 
 **A release carries its own Caddy.** `tools/release/materialize.ps1` (step 6) places the binary
 pinned by `tools/release/caddy.lock` (`version`, `zip_sha256`, `exe_sha256`; download cached under
-`D:\Gepetto_Prod\tools\cache\`) at `releases\<tag>\Gepetto\EC\caddy\runtime\caddy.exe`, verified, and
+`<ProdRoot>\tools\cache\`) at `releases\<tag>\Gepetto\EC\caddy\runtime\caddy.exe`, verified, and
 records it in `release.json` `caddy {version, sha256}` (v1.0.0: 2.11.4, `5cb9ab71…`). Production
-runs that copy from the sealed release (`D:\Gepetto_State\log\bootstrap\panes\pane-caddy.ps1`:
+runs that copy from the sealed release (`<StateRoot>\log\bootstrap\panes\pane-caddy.ps1`:
 `releases\v1.0.0\Gepetto\EC\caddy\runtime\caddy.exe run --config releases\v1.0.0\Gepetto\EC\caddy\Caddyfile`);
 neither `setup.ps1` nor winget ever touches a release.
 
@@ -133,7 +133,7 @@ certutil -hashfile runtime\caddy.exe SHA256
 Caddy is started, stopped and supervised as part of the MainHost lifecycle — never on its own:
 
 ```powershell
-D:\Gepetto_Prod\gepetto.cmd start           # production (forwarder -> current\Gepetto\bin\gepetto.cmd); also: status | stop | restart
+<ProdRoot>\gepetto.cmd start           # production (forwarder -> current\Gepetto\bin\gepetto.cmd); also: status | stop | restart
 <lane root>\Gepetto\bin\gepetto.cmd start   # a dev lane, on its own ports
 ```
 

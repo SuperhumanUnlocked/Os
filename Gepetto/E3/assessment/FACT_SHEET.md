@@ -1040,7 +1040,7 @@ The summary carries no EC projection: placement is operator input at adoption, s
 
 | Item | Value |
 |---|---|
-| Canonical DB | `<data_dir>\assessment\assessment.db` on the configured state root: productive `D:\Gepetto_State\assessment\assessment.db`, a dev lane `<BundleRoot>\var\data\assessment\assessment.db`. Its `-wal`/`-shm`, `snapshots\` and recovery leftovers sit beside it; never inside a release or a tracked tree. |
+| Canonical DB | `<data_dir>\assessment\assessment.db` on the configured state root: productive `<StateRoot>\assessment\assessment.db`, a dev lane `<BundleRoot>\var\data\assessment\assessment.db`. Its `-wal`/`-shm`, `snapshots\` and recovery leftovers sit beside it; never inside a release or a tracked tree. |
 | Where the path is known | `DEFAULT_DB_REGISTRY["assessment"].db_path`, read through `assessment_db_cli.canonical_db_path()` (lazy; `CANONICAL_DB_PATH` is the PEP 562 alias, pinned equal by `tests/test_assessment_db.py`). Every `assessment_db` entry takes `db_path` as a required argument with no default. |
 | Schema | `migrations/NNN_*.sql` (001-007), tracked, applied by `Gepetto.persistence.runner.MigrationRunner` |
 
@@ -1087,7 +1087,7 @@ Every command accepts `--db PATH` before or after the command (default: the cano
 
 ### `qualify --subject` file
 
-Operator inputs live outside the repository, by convention under `D:\Gepetto_State\assessment\inputs\<bl>\` (runs under `D:\Gepetto_State\assessment\runs\<bl>\`). Productive runs are authorized under the PL GO of 2026-10-18, subject to release-source and operator controls (§8f). A value the pretest phase still has to decide reads `TO_BIND` in a candidate Subject file; such a file states `frozen_confirmation`/`calibration_completed` `false`, so `qualify` refuses it until it is bound. vLLM validates `thinking_token_budget` per request and refuses anything but a non-negative integer or `-1` (unlimited) with HTTP 400, so a literal placeholder is a request error, never a default. Thinking defaults set server-side belong in `effective_launch_parameters.default_chat_template_kwargs` (a structured launch parameter, §8c).
+Operator inputs live outside the repository, by convention under `<StateRoot>\assessment\inputs\<bl>\` (runs under `<StateRoot>\assessment\runs\<bl>\`). Productive runs are authorized under the PL GO of 2026-10-18, subject to release-source and operator controls (§8f). A value the pretest phase still has to decide reads `TO_BIND` in a candidate Subject file; such a file states `frozen_confirmation`/`calibration_completed` `false`, so `qualify` refuses it until it is bound. vLLM validates `thinking_token_budget` per request and refuses anything but a non-negative integer or `-1` (unlimited) with HTTP 400, so a literal placeholder is a request error, never a default. Thinking defaults set server-side belong in `effective_launch_parameters.default_chat_template_kwargs` (a structured launch parameter, §8c).
 
 One JSON object with closed keys. It holds no secrets: the endpoint API key comes only from the environment variable named by `--api-key-env`.
 
@@ -1560,11 +1560,11 @@ Self-judging: `assessed` (an `AssessedSubject(model_ids, endpoint=None)`) is a r
 **Production form.** From an operator shell, not an MCP session. The interpreter is the active release's own Assessment venv, which the materializer syncs `--no-dev` into every release (`tools/release/README.md`, step 5b). The package code comes from the same release through `PYTHONPATH`:
 
 ```powershell
-$env:PYTHONPATH = 'D:\Gepetto_Prod\current'
-$env:GEPETTO_INSTANCE_DIR = 'D:\Gepetto_Prod\instance'
+$env:PYTHONPATH = '<ProdRoot>\current'   # <ProdRoot>: set per machine
+$env:GEPETTO_INSTANCE_DIR = '<ProdRoot>\instance'   # <ProdRoot>: set per machine
 $env:PYTHONDONTWRITEBYTECODE = '1'
 Set-Location $env:TEMP     # a neutral cwd: it precedes PYTHONPATH on the import path
-D:\Gepetto_Prod\current\Gepetto\E3\assessment\.venv\Scripts\python.exe -m Gepetto.E3.assessment.assessment_db_cli <command> ...
+<ProdRoot>\current\Gepetto\E3\assessment\.venv\Scripts\python.exe -m Gepetto.E3.assessment.assessment_db_cli <command> ...
 ```
 
 `Gepetto` is not installed in that venv (§12), so `PYTHONPATH` is the only source of package code. No bytecode may be written (`PYTHONDONTWRITEBYTECODE=1` or `-B`). Any other interpreter is refused with `UNSAFE_INTERPRETER`, every lane's venv included, even one holding the same packages. A lane's lock moving ahead never affects a release, whose venv carries its own lock. Releases without an Assessment venv (v1.1.0 and earlier) run their own sealed check.

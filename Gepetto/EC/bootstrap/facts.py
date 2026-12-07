@@ -349,8 +349,8 @@ EPOPTIS_PORT_OFFSET: int = 820
 # pathlib: this module stays free of OS access (test_plan purity guard).
 EPOPTIS_LANE_COMMAND: str = r"Epoptis\dependency_reporting\Invoke-Observer.ps1"
 # The Observer's machine file inside the optional `paths.machine_config_dir`
-# (BL-203). The lane command's own default is the same name in its default
-# directory, and it reads an empty third argument as "not given".
+# (BL-203). The lane command has no default machine file (F203-02): an empty
+# third argument is "not given", which it refuses for every verb used here.
 EPOPTIS_MACHINE_FILE: str = "observer.local.json"
 
 
@@ -363,8 +363,10 @@ def with_derived_keys(context: Mapping[str, Any]) -> dict[str, Any]:
     `port` and `lane_command` are omitted only when their source is missing
     (`services.caddy.port`, `_bundle_root`), which loader output always
     carries. `machine_file` is always present: the Observer's machine file
-    under a set `paths.machine_config_dir`, else "" (unset), which the lane
-    command treats as not given, so its own default applies unchanged.
+    under a set `paths.machine_config_dir`, else "" (unset). The lane command
+    refuses "" (it has no default, F203-02): with the key unset the start
+    check refuses, so the optional Observer is skipped, and its stop command
+    refuses as well.
     """
     resolved = dict(context)
     derived: dict[str, Any] = {}
@@ -510,11 +512,12 @@ SERVICE_FACTS: tuple[ServiceFact, ...] = (
             # Positional port and machine file: the pane script quotes every
             # argument, and a quoted '-Port' would reach PowerShell as a
             # value. The machine file is "" unless `paths.machine_config_dir`
-            # is set; the lane command reads "" as its own default.
+            # is set; the lane command refuses "" (no default machine file).
             args=("start", "{_epoptis.port}", "{_epoptis.machine_file}"),
             owner_signature="epoptis-observer.exe",
-            # No instance entry, no binary, a refused receipt: known before
-            # start, so the campaign skips the pane instead of timing out.
+            # No machine file, no instance entry, an instance of another code
+            # tree, no binary, a refused receipt: known before start, so the
+            # campaign skips the pane instead of timing out.
             start_check=(
                 "{_epoptis.lane_command}", "check", "{_epoptis.port}", "{_epoptis.machine_file}",
             ),

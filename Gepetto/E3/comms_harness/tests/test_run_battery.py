@@ -1,23 +1,22 @@
 """Tests for the battery runner.
 
 Nothing here touches the network, a service, a model, or the production scratch
-directory — every filesystem test runs against tmp_path. The one test that reads
-outside the repo is the verbatim check against the PM battery doc; it skips when
-that doc is absent (another machine, a fresh clone) rather than failing, because
-the doc is PM truth and deliberately not tracked here.
+directory — every filesystem test runs against tmp_path. battery.json is the one
+binding source of the battery: nothing here reads outside the repo.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
-import re
 from pathlib import Path
 
 import pytest
 
 from Gepetto.E3.comms_harness import run_battery as rb
 
-PM_BATTERY_DOC = Path(r"D:\Gepetto_PM\BL-123_Battery_and_Rubric.md")
+#: A PM home on the repo's drive; coverage and substitution need no real directory.
+PM_HOME = Path(rb.REPO_ROOT.anchor) / "PM_Home"
 
 
 @pytest.fixture(scope="module")
@@ -43,14 +42,11 @@ class TestBatteryFile:
             assert band["min"] <= band["max"]
             assert band["display"]
 
-    def test_header_names_the_source_doc_and_version(self, battery: dict) -> None:
-        header = battery["header"]
-        assert header["source_doc"].endswith("BL-123_Battery_and_Rubric.md")
-        assert header["source_section"].startswith("2.")
-        assert header["source_doc_version_header"]
-        assert header["source_doc_sha256"]
+    def test_header_carries_the_files_own_version(self, battery: dict) -> None:
+        # Campaign provenance records this version beside the file's sha256.
+        assert battery["header"]["battery_version"] == 2
 
-    def test_placeholders_appear_only_where_the_doc_puts_them(
+    def test_placeholders_appear_only_where_the_battery_puts_them(
         self, battery: dict
     ) -> None:
         by_id = {t["id"]: t["prompt"] for t in battery["tasks"]}
@@ -62,6 +58,12 @@ class TestBatteryFile:
             assert "{SCRATCH}" in by_id[task_id]
         for task_id in ("B5", "B6", "B7"):
             assert "{REPO}" in by_id[task_id]
+        # The root placeholders: B1 the PM home, B2 the lane root, nowhere else.
+        assert by_id["B1"] == "read <GEPETTO_PM_HOME>\\master.md and summarize"
+        assert by_id["B2"].endswith(" of <LaneRoot>\\Gepetto\\EC\\workerbee\\worker_loop.py")
+        for task_id, prompt in by_id.items():
+            if task_id not in ("B1", "B2"):
+                assert "<" not in prompt, task_id
 
     def test_expected_call_total_matches_the_concept_band(self, battery: dict) -> None:
         # Concept §5 gives the battery-wide efficient path as "Σ expected band
@@ -72,80 +74,58 @@ class TestBatteryFile:
         assert (lo, hi) == (19, 22)
 
 
-class TestPromptsAreVerbatim:
-    """The prompts must be the PM doc's bytes, not a paraphrase."""
-
-    def _doc_prompts(self) -> dict[str, str]:
-        text = PM_BATTERY_DOC.read_text(encoding="utf-8")
-        prompts: dict[str, str] = {}
-        for line in text.splitlines():
-            if not line.startswith("| B"):
-                continue
-            cells = [c.strip() for c in line.split("|")]
-            task_id = cells[1]
-            if not re.fullmatch(r"B\d+", task_id):
-                continue
-            cell = cells[2]
-            # The cell is a quoted prompt, optionally followed by a note:
-            #   "prompt text" (file contains 'alpha' twice)
-            match = re.match(r'^"(.*?)"(?:\s*\(.*\))?$', cell)
-            assert match, f"{task_id}: prompt cell not in the expected quoted form: {cell}"
-            prompts[task_id] = match.group(1)
-        return prompts
-
-    @pytest.mark.skipif(
-        not PM_BATTERY_DOC.exists(), reason="PM battery doc not present on this machine"
-    )
-    def test_all_twelve_prompts_match_the_pm_doc(self, battery: dict) -> None:
-        doc = self._doc_prompts()
-        assert len(doc) == 12, f"parsed {len(doc)} prompts from the PM doc"
-        ours = {t["id"]: t["prompt"] for t in battery["tasks"]}
-        assert ours == doc
-
-    @pytest.mark.skipif(
-        not PM_BATTERY_DOC.exists(), reason="PM battery doc not present on this machine"
-    )
-    def test_recorded_sha256_matches_the_doc_on_disk(self, battery: dict) -> None:
-        import hashlib
-
-        actual = hashlib.sha256(PM_BATTERY_DOC.read_bytes()).hexdigest()
-        assert battery["header"]["source_doc_sha256"] == actual, (
-            "the PM battery doc changed — re-verify the prompts and update the "
-            "recorded sha256"
-        )
-
-
 # ============================================================================
 # Root coverage + substitution
 # ============================================================================
 
 
 class TestRootCoverage:
+    REQUIRED = rb.required_coverage(rb.root_values(PM_HOME))
+
     def test_drive_root_covers_both_trees(self) -> None:
-        rb.check_root_coverage(Path(rb.REPO_ROOT.anchor))
+        rb.check_root_coverage(Path(rb.REPO_ROOT.anchor), self.REQUIRED)
 
     def test_case_is_irrelevant(self) -> None:
         upper_root = Path(str(rb.REPO_ROOT).upper())
         lower_target = Path(str(rb.REPO_ROOT / "Gepetto").lower())
         assert rb.root_covers(upper_root, lower_target)
 
-    def test_required_coverage_follows_live_repo_root(self) -> None:
-        assert rb.REQUIRED_COVERAGE[0] == rb.REPO_ROOT
-        assert rb.REQUIRED_COVERAGE[1] == Path(r"D:\Gepetto_PM")
+    def test_required_coverage_is_the_substituted_roots(self) -> None:
+        assert self.REQUIRED == (rb.REPO_ROOT, PM_HOME)
 
-    def test_repo_root_does_not_cover_gepetto_pm(self) -> None:
+    def test_repo_root_does_not_cover_the_pm_home(self) -> None:
         # The realistic near-miss: a root scoped to the repo makes B1 unsolvable.
         with pytest.raises(rb.PreconditionFailed, match="battery targets outside root"):
-            rb.check_root_coverage(rb.REPO_ROOT)
+            rb.check_root_coverage(rb.REPO_ROOT, self.REQUIRED)
 
     def test_unrelated_root_aborts(self) -> None:
         with pytest.raises(rb.PreconditionFailed, match="battery targets outside root"):
-            rb.check_root_coverage(Path(r"D:\Somewhere_Else"))
+            rb.check_root_coverage(Path(rb.REPO_ROOT.anchor) / "Somewhere_Else", self.REQUIRED)
 
     def test_abort_message_names_the_uncovered_tree(self) -> None:
         with pytest.raises(rb.PreconditionFailed) as excinfo:
-            rb.check_root_coverage(rb.REPO_ROOT)
-        assert "Gepetto_PM" in str(excinfo.value)
+            rb.check_root_coverage(rb.REPO_ROOT, self.REQUIRED)
+        assert str(PM_HOME) in str(excinfo.value)
+
+    @pytest.mark.parametrize("value", [None, "", "  ", "relative\\pm", "missing"])
+    def test_the_pm_home_must_be_an_existing_absolute_directory(self, value, tmp_path) -> None:
+        given = str(tmp_path / "absent") if value == "missing" else value
+        with pytest.raises(rb.PreconditionFailed, match="PM home given|not an existing absolute directory"):
+            rb.resolve_pm_home(given)
+
+    def test_an_existing_absolute_pm_home_is_taken_normalized(self, tmp_path) -> None:
+        assert rb.resolve_pm_home(str(tmp_path)) == tmp_path
+        (tmp_path / "sub").mkdir()
+        assert str(rb.resolve_pm_home(f"{tmp_path}\\sub\\..")) == str(tmp_path)
+
+    def test_without_a_pm_home_the_battery_aborts_before_any_service_call(
+        self, monkeypatch, capsys
+    ) -> None:
+        called = []
+        monkeypatch.setattr(rb, "check_s2_reachable", lambda *_a: called.append("s2"))
+        assert rb.main(["--model", "vllm-x"]) == 2
+        assert "ABORT — no PM home given" in capsys.readouterr().err
+        assert called == []
 
 
 class TestSubstitution:
@@ -188,13 +168,23 @@ class TestSubstitution:
 
     def test_no_placeholder_survives_substitution_anywhere(self, battery: dict) -> None:
         values = rb.placeholder_values(Path(rb.REPO_ROOT.anchor))
+        roots = rb.root_values(PM_HOME)
         for task in battery["tasks"]:
-            out = rb.substitute(task["prompt"], values)
+            out = rb.substitute(rb.substitute_roots(task["prompt"], roots), values)
             assert "{" not in out and "}" not in out
+            assert rb.LANE_ROOT_TOKEN not in out and rb.PM_HOME_TOKEN not in out
+
+    def test_the_root_placeholders_become_absolute_paths(self, battery: dict) -> None:
+        roots = rb.root_values(PM_HOME)
+        by_id = {t["id"]: rb.substitute_roots(t["prompt"], roots) for t in battery["tasks"]}
+        assert by_id["B1"] == f"read {PM_HOME}\\master.md and summarize"
+        b2_target = by_id["B2"].split(" of ", 1)[1]
+        assert Path(b2_target).is_absolute() and Path(b2_target).is_file()
+        assert Path(b2_target) == rb.REPO_ROOT / "Gepetto" / "EC" / "workerbee" / "worker_loop.py"
 
     def test_relative_to_root_rejects_a_target_outside_the_root(self) -> None:
         with pytest.raises(ValueError, match="not under"):
-            rb.relative_to_root(Path(r"D:\Gepetto_PM"), rb.REPO_ROOT)
+            rb.relative_to_root(PM_HOME, rb.REPO_ROOT)
 
 
 # ============================================================================
@@ -285,7 +275,7 @@ CANNED_WORKER_RESPONSE = {
 
 TASK_B1 = {
     "id": "B1",
-    "prompt": "read d:\\Gepetto_PM\\master.md and summarize",
+    "prompt": "read <GEPETTO_PM_HOME>\\master.md and summarize",
     "expected_calls": {"min": 1, "max": 1, "display": "1"},
 }
 
@@ -426,34 +416,50 @@ class TestProductiveRefusal:
     def test_the_battery_aborts_on_a_refused_governance_store(self, tmp_path, monkeypatch, capsys):
         _marked_governance(tmp_path, monkeypatch)
         monkeypatch.setattr(rb, "check_s2_reachable", lambda *_a: None)
-        assert rb.main(["--model", "vllm-x"]) == 2
+        assert rb.main(["--model", "vllm-x", "--pm-home", str(tmp_path)]) == 2
         assert "ABORT — REFUSED | NOT_PRODUCTION_ROOT | " in capsys.readouterr().err
 
-    def _campaign(self, tmp_path, monkeypatch, answers):
+    def _campaign(self, tmp_path, monkeypatch, answers, sent=None):
         stopped = []
         monkeypatch.setattr(rb, "CAMPAIGN_ROOT", tmp_path / "campaigns")
         monkeypatch.setattr(rb, "check_s2_reachable", lambda *_a: None)
         monkeypatch.setattr(rb, "check_write_grant", lambda *_a, **_k: None)
         monkeypatch.setattr(rb, "governance_workspace_root", lambda _c: str(rb.REPO_ROOT.parent))
-        monkeypatch.setattr(rb, "check_root_coverage", lambda _r: None)
+        monkeypatch.setattr(rb, "check_root_coverage", lambda *_a: None)
         monkeypatch.setattr(rb, "resolve_profile", lambda *_a: {"runtime": "vllm", "model_name": "m"})
         monkeypatch.setattr(rb, "load_model", lambda *_a: {"active_profile_id": "vllm-x"})
         monkeypatch.setattr(rb, "rebuild_scratch", lambda *_a: None)
         monkeypatch.setattr(rb, "stop_model", lambda *_a: stopped.append(True))
         replies = iter(answers)
-        monkeypatch.setattr(rb, "execute_task", lambda *_a, **_k: next(replies))
+
+        def execute(prompt, *_a, **_k):
+            if sent is not None:
+                sent.append(prompt)
+            return next(replies)
+
+        monkeypatch.setattr(rb, "execute_task", execute)
         return stopped
 
     def test_a_productive_503_from_m2_fails_the_battery_with_its_code(self, tmp_path, monkeypatch):
         refused = ({"code": "STORE_MISSING", "detail": "x/access.db absent"}, "c", 503)
         stopped = self._campaign(tmp_path, monkeypatch, [refused] * 12)
         with pytest.raises(rb.ProductiveRefusal) as exc:
-            rb.run_campaign("vllm-x", "baseline")
+            rb.run_campaign("vllm-x", "baseline", pm_home=tmp_path)
         assert exc.value.code == "STORE_MISSING" and stopped
         assert not list((tmp_path / "campaigns").rglob("summary.json"))
 
     def test_an_ordinary_failed_task_does_not_stop_the_battery(self, tmp_path, monkeypatch):
+        """Also: the model receives B1/B2 with absolute roots, and the summary's
+        provenance names the battery version, its sha256 and those roots."""
         failed = ({"error": "registry_unavailable"}, "c", 503)
-        self._campaign(tmp_path, monkeypatch, [failed] * 12)
-        out = rb.run_campaign("vllm-x", "baseline")
-        assert (out / "summary.json").exists()
+        sent: list[str] = []
+        self._campaign(tmp_path, monkeypatch, [failed] * 12, sent)
+        out = rb.run_campaign("vllm-x", "baseline", pm_home=tmp_path)
+        assert sent[0] == f"read {tmp_path}\\master.md and summarize"
+        assert sent[1].endswith(f" of {rb.REPO_ROOT}\\Gepetto\\EC\\workerbee\\worker_loop.py")
+        provenance = json.loads((out / "summary.json").read_text(encoding="utf-8"))["provenance"]
+        assert provenance["battery"] == {
+            "version": 2,
+            "sha256": hashlib.sha256(rb.BATTERY_PATH.read_bytes()).hexdigest(),
+            "root_substitutions": {"<LaneRoot>": str(rb.REPO_ROOT), "<GEPETTO_PM_HOME>": str(tmp_path)},
+        }

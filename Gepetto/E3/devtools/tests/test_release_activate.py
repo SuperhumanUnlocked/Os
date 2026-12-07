@@ -11,8 +11,11 @@ worktree's code, pointed at the scratch instance.
 `current` / `previous` are real junctions; the crash states are built with
 `mklink /J` exactly as an interruption at that point leaves them on disk.
 
-Nothing here writes the operator's `D:\\Gepetto_Prod` or runs a tool against it
-(cases list it read-only, `default_root_state`). No service starts: the
+The release tools have no default root (BL-203): every run names a scratch
+ProdRoot, and nothing here names a production root of the host. The
+rehearsal guard is proven on isolated production-like roots
+(`rehearsal_target_root`), unchanged after each refusal (`tree_state`). No
+service starts: the
 MainHost entry modules are stubs (`entry_files`), and the "services running"
 cases open a bare listening socket of their own.
 """
@@ -41,7 +44,6 @@ import pytest
 from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixture
     ASSESSMENT,
     CAPABILITY_FILE,
-    DEFAULT_PROD_ROOT,
     EXIT_FAILED,
     EXIT_OK,
     EXIT_REFUSED,
@@ -50,7 +52,9 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     OBSERVER_LANE_COMMAND,
     OBSERVER_PROBE_ANSWER,
     OBSERVER_PROBE_CALLS,
+    PRODUCTION_TARGET_CASES,
     PWSH,
+    REHEARSAL_TARGET_CASES,
     REPO_ROOT,
     SKIP_UNLESS_TOOLING,
     TAG,
@@ -59,7 +63,6 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     build_repo,
     child_env,
     commit,
-    default_root_state,
     digest_text,
     entry_files,
     expected_tree_listing,
@@ -67,8 +70,11 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     git,
     materialize,
     operator_sid,
+    production_target_root,
+    rehearsal_target_root,
     run_script,
     sha,
+    tree_state,
     unseal,
     unseal_scratch_releases,
     venv_home,
@@ -337,10 +343,19 @@ class Prod:
             _copy_release(store / rid, self.root / "releases" / rid)
         shutil.copytree(state, self.state)
         self.ports = _reserved_service_ports()
+        # F203-02: an instance names its Observer machine file, or no cut-over
+        # can prove the Observer absent. A scratch machine-local root beside
+        # the scratch ProdRoot; the stand-in probe never reads the file.
+        self.machine_config_dir = base / "machine-local" / "machine-config"
         write(self.root / "instance" / "runtime.local.json", json.dumps({
-            "paths": {"data_dir": self.state.as_posix()},
+            "paths": {"data_dir": self.state.as_posix(), "machine_config_dir": str(self.machine_config_dir)},
             "services": {name: {"port": self.ports[name]} for name in CONFIGURED},
         }))
+
+    @property
+    def machine_file(self) -> Path:
+        """The Observer machine file the fence's probe must be given."""
+        return self.machine_config_dir / "observer.local.json"
 
     @property
     def journal(self) -> Path:
@@ -879,9 +894,10 @@ def _productive(prod: Prod) -> None:
     """Production as the release admission requires it: the outgoing r1
     copy is a production release (`rehearsal` is a manifest field outside
     tree_digest), so it is the active production until the cut-over and the
-    candidate after it; the scratch state root carries the productive
-    marker, placed last, after every store was built and copied in."""
-    _rewrite_manifest(prod.root / "releases" / "r1", rehearsal=False)
+    candidate after it; r2 beside it is one too (`_production_releases`);
+    the scratch state root carries the productive marker, placed last, after
+    every store was built and copied in."""
+    _production_releases(prod)
     mark_state_root(prod.state)
 
 
@@ -1133,6 +1149,17 @@ def _bridged(prod: Prod, store: Path) -> str:
     return _install_forwarder(prod, store)
 
 
+def _production_releases(prod: Prod) -> None:
+    """The case's r1 and r2 as production releases: their manifests say
+    rehearsal: false (release.json is in no digest). A production release is
+    never materialized or activated beside a rehearsal (BL-203), so every
+    case that reaches prepare's materialize or a production cut-over has
+    them so."""
+    for rid in ("r1", "r2"):
+        if (prod.root / "releases" / rid).is_dir():
+            _rewrite_manifest(prod.root / "releases" / rid, rehearsal=False)
+
+
 def _install_forwarder(prod: Prod, store: Path) -> str:
     """The forwarder copied from beside `store` into `prod`'s root and pinned
     in its instance; returns its digest."""
@@ -1144,22 +1171,27 @@ def _install_forwarder(prod: Prod, store: Path) -> str:
 
 def _readme_bridge_blocks(root: Path) -> tuple[str, str]:
     """The README's bridge (install) and restore blocks, verbatim but for the
-    one `$P` line, re-pointed at `root`. Nothing else may name production."""
+    one `$P` line, whose `<ProdRoot>` placeholder is set to `root`. Nothing
+    else may name a root: no drive path in either block."""
     text = (TOOLS / "README.md").read_text(encoding="utf-8")
     section = text.split("\n### One-time forwarder bridge (PL)\n", 1)[1].split("\n## ", 1)[0]
     blocks = re.findall(r"\n```powershell\n(.*?)\n```\n", section, flags=re.DOTALL)
     assert len(blocks) == 2, "the bridge section holds the install and the restore block"
-    line = "$P = 'D:\\Gepetto_Prod'\n"
-    assert blocks[0].count(line) == 1 and line not in blocks[1]
-    install = blocks[0].replace(line, f"$P = '{root}'\n")
-    assert "Gepetto_Prod" not in install + blocks[1]
+    line = re.compile(r"^\$P = '<ProdRoot>'(?: +#.*)?$", flags=re.MULTILINE)
+    assert len(line.findall(blocks[0])) == 1 and not line.search(blocks[1])
+    assert not re.search(r"\b[A-Za-z]:[\\/]|(?<![\w$])\\\\[A-Za-z]", blocks[0] + blocks[1]), \
+        "a machine path in the bridge blocks"
+    install = line.sub(lambda _m: f"$P = '{root}'", blocks[0])
+    assert "<ProdRoot>" not in install + blocks[1]
     return install, blocks[1]
 
 
 def _release(prod: Prod, tag: str, source: Path, tmp_path: Path, answers: str = "",
              ) -> tuple[subprocess.CompletedProcess, Path]:
     """`release <tag> --source <source>` through the forwarder, offline, with
-    a TEMP of its own so the prepare work dirs can be counted."""
+    a TEMP of its own so the prepare work dirs can be counted. r1 and r2
+    are production releases (`_production_releases`)."""
+    _production_releases(prod)
     temp = tmp_path / "release-temp"
     temp.mkdir(exist_ok=True)
     result = _forward(prod, f'release {tag} --source "{source}"', tmp_path, timeout=600, answers=answers,
@@ -1289,7 +1321,9 @@ class TestActivationCycle:
         release, its state outside it, asked through the `release-identity`
         entry the bootstrap reads, with the release's own code. Materialized but not what
         `current` names -> not production; `current` re-pointed at it -> it is.
-        The scratch ProdRoot is the only one touched."""
+        The scratch ProdRoot is the only one touched; its r1 and r2 are
+        production releases, as beside every production release."""
+        _production_releases(prod)
         repo = build_repo(tmp_path / "productive", extra=_release_identity_files())
         made = materialize(repo, tmp_path / "productive" / "temp", "-Tag", TAG, "-ProdRoot", str(prod.root))
         assert made.returncode == EXIT_OK, made.stdout + made.stderr
@@ -1534,7 +1568,6 @@ class TestActivationCycle:
         Without a typed confirmation it ends CANCELLED after PREPARED: nothing
         is stopped or re-pointed, and the source is never touched."""
         pinned = _bridged(prod, store)
-        before_root = default_root_state()
         source_state = [git(source, *args) for args in (("rev-parse", "HEAD"), ("status", "--porcelain"),
                                                          ("for-each-ref",))]
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
@@ -1572,7 +1605,6 @@ class TestActivationCycle:
         _work_dirs_gone(result, temp)
         assert [git(source, *args) for args in (("rev-parse", "HEAD"), ("status", "--porcelain"),
                                                 ("for-each-ref",))] == source_state
-        assert default_root_state() == before_root
 
     def test_a_confirmed_release_stops_production_and_snapshots_every_database(self, prod, store, source, prepared,
                                                                                tmp_path):
@@ -1597,7 +1629,6 @@ class TestActivationCycle:
         PASS, exit 0, the receipt PASS and the clients sent back."""
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         pinned = _bridged(prod, store)
-        before_root = default_root_state()
         old = prod.state / "registry" / "snapshots"
         for day in range(1, 11):
             write(old / f"registry.202001{day:02d}T000000Z.v13.manual.snapshot.db", "an older restore point")
@@ -1669,7 +1700,6 @@ class TestActivationCycle:
         assert not (prod.root / "release.lock").exists()
         assert sha(prod.root / "gepetto.cmd") == pinned
         _work_dirs_gone(result, temp)
-        assert default_root_state() == before_root
 
     def test_a_confirmed_release_starts_proves_and_passes_with_its_receipt(self, prod, store, source, prepared, tmp_path):
         """Legs 1-4 end to end: the new release's start through the forwarder
@@ -2078,6 +2108,29 @@ class TestInterruptedCutover:
         assert "[resume] finishing the interrupted activate -> r1 from step intent" in result.stdout
         assert prod.junctions() == ("r2", "r1")
 
+    @_on_capable_releases
+    def test_a_damaged_release_beside_production_blocks_no_recovery(self, prod):
+        """WO-3-E MUST 0: a production root (r1, r2 rehearsal: false, the
+        productive marker) holding one damaged release -- a manifest that is
+        no JSON -- still finishes an interrupted cut-over and makes a new
+        production release current in the same run, switches back, and
+        finishes an interrupted activation by explicit -Resume. The
+        production rule never judges a resume or a switch-back, and here the
+        root's production evidence classifies it."""
+        write(prod.root / "releases" / "damaged" / "release.json", "{broken")
+        prod.write_journal(target="r1", old_current=None, step="intent")
+        first = prod.activate("r2")
+        assert first.returncode == EXIT_OK, first.stdout + first.stderr
+        assert "[resume] finishing the interrupted activate -> r1 from step intent" in first.stdout
+        assert prod.junctions() == ("r2", "r1")
+        back = prod.run(SWITCH_BACK)
+        assert back.returncode == EXIT_OK, back.stdout + back.stderr
+        assert prod.junctions() == ("r1", "r2")
+        prod.write_journal(step="intent")   # activate r1 -> r2, interrupted before previous moved
+        resumed = prod.run(ACTIVATE, "-Resume")
+        assert resumed.returncode == EXIT_OK, resumed.stdout + resumed.stderr
+        assert prod.journal_doc()["step"] == "done" and prod.junctions() == ("r2", "r1")
+
     # -- every journal state behind the fence (pointers as (current, previous)) --
 
     @pytest.mark.parametrize("tool,journal,pointers", [
@@ -2142,15 +2195,18 @@ class TestInterruptedCutover:
         assert "Runbook.md, Golden Path: Release Roots (resume)" in result.stderr
         assert "[fence]" not in result.stdout, "the target is refused before the fence"
 
-    def test_a_rehearsal_target_is_never_resumed_on_the_default_prod_root(self, prod):
-        """The rehearsal guard on the resume path. No test may run a tool against
-        the real default ProdRoot, so the shared code runs with the default
-        rebound to this scratch root (r2 is a rehearsal release)."""
+    def test_a_rehearsal_target_is_never_resumed_at_a_root_showing_production_authority(self, prod):
+        """The rehearsal guard on the resume path, under the lock: the journal's
+        target r2 is a rehearsal release and the instance binds a state root
+        carrying the productive marker (WO MUST 2 d). `Resume-Journal` is called
+        directly, past the tool's early guard, so this is the verified check
+        in `Assert-CutoverPreconditions`; journal and pointers stay byte-equal."""
         prod.link("current", "r1")
         prod.write_journal(step="intent")
         before = prod.journal.read_bytes()
+        marker = mark_state_root(prod.state)
         prod.temp.mkdir(exist_ok=True)
-        script = (f". '{COMMON}'; $DEFAULT_PROD_ROOT = '{prod.root}'; $script:Uv = (Get-Command uv).Source; "
+        script = (f". '{COMMON}'; $script:Uv = (Get-Command uv).Source; "
                   f"$lock = Enter-ReleaseLock '{prod.root}' 'activate' ''; "
                   f"try {{ [void](Resume-Journal '{prod.root}' $lock.Token $null -Always); 'resumed' }} "
                   "catch { if (Test-Refused $_) { 'refused: ' + $_.Exception.Message } else { throw } } "
@@ -2158,7 +2214,9 @@ class TestInterruptedCutover:
         out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
                              text=True, check=True, env=child_env(prod.temp), creationflags=NO_WINDOW).stdout
         assert ("refused: the interrupted activate -> r2 (step intent) is not finished: a rehearsal release is never "
-                "materialized or activated on the default ProdRoot") in out, out
+                "materialized or activated at a root that shows production authority: the instance configuration "
+                f"{prod.root / 'instance' / 'runtime.local.json'} binds the state root {prod.state.as_posix()}, "
+                f"governed by the productive marker {marker}") in out, out
         assert prod.junctions() == ("r1", None) and prod.journal.read_bytes() == before
         assert not prod.release_lock.exists()
 
@@ -2244,22 +2302,19 @@ class TestEmergencyProof:
     as the flow leaves it (`_failed_attempt`)."""
 
     @_on_capable_releases(current="r2")
-    @pytest.mark.parametrize("interpreter,machine_config", [
-        pytest.param(True, False, id="probes-broken"),
-        pytest.param(False, False, id="interpreter-removed"),
+    @pytest.mark.parametrize("interpreter", [
+        pytest.param(True, id="probes-broken"),
         # BL-203: the machine file reaches the probe with no Python of r2 at all.
-        pytest.param(False, True, id="interpreter-removed-machine-config-set"),
+        pytest.param(False, id="interpreter-removed"),
     ])
-    def test_a_quiet_host_switches_back_on_the_emergency_proof(self, prod, interpreter, machine_config):
+    def test_a_quiet_host_switches_back_on_the_emergency_proof(self, prod, interpreter):
         receipt = _failed_attempt(prod)
-        machine_file = _set_machine_config_dir(prod) if machine_config else None
         r2 = prod.root / "releases" / "r2"
         if not interpreter:
             (r2 / ".venv" / "Scripts" / "python.exe").unlink()
         result = _switch_back_from(prod)
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
-        named = f" config={machine_file}" if machine_file else ""
-        assert prod.probe_calls() == [f"probe {prod.observer_port} root={r2}{named}"]
+        assert prod.probe_calls() == [f"probe {prod.observer_port} root={r2} config={prod.machine_file}"]
         out = result.stdout
         why = (f"BLOCKED: the port/lock proof failed on {r2} (exit 1)" if interpreter else
                f"the release tools need their root's interpreter: {r2 / '.venv' / 'Scripts' / 'python.exe'} is missing")
@@ -2620,14 +2675,10 @@ def _machine_config_dir_vectors() -> tuple[tuple[str, str | None, str], ...]:
     raise AssertionError(f"no MACHINE_CONFIG_DIR_VECTORS in {path}")
 
 
-def _set_machine_config_dir(prod: Prod) -> Path:
-    """BL-203: the scratch instance names a machine-config directory of its
-    own, under a scratch machine-local root beside the scratch ProdRoot (never
-    D:\\Gepetto_Local). Returns the Observer machine file the probe must get."""
-    directory = prod.root.parent / "machine-local" / "machine-config"
-    _edit_json(prod.root, ("instance", "runtime.local.json"),
-               lambda doc: doc["paths"].update(machine_config_dir=str(directory)))
-    return directory / "observer.local.json"
+def _unset_machine_config_dir(prod: Prod) -> None:
+    """F203-02: the scratch instance without paths.machine_config_dir (Prod
+    sets one by default)."""
+    _edit_json(prod.root, ("instance", "runtime.local.json"), lambda doc: doc["paths"].pop("machine_config_dir"))
 
 
 @contextmanager
@@ -2673,7 +2724,8 @@ class TestObserverAbsenceProof:
         port = prod.observer_port
         assert (f"{tool}: refused: BLOCKED: the Observer of port {port} (the Observer fact of "
                 f"{prod.root / 'releases' / 'r1'}) {named.format(port=port)}") in result.stderr
-        assert prod.probe_calls() == [f"probe {port} root={prod.tools}"], "the running tool's own lane command"
+        assert prod.probe_calls() == [f"probe {port} root={prod.tools} config={prod.machine_file}"], (
+            "the running tool's own lane command, given the instance's machine file")
 
     @_on_capable_releases
     @pytest.mark.parametrize("tool", ["activate", "switch-back"])
@@ -2697,25 +2749,42 @@ class TestObserverAbsenceProof:
         port = prod.observer_port
         assert (f"[fence] Observer absent: port {port} free; [probe] instance=stand-in port={port} not-running: "
                 f"as the test set it (the Observer fact of {prod.root / 'releases' / 'r1'}; probe by "
-                f"{prod.tools / OBSERVER_LANE_COMMAND.replace('/', os.sep)})") in result.stdout
-        assert prod.probe_calls() == [f"probe {port} root={prod.tools}"]
+                f"{prod.tools / OBSERVER_LANE_COMMAND.replace('/', os.sep)} -Config {prod.machine_file})"
+                ) in result.stdout
+        assert prod.probe_calls() == [f"probe {port} root={prod.tools} config={prod.machine_file}"]
 
-    @_on_capable_releases
-    def test_a_set_machine_config_dir_reaches_the_cutover_probe(self, prod):
-        """BL-203. Failure mechanism: an instance whose Observer reads another
-        machine file than the default would be probed against the default
-        one, whose instance at that port is another (or none) -- "not
-        running" there proves nothing about this instance's Observer."""
-        machine_file = _set_machine_config_dir(prod)
-        prod.link("current", "r1")
-        prod.link("previous", "r2")
-        result = prod.activate("r2")
-        assert result.returncode == EXIT_OK, result.stdout + result.stderr
-        assert prod.junctions() == ("r2", "r1")
-        port = prod.observer_port
-        assert prod.probe_calls() == [f"probe {port} root={prod.tools} config={machine_file}"]
-        assert (f"probe by {prod.tools / OBSERVER_LANE_COMMAND.replace('/', os.sep)} -Config {machine_file})"
-                in result.stdout)
+    @_on_capable_releases(current="r2")
+    @pytest.mark.parametrize("tool", ["activate", "switch-back", "emergency"])
+    def test_an_unset_machine_config_dir_refuses_before_the_probe(self, prod, tool):
+        """F203-02. Failure mechanism: with paths.machine_config_dir unset
+        nothing names the file the instance's Observer reads (the lane command
+        has no default), so a probe -- against no file, or a guessed one --
+        cannot prove this instance's Observer absent: the pointer must stay.
+        The stand-in would answer "not running"; it must never be asked."""
+        if tool == "emergency":
+            journal = None
+            _failed_attempt(prod)
+        else:
+            prod.link("current", "r2")
+            prod.link("previous", "r1")
+            journal = prod.journal.read_bytes() if prod.journal.exists() else None
+        _unset_machine_config_dir(prod)
+        if tool == "activate":
+            result = prod.activate("r1")
+        elif tool == "switch-back":
+            result = prod.run(SWITCH_BACK)
+        else:
+            result = _switch_back_from(prod)
+        if tool == "emergency":
+            assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+            assert prod.junctions() == ("r2", "r1")
+            assert not prod.release_lock.exists()
+        else:
+            _blocked_untouched(prod, result, ("r2", "r1"), journal)
+        config = prod.root / "instance" / "runtime.local.json"
+        assert (f"refused: paths.machine_config_dir is not set in {config}: the Observer cannot be proven "
+                "absent; nothing was changed") in result.stderr
+        assert prod.probe_calls() == [], "the lane command is never called"
 
     @_on_capable_releases
     def test_an_outgoing_release_without_the_observer_fact_still_has_the_port_checked(self, prod):
@@ -2730,7 +2799,7 @@ class TestObserverAbsenceProof:
         assert (f"activate: refused: BLOCKED: the Observer of port {port} (Caddy port + 820, derived: "
                 f"{prod.root / 'releases' / 'r1'} has no Observer fact) is not running, but its port {port} "
                 f"is held (pid {os.getpid()})") in result.stderr
-        assert prod.probe_calls() == [f"probe {port} root={prod.tools}"]
+        assert prod.probe_calls() == [f"probe {port} root={prod.tools} config={prod.machine_file}"]
         prod.observer(None)
         freed = prod.activate("r2")
         assert freed.returncode == EXIT_OK, freed.stdout + freed.stderr
@@ -2763,7 +2832,7 @@ class TestObserverAbsenceProof:
         assert (f"switch-back: refused: BLOCKED: the Observer of port {port} (the bound Observer port) "
                 f"is running: [probe] instance=stand-in port={port} running") in result.stderr
         assert prod.junctions() == ("r2", "r1")
-        assert prod.probe_calls() == [f"probe {port} root={prod.root / 'releases' / 'r2'}"]
+        assert prod.probe_calls() == [f"probe {port} root={prod.root / 'releases' / 'r2'} config={prod.machine_file}"]
 
     def test_the_release_flow_stops_at_the_fence_when_the_observer_runs(self, prod, store, source, prepared,
                                                                          tmp_path):
@@ -2782,7 +2851,7 @@ class TestObserverAbsenceProof:
         assert "the candidate's activate.ps1 returned exit 2" in result.stderr
         assert "[SWITCHED]" not in result.stdout
         assert prod.target("current") == "r1"
-        assert prod.probe_calls(temp) == [f"probe {port} root={candidate}"]
+        assert prod.probe_calls(temp) == [f"probe {port} root={candidate} config={prod.machine_file}"]
 
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
@@ -2804,37 +2873,253 @@ class TestCutoverRefusals:
         assert prod.junctions() == ("r1", None)
         assert prod.journal.read_text(encoding="utf-8") == text
 
-    def test_a_rehearsal_is_never_activated_on_the_default_prod_root(self):
-        """The rule itself, on the shared function: no test may run a release
-        tool against the real default ProdRoot, so the refusal is tested here."""
-        script = (f". '{COMMON}'; foreach ($case in @(@($true, '{DEFAULT_PROD_ROOT}'), "
-                  "@($true, 'd:\\gepetto_prod\\'), @($false, 'D:\\Gepetto_Prod'), @($true, 'D:\\Elsewhere'))) "
-                  "{ try { Assert-NotRehearsalOnDefault $case[0] $case[1]; 'allowed' } "
-                  "catch { if (Test-Refused $_) { 'refused: ' + $_.Exception.Message } else { throw } } }")
+    def test_the_rehearsal_guard_reads_what_the_root_holds(self, tmp_path):
+        """The rule on the shared function, every case of WO MUST 2 and every
+        allowed shape, each on its own isolated root: the problem names what
+        the root shows (a production manifest, a pointer, a manifest without
+        the property, a productive marker -- damaged, a directory, on an
+        ancestor, behind a junction -- an invalid configuration, records
+        without releases), or nothing for an absent, empty or rehearsal-only
+        root. Reading is all it does: every tree is unchanged."""
+        named = {
+            "a-production-release": "release p1 is a production release (its manifest says rehearsal: false)",
+            "b-current-production": "which is not a release of this root",
+            "b-current-outside-releases": "which is not a release of this root",
+            "b-previous-dangling": "which does not exist",
+            "b-current-not-a-junction": "exists but is not a junction",
+            "c-manifest-missing": "release r3 has no readable manifest with a rehearsal property",
+            "c-manifest-unreadable": "release r3 has no readable manifest with a rehearsal property",
+            "c-manifest-without-rehearsal": "release r3 has no readable manifest with a rehearsal property",
+            "c-rehearsal-not-a-boolean": "release r3 has no readable manifest with a rehearsal property",
+            "d-marker-on-the-state-root": "state\\gepetto-productive-state-root.json",
+            "d-marker-damaged": "state\\gepetto-productive-state-root.json",
+            "d-marker-a-directory": "state\\gepetto-productive-state-root.json",
+            "d-marker-on-an-ancestor": "state\\gepetto-productive-state-root.json",
+            "d-state-root-behind-a-junction": "hall\\gepetto-productive-state-root.json",
+            "d-state-root-below-a-junction": "hall\\gepetto-productive-state-root.json",
+            "e-config-not-json": "runtime.local.json is not a readable JSON object",
+            "e-config-not-an-object": "runtime.local.json is not a readable JSON object",
+            "e-config-without-data-dir": "runtime.local.json names no absolute paths.data_dir",
+            "e-data-dir-relative": "runtime.local.json names no absolute paths.data_dir",
+            "f-journal-without-releases": "holds no release but carries",
+            "f-handover-without-releases": "holds no release but carries",
+            "f-journal-with-empty-releases": "holds no release but carries",
+        }
+        assert set(named) == {case for case, letter in REHEARSAL_TARGET_CASES.items() if letter}
+        roots = {case: rehearsal_target_root(tmp_path / case, case) for case in REHEARSAL_TARGET_CASES}
+        before = tree_state(tmp_path)
+        script = f". '{COMMON}'; " + "".join(
+            f"$p = Get-RehearsalTargetProblem '{root}'; '{case}|' + $(if ($p) {{ $p }} else {{ '' }}); "
+            for case, root in roots.items())
         out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script],
                              capture_output=True, text=True, check=True, creationflags=NO_WINDOW).stdout
-        lines = out.strip().splitlines()
-        assert lines[0].startswith("refused: a rehearsal release is never materialized or activated on the default ProdRoot")
-        assert lines[1].startswith("refused:")
-        assert lines[2:] == ["allowed", "allowed"]
+        seen = dict(line.split("|", 1) for line in out.strip().splitlines())
+        assert set(seen) == set(REHEARSAL_TARGET_CASES)
+        for case, letter in REHEARSAL_TARGET_CASES.items():
+            if letter is None:
+                assert seen[case] == "", (case, seen[case])
+            else:
+                assert named[case] in seen[case], (case, seen[case])
+        assert tree_state(tmp_path) == before
 
-    def test_the_default_prod_root_is_never_created(self, prod, tmp_path):
-        """A missing ProdRoot -- the default on a test host -- is refused, not made.
+    @pytest.mark.parametrize("args", [
+        pytest.param((ACTIVATE, "-Tag", "r1"), id="activate"),
+        pytest.param((ACTIVATE, "-Resume"), id="resume"),
+        pytest.param((ACTIVATE, "-Tag", "r1", "-AdoptFrom", "{tmp}"), id="adopt"),
+        pytest.param((SWITCH_BACK,), id="switch-back"),
+    ])
+    @pytest.mark.parametrize("given", [None, "", "no-such-rel\\prod"], ids=["missing", "empty", "relative"])
+    def test_no_absolute_prod_root_is_refused_with_one_line(self, tmp_path, args, given):
+        """There is no default root: without an absolute `-ProdRoot` every
+        parameter set refuses with one line, no prompt (-NonInteractive), and
+        nothing is created -- under the scratch tree or at the relative
+        spelling."""
+        temp = tmp_path / "temp"
+        temp.mkdir()
+        before = tree_state(tmp_path)
+        script, *rest = (str(tmp_path / "no-adopt-root") if arg == "{tmp}" else arg for arg in args)
+        result = run_script(script, temp, *rest, *(() if given is None else ("-ProdRoot", given)))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        tool = "activate" if script == ACTIVATE else "switch-back"
+        assert result.stderr.strip().splitlines() == [
+            f"{tool}: refused: -ProdRoot is required and must be an absolute path: the release tools have "
+            f"no default root (given: '{given or ''}'); nothing was changed"]
+        assert tree_state(tmp_path) == before
+        assert not Path("no-such-rel").exists()
 
-        Never run against the real `D:\\Gepetto_Prod`: past its existence check
-        the tool takes the release lock and may resume the journal, both writes. The
-        absent default is stood in for by an absent scratch root, because the
-        refusal is the same line for any path; the rehearsal-on-default rule is
-        `test_a_rehearsal_is_never_activated_on_the_default_prod_root`. The real
-        root, present or not, is listed before and after and must not move.
-        """
-        before = default_root_state()
+    @pytest.mark.parametrize("case", ["a-production-release", "b-current-production", "c-manifest-missing",
+                                      "d-state-root-behind-a-junction", "e-config-not-json"])
+    @pytest.mark.parametrize("tool", ["activate", "switch-back", "resume"])
+    def test_a_rehearsal_is_refused_before_the_lock(self, tmp_path, case, tool):
+        """WO MUST 2 at the tools, one representative per case (the shared rule
+        holds every variant): activate of the rehearsal r1, switch-back to the
+        rehearsal `previous` r2, and the resume of a journal targeting r1 are
+        refused with one line before the release lock, the journal or any
+        pointer is touched; the isolated root, its state root and every alias
+        are unchanged, listing and bytes."""
+        root = rehearsal_target_root(tmp_path / "case", case)
+        if tool == "resume":
+            write(root / "activation.json", json.dumps({
+                "op": "activate", "target": "r1", "old_current": "r2", "step": "intent",
+                "started_at": "2026-10-13T00:00:00.000Z", "updated_at": "2026-10-13T00:00:00.000Z"}))
+        before = tree_state(tmp_path / "case")
+        args = {"activate": (ACTIVATE, "-Tag", "r1"), "switch-back": (SWITCH_BACK,),
+                "resume": (ACTIVATE, "-Resume")}[tool]
+        result = run_script(args[0], tmp_path / "temp", *args[1:], "-ProdRoot", str(root))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        lines = result.stderr.strip().splitlines()
+        name = "switch-back" if tool == "switch-back" else "activate"
+        assert len(lines) == 1, result.stderr
+        assert lines[0].startswith(f"{name}: refused: a rehearsal release is never materialized or activated at a "
+                                   "root that shows production authority: "), lines[0]
+        assert lines[0].endswith("; nothing was changed")
+        assert tree_state(tmp_path / "case") == before
+        assert not (root / "release.lock").exists()
+
+    @pytest.mark.parametrize("tool,step,target,guarded", [
+        pytest.param("switch-back", "intent", "p1", True, id="switch-back-pending"),
+        pytest.param("switch-back", "done", "p1", False, id="switch-back-done"),
+        pytest.param("resume", "intent", "p1", False, id="resume-pending"),
+        pytest.param("activate", "done", "p1", False, id="activate-done"),
+        pytest.param("activate", "done", "r2", False, id="activate-done-rehearsal-target"),
+    ])
+    def test_the_journal_names_a_rehearsal_only_while_it_is_pending(self, tmp_path, tool, step, target, guarded):
+        """A root holding the production release p1 and the rehearsals r1/r2
+        (no pointer), with a journal <target> <- r1: while it is pending, switch-back
+        would make r1 current after finishing it and is refused before the
+        lock; a resume only makes the production p1 current, and a finished
+        journal names nothing to come, so neither is the rehearsal guard's
+        to refuse, even when it names the rehearsal r2 -- the normal direction
+        stays as it was (WO MUST 3)."""
+        root = rehearsal_target_root(tmp_path / "case", "a-production-release")
+        os.rmdir(root / "previous")
+        write(root / "activation.json", json.dumps({
+            "op": "activate", "target": target, "old_current": "r1", "step": step,
+            "started_at": "2026-10-13T00:00:00.000Z", "updated_at": "2026-10-13T00:00:00.000Z"}))
+        before = tree_state(tmp_path / "case")
+        args = {"switch-back": (SWITCH_BACK,), "resume": (ACTIVATE, "-Resume"),
+                "activate": (ACTIVATE, "-Tag", "p1")}[tool]
+        result = run_script(args[0], tmp_path / "temp", *args[1:], "-ProdRoot", str(root))
+        refusal = "a rehearsal release is never materialized or activated at a root that shows production authority"
+        assert (refusal in result.stderr) == guarded, result.stdout + result.stderr
+        if guarded:
+            assert result.returncode == EXIT_REFUSED and len(result.stderr.strip().splitlines()) == 1
+            assert tree_state(tmp_path / "case") == before
+
+    def test_the_verified_manifest_is_guarded_under_the_lock(self, prod):
+        """The second check, on the verified manifest: `Assert-CutoverPreconditions`
+        refuses the rehearsal r2 at a root whose instance binds a marked state
+        root, and allows it once the marker is gone -- the check every
+        activate, switch-back (the emergency proof's `-OwnReader` included),
+        resume and adoption passes through."""
+        marker = mark_state_root(prod.state)
+        script = (f". '{COMMON}'; $script:Uv = (Get-Command uv).Source; foreach ($own in @($false, $true)) {{ "
+                  f"try {{ [void](Assert-CutoverPreconditions '{prod.root}' 'r2' -OwnReader:$own); 'allowed' }} "
+                  "catch { if (Test-Refused $_) { 'refused: ' + $_.Exception.Message } else { throw } } }")
+        prod.temp.mkdir(exist_ok=True)
+
+        def ask() -> list[str]:
+            """The verdict lines; the allowed path also prints its [verify] lines."""
+            out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                                 text=True, check=True, env=child_env(prod.temp), creationflags=NO_WINDOW).stdout
+            return [line for line in out.splitlines() if line == "allowed" or line.startswith("refused: ")]
+
+        refused = ask()
+        assert len(refused) == 2 and all(
+            line.startswith("refused: a rehearsal release is never materialized or activated at a root that shows "
+                            "production authority: ") and str(marker) in line for line in refused), refused
+        marker.unlink()
+        assert ask() == ["allowed", "allowed"]
+
+    def test_the_production_rule_reads_what_the_root_holds(self, tmp_path):
+        """WO-3-E MUST 1 on the shared function: every refusing shape names
+        what the root shows -- a rehearsal release, a pointer naming one, a
+        release that cannot be classified at a root without production
+        evidence (a damaged marker, one on an ancestor only, a marker behind an
+        unreadable instance configuration are no evidence) -- and every
+        allowed shape, the damaged production root included, answers nothing.
+        The WO-3-D rehearsal roots are judged too: each that holds a rehearsal
+        release refuses. Reading is all it does: every tree is unchanged."""
+        named = {"a": "is a rehearsal release (its manifest says rehearsal: true)",
+                 "b": "names a rehearsal release (the manifest behind it says rehearsal: true)",
+                 "c": "and the root shows no production evidence"}
+        reason = {"c-release-a-file": "is not a plain release directory",
+                  "c-release-a-junction": "is not a plain release directory",
+                  "c-releases-a-file": "releases is not a plain directory",
+                  "c-releases-a-junction": "releases is not a plain directory (a reparse point)",
+                  **dict.fromkeys(("c-current-dangling", "c-current-outside-the-root", "c-previous-a-folder"),
+                                  "is not a junction to a release of this root with a readable manifest carrying "
+                                  "a boolean rehearsal")}
+        roots = {case: production_target_root(tmp_path / "p" / case, case) for case in PRODUCTION_TARGET_CASES}
+        expected = dict(PRODUCTION_TARGET_CASES)
+        for case in REHEARSAL_TARGET_CASES:
+            roots[f"wo3d-{case}"] = root = rehearsal_target_root(tmp_path / "r" / case, case)
+            expected[f"wo3d-{case}"] = "a" if (root / "releases" / "r1").is_dir() else None
+        before = tree_state(tmp_path)
+        script = f". '{COMMON}'; " + "".join(
+            f"$p = Get-ProductionTargetProblem '{root}'; '{case}|' + $(if ($p) {{ $p }} else {{ '' }}); "
+            for case, root in roots.items())
+        out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script],
+                             capture_output=True, text=True, check=True, creationflags=NO_WINDOW).stdout
+        seen = dict(line.split("|", 1) for line in out.strip().splitlines())
+        assert set(seen) == set(expected)
+        for case, letter in expected.items():
+            if letter is None:
+                assert seen[case] == "", (case, seen[case])
+            else:
+                assert named[letter] in seen[case], (case, seen[case])
+                if letter == "c":
+                    assert reason.get(case, "has no readable manifest with a boolean rehearsal property") in seen[case]
+        assert tree_state(tmp_path) == before
+
+    @pytest.mark.parametrize("case,variant", [
+        *((case, "standalone") for case, letter in PRODUCTION_TARGET_CASES.items() if letter),
+        *((case, variant) for case in ("a-rehearsal-beside-production", "b-current-rehearsal", "c-marker-damaged")
+          for variant in ("pending-journal", "release-flow")),
+        ("c-manifest-missing", "target-vouches"),
+        ("c-manifest-missing", "target-vouches-other-case"),
+    ])
+    def test_a_new_production_cutover_is_refused_before_the_lock(self, tmp_path, case, variant):
+        """WO-3-E MUST 2/4 at activate: a production target (p2, or the absent
+        p9 -- no manifest saying rehearsal: true) at a root showing a, b or c
+        is refused with one line before the release lock and before the
+        implicit resume: a pending journal stays as it is, for an explicit
+        -Resume; inside the release flow (its lock token) too. A target whose
+        own manifest says rehearsal: false is no evidence for an
+        unclassifiable root, however -Tag spells its name. A foreign
+        release.lock stands in the root: a refusal after the lock would name
+        it instead. The isolated root, its state root and everything beside
+        it are unchanged."""
+        root = production_target_root(tmp_path / "case", case)
+        if variant.startswith("target-vouches"):
+            write(root / "releases" / "p9" / "release.json", json.dumps({"schema": 1, "rehearsal": False}))
+        target = "p2" if (root / "releases" / "p2").is_dir() else "p9"
+        if variant == "target-vouches-other-case":
+            target = "P9"
+        write(root / "release.lock", "held by another run\n")
+        extra = ("-ReleaseLock", "a-flow-token") if variant == "release-flow" else ()
+        if variant == "pending-journal":
+            write(root / "activation.json", json.dumps({
+                "op": "activate", "target": target, "old_current": "p1", "step": "intent",
+                "started_at": "2026-10-13T00:00:00.000Z", "updated_at": "2026-10-13T00:00:00.000Z"}))
+        before = tree_state(tmp_path / "case")
+        result = run_script(ACTIVATE, tmp_path / "temp", "-Tag", target, *extra, "-ProdRoot", str(root))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        lines = result.stderr.strip().splitlines()
+        assert len(lines) == 1, result.stderr
+        assert lines[0].startswith("activate: refused: a production release is never materialized or activated at a "
+                                   "root that holds rehearsal releases or cannot be classified: "), lines[0]
+        assert lines[0].endswith("; nothing was changed")
+        assert tree_state(tmp_path / "case") == before
+
+    def test_an_absent_prod_root_is_never_created(self, prod, tmp_path):
+        """An absent ProdRoot is refused, not made: past its existence check the
+        tool takes the release lock and may resume the journal, both writes."""
         absent = tmp_path / "no-prod-root"
         result = run_script(ACTIVATE, prod.temp, "-Tag", "r1", "-ProdRoot", str(absent))
         assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
         assert f"no ProdRoot at {absent}" in result.stderr
         assert not os.path.lexists(absent)
-        assert default_root_state() == before
 
     @pytest.mark.parametrize("tamper,named", [
         (lambda rel: (rel / "Gepetto" / "core.py").write_bytes(b"VALUE = 3\n"),
@@ -3123,7 +3408,6 @@ class TestCutoverRefusals:
     ], ids=["unknown-tag", "tag-outside-origin-master", "already-current"])
     def test_prepare_refuses_before_the_build(self, prod, store, source, tmp_path, tag, case, named):
         _bridged(prod, store)
-        before_root = default_root_state()
         repo = store.parent.parent / "repo" if case == "no-origin" else source  # store's repo has no origin
         inactive = prod.root / "releases" / "v2.0.0"
         if case == "exists":  # sealed the way materialize step 8 seals
@@ -3144,7 +3428,6 @@ class TestCutoverRefusals:
         assert f"release: refused: {named.format(**names)}" in result.stderr
         assert sorted(path.name for path in (prod.root / "releases").iterdir()) == listing
         _work_dirs_gone(result, temp)
-        assert default_root_state() == before_root
         remove = f'Remove-Item -LiteralPath "{inactive}" -Recurse -Force'
         if case != "exists":
             assert "Remove-Item" not in result.stderr and "icacls" not in result.stderr
@@ -3157,12 +3440,35 @@ class TestCutoverRefusals:
                               capture_output=True, text=True, creationflags=NO_WINDOW)
         assert done.returncode == 0 and not inactive.exists(), done.stdout + done.stderr
 
+    def test_prepare_refuses_a_production_release_beside_rehearsals(self, prod, store, source, tmp_path):
+        """WO-3-E option B: the active release's prepare judges the root after
+        the handover check and before anything is written, whatever the
+        candidate tag's own materializer would do. At the bridged root
+        (current r1, beside r2, both rehearsal releases) `release v2.0.0` is
+        refused with one line; the root and its state root are unchanged and
+        no work dir was made."""
+        _bridged(prod, store)
+        temp = tmp_path / "release-temp"
+        temp.mkdir()
+        before = (tree_state(prod.root), tree_state(prod.state))
+        result = _forward(prod, f'release v2.0.0 --source "{source}"', tmp_path, timeout=600,
+                          UV_OFFLINE="1", TEMP=str(temp), TMP=str(temp))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        lines = result.stderr.strip().splitlines()
+        assert len(lines) == 1, result.stderr
+        assert re.fullmatch(r"release: refused: a production release is never materialized or activated at a root "
+                            r"that holds rehearsal releases or cannot be classified: release r[12] is a rehearsal "
+                            r"release \(its manifest says rehearsal: true\); nothing was changed", lines[0]), lines[0]
+        assert (tree_state(prod.root), tree_state(prod.state)) == before
+        assert list(temp.iterdir()) == []
+        # Before the tag lookup, the work dir and the clone: no prepare step ran.
+        assert "[prepare]" not in result.stdout, result.stdout
+
     def test_a_failed_materialization_leaves_no_release_and_no_work_dir(self, prod, store, source, tmp_path):
         """v2.0.1 pins a Caddy archive that does not exist: the tag's own
         materializer fails at step 6 and removes its partial release; prepare
         reports the failure and removes its clone."""
         _bridged(prod, store)
-        before_root = default_root_state()
         result, temp = _release(prod, "v2.0.1", source, tmp_path)
         assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
         assert "release: FAILED: the materializer failed (exit 1); it removed its partial release itself" in result.stderr
@@ -3170,7 +3476,6 @@ class TestCutoverRefusals:
         assert not (prod.root / "releases" / "v2.0.1").exists()
         assert prod.junctions() == ("r1", None) and not prod.journal.exists()
         _work_dirs_gone(result, temp)
-        assert default_root_state() == before_root
 
     def test_the_candidate_flow_checks_every_binding_and_the_pin(self, prod, store, source, tmp_path):
         """Prepare without a pin: the candidate is made, its flow refuses, and it
@@ -4893,8 +5198,9 @@ class TestGenerationRulesContract:
         (`MACHINE_CONFIG_DIR_VECTORS`) with its verdict, and an instance
         file it cannot read, or whose `paths` is no object, is a refusal.
         Failure mechanism: a reader that read an invalid or unreadable value
-        as UNSET would probe the default machine file while MainHost runs the
-        Observer on another one."""
+        as UNSET would report the wrong cause (unset instead of the invalid
+        value), and one that read it as SET would hand the probe a machine
+        file MainHost never passes to the Observer."""
         cases = {name: ('{"paths": {"data_dir": "D:/state"}}' if raw is None
                         else '{"paths": {"data_dir": "D:/state", "machine_config_dir": %s}}' % raw, verdict)
                  for name, raw, verdict in _machine_config_dir_vectors()}
@@ -5904,8 +6210,10 @@ class Target:
         self.temp = base / "x-temp"
         _copy_release(prod.root / "releases" / "r2", self.root / "releases" / "r2")
         self.ports = _reserved_service_ports()
+        # F203-02: X's fence needs X's Observer machine file named (Prod's rule).
+        machine_config_dir = base / "x-machine-local" / "machine-config"
         write(self.root / "instance" / "runtime.local.json", json.dumps({
-            "paths": {"data_dir": self.state.as_posix()},
+            "paths": {"data_dir": self.state.as_posix(), "machine_config_dir": str(machine_config_dir)},
             "services": {name: {"port": self.ports[name]} for name in CONFIGURED},
         }))
         self.state.mkdir(parents=True)
@@ -6441,6 +6749,8 @@ class TestProductionAdoption:
         adopted = target.adopt(tmp_path / "adopt", f"adopt {hid}\n")
         self._assert_adopted(target, record, adopted)
         assert "previous stays absent (first cut-over)" in adopted.stdout
+        # F203-16: the #4 line names the release id, not the handover id twice.
+        assert f"[adopt] A {prod.root}: handed over ({hid}), current r2 @ " in adopted.stdout
         assert "[journal] activate -> r2 (old current: none): the adoption's commit point" in adopted.stdout
         assert (a_rel / "release-ops" / "handover" / "handover.json").read_bytes() == kept
 

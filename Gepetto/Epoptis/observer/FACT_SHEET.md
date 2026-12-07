@@ -58,7 +58,7 @@ lane command starts an instance in the foreground of any terminal.
 | `src/collector/launcher.rs` | The launcher script and its identity (interpreter, reporter sources, distributions). |
 | `src/collector/report.rs` | `latest.json` as closed types; validation of a result. `report::database`: the Database Guard's result document (`gepetto.database-guard.result` v1) as closed types and `parse` (below). |
 | `src/collector/mapping.rs` | A validated result → one outcome per subject of the target; `database_outcome`: a validated database document → one outcome for the database subject. |
-| `src/collector/tests.rs`, `src/collector/fixtures/report.json` | The bridge with real processes (stand-in launcher roots: a copy of the lane venv interpreter and a stand-in Reporter module; real trees), the precondition and exit table, the environment rule on a real child, the parity test against the launcher script, and a fixture trimmed from a real production report (10 rows; edits: assessment's environment check `violates`, the seed world `not-applicable`, placeholders for root and time); `src/collector/fixtures/database-result.json`: a document written by the real Python collector on a synthetic lane (root replaced by `D:\Gepetto_Os`), kept the collector's shape by `database_reporting/tests/test_result.py`. |
+| `src/collector/tests.rs`, `src/collector/fixtures/report.json` | The bridge with real processes (stand-in launcher roots: a copy of the lane venv interpreter and a stand-in Reporter module; real trees), the precondition and exit table, the environment rule on a real child, the parity test against the launcher script, and a fixture trimmed from a real production report (10 rows; edits: assessment's environment check `violates`, the seed world `not-applicable`, placeholders for root and time); `src/collector/fixtures/database-result.json`: a document written by the real Python collector on a synthetic lane (root replaced by `<LaneRoot>`), kept the collector's shape by `database_reporting/tests/test_result.py`. |
 | `src/schedule.rs` | Slots per cadence in local time (injected `LocalClock`; `SystemLocalClock` in the binary), due scopes, catch-up. |
 | `src/schedule/tests.rs` | Slots, mixed cadences over simulated days with downtime, coalescing, with fixed-offset clocks. |
 | `src/config.rs` | The closed configuration schema and its refusals (serde_json `Value`, no derive, no generic loader); its unit tests. `Config::peers`: every other declared instance (id, port, `launcher_root`), in key order, for the relay. |
@@ -96,23 +96,22 @@ The options may come in any order; each must appear exactly once, with a non-emp
 
 ## Configuration file
 
-One JSON file per machine, `D:\Gepetto_Local\machine-config\observer.local.json` on this
-host (the lane command's default; an instance whose `paths.machine_config_dir` names another
-`machine-config` directory uses `observer.local.json` there, *Lane command*). It sits beside the lane-provision inputs, which read only their own two named files
+One JSON file per machine, `<machine-config>\observer.local.json`: the file an instance's
+`paths.machine_config_dir` names (the lane command has no default, F203-02; *Lane command*). It sits beside the lane-provision inputs, which read only their own two named files
 (`client_topology.local.json`, `registry_placement.local.json`), so this file does not affect
 them. The schema is closed and typed:
 
 ```json
 {
-  "roots": { "production": "D:\\Gepetto_Prod\\current", "lane_1": "D:\\Gepetto_Os", "lane_2": "D:\\Gepetto_Os_Worktrees\\lane-2" },
-  "production_context": { "tools_root": "D:\\Gepetto_Prod\\tools", "instance_root": "D:\\Gepetto_Prod\\instance" },
+  "roots": { "production": "<ProdRoot>\\current", "lane_1": "<LaneRoot of lane-1>", "lane_2": "<LaneRoot of lane-2>" },
+  "production_context": { "tools_root": "<ProdRoot>\\tools", "instance_root": "<ProdRoot>\\instance" },
   "instances": {
-    "production": { "port": 8900, "state_dir": "D:\\Gepetto_State\\epoptis\\observer",
-                    "launcher_root": "D:\\Gepetto_Prod\\current", "scratch_dir": "D:\\Gepetto_State\\epoptis\\collector\\production" },
-    "lane-1": { "port": 18900, "state_dir": "D:\\Gepetto_Os\\Gepetto\\var\\data\\epoptis\\observer",
-                "launcher_root": "D:\\Gepetto_Os", "scratch_dir": "D:\\Gepetto_Local\\epoptis-observer\\d580e23db668\\collector" },
-    "lane-2": { "port": 28900, "state_dir": "D:\\Gepetto_Os_Worktrees\\lane-2\\Gepetto\\var\\data\\epoptis\\observer",
-                "launcher_root": "D:\\Gepetto_Os_Worktrees\\lane-2", "scratch_dir": "D:\\Gepetto_Local\\epoptis-observer\\93c1cf08dc25\\collector" }
+    "production": { "port": 8900, "state_dir": "<StateRoot>\\epoptis\\observer",
+                    "launcher_root": "<ProdRoot>\\current", "scratch_dir": "<StateRoot>\\epoptis\\collector\\production" },
+    "lane-1": { "port": 18900, "state_dir": "<LaneRoot of lane-1>\\Gepetto\\var\\data\\epoptis\\observer",
+                "launcher_root": "<LaneRoot of lane-1>", "scratch_dir": "<MachineLocal>\\epoptis-observer\\d580e23db668\\collector" },
+    "lane-2": { "port": 28900, "state_dir": "<LaneRoot of lane-2>\\Gepetto\\var\\data\\epoptis\\observer",
+                "launcher_root": "<LaneRoot of lane-2>", "scratch_dir": "<MachineLocal>\\epoptis-observer\\93c1cf08dc25\\collector" }
   }
 }
 ```
@@ -124,15 +123,15 @@ them. The schema is closed and typed:
   and the base of watch rows on the tools root.
 - `instances` maps an instance id to exactly `{port, state_dir, launcher_root, scratch_dir}`.
   A lane's `state_dir` is `<lane root>\Gepetto\var\data\epoptis\observer` (ignored by Git
-  through `Gepetto/var/`); production's is `D:\Gepetto_State\epoptis\observer`.
+  through `Gepetto/var/`); production's is `<StateRoot>\epoptis\observer`.
   `launcher_root` is the root whose Dependency Reporter (and `.venv`) collects: a lane root, or
-  for production `D:\Gepetto_Prod\current` (the active release).
+  for production `<ProdRoot>\current` (the active release).
   `scratch_dir` holds the collector's attempt reports and shared cache; it is never a configured
   root, a `state_dir` or a `launcher_root` or inside one, never shared by two instances, and
   outside `Gepetto/var/data` (gate bracket). A top-level `launcher_root` is an unknown key.
-  On this host (BL-194 B0-E) a lane's is `D:\Gepetto_Local\epoptis-observer\<lane key>\collector`
+  On this host (BL-194 B0-E) a lane's is `<MachineLocal>\epoptis-observer\<lane key>\collector`
   (beside its `bin\` and `target\`, see the lane command), production's
-  `D:\Gepetto_State\epoptis\collector\production`; none lies under `D:\Temp`, which the
+  `<StateRoot>\epoptis\collector\production`; none lies under `D:\Temp`, which the
   operator empties. The collector recreates a missing `scratch_dir` on every run.
 - The file is read once at start. There is no reload, overlay, environment override or
   fallback. The Observer neither imports nor reads `Gepetto/config`.
@@ -789,26 +788,39 @@ in the Epoptis reporter package, whose prefix the `epoptis.dependency_reporting`
 and not under `observer/**`, which has no Family and plans GLOBAL. Its tests are
 `Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py` (`TestLaneCommand*`): the real
 script from a scratch root with a stand-in binary and a stand-in `cargo` on PATH; nothing builds,
-and the machine file is never read.
+and every machine file is a scratch file.
 
 **Instance selection.** `check`, `probe`, `start`, `stop` and `rebuild-state` take exactly one
 of `-Instance <id>` or a port (positional after the verb): the one entry under `instances` in
 `-Config` whose `port` is that port. No entry, or more than one, with that port is a refusal
-naming the port (`port <n>: no instance in <file> has this port`). `-Config` defaults to the
-machine file `D:\Gepetto_Local\machine-config\observer.local.json`; it is given by name or
-positionally after the port, and an empty value (`''`) is the same as not given. MainHost uses
+naming the port (`port <n>: no instance in <file> has this port`). `-Config` has no default
+(F203-02); it is given by name or positionally after the port, and an empty value (`''`) is the
+same as not given: every verb but `build -ReleaseCommit` then refuses, exit 2, changing nothing:
+`[BLOCKED] no machine file: name -Config <machine-config>\observer.local.json (MainHost and the
+release tools take it from paths.machine_config_dir)`. MainHost uses
 the port form: it knows its Os port and the Observer port is Os + 820, and it never reads the
 machine file. It passes `<paths.machine_config_dir>\observer.local.json` as the third positional
 argument when its instance `runtime.local.json` sets `paths.machine_config_dir` (BL-203, rule in
 `Gepetto/config/FACT_SHEET.md`), else `''`. The release fence's `probe` gets the same file as
 `-Config` (`tools/release/README.md`, Fence). An operator call names `-Config` explicitly, e.g.
-`Invoke-Observer.ps1 check -Instance lane-1 -Config D:\Gepetto_Local\machine-config\observer.local.json`.
+`Invoke-Observer.ps1 check -Instance lane-1 -Config <machine-config>\observer.local.json`.
+
+**Instance ownership (F203-02).** `check`, `start`, `stop` and `rebuild-state` act only on an
+instance of the script's own code tree, by `-Instance` or by port alike: the instance's
+`launcher_root` and the root three levels above the script (from `$PSScriptRoot`, never the
+working directory) must be the same directory once both are resolved physically
+(GetFinalPathNameByHandle, so production's `<ProdRoot>\current` names the release it points
+at). A missing, invalid or unresolvable `launcher_root` refuses as well. The check reads only
+`-Config` and runs before the binary is touched: `[BLOCKED] instance <id> belongs to
+<launcher_root>, not to this tree <code root>; nothing was changed`, exit 2. `build` is not
+concerned; `probe` is exempt from this comparison alone (the release fence asks the running
+tool's own lane command about the outgoing release's instance), its other checks stay.
 
 **Two modes**, decided by the root (three levels above the script):
 
 | | Lane (no `release.json` at the root) | Release (`release.json` at the root) |
 |---|---|---|
-| Binary and receipt | `<machine-local root>\epoptis-observer\<12 hex>\bin\` (`D:\Gepetto_Local\...` by default) | `<release>\Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json`, ordinary tree files listed in `release.files.sha256` |
+| Binary and receipt | `<machine-local root>\epoptis-observer\<12 hex>\bin\` (beside the `machine-config` directory of the named `-Config`) | `<release>\Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json`, ordinary tree files listed in `release.files.sha256` |
 | `build` | builds (below) | refused, exit 2: a sealed release never builds |
 | `check` / `probe` / `start` / `stop` / `rebuild-state` | the receipt checks below | the same, plus the receipt's `commit` = `release.json`'s `commit`; a refusal names "materialize it again", never `run: build` |
 
@@ -819,8 +831,8 @@ argument when its instance `runtime.local.json` sets `paths.machine_config_dir` 
   remapping), and `--offline --frozen --target x86_64-pc-windows-msvc`. Two clean builds of one
   commit on this host are byte-identical; the crate's own source paths are relative, dependency
   paths under `CARGO_HOME` are embedded. The lane's Observer lives under the machine-local
-  root, the directory that holds `machine-config` (the parent of `-Config`'s directory, so
-  `D:\Gepetto_Local` by default; in a lane `-Config` must lie in a directory named
+  root, the directory that holds `machine-config` (the parent of `-Config`'s directory; there
+  is no default `-Config`, F203-02; in a lane `-Config` must lie in a directory named
   `machine-config`, else every verb refuses with exit 2), in
   `<machine-local root>\epoptis-observer\<lane key>\` with `<lane key>` = the first 12 hex of
   sha256(lowercase lane root): `target\` is `CARGO_TARGET_DIR` (disposable, outside the

@@ -226,7 +226,7 @@ key written twice on either side would silently drop the losing value before
 
 **Two inputs.** The frozen base manifest is byte-stable by ruling and is never
 edited. Facts recovered *after* the freeze live in an additive overlay (e.g.
-`D:\Gepetto_PM\BL-050_Evidence\bl052_freeze_launch_addendum.yaml`), whose
+`<GEPETTO_PM_HOME>\BL-050_Evidence\bl052_freeze_launch_addendum.yaml`), whose
 entries are `{value, source, base_line?, note?}` — a `source` is mandatory,
 because a value without provenance is indistinguishable from a guess. Merge
 rule per key: base evidenced wins; base `UNRECORDED` is filled by the overlay;
@@ -735,9 +735,9 @@ allow-list) · `test_store.py`
 
 ## CLI
 
-**Productive Registry** (`D:\Gepetto_State\registry\registry.db`): only from the production
+**Productive Registry** (`<StateRoot>\registry\registry.db`): only from the production
 operator shell (`Core/Runbook.md` §Golden Path: Production operator shell — release interpreter
-`$GP` of `D:\Gepetto_Prod\current`, `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance`, cwd outside
+`$GP` of `<ProdRoot>\current`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`, cwd outside
 every worktree):
 
 ```powershell
@@ -745,11 +745,11 @@ every worktree):
 ```
 
 Audit triad: code origin = the release (`& $GP -c "import Gepetto;print(Gepetto.__file__)"`) ·
-mutation destination = `D:\Gepetto_State\registry\registry.db` · binding verified =
+mutation destination = `<StateRoot>\registry\registry.db` · binding verified =
 `& $GP -m Gepetto.persistence release-identity` ends `production=True`. Any other code that
 opens this DB — a dev lane, a rehearsal or a materialized but inactive release, via instance
 config or an explicit path — is refused `NOT_PRODUCTION_ROOT` before the SQLite open
-(*Opening a store*, §Write surfaces); the marker `D:\Gepetto_State\gepetto-productive-state-root.json` is what makes
+(*Opening a store*, §Write surfaces); the marker `<StateRoot>\gepetto-productive-state-root.json` is what makes
 the root productive.
 
 **Dev store** (a lane's own `<lane root>\Gepetto\var\data\registry\registry.db`, no
@@ -942,17 +942,17 @@ generate a release and converge it onto a device.
 Prerequisite: a materialized and activated release (`tools/release/README.md`)
 and the production operator shell of the Runbook (*Golden Path: Production
 operator shell* — release interpreter, `PYTHONPATH`/`GEPETTO_ROOT` on
-`D:\Gepetto_Prod\current`, `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance`).
+`<ProdRoot>\current`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`).
 From a dev checkout the same commands run against a scratch state root, but
 every reconcile refuses (`NOT_PRODUCTION_ROOT`) before it reads a binding, and
 nothing overrides that (`--allow-dev-root` is accepted and has **no effect**).
 
 **1 — Name the state root.** `paths.data_dir` in the instance's
-`runtime.local.json` (`D:\Gepetto_Prod\instance\`), an **absolute path outside
+`runtime.local.json` (`<ProdRoot>\instance\`), an **absolute path outside
 the release root**. Verify before going on:
 
 ```
-resolve_state_root()   -> D:\Gepetto_State
+resolve_state_root()   -> <StateRoot>
 is_production_root()   -> True   (from the sealed, non-rehearsal release `current` names only)
 ```
 

@@ -2,11 +2,15 @@
 
 BL-162 AP-3 WO-3-B1/B2. Every case drives the real script under PowerShell 7
 against a scratch repository built in `tmp_path` (a copy of the script, a fixture
-`caddy.lock`, a dependency-free root uv project, an Assessment project pinning
-one wheel, a lightweight tag) and a scratch
-ProdRoot beside it. No case runs the script with the operator's `D:\\Gepetto_Prod`
-as its target: the default-ProdRoot refusal is proven on the shared guard at unit
-level, and its place ahead of any filesystem access by a source-order pin.
+`caddy.lock`, a root uv project -- dependency-free, except that the shared
+`released` fixture pins one wheel so both worlds carry cache-sourced files --
+an Assessment project pinning one wheel, a lightweight tag) and a scratch
+ProdRoot beside it. The script has no default root (BL-203): a missing, blank or
+relative `-ProdRoot` is refused before anything is read or created, and a
+rehearsal is refused at an isolated production-like root
+(`rehearsal_target_root`) that is listed and hashed before and after
+(`tree_state`); the guard's place ahead of any filesystem access is a
+source-order pin.
 
 Nothing here touches the network either: the fixture lock's `url` is a
 `file:///` URI to a ZIP built below, so the script's one download is a local
@@ -43,18 +47,24 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     FIXTURE_ZIP,
     OBSERVER_FILES,
     OBSERVER_LANE_COMMAND,
+    PRODUCTION_TARGET_CASES,
     PWSH,
+    REHEARSAL_TARGET_CASES,
     REPO_ROOT,
     SKIP_UNLESS_TOOLING,
     TAG,
     TOOLS,
     build_repo,
+    child_env,
     expected_assessment_venv_paths,
     expected_tree_listing,
     expected_venv_listing,
     materialize,
     observer_stand_in,
     operator_sid,
+    production_target_root,
+    rehearsal_target_root,
+    tree_state,
     unseal,
     unseal_scratch_releases,
     venv_home,
@@ -96,9 +106,12 @@ class Materialized:
 @pytest.fixture(scope="module")
 def released(tmp_path_factory) -> Materialized:
     base = tmp_path_factory.mktemp("materialize")
-    repo = build_repo(base)
+    # Both worlds install a cached wheel (pyyaml, like the Assessment world), and
+    # the caller asks uv to hardlink: the copy-mode proof then has cache-sourced
+    # files to inspect in each venv (`TestDigestsRecompute`).
+    repo = build_repo(base, dependencies=("pyyaml",))
     prod, temp = base / "prod", base / "temp"
-    result = materialize(repo, temp, "-Tag", TAG, "-ProdRoot", str(prod))
+    result = materialize(repo, temp, "-Tag", TAG, "-ProdRoot", str(prod), UV_LINK_MODE="hardlink")
     assert result.returncode == EXIT_OK, result.stdout + result.stderr
     yield Materialized(repo, prod, temp, prod / "releases" / TAG, result)
     unseal(prod / "releases" / TAG)
@@ -341,6 +354,25 @@ class TestDigestsRecompute:
     def test_venv_digest_recomputes(self, released):
         assert released.manifest["venv_digest"] == _digest_text(expected_venv_listing(released.release))
 
+    @pytest.mark.parametrize("venv", [".venv", f"{ASSESSMENT}/.venv"], ids=["root", "assessment"])
+    def test_no_venv_file_shares_its_file_object(self, released, venv):
+        """F203-18: a venv file hardlinked to uv's cache is one file object with
+        the cache entry, so a cache prune or rewrite changes or deletes a sealed
+        release's file (F203-17). The fixture asks for hardlinks through
+        UV_LINK_MODE; materialize's `--link-mode copy` must win. Across volumes uv
+        cannot link at all, so the proof could not fail there: it skips, visibly."""
+        cache = Path(subprocess.run([_UV, "cache", "dir"], capture_output=True, text=True, check=True,
+                                    env=child_env(released.temp), creationflags=_NO_WINDOW).stdout.strip())
+        assert cache.is_dir(), f"uv names a cache directory that does not exist: {cache}"
+        if cache.stat().st_dev != released.release.stat().st_dev:
+            pytest.skip(f"uv cache {cache} and release {released.release} are not on one volume: "
+                        "uv cannot hardlink across volumes, so this proof cannot fail here")
+        root = released.release / venv
+        files = [p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]
+        assert [p for p in files if p.match("*/site-packages/yaml/__init__.py")], f"no cached wheel in {root}"
+        linked = sorted(str(p.relative_to(root)) for p in files if p.stat().st_nlink > 1)
+        assert linked == [], f"{len(linked)} files of {venv} share their file object: {linked[:5]}"
+
     def test_a_changed_file_no_longer_matches_its_listing(self, released, tmp_path):
         """The recompute is load-bearing: one byte moves the tree listing."""
         copy = tmp_path / "copy"
@@ -371,22 +403,45 @@ foreach ($n in ($calls | Sort-Object { $_.Extent.StartOffset })) {
     else { '.' + $n.Member.Extent.Text }
 }
 """
-# Calls that can run before the default-root guard: none touches the filesystem
-# (`.` is the dot-source of release-common.ps1, pinned to run nothing itself).
+# The calls of one function's body, in source order (nested functions excluded).
+_FUNCTION_CALLS = """
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$null, [ref]$null)
+$name = $args[1]
+$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $n.Name -eq $name }, $true)
+$calls = $fn.Body.FindAll({ param($n)
+    $n -is [System.Management.Automation.Language.CommandAst] -or
+    $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] }, $true)
+foreach ($n in ($calls | Sort-Object { $_.Extent.StartOffset })) {
+    if ($n -is [System.Management.Automation.Language.CommandAst]) { $n.GetCommandName() }
+    elseif ($n.Static) { $n.Expression.Extent.Text + '::' + $n.Member.Extent.Text }
+    else { '.' + $n.Member.Extent.Text }
+}
+"""
+# Calls that can run before the rehearsal guard: none touches the filesystem
+# (`.` is the dot-source of release-common.ps1, pinned to run nothing itself;
+# `Assert-ProdRootArgument` is string and path arithmetic, its body pinned to
+# these calls too).
 _PURE_CALLS = frozenset({
     "Set-StrictMode", ".", "Join-Path", "Stop-Refused", "[System.IO.Path]::GetFullPath",
-    ".TrimEnd", "[string]::Equals", "[System.Text.UTF8Encoding]::new",
+    ".TrimEnd", "[System.Text.UTF8Encoding]::new", "Assert-ProdRootArgument",
+    "[string]::IsNullOrWhiteSpace", "[System.IO.Path]::IsPathFullyQualified",
 })
+_GUARD = "Assert-RehearsalTargetAllowed"
 
 
-def _order_violations(script: Path, guard: str | None = "Assert-NotRehearsalOnDefault") -> list[str]:
-    """The calls ahead of `guard` (all of them when `guard` is None) that are not
-    known pure; a missing guard is itself a violation."""
-    out = subprocess.run(
-        [PWSH, "-NoProfile", "-NonInteractive", "-Command",
-         f"& {{ {_EXECUTION_ORDER} }} '{script}'"],
+def _pwsh_lines(program: str, *args: str) -> list[str]:
+    quoted = " ".join(f"'{arg}'" for arg in args)
+    return subprocess.run(
+        [PWSH, "-NoProfile", "-NonInteractive", "-Command", f"& {{ {program} }} {quoted}"],
         capture_output=True, text=True, check=True, creationflags=_NO_WINDOW,
     ).stdout.splitlines()
+
+
+def _order_violations(script: Path, guard: str | None = _GUARD) -> list[str]:
+    """The calls ahead of `guard` (all of them when `guard` is None) that are not
+    known pure; a missing guard is itself a violation."""
+    out = _pwsh_lines(_EXECUTION_ORDER, str(script))
     if guard is not None:
         if guard not in out:
             return [f"{guard} missing"]
@@ -403,45 +458,91 @@ class TestRefusals:
         assert "release already exists" in result.stderr
         assert (released.release / "release.json").read_bytes() == before
 
-    @pytest.mark.parametrize("spelling", [None])
-    def test_a_rehearsal_on_the_default_prod_root_is_refused(self, spelling):
-        """The refusal at unit level: no tool run, never the real root as a target.
+    @pytest.mark.parametrize("given", [None, "", "   ", "no-such-rel\\prod"],
+                             ids=["missing", "empty", "blank", "relative"])
+    @pytest.mark.parametrize("rehearsal", [False, True], ids=["release", "rehearsal"])
+    def test_no_absolute_prod_root_is_refused_with_one_line(self, released, tmp_path, given, rehearsal):
+        """There is no default root: without an absolute `-ProdRoot` the script
+        refuses with one line, no prompt (-NonInteractive), and creates nothing --
+        neither under the scratch tree nor at the relative path's spelling."""
+        args = ["-Tag", TAG, *(["-Rehearsal", "-ReleaseId", "r9"] if rehearsal else [])]
+        if given is not None:
+            args += ["-ProdRoot", given]
+        temp = tmp_path / "temp"
+        temp.mkdir()
+        before = tree_state(tmp_path)
+        result = materialize(released.repo, temp, *args)
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert result.stderr.strip().splitlines() == [
+            "materialize: refused: -ProdRoot is required and must be an absolute path: the release tools have "
+            f"no default root (given: '{given or ''}'); nothing was changed"]
+        assert "next:" not in result.stdout
+        assert tree_state(tmp_path) == before
+        assert not Path("no-such-rel").exists()
 
-        A child PowerShell dot-sources `release-common.ps1` and asks the shared
-        guard exactly what `materialize.ps1` asks it -- `GetFullPath` (a string
-        operation) then `TrimEnd('\\')` -- for each spelling; "no -ProdRoot" is
-        the script's own parameter default, read from its AST, not executed.
-        That the guard runs before anything touches the filesystem is
-        `test_the_default_root_guard_runs_before_any_filesystem_access`.
-        """
-        script = (
-            f". '{COMMON}'; "
-            f"$ast = [System.Management.Automation.Language.Parser]::ParseFile('{MATERIALIZE}', [ref]$null, [ref]$null); "
-            "$default = ($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'ProdRoot' })"
-            ".DefaultValue.SafeGetValue(); "
-            f"$given = {'$default' if spelling is None else chr(39) + spelling + chr(39)}; "
-            "$full = [System.IO.Path]::GetFullPath($given).TrimEnd('\\'); "
-            "foreach ($rehearsal in @($true, $false)) { "
-            "try { Assert-NotRehearsalOnDefault $rehearsal $full; 'allowed' } "
-            "catch { if (Test-Refused $_) { 'refused: ' + $_.Exception.Message } else { throw } } }"
-        )
-        out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script],
-                             capture_output=True, text=True, check=True, creationflags=_NO_WINDOW).stdout
-        assert out.strip().splitlines() == [
-            "refused: a rehearsal release is never materialized or activated on the default ProdRoot (D:\\Gepetto_Prod)",
-            "allowed",  # a real release on the default root is what it is for
-        ]
+    @pytest.mark.parametrize("case", [case for case, letter in REHEARSAL_TARGET_CASES.items() if letter])
+    def test_a_rehearsal_is_refused_at_a_root_showing_production_authority(self, released, tmp_path, case):
+        """WO MUST 2 at materialize, before anything is created: an isolated
+        production-like root showing any of cases a-f refuses `-Rehearsal`
+        with one line, and the root, its state root and every alias beside it
+        are unchanged, listing and bytes."""
+        root = rehearsal_target_root(tmp_path / "case", case)
+        before = tree_state(tmp_path / "case")
+        result = materialize(released.repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(root),
+                             "-Rehearsal", "-ReleaseId", "r9")
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        lines = result.stderr.strip().splitlines()
+        assert len(lines) == 1, result.stderr
+        assert lines[0].startswith("materialize: refused: a rehearsal release is never materialized or activated "
+                                   "at a root that shows production authority: "), lines[0]
+        assert lines[0].endswith("; nothing was changed")
+        assert tree_state(tmp_path / "case") == before
+        assert not (root / "releases" / "r9").exists()
 
-    def test_the_default_root_guard_runs_before_any_filesystem_access(self, tmp_path):
+    @pytest.mark.parametrize("case", [case for case, letter in PRODUCTION_TARGET_CASES.items() if letter])
+    def test_a_production_release_is_refused_at_a_rehearsal_or_unclassifiable_root(self, released, tmp_path, case):
+        """WO-3-E MUST 1/4 at materialize, before anything is created: without
+        -Rehearsal, an isolated root showing a, b or c refuses with one line,
+        and the root, its state root and everything beside it are unchanged,
+        listing and bytes."""
+        root = production_target_root(tmp_path / "case", case)
+        before = tree_state(tmp_path / "case")
+        result = materialize(released.repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(root))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        lines = result.stderr.strip().splitlines()
+        assert len(lines) == 1, result.stderr
+        assert lines[0].startswith("materialize: refused: a production release is never materialized or activated "
+                                   "at a root that holds rehearsal releases or cannot be classified: "), lines[0]
+        assert lines[0].endswith("; nothing was changed")
+        assert tree_state(tmp_path / "case") == before
+
+    @pytest.mark.parametrize("case", ["allowed-production-beside-damaged", "allowed-marker-beside-damaged"])
+    def test_a_damaged_release_beside_production_evidence_allows_a_new_release(self, released, tmp_path, case):
+        """WO-3-E MUST 0/1: a damaged release does not block a new production
+        release where the root shows production evidence -- a manifest saying
+        rehearsal: false, or a valid productive marker on the bound state
+        root. The materialization completes."""
+        root = production_target_root(tmp_path / "case", case)
+        result = materialize(released.repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(root))
+        try:
+            assert result.returncode == EXIT_OK, result.stdout + result.stderr
+            assert json.loads((root / "releases" / TAG / "release.json").read_text(encoding="utf-8"))["rehearsal"] is False
+        finally:
+            unseal(root / "releases" / TAG)
+
+    def test_the_rehearsal_guard_runs_before_any_filesystem_access(self, tmp_path):
         """Source-order pin: in execution order (function bodies excluded), every
-        command and method call ahead of `Assert-NotRehearsalOnDefault` is a pure
-        one, and the dot-sourced `release-common.ps1` runs none at load. Proven
+        command and method call ahead of the rehearsal guard is a pure one --
+        `Assert-ProdRootArgument` included, its own body pinned to pure calls --
+        and the dot-sourced `release-common.ps1` runs none at load. Proven
         non-vacuous on a copy with the guard moved behind the step-1 mutation."""
         assert _order_violations(TOOLS / "materialize.ps1") == []
         assert _order_violations(COMMON, guard=None) == []
+        body = _pwsh_lines(_FUNCTION_CALLS, str(COMMON), "Assert-ProdRootArgument")
+        assert body and [call for call in body if call not in _PURE_CALLS] == []
 
         text = (TOOLS / "materialize.ps1").read_bytes().decode("utf-8")  # CRLF kept
-        guard = "    Assert-NotRehearsalOnDefault ([bool]$Rehearsal) $prodFull\r\n"
+        guard = "    if ($Rehearsal) { Assert-RehearsalTargetAllowed $prodFull }\r\n"
         anchor = "    $created = $true\r\n"
         assert text.count(guard) == 1 and text.count(anchor) == 1
         moved = tmp_path / "materialize.ps1"

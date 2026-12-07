@@ -38,11 +38,16 @@
     commit is refused.
 
 .PARAMETER ProdRoot
-    The production root holding releases\. Defaults to D:\Gepetto_Prod.
+    The production root holding releases\. Required, absolute: there is no
+    default root; a call without it is refused before anything is created.
 
 .PARAMETER Rehearsal
     Marks the release as a rehearsal (manifest rehearsal:true, never a
-    production root). Refused on the default ProdRoot.
+    production root). Refused at a root that shows production authority
+    (release-common.ps1 Get-RehearsalTargetProblem), before anything is created.
+    Without it the release is a production release, refused at a root that
+    holds rehearsal releases or cannot be classified (Get-ProductionTargetProblem),
+    before anything is created.
 
 .PARAMETER ReleaseId
     Names the release directory of a rehearsal. Only with -Rehearsal; defaults
@@ -67,7 +72,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Tag,
-    [string]$ProdRoot = 'D:\Gepetto_Prod',
+    [string]$ProdRoot,
     [switch]$Rehearsal,
     [string]$ReleaseId = '',
     [switch]$NoSeal,
@@ -112,14 +117,19 @@ function Invoke-WorldSync([string]$What, [string]$ProjectDir) {
     <# `uv sync` of the release's own project, never an inherited environment.
        Removed, not set to $null: PowerShell hands
        [Environment]::SetEnvironmentVariable an empty string for $null, and uv
-       reads an empty UV_PROJECT as a flag that lacks its value. #>
+       reads an empty UV_PROJECT as a flag that lacks its value.
+       `--link-mode copy` is an argument, so it beats any UV_LINK_MODE the
+       caller sets: a sealed release must be physically independent of mutable
+       dependency caches, wherever they lie. On one volume uv's default links
+       venv files to its cache, and the release would then share file objects
+       with a cache that uv prunes and rewrites (F203-17/F203-18). #>
     $saved = @{}
     foreach ($name in @('VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT', 'UV_PROJECT', 'PYTHONPATH', 'PYTHONHOME')) {
         $saved[$name] = [Environment]::GetEnvironmentVariable($name)
         Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
     }
     try {
-        Invoke-Native $What $script:Uv @('sync', '--frozen', '--no-dev',
+        Invoke-Native $What $script:Uv @('sync', '--frozen', '--no-dev', '--link-mode', 'copy',
             '--python-preference', 'only-managed', '--project', $ProjectDir) $ProjectDir | Out-Null
     } finally {
         foreach ($name in $saved.Keys) {
@@ -345,11 +355,13 @@ $workDir = $null
 try {
     # -- arguments -----------------------------------------------------------
     if ($Tag -notmatch $SAFE_NAME) { Stop-Refused "tag '$Tag' is not a safe release name ($SAFE_NAME)" }
-    $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
-    $isDefaultRoot = [string]::Equals($prodFull, $DEFAULT_PROD_ROOT, [System.StringComparison]::OrdinalIgnoreCase)
-    # The shared rule (release-common.ps1), first and before any filesystem
-    # access: its tests then never need to point this tool at the real root.
-    Assert-NotRehearsalOnDefault ([bool]$Rehearsal) $prodFull
+    $prodFull = Assert-ProdRootArgument $ProdRoot
+    # The shared rehearsal guard (release-common.ps1), before anything is
+    # created: it only reads what the target root holds.
+    if ($Rehearsal) { Assert-RehearsalTargetAllowed $prodFull }
+    # The other direction: a production release only at a root that holds no
+    # rehearsal release and can be classified.
+    if (-not $Rehearsal) { Assert-ProductionTargetAllowed $prodFull }
     if ($ReleaseId -and -not $Rehearsal) { Stop-Refused '-ReleaseId names a rehearsal release; it needs -Rehearsal' }
     if ($NoSeal -and -not $Rehearsal) { Stop-Refused '-NoSeal is for tests only and needs -Rehearsal; a release that may be activated is always sealed' }
     $id = if ($ReleaseId) { $ReleaseId } else { $Tag }
@@ -528,8 +540,7 @@ try {
     $script:CurrentStep = '9 (report)'
     $kind = if ($Rehearsal) { 'rehearsal release' } else { 'release' }
     Write-Host "[9] materialized $kind $id ($Tag @ $commit)"
-    $activate = "pwsh -NoProfile -File tools\release\activate.ps1 -ReleaseId $id"
-    if (-not $isDefaultRoot) { $activate += " -ProdRoot `"$prodFull`"" }
+    $activate = "pwsh -NoProfile -File tools\release\activate.ps1 -ReleaseId $id -ProdRoot `"$prodFull`""
     Write-Host "next: $activate"
     exit $EXIT_OK
 } catch {

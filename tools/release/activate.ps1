@@ -12,7 +12,12 @@
     only after its target passes the target checks and behind the fence --
     because -Tag is decided against the pointers it leaves; the fence runs
     once more immediately before the new cut-over, so nothing that started
-    since the target checks is missed.
+    since the target checks is missed. Only the authority guards come before
+    this run's lock (the release flow's is held already) and that resume
+    (BL-203): a rehearsal target at a root showing
+    production authority, and a new production target at a root that holds
+    rehearsal releases or cannot be classified (README.md "Rehearsal mode"),
+    are refused there and again under the lock on the verified manifest.
 
     Every refusal exits 2. It leaves what it found as it was, with one
     exception: an adoption run that wrote A's claim and X's pending record
@@ -35,7 +40,8 @@
     this tool takes the lock itself.
 
 .PARAMETER ProdRoot
-    The production root. Defaults to D:\Gepetto_Prod.
+    The production root. Required, absolute: there is no default root; a
+    call without it is refused before anything is created or changed.
 
 .PARAMETER Resume
     Only finish an interrupted cut-over recorded in the journal, then exit.
@@ -111,7 +117,7 @@ param(
     [Parameter(ParameterSetName = 'Adopt')][switch]$CheckOnly,
     [Parameter(ParameterSetName = 'Adopt')][switch]$Cancel,
     [Parameter(ParameterSetName = 'Activate')][Parameter(ParameterSetName = 'Resume')]
-    [Parameter(ParameterSetName = 'Adopt', Mandatory = $true)][string]$ProdRoot = 'D:\Gepetto_Prod'
+    [Parameter(ParameterSetName = 'Adopt')][string]$ProdRoot
 )
 
 Set-StrictMode -Version Latest
@@ -367,21 +373,21 @@ function Assert-AdoptionSource($Ctx, $XManifest) {
     if ($null -eq (Get-LinkAttributes $record)) { Stop-Refused "no handover record at ${record}: $AFull is not handed over" }
     $doc = Read-HandoverRecord $AFull
     $here = Assert-HandoverRecordCurrent $AFull $doc
-    $id = [string]$doc['handover_id']
-    $Ctx.ARel = "$AFull.relocated-$id"
-    $Ctx.SARel = "$($Ctx.AState).relocated-$id"
+    $hid = [string]$doc['handover_id']
+    $Ctx.ARel = "$AFull.relocated-$hid"
+    $Ctx.SARel = "$($Ctx.AState).relocated-$hid"
     $freeze = Get-FreezeRecordPath $AFull $doc['generation']
-    if (-not (Test-Path -LiteralPath $freeze -PathType Leaf)) { Stop-Refused "the freeze record $freeze of the handover $id is missing" }
+    if (-not (Test-Path -LiteralPath $freeze -PathType Leaf)) { Stop-Refused "the freeze record $freeze of the handover $hid is missing" }
     $sha = Get-Sha256Hex $freeze
-    if ($sha -cne $doc['freeze_sha256']) { Stop-Refused "the freeze record $freeze has sha256 $sha, the handover $id recorded $($doc['freeze_sha256'])" }
+    if ($sha -cne $doc['freeze_sha256']) { Stop-Refused "the freeze record $freeze has sha256 $sha, the handover $hid recorded $($doc['freeze_sha256'])" }
     $claim = Read-HandoverClaim $AFull
-    if ($null -ne $claim -and ($claim['handover_id'] -cne $id -or $null -ne (Get-PhysicalRootProblem $claim['target_prod_root'] $XFull) -or
+    if ($null -ne $claim -and ($claim['handover_id'] -cne $hid -or $null -ne (Get-PhysicalRootProblem $claim['target_prod_root'] $XFull) -or
             $null -ne (Get-PhysicalRootProblem $claim['target_state_root'] $Ctx.Y))) {
-        Stop-Refused ("the handover $id is claimed by another adoption ($(Get-HandoverClaimPath $AFull): handover $($claim['handover_id']), " +
+        Stop-Refused ("the handover $hid is claimed by another adoption ($(Get-HandoverClaimPath $AFull): handover $($claim['handover_id']), " +
             "target $($claim['target_prod_root']), state root $($claim['target_state_root'])); nothing was changed")
     }
     $pending = Read-AdoptionRecord $XFull
-    if ($null -ne $pending -and ($pending['handover_id'] -cne $id -or -not (Test-SamePath $pending['source_prod_root'] $AFull))) {
+    if ($null -ne $pending -and ($pending['handover_id'] -cne $hid -or -not (Test-SamePath $pending['source_prod_root'] $AFull))) {
         Stop-Refused ("$XFull is prepared for another adoption ($(Get-AdoptionRecordPath $XFull): handover $($pending['handover_id']) " +
             "of $($pending['source_prod_root'])); nothing was changed")
     }
@@ -393,7 +399,7 @@ function Assert-AdoptionSource($Ctx, $XManifest) {
             Stop-Refused "the pending record $(Get-AdoptionRecordPath $XFull) differs from what this adoption writes: $($differences -join ', '); nothing was changed"
         }
     }
-    Write-Host "[adopt] A ${AFull}: handed over ($id), current $Id @ $aCommit, journal settled, freeze record $freeze unchanged$(if ($claim) { '; claimed by this adoption' })$(if ($pending) { '; pending record this adoption''s in every field' })"
+    Write-Host "[adopt] A ${AFull}: handed over ($hid), current $Id @ $aCommit, journal settled, freeze record $freeze unchanged$(if ($claim) { '; claimed by this adoption' })$(if ($pending) { '; pending record this adoption''s in every field' })"
     return @{ Doc = $doc; Here = $here; Freeze = $freeze; Claim = $claim; Pending = $pending; Expected = $expected }
 }
 
@@ -966,8 +972,11 @@ function Invoke-AdoptionEntry([string]$XFull, [string]$AFull, [string]$Id, [bool
 
 $lock = $null
 try {
+    # No default root (BL-203): a missing, blank or relative -ProdRoot is
+    # refused here, before any filesystem access.
+    $prodFull = Assert-ProdRootArgument $ProdRoot
     if ($PSCmdlet.ParameterSetName -ceq 'Adopt') {
-        $xFull = Get-AbsoluteRoot $ProdRoot 'ProdRoot'
+        $xFull = Get-AbsoluteRoot $prodFull 'ProdRoot'
         $aFull = Get-AbsoluteRoot $AdoptFrom 'AdoptFrom root' -MayBeAbsent
         if (@($CheckOnly, $Cancel, $Resume | Where-Object { $_ }).Count -gt 1) { Stop-Refused '-CheckOnly, -Cancel and -Resume exclude each other' }
         if ($Tag -notmatch $SAFE_NAME) { Stop-Refused "release '$Tag' is not a safe release name ($SAFE_NAME)" }
@@ -975,11 +984,23 @@ try {
         Invoke-AdoptionEntry $xFull $aFull $Tag ([bool]$CheckOnly) ([bool]$Cancel) ([bool]$Resume)
         exit $EXIT_OK
     }
-    $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
     if (-not (Test-Path -LiteralPath $prodFull -PathType Container)) { Stop-Refused "no ProdRoot at $prodFull" }
     Assert-ToolTreeCapable
     if (-not $Resume -and $Tag -notmatch $SAFE_NAME) { Stop-Refused "release '$Tag' is not a safe release name ($SAFE_NAME)" }
     if ($Commit -and $Commit -cnotmatch $HEX40) { Stop-Refused "commit '$Commit' is not a full commit id" }
+    # The rehearsal guard before the lock or any journal step (BL-203); it is
+    # checked again, under the lock, in Assert-CutoverPreconditions.
+    Assert-RehearsalAuthorityEarly $prodFull @($Tag)
+    # A new production cut-over (a target whose manifest, read as data, is not
+    # rehearsal: true) is refused at a root that holds rehearsal releases or
+    # cannot be classified -- before this run takes the lock (the release
+    # flow already holds its own) and before the implicit resume below, so a
+    # pending journal stays for an explicit -Resume. The target is never its
+    # own production evidence. Checked again under the lock on the verified
+    # manifest. An explicit -Resume is no new cut-over and is not judged here.
+    $newProduction = -not $Resume -and
+        (Get-ManifestRehearsal (Join-Path (Join-Path $prodFull 'releases') $Tag)) -ne $true
+    if ($newProduction) { Assert-ProductionTargetAllowed $prodFull $Tag }
     $token = $ReleaseLock
     if (-not $token) {
         $lock = Enter-ReleaseLock $prodFull 'activate' $(if ($Resume) { '' } else { $Tag })
@@ -987,6 +1008,12 @@ try {
     }
     $expected = if ($Commit) { @{ Tag = $Tag; Commit = $Commit } } else { $null }
     $script:Uv = Resolve-Tool 'uv'
+    # What the implicit resume finishes, for a truthful refusal under the lock.
+    $before = Read-JsonRecord (Get-JournalPath $prodFull)
+    $resumed = if ($null -ne $before -and $before['step'] -is [string] -and $before['step'] -cne 'done') {
+        ("the interrupted $($before['op']) -> $($before['target']) was finished first, as every tool start finishes it " +
+            '(the pointers, its journal and any thaw that resume makes); nothing else was changed')
+    } else { 'nothing was changed' }
     [void](Resume-Journal $prodFull $token $expected -Always:$Resume)
     if ($Resume) {
         Write-Host '[resume] nothing left to finish'
@@ -1027,6 +1054,9 @@ try {
             Write-Host "[target] the store generation $targetGeneration is this attempt's, valid, COMPLETE and not frozen"
         }
     }
+    # The production rule again, under the lock on the verified manifest, as
+    # the last check before the fence and the cut-over.
+    if (-not $manifest.rehearsal) { Assert-ProductionTargetAllowed $prodFull $Tag $resumed }
     Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $token $targetGeneration
     $context = if ($standalone) { Enter-StandaloneCutover $prodFull 'activate' $Tag $current } else { $null }
 

@@ -683,26 +683,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--tools-root", default=None,
         help=(
-            "Machine-local tools root behind %%GEPETTO_TOOLS_ROOT%% (production: D:\\Gepetto_Prod\\tools). "
+            "Machine-local tools root behind %%GEPETTO_TOOLS_ROOT%% (production: <ProdRoot>\\tools). "
             "No default: unset, rows under it stay unexpanded and unobserved."
         ),
     )
     parser.add_argument(
         "--instance-root", default=None,
         help=(
-            "Instance root behind %%GEPETTO_INSTANCE_ROOT%% (production: D:\\Gepetto_Prod\\instance). "
+            "Instance root behind %%GEPETTO_INSTANCE_ROOT%% (production: <ProdRoot>\\instance). "
             "Observed by file presence only. No default."
         ),
     )
     parser.add_argument(
         "--reports-dir", default=None,
-        help="Output directory (default: module reports/; production: D:\\Gepetto_State\\epoptis\\reports). "
+        help="Output directory (default: module reports/; production: <StateRoot>\\epoptis\\reports). "
         "Refused inside a release root.",
     )
     parser.add_argument(
         "--cache-dir", default=None,
         help="Upstream response cache directory (default: module .upstream_cache/; production: "
-        "D:\\Gepetto_State\\epoptis\\cache). Refused inside a release root.",
+        "<StateRoot>\\epoptis\\cache). Refused inside a release root.",
     )
     parser.add_argument("--print-md", action="store_true", help="Print the rendered markdown to stdout.")
     parser.add_argument(
@@ -730,7 +730,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"OUTPUT INSIDE A RELEASE: {label} ({given}) {directory} lies inside release root {release}. "
                 "A release is observed, never written into; pass an output directory outside it "
-                "(production: D:\\Gepetto_State\\epoptis). Nothing was written.",
+                "(production: <StateRoot>\\epoptis). Nothing was written.",
                 file=sys.stderr,
             )
             return EXIT_OUTPUT_INSIDE_RELEASE

@@ -236,10 +236,10 @@ Preview mode routes each path as `read_preview`. `full=true` runs a fail-fast ba
 
 ## State
 
-**DB:** SQLite `<data_dir>\access\access.db` on the state root (`state_root.store_dir("access")`; productive `D:\Gepetto_State\access\`, dev lane `<BundleRoot>\var\data\access\`), resolved via `DEFAULT_DB_REGISTRY["access"].db_path` (ACID, multi-process safe). `AccessService(data_dir=...)` is the one override; it redirects `access.db` and `pending_payloads/` together  
+**DB:** SQLite `<data_dir>\access\access.db` on the state root (`state_root.store_dir("access")`; productive `<StateRoot>\access\`, dev lane `<BundleRoot>\var\data\access\`), resolved via `DEFAULT_DB_REGISTRY["access"].db_path` (ACID, multi-process safe). `AccessService(data_dir=...)` is the one override; it redirects `access.db` and `pending_payloads/` together  
 **Writers:** the Access HTTP service, every MCP adapter process (one per MCP client, unmanaged; the `--http` origin included) and M2 (`execution_results`, through `caller_gate.access_db_path()`). Startup pending-store maintenance (stale-approved reconciliation, orphan-payload sweep) runs only in the HTTP service (`run_startup_maintenance=True`), never in an MCP adapter, so the payload directory has one maintenance owner  
 **Productive-state guard:** every state path (access.db, governance.db, `pending_payloads/`) is admitted through `persistence.state_root.admit_state_path` before anything is written, and every access connection is opened the same way. Code other than the active production release is refused `NOT_PRODUCTION_ROOT`; an absent productive access.db is `STORE_MISSING`, never created at start (`restore --db access --snapshot <path>`; Access has no recovery arm)  
-**Governance DB:** SQLite `<data_dir>\governance\governance.db` (productive `D:\Gepetto_State\governance\`) — single source of truth for client slots, identity, capability grants (`grants`), workspace_root, governance_authorized, visible_in_ui.  
+**Governance DB:** SQLite `<data_dir>\governance\governance.db` (productive `<StateRoot>\governance\`) — single source of truth for client slots, identity, capability grants (`grants`), workspace_root, governance_authorized, visible_in_ui.  
 **Sessions:** SQLite-backed in `access.db` (active sessions + workspace_root_revision)  
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
 **Pending Writes:** SQLite-backed in `access.db` (table `pending_writes`) + payload files (see below)  
@@ -435,7 +435,7 @@ The Os page reaches the Observer only through S1, never through `/m2` and never 
 - **IP whitelist strict** → HTTP requests from unlisted IPs = 403; a request with no resolvable peer address is denied the same way, not served and not crashed on
 - **Append requires existing file** → Append to non-existent file = denied
 - **Ops endpoints require `governance_authorized`** → Layer 3 check in `extract_and_validate_ops_client`; not all slots may access `/ops/*`
-- **MCP clients bind a wrapper, never the module** → production: command `D:\Gepetto_Prod\gepetto.cmd`, args `["mcp"]` (the forwarder sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance` and runs `current\Gepetto\bin\gepetto-mcp.cmd`, i.e. the release's own interpreter and code; an activate needs no client edit); a dev lane: `<lane root>\Gepetto\bin\gepetto-mcp.cmd` without args. The wrapper ends in `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH` = its own root; the client sets `ACCESS_CLIENT_ID=<slot_id>` (and `ACCESS_ADAPTER_ANCHOR`). Template: `config/claude_desktop_mcp.json.template`. The adapter is an unmanaged writer of `access.db`, outside the services the bootstrap manages: the MCP client spawns it and `gepetto stop` does not end it — close the MCP clients before any store copy or restore
+- **MCP clients bind a wrapper, never the module** → production: command `<ProdRoot>\gepetto.cmd`, args `["mcp"]` (the forwarder sets `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance` and runs `current\Gepetto\bin\gepetto-mcp.cmd`, i.e. the release's own interpreter and code; an activate needs no client edit); a dev lane: `<lane root>\Gepetto\bin\gepetto-mcp.cmd` without args. The wrapper ends in `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH` = its own root; the client sets `ACCESS_CLIENT_ID=<slot_id>` (and `ACCESS_ADAPTER_ANCHOR`). Template: `config/claude_desktop_mcp.json.template`. The adapter is an unmanaged writer of `access.db`, outside the services the bootstrap manages: the MCP client spawns it and `gepetto stop` does not end it — close the MCP clients before any store copy or restore
 - **The `--http` origin is unmanaged too** → started by the operator, not by the bootstrap; `gepetto stop` does not end it, and it writes `access.db` like any MCP adapter. It runs no startup pending-store maintenance (`run_startup_maintenance=False`, as every MCP origin). Stop it before any store copy or restore, and before a dev gate run (its WAL sidecars on the dev stores trip the dev-store guard)
 - **No listening origin, no route** → with the origin stopped, the tunnel stays up and the public hostname answers 502; nothing in the repository starts it
 - **Unknown request fields are ignored** → e.g. `max_entries` sent to `/access_tree` is dropped silently (200); the tree cap stays 1000
@@ -451,7 +451,7 @@ cd <lane root>
 $env:PYTHONPATH = "<lane root>"
 .\.venv\Scripts\python.exe -m pytest Gepetto\EC\file_service -q
 
-# HTTP smoke tests -- port per instance: production 8100 (D:\Gepetto_Prod\instance\runtime.local.json),
+# HTTP smoke tests -- port per instance: production 8100 (<ProdRoot>\instance\runtime.local.json),
 # Lane 1 18100, Lane 2 28100 (<lane root>\Gepetto\config\runtime.local.json); 8100 shown
 curl.exe -s http://127.0.0.1:8100/health | python -m json.tool
 curl.exe -s -H "X-Access-Client-Id: internal_0" http://127.0.0.1:8100/ops/clients | python -m json.tool
