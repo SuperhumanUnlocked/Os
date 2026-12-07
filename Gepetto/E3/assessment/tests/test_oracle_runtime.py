@@ -309,6 +309,9 @@ def test_the_expectation_is_the_pin_not_the_observation(monkeypatch):
 def test_the_readiness_program_really_imports_inspect_ai(monkeypatch, isolate, checks):
     """The `-c` program on this world's interpreter (Python 3.14, no WSL): it imports this world's
     inspect_ai; without site-packages (`-S`) the import fails and is told apart."""
+    # Before the patch: `oracle_runtime.os` is the global `os`, and a metadata lookup under a
+    # patched os.name caches PosixPath objects that break every later version() on this worker.
+    assert version("inspect_ai") == oracle_runtime.EXPECTED_INSPECT_AI_VERSION
     monkeypatch.setattr(oracle_runtime.os, "name", "posix")
 
     def run(argv, **kwargs):
@@ -316,7 +319,6 @@ def test_the_readiness_program_really_imports_inspect_ai(monkeypatch, isolate, c
             return SimpleNamespace(stdout=INSPECTED, returncode=0, stderr="")
         return subprocess.run([argv[0], "-I", *isolate, *argv[1:]], **kwargs)
 
-    assert version("inspect_ai") == oracle_runtime.EXPECTED_INSPECT_AI_VERSION
     with pytest.raises(OracleNotReady) as refused:
         check_oracle_readiness(resolve_oracle_runtime({}), run=run, image=IMAGE)
     assert list(refused.value.checks) == checks
