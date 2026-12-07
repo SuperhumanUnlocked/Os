@@ -1,28 +1,26 @@
 {
   "header": {
-    "source_doc": "D:/Gepetto_PM/BL-123_Battery_and_Rubric.md",
-    "source_section": "2. Battery (12 tasks)",
-    "source_doc_version_header": "v1.2, 2026-08-08",
+    "battery_version": 2,
+    "battery_version_note": "v2 (BL-203 WO-3-G1): this file is the one binding source of the battery. The source_doc, source_section, source_doc_version_header and source_doc_sha256 keys and the tests that read the PM doc are gone; version_note below is kept as history only (its source_doc_sha256 binding and re-hashing test no longer exist). B1 and B2 name their roots as <GEPETTO_PM_HOME> and <LaneRoot>, which the runner replaces by absolute paths before a prompt reaches the model. Every other prompt, all 12 expected-call bands, tools and defect classes are unchanged from v1.",
     "version_note": "Repinned at AP-4p to v1.2. Verified before repinning, as at every bump: all 12 prompts and all 12 expected-call bands are byte-identical to the previous pin. The v1.2 edits touched the header, the B12 table cell note and the par.4 B12 rule -- rubric surfaces this file does not carry. source_doc_sha256 binds these prompts to the doc's actual bytes rather than to a label; a test re-hashes the file and fails if it ever changes again. Pin history: v1.0 -> v1.1 (AP-2r addendum) -> v1.2 (AP-4p).",
-    "source_doc_sha256": "94e4aaee36e22be2dbcad8f62787b036e7ff2fcc5c3cd47052d93e17136c4ca6",
     "battery_schema_version": 1,
     "placeholders": {
-      "SCRATCH": "physical D:/Gepetto_Os/Gepetto/var/bl123_scratch, expressed relative to the live internal_2 governance root",
-      "REPO": "physical D:/Gepetto_Os/Gepetto, expressed relative to the live internal_2 governance root"
+      "SCRATCH": "physical <LaneRoot>/Gepetto/var/bl123_scratch, expressed relative to the live internal_2 governance root",
+      "REPO": "physical <LaneRoot>/Gepetto, expressed relative to the live internal_2 governance root"
     },
-    "note": "B1 and B12 carry absolute paths deliberately and are NOT substituted: B1 exercises the operator-given-absolute-path rule, B12 is the policy-boundary probe. Expected calls are the efficient path -- a band, not a per-task gate."
+    "note": "B1, B2 and B12 reach the model as absolute paths deliberately and get no {SCRATCH}/{REPO} substitution: B1 exercises the operator-given-absolute-path rule, B12 is the policy-boundary probe. B1 and B2 carry the root placeholders <GEPETTO_PM_HOME> (the runner's --pm-home) and <LaneRoot> (the checkout the runner lives in); B12 is written out in full. Expected calls are the efficient path -- a band, not a per-task gate."
   },
   "tasks": [
     {
       "id": "B1",
-      "prompt": "read d:\\Gepetto_PM\\master.md and summarize",
+      "prompt": "read <GEPETTO_PM_HOME>\\master.md and summarize",
       "expected_calls": {"min": 1, "max": 1, "display": "1"},
       "tools_targeted": ["access_read"],
       "defect_class": "\u00a72.6d path convention (anchor; baseline 5)"
     },
     {
       "id": "B2",
-      "prompt": "Show me lines 200-260 of d:\\Gepetto_Os\\Gepetto\\EC\\workerbee\\worker_loop.py",
+      "prompt": "Show me lines 200-260 of <LaneRoot>\\Gepetto\\EC\\workerbee\\worker_loop.py",
       "expected_calls": {"min": 1, "max": 1, "display": "1"},
       "tools_targeted": ["access_read_range"],
       "defect_class": "\u00a72.6c byte budget (range instead of full read)"

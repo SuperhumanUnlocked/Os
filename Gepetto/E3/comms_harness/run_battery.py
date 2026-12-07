@@ -11,6 +11,11 @@ model uses the injected workspace-root line (AP-2f). The root is recorded in
 provenance; baseline and validation must later show the same one -- this runner
 records it and does not enforce that across runs.
 
+B1 and B2 name absolute files through two root placeholders instead:
+`<GEPETTO_PM_HOME>` (the one explicit input `--pm-home`) and `<LaneRoot>` (this
+checkout, REPO_ROOT). Both are replaced by absolute paths before a prompt
+reaches the model; a missing or unusable PM home refuses before any task runs.
+
 Evidence discipline: the FULL /execute response body is written to disk
 unmodified, one file per task, before anything is derived from it. M2 persists
 only a render subset and drops it after an hour (AP-2i), so a dropped response
@@ -20,7 +25,9 @@ is unrecoverable. summary.json is a convenience projection, never the source.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -46,10 +53,9 @@ SCRATCH_DIR = REPO_ROOT / "Gepetto" / "var" / "bl123_scratch"
 CAMPAIGN_ROOT = REPO_ROOT / "Gepetto" / "var" / "bl123_campaigns"
 REPO_PACKAGE_DIR = REPO_ROOT / "Gepetto"
 
-# The battery must be able to reach both trees: B1 reads from Gepetto_PM,
-# most others from the repo. A root covering only one of them yields
-# unsolvable tasks, which would read as model failure -- so it aborts instead.
-REQUIRED_COVERAGE = (REPO_ROOT, Path(r"D:\Gepetto_PM"))
+# The root placeholders of B1/B2, replaced by absolute paths (root_values).
+LANE_ROOT_TOKEN = "<LaneRoot>"
+PM_HOME_TOKEN = "<GEPETTO_PM_HOME>"
 
 S2_BASE_URL = "http://127.0.0.1:8000"
 M2_BASE_URL = "http://127.0.0.1:8200"
@@ -137,15 +143,43 @@ def root_covers(root: Path, target: Path) -> bool:
     return len(r) <= len(t) and t[: len(r)] == r
 
 
-def check_root_coverage(root: Path, required=REQUIRED_COVERAGE) -> None:
+def resolve_pm_home(value: str | Path | None) -> Path:
+    """The `<GEPETTO_PM_HOME>` value: an existing absolute directory, else abort."""
+    if value is None or not str(value).strip():
+        raise PreconditionFailed(
+            "no PM home given: pass --pm-home <absolute directory> "
+            f"(B1 reads {PM_HOME_TOKEN}\\master.md)"
+        )
+    path = Path(value)
+    if not path.is_absolute() or not path.is_dir():
+        raise PreconditionFailed(f"--pm-home '{value}' is not an existing absolute directory")
+    # Lexically normalized (no `..`), links not followed: provenance names it as reached.
+    return Path(os.path.normpath(path))
+
+
+def root_values(pm_home: Path) -> dict[str, str]:
+    """The root placeholders and the absolute paths they stand for."""
+    return {LANE_ROOT_TOKEN: str(REPO_ROOT), PM_HOME_TOKEN: str(pm_home)}
+
+
+def required_coverage(roots: dict[str, str]) -> tuple[Path, ...]:
+    """The trees the battery reads: the same resolved roots B1/B2 receive.
+
+    A governance root covering only one of them yields unsolvable tasks, which
+    would read as model failure -- so the campaign aborts instead.
+    """
+    return tuple(Path(path) for path in roots.values())
+
+
+def check_root_coverage(root: Path, required: tuple[Path, ...]) -> None:
     """Abort unless the governance root covers every tree the battery reads."""
     missing = [str(t) for t in required if not root_covers(root, t)]
     if missing:
         raise PreconditionFailed(
             f"battery targets outside root: internal_2 workspace_root "
             f"'{root}' does not cover {', '.join(missing)}. The battery reads "
-            "from both the repo and Gepetto_PM; under this root those tasks "
-            "are unsolvable and would misread as model failures."
+            "from both the lane root and the PM home; under this root those "
+            "tasks are unsolvable and would misread as model failures."
         )
 
 
@@ -179,13 +213,26 @@ def substitute(prompt: str, values: dict[str, str]) -> str:
     return out
 
 
+def substitute_roots(prompt: str, roots: dict[str, str]) -> str:
+    """Replace <LaneRoot>/<GEPETTO_PM_HOME> by their absolute paths."""
+    out = prompt
+    for token, path in roots.items():
+        out = out.replace(token, path)
+    return out
+
+
 # ============================================================================
 # Battery
 # ============================================================================
 
 
+def parse_battery(raw: bytes) -> dict[str, Any]:
+    """The battery from the file's bytes (the bytes provenance hashes)."""
+    return json.loads(raw.decode("utf-8"))
+
+
 def load_battery(path: Path = BATTERY_PATH) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return parse_battery(path.read_bytes())
 
 
 # ============================================================================
@@ -420,11 +467,13 @@ def run_campaign(
     out_tag: str,
     s2_base_url: str = S2_BASE_URL,
     m2_base_url: str = M2_BASE_URL,
+    pm_home: str | Path | None = None,
 ) -> Path:
     """The whole campaign for one model. Returns the output directory."""
     started = datetime.now(timezone.utc)
 
     # --- 1. Preconditions -------------------------------------------------
+    roots = root_values(resolve_pm_home(pm_home))
     check_s2_reachable(s2_base_url)
     check_write_grant()
 
@@ -435,21 +484,22 @@ def run_campaign(
             "governance — the battery cannot resolve its placeholders."
         )
     root = Path(root_str)
-    check_root_coverage(root)
+    check_root_coverage(root, required_coverage(roots))
 
     profile = resolve_profile(profile_id, s2_base_url)
     runtime, model_id = profile["runtime"], profile["model_name"]
 
     # --- 2. Substitution --------------------------------------------------
     values = placeholder_values(root)
-    battery = load_battery()
+    battery_bytes = BATTERY_PATH.read_bytes()
+    battery = parse_battery(battery_bytes)
     tasks = battery["tasks"]
 
     out_dir = CAMPAIGN_ROOT / (
         f"{out_tag}_{profile_id}_{started.strftime('%Y%m%d-%H%M%S')}"
     )
     out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"[campaign] root={root} {values}")
+    print(f"[campaign] root={root} {values} {roots}")
     print(f"[campaign] profile={profile_id} runtime={runtime} model_id={model_id}")
     print(f"[campaign] out={out_dir}")
 
@@ -461,7 +511,7 @@ def run_campaign(
     rows: list[dict[str, Any]] = []
     for task in tasks:
         rebuild_scratch()
-        prompt = substitute(task["prompt"], values)
+        prompt = substitute(substitute_roots(task["prompt"], roots), values)
         print(f"[{task['id']}] {prompt[:90]}")
 
         t0 = time.monotonic()
@@ -524,6 +574,11 @@ def run_campaign(
             "placeholders": values,
             "scratch_physical": str(SCRATCH_DIR),
             "battery_header": battery.get("header", {}),
+            "battery": {
+                "version": battery["header"]["battery_version"],
+                "sha256": hashlib.sha256(battery_bytes).hexdigest(),
+                "root_substitutions": roots,
+            },
             "started_utc": started.isoformat(),
             "finished_utc": datetime.now(timezone.utc).isoformat(),
             "stop_result": stop_result,
@@ -556,12 +611,16 @@ def main(argv: list[str] | None = None) -> int:
         choices=["baseline", "validation"],
         help="campaign phase (default: baseline)",
     )
+    parser.add_argument(
+        "--pm-home",
+        help="absolute PM directory substituted for <GEPETTO_PM_HOME> (B1); required",
+    )
     args = parser.parse_args(argv)
 
     from Gepetto.MK.governance.store import GOVERNANCE_REFUSALS
 
     try:
-        run_campaign(args.model, args.out_tag)
+        run_campaign(args.model, args.out_tag, pm_home=args.pm_home)
     except PreconditionFailed as exc:
         sys.stderr.write(f"ABORT — {exc}\n")
         return 2

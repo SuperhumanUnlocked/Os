@@ -373,21 +373,21 @@ function Assert-AdoptionSource($Ctx, $XManifest) {
     if ($null -eq (Get-LinkAttributes $record)) { Stop-Refused "no handover record at ${record}: $AFull is not handed over" }
     $doc = Read-HandoverRecord $AFull
     $here = Assert-HandoverRecordCurrent $AFull $doc
-    $id = [string]$doc['handover_id']
-    $Ctx.ARel = "$AFull.relocated-$id"
-    $Ctx.SARel = "$($Ctx.AState).relocated-$id"
+    $hid = [string]$doc['handover_id']
+    $Ctx.ARel = "$AFull.relocated-$hid"
+    $Ctx.SARel = "$($Ctx.AState).relocated-$hid"
     $freeze = Get-FreezeRecordPath $AFull $doc['generation']
-    if (-not (Test-Path -LiteralPath $freeze -PathType Leaf)) { Stop-Refused "the freeze record $freeze of the handover $id is missing" }
+    if (-not (Test-Path -LiteralPath $freeze -PathType Leaf)) { Stop-Refused "the freeze record $freeze of the handover $hid is missing" }
     $sha = Get-Sha256Hex $freeze
-    if ($sha -cne $doc['freeze_sha256']) { Stop-Refused "the freeze record $freeze has sha256 $sha, the handover $id recorded $($doc['freeze_sha256'])" }
+    if ($sha -cne $doc['freeze_sha256']) { Stop-Refused "the freeze record $freeze has sha256 $sha, the handover $hid recorded $($doc['freeze_sha256'])" }
     $claim = Read-HandoverClaim $AFull
-    if ($null -ne $claim -and ($claim['handover_id'] -cne $id -or $null -ne (Get-PhysicalRootProblem $claim['target_prod_root'] $XFull) -or
+    if ($null -ne $claim -and ($claim['handover_id'] -cne $hid -or $null -ne (Get-PhysicalRootProblem $claim['target_prod_root'] $XFull) -or
             $null -ne (Get-PhysicalRootProblem $claim['target_state_root'] $Ctx.Y))) {
-        Stop-Refused ("the handover $id is claimed by another adoption ($(Get-HandoverClaimPath $AFull): handover $($claim['handover_id']), " +
+        Stop-Refused ("the handover $hid is claimed by another adoption ($(Get-HandoverClaimPath $AFull): handover $($claim['handover_id']), " +
             "target $($claim['target_prod_root']), state root $($claim['target_state_root'])); nothing was changed")
     }
     $pending = Read-AdoptionRecord $XFull
-    if ($null -ne $pending -and ($pending['handover_id'] -cne $id -or -not (Test-SamePath $pending['source_prod_root'] $AFull))) {
+    if ($null -ne $pending -and ($pending['handover_id'] -cne $hid -or -not (Test-SamePath $pending['source_prod_root'] $AFull))) {
         Stop-Refused ("$XFull is prepared for another adoption ($(Get-AdoptionRecordPath $XFull): handover $($pending['handover_id']) " +
             "of $($pending['source_prod_root'])); nothing was changed")
     }
@@ -399,7 +399,7 @@ function Assert-AdoptionSource($Ctx, $XManifest) {
             Stop-Refused "the pending record $(Get-AdoptionRecordPath $XFull) differs from what this adoption writes: $($differences -join ', '); nothing was changed"
         }
     }
-    Write-Host "[adopt] A ${AFull}: handed over ($id), current $Id @ $aCommit, journal settled, freeze record $freeze unchanged$(if ($claim) { '; claimed by this adoption' })$(if ($pending) { '; pending record this adoption''s in every field' })"
+    Write-Host "[adopt] A ${AFull}: handed over ($hid), current $Id @ $aCommit, journal settled, freeze record $freeze unchanged$(if ($claim) { '; claimed by this adoption' })$(if ($pending) { '; pending record this adoption''s in every field' })"
     return @{ Doc = $doc; Here = $here; Freeze = $freeze; Claim = $claim; Pending = $pending; Expected = $expected }
 }
 

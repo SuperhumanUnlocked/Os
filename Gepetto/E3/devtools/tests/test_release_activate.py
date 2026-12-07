@@ -1171,15 +1171,18 @@ def _install_forwarder(prod: Prod, store: Path) -> str:
 
 def _readme_bridge_blocks(root: Path) -> tuple[str, str]:
     """The README's bridge (install) and restore blocks, verbatim but for the
-    one `$P` line, re-pointed at `root`. Nothing else may name production."""
+    one `$P` line, whose `<ProdRoot>` placeholder is set to `root`. Nothing
+    else may name a root: no drive path in either block."""
     text = (TOOLS / "README.md").read_text(encoding="utf-8")
     section = text.split("\n### One-time forwarder bridge (PL)\n", 1)[1].split("\n## ", 1)[0]
     blocks = re.findall(r"\n```powershell\n(.*?)\n```\n", section, flags=re.DOTALL)
     assert len(blocks) == 2, "the bridge section holds the install and the restore block"
-    line = "$P = 'D:\\Gepetto_Prod'\n"
-    assert blocks[0].count(line) == 1 and line not in blocks[1]
-    install = blocks[0].replace(line, f"$P = '{root}'\n")
-    assert "Gepetto_Prod" not in install + blocks[1]
+    line = re.compile(r"^\$P = '<ProdRoot>'(?: +#.*)?$", flags=re.MULTILINE)
+    assert len(line.findall(blocks[0])) == 1 and not line.search(blocks[1])
+    assert not re.search(r"\b[A-Za-z]:[\\/]|(?<![\w$])\\\\[A-Za-z]", blocks[0] + blocks[1]), \
+        "a machine path in the bridge blocks"
+    install = line.sub(lambda _m: f"$P = '{root}'", blocks[0])
+    assert "<ProdRoot>" not in install + blocks[1]
     return install, blocks[1]
 
 
@@ -6746,6 +6749,8 @@ class TestProductionAdoption:
         adopted = target.adopt(tmp_path / "adopt", f"adopt {hid}\n")
         self._assert_adopted(target, record, adopted)
         assert "previous stays absent (first cut-over)" in adopted.stdout
+        # F203-16: the #4 line names the release id, not the handover id twice.
+        assert f"[adopt] A {prod.root}: handed over ({hid}), current r2 @ " in adopted.stdout
         assert "[journal] activate -> r2 (old current: none): the adoption's commit point" in adopted.stdout
         assert (a_rel / "release-ops" / "handover" / "handover.json").read_bytes() == kept
 

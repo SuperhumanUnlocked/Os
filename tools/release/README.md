@@ -973,7 +973,7 @@ in a window with Claude Desktop closed and the tunnel stopped (cmd reads a runni
 offset), from the production operator shell:
 
 ```powershell
-$P = 'D:\Gepetto_Prod'
+$P = '<ProdRoot>'                                                 # set: this machine's ProdRoot
 Test-Path "$P\current\tools\release\release-entry.ps1"            # True, else stop: no bridge yet
 # 1 backup, hash-proven
 $old = (Get-FileHash "$P\gepetto.cmd" -Algorithm SHA256).Hash.ToLower()

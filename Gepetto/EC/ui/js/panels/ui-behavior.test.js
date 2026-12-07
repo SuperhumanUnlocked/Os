@@ -3649,7 +3649,21 @@ test('AP-X-2b-0b header: the wordmark image carries the name (alt "Os", 1x/2x/3x
   assert.equal(text, '', 'no "Os" text label beside the wordmark');
   assert.ok(!/os-name/.test(html), 'the old text label is gone');
   assert.ok(!/class="os-logo-slot"[^>]*aria-hidden/.test(brand), 'the slot is no longer decorative: the image names it');
-  assert.ok(!/\.\.\/|Gepetto_PM|https?:\/\/(?!www\.w3\.org)/.test(brand), 'served from the UI\'s own assets only');
+  // Every resource the brand names resolves inside the UI's own asset tree and exists there.
+  const assetRoot = path.join(ui, 'assets');
+  const attr = (names) => [...brand.matchAll(new RegExp(`\\s(?:${names})\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'gi'))]
+    .map((m) => m[1] ?? m[2] ?? m[3]);
+  const refs = attr('src|href|xlink:href|poster|data')
+    .concat(attr('srcset').flatMap((v) => v.split(',').map((s) => s.trim().split(/\s+/)[0])))
+    .concat([...brand.matchAll(/url\(\s*['"]?([^'")\s]+)/g)].map((m) => m[1]));
+  assert.ok(refs.length > 0, 'the brand names its assets');
+  assert.ok(!/\b[a-z][a-z0-9+.-]*:\/\//i.test(brand.replace(/\sxmlns(?::\w+)?="[^"]*"/g, '')), 'no absolute URL in the brand');
+  for (const ref of refs) {
+    const file = ref.replace(/[?#].*$/, '');
+    const resolved = path.resolve(ui, file);
+    assert.ok(!/^[a-z][a-z0-9+.-]*:|^[\\/]/i.test(file) && resolved.startsWith(assetRoot + path.sep) && fs.existsSync(resolved),
+      `brand asset ${ref} is served from the UI's own asset tree`);
+  }
 
   const shellCss = fs.readFileSync(path.join(ui, 'css', 'shell.css'), 'utf8');
   const slot = shellCss.slice(shellCss.indexOf('.os-logo-slot {'), shellCss.indexOf('}', shellCss.indexOf('.os-logo-slot {')));
