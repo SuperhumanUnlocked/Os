@@ -78,7 +78,7 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 | `paths.caddy_bin` | Caddy executable | `EC/caddy/runtime/caddy.exe` |
 | `paths.caddyfile` | Caddyfile path | `EC/caddy/Caddyfile` |
 | `paths.ui_root` | UI files directory | `EC/ui` |
-| `paths.machine_config_dir` | Optional (BL-203): the machine-local directory of the Epoptis Observer's machine file; MainHost passes `<dir>\observer.local.json` to the Observer's lane command (`_epoptis.machine_file`, `Gepetto/EC/bootstrap/FACT_SHEET.md` §3). **Instance `runtime.local.json` only** — refused in `runtime.json`, no ENV mapping, never normalized against BundleRoot | absent = unset (the lane command keeps its own default) |
+| `paths.machine_config_dir` | Optional (BL-203): the machine-local directory of the Epoptis Observer's machine file; MainHost passes `<dir>\observer.local.json` to the Observer's lane command (`_epoptis.machine_file`, `Gepetto/EC/bootstrap/FACT_SHEET.md` §3). **Instance `runtime.local.json` only** — refused in `runtime.json`, no ENV mapping, never normalized against BundleRoot | absent = unset: the lane command has no default machine file (F203-02), so MainHost's Observer start check refuses (the optional Observer is skipped) and the release fence refuses every cut-over |
 | `services.access.{host,port}` | S1 endpoint | `127.0.0.1:8100` |
 | `services.router.{host,port}` | S2 endpoint | `127.0.0.1:8000` |
 | `services.m2.{host,port}` | M² endpoint | `127.0.0.1:8200` |

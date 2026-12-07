@@ -257,7 +257,11 @@ missing script, binary, receipt or machine-file entry is a start-time failure
 of that optional service, never a preflight failure. MainHost never reads the
 machine file: it only names it, and the lane command selects the instance by
 port. `""` reaches the lane command as an empty third argument, which it reads
-as not given: its default machine file applies, exactly as before the key existed.
+as not given and refuses: it has no default machine file (F203-02). With
+`paths.machine_config_dir` unset the start check therefore refuses (the
+Observer is skipped, the campaign ends `DEGRADED_USABLE`), and the stop command
+exits 2, which STOP reports as `epoptis not stopped: …` beside the five stopped
+services.
 
 ---
 
@@ -896,19 +900,22 @@ The lane command verifies the build receipt, so MainHost never builds.
   `{_epoptis.lane_command} check {_epoptis.port} {_epoptis.machine_file}`, run before spawn. The lane
   command's `check` verb selects the instance and verifies the binary and its
   receipt, and starts nothing.
-  - A refusal (no instance entry with that port, no binary, a refused receipt)
-    makes the transition `[BLOCKED] … -- START_CHECK_REFUSED` with the check's
-    last line. No pane opens and there is no evidence wait.
-  - Production needs its instance entry: `production` in
-    `D:\Gepetto_Local\machine-config\observer.local.json` (port 8900 = Caddy
-    8080 + 820, `launcher_root` `D:\Gepetto_Prod\current`, `state_dir`
-    `D:\Gepetto_State\epoptis\observer`), written by the operator outside
-    every release; MainHost never reads or writes that file. Without it every
-    production START reports `[BLOCKED] epoptis -- START_CHECK_REFUSED` with
-    `port 8900: no instance in … has this port` and ends `DEGRADED_USABLE`
-    (exit 3), and the release tools' fence refuses every cut-over
-    (`tools/release/README.md`, Fence). A dev lane needs its own entry the same
-    way (18900, 28900).
+  - A refusal (no machine file because `paths.machine_config_dir` is unset, no
+    instance entry with that port, an instance whose `launcher_root` is not
+    this code tree, no binary, a refused receipt) makes the transition
+    `[BLOCKED] … -- START_CHECK_REFUSED` with the check's last line. No pane
+    opens and there is no evidence wait.
+  - Production needs `paths.machine_config_dir` in its instance and its
+    instance entry `production` in `<machine-config>\observer.local.json`
+    (port 8900 = Caddy 8080 + 820, `launcher_root` `<ProdRoot>\current`,
+    `state_dir` `<data_dir>\epoptis\observer`), written by the operator
+    outside every release; MainHost never reads or writes that file. Without
+    the key every production START reports `[BLOCKED] epoptis --
+    START_CHECK_REFUSED` with `[BLOCKED] no machine file: …`, without the entry
+    with `port 8900: no instance in … has this port`; either way it ends
+    `DEGRADED_USABLE` (exit 3), and the release tools' fence refuses every
+    cut-over (`tools/release/README.md`, Fence). A dev lane needs both the
+    same way (18900, 28900), its entry's `launcher_root` being the lane root.
   - An Observer that refuses after start (another live Observer holds the
     state: exit 3; port taken: exit 1) is seen only as missing evidence, since
     panes record no pid. It costs the evidence wait, and its

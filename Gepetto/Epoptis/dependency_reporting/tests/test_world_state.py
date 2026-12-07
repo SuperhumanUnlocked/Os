@@ -428,8 +428,9 @@ class TestReleaseSyncContractPin:
 # (`<root>/Gepetto/Epoptis/dependency_reporting/`), so its root is the scratch
 # root. No case builds: the binary is a stand-in file whose hash the receipt
 # names, and the one case that reaches `cargo` meets a stand-in on PATH that
-# records the build environment and fails. No case reads the machine file
-# (`-Instance` names the instance), and none writes outside `tmp_path`.
+# records the build environment and fails. Every machine file is a scratch file
+# under `tmp_path` (the lane command has no default one), and no case writes
+# outside `tmp_path`.
 
 _LC_SCRIPT = Path(__file__).resolve().parents[1] / "Invoke-Observer.ps1"
 _LC_PWSH = shutil.which("pwsh")
@@ -447,10 +448,12 @@ def _lc_sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _lc_root(tmp_path: Path, *, release: bool, receipt: dict | None = None, binary: bytes = b"observer\n") -> Path:
-    """A root with the lane command, a Cargo.lock and the tree's binary and
-    receipt; with `release`, a release.json naming _LC_COMMIT beside them."""
-    root = tmp_path / "root"
+def _lc_root(tmp_path: Path, *, release: bool, receipt: dict | None = None, binary: bytes = b"observer\n",
+             root: Path | None = None) -> Path:
+    """A root (`tmp_path/root` unless named) with the lane command, a
+    Cargo.lock and the tree's binary and receipt; with `release`, a
+    release.json naming _LC_COMMIT beside them."""
+    root = root or tmp_path / "root"
     command = root / "Gepetto" / "Epoptis" / "dependency_reporting" / "Invoke-Observer.ps1"
     command.parent.mkdir(parents=True)
     shutil.copyfile(_LC_SCRIPT, command)
@@ -485,10 +488,32 @@ def _lc_run(root: Path, *args: str, path_prefix: Path | None = None,
     )
 
 
-def _lc_lane_config(tmp_path: Path) -> Path:
-    """A machine file path under a scratch machine-local root (never read:
-    `-Instance` names the instance); its root holds the lane's Observer."""
-    return tmp_path / "local" / "machine-config" / "observer.local.json"
+def _lc_lane_config(tmp_path: Path, instances: dict | None = None) -> Path:
+    """The machine file path under a scratch machine-local root, whose root
+    holds the lane's Observer; with `instances`, written with them."""
+    config = tmp_path / "local" / "machine-config" / "observer.local.json"
+    if instances is not None:
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"instances": instances}), encoding="utf-8")
+    return config
+
+
+def _lc_owned(tmp_path: Path, root: Path, instance: str = "lane-1", port: int = 47123, **extra: dict) -> Path:
+    """The machine file whose `instance` (at `port`) belongs to `root`, plus
+    the `extra` entries."""
+    entry = {"port": port, "state_dir": str(tmp_path / "observer-state"), "launcher_root": str(root),
+             "scratch_dir": str(tmp_path / "scratch")}
+    return _lc_lane_config(tmp_path, {instance: entry, **extra})
+
+
+def _lc_files(base: Path) -> dict[str, bytes | None]:
+    """Every file (its bytes) and directory (None) under `base`."""
+    return {str(p.relative_to(base)): (p.read_bytes() if p.is_file() else None) for p in sorted(base.rglob("*"))}
+
+
+def _lc_junction(link: Path, target: Path) -> None:
+    import _winapi
+    _winapi.CreateJunction(str(target), str(link))
 
 
 def _lc_lane_dir(tmp_path: Path, root: Path) -> Path:
@@ -509,6 +534,41 @@ def _lc_lane_pair(tmp_path: Path, root: Path, binary: bytes = b"lane observer\n"
     return bin_dir
 
 
+# The recording binary, for the cases that must see whether and how the binary
+# ran (probe's `control --action status`, start's `run`): a stand-in executable
+# compiled once with the C# compiler Windows ships (.NET Framework `csc.exe`). It
+# records its argv in `control.calls` beside itself and answers what the case
+# wrote to `control.answer` there (first line its exit code).
+
+_LC_CSC = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
+_LC_SKIP_CSC = pytest.mark.skipif(not _LC_CSC.is_file(), reason="the .NET Framework C# compiler is not available")
+_LC_STAND_IN_SOURCE = r"""
+using System;
+using System.IO;
+
+static class StandIn {
+    static int Main(string[] args) {
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        File.AppendAllText(Path.Combine(dir, "control.calls"), string.Join(" ", args) + "\n");
+        string file = Path.Combine(dir, "control.answer");
+        string[] lines = File.Exists(file) ? File.ReadAllLines(file) : new[] { "4", "control x: not running" };
+        for (int i = 1; i < lines.Length; i++) { Console.WriteLine(lines[i]); }
+        return int.Parse(lines[0]);
+    }
+}
+"""
+
+
+@pytest.fixture(scope="module")
+def _lc_stand_in_exe(tmp_path_factory) -> bytes:
+    work = tmp_path_factory.mktemp("lane-command-stand-in")
+    (work / "stand_in.cs").write_text(_LC_STAND_IN_SOURCE, encoding="utf-8")
+    exe = work / "stand_in.exe"
+    subprocess.run([str(_LC_CSC), "/nologo", f"/out:{exe}", str(work / "stand_in.cs")],
+                   check=True, capture_output=True, creationflags=_LC_NO_WINDOW)
+    return exe.read_bytes()
+
+
 @_LC_SKIP_WINDOWS
 @_LC_SKIP_PWSH
 class TestLaneCommandReleaseMode:
@@ -519,7 +579,8 @@ class TestLaneCommandReleaseMode:
 
     def test_check_verifies_the_tree_binary_against_its_receipt_and_the_release(self, tmp_path):
         root = _lc_root(tmp_path, release=True)
-        result = _lc_run(root, "check", "-Instance", "production")
+        config = _lc_owned(tmp_path, root, "production")
+        result = _lc_run(root, "check", "-Instance", "production", "-Config", str(config))
         assert result.returncode == 0, result.stdout + result.stderr
         binary = root / "Gepetto" / "Epoptis" / "observer" / "bin" / "epoptis-observer.exe"
         assert f"[*] Observer: {binary}" in result.stdout
@@ -535,7 +596,8 @@ class TestLaneCommandReleaseMode:
     def test_a_mismatch_is_refused_and_never_suggests_a_build(self, tmp_path, receipt, binary, refusal):
         root = _lc_root(tmp_path, release=True, receipt=receipt)
         (root / "Gepetto" / "Epoptis" / "observer" / "bin" / "epoptis-observer.exe").write_bytes(binary)
-        result = _lc_run(root, "check", "-Instance", "production")
+        config = _lc_owned(tmp_path, root, "production")
+        result = _lc_run(root, "check", "-Instance", "production", "-Config", str(config))
         assert result.returncode == 2, result.stdout + result.stderr
         assert refusal in result.stdout
         assert "materialize it again" in result.stdout and "run: build" not in result.stdout
@@ -547,10 +609,40 @@ class TestLaneCommandReleaseMode:
     def test_build_is_refused_in_every_form(self, tmp_path, args):
         root = _lc_root(tmp_path, release=True)
         before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        if "-ReleaseCommit" not in args:   # the lane form needs a machine file to get this far
+            args = (*args, "-Config", str(_lc_lane_config(tmp_path)))
         result = _lc_run(root, *args)
         assert result.returncode == 2, result.stdout + result.stderr
         assert "a sealed release never builds" in result.stdout
         assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+    @_LC_SKIP_CSC
+    @pytest.mark.parametrize("run_through,launcher_root", [
+        pytest.param("current", "current", id="run-and-bound-through-current"),
+        pytest.param("current", "release", id="run-through-current-bound-to-the-release"),
+        pytest.param("release", "current", id="run-from-the-release-bound-through-current"),
+    ])
+    def test_a_production_instance_bound_through_current_is_this_release_s_own(
+            self, tmp_path, _lc_stand_in_exe, run_through, launcher_root):
+        """F203-02. Failure mechanism: production's launcher_root is
+        <ProdRoot>\\current, a junction; compared as spelled, the release it
+        points at would refuse its own instance, and MainHost could neither
+        check, start nor stop production's Observer."""
+        prod = tmp_path / "prod"
+        release = _lc_root(tmp_path, release=True, binary=_lc_stand_in_exe, root=prod / "releases" / "r1")
+        current = prod / "current"
+        _lc_junction(current, release)
+        bin_dir = release / "Gepetto" / "Epoptis" / "observer" / "bin"
+        (bin_dir / "control.answer").write_text("0\nrun x: ended", encoding="utf-8")
+        config = _lc_owned(tmp_path, current if launcher_root == "current" else release, "production")
+        tree = current if run_through == "current" else release
+        check = _lc_run(tree, "check", "-Instance", "production", "-Config", str(config))
+        assert check.returncode == 0, check.stdout + check.stderr
+        assert "[OK] check: instance=production binary verified" in check.stdout
+        start = _lc_run(tree, "start", "47123", str(config))
+        assert start.returncode == 0, start.stdout + start.stderr
+        calls = (bin_dir / "control.calls").read_text(encoding="utf-8")
+        assert calls == f"run --config {config} --instance production\n"
 
 
 @_LC_SKIP_WINDOWS
@@ -563,7 +655,7 @@ class TestLaneCommandLaneMode:
         root = _lc_root(tmp_path, release=False)
         bin_dir = _lc_lane_dir(tmp_path, root) / "bin"
         assert not bin_dir.exists()
-        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", str(_lc_lane_config(tmp_path)))
+        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", str(_lc_owned(tmp_path, root)))
         assert result.returncode == 2, result.stdout + result.stderr
         assert f"no binary at {bin_dir / 'epoptis-observer.exe'}; run: build" in result.stdout
 
@@ -573,7 +665,7 @@ class TestLaneCommandLaneMode:
         root = _lc_root(tmp_path, release=False)
         bin_dir = _lc_lane_pair(tmp_path, root)
         assert not (_lc_lane_dir(tmp_path, root) / "target").exists()
-        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", str(_lc_lane_config(tmp_path)))
+        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", str(_lc_owned(tmp_path, root)))
         assert result.returncode == 0, result.stdout + result.stderr
         assert f"[*] Observer: {bin_dir / 'epoptis-observer.exe'}" in result.stdout
         assert "[OK] check: instance=lane-1 binary verified" in result.stdout
@@ -586,26 +678,116 @@ class TestLaneCommandLaneMode:
         the lane would look for its Observer under another machine-local root."""
         root = _lc_root(tmp_path, release=False)
         bin_dir = _lc_lane_pair(tmp_path, root)
-        config = _lc_lane_config(tmp_path)
-        config.parent.mkdir(parents=True)
-        config.write_text(json.dumps({"instances": {"lane-1": {"port": 47123}}}), encoding="utf-8")
+        config = _lc_owned(tmp_path, root)
         given = ("-Config", str(config)) if form == "named" else (str(config),)
         result = _lc_run(root, "check", "47123", *given)
         assert result.returncode == 0, result.stdout + result.stderr
         assert f"[*] Observer: {bin_dir / 'epoptis-observer.exe'}" in result.stdout
         assert "[OK] check: instance=lane-1 port=47123 binary verified" in result.stdout
 
-    def test_an_empty_machine_file_is_the_default(self, tmp_path):
-        """Failure mechanism: MainHost passes '' while its machine-config dir
-        is unset; read as a path, '' would break every check, start and stop
-        that worked before. Only the default's derived location is looked at
-        (`-Instance` names the instance, so no machine file is read)."""
+    @pytest.mark.parametrize("args", [
+        pytest.param(("build",), id="build"),
+        pytest.param(("start", "-Instance", "lane-1"), id="start"),
+        pytest.param(("stop", "-Instance", "lane-1"), id="stop"),
+        pytest.param(("check", "-Instance", "lane-1"), id="check"),
+        pytest.param(("rebuild-state", "-Instance", "lane-1"), id="rebuild-state"),
+        pytest.param(("probe", "-Instance", "lane-1"), id="probe"),
+        # MainHost's form while its paths.machine_config_dir is unset: '' third.
+        pytest.param(("start", "47123", ""), id="start-empty-third"),
+        pytest.param(("check", "47123", ""), id="check-empty-third"),
+        pytest.param(("stop", "47123", ""), id="stop-empty-third"),
+    ])
+    def test_without_a_machine_file_every_verb_but_the_release_build_refuses(self, tmp_path, args):
+        """F203-02. Failure mechanism: a default machine file belongs to one
+        machine layout; any tree run without -Config (or with MainHost's '')
+        would act on whatever instance that file holds -- another lane's, or
+        production's. The lane pair exists, so only the missing machine file
+        can stop the call."""
         root = _lc_root(tmp_path, release=False)
-        key = hashlib.sha256(str(root).lower().encode("utf-8")).hexdigest()[:12]
-        default_bin = Path(r"D:\Gepetto_Local\epoptis-observer") / key / "bin"
-        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", "")
+        _lc_lane_pair(tmp_path, root)
+        before = _lc_files(tmp_path)
+        result = _lc_run(root, *args)
         assert result.returncode == 2, result.stdout + result.stderr
-        assert f"no binary at {default_bin / 'epoptis-observer.exe'}; run: build" in result.stdout
+        assert result.stdout.strip() == (
+            r"[BLOCKED] no machine file: name -Config <machine-config>\observer.local.json "
+            "(MainHost and the release tools take it from paths.machine_config_dir)")
+        assert _lc_files(tmp_path) == before
+
+    @_LC_SKIP_CSC
+    @pytest.mark.parametrize("verb", ["start", "stop", "check", "rebuild-state"])
+    @pytest.mark.parametrize("selected", ["by-instance", "by-port"])
+    def test_an_instance_of_another_tree_is_refused_before_the_binary(self, tmp_path, _lc_stand_in_exe, verb,
+                                                                     selected):
+        """F203-02. Failure mechanism: lane A's command handed lane B's (or
+        production's) instance would run A's binary against B's state and
+        collectors -- start it, stop it or rebuild its state. The binary is
+        the recording stand-in: a refusal after it ran would leave its call."""
+        root = _lc_root(tmp_path, release=False)
+        bin_dir = _lc_lane_pair(tmp_path, root, binary=_lc_stand_in_exe)
+        other = tmp_path / "other-lane"
+        other.mkdir()
+        config = _lc_owned(tmp_path, root, foreign={
+            "port": 47124, "state_dir": str(tmp_path / "other-state"), "launcher_root": str(other),
+            "scratch_dir": str(tmp_path / "other-scratch")})
+        before = _lc_files(tmp_path)
+        given = ("-Instance", "foreign", "-Config", str(config)) if selected == "by-instance" else ("47124", str(config))
+        result = _lc_run(root, verb, *given)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert result.stdout.strip() == (
+            f"[BLOCKED] instance foreign belongs to {other}, not to this tree {root}; nothing was changed")
+        assert not (bin_dir / "control.calls").exists(), "the binary never ran"
+        assert _lc_files(tmp_path) == before
+
+    @pytest.mark.parametrize("entry,said", [
+        pytest.param(None, "is not an entry of instances in", id="no-entry"),
+        pytest.param({"port": 47123}, "has no valid launcher_root in {config} (missing)", id="missing"),
+        pytest.param({"port": 47123, "launcher_root": 7}, "has no valid launcher_root in {config} ('7' is not",
+                     id="not-a-string"),
+        pytest.param({"port": 47123, "launcher_root": "root"}, "('root' is not a fully qualified path)",
+                     id="relative"),
+        pytest.param({"port": 47123, "launcher_root": "{gone}"}, "its launcher_root {gone} cannot be resolved",
+                     id="absent-directory"),
+        pytest.param({"port": 47123, "launcher_root": "{dangling}"},
+                     "its launcher_root {dangling} cannot be resolved", id="dangling-junction"),
+        pytest.param({"port": 47123, "launcher_root": "{lock}"}, "belongs to {lock}, not to this tree",
+                     id="a-file-of-this-tree"),
+    ])
+    def test_an_instance_without_a_resolvable_launcher_root_is_refused(self, tmp_path, entry, said):
+        """F203-02. Failure mechanism: an instance whose launcher_root cannot
+        be compared would pass as nobody's -- unknown ownership must grant
+        nothing. The lane pair exists, so the refusal is the ownership check."""
+        root = _lc_root(tmp_path, release=False)
+        _lc_lane_pair(tmp_path, root)
+        gone = tmp_path / "gone"
+        dangling = tmp_path / "dangling"
+        lock = root / "Gepetto" / "Epoptis" / "observer" / "Cargo.lock"
+        named = {"{gone}": gone, "{dangling}": dangling, "{lock}": lock}
+        if entry is not None and entry.get("launcher_root") in named:
+            if entry["launcher_root"] == "{dangling}":
+                target = tmp_path / "moved-away"
+                target.mkdir()
+                _lc_junction(dangling, target)
+                target.rmdir()
+            entry = {**entry, "launcher_root": str(named[entry["launcher_root"]])}
+        config = _lc_lane_config(tmp_path, {} if entry is None else {"lane-1": entry})
+        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", str(config))
+        assert result.returncode == 2, result.stdout + result.stderr
+        line = result.stdout.strip()
+        assert line.startswith("[BLOCKED] instance lane-1") and line.endswith("; nothing was changed"), line
+        assert said.format(config=config, gone=gone, dangling=dangling, lock=lock) in line
+
+    @_LC_SKIP_CSC
+    def test_a_lane_s_own_instance_starts_by_port(self, tmp_path, _lc_stand_in_exe):
+        """F203-02, the lane side of the ownership rule (MainHost's form: port
+        and machine file positional): an instance whose launcher_root is this
+        lane passes, and the binary runs with that instance."""
+        root = _lc_root(tmp_path, release=False)
+        bin_dir = _lc_lane_pair(tmp_path, root, binary=_lc_stand_in_exe)
+        (bin_dir / "control.answer").write_text("0\nrun x: ended", encoding="utf-8")
+        config = _lc_owned(tmp_path, root)
+        result = _lc_run(root, "start", "47123", str(config))
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (bin_dir / "control.calls").read_text(encoding="utf-8") == f"run --config {config} --instance lane-1\n"
 
     def test_a_failed_build_keeps_the_previous_pair(self, tmp_path):
         """Failure mechanism: a build that wrote into bin\\ before it had a
@@ -660,7 +842,9 @@ class TestLaneCommandReleaseBuildForm:
         target-specific variable, and RUSTFLAGS / RUSTC_WRAPPER absent -- not
         defined-and-empty, which cargo would prefer to the target flags. The
         caller's own values are set to prove they are removed. The stand-in
-        cargo fails, so nothing is placed and the tree keeps its files."""
+        cargo fails, so nothing is placed and the tree keeps its files.
+        F203-02: materialize step 6c runs it with no -Config; it reaches cargo
+        with the tree's own target, derived from no machine file."""
         root = _lc_root(tmp_path, release=False)
         (root / "Gepetto" / "Epoptis" / "observer" / "bin").rename(tmp_path / "moved-bin")
         tools = tmp_path / "tools"
@@ -679,6 +863,8 @@ class TestLaneCommandReleaseBuildForm:
                          extra_env={"RUSTFLAGS": "-Cfrom-the-caller", "RUSTC_WRAPPER": "sccache"})
         assert result.returncode == 1, result.stdout + result.stderr
         assert "[FAIL] cargo build exited 101" in result.stdout
+        key = hashlib.sha256(str(root).lower().encode("utf-8")).hexdigest()[:12]
+        assert f"[*] Target: {Path(root.anchor) / 'Temp' / 'epoptis-observer' / key}" in result.stdout
         env = dict(line.split("=", 1) for line in seen.read_text(encoding="ascii").splitlines() if "=" in line)
         names = {name.upper() for name in env}
         assert env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"] == "-Clink-arg=/Brepro"
@@ -688,44 +874,13 @@ class TestLaneCommandReleaseBuildForm:
         assert not (root / "Gepetto" / "Epoptis" / "observer" / "bin").exists()
 
 
-
 # --- the lane command's `probe` (BL-192 AP-9) ---------------------------------
 #
 # The probe asks the binary's `control --action status` and then looks for the
-# Observer's stop event. The binary here is a stand-in executable compiled once
-# with the C# compiler Windows ships (.NET Framework `csc.exe`): it records its
-# argv and answers what the case wrote beside it. The stop event is created by
-# the case itself, under a name computed here independently of the script --
-# the Observer's rule (`stop.rs`, `state/lock.rs`): FNV-1a 64 of the canonical,
-# lowercased state directory.
-
-_LC_CSC = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
-_LC_SKIP_CSC = pytest.mark.skipif(not _LC_CSC.is_file(), reason="the .NET Framework C# compiler is not available")
-_LC_STAND_IN_SOURCE = r"""
-using System;
-using System.IO;
-
-static class StandIn {
-    static int Main(string[] args) {
-        string dir = AppDomain.CurrentDomain.BaseDirectory;
-        File.AppendAllText(Path.Combine(dir, "control.calls"), string.Join(" ", args) + "\n");
-        string file = Path.Combine(dir, "control.answer");
-        string[] lines = File.Exists(file) ? File.ReadAllLines(file) : new[] { "4", "control x: not running" };
-        for (int i = 1; i < lines.Length; i++) { Console.WriteLine(lines[i]); }
-        return int.Parse(lines[0]);
-    }
-}
-"""
-
-
-@pytest.fixture(scope="module")
-def _lc_stand_in_exe(tmp_path_factory) -> bytes:
-    work = tmp_path_factory.mktemp("lane-command-stand-in")
-    (work / "stand_in.cs").write_text(_LC_STAND_IN_SOURCE, encoding="utf-8")
-    exe = work / "stand_in.exe"
-    subprocess.run([str(_LC_CSC), "/nologo", f"/out:{exe}", str(work / "stand_in.cs")],
-                   check=True, capture_output=True, creationflags=_LC_NO_WINDOW)
-    return exe.read_bytes()
+# Observer's stop event. The binary is the recording stand-in above. The stop
+# event is created by the case itself, under a name computed here independently
+# of the script -- the Observer's rule (`stop.rs`, `state/lock.rs`): FNV-1a 64 of
+# the canonical, lowercased state directory.
 
 
 def _lc_event_name(state_dir: Path) -> str:
@@ -812,6 +967,34 @@ class TestLaneCommandProbe:
         result = _lc_run(root, "probe", "-Instance", "wo", "-Config", str(config))
         assert result.returncode == 5, result.stdout + result.stderr
         assert "cannot tell: no state_dir for instances.wo" in result.stdout
+
+    @pytest.mark.parametrize("selected", ["by-instance", "by-port"])
+    def test_another_tree_s_instance_is_still_probed_and_nothing_is_written(self, tmp_path, _lc_stand_in_exe,
+                                                                          selected):
+        """F203-02: probe alone is exempt from instance ownership -- the
+        release fence asks the running tool's own lane command about the
+        outgoing release's Observer. Failure mechanism: an ownership refusal
+        here would block every cut-over; a probe that wrote would be more than
+        a question. Everything under tmp_path but the stand-in's own call
+        record stays as it was."""
+        root, config, state = _lc_probe_root(tmp_path, _lc_stand_in_exe, "4\ncontrol wo: not running")
+        other = tmp_path / "outgoing-release"
+        other.mkdir()
+        doc = json.loads(config.read_text(encoding="utf-8"))
+        doc["instances"]["wo"]["launcher_root"] = str(other)
+        config.write_text(json.dumps(doc), encoding="utf-8")
+        state.mkdir()
+        (state / "current.json").write_text("{}", encoding="utf-8")
+        before = _lc_files(tmp_path)
+        given = ("-Instance", "wo") if selected == "by-instance" else ("47123",)
+        result = _lc_run(root, "probe", *given, "-Config", str(config))
+        assert result.returncode == 4, result.stdout + result.stderr
+        assert "not running: no control pipe and no stop event" in result.stdout
+        calls = root / "Gepetto" / "Epoptis" / "observer" / "bin" / "control.calls"
+        assert calls.read_text(encoding="utf-8") == f"control --config {config} --instance wo --action status\n"
+        after = _lc_files(tmp_path)
+        del after[str(calls.relative_to(tmp_path))]
+        assert after == before
 
     def test_a_port_without_an_instance_entry_is_refused(self, tmp_path, _lc_stand_in_exe):
         root, config, _state = _lc_probe_root(tmp_path, _lc_stand_in_exe, None)

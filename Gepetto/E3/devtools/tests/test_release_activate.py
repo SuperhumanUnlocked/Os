@@ -343,10 +343,19 @@ class Prod:
             _copy_release(store / rid, self.root / "releases" / rid)
         shutil.copytree(state, self.state)
         self.ports = _reserved_service_ports()
+        # F203-02: an instance names its Observer machine file, or no cut-over
+        # can prove the Observer absent. A scratch machine-local root beside
+        # the scratch ProdRoot; the stand-in probe never reads the file.
+        self.machine_config_dir = base / "machine-local" / "machine-config"
         write(self.root / "instance" / "runtime.local.json", json.dumps({
-            "paths": {"data_dir": self.state.as_posix()},
+            "paths": {"data_dir": self.state.as_posix(), "machine_config_dir": str(self.machine_config_dir)},
             "services": {name: {"port": self.ports[name]} for name in CONFIGURED},
         }))
+
+    @property
+    def machine_file(self) -> Path:
+        """The Observer machine file the fence's probe must be given."""
+        return self.machine_config_dir / "observer.local.json"
 
     @property
     def journal(self) -> Path:
@@ -2290,22 +2299,19 @@ class TestEmergencyProof:
     as the flow leaves it (`_failed_attempt`)."""
 
     @_on_capable_releases(current="r2")
-    @pytest.mark.parametrize("interpreter,machine_config", [
-        pytest.param(True, False, id="probes-broken"),
-        pytest.param(False, False, id="interpreter-removed"),
+    @pytest.mark.parametrize("interpreter", [
+        pytest.param(True, id="probes-broken"),
         # BL-203: the machine file reaches the probe with no Python of r2 at all.
-        pytest.param(False, True, id="interpreter-removed-machine-config-set"),
+        pytest.param(False, id="interpreter-removed"),
     ])
-    def test_a_quiet_host_switches_back_on_the_emergency_proof(self, prod, interpreter, machine_config):
+    def test_a_quiet_host_switches_back_on_the_emergency_proof(self, prod, interpreter):
         receipt = _failed_attempt(prod)
-        machine_file = _set_machine_config_dir(prod) if machine_config else None
         r2 = prod.root / "releases" / "r2"
         if not interpreter:
             (r2 / ".venv" / "Scripts" / "python.exe").unlink()
         result = _switch_back_from(prod)
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
-        named = f" config={machine_file}" if machine_file else ""
-        assert prod.probe_calls() == [f"probe {prod.observer_port} root={r2}{named}"]
+        assert prod.probe_calls() == [f"probe {prod.observer_port} root={r2} config={prod.machine_file}"]
         out = result.stdout
         why = (f"BLOCKED: the port/lock proof failed on {r2} (exit 1)" if interpreter else
                f"the release tools need their root's interpreter: {r2 / '.venv' / 'Scripts' / 'python.exe'} is missing")
@@ -2666,14 +2672,10 @@ def _machine_config_dir_vectors() -> tuple[tuple[str, str | None, str], ...]:
     raise AssertionError(f"no MACHINE_CONFIG_DIR_VECTORS in {path}")
 
 
-def _set_machine_config_dir(prod: Prod) -> Path:
-    """BL-203: the scratch instance names a machine-config directory of its
-    own, under a scratch machine-local root beside the scratch ProdRoot (never
-    D:\\Gepetto_Local). Returns the Observer machine file the probe must get."""
-    directory = prod.root.parent / "machine-local" / "machine-config"
-    _edit_json(prod.root, ("instance", "runtime.local.json"),
-               lambda doc: doc["paths"].update(machine_config_dir=str(directory)))
-    return directory / "observer.local.json"
+def _unset_machine_config_dir(prod: Prod) -> None:
+    """F203-02: the scratch instance without paths.machine_config_dir (Prod
+    sets one by default)."""
+    _edit_json(prod.root, ("instance", "runtime.local.json"), lambda doc: doc["paths"].pop("machine_config_dir"))
 
 
 @contextmanager
@@ -2719,7 +2721,8 @@ class TestObserverAbsenceProof:
         port = prod.observer_port
         assert (f"{tool}: refused: BLOCKED: the Observer of port {port} (the Observer fact of "
                 f"{prod.root / 'releases' / 'r1'}) {named.format(port=port)}") in result.stderr
-        assert prod.probe_calls() == [f"probe {port} root={prod.tools}"], "the running tool's own lane command"
+        assert prod.probe_calls() == [f"probe {port} root={prod.tools} config={prod.machine_file}"], (
+            "the running tool's own lane command, given the instance's machine file")
 
     @_on_capable_releases
     @pytest.mark.parametrize("tool", ["activate", "switch-back"])
@@ -2743,25 +2746,42 @@ class TestObserverAbsenceProof:
         port = prod.observer_port
         assert (f"[fence] Observer absent: port {port} free; [probe] instance=stand-in port={port} not-running: "
                 f"as the test set it (the Observer fact of {prod.root / 'releases' / 'r1'}; probe by "
-                f"{prod.tools / OBSERVER_LANE_COMMAND.replace('/', os.sep)})") in result.stdout
-        assert prod.probe_calls() == [f"probe {port} root={prod.tools}"]
+                f"{prod.tools / OBSERVER_LANE_COMMAND.replace('/', os.sep)} -Config {prod.machine_file})"
+                ) in result.stdout
+        assert prod.probe_calls() == [f"probe {port} root={prod.tools} config={prod.machine_file}"]
 
-    @_on_capable_releases
-    def test_a_set_machine_config_dir_reaches_the_cutover_probe(self, prod):
-        """BL-203. Failure mechanism: an instance whose Observer reads another
-        machine file than the default would be probed against the default
-        one, whose instance at that port is another (or none) -- "not
-        running" there proves nothing about this instance's Observer."""
-        machine_file = _set_machine_config_dir(prod)
-        prod.link("current", "r1")
-        prod.link("previous", "r2")
-        result = prod.activate("r2")
-        assert result.returncode == EXIT_OK, result.stdout + result.stderr
-        assert prod.junctions() == ("r2", "r1")
-        port = prod.observer_port
-        assert prod.probe_calls() == [f"probe {port} root={prod.tools} config={machine_file}"]
-        assert (f"probe by {prod.tools / OBSERVER_LANE_COMMAND.replace('/', os.sep)} -Config {machine_file})"
-                in result.stdout)
+    @_on_capable_releases(current="r2")
+    @pytest.mark.parametrize("tool", ["activate", "switch-back", "emergency"])
+    def test_an_unset_machine_config_dir_refuses_before_the_probe(self, prod, tool):
+        """F203-02. Failure mechanism: with paths.machine_config_dir unset
+        nothing names the file the instance's Observer reads (the lane command
+        has no default), so a probe -- against no file, or a guessed one --
+        cannot prove this instance's Observer absent: the pointer must stay.
+        The stand-in would answer "not running"; it must never be asked."""
+        if tool == "emergency":
+            journal = None
+            _failed_attempt(prod)
+        else:
+            prod.link("current", "r2")
+            prod.link("previous", "r1")
+            journal = prod.journal.read_bytes() if prod.journal.exists() else None
+        _unset_machine_config_dir(prod)
+        if tool == "activate":
+            result = prod.activate("r1")
+        elif tool == "switch-back":
+            result = prod.run(SWITCH_BACK)
+        else:
+            result = _switch_back_from(prod)
+        if tool == "emergency":
+            assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+            assert prod.junctions() == ("r2", "r1")
+            assert not prod.release_lock.exists()
+        else:
+            _blocked_untouched(prod, result, ("r2", "r1"), journal)
+        config = prod.root / "instance" / "runtime.local.json"
+        assert (f"refused: paths.machine_config_dir is not set in {config}: the Observer cannot be proven "
+                "absent; nothing was changed") in result.stderr
+        assert prod.probe_calls() == [], "the lane command is never called"
 
     @_on_capable_releases
     def test_an_outgoing_release_without_the_observer_fact_still_has_the_port_checked(self, prod):
@@ -2776,7 +2796,7 @@ class TestObserverAbsenceProof:
         assert (f"activate: refused: BLOCKED: the Observer of port {port} (Caddy port + 820, derived: "
                 f"{prod.root / 'releases' / 'r1'} has no Observer fact) is not running, but its port {port} "
                 f"is held (pid {os.getpid()})") in result.stderr
-        assert prod.probe_calls() == [f"probe {port} root={prod.tools}"]
+        assert prod.probe_calls() == [f"probe {port} root={prod.tools} config={prod.machine_file}"]
         prod.observer(None)
         freed = prod.activate("r2")
         assert freed.returncode == EXIT_OK, freed.stdout + freed.stderr
@@ -2809,7 +2829,7 @@ class TestObserverAbsenceProof:
         assert (f"switch-back: refused: BLOCKED: the Observer of port {port} (the bound Observer port) "
                 f"is running: [probe] instance=stand-in port={port} running") in result.stderr
         assert prod.junctions() == ("r2", "r1")
-        assert prod.probe_calls() == [f"probe {port} root={prod.root / 'releases' / 'r2'}"]
+        assert prod.probe_calls() == [f"probe {port} root={prod.root / 'releases' / 'r2'} config={prod.machine_file}"]
 
     def test_the_release_flow_stops_at_the_fence_when_the_observer_runs(self, prod, store, source, prepared,
                                                                          tmp_path):
@@ -2828,7 +2848,7 @@ class TestObserverAbsenceProof:
         assert "the candidate's activate.ps1 returned exit 2" in result.stderr
         assert "[SWITCHED]" not in result.stdout
         assert prod.target("current") == "r1"
-        assert prod.probe_calls(temp) == [f"probe {port} root={candidate}"]
+        assert prod.probe_calls(temp) == [f"probe {port} root={candidate} config={prod.machine_file}"]
 
 
 @pytest.mark.gepetto_proof("dev.release_tooling.oracle.refusal")
@@ -5175,8 +5195,9 @@ class TestGenerationRulesContract:
         (`MACHINE_CONFIG_DIR_VECTORS`) with its verdict, and an instance
         file it cannot read, or whose `paths` is no object, is a refusal.
         Failure mechanism: a reader that read an invalid or unreadable value
-        as UNSET would probe the default machine file while MainHost runs the
-        Observer on another one."""
+        as UNSET would report the wrong cause (unset instead of the invalid
+        value), and one that read it as SET would hand the probe a machine
+        file MainHost never passes to the Observer."""
         cases = {name: ('{"paths": {"data_dir": "D:/state"}}' if raw is None
                         else '{"paths": {"data_dir": "D:/state", "machine_config_dir": %s}}' % raw, verdict)
                  for name, raw, verdict in _machine_config_dir_vectors()}
@@ -6186,8 +6207,10 @@ class Target:
         self.temp = base / "x-temp"
         _copy_release(prod.root / "releases" / "r2", self.root / "releases" / "r2")
         self.ports = _reserved_service_ports()
+        # F203-02: X's fence needs X's Observer machine file named (Prod's rule).
+        machine_config_dir = base / "x-machine-local" / "machine-config"
         write(self.root / "instance" / "runtime.local.json", json.dumps({
-            "paths": {"data_dir": self.state.as_posix()},
+            "paths": {"data_dir": self.state.as_posix(), "machine_config_dir": str(machine_config_dir)},
             "services": {name: {"port": self.ports[name]} for name in CONFIGURED},
         }))
         self.state.mkdir(parents=True)

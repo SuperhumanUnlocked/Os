@@ -2855,17 +2855,22 @@ function Assert-ObserverAbsent([string]$ProdRootFull, [int]$Port, [object[]]$Hol
        checkout this tool belongs to answers "not running" for the Observer
        port, AND nothing listens on that port. Read-only: probe signals and
        writes nothing, and this tool still stops nothing. Every other answer is
-       a refusal naming what was found. BL-203: when the instance sets
-       paths.machine_config_dir, the probe reads that machine file (named
-       -Config); unset, the call is the one it always was. #>
+       a refusal naming what was found. BL-203: the probe reads the machine
+       file the instance's paths.machine_config_dir names (as -Config).
+       F203-02: unset, nothing names the Observer's machine file (the lane
+       command has no default), so absence cannot be proven: refused here,
+       before the lane command is called. #>
     $machineFile = Get-MachineConfigFile $ProdRootFull
+    if (-not $machineFile) {
+        $instanceFile = Join-Path (Join-Path $ProdRootFull 'instance') 'runtime.local.json'
+        Stop-Refused "paths.machine_config_dir is not set in ${instanceFile}: the Observer cannot be proven absent; nothing was changed"
+    }
     $lane = Join-Path (Get-ToolRoot) $OBSERVER_PROBE_COMMAND
     if (-not (Test-Path -LiteralPath $lane -PathType Leaf)) {
         Stop-Refused "BLOCKED: the Observer cannot be proven absent: no lane command at $lane"
     }
     $pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-    $probeArgs = @('probe', $Port)
-    if ($machineFile) { $probeArgs += @('-Config', $machineFile) }
+    $probeArgs = @('probe', $Port, '-Config', $machineFile)
     $lines = @(& $pwsh -NoProfile -NonInteractive -File $lane @probeArgs 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
     $said = @($lines | Where-Object { $_.Trim() })
@@ -2880,8 +2885,7 @@ function Assert-ObserverAbsent([string]$ProdRootFull, [int]$Port, [object[]]$Hol
     if ($held.Count -gt 0) {
         Stop-Refused "BLOCKED: $what is not running, but its port $Port is held (pid $($held -join ','))"
     }
-    $probeBy = if ($machineFile) { "$lane -Config $machineFile" } else { $lane }
-    Write-Host "[fence] Observer absent: port $Port free; $answer ($Origin; probe by $probeBy)"
+    Write-Host "[fence] Observer absent: port $Port free; $answer ($Origin; probe by $lane -Config $machineFile)"
 }
 
 # --------------------------------------------------------------------------- #
