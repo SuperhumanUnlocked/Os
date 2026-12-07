@@ -92,6 +92,11 @@ try {
     $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
     # A handed-over ProdRoot releases nothing: refused before the first write.
     Assert-NoHandover $prodFull
+    # A new production release (BL-203): refused at a root that holds
+    # rehearsal releases or cannot be classified, before anything is written.
+    # It runs here, in the active release's prepare, so it also judges a
+    # candidate tag whose own materializer predates the rule.
+    Assert-ProductionTargetAllowed $prodFull
     $sourceFull = [System.IO.Path]::GetFullPath($Source).TrimEnd('\')
     $script:Git = Resolve-Tool 'git'
 

@@ -45,6 +45,9 @@
     Marks the release as a rehearsal (manifest rehearsal:true, never a
     production root). Refused at a root that shows production authority
     (release-common.ps1 Get-RehearsalTargetProblem), before anything is created.
+    Without it the release is a production release, refused at a root that
+    holds rehearsal releases or cannot be classified (Get-ProductionTargetProblem),
+    before anything is created.
 
 .PARAMETER ReleaseId
     Names the release directory of a rehearsal. Only with -Rehearsal; defaults
@@ -356,6 +359,9 @@ try {
     # The shared rehearsal guard (release-common.ps1), before anything is
     # created: it only reads what the target root holds.
     if ($Rehearsal) { Assert-RehearsalTargetAllowed $prodFull }
+    # The other direction: a production release only at a root that holds no
+    # rehearsal release and can be classified.
+    if (-not $Rehearsal) { Assert-ProductionTargetAllowed $prodFull }
     if ($ReleaseId -and -not $Rehearsal) { Stop-Refused '-ReleaseId names a rehearsal release; it needs -Rehearsal' }
     if ($NoSeal -and -not $Rehearsal) { Stop-Refused '-NoSeal is for tests only and needs -Rehearsal; a release that may be activated is always sealed' }
     $id = if ($ReleaseId) { $ReleaseId } else { $Tag }

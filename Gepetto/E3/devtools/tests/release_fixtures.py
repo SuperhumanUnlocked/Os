@@ -602,3 +602,130 @@ def rehearsal_target_root(base: Path, case: str) -> Path:
         config = {"paths": {"data_dir": "state"}}
     write(root / "instance" / "runtime.local.json", config if isinstance(config, str) else json.dumps(config))
     return root
+
+
+VALID_MARKER = json.dumps({"kind": "gepetto.productive-state-root", "schema_version": 1})
+
+# The other direction (WO-3-E MUST 1): a NEW production release at a root
+# showing a, b or c is refused; the allowed shapes include the damaged
+# production root (production evidence beside an unclassifiable release).
+PRODUCTION_TARGET_CASES = {
+    "a-rehearsal-beside-production": "a",
+    "a-rehearsals-only": "a",
+    "a-rehearsal-behind-a-junction": "a",
+    "a-rehearsal-behind-a-releases-junction": "a",
+    "b-current-rehearsal": "b",
+    "b-previous-rehearsal": "b",
+    "b-current-a-rehearsal-folder": "b",
+    "c-manifest-missing": "c",
+    "c-manifest-unreadable": "c",
+    "c-rehearsal-not-a-boolean": "c",
+    "c-release-a-file": "c",
+    "c-release-a-junction": "c",
+    "c-releases-a-file": "c",
+    "c-releases-a-junction": "c",
+    "c-marker-damaged": "c",
+    "c-marker-on-an-ancestor": "c",
+    "c-config-unreadable": "c",
+    "c-current-dangling": "c",
+    "c-current-outside-the-root": "c",
+    "c-previous-a-folder": "c",
+    "allowed-absent-root": None,
+    "allowed-empty-root": None,
+    "allowed-production-only": None,
+    "allowed-production-beside-damaged": None,
+    "allowed-marker-beside-damaged": None,
+    "allowed-marker-beside-a-broken-pointer": None,
+}
+
+
+def production_target_root(base: Path, case: str) -> Path:
+    """An isolated ProdRoot under `base` showing `case` (`PRODUCTION_TARGET_CASES`):
+    production releases p1/p2 (`current` -> p1), rehearsals r1/r2, an
+    unclassifiable release `x`, and an instance binding `base\\state`, as each
+    case needs; the state root and any outside release live beside it, under
+    `base`, so `tree_state(base)` covers everything a tool could touch."""
+    root, state = base / "prod", base / "state"
+    if case == "allowed-absent-root":
+        base.mkdir(parents=True, exist_ok=True)
+        return root
+    root.mkdir(parents=True)
+    if case == "allowed-empty-root":
+        return root
+    releases = root / "releases"
+    production = case in ("a-rehearsal-beside-production", "a-rehearsal-behind-a-junction", "b-current-rehearsal",
+                          "b-previous-rehearsal", "b-current-a-rehearsal-folder", "allowed-production-only",
+                          "allowed-production-beside-damaged")
+    if production:
+        for rid in ("p1", "p2"):
+            write(releases / rid / "release.json", _rehearsal_manifest(rid, False))
+        junction(root / "current", releases / "p1")
+    if case in ("a-rehearsal-beside-production", "a-rehearsals-only"):
+        for rid in ("r1", "r2"):
+            write(releases / rid / "release.json", _rehearsal_manifest(rid))
+    elif case == "a-rehearsal-behind-a-junction":
+        # Production evidence beside it would excuse an unclassifiable entry;
+        # a rehearsal read through the junction is no such entry.
+        write(base / "elsewhere" / "r9" / "release.json", _rehearsal_manifest("r9"))
+        junction(releases / "x", base / "elsewhere" / "r9")
+    elif case == "b-current-a-rehearsal-folder":
+        os.rmdir(root / "current")
+        write(root / "current" / "release.json", _rehearsal_manifest("r9"))
+    elif case in ("c-releases-a-junction", "a-rehearsal-behind-a-releases-junction"):
+        # releases\ is another root's: a production release behind it is no
+        # evidence of this root; a rehearsal behind it refuses even beside a
+        # valid marker.
+        rid, rehearsal = ("p1", False) if case == "c-releases-a-junction" else ("r1", True)
+        write(base / "other" / "releases" / rid / "release.json", _rehearsal_manifest(rid, rehearsal))
+        junction(releases, base / "other" / "releases")
+    elif case in ("b-current-rehearsal", "b-previous-rehearsal"):
+        # A rehearsal only a pointer names, kept outside releases\ (case a
+        # would see it first otherwise).
+        write(base / "elsewhere" / "r9" / "release.json", _rehearsal_manifest("r9"))
+        name = "current" if case == "b-current-rehearsal" else "previous"
+        if os.path.lexists(root / name):
+            os.rmdir(root / name)
+        junction(root / name, base / "elsewhere" / "r9")
+    elif case in ("c-manifest-missing", "allowed-production-beside-damaged", "allowed-marker-beside-damaged",
+                  "c-marker-damaged", "c-marker-on-an-ancestor", "c-config-unreadable"):
+        (releases / "x").mkdir(parents=True)
+    elif case == "c-manifest-unreadable":
+        write(releases / "x" / "release.json", "{broken")
+    elif case == "c-rehearsal-not-a-boolean":
+        write(releases / "x" / "release.json", _rehearsal_manifest("x", "false"))
+    elif case == "c-release-a-file":
+        write(releases / "x", "not a release\n")
+    elif case == "c-release-a-junction":
+        write(base / "elsewhere" / "x" / "release.json", _rehearsal_manifest("x", False))
+        releases.mkdir()
+        junction(releases / "x", base / "elsewhere" / "x")
+    elif case == "c-releases-a-file":
+        write(releases, "not a folder\n")
+    elif case in ("c-current-dangling", "allowed-marker-beside-a-broken-pointer"):
+        # F85: a pointer that names no release of this root is no empty root.
+        (releases / "gone").mkdir(parents=True)
+        junction(root / "current", releases / "gone")
+        os.rmdir(releases / "gone")
+    elif case == "c-current-outside-the-root":
+        # Its manifest says rehearsal: false, but it is not this root's
+        # release: no evidence, and unclassifiable.
+        write(base / "elsewhere" / "p9" / "release.json", _rehearsal_manifest("p9", False))
+        junction(root / "current", base / "elsewhere" / "p9")
+    elif case == "c-previous-a-folder":
+        (root / "previous").mkdir()
+    data_dir = state
+    state.mkdir()
+    if case in ("allowed-marker-beside-damaged", "a-rehearsal-behind-a-releases-junction",
+                "allowed-marker-beside-a-broken-pointer"):
+        write(state / PRODUCTIVE_MARKER, VALID_MARKER)
+    elif case == "c-marker-damaged":
+        write(state / PRODUCTIVE_MARKER, b"\x00not json")
+    elif case == "c-marker-on-an-ancestor":
+        data_dir = state / "below"
+        data_dir.mkdir()
+        write(state / PRODUCTIVE_MARKER, VALID_MARKER)
+    config = "{broken" if case == "c-config-unreadable" else json.dumps({"paths": {"data_dir": data_dir.as_posix()}})
+    if case == "c-config-unreadable":
+        write(state / PRODUCTIVE_MARKER, VALID_MARKER)
+    write(root / "instance" / "runtime.local.json", config)
+    return root

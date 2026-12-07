@@ -47,6 +47,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     FIXTURE_ZIP,
     OBSERVER_FILES,
     OBSERVER_LANE_COMMAND,
+    PRODUCTION_TARGET_CASES,
     PWSH,
     REHEARSAL_TARGET_CASES,
     REPO_ROOT,
@@ -61,6 +62,7 @@ from Gepetto.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse
     materialize,
     observer_stand_in,
     operator_sid,
+    production_target_root,
     rehearsal_target_root,
     tree_state,
     unseal,
@@ -496,6 +498,37 @@ class TestRefusals:
         assert lines[0].endswith("; nothing was changed")
         assert tree_state(tmp_path / "case") == before
         assert not (root / "releases" / "r9").exists()
+
+    @pytest.mark.parametrize("case", [case for case, letter in PRODUCTION_TARGET_CASES.items() if letter])
+    def test_a_production_release_is_refused_at_a_rehearsal_or_unclassifiable_root(self, released, tmp_path, case):
+        """WO-3-E MUST 1/4 at materialize, before anything is created: without
+        -Rehearsal, an isolated root showing a, b or c refuses with one line,
+        and the root, its state root and everything beside it are unchanged,
+        listing and bytes."""
+        root = production_target_root(tmp_path / "case", case)
+        before = tree_state(tmp_path / "case")
+        result = materialize(released.repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(root))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        lines = result.stderr.strip().splitlines()
+        assert len(lines) == 1, result.stderr
+        assert lines[0].startswith("materialize: refused: a production release is never materialized or activated "
+                                   "at a root that holds rehearsal releases or cannot be classified: "), lines[0]
+        assert lines[0].endswith("; nothing was changed")
+        assert tree_state(tmp_path / "case") == before
+
+    @pytest.mark.parametrize("case", ["allowed-production-beside-damaged", "allowed-marker-beside-damaged"])
+    def test_a_damaged_release_beside_production_evidence_allows_a_new_release(self, released, tmp_path, case):
+        """WO-3-E MUST 0/1: a damaged release does not block a new production
+        release where the root shows production evidence -- a manifest saying
+        rehearsal: false, or a valid productive marker on the bound state
+        root. The materialization completes."""
+        root = production_target_root(tmp_path / "case", case)
+        result = materialize(released.repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(root))
+        try:
+            assert result.returncode == EXIT_OK, result.stdout + result.stderr
+            assert json.loads((root / "releases" / TAG / "release.json").read_text(encoding="utf-8"))["rehearsal"] is False
+        finally:
+            unseal(root / "releases" / TAG)
 
     def test_the_rehearsal_guard_runs_before_any_filesystem_access(self, tmp_path):
         """Source-order pin: in execution order (function bodies excluded), every

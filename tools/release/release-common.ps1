@@ -826,6 +826,120 @@ function Assert-RehearsalAuthorityEarly([string]$ProdRootFull, [string[]]$Ids, [
     }
 }
 
+function Test-ProductiveStateEvidence([string]$ProdRootFull) {
+    <# Positive production evidence of the state binding: the instance
+       configuration names a state root (Get-StateRoot) that carries a valid
+       productive marker of its own (Get-ProductiveMarkerProblem) -- the
+       tools' existing data-only readings, unchanged. Anything unreadable,
+       damaged or absent is no evidence ($false); it never grants. #>
+    try {
+        return $null -eq (Get-ProductiveMarkerProblem (Get-StateRoot $ProdRootFull))
+    } catch {
+        return $false
+    }
+}
+
+function Get-ProductionTargetProblem([string]$ProdRootFull, [string]$Target = '') {
+    <# Why a NEW production release may not be materialized or made current at
+       $ProdRootFull, or $null. The PL invariant, the other direction of
+       Get-RehearsalTargetProblem: judged by what the root holds, never by its
+       name. Refused: (a) a release under releases\ whose manifest -- read
+       through a junction too -- says rehearsal: true; (b) current or previous
+       naming a release whose manifest says rehearsal: true; (c) a release
+       that cannot be classified (not a plain directory, or no readable
+       manifest with a boolean rehearsal), or a current/previous that is no
+       junction to a release of this root with such a manifest (F85), at a
+       root without positive
+       production evidence -- a manifest saying rehearsal: false, or a valid
+       productive marker on the state root its instance binds
+       (Test-ProductiveStateEvidence). releases\ itself not a plain directory
+       is unclassifiable as well; behind a junction its entries are still
+       read for (a), but none of them is this root's evidence. $Target, the
+       release a cut-over is about to make current, is never its own evidence
+       (names compared as Windows does, case ignored). The evidence only classifies the root; it
+       replaces no other check. Allowed: an absent or empty root, production
+       releases only, production evidence beside damaged releases. Reads data
+       only (no Python of any release). #>
+    if ($null -eq (Get-LinkAttributes $ProdRootFull)) { return $null }
+    $releases = Join-Path $ProdRootFull 'releases'
+    $releasesAttributes = Get-LinkAttributes $releases
+    $unclassified = $null
+    $production = $false
+    $foreign = $false
+    if ($null -ne $releasesAttributes -and ($releasesAttributes -band [System.IO.FileAttributes]::Directory) -eq 0) {
+        $unclassified = "$releases is not a plain directory"
+    } elseif ($null -ne $releasesAttributes) {
+        if (($releasesAttributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            $unclassified = "$releases is not a plain directory (a reparse point)"
+            $foreign = $true
+        }
+        foreach ($entry in [System.IO.DirectoryInfo]::new($releases).EnumerateFileSystemInfos()) {
+            $kind = Get-ManifestRehearsal $entry.FullName
+            if ($true -eq $kind) { return "release $($entry.Name) is a rehearsal release (its manifest says rehearsal: true)" }
+            if (($entry.Attributes -band [System.IO.FileAttributes]::Directory) -eq 0 -or
+                    ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                if (-not $unclassified) { $unclassified = "$($entry.FullName) is not a plain release directory" }
+                continue
+            }
+            if ($false -eq $kind) {
+                if (-not $foreign -and $entry.Name -ine $Target) { $production = $true }
+                continue
+            }
+            if (-not $unclassified) { $unclassified = "release $($entry.Name) has no readable manifest with a boolean rehearsal property" }
+        }
+    }
+    foreach ($name in 'current', 'previous') {
+        # (b) The manifest behind the pointer, read through it (junction or
+        # folder alike). (c) A pointer that is present but no junction to a
+        # release of this root with a readable manifest carrying a boolean
+        # rehearsal is unclassifiable, never an empty root (F85); the
+        # activation and recovery guards (Get-ReleaseJunction) stay binding.
+        $link = Join-Path $ProdRootFull $name
+        $attributes = Get-LinkAttributes $link
+        if ($null -eq $attributes) { continue }
+        $kind = Get-ManifestRehearsal $link
+        if ($true -eq $kind) { return "$link names a rehearsal release (the manifest behind it says rehearsal: true)" }
+        $ofThisRoot = $false
+        if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0 -and $null -ne $kind) {
+            $linkTarget = [System.IO.DirectoryInfo]::new($link).LinkTarget
+            if ($linkTarget) {
+                foreach ($prefix in '\\?\', '\??\') { if ($linkTarget.StartsWith($prefix)) { $linkTarget = $linkTarget.Substring($prefix.Length) } }
+                if ([System.IO.Path]::IsPathFullyQualified($linkTarget)) {
+                    $linkTarget = [System.IO.Path]::GetFullPath($linkTarget).TrimEnd('\')
+                    $ofThisRoot = (Test-SamePath ([System.IO.Path]::GetDirectoryName($linkTarget)) $releases) -and
+                        [System.IO.Path]::GetFileName($linkTarget) -match $SAFE_NAME
+                }
+            }
+        }
+        if (-not $ofThisRoot -and -not $unclassified) {
+            $unclassified = "$link is not a junction to a release of this root with a readable manifest carrying a boolean rehearsal"
+        }
+    }
+    if ($unclassified -and -not $production -and -not (Test-ProductiveStateEvidence $ProdRootFull)) {
+        return ("$unclassified, and the root shows no production evidence (no manifest saying rehearsal: false, " +
+            'no valid productive marker on the state root its instance binds)')
+    }
+    return $null
+}
+
+function Assert-ProductionTargetAllowed([string]$ProdRootFull, [string]$Target = '', [string]$Changed = 'nothing was changed') {
+    <# Refuses a new production materialization or cut-over (of $Target) at a
+       root that holds rehearsal releases or cannot be classified
+       (Get-ProductionTargetProblem). A root that cannot be read completely is
+       refused too: a refusal may rest on suspicion, authority never.
+       $Changed names truthfully what this run already changed. #>
+    $problem = try {
+        Get-ProductionTargetProblem $ProdRootFull $Target
+    } catch {
+        if (Test-Refused $_) { throw }
+        "$ProdRootFull cannot be read completely ($(@("$($_.Exception.Message)" -split '\r?\n')[0]))"
+    }
+    if ($problem) {
+        Stop-Refused ("a production release is never materialized or activated at a root that holds rehearsal releases " +
+            "or cannot be classified: $problem; $Changed")
+    }
+}
+
 # --------------------------------------------------------------------------- #
 # Junctions
 # --------------------------------------------------------------------------- #

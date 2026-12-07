@@ -201,7 +201,8 @@ lock (token and parent pid must match), checks the target manifest is `-Tag @ -C
 any pending journal that is not that cut-over.
 
 Preconditions of the target (refusal = exit 2, nothing changed): `releases\<id>\release.json` is
-manifest v1; a rehearsal only at a root without production authority (*Rehearsal mode*); full verification (canonical list =
+manifest v1; a rehearsal only at a root without production authority, a new production release only at
+a root that holds no rehearsal and can be classified (*Rehearsal mode*); full verification (canonical list =
 `tree_digest`, every listed file matches, no unlisted file, `venv_digest`, `caddy.exe`) naming the
 first mismatching path; the step-6b interpreter check; not already current. `switch-back` refuses
 when there is no `previous` or `previous` is `current`. A new cut-over checks, in this order: the
@@ -1102,8 +1103,44 @@ shows any of (a read the guard cannot complete refuses the same way):
 | f | no release (no `releases\` folder, or an empty one) but `activation.json` or `release-ops\handover\` |
 
 Allowed: an absent or empty root, and a root holding only valid rehearsal releases and no
-productive binding. The other direction is not guarded: a non-rehearsal release may be
-materialized and activated at a root that holds rehearsal releases.
+productive binding.
+
+The other direction is guarded by the same reading (`Get-ProductionTargetProblem`). A new production
+operation -- `materialize` without `-Rehearsal`, `release <tag>` (its prepare), or `activate` of a target
+whose manifest does not say `rehearsal: true`, standalone or inside the release flow -- is refused
+(exit 2) when the root shows:
+
+| Case | The root shows |
+|---|---|
+| a | an entry under `releases\` whose manifest (read through a junction too) says `rehearsal: true` |
+| b | `current` or `previous` naming a release whose manifest says `rehearsal: true` |
+| c | a release that cannot be classified (an entry under `releases\` that is not a plain folder, or one without a readable manifest with a boolean `rehearsal`; `releases` itself not a plain folder), or a `current`/`previous` that is present but not a junction (or other directory link, as `Get-ReleaseJunction` reads it) to a release of this root with such a manifest (dangling, outside the root, a plain folder), at a root without positive production evidence; behind a `releases` junction the entries are still read for a, but none is evidence |
+
+Positive production evidence only classifies the root and replaces no other check: a manifest saying
+`rehearsal: false` (never the activation target's own, its name compared case-insensitively), or a valid productive marker (exactly
+`{kind, schema_version: 1}`, read without Python) on the state root `instance\runtime.local.json`
+binds. A damaged, unreadable or ancestor-only marker is no evidence (it still refuses a rehearsal).
+Allowed: an absent or empty root, production releases only, and production evidence beside damaged
+releases. With positive evidence a pointer of case c is allowed here; the activation and recovery guards
+(`Get-ReleaseJunction`) stay binding and unchanged. `materialize` and `release` (prepare) refuse
+before anything is created; `activate` refuses before its own lock
+(inside the release flow the flow's lock is already held) and before the implicit resume of a pending
+journal (which stays for an explicit `-Resume`), and again under the lock on the verified manifest
+right before the fence, naming what that run already changed. Refusal text: `<tool>: refused: a production
+release is never materialized or activated at a root that holds rehearsal releases or cannot be
+classified: <problem>; nothing was changed`.
+
+Recovery is not judged by this rule: an explicit `-Resume`, `switch-back` (its emergency proof
+included), an adoption's `-Resume` and `-Cancel` and the resume fence run as before, with every check
+they had; a damaged release beside production evidence blocks neither them nor a new production
+release. An adoption needs no rule of its own: its target root holds only the adopted release, with
+`rehearsal: false`, and no `current`/`previous` (#3); `rehearsal: false` is checked again at #13.
+Inside `release <tag>` the rule runs in the active release's `release-prepare.ps1`, after the handover
+check and before anything is written, and -- when the tag carries it -- again in the tag's own
+`materialize.ps1` and the candidate's own `activate.ps1` (the flow). Version boundary: the prepare check is the active
+release's, so it protects a candidate tag whose own tools predate the rule for as long as the active
+release carries it; returning to older release tooling (an active release from before it) restores
+that tooling's former guarantees, no more.
 
 ## Tests
 

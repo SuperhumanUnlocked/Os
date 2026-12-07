@@ -12,7 +12,12 @@
     only after its target passes the target checks and behind the fence --
     because -Tag is decided against the pointers it leaves; the fence runs
     once more immediately before the new cut-over, so nothing that started
-    since the target checks is missed.
+    since the target checks is missed. Only the authority guards come before
+    this run's lock (the release flow's is held already) and that resume
+    (BL-203): a rehearsal target at a root showing
+    production authority, and a new production target at a root that holds
+    rehearsal releases or cannot be classified (README.md "Rehearsal mode"),
+    are refused there and again under the lock on the verified manifest.
 
     Every refusal exits 2. It leaves what it found as it was, with one
     exception: an adoption run that wrote A's claim and X's pending record
@@ -986,6 +991,16 @@ try {
     # The rehearsal guard before the lock or any journal step (BL-203); it is
     # checked again, under the lock, in Assert-CutoverPreconditions.
     Assert-RehearsalAuthorityEarly $prodFull @($Tag)
+    # A new production cut-over (a target whose manifest, read as data, is not
+    # rehearsal: true) is refused at a root that holds rehearsal releases or
+    # cannot be classified -- before this run takes the lock (the release
+    # flow already holds its own) and before the implicit resume below, so a
+    # pending journal stays for an explicit -Resume. The target is never its
+    # own production evidence. Checked again under the lock on the verified
+    # manifest. An explicit -Resume is no new cut-over and is not judged here.
+    $newProduction = -not $Resume -and
+        (Get-ManifestRehearsal (Join-Path (Join-Path $prodFull 'releases') $Tag)) -ne $true
+    if ($newProduction) { Assert-ProductionTargetAllowed $prodFull $Tag }
     $token = $ReleaseLock
     if (-not $token) {
         $lock = Enter-ReleaseLock $prodFull 'activate' $(if ($Resume) { '' } else { $Tag })
@@ -993,6 +1008,12 @@ try {
     }
     $expected = if ($Commit) { @{ Tag = $Tag; Commit = $Commit } } else { $null }
     $script:Uv = Resolve-Tool 'uv'
+    # What the implicit resume finishes, for a truthful refusal under the lock.
+    $before = Read-JsonRecord (Get-JournalPath $prodFull)
+    $resumed = if ($null -ne $before -and $before['step'] -is [string] -and $before['step'] -cne 'done') {
+        ("the interrupted $($before['op']) -> $($before['target']) was finished first, as every tool start finishes it " +
+            '(the pointers, its journal and any thaw that resume makes); nothing else was changed')
+    } else { 'nothing was changed' }
     [void](Resume-Journal $prodFull $token $expected -Always:$Resume)
     if ($Resume) {
         Write-Host '[resume] nothing left to finish'
@@ -1033,6 +1054,9 @@ try {
             Write-Host "[target] the store generation $targetGeneration is this attempt's, valid, COMPLETE and not frozen"
         }
     }
+    # The production rule again, under the lock on the verified manifest, as
+    # the last check before the fence and the cut-over.
+    if (-not $manifest.rehearsal) { Assert-ProductionTargetAllowed $prodFull $Tag $resumed }
     Assert-CutoverFence $prodFull (Get-OutgoingRoot $prodFull $null) $token $targetGeneration
     $context = if ($standalone) { Enter-StandaloneCutover $prodFull 'activate' $Tag $current } else { $null }
 
