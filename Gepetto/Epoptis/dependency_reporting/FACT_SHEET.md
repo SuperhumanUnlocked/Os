@@ -32,9 +32,9 @@ Production is observed by the **MainHost-managed Epoptis Observer** of the activ
 A one-off report by hand stays possible: observe the release, the machine-local tools and the instance explicitly; write only under the state root:
 ```powershell
 .\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 `
-    --repo-root D:\Gepetto_Prod\current `
-    -ToolsRoot D:\Gepetto_Prod\tools -InstanceRoot D:\Gepetto_Prod\instance `
-    -ReportsDir D:\Gepetto_State\epoptis\reports -CacheDir D:\Gepetto_State\epoptis\cache
+    --repo-root <ProdRoot>\current `
+    -ToolsRoot <ProdRoot>\tools -InstanceRoot <ProdRoot>\instance `
+    -ReportsDir <StateRoot>\epoptis\reports -CacheDir <StateRoot>\epoptis\cache
 ```
 By hand it runs from a lane root (`cd <lane root>`). The interpreter is always the launcher's own root `.venv` (the Observer's collector: `launcher_root`'s); `--repo-root` names only what is observed. Every child listed under **Subprocesses** runs inside the **Child Envelope** the reporter enforces itself, from any entry point. The CLI (launcher or `python -m`) refuses any output directory inside a release (exit 4); a library caller of `generate_report()` must pass a cache directory outside any release itself, because the library does not check it.
 
@@ -43,10 +43,10 @@ By hand it runs from a lane root (`cd <lane root>`). The interpreter is always t
 |---|---|---|
 | `--manifest` | module `dependency_manifest.yaml` | Manifest path |
 | `--repo-root` | derived from module location | Observation target behind `%GEPETTO_OS_ROOT%`; its `release.json` / `.git` selects each world's projection. Never switches the executing interpreter. Drives all fixture-based tests. No `-RepoRoot` alias |
-| `--tools-root` (`-ToolsRoot`) | none | Machine-local tools root behind `%GEPETTO_TOOLS_ROOT%` (production `D:\Gepetto_Prod\tools`). Unset: rows under it stay unexpanded and `source-unavailable` |
-| `--instance-root` (`-InstanceRoot`) | none | Instance root behind `%GEPETTO_INSTANCE_ROOT%` (production `D:\Gepetto_Prod\instance`). Observed by file presence only (`runtime.local.json`, `client_topology.local.json`), never by content |
-| `--reports-dir` (`-ReportsDir`) | module `reports/` | Output directory (production `D:\Gepetto_State\epoptis\reports`). Refused inside a release root |
-| `--cache-dir` (`-CacheDir`) | module `.upstream_cache/` | Upstream response cache (production `D:\Gepetto_State\epoptis\cache`). Refused inside a release root |
+| `--tools-root` (`-ToolsRoot`) | none | Machine-local tools root behind `%GEPETTO_TOOLS_ROOT%` (production `<ProdRoot>\tools`). Unset: rows under it stay unexpanded and `source-unavailable` |
+| `--instance-root` (`-InstanceRoot`) | none | Instance root behind `%GEPETTO_INSTANCE_ROOT%` (production `<ProdRoot>\instance`). Observed by file presence only (`runtime.local.json`, `client_topology.local.json`), never by content |
+| `--reports-dir` (`-ReportsDir`) | module `reports/` | Output directory (production `<StateRoot>\epoptis\reports`). Refused inside a release root |
+| `--cache-dir` (`-CacheDir`) | module `.upstream_cache/` | Upstream response cache (production `<StateRoot>\epoptis\cache`). Refused inside a release root |
 | `--print-md` | off | Also render the markdown view to stdout |
 | `--verify-anchors` | off | Prove every provenance anchor still holds, then exit. Writes no report, makes no network call. Exit 1 if any anchor failed. |
 
@@ -70,13 +70,13 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 
 **Manifest:** `dependency_manifest.yaml` — 22 observation rows. It identifies observation subjects and stores facts only where no machine-readable authoritative source exists. Declared values (including `runtime.json` keys) are resolved live through durable anchors; the reporter observes them and never becomes their runtime authority.
 
-**Output:** both replaced atomically per run (temp file, then rename). `reports/` is gitignored. Production writes to `D:\Gepetto_State\epoptis\reports`, passed explicitly; no output directory may lie inside a release (exit 4).
+**Output:** both replaced atomically per run (temp file, then rename). `reports/` is gitignored. Production writes to `<StateRoot>\epoptis\reports`, passed explicitly; no output directory may lie inside a release (exit 4).
 | File | Role |
 |---|---|
 | `reports/latest.json` | Primary artifact, machine-readable, complete |
 | `reports/latest.md` | Rendered view. Lossy and self-declared as such. Carries absolute `generated_at`. |
 
-**Cache:** `.upstream_cache/` — one file per upstream response, ≥24 h, gitignored. Doubles as the offline path. Production: `D:\Gepetto_State\epoptis\cache`, passed explicitly. Also holds the child envelope's `child-cwd\` (kept empty) and `uv-cache\`.
+**Cache:** `.upstream_cache/` — one file per upstream response, ≥24 h, gitignored. Doubles as the offline path. Production: `<StateRoot>\epoptis\cache`, passed explicitly. Also holds the child envelope's `child-cwd\` (kept empty) and `uv-cache\`.
 
 **Run block (additive):** `run.observed_roots` names the path and source (`--repo-root` / `module location` / `--tools-root` / `--instance-root` / `not given`) and existence behind each of the three Gepetto tokens, plus the instance files' presence; `run.world_origins` maps each uv world to its evidenced origin; `run.child_envelope` states the envelope.
 
@@ -309,7 +309,7 @@ comparison axis can express**. Three entries.
 - **The capability registry is code, not manifest.** A runtime-bundled capability has no acquisition kind and no upstream channel, so it does not fit a manifest row without a governed schema extension. Adding one is a `capabilities.py` registry entry plus its evidence proof — never a special case in the mechanism.
 - **`uv-world-device-agents` observed on ProArt says nothing about Spark.** `uv.lock` resolves universally; the installed set follows from the projection for platform and interpreter, so a Linux target differs by construction.
 - **A device-world lock refresh without a local sync reports `environment: violates`, and that is the honest reading.** The device `.venv` on the build host is not the deployment; a dependency wave that refreshes `Gepetto/EC/device_agents/uv.lock` and verifies it with `uv lock --check` alone leaves that venv behind its own lock, while the target syncs from the bundle during activation. The verdict then comes out `violates` with `missing: []`, `extraneous: []` and one mismatch per moved package — expected count equal to installed count, every version pair `expected` newer than `installed`. Read the mismatch shape before treating a `violates` here as drift: `missing`/`extraneous` non-empty is a different and worse finding. The same cause also shows on the upstream axis — a direct declaration whose installed version is stale reads `behind` even though the lock is current.
-- **The tunnel drop is machine-local custody.** `tunnel-client` resolves through `%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient` (production `D:\Gepetto_Prod\tools\OpenAITunnelclient`), outside every repository and release; no clone, materialize or `setup.ps1` restores it. Without `--tools-root` the row is `source-unavailable` by design. It carries no declared constraint: an in-repository anchor would verify while saying nothing about the drop. Its digest provenance is the vendor's release `SHA256SUMS.txt`, which `--verify-anchors` reports `unanchored` (external). The manifest's archive digest and executable witness are recorded facts; only hashing the executable under the tools root shows whether the file there is still the witnessed one. The `cloudflared.exe` inside that archive is not installed and is not the `cloudflared` row.
+- **The tunnel drop is machine-local custody.** `tunnel-client` resolves through `%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient` (production `<ProdRoot>\tools\OpenAITunnelclient`), outside every repository and release; no clone, materialize or `setup.ps1` restores it. Without `--tools-root` the row is `source-unavailable` by design. It carries no declared constraint: an in-repository anchor would verify while saying nothing about the drop. Its digest provenance is the vendor's release `SHA256SUMS.txt`, which `--verify-anchors` reports `unanchored` (external). The manifest's archive digest and executable witness are recorded facts; only hashing the executable under the tools root shows whether the file there is still the witnessed one. The `cloudflared.exe` inside that archive is not installed and is not the `cloudflared` row.
 - **`cloudflared` is a host install, not a drop.** The vendor MSI places it under `%PROGRAMFILES_X86%/cloudflared` and runs it as the Windows service `Cloudflared` for the MCP HTTP route; winget lists it by its installer entry but never acquired it (`manual-vendor-drop`). Unlike caddy and tunnel-client, the vendor publishes a digest of the bare executable, so `vendor_attested_digests` covers the installed file; `expected_sha` names the MSI and does not. The tunnel token and the remotely managed tunnel configuration are never read.
 - **In a release only the root and Assessment worlds have an evidenced environment.** The materializer syncs both (steps 4 and 5b). `uv-world-device-agents` under a release, and `uv-world-assessment` under a release without the inventory evidence (above), read `environment: unknown` with their reason, not `violates`.
 - **A dev lane needs its `.git`.** A scratch fixture without `.git` or `release.json` is an unknown origin; a synthetic fixture creates an empty `.git` directory for that reason.
@@ -331,7 +331,7 @@ comparison axis can express**. Three entries.
 - A value read from a declaration source MUST NOT be reported as that row's observed value.
 - A missing observation MUST be reported as `unknown` with a reason, never as `conforms`.
 - The reporter MUST NOT delete any file.
-- The reporter MUST NOT write inside a release root; its outputs go to explicit directories outside it (production `D:\Gepetto_State\epoptis`).
+- The reporter MUST NOT write inside a release root; its outputs go to explicit directories outside it (production `<StateRoot>\epoptis`).
 - A world's expected projection MUST be selected by evidenced origin, never by its installed population; an unevidenced or contradictory origin is `unknown`. The declarations axis MUST use the same origin.
 - Every child run against an observed environment MUST run inside the child envelope (empty neutral cwd, `PYTHONDONTWRITEBYTECODE=1`, listed variables removed, uv cache under `--cache-dir`).
 - Manifest rows MUST NOT be hand-maintained where a machine-readable authoritative source exists.

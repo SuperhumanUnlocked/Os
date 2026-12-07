@@ -335,7 +335,7 @@ nobody wrote.
 
 Heavy profiles and Ollama models come from S0 Registry DB
 (`state_root.registry_db_path()` = `<data_dir>\registry\registry.db`; productive
-`D:\Gepetto_State\registry\`). Startup opens one `RegistryStore` and injects it
+`<StateRoot>\registry\`). Startup opens one `RegistryStore` and injects it
 into the `RuntimeManager`, which reads it per request (no startup cache); a
 manager built without an injected store opens a fresh `RegistryStore` per read.
 Registry owns the Heavy context ceiling (`context_ui_max`, projected as
@@ -808,14 +808,14 @@ full run; T1/T2 plans deselect them. A manual run like the one above includes th
 
 | Instance | Entry | Code · config · state | Router port |
 |---|---|---|---|
-| **Production** | `D:\Gepetto_Prod\gepetto.cmd start` (forwarder → `current\Gepetto\bin\gepetto.cmd`) | release `D:\Gepetto_Prod\current` · `D:\Gepetto_Prod\instance\runtime.local.json` · `D:\Gepetto_State` | 8000 |
+| **Production** | `<ProdRoot>\gepetto.cmd start` (forwarder → `current\Gepetto\bin\gepetto.cmd`) | release `<ProdRoot>\current` · `<ProdRoot>\instance\runtime.local.json` · `<StateRoot>` | 8000 |
 | **Dev lane** | `<lane root>\Gepetto\bin\gepetto.cmd start` | the worktree · `<lane root>\Gepetto\config\runtime.local.json` · `<lane root>\Gepetto\var\data` | Lane 1 18000, Lane 2 28000 |
 
 Production is never started from a worktree: a lane's wrapper starts that lane's stack on its
 own ports and stores. Audit triad (production start): code origin = the release (pane title
-`PROD Router Service :8000`; the pane runs `D:\Gepetto_Prod\current\.venv\Scripts\python.exe -m uvicorn
+`PROD Router Service :8000`; the pane runs `<ProdRoot>\current\.venv\Scripts\python.exe -m uvicorn
 Gepetto.EC.router.service:app`, `<data_dir>\log\bootstrap\panes\pane-router.ps1`) · mutation
-destination = `D:\Gepetto_State` · binding verified = health 5/5 and `release-identity`
+destination = `<StateRoot>` · binding verified = health 5/5 and `release-identity`
 `production=True` (`Core/Runbook.md`, Golden Path: Health Checks / Release switch).
 
 Standalone (a dev lane only, for debugging; same port rules):

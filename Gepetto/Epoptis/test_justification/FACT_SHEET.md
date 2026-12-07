@@ -240,7 +240,7 @@ Each signal is worth one point, the total is capped at 3, and nothing else enter
 
 ## Writing new tests
 
-**Test admission authority:** `D:\Gepetto_PM\Core\Test_Strategy.md` (Product and DevInfra). Apply the first-fail decision before creating or retaining permanent regression tests; new code does not itself require them. Tier A/B and execution: `D:\Gepetto_PM\master.md` §6.
+**Test admission authority:** `<GEPETTO_PM_HOME>\Core\Test_Strategy.md` (Product and DevInfra). Apply the first-fail decision before creating or retaining permanent regression tests; new code does not itself require them. Tier A/B and execution: `<GEPETTO_PM_HOME>\master.md` §6.
 
 This reporter and `test_justification/disposition.json` provide optional diagnostic observations, **not** admission decisions, mandatory per-test entries or an additional gate.
 

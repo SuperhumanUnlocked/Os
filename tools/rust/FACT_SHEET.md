@@ -126,9 +126,9 @@ Refused without `-PlAuthorized`. Then:
 ## Operator commands
 
 ```powershell
-pwsh -NoProfile -File D:\Gepetto_Os\tools\Invoke-RustProvision.ps1 -RepoRoot D:\Gepetto_Os -Action Verify
-pwsh -NoProfile -File D:\Gepetto_Os\tools\Invoke-RustProvision.ps1 -RepoRoot D:\Gepetto_Os -Action Provision -Plan
-pwsh -NoProfile -File D:\Gepetto_Os\tools\Invoke-RustProvision.ps1 -RepoRoot D:\Gepetto_Os -Action Provision -PlAuthorized
+pwsh -NoProfile -File <LaneRoot>\tools\Invoke-RustProvision.ps1 -RepoRoot <LaneRoot> -Action Verify
+pwsh -NoProfile -File <LaneRoot>\tools\Invoke-RustProvision.ps1 -RepoRoot <LaneRoot> -Action Provision -Plan
+pwsh -NoProfile -File <LaneRoot>\tools\Invoke-RustProvision.ps1 -RepoRoot <LaneRoot> -Action Provision -PlAuthorized
 ```
 
 ## Strategic seed (`tools/rust/seed`)

@@ -3,13 +3,13 @@
 > **HISTORICAL (BL-168 AP-5a, 2026-10-16).** This is the executed BL-062 cutover record, kept for
 > its evidence; it is **not** a current Golden Path. Its commands ran from the checkout
 > `D:\Gepetto_Os` against the then-live stores; today that checkout is a dev lane whose stores are
-> `D:\Gepetto_Os\Gepetto\var\data\<role>`, and none of its steps reach production. Current truth:
+> `<LaneRoot>\Gepetto\var\data\<role>`, and none of its steps reach production. Current truth:
 >
 > | Topic | Current source |
 > |---|---|
-> | Productive governance writes (`apply-topology`, snapshot, recover) | the production operator shell, `D:\Gepetto_PM\Core\Runbook.md` (release interpreter `D:\Gepetto_Prod\current\.venv`, `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance`; store `D:\Gepetto_State\governance\governance.db`; direct interpreter calls, no `uv run`) |
-> | Topology file | productive `D:\Gepetto_Prod\instance\client_topology.local.json`; a dev lane `<lane root>\Gepetto\MK\governance\config\client_topology.local.json` (`MK/governance/FACT_SHEET.md` § Provisioning: `apply-topology`) |
-> | MCP client binding (Claude Desktop, ChatGPT) | command `D:\Gepetto_Prod\gepetto.cmd`, args `["mcp"]` — the adapter runs from the active release, not from `D:\Gepetto_Os` (`EC/file_service/config/claude_desktop_mcp.json.template`) |
+> | Productive governance writes (`apply-topology`, snapshot, recover) | the production operator shell, `<GEPETTO_PM_HOME>\Core\Runbook.md` (release interpreter `<ProdRoot>\current\.venv`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`; store `<StateRoot>\governance\governance.db`; direct interpreter calls, no `uv run`) |
+> | Topology file | productive `<ProdRoot>\instance\client_topology.local.json`; a dev lane `<lane root>\Gepetto\MK\governance\config\client_topology.local.json` (`MK/governance/FACT_SHEET.md` § Provisioning: `apply-topology`) |
+> | MCP client binding (Claude Desktop, ChatGPT) | command `<ProdRoot>\gepetto.cmd`, args `["mcp"]` — the adapter runs from the active release, not from `<LaneRoot>` (`EC/file_service/config/claude_desktop_mcp.json.template`) |
 > | Client IDs, anchors, bindings | `MK/governance/FACT_SHEET.md`; the live `governance.db` |
 > | Former step 5 oracle | retired; replaced under BL-106 |
 

@@ -103,7 +103,7 @@ duplicated `limits` or `permissions` key silently lost its first value would
 govern every worker run from then on. A missing instruction bundle leaves S5 on
 its defaults.
 
-Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_capable`) live on `runtime_instances` columns in the Registry DB (`state_root.registry_db_path()` = `<data_dir>\registry\registry.db`, productive `D:\Gepetto_State\registry\`) — read at request time.
+Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temperature`, `worker_context_limit`, `worker_capable`) live on `runtime_instances` columns in the Registry DB (`state_root.registry_db_path()` = `<data_dir>\registry\registry.db`, productive `<StateRoot>\registry\`) — read at request time.
 
 Worker eligibility has ONE source, `worker_capable`: routing and the governance bundle's semantic `capabilities` (`["chat", "worker"]` / `["chat"]`) both read it; the retired `capabilities.tools` flag is not read anywhere. `forward_to_s2` sends no `temperature`, so S2 applies the active profile's qualified `default_temperature`; the Ollama forward keeps its explicit `0.7`.
 
@@ -241,9 +241,9 @@ Gepetto/M2/
 
 ## Start
 
-Production: `D:\Gepetto_Prod\gepetto.cmd start` starts it with the stack (pane
-`PROD M2 Service :8200`, `D:\Gepetto_Prod\current\.venv\Scripts\python.exe -m Gepetto.M2.service`,
-config `D:\Gepetto_Prod\instance`, Registry/governance under `D:\Gepetto_State`). A dev lane
+Production: `<ProdRoot>\gepetto.cmd start` starts it with the stack (pane
+`PROD M2 Service :8200`, `<ProdRoot>\current\.venv\Scripts\python.exe -m Gepetto.M2.service`,
+config `<ProdRoot>\instance`, Registry/governance under `<StateRoot>`). A dev lane
 starts it with `<lane root>\Gepetto\bin\gepetto.cmd start`, or standalone for debugging on the
 lane interpreter — the direct call, never `uv run` (`--locked` silently resyncs the `.venv`):
 

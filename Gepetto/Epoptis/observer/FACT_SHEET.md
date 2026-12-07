@@ -58,7 +58,7 @@ lane command starts an instance in the foreground of any terminal.
 | `src/collector/launcher.rs` | The launcher script and its identity (interpreter, reporter sources, distributions). |
 | `src/collector/report.rs` | `latest.json` as closed types; validation of a result. `report::database`: the Database Guard's result document (`gepetto.database-guard.result` v1) as closed types and `parse` (below). |
 | `src/collector/mapping.rs` | A validated result → one outcome per subject of the target; `database_outcome`: a validated database document → one outcome for the database subject. |
-| `src/collector/tests.rs`, `src/collector/fixtures/report.json` | The bridge with real processes (stand-in launcher roots: a copy of the lane venv interpreter and a stand-in Reporter module; real trees), the precondition and exit table, the environment rule on a real child, the parity test against the launcher script, and a fixture trimmed from a real production report (10 rows; edits: assessment's environment check `violates`, the seed world `not-applicable`, placeholders for root and time); `src/collector/fixtures/database-result.json`: a document written by the real Python collector on a synthetic lane (root replaced by `D:\Gepetto_Os`), kept the collector's shape by `database_reporting/tests/test_result.py`. |
+| `src/collector/tests.rs`, `src/collector/fixtures/report.json` | The bridge with real processes (stand-in launcher roots: a copy of the lane venv interpreter and a stand-in Reporter module; real trees), the precondition and exit table, the environment rule on a real child, the parity test against the launcher script, and a fixture trimmed from a real production report (10 rows; edits: assessment's environment check `violates`, the seed world `not-applicable`, placeholders for root and time); `src/collector/fixtures/database-result.json`: a document written by the real Python collector on a synthetic lane (root replaced by `<LaneRoot>`), kept the collector's shape by `database_reporting/tests/test_result.py`. |
 | `src/schedule.rs` | Slots per cadence in local time (injected `LocalClock`; `SystemLocalClock` in the binary), due scopes, catch-up. |
 | `src/schedule/tests.rs` | Slots, mixed cadences over simulated days with downtime, coalescing, with fixed-offset clocks. |
 | `src/config.rs` | The closed configuration schema and its refusals (serde_json `Value`, no derive, no generic loader); its unit tests. `Config::peers`: every other declared instance (id, port, `launcher_root`), in key order, for the relay. |
@@ -103,15 +103,15 @@ them. The schema is closed and typed:
 
 ```json
 {
-  "roots": { "production": "D:\\Gepetto_Prod\\current", "lane_1": "D:\\Gepetto_Os", "lane_2": "D:\\Gepetto_Os_Worktrees\\lane-2" },
-  "production_context": { "tools_root": "D:\\Gepetto_Prod\\tools", "instance_root": "D:\\Gepetto_Prod\\instance" },
+  "roots": { "production": "<ProdRoot>\\current", "lane_1": "<LaneRoot of lane-1>", "lane_2": "<LaneRoot of lane-2>" },
+  "production_context": { "tools_root": "<ProdRoot>\\tools", "instance_root": "<ProdRoot>\\instance" },
   "instances": {
-    "production": { "port": 8900, "state_dir": "D:\\Gepetto_State\\epoptis\\observer",
-                    "launcher_root": "D:\\Gepetto_Prod\\current", "scratch_dir": "D:\\Gepetto_State\\epoptis\\collector\\production" },
-    "lane-1": { "port": 18900, "state_dir": "D:\\Gepetto_Os\\Gepetto\\var\\data\\epoptis\\observer",
-                "launcher_root": "D:\\Gepetto_Os", "scratch_dir": "D:\\Gepetto_Local\\epoptis-observer\\d580e23db668\\collector" },
-    "lane-2": { "port": 28900, "state_dir": "D:\\Gepetto_Os_Worktrees\\lane-2\\Gepetto\\var\\data\\epoptis\\observer",
-                "launcher_root": "D:\\Gepetto_Os_Worktrees\\lane-2", "scratch_dir": "D:\\Gepetto_Local\\epoptis-observer\\93c1cf08dc25\\collector" }
+    "production": { "port": 8900, "state_dir": "<StateRoot>\\epoptis\\observer",
+                    "launcher_root": "<ProdRoot>\\current", "scratch_dir": "<StateRoot>\\epoptis\\collector\\production" },
+    "lane-1": { "port": 18900, "state_dir": "<LaneRoot of lane-1>\\Gepetto\\var\\data\\epoptis\\observer",
+                "launcher_root": "<LaneRoot of lane-1>", "scratch_dir": "<MachineLocal>\\epoptis-observer\\d580e23db668\\collector" },
+    "lane-2": { "port": 28900, "state_dir": "<LaneRoot of lane-2>\\Gepetto\\var\\data\\epoptis\\observer",
+                "launcher_root": "<LaneRoot of lane-2>", "scratch_dir": "<MachineLocal>\\epoptis-observer\\93c1cf08dc25\\collector" }
   }
 }
 ```
@@ -123,15 +123,15 @@ them. The schema is closed and typed:
   and the base of watch rows on the tools root.
 - `instances` maps an instance id to exactly `{port, state_dir, launcher_root, scratch_dir}`.
   A lane's `state_dir` is `<lane root>\Gepetto\var\data\epoptis\observer` (ignored by Git
-  through `Gepetto/var/`); production's is `D:\Gepetto_State\epoptis\observer`.
+  through `Gepetto/var/`); production's is `<StateRoot>\epoptis\observer`.
   `launcher_root` is the root whose Dependency Reporter (and `.venv`) collects: a lane root, or
-  for production `D:\Gepetto_Prod\current` (the active release).
+  for production `<ProdRoot>\current` (the active release).
   `scratch_dir` holds the collector's attempt reports and shared cache; it is never a configured
   root, a `state_dir` or a `launcher_root` or inside one, never shared by two instances, and
   outside `Gepetto/var/data` (gate bracket). A top-level `launcher_root` is an unknown key.
-  On this host (BL-194 B0-E) a lane's is `D:\Gepetto_Local\epoptis-observer\<lane key>\collector`
+  On this host (BL-194 B0-E) a lane's is `<MachineLocal>\epoptis-observer\<lane key>\collector`
   (beside its `bin\` and `target\`, see the lane command), production's
-  `D:\Gepetto_State\epoptis\collector\production`; none lies under `D:\Temp`, which the
+  `<StateRoot>\epoptis\collector\production`; none lies under `D:\Temp`, which the
   operator empties. The collector recreates a missing `scratch_dir` on every run.
 - The file is read once at start. There is no reload, overlay, environment override or
   fallback. The Observer neither imports nor reads `Gepetto/config`.

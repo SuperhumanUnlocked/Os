@@ -8,7 +8,7 @@ production from one root to a new one (*Handover and adoption*). They never star
 service and print the next command. `<ProdRoot>\gepetto.cmd release` is the single address of a whole
 release operation: its flow stops production once, after a typed PL confirmation, and starts the
 new release once. Operator Golden Paths (cutover, abort, emergency restart):
-`D:\Gepetto_PM\Core\Runbook.md`.
+`<GEPETTO_PM_HOME>\Core\Runbook.md`.
 
 | File | Role |
 |---|---|
@@ -44,7 +44,7 @@ replaces as stale.
 ## Layout
 
 ```text
-D:\Gepetto_Prod\
+<ProdRoot>\
   releases\<tag>\    sealed: git-archive export + .venv + pyc + Caddy + Observer + release.json + release.files.sha256
   current  -> releases\<tag>    junction (the launch address)
   previous -> releases\<old>    junction (last known-good; absent until the first cut-over after v1.0.0)
@@ -54,10 +54,10 @@ D:\Gepetto_Prod\
   gepetto.cmd        forwarder (stable address for shortcut and MCP clients)
   tools\cache\       verified Caddy archive (caddy-<version>.zip)
   tools\OpenAITunnelclient\   machine-local tunnel drop (no script creates or restores it)
-D:\Gepetto_State\    data_dir: registry\ governance\ access\ assessment\ log\ epoptis\ dist\ release\ deploy-locks\ deployment_targets.yaml
+<StateRoot>\    data_dir: registry\ governance\ access\ assessment\ log\ epoptis\ dist\ release\ deploy-locks\ deployment_targets.yaml
                      gepetto-productive-state-root.json (operator-created marker)
                      epoptis\observer\ (the production Observer's state_dir; created by its first start)
-D:\Gepetto_Local\machine-config\observer.local.json
+<MachineLocal>\machine-config\observer.local.json
                      the Observer's machine file (machine-local, never in a release or in Git): one
                      entry per instance; production's is `production` (port 8900)
 ```
@@ -76,10 +76,10 @@ fence (*Fence*, row Observer).
 
 | Who | Entry | Runs |
 |---|---|---|
-| Production lifecycle | `D:\Gepetto_Prod\gepetto.cmd start\|stop\|status\|restart` | forwarder → `current\Gepetto\bin\gepetto.cmd` (release wrapper) with `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance` |
-| Production MCP clients | `D:\Gepetto_Prod\gepetto.cmd mcp` (command + single arg `mcp`) | forwarder → `current\Gepetto\bin\gepetto-mcp.cmd`; prints nothing on stdout |
-| Release operation (once the bridge below is done) | `D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
-| Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `D:\Gepetto_PM\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `D:\Gepetto_State` |
+| Production lifecycle | `<ProdRoot>\gepetto.cmd start\|stop\|status\|restart` | forwarder → `current\Gepetto\bin\gepetto.cmd` (release wrapper) with `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance` |
+| Production MCP clients | `<ProdRoot>\gepetto.cmd mcp` (command + single arg `mcp`) | forwarder → `current\Gepetto\bin\gepetto-mcp.cmd`; prints nothing on stdout |
+| Release operation (once the bridge below is done) | `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
+| Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `<GEPETTO_PM_HOME>\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `<StateRoot>` |
 | A dev lane | `<lane root>\Gepetto\bin\gepetto.cmd …` | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
 
 **A root without a usable `current`** (a prepared new root, a renamed old root whose junction
@@ -92,9 +92,9 @@ so no path continues after a failed launch; before WO-2-F a failed launch fell t
 into itself and an MCP client hung on a cmd.exe burning CPU. A reached target's exit code is the
 forwarder's, unchanged.
 
-Audit triad for every productive path: **code origin** = `D:\Gepetto_Prod\current` (the release
+Audit triad for every productive path: **code origin** = `<ProdRoot>\current` (the release
 wrapper or `& $GP -c "import Gepetto;print(Gepetto.__file__)"`, never a worktree) · **mutation
-destination** = `D:\Gepetto_State\<role>` · **binding verified** = `release-identity` ends
+destination** = `<StateRoot>\<role>` · **binding verified** = `release-identity` ends
 `production=True`.
 
 **Refusals in force.** Off the active CURRENT (a dev lane, a rehearsal, or a materialized but
@@ -179,8 +179,8 @@ every runtime write into itself (no bytecode, no logs, no Caddy state).
 one `icacls` per Deny-ACE SID, for an inactive `releases\<tag>` it refuses to overwrite):
 
 ```powershell
-icacls "D:\Gepetto_Prod\releases\<id>" /remove:d *<operator SID> /t
-Remove-Item -LiteralPath "D:\Gepetto_Prod\releases\<id>" -Recurse -Force
+icacls "<ProdRoot>\releases\<id>" /remove:d *<operator SID> /t
+Remove-Item -LiteralPath "<ProdRoot>\releases\<id>" -Recurse -Force
 ```
 
 Only a release that neither `current` nor `previous` names, with production's services stopped or the
@@ -654,7 +654,7 @@ X's instance or starts a service.
 ## release: the host entry
 
 ```powershell
-D:\Gepetto_Prod\gepetto.cmd release <tag> --source <absolute path of the source worktree>
+<ProdRoot>\gepetto.cmd release <tag> --source <absolute path of the source worktree>
 ```
 
 The forwarder routes a leading `release` / `"release"` (any case) to
@@ -1045,11 +1045,11 @@ Rules for a cut-over without the verb (Runbook, Golden Path: Release switch):
 
 A BL merged to master after T3 is **RELEASE PENDING**; nothing in a BL activates production. Before
 **PL GO** the PL confirms a separately made, independent **external full backup** of the productive
-state (`D:\Gepetto_State` and `D:\Gepetto_Prod\instance`) with its presence, readability and
+state (`<StateRoot>` and `<ProdRoot>\instance`) with its presence, readability and
 provenance recorded. No tool makes or reads it, and it is not the flow's stop-state snapshots. On
 **PL GO** the operator runs
-`D:\Gepetto_Prod\gepetto.cmd release <tag> --source <worktree>` (*release: the host entry* above;
-`D:\Gepetto_PM\Core\Runbook.md`, Golden Path: Release with one command), then the health and
+`<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` (*release: the host entry* above;
+`<GEPETTO_PM_HOME>\Core\Runbook.md`, Golden Path: Release with one command), then the health and
 post-start checks. A release that was never current goes live only through the verb: a standalone
 `activate` refuses it (*Standalone cut-over*); the one exception is a new root without `current`,
 which takes production over by an adoption of the tag its handed-over root runs (*Handover and
@@ -1068,7 +1068,7 @@ executing release), so:
 | after activation | the **new CURRENT** | `persistence status` (and the post-start checks) |
 
 The candidate must not run `persistence status`, any `--dry-run` or any other store command against
-`D:\Gepetto_State`: they are refused there (`NOT_PRODUCTION_ROOT`), and they
+`<StateRoot>`: they are refused there (`NOT_PRODUCTION_ROOT`), and they
 are not write-free (`connect_read` opens the store read-write).
 
 ## Rehearsal mode

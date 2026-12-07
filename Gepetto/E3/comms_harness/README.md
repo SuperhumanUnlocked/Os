@@ -118,7 +118,7 @@ resolved at call time, `capture.governance_db_path`): run in a dev lane (no
 `GEPETTO_INSTANCE_DIR`), that is the lane's dev store
 `<lane root>\Gepetto\var\data\governance\governance.db`, so the captured line
 matches what **that lane's** live worker receives — not production's
-(`D:\Gepetto_State\governance\governance.db`). Compare a capture only with runs
+(`<StateRoot>\governance\governance.db`). Compare a capture only with runs
 of the same instance:
 
 | `meta.workspace_root_source` | Meaning |

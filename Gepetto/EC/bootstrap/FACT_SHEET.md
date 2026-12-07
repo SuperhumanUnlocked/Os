@@ -52,7 +52,7 @@ Consequences an agent must not "improve":
 |---|---|---|
 | `<repo>\Gepetto\bin\gepetto.cmd` | `-m Gepetto.EC.bootstrap` (lifecycle CLI) | **Gepetto.EC.Bootstrap** entry; verbs owned by MainHost lifecycle |
 | `<repo>\Gepetto\bin\gepetto-mcp.cmd` | `-m Gepetto.EC.file_service.adapters.mcp_adapter` | S1 Access (adapter); shares the wrapper shape |
-| `<ProdRoot>\gepetto.cmd` (production: `D:\Gepetto_Prod\gepetto.cmd`) | forwarder into `<ProdRoot>\current\Gepetto\bin\` (argument contract below) | release tooling (`tools/release/gepetto.cmd`, installed by `materialize.ps1`) |
+| `<ProdRoot>\gepetto.cmd` (production: `<ProdRoot>\gepetto.cmd`) | forwarder into `<ProdRoot>\current\Gepetto\bin\` (argument contract below) | release tooling (`tools/release/gepetto.cmd`, installed by `materialize.ps1`) |
 
 **Production start goes through the forwarder**, the one file that knows the
 ProdRoot layout. It decides exactly two things:
@@ -189,8 +189,8 @@ boundary instead of being mislabeled as config verdicts.
 They are different directories:
 
 ```
-PYTHONPATH   = <repo>            e.g. D:\Gepetto_Os
-GEPETTO_ROOT = <repo>\Gepetto    e.g. D:\Gepetto_Os\Gepetto
+PYTHONPATH   = <repo>            e.g. <LaneRoot>
+GEPETTO_ROOT = <repo>\Gepetto    e.g. <LaneRoot>\Gepetto
 ```
 
 The loader treats `GEPETTO_ROOT` as an override for its marker walk and
@@ -568,7 +568,7 @@ that never starts.
 
 `logs_dir` comes from config `paths.logs_dir` and is always resolved absolute:
 an explicit `paths.logs_dir` wins; otherwise `<data_dir>/log` on an instance
-that sets `paths.data_dir` (productive `D:\Gepetto_State\log`), else
+that sets `paths.data_dir` (productive `<StateRoot>\log`), else
 `<BundleRoot>/var/log` (a dev lane). When config itself cannot load, the
 campaign that is about to fail preflight writes its log and lock under
 `crash_log_dir()` = `%LOCALAPPDATA%\Gepetto\log` (system temp off Windows) —
@@ -578,7 +578,7 @@ never into the checkout or a sealed release.
 `instance.uuid`, `last_clean.json`, `locks/`) follow `XDG_CONFIG_HOME` /
 `XDG_DATA_HOME`, which the campaign sets for the Caddy child only
 (`facts` `child_state_env`, applied by `campaign.child_env`) to
-`<logs_dir>\caddy` — productive `D:\Gepetto_State\log\caddy`, never the
+`<logs_dir>\caddy` — productive `<StateRoot>\log\caddy`, never the
 operator's `%AppData%\Caddy` and never the release tree.
 
 Pane scripts **tee**, so service output reaches the file *and* stays live on
@@ -696,7 +696,7 @@ no shell in the middle, no quoting layer can reinterpret a path.
 (most recently used), any integer id, `new` and `last` are refused by
 `windows_terminal_argv`. `wt -w <name>` reuses the window of that name and
 creates it otherwise. The name derives from the logs root, which is already per
-instance (productive `D:\Gepetto_State\log`, a rehearsal its own state root, a
+instance (productive `<StateRoot>\log`, a rehearsal its own state root, a
 lane `<BundleRoot>\var\log`) and never from the release, so a release switch
 keeps the window and production, a rehearsal and a lane never share one.
 
@@ -1049,6 +1049,6 @@ invoked as subprocesses, never imported.
 
 **Used by:** `Gepetto/bin/gepetto.cmd` — the operator entry, reached in
 production through `<ProdRoot>\gepetto.cmd` — and
-`D:\Gepetto_PM\Core\Runbook.md` § *Golden Path: Start Gepetto*, which documents
+`<GEPETTO_PM_HOME>\Core\Runbook.md` § *Golden Path: Start Gepetto*, which documents
 this module's operator-facing contract and must be reviewed whenever that
 contract changes.

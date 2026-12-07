@@ -60,7 +60,7 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 2. `runtime.local.json` — gitignored, machine-specific overrides, read from the **instance dir**: `GEPETTO_INSTANCE_DIR` when set (absolute only), else `<BundleRoot>/config/` (dev lane). Both reads — the merge and the Spark-endpoint provisioning check — use `resolve_instance_dir()`, and the instance dir path is part of the config fingerprint.
 3. `GEPETTO_*` ENV variables — highest priority, set by the bootstrap campaign
 
-**Instance dir.** A release root is sealed and carries no machine state, so the machine-local files live beside it: the production forwarder `D:\Gepetto_Prod\gepetto.cmd` sets `GEPETTO_INSTANCE_DIR=D:\Gepetto_Prod\instance` (`<ProdRoot>\instance`, derived from the forwarder's own location), where `runtime.local.json`, `client_topology.local.json` and `mcp_http.local.json` live (`MK/governance/topology_local.resolve_topology_path()` follows the same override; without it the topology stays beside MK governance; `mcp_http.local.json` is read only by the EC file service's MCP HTTP origin through `resolve_instance_dir()`, never merged by the loader). The variable places configuration only — it never grants production authority (that is the release manifest's, `persistence.state_root.is_production_root()`).
+**Instance dir.** A release root is sealed and carries no machine state, so the machine-local files live beside it: the production forwarder `<ProdRoot>\gepetto.cmd` sets `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance` (`<ProdRoot>\instance`, derived from the forwarder's own location), where `runtime.local.json`, `client_topology.local.json` and `mcp_http.local.json` live (`MK/governance/topology_local.resolve_topology_path()` follows the same override; without it the topology stays beside MK governance; `mcp_http.local.json` is read only by the EC file service's MCP HTTP origin through `resolve_instance_dir()`, never merged by the loader). The variable places configuration only — it never grants production authority (that is the release manifest's, `persistence.state_root.is_production_root()`).
 
 Parse/object/path-assembly failures are `ConfigSourceError`; typed domain
 failures are `ConfigValidationError`; a child whose deterministic normalized
@@ -91,7 +91,7 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 | `ui.open_browser` | Auto-open browser on start | `true` |
 
 **The 8xxx service ports are the production defaults.** Production runs on them:
-`D:\Gepetto_Prod\instance\runtime.local.json` sets `paths.data_dir = D:/Gepetto_State` and repeats
+`<ProdRoot>\instance\runtime.local.json` sets `paths.data_dir = <StateRoot>` and repeats
 access 8100 / router 8000 / caddy 8080; M2 8200 and WorkerBee 8300 come from these defaults. A dev lane
 therefore **must** override all five in `<lane root>\Gepetto\config\runtime.local.json` — a service it
 omits falls back to its production port:
@@ -105,7 +105,7 @@ omits falls back to its production port:
 A dev lane leaves `data_dir` unset (its stores stay in `<lane root>\Gepetto\var\data`); a lane left on
 the defaults collides with production's listeners. Separate ports are not isolation — they do not keep
 lane code away from the productive instance or the Spark. The `var/data` default of `paths.data_dir` is
-a dev lane's own state root; production's is `D:\Gepetto_State`, marked productive by
+a dev lane's own state root; production's is `<StateRoot>`, marked productive by
 `gepetto-productive-state-root.json`.
 
 ### ENV Overrides
@@ -147,7 +147,7 @@ own (`__file__`-relative) location inside the source tree.
 | `registry_snapshots_dir()` | `<root>/registry/snapshots` |
 | `deployment_binding_path()` | `<root>/deployment_targets.yaml` |
 
-Productive: `D:\Gepetto_State\<role>`. Dev lane (`data_dir` unset): `<BundleRoot>/var/data/<role>` — the same sub-layout, created by `setup.ps1`.
+Productive: `<StateRoot>\<role>`. Dev lane (`data_dir` unset): `<BundleRoot>/var/data/<role>` — the same sub-layout, created by `setup.ps1`.
 
 Config is read on **first use, never at import**: `store.py` and
 `db_registry.py` import `state_root` at module scope, so the import must stay
@@ -189,11 +189,11 @@ and has **no effect**). Where the check sits differs by entry:
 |---|---|---|---|
 | a dev checkout or worktree (any `.git` at or above) | anything | `False` | refused (no override) |
 | a rehearsal release (`"rehearsal": true`) | anything | `False` | refused |
-| a sealed release `D:\Gepetto_Prod\releases\<tag>` | inside the release | `False` | refused |
+| a sealed release `<ProdRoot>\releases\<tag>` | inside the release | `False` | refused |
 | a sealed release `current` does not name (materialized, switched away from) | anything | `False` | refused |
-| **the sealed release `current` names** | **absolute outside it**, e.g. `D:/Gepetto_State` | **`True`** | permitted |
+| **the sealed release `current` names** | **absolute outside it**, e.g. `<StateRoot>` | **`True`** | permitted |
 
-Set it in `runtime.local.json` (gitignored; productive: `D:\Gepetto_Prod\instance\runtime.local.json`) — never in `runtime.json`, which is
+Set it in `runtime.local.json` (gitignored; productive: `<ProdRoot>\instance\runtime.local.json`) — never in `runtime.json`, which is
 committed and shared by every machine. `runtime.local.template.json` carries the
 key **disabled** as `paths._data_dir`: the merge skips `_`-prefixed keys at
 every level, so `setup.ps1`'s copy-if-absent cannot silently hand a fresh
@@ -237,8 +237,8 @@ independent child hydration must agree with that fingerprint before use.
 
 ## Gotchas
 
-- **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json` (productive: in `D:\Gepetto_Prod\instance\`, never inside a release).
-- **`paths.data_dir` places state; it does not grant production** — a productive host points it at an absolute path outside the release root (`D:/Gepetto_State`), but the device gate is the release manifest beside the code **and** `<release>\..\..\current` resolving to that same release (`is_production_root()` — a materialized but inactive release is not production). A dev lane with an external `data_dir` is still not production. Pointed at a marked productive state root (instance config or `GEPETTO_INSTANCE_DIR`), non-production code is refused by the Registry store and the persistence CLI (`NOT_PRODUCTION_ROOT`) and by the Assessment CLI's source-origin check; the governance and access adapters carry no such guard yet (open: BL-170) — never run dev code with the production instance dir.
+- **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json` (productive: in `<ProdRoot>\instance\`, never inside a release).
+- **`paths.data_dir` places state; it does not grant production** — a productive host points it at an absolute path outside the release root (`<StateRoot>`), but the device gate is the release manifest beside the code **and** `<release>\..\..\current` resolving to that same release (`is_production_root()` — a materialized but inactive release is not production). A dev lane with an external `data_dir` is still not production. Pointed at a marked productive state root (instance config or `GEPETTO_INSTANCE_DIR`), non-production code is refused by the Registry store and the persistence CLI (`NOT_PRODUCTION_ROOT`) and by the Assessment CLI's source-origin check; the governance and access adapters carry no such guard yet (open: BL-170) — never run dev code with the production instance dir.
 - **`logs_dir` follows `data_dir`** — an instance that sets `data_dir` and not `logs_dir` logs to `<data_dir>/log`. When config itself cannot load, the bootstrap writes its crash log and lock under `%LOCALAPPDATA%\Gepetto\log` (never into the checkout or a sealed release).
 - **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode.
 - **ENV wins** — the bootstrap campaign exports ENV from config; ENV overrides everything.
