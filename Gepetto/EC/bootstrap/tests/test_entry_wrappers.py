@@ -778,7 +778,7 @@ def prod_root(tmp_path: Path):
         persistence = root / "Gepetto" / "persistence"
         persistence.mkdir()
         (persistence / "__init__.py").touch()
-        for module in ("state_root.py", "store_generation.py"):
+        for module in ("state_root.py", "release_manifest.py", "store_generation.py"):
             shutil.copyfile(_PERSISTENCE / module, persistence / module)
         manifest = {
             "schema_version": 1, "tag": f"bl195-binding {tmp_path.name}", "commit": "0" * 40,

@@ -253,38 +253,6 @@ def _release_manifest(**over: object) -> dict:
     return doc
 
 
-@pytest.mark.parametrize("case", [
-    {}, {"schema_version": 2}, {"schema_version": True}, {"tag": ""}, {"python": " "}, {"commit": "abc"},
-    {"commit": "A" * 40}, {"lock_digest": "sha256:" + "A" * 64}, {"venv_digest": "c" * 64}, {"rehearsal": "false"},
-    {"rehearsal": True}, {"caddy": {"version": "2.8.4"}}, {"caddy": {"version": "2.8.4", "sha256": "D" * 64}},
-    {"caddy": {"version": 2, "sha256": "d" * 64}}, {"materialized_at": "yesterday"}, {"materialized_at": 1},
-    {"materialized_at": "2026-10-13T00:00:00+02:00"}, {"extra": 1}, "drop:tag", "raw:[]",
-    {"schema_version": 3}, {"package": "Gepetto"}, {"schema_version": 2, "package": "Gepetto"},
-    {"schema_version": 2, "package": "os_organism"}, {"schema_version": 2, "package": "Other"},
-], ids=str)
-def test_the_local_manifest_rules_agree_with_the_persistence_authority(tmp_path, case):
-    """BL-205 WO-2-B2: the Epoptis copy of the manifest rules (worlds.py, PL
-    ruling b: no persistence import at runtime) answers as the shared rules
-    do -- the cases of the Assessment parity pin, imported test-side only."""
-    from Gepetto.persistence import release_manifest as authority
-
-    if case == "raw:[]":
-        data: object = []
-    else:
-        data = _release_manifest()
-        if isinstance(case, str):
-            data.pop(case[5:])
-        else:
-            data |= case
-    # Lists the Gepetto package only: v2 Gepetto is confirmed, v2 os_organism is not.
-    (tmp_path / authority.FILE_LISTING_NAME).write_text(f"{'0' * 64}  Gepetto/__init__.py\n", encoding="utf-8")
-    problem = authority.manifest_problem(data)
-    assert w._release_manifest_problem(data) == problem
-    if problem is None and data["schema_version"] >= 2:
-        expected = authority.layout_listing_problem(tmp_path, authority.manifest_layout(data))
-        assert (w._release_layout_problem(tmp_path, data["package"]) is None) is (expected is None)
-
-
 def _world(root: Path, *, git: str | None = None, release: dict | None = None,
            installed: dict[str, str] | None = None) -> Path:
     """A scratch world: lock, pin, venv with exactly ``installed`` dist-infos."""

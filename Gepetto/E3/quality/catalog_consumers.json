@@ -7992,7 +7992,8 @@
     "Gepetto/Epoptis/dependency_reporting/tests/test_observation.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_probes.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
-    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
+    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py",
+    "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
   "Gepetto/Epoptis/dependency_reporting/adapters.py": {
@@ -8252,7 +8253,8 @@
     "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_declarations.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py",
-    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
+    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py",
+    "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
   "Gepetto/Epoptis/test_justification/__init__.py": {
@@ -10925,7 +10927,6 @@
     "Gepetto/Epoptis/database_reporting/tests/test_conformity.py",
     "Gepetto/Epoptis/database_reporting/tests/test_inventory.py",
     "Gepetto/Epoptis/database_reporting/tests/test_result.py",
-    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py",
     "Gepetto/M2/flow/tests/test_bl084_ap3_move_flow.py",
     "Gepetto/M2/identity/tests/test_session_request_store.py",
     "Gepetto/M2/tests/test_bl063_ap5_caller_gate.py",
@@ -11310,7 +11311,7 @@
    ],
    "providers": [],
    "tests": [
-    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
+    "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
   "Gepetto/persistence/resilience_policy.py": {
