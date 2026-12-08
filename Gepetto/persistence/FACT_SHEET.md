@@ -60,13 +60,19 @@ and classification-manifest loading).
   available would be a code-relative location inside the source tree.
 - **Production identity** is read from the code's own location, never from
   git and never from an environment variable:
-  - `release_identity()` reads `release.json` (manifest v1, closed key set,
-    40-hex `commit`) at the root holding the executing `Gepetto` package
-    (`Path(__file__).resolve()`, fixed once at import — a `current` junction
-    resolves to the real release directory, and a switch of `current` while
-    the process runs does not change it). No manifest → `None` (dev). A manifest that does not
-    read as v1 raises `ReleaseManifestError`; the boot stops on it with exit 1,
-    it never falls back to the dev reading.
+  - `release_identity()` reads `release.json` at the root holding the
+    executing package (`Path(__file__).resolve()`, fixed once at import — a
+    `current` junction resolves to the real release directory, and a switch of
+    `current` while the process runs does not change it). The schema, value
+    and layout rules are `release_manifest`'s (BL-205): manifest v1 (closed key
+    set, 40-hex `commit`; layout `Gepetto`) or v2 (the v1 keys plus a required
+    `package` from the fixed layout table `Gepetto` → `GEPETTO_`,
+    `os_organism` → `OS_ORGANISM_`, whose `<package>/__init__.py` the
+    release's own `release.files.sha256` must list). The identity carries the
+    stated layout (`ReleaseIdentity.layout`: `package`, `env_prefix`). No
+    manifest → `None` (dev). A manifest that is not accepted raises
+    `ReleaseManifestError` naming the offending field and value; the boot
+    stops on it with exit 1, it never falls back to the dev reading.
   - `is_production_root()` / `production_identity()` = all of: a valid
     manifest that is **not** a rehearsal; **no** `.git` entry (file or
     directory) at or above the root; the root is the **active** release of its
@@ -163,7 +169,7 @@ python -m Gepetto.persistence <command> [options]
 | `recover --db <n> [--dry-run] [--reset-breaker]` | Snapshot-first recovery with the role's capability arms. `--dry-run` prints `<db> \| DRY-RUN \| action=<a> \| boots=<bool>`, `reason:` and `recovery:`, mutates nothing and exits 0; for a restore plan `boots` is true only with a source a live run would find (*Dry-run readiness* below); `--reset-breaker` clears the circuit breaker first (operator action after the root cause is fixed). On a productive store: refused `RECOVERY_UNDER_RELEASE_LOCK` while `<ProdRoot>\release.lock` exists (dry run included, before anything is read); a missing store is planned onto the role's arms; every arm runs only under a qualified-recovery authority (Qualified recovery below). |
 | `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. On a productive store refused `RECOVERY_UNDER_RELEASE_LOCK` while a release holds the lock, before its first side effect (dry run included). |
 | `preflight [--dry-run] [--release]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. `--dry-run` exits 0 iff every boot-gated DB would boot, else 1 (also under the fallback); a restore plan counts as bootable only with a restore source (*Dry-run readiness* below). Never resets the breaker. `--release` (the bootstrap's release-mode start) classifies and plans first and executes that same plan: a `restore_snapshot`/`restore_seed` plan is never executed — stderr `<db> \| REFUSED \| action=<a> \| …` plus `recovery: python -m Gepetto.persistence recover --db <db>`, the DB counts as not bootable (exit 1), nothing written; every other action as without the flag. |
-| `release-identity` | Read `release.json` beside the executing code. Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not v1. The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()`, so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, else `rehearsal=True` → `REHEARSAL`, anything else → `DEV <root folder>`). |
+| `release-identity` | Read `release.json` beside the executing code. Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not accepted (`release_manifest`: v1, or v2 with a confirmed `package`). The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()`, so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, else `rehearsal=True` → `REHEARSAL`, anything else → `DEV <root folder>`). |
 | `release-preview --outgoing-root <dir> [--instance-dir <dir>]` | The candidate's store-free preview before STOP (Release preview, rehearsal and receipt check below). Exit 0 / 1 BLOCK / 3 refused. |
 | `release-rehearse --receipt <file> --outgoing-root <dir> --scratch-dir <dir> [--instance-dir <dir>]` | The candidate's final rehearsal over the receipt's snapshots (below). Exit 0 / 1 BLOCK / 3 refused. |
 | `release-receipt-check --receipt <file> --rehearsal-result <file>` | The candidate's proof, before the cut-over, that the written receipt carries the rehearsal's records and approvals unchanged (below). Exit 0 / 1 mismatch / 3 refused. |
@@ -939,6 +945,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `baseline.py` | `export_baseline()`, `project_curated()`. |
 | `seed_validation.py` | Export validation gate: `validate_export()`, `GateFault`, semantic-check protocol. |
 | `state_root.py` | State-root resolvers (`generation_id()`, `generation_dir()`, `store_dir()`), `SNAPSHOTS_DIR_NAME` / `BACKUPS_DIR_NAME` (public names of the two directory names below a role directory), release identity, `is_production_root()`, `dev_checkout_refusal()`, `productive_marker()`, `productive_root_problem()`, `admit_state_path()` with `GenerationRefused`, `UnmarkedProductionRoot` and build admission. |
+| `release_manifest.py` | Release-manifest schema and layout rules (BL-205): `manifest_problem()` (v1 and v2, closed key sets, value rules, refusal names field and value), `manifest_layout()`, `layout_listing_problem()` (the v2 package's `__init__.py` listed in `release.files.sha256`), `LAYOUTS`, `ReleaseLayout`, `V1_LAYOUT`. Stdlib only, no other `Gepetto` import; Assessment provenance and Epoptis worlds keep local copies with identical rules. |
 | `store_generation.py` | Store-generation layout, `generation.json` and freeze-record v1 formats, capability test, base-store list, `validity_problem()`, `complete_record_problem()` (its record half, read-only, for the Epoptis inventory), `building_problem()`, `freeze_problem()`, `build_integrity_problem()`, `frozen_integrity_problem()`. Stdlib only. |
 | `generation_build.py` | `open_build_context()`, `BuildContext`, `build_generation()`, `BuildSteps`, `BuildFailed`, `GenerationRecord` — a candidate's build of its own store generation. |
 | `lane_reference.py` | `load_lane_reference()`, `LaneReference`, `LaneReferenceRefused`, `LaneRefusal` — read-only composition of a dev lane's roster + machine input; public file-only loaders `load_reference_baseline()`, `load_reference_manifest()`, `ReferenceBaseline`, `ReferenceSource`; the Registry row proof `prove_registry_row()`; `authz_role_columns(role)`, MK's `authz_manifest.role_columns` re-exported (the C2 expectation of one role) for readers that import persistence but not MK. |

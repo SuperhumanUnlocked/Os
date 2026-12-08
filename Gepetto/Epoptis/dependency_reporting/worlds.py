@@ -56,6 +56,7 @@ import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -407,13 +408,16 @@ ORIGIN_DEV_CHECKOUT = "dev-checkout"
 ORIGIN_RELEASE = "materialized-release"
 ORIGIN_UNKNOWN = "unknown"
 
-# Manifest v1 as `tools/release/materialize.ps1` writes it beside a release's
-# code. A deliberately local reading of the closed key set: Epoptis imports
-# neither persistence nor config (P7), and `persistence.state_root` stays the
-# only authority on what a release IS. This reads only what the projection
-# depends on — that the file is structurally v1 and which lock it describes.
+# The release manifest `tools/release/materialize.ps1` writes beside a
+# release's code, read with the rules of `persistence.release_manifest`
+# (BL-205): v1 (layout `Gepetto`), or v2 with a `package` from the layout table
+# that the release's file listing confirms. A deliberately local copy: Epoptis
+# imports neither persistence nor config (P7, PL ruling b), and
+# `persistence.state_root` stays the only authority on what a release IS. The
+# copy keeps those rules exactly; change both together.
 RELEASE_MANIFEST_NAME = "release.json"
-RELEASE_SCHEMA_VERSION = 1
+RELEASE_LAYOUTS = {"Gepetto": "GEPETTO_", "os_organism": "OS_ORGANISM_"}
+# The closed v1 key set, as materialize.ps1 writes it (TestReleaseSyncContractPin).
 _RELEASE_KEYS = frozenset(
     {
         "schema_version", "tag", "commit", "source_digest", "tree_digest",
@@ -421,12 +425,19 @@ _RELEASE_KEYS = frozenset(
         "venv_digest", "rehearsal", "materialized_at",
     }
 )
+_RELEASE_SCHEMA_KEYS = {1: _RELEASE_KEYS, 2: _RELEASE_KEYS | {"package"}}
+_RELEASE_TEXT_KEYS = ("tag", "commit", "python", "uv_version", "materializer_version")
+_RELEASE_DIGEST_KEYS = ("source_digest", "tree_digest", "lock_digest", "venv_digest")
 _RELEASE_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_RELEASE_HEX64 = re.compile(r"[0-9a-f]{64}")
+_RELEASE_COMMIT = re.compile(r"[0-9a-f]{40}")
 
-# The sync contract of manifest v1. Every v1 release is built by materialize.ps1
-# step 4, `uv sync --frozen --no-dev`, unchanged since the commit that introduced
-# manifest v1 (5276ab79); test_world_state pins the materializer to it. These are
-# the uv flags that make the projection ask the question that sync answered.
+# The sync contract of the release manifest. Every release is built by
+# materialize.ps1 step 4, `uv sync --frozen --no-dev`, unchanged since the commit
+# that introduced manifest v1 (5276ab79); test_world_state pins the materializer
+# to it. v2 changes only the layout, not the sync (the contract text keeps the
+# v1 wording observer reports carry). These are the uv flags that
+# make the projection ask the question that sync answered.
 RELEASE_PROJECTION_FLAGS = ("--no-dev",)
 # uv's meaning of each projection flag, as the dependency group it excludes.
 _FLAG_EXCLUDES = {"--no-dev": "dev"}
@@ -485,27 +496,59 @@ def _file_digest(path: Path) -> str | None:
 
 
 def _release_manifest_problem(data: Any) -> str | None:
+    """The first way ``data`` is not an accepted manifest (the rules of
+    ``persistence.release_manifest.manifest_problem``), or ``None``."""
     if not isinstance(data, dict):
         return "not a JSON object"
-    missing = sorted(_RELEASE_KEYS - data.keys())
-    extra = sorted(data.keys() - _RELEASE_KEYS)
-    if missing or extra:
-        parts = []
-        if missing:
-            parts.append(f"missing keys {missing}")
-        if extra:
-            parts.append(f"unknown keys {extra}")
-        return "; ".join(parts)
+    if "schema_version" not in data:
+        return "missing keys ['schema_version']"
     version = data["schema_version"]
-    if type(version) is not int or version != RELEASE_SCHEMA_VERSION:
-        return f"schema_version {version!r}, expected {RELEASE_SCHEMA_VERSION}"
-    if not isinstance(data["lock_digest"], str) or not _RELEASE_DIGEST.fullmatch(data["lock_digest"]):
-        return "lock_digest must match sha256:<64 lowercase hex>"
-    for key in ("tag", "materializer_version"):
+    if type(version) is not int or version not in _RELEASE_SCHEMA_KEYS:
+        return f"schema_version {version!r}, expected one of {sorted(_RELEASE_SCHEMA_KEYS)}"
+    expected = _RELEASE_SCHEMA_KEYS[version]
+    missing, extra = sorted(expected - data.keys()), sorted(data.keys() - expected)
+    if missing or extra:
+        parts = ([f"missing keys {missing}"] if missing else []) + ([f"unknown keys {extra}"] if extra else [])
+        return f"schema_version {version}: " + "; ".join(parts)
+    for key in _RELEASE_TEXT_KEYS:
         if not isinstance(data[key], str) or not data[key].strip():
-            return f"{key} must be a non-empty string"
+            return f"{key} must be a non-empty string, got {data[key]!r}"
+    if not _RELEASE_COMMIT.fullmatch(data["commit"]):
+        return f"commit must be 40 lowercase hex (the full commit sha), got {data['commit']!r}"
+    for key in _RELEASE_DIGEST_KEYS:
+        if not isinstance(data[key], str) or not _RELEASE_DIGEST.fullmatch(data[key]):
+            return f"{key} must match sha256:<64 lowercase hex>, got {data[key]!r}"
     if type(data["rehearsal"]) is not bool:
-        return "rehearsal must be a boolean"
+        return f"rehearsal must be a boolean, got {data['rehearsal']!r}"
+    caddy = data["caddy"]
+    if not isinstance(caddy, dict) or set(caddy) != {"version", "sha256"}:
+        return f"caddy must be an object with exactly ['sha256', 'version'], got {caddy!r}"
+    if not isinstance(caddy["version"], str) or not caddy["version"].strip():
+        return f"caddy.version must be a non-empty string, got {caddy['version']!r}"
+    if not isinstance(caddy["sha256"], str) or not _RELEASE_HEX64.fullmatch(caddy["sha256"]):
+        return f"caddy.sha256 must be 64 lowercase hex, got {caddy['sha256']!r}"
+    stamp = data["materialized_at"]
+    if not isinstance(stamp, str) or not stamp.strip():
+        return f"materialized_at must be an ISO-8601 string, got {stamp!r}"
+    try:
+        datetime.fromisoformat(stamp)
+    except ValueError:
+        return f"materialized_at {stamp!r} is not ISO-8601"
+    if version >= 2 and (not isinstance(data["package"], str) or data["package"] not in RELEASE_LAYOUTS):
+        return f"package {data['package']!r} is not a known layout, expected one of {sorted(RELEASE_LAYOUTS)}"
+    return None
+
+
+def _release_layout_problem(root: Path, package: str) -> str | None:
+    """``None`` when ``root``'s file listing lists ``<package>/__init__.py``
+    (``persistence.release_manifest.layout_listing_problem``)."""
+    entry = f"{package}/__init__.py"
+    try:
+        lines = (root / _RELEASE_INVENTORY_NAME).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"package {package!r}: {_RELEASE_INVENTORY_NAME} unreadable ({type(exc).__name__})"
+    if entry not in {line.split("  ", 1)[1] for line in lines if "  " in line}:
+        return f"package {package!r}: {entry} is not listed in {_RELEASE_INVENTORY_NAME}"
     return None
 
 
@@ -515,14 +558,15 @@ def classify_origin(origin_root: Path, world_root: Path) -> EnvironmentOrigin:
     ``origin_root`` is the observation target — the root that would carry a
     release's ``release.json`` or a checkout's ``.git``. Four outcomes:
 
-    * ``release.json`` that is manifest v1, no ``.git`` at or above, its
+    * ``release.json`` that is an accepted manifest (v1, or v2 whose package
+      the release's file listing confirms), no ``.git`` at or above, its
       ``lock_digest`` equal to the observed ``uv.lock``, and the world is the
       root world → materialized release, projected ``--no-dev``. The same for
       the nested Assessment world when the release inventory, matching
       ``tree_digest``, lists its markers and they exist (``_nested_release_world``).
     * a ``.git`` entry and no ``release.json`` → development checkout, default
       groups (the shape every lane is synced with).
-    * both markers, a manifest that is not v1, a ``lock_digest`` naming another
+    * both markers, a manifest that is not accepted, a ``lock_digest`` naming another
       lock, or a release world the materializer never synced → ``unknown``.
     * neither marker → ``unknown``: nothing evidences how the environment was made.
 
@@ -565,10 +609,14 @@ def classify_origin(origin_root: Path, world_root: Path) -> EnvironmentOrigin:
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         return unknown(f"{manifest} is unreadable as JSON ({exc})")
     problem = _release_manifest_problem(data)
+    if problem is None and data["schema_version"] != 1:
+        problem = _release_layout_problem(root, data["package"])
     if problem is not None:
-        return unknown(f"{manifest} is not release manifest v1: {problem}")
+        return unknown(f"{manifest} is not an accepted release manifest: {problem}")
     evidence.update(
         {
+            "manifest_schema": data["schema_version"],
+            "package": data.get("package", "Gepetto"),
             "tag": data["tag"],
             "materializer_version": data["materializer_version"],
             "rehearsal": data["rehearsal"],
@@ -588,13 +636,13 @@ def classify_origin(origin_root: Path, world_root: Path) -> EnvironmentOrigin:
     return EnvironmentOrigin(
         ORIGIN_RELEASE,
         RELEASE_PROJECTION_FLAGS,
-        f"release {data['tag']} (manifest v1, materializer {data['materializer_version'][:12]}): "
-        f"synced by {RELEASE_SYNC_CONTRACT}",
+        f"release {data['tag']} (manifest v{data['schema_version']}, materializer "
+        f"{data['materializer_version'][:12]}): synced by {RELEASE_SYNC_CONTRACT}",
         evidence,
     )
 
 
-# The one nested world a v1 release syncs (materialize.ps1 step 5b, same flags as
+# The one nested world a release syncs (materialize.ps1 step 5b, same flags as
 # step 4), and the inventory entries that evidence it. They are read from the
 # inventory and checked for presence only: verifying the tree is the release
 # tools' job, and this reading grants nothing.
@@ -640,7 +688,8 @@ def _nested_release_world(root: Path, world: Path, data: dict[str, Any], evidenc
     return EnvironmentOrigin(
         ORIGIN_RELEASE,
         RELEASE_PROJECTION_FLAGS,
-        f"release {data['tag']} (manifest v1, materializer {data['materializer_version'][:12]}): Assessment environment "
+        f"release {data['tag']} (manifest v{data['schema_version']}, materializer "
+        f"{data['materializer_version'][:12]}): Assessment environment "
         f"synced --no-dev beside the root (materialize.ps1 step 5b), listed in its tree_digest-bound inventory",
         evidence,
     )

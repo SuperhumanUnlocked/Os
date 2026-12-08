@@ -11303,6 +11303,13 @@
     "Gepetto/persistence/tests/test_reference_intake.py"
    ]
   },
+  "Gepetto/persistence/release_manifest.py": {
+   "production": [
+    "Gepetto/persistence/state_root.py"
+   ],
+   "providers": [],
+   "tests": []
+  },
   "Gepetto/persistence/resilience_policy.py": {
    "production": [
     "Gepetto/persistence/baseline.py",
@@ -12307,6 +12314,7 @@
     "Gepetto/persistence/migration_rehearsal.py",
     "Gepetto/persistence/recovery.py",
     "Gepetto/persistence/reference_intake.py",
+    "Gepetto/persistence/release_manifest.py",
     "Gepetto/persistence/resilience_policy.py",
     "Gepetto/persistence/runner.py",
     "Gepetto/persistence/seed.py",

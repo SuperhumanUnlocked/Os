@@ -311,13 +311,19 @@ def fake_uv(monkeypatch):
 class TestOriginClassification:
     """Which evidence selects which projection — and what evidence cannot."""
 
-    def test_a_manifest_v1_naming_this_lock_is_a_release_projected_without_dev(self, tmp_path):
-        world = _world(tmp_path / "release", release=_release_manifest())
+    @pytest.mark.parametrize("package", [None, "os_organism"], ids=["v1", "v2-os_organism"])
+    def test_a_manifest_v1_naming_this_lock_is_a_release_projected_without_dev(self, tmp_path, package):
+        """v1, and v2 whose package its own file listing confirms (BL-205)."""
+        layout = {} if package is None else {"schema_version": 2, "package": package}
+        world = _world(tmp_path / "release", release=_release_manifest(**layout))
+        if package is not None:
+            (world / "release.files.sha256").write_text(f"{'0' * 64}  {package}/__init__.py\n", encoding="utf-8")
         origin = w.classify_origin(world, world)
         assert origin.kind == w.ORIGIN_RELEASE
         assert origin.projection_flags == ("--no-dev",)
         assert origin.evidence["lock_digest"] == origin.evidence["observed_lock_digest"]
         assert origin.evidence["tag"] == "v9.9.9"
+        assert origin.evidence["package"] == (package or "Gepetto")
         assert "--no-dev" in origin.reason
 
     @pytest.mark.parametrize(

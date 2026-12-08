@@ -550,12 +550,6 @@ class TestReleaseIdentity:
         with pytest.raises(sr.ReleaseManifestError, match="unknown keys .*channel"):
             sr.release_identity(root=root)
 
-    @pytest.mark.parametrize("version", [2, "1"])
-    def test_any_schema_version_but_integer_one_raises(self, tmp_path, version):
-        root = _release_root(tmp_path / "rel", manifest_doc(schema_version=version))
-        with pytest.raises(sr.ReleaseManifestError, match="schema_version"):
-            sr.release_identity(root=root)
-
     @pytest.mark.parametrize("value", [""])
     def test_an_empty_identity_field_raises(self, tmp_path, value):
         root = _release_root(tmp_path / "rel", manifest_doc(commit=value))
@@ -608,8 +602,57 @@ _MANIFEST_FIELDS = [
 ]
 
 
+# Schema and layout rules (BL-205, `release_manifest`): v1 is layout Gepetto;
+# v2 adds a required `package` from the layout table, confirmed by the
+# release's own file listing. `listing` = the package `__init__.py` entries of
+# release.files.sha256 (None: no listing). Expected: a (package, env prefix)
+# pair, or the refusal text naming the offending field and value.
+_V2 = {"schema_version": 2}
+_LAYOUT_RULES = [
+    pytest.param({}, None, ("Gepetto", "GEPETTO_"), id="v1-layout-gepetto"),
+    pytest.param(_V2 | {"package": "Gepetto"}, ["Gepetto"], ("Gepetto", "GEPETTO_"), id="v2-gepetto"),
+    pytest.param(_V2 | {"package": "os_organism"}, ["os_organism"], ("os_organism", "OS_ORGANISM_"),
+                 id="v2-os_organism"),
+    pytest.param({"schema_version": 3}, None, "schema_version 3, expected one of", id="unknown-version"),
+    pytest.param({"schema_version": "1"}, None, "schema_version '1', expected", id="version-string"),
+    pytest.param({"schema_version": True}, None, "schema_version True, expected", id="version-bool"),
+    pytest.param("drop:schema_version", None, r"missing keys \['schema_version'\]", id="version-missing"),
+    pytest.param(_V2, ["Gepetto"], r"schema_version 2: missing keys \['package'\]", id="v2-without-package"),
+    pytest.param(_V2 | {"package": "Other"}, ["Other"], "package 'Other' is not a known layout",
+                 id="v2-unknown-package"),
+    pytest.param(_V2 | {"package": 1}, None, "package 1 is not a known layout", id="v2-package-int"),
+    pytest.param({"package": "Gepetto"}, ["Gepetto"], r"schema_version 1: unknown keys \['package'\]",
+                 id="v1-with-package"),
+    pytest.param(_V2 | {"package": "Gepetto", "channel": "beta"}, ["Gepetto"],
+                 r"schema_version 2: unknown keys \['channel'\]", id="v2-extra-key"),
+    pytest.param(_V2 | {"package": "os_organism"}, ["Gepetto"],
+                 "'os_organism': os_organism/__init__.py is not listed", id="v2-package-not-listed"),
+    pytest.param(_V2 | {"package": "Gepetto"}, None, "'Gepetto': release.files.sha256 unreadable",
+                 id="v2-no-listing"),
+]
+
+
 class TestManifestStructure:
     """Manifest v1 is validated in full; one field rule per row."""
+
+    @pytest.mark.parametrize(("change", "listing", "expected"), _LAYOUT_RULES)
+    def test_schema_and_layout_rules(self, tmp_path, change, listing, expected):
+        doc = manifest_doc()
+        if isinstance(change, str):
+            doc.pop(change.removeprefix("drop:"))
+        else:
+            doc |= change
+        root = _release_root(tmp_path / "rel", doc)
+        if listing is not None:
+            (root / "release.files.sha256").write_text(
+                "".join(f"{'0' * 64}  {package}/__init__.py\n" for package in listing), encoding="utf-8")
+        if isinstance(expected, tuple):
+            ident = sr.release_identity(root=root)
+            assert (ident.layout.package, ident.layout.env_prefix) == expected
+            assert ident.tag == doc["tag"] and ident.commit == doc["commit"]
+        else:
+            with pytest.raises(sr.ReleaseManifestError, match=expected):
+                sr.release_identity(root=root)
 
     @pytest.mark.tier_b
     @pytest.mark.parametrize(("overrides", "refusal"), _MANIFEST_FIELDS)

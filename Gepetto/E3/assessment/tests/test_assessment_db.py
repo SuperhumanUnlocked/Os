@@ -1164,6 +1164,8 @@ def test_markers_and_extras_follow_the_locked_edges():
     {"rehearsal": True}, {"caddy": {"version": "2.8.4"}}, {"caddy": {"version": "2.8.4", "sha256": "D" * 64}},
     {"caddy": {"version": 2, "sha256": "d" * 64}}, {"materialized_at": "yesterday"}, {"materialized_at": 1},
     {"materialized_at": "2026-10-13T00:00:00+02:00"}, {"extra": 1}, "drop:tag", "raw:not json", "raw:[]",
+    {"schema_version": 3}, {"package": "Gepetto"}, {"schema_version": 2, "package": "Gepetto"},
+    {"schema_version": 2, "package": "os_organism"}, {"schema_version": 2, "package": "Other"},
 ], ids=str)
 @pytest.mark.tier_b
 def test_the_local_manifest_reading_agrees_with_the_persistence_authority(tmp_path, case):
@@ -1179,6 +1181,8 @@ def test_the_local_manifest_reading_agrees_with_the_persistence_authority(tmp_pa
             doc |= case
         text = json.dumps(doc)
     (root / "release.json").write_text(text, encoding="utf-8")
+    # Lists the Gepetto package only: v2 Gepetto is confirmed, v2 os_organism is not (BL-205).
+    (root / "release.files.sha256").write_text(f"{'0' * 64}  Gepetto/__init__.py\n", encoding="utf-8")
     try:
         state_root.release_identity(root=root)
         authority = True
