@@ -121,7 +121,7 @@ one line (exit 2) before anything is read, created or changed. Every printed nex
 
 | Step | Does |
 |---|---|
-| preflight | among the refusals before anything is created: the tag's tree must carry `Gepetto/E3/assessment/{pyproject.toml,uv.lock,.python-version}` (read with `git ls-tree`, not from an extraction) |
+| preflight | among the refusals before anything is created: the tag must carry exactly one package of the layout table (`<package>/__init__.py` for `Gepetto` or `os_organism`, `$LAYOUTS` in `release-common.ps1`; none or several is refused naming what was found); every path below (`<package>` here, written `Gepetto` for the v1 layout) follows it; the tag's tree must carry `Gepetto/E3/assessment/{pyproject.toml,uv.lock,.python-version}` (read with `git ls-tree`, not from an extraction) |
 | 1 | refuse when `releases\<id>` exists, then create it |
 | 2 | `git archive --format=tar -o <tmp>\<tag>.tar refs/tags/<tag>` with `core.autocrlf=false`, `core.eol=lf` → `source_digest` |
 | 3 | `tar.exe -xf` into the release; `uv.lock` → `lock_digest` |
@@ -144,15 +144,30 @@ release was removed (unsealed first) · 2 refused before anything was created.
 Measured (rehearsal of a tip carrying the Assessment venv, 2026-10-30): 235 s with a
 Caddy download; 22,383 inventory lines, 691.6 MB.
 
-**Manifest v1** (`release.json`, closed key set, read by
-`Gepetto/persistence/state_root.py`): `schema_version`, `tag`, `commit` (40 hex),
+**Manifest v1 / v2** (`release.json`, closed key set, read by
+`<package>/persistence/state_root.py`, rules in `persistence/release_manifest.py`;
+v1 for the `Gepetto` layout, v2 with one more key `package` for any other
+layout-table package): `schema_version`, `tag`, `commit` (40 hex),
 `source_digest`, `tree_digest`, `lock_digest`, `python`, `uv_version`,
 `materializer_version` (the `tools/release` tree), `caddy {version, sha256}`,
 `venv_digest`, `rehearsal`, `materialized_at`.
 
+- **Layout (BL-205).** The release tools take every package path from a layout
+  of the table: a target's from its verified manifest (the strict reader's
+  `layout`; a reader older than BL-205 states none and reads v1 only, i.e.
+  `Gepetto`), their own from the tool root's manifest or, in a checkout, from
+  the one layout-table package present (none or several is refused). Every
+  Python snippet is given `<root> <package>` as `argv[1:3]` and imports
+  `<package>.<module>` through `importlib`; a child gets `<PREFIX>INSTANCE_DIR`
+  and has `<PREFIX>ROOT` removed (prefix of the target's layout). The Caddy path,
+  the tree exclusions, the Observer probe path, the recovery-command pattern
+  and the printed hints follow the layout of the release concerned. A
+  manifest naming a package outside the table, or one its release does not
+  carry, is refused (`contradicting layout`). The forwarder, the
+  `Gepetto\bin` launch lines and the process patterns are AP-2c.
 - `tree_digest` = sha256 of `release.files.sha256`: one `<sha256>  <path>` line
   per file, ordinal order, LF, over the whole tree except `.venv/`,
-  `__pycache__/`, `Gepetto/EC/caddy/runtime/caddy.exe`, `release.json` and
+  `__pycache__/`, `<package>/EC/caddy/runtime/caddy.exe`, `release.json` and
   `release.files.sha256`. Recomputable from the release root alone. The
   Observer binary and its receipt (step 6c) are ordinary listed files; no
   manifest key names them. Inside a release (a `release.json` at its root) the

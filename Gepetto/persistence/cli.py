@@ -1746,7 +1746,8 @@ def cmd_release_identity(
 
     Exit 0 with the OK line on a release root, exit 0 with the DEV line on a
     checkout (no manifest), exit 1 with the INVALID line when a manifest
-    exists and is not manifest v1.
+    exists and is not an accepted manifest (v1, or v2 naming a layout-table
+    package its file listing carries; BL-205).
     Reads one file; touches no database and no state root.
     """
     return _report_release_identity(announce_dev=True)

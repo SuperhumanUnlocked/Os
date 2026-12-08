@@ -3031,6 +3031,27 @@ class TestCutoverRefusals:
         marker.unlink()
         assert ask() == ["allowed", "allowed"]
 
+    @pytest.mark.parametrize("package", ["Other", "os_organism"])
+    def test_an_unknown_or_contradicting_layout_is_refused_under_the_lock(self, prod, package):
+        """BL-205 WO-2-B2: the target layout is the verified manifest's own. A
+        v2 manifest naming a package outside the layout table, or one the
+        release does not carry (its listing has no `<package>/__init__.py`), is
+        refused by the strict reader and by the emergency proof's own-reader
+        path alike; nothing is changed."""
+        _rewrite_manifest(prod.root / "releases" / "r2", schema_version=2, package=package)
+        script = (f". '{COMMON}'; $script:Uv = (Get-Command uv).Source; foreach ($own in @($false, $true)) {{ "
+                  f"try {{ [void](Assert-CutoverPreconditions '{prod.root}' 'r2' -OwnReader:$own); 'allowed' }} "
+                  "catch { if (Test-Refused $_) { 'refused: ' + $_.Exception.Message } "
+                  "else { 'failed: ' + $_.Exception.Message } } }")
+        prod.temp.mkdir(exist_ok=True)
+        before = tree_state(prod.root)
+        out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                             text=True, env=child_env(prod.temp), creationflags=NO_WINDOW)
+        verdicts = [line for line in out.stdout.splitlines() if line.startswith(("allowed", "refused: ", "failed: "))]
+        assert len(verdicts) == 2 and all(line.startswith("refused: ") for line in verdicts), out.stdout + out.stderr
+        assert all("r2" in line for line in verdicts), verdicts
+        assert tree_state(prod.root) == before
+
     def test_the_production_rule_reads_what_the_root_holds(self, tmp_path):
         """WO-3-E MUST 1 on the shared function: every refusing shape names
         what the root shows -- a rehearsal release, a pointer naming one, a

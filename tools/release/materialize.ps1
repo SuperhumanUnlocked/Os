@@ -1,12 +1,15 @@
 <#
 .SYNOPSIS
-    Materializes a git tag into a self-verifying Gepetto release root.
+    Materializes a git tag into a self-verifying release root.
 
 .DESCRIPTION
     Turns one tag of the repository this script lives in into
     <ProdRoot>\releases\<tag>\ carrying the code of that tag, its root-world
     and Assessment-world environments, a file inventory and a strict
-    manifest v1 (`release.json`, read by Gepetto/persistence/state_root.py).
+    manifest (`release.json`, read by <package>/persistence/state_root.py).
+    The tag must carry exactly one package of the layout table
+    (release-common.ps1 $LAYOUTS, BL-205); every path follows it, and the
+    manifest is v1 for the v1 layout, v2 (with `package`) for any other.
     Step 6c builds the Epoptis Observer with the tag's own lane command and
     places binary and receipt in the tree as ordinary files.
     Steps 1-9, manifest fields, digests, seal and unseal: README.md
@@ -85,13 +88,17 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'release-common.ps1')
 
 $CADDY_LOCK_KEYS = 'exe_sha256,url,version,zip_sha256'
+# Every path below is relative to the tag's layout package (BL-205): the one
+# layout-table package whose __init__.py the tag carries (Find-TagPackage),
+# set once before step 1 as $script:Package.
 # The Assessment world's own uv project; every release carries its venv.
-$ASSESSMENT_PROJECT = 'Gepetto\E3\assessment'
+$ASSESSMENT_IN_PACKAGE = 'E3\assessment'
 $ASSESSMENT_FILES = @('pyproject.toml', 'uv.lock', '.python-version')
 # Step 6c: the tag's Observer lane command, and where its release
 # build form places the binary and receipt (that command's own layout).
-$OBSERVER_LANE_COMMAND = 'Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1'
-$OBSERVER_TREE_BIN = 'Gepetto\Epoptis\observer\bin'
+$OBSERVER_LANE_IN_PACKAGE = 'Epoptis\dependency_reporting\Invoke-Observer.ps1'
+$OBSERVER_BIN_IN_PACKAGE = 'Epoptis\observer\bin'
+$script:Package = $null
 # The seal's Deny mask. No SYNCHRONIZE and no READ_CONTROL: denying either
 # makes the tree unreadable. DeleteSubdirectoriesAndFiles is what stops a
 # delete granted through the parent's FILE_DELETE_CHILD.
@@ -107,6 +114,25 @@ $script:OperatorSid = $null
 
 function Invoke-Git([string[]]$Arguments) {
     return Invoke-Native "git $($Arguments[0])" $script:Git (@('-C', $script:RepoRoot) + $Arguments)
+}
+
+function Find-TagPackage([string]$TagRef, [string]$TagName) {
+    <# The one layout-table package whose <package>/__init__.py the tag
+       carries, read from the tag before anything is created. None or
+       several is a refusal naming what was found. #>
+    $candidates = @(@($LAYOUTS.Keys) | ForEach-Object { "$_/__init__.py" })
+    $present = @(Invoke-Git (@('ls-tree', '--name-only', $TagRef, '--') + $candidates))
+    $found = @(@($LAYOUTS.Keys) | Where-Object { $present -ccontains "$_/__init__.py" })
+    if ($found.Count -ne 1) {
+        $seen = if ($found.Count -eq 0) { 'none' } else { $found -join ', ' }
+        Stop-Refused "tag '$TagName' must carry exactly one layout package of $(@($LAYOUTS.Keys) -join ', ') (<package>/__init__.py); found: $seen"
+    }
+    return $found[0]
+}
+
+function Get-PackagePath([string]$InPackage) {
+    <# $InPackage below the tag's layout package. #>
+    return "$($script:Package)\$InPackage"
 }
 
 # --------------------------------------------------------------------------- #
@@ -205,9 +231,10 @@ function Install-ReleaseCaddy([string]$ReleaseDir, $CaddyLock, [string]$ProdRoot
     if ($actual -cne $CaddyLock.exe_sha256) {
         throw "exe_sha256 mismatch for caddy.exe: got $actual, caddy.lock pins $($CaddyLock.exe_sha256)"
     }
-    $target = Join-Path $ReleaseDir $CADDY_RELATIVE
+    $caddyRelative = Get-CaddyRelative $script:Package
+    $target = Join-Path $ReleaseDir $caddyRelative
     [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $target))
-    if (Test-Path -LiteralPath $target) { throw "the archive already carries $CADDY_RELATIVE" }
+    if (Test-Path -LiteralPath $target) { throw "the archive already carries $caddyRelative" }
     Copy-Item -LiteralPath $extracted -Destination $target
     if ((Get-Sha256Hex $target) -cne $CaddyLock.exe_sha256) { throw "the copied caddy.exe does not match exe_sha256" }
     Write-Host "[6] Caddy $($CaddyLock.version) ($source), caddy.exe $($CaddyLock.exe_sha256)"
@@ -222,9 +249,11 @@ function Install-ReleaseObserver([string]$ReleaseDir, [string]$Commit) {
        and checks what it placed: the binary and a receipt naming this commit
        and that binary. Its output is shown; a non-zero exit names its last
        line. Returns the placed files. #>
-    $command = Join-Path $ReleaseDir $OBSERVER_LANE_COMMAND
+    $laneCommand = Get-PackagePath $OBSERVER_LANE_IN_PACKAGE
+    $treeBin = Get-PackagePath $OBSERVER_BIN_IN_PACKAGE
+    $command = Join-Path $ReleaseDir $laneCommand
     if (-not (Test-Path -LiteralPath $command -PathType Leaf)) {
-        throw "the archive carries no $OBSERVER_LANE_COMMAND; every release carries the Epoptis Observer"
+        throw "the archive carries no $laneCommand; every release carries the Epoptis Observer"
     }
     $pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
     $lines = @(& $pwsh -NoProfile -NonInteractive -File $command build -ReleaseCommit $Commit 2>&1 |
@@ -234,8 +263,8 @@ function Install-ReleaseObserver([string]$ReleaseDir, [string]$Commit) {
         $last = @($lines | Where-Object { $_.Trim() }) | Select-Object -Last 1
         throw "the observer release build failed (exit $code): $last"
     }
-    $binary = Join-Path $ReleaseDir "$OBSERVER_TREE_BIN\epoptis-observer.exe"
-    $receiptFile = Join-Path $ReleaseDir "$OBSERVER_TREE_BIN\epoptis-observer.receipt.json"
+    $binary = Join-Path $ReleaseDir "$treeBin\epoptis-observer.exe"
+    $receiptFile = Join-Path $ReleaseDir "$treeBin\epoptis-observer.receipt.json"
     foreach ($path in @($binary, $receiptFile)) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "the observer release build placed no $path" }
     }
@@ -243,7 +272,7 @@ function Install-ReleaseObserver([string]$ReleaseDir, [string]$Commit) {
     $sha = Get-Sha256Hex $binary
     if ($receipt['commit'] -cne $Commit) { throw "the observer receipt names commit $($receipt['commit']), expected $Commit" }
     if ($receipt['binary_sha256'] -cne $sha) { throw "the observer receipt names binary $($receipt['binary_sha256']), the placed one is $sha" }
-    return @{ Binary = "$OBSERVER_TREE_BIN\epoptis-observer.exe"; Receipt = "$OBSERVER_TREE_BIN\epoptis-observer.receipt.json"
+    return @{ Binary = "$treeBin\epoptis-observer.exe"; Receipt = "$treeBin\epoptis-observer.receipt.json"
               Sha256 = $sha; Version = "$($receipt['version'])" }
 }
 
@@ -396,9 +425,13 @@ try {
         Stop-Refused "no tag '$Tag' in $($script:RepoRoot)"
     }
     if ($commit -cnotmatch $HEX40) { Stop-Refused "tag '$Tag' does not resolve to a commit: $commit" }
+    # The tag's layout (BL-205), read from the tag before step 1: every path
+    # below and the manifest's schema follow it.
+    $script:Package = Find-TagPackage $tagRef $Tag
+    $assessmentProject = Get-PackagePath $ASSESSMENT_IN_PACKAGE
     # Read from the tag, not from the extracted tree: a missing project file can
     # still refuse before step 1 creates anything.
-    $assessmentPaths = @($ASSESSMENT_FILES | ForEach-Object { "$($ASSESSMENT_PROJECT.Replace('\', '/'))/$_" })
+    $assessmentPaths = @($ASSESSMENT_FILES | ForEach-Object { "$($assessmentProject.Replace('\', '/'))/$_" })
     $present = @(Invoke-Git (@('ls-tree', '--name-only', $tagRef, '--') + $assessmentPaths))
     foreach ($path in $assessmentPaths) {
         if ($present -cnotcontains $path) { Stop-Refused "tag '$Tag' carries no ${path}; every release carries the Assessment venv" }
@@ -431,7 +464,7 @@ try {
     # -- step 3: extract -----------------------------------------------------
     $script:CurrentStep = '3 (extract)'
     Invoke-Native 'tar.exe -xf' $script:Tar @('-xf', $tarPath, '-C', $releaseDir) | Out-Null
-    foreach ($required in @('pyproject.toml', 'uv.lock', 'Gepetto')) {
+    foreach ($required in @('pyproject.toml', 'uv.lock', $script:Package)) {
         if (-not (Test-Path -LiteralPath (Join-Path $releaseDir $required))) {
             throw "the archive carries no $required"
         }
@@ -449,24 +482,24 @@ try {
 
     # -- step 5: bytecode ----------------------------------------------------
     $script:CurrentStep = '5 (compileall)'
-    Invoke-Native 'compileall' $python @('-I', '-m', 'compileall', '-q', 'Gepetto') $releaseDir | Out-Null
-    Write-Host '[5] compiled Gepetto'
+    Invoke-Native 'compileall' $python @('-I', '-m', 'compileall', '-q', $script:Package) $releaseDir | Out-Null
+    Write-Host "[5] compiled $($script:Package)"
 
     # -- step 5b: Assessment environment ---------------------------------------
-    # After step 5, never before: compileall walks Gepetto\ and would compile
-    # the nested venv's site-packages with the root interpreter. --no-dev as in
-    # step 4: a release carries no test tooling in either world.
+    # After step 5, never before: compileall walks the package directory and
+    # would compile the nested venv's site-packages with the root interpreter.
+    # --no-dev as in step 4: a release carries no test tooling in either world.
     $script:CurrentStep = '5b (assessment uv sync)'
-    $assessmentDir = Join-Path $releaseDir $ASSESSMENT_PROJECT
+    $assessmentDir = Join-Path $releaseDir $assessmentProject
     foreach ($required in $ASSESSMENT_FILES) {
         if (-not (Test-Path -LiteralPath (Join-Path $assessmentDir $required) -PathType Leaf)) {
-            throw "the archive carries no $ASSESSMENT_PROJECT\$required"
+            throw "the archive carries no $assessmentProject\$required"
         }
     }
     Invoke-WorldSync 'uv sync (assessment)' $assessmentDir
     $assessmentPython = Join-Path $assessmentDir '.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $assessmentPython -PathType Leaf)) { throw "uv sync produced no $assessmentPython" }
-    Write-Host "[5b] assessment environment: $ASSESSMENT_PROJECT\.venv"
+    Write-Host "[5b] assessment environment: $assessmentProject\.venv"
 
     # -- step 6: Caddy ---------------------------------------------------------
     $script:CurrentStep = '6 (caddy)'
@@ -476,8 +509,8 @@ try {
     $script:CurrentStep = '6b (interpreter check)'
     $baseInterpreter = Assert-ReleaseInterpreter $releaseDir $pythonVersion
     Write-Host "[6b] interpreter $baseInterpreter reports Python $pythonVersion (uv-managed, matches .python-version)"
-    $assessmentBase = Assert-ReleaseInterpreter $releaseDir $pythonVersion "$ASSESSMENT_PROJECT\.venv" "$ASSESSMENT_PROJECT\.python-version"
-    Write-Host "[6b] assessment interpreter $assessmentBase reports Python $pythonVersion (uv-managed, matches $ASSESSMENT_PROJECT\.python-version)"
+    $assessmentBase = Assert-ReleaseInterpreter $releaseDir $pythonVersion "$assessmentProject\.venv" "$assessmentProject\.python-version"
+    Write-Host "[6b] assessment interpreter $assessmentBase reports Python $pythonVersion (uv-managed, matches $assessmentProject\.python-version)"
 
     # -- step 6c: Epoptis Observer ---------------------------------------------
     # The tag's own lane command, from the release directory, builds the
@@ -490,15 +523,17 @@ try {
 
     # -- step 7: inventory, digests, manifest, self-check ----------------------
     $script:CurrentStep = '7 (inventory and manifest)'
-    $domain = Get-TreeDomain $releaseDir
+    $domain = Get-TreeDomain $releaseDir $script:Package
     $listing = Format-Listing $releaseDir $domain
     $filesPath = Join-Path $releaseDir $FILES_NAME
     Write-DurableFile $filesPath $listing
     $treeDigest = 'sha256:' + (Get-Sha256Hex $filesPath)
     $venvDigest = 'sha256:' + (Get-TextSha256Hex (Get-VenvListing $releaseDir))
 
+    # Manifest v1 for the v1 layout, v2 (v1 plus `package`) for any other
+    # (persistence/release_manifest.py, BL-205).
     $manifest = [ordered]@{
-        schema_version       = 1
+        schema_version       = $(if ($script:Package -ceq $V1_PACKAGE) { 1 } else { 2 })
         tag                  = $Tag
         commit               = $commit
         source_digest        = $sourceDigest
@@ -512,12 +547,13 @@ try {
         rehearsal            = [bool]$Rehearsal
         materialized_at      = [DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
     }
+    if ($manifest.schema_version -eq 2) { $manifest['package'] = $script:Package }
     $manifestPath = Join-Path $releaseDir $MANIFEST_NAME
     Write-DurableFile $manifestPath (($manifest | ConvertTo-Json -Depth 3) + "`n")
 
     # Self-check: the same full verification activate and switch-back run, on
     # what was just written, from disk, against a fresh walk.
-    $problem = Get-ReleaseIntegrityProblem $releaseDir $treeDigest $venvDigest $caddyLock.exe_sha256
+    $problem = Get-ReleaseIntegrityProblem $releaseDir $treeDigest $venvDigest $caddyLock.exe_sha256 $script:Package
     if ($problem) { throw "self-check failed: $problem" }
     $reread = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
     foreach ($key in @('tree_digest', 'venv_digest', 'commit', 'source_digest', 'lock_digest')) {

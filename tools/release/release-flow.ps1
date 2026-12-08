@@ -90,17 +90,18 @@ $START_VERDICTS = @{ 0 = 'READY'; 3 = 'DEGRADED_USABLE' }
 # What the start's output carries for a refused store: the persistence
 # report line, possibly joined into the campaign detail with ' | '.
 $REFUSED_LINE = '(?<db>[A-Za-z0-9_.-]+) \| REFUSED \| (?<what>[^|]*[^|\s])'
-$RECOVERY_COMMAND = 'python -m Gepetto\.persistence recover --db [A-Za-z0-9_.-]+'
+# The recovery command the candidate's start names, below its layout package
+# (Get-RecoveryPattern, BL-205).
+$RECOVERY_COMMAND_FORMAT = 'python -m {0}\.persistence recover --db [A-Za-z0-9_.-]+'
 $PIN_NAME = 'gepetto.cmd.sha256'
 $PIN_LINE = '\A(?<sha>[0-9a-f]{64})  gepetto\.cmd\n\z'
 $WRITER_CHECKS = 3
 
 # The verdict `release-identity` prints, from the same state_root functions,
 # without the CLI module's config imports (a candidate reads one file).
-$IDENTITY_SNIPPET = @'
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from Gepetto.persistence import state_root
+$IDENTITY_SNIPPET = $PACKAGE_PREAMBLE + @'
+import json
+state_root = package_module("persistence.state_root")
 try:
     ident = state_root.release_identity()
 except state_root.ReleaseManifestError as error:
@@ -116,10 +117,9 @@ print(json.dumps({"tag": ident.tag, "commit": ident.commit, "rehearsal": ident.r
 # Leg 4's question. `unanswered` when it cannot be asked: is_production_root
 # folds an unresolvable state root into False, so the root is resolved first
 # (memoized) and only a resolved root makes production=False an answer.
-$PRODUCTION_SNIPPET = @'
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from Gepetto.persistence import state_root
+$PRODUCTION_SNIPPET = $PACKAGE_PREAMBLE + @'
+import json
+state_root = package_module("persistence.state_root")
 def unanswered(reason):
     print(json.dumps({"unanswered": reason}))
     raise SystemExit(0)
@@ -141,18 +141,19 @@ print(json.dumps({"tag": ident.tag, "commit": ident.commit, "rehearsal": ident.r
 # release for `snapshot`, the candidate for `release-preview`,
 # `release-rehearse`, `release-receipt-check` and `release-build`), never
 # the cwd, must be first on sys.path.
-$CLI_SNIPPET = @'
-import runpy, sys
-sys.path.insert(0, sys.argv[1])
-sys.argv = ["persistence"] + sys.argv[2:]
-runpy.run_module("Gepetto.persistence", run_name="__main__", alter_sys=True)
+$CLI_SNIPPET = $PACKAGE_PREAMBLE + @'
+import runpy
+sys.argv = ["persistence"] + sys.argv[3:]
+runpy.run_module(PACKAGE + ".persistence", run_name="__main__", alter_sys=True)
 '@
 
 # A snapshot is a rollback-journal file, so a read-only open writes nothing.
+# Imports no package; its path follows the code root and package every
+# snippet is given.
 $VERIFY_SNIPPET = @'
 import hashlib, json, sqlite3, sys
 from pathlib import Path
-path = Path(sys.argv[2])
+path = Path(sys.argv[3])
 con = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
 try:
     result = con.execute("PRAGMA integrity_check").fetchone()[0]
@@ -164,14 +165,13 @@ print(json.dumps({"integrity": result, "sha256": hashlib.sha256(path.read_bytes(
 
 # BUILD step 4: the new generation's build integrity and validity,
 # judged by the CANDIDATE's own store_generation.
-$BUILD_INTEGRITY_SNIPPET = @'
-import json, sys
-sys.path.insert(0, sys.argv[1])
+$BUILD_INTEGRITY_SNIPPET = $PACKAGE_PREAMBLE + @'
+import json
 from pathlib import Path
-from Gepetto.persistence import store_generation
-directory = Path(sys.argv[2])
+store_generation = package_module("persistence.store_generation")
+directory = Path(sys.argv[3])
 print(json.dumps({"integrity": store_generation.build_integrity_problem(directory),
-                  "validity": store_generation.validity_problem(directory, release_id=sys.argv[3], commit=sys.argv[4])}))
+                  "validity": store_generation.validity_problem(directory, release_id=sys.argv[4], commit=sys.argv[5])}))
 '@
 
 function Assert-Absolute([string]$What, [string]$Path) {
@@ -279,7 +279,7 @@ function Invoke-CandidateCommand([string]$Label, [string[]]$Arguments) {
        operator text, the last is the command's JSON result. Returns @{Code;
        Result; Raw} (Raw: that last line as printed). Exit 0 / 1 / 3 are answers (clean / block / refused); anything
        else, or no JSON object, is a failure of the stage. #>
-    Write-Host "[$Label] $(Join-Path $script:CandidateFull '.venv\Scripts\python.exe') -m Gepetto.persistence $($Arguments -join ' ')"
+    Write-Host "[$Label] $(Join-Path $script:CandidateFull '.venv\Scripts\python.exe') -m $((Get-ReleaseLayout $script:CandidateFull).package).persistence $($Arguments -join ' ')"
     $run = Invoke-RootPython $script:CandidateFull $script:InstanceDir $CLI_SNIPPET $Arguments
     $lines = @($run.Lines)
     if ($lines.Count -gt 1) { foreach ($line in $lines[0..($lines.Count - 2)]) { Write-Host "    | $line" } }
@@ -378,7 +378,7 @@ function Invoke-CandidateBuild([string]$Token) {
     }
     Set-Phase 'BUILDING'
     if ($script:ReceiptFailed) { return 'the receipt could not be written at BUILDING; release-build was not started' }
-    $command = "$(Join-Path $script:CandidateFull '.venv\Scripts\python.exe') -m Gepetto.persistence release-build --release-lock <the flow's lock token>"
+    $command = "$(Join-Path $script:CandidateFull '.venv\Scripts\python.exe') -m $((Get-ReleaseLayout $script:CandidateFull).package).persistence release-build --release-lock <the flow's lock token>"
     Write-Host "[build] $command"
     Set-LastCommand $command $script:CandidateFull $null
     $run = Invoke-RootPython $script:CandidateFull $script:InstanceDir $CLI_SNIPPET @('release-build', '--release-lock', $Token) -Direct -MergeErrors
@@ -512,7 +512,7 @@ function Get-ProductionAnswer {
     <# The candidate's own answer after the start; a probe that cannot run is
        no answer. The test seam for answers a fixture cannot produce. #>
     try {
-        return Invoke-ToolPython $PRODUCTION_SNIPPET @() @{ GEPETTO_INSTANCE_DIR = $script:InstanceDir; GEPETTO_ROOT = $null }
+        return Invoke-ToolPython $PRODUCTION_SNIPPET @() (Get-LayoutEnvironment (Get-OwnLayout) $script:InstanceDir)
     } catch {
         return @{ unanswered = "the identity probe did not run: $($_.Exception.Message)" }
     }
@@ -579,8 +579,10 @@ function Write-WayBack([System.Collections.Generic.List[string]]$Actions, [switc
     $steps = [System.Collections.Generic.List[object]]::new()
     if ($Stop) { $steps.Add(@("$forwarder stop", 'whatever may run')) }
     $steps.Add(@("pwsh -NoProfile -File `"$(Join-Path $script:CandidateFull 'tools\release\switch-back.ps1')`" -ProdRoot `"$($script:ProdFull)`"", "current -> releases\$($script:CurrentId); switch-back of the candidate tree"))
-    $steps.Add(@("& `$GP -m Gepetto.persistence status", "now the outgoing release releases\$($script:CurrentId)"))
-    $steps.Add(@("& `$GP -m Gepetto.persistence preflight --dry-run", 'every boot-gated store action=none'))
+    # $GP is the outgoing release's interpreter after the switch-back: its layout package.
+    $outgoingPackage = try { (Get-ReleaseLayout $script:OutgoingFull).package } catch { '<package of the outgoing release>' }
+    $steps.Add(@("& `$GP -m $outgoingPackage.persistence status", "now the outgoing release releases\$($script:CurrentId)"))
+    $steps.Add(@("& `$GP -m $outgoingPackage.persistence preflight --dry-run", 'every boot-gated store action=none'))
     $steps.Add(@("$forwarder start --release", "starts the outgoing release releases\$($script:CurrentId)"))
     Write-Host "    way back   in the production operator shell (Runbook, Golden Path: Production operator shell; `$GP = `"$gp`")"
     for ($index = 0; $index -lt $steps.Count; $index++) {
@@ -1158,7 +1160,8 @@ function Invoke-ReleaseFlow {
         $script:StopState = if ($START_VERDICTS.ContainsKey($startCode)) { $verdict } else { 'START_FAILED' }
         $text = $output -join "`n"
         $script:Refused = @([regex]::Matches($text, $REFUSED_LINE) | ForEach-Object { "$($_.Groups['db'].Value) | REFUSED | $($_.Groups['what'].Value)" } | Select-Object -Unique)
-        $script:Recovery = @([regex]::Matches($text, $RECOVERY_COMMAND) | ForEach-Object { $_.Value } | Select-Object -Unique)
+        $recoveryPattern = $RECOVERY_COMMAND_FORMAT -f [regex]::Escape((Get-ReleaseLayout $candidateFull).package)
+        $script:Recovery = @([regex]::Matches($text, $recoveryPattern) | ForEach-Object { $_.Value } | Select-Object -Unique)
         $script:Receipt.start = [ordered]@{
             exit = $startCode; verdict = $verdict; refused = $script:Refused; recovery = $script:Recovery
             source = "exit code and output of $command"; at = (Get-UtcStamp)

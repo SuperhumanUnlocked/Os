@@ -579,6 +579,23 @@ class TestRefusals:
         assert "[4]" not in result.stdout
         assert not (tmp_path / "prod").exists()
 
+    @pytest.mark.parametrize("case", ["none", "several"])
+    def test_a_tag_without_exactly_one_layout_package_is_refused_before_anything_is_created(self, tmp_path, case):
+        """BL-205: every path follows the tag's one layout-table package."""
+        repo = build_repo(tmp_path)
+        if case == "none":
+            (repo / "Gepetto" / "__init__.py").unlink()
+        else:
+            _write(repo / "os_organism" / "__init__.py", "")
+        _commit(repo, f"layout {case}", tag="v-layout")
+        result = materialize(repo, tmp_path / "temp", "-Tag", "v-layout", "-ProdRoot", str(tmp_path / "prod"))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        found = "none" if case == "none" else "Gepetto, os_organism"
+        assert (f"tag 'v-layout' must carry exactly one layout package of Gepetto, os_organism "
+                f"(<package>/__init__.py); found: {found}") in result.stderr
+        assert "[1]" not in result.stdout
+        assert not (tmp_path / "prod").exists()
+
     def test_an_uncommitted_materializer_is_refused(self, tmp_path):
         repo = build_repo(tmp_path)
         _write(repo / "tools" / "release" / "stray.txt", "not committed\n")
