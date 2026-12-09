@@ -537,7 +537,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Gepetto M2 Service",
+    title="Os M2 Service",
     version="0.1.0",
     lifespan=lifespan,
 )

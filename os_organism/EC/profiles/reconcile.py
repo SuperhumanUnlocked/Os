@@ -356,7 +356,7 @@ def reconcile_client(
     rows = _client_rows(store, client_id)
     profile_ids = tuple(row.runtime_profile_id for row in rows)
 
-    with tempfile.TemporaryDirectory(prefix=f"gepetto-release-{client_id}-") as tmp:
+    with tempfile.TemporaryDirectory(prefix=f"os-organism-release-{client_id}-") as tmp:
         release_dir = Path(tmp)
         release = generate_client_release(rows, release_dir, client_id=client_id)
 

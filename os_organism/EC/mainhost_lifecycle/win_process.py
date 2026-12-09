@@ -25,6 +25,7 @@ import psutil
 
 from os_organism.EC.bootstrap.facts import ServiceFact, resolve_placeholders
 from os_organism.EC.bootstrap.ports import owner_signature as declared_owner_signature
+from os_organism.EC.bootstrap.ports import signature_needles
 from os_organism.EC.bootstrap.spawn import resolve_shell
 
 from .guard import process_is_live
@@ -260,12 +261,16 @@ def same_incarnation(left: ProcessIncarnation, right: ProcessIncarnation) -> boo
 
 
 def signature_matches(incarnation: ProcessIncarnation, signature: str, ancestry: Sequence[ProcessIncarnation] = ()) -> bool:
-    """Tree-aware owner match. Signature may sit on the leaf or an ancestor."""
-    needle = _normalise(signature)
-    if not needle:
+    """Tree-aware owner match. Signature may sit on the leaf or an ancestor.
+
+    Either package spelling of a module signature matches (D-24, `signature_needles`).
+    """
+    needles = signature_needles(signature)
+    if not needles:
         return False
     chain = (incarnation, *ancestry)
-    return any(needle in _normalise(item.command_line) for item in chain if item.command_line)
+    return any(needle in _normalise(item.command_line)
+               for item in chain if item.command_line for needle in needles)
 
 
 def mutation_allowed(discovery: LeafDiscovery) -> bool:

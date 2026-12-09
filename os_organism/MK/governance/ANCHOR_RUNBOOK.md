@@ -55,7 +55,7 @@ uv run --locked python -m Gepetto.MK.governance apply-topology
 > Rehearsal/verify (former steps 2 and 5) replaced under BL-106.
 
 **4. Update Claude Desktop's REAL config** — the load-bearing edit. Open
-`%APPDATA%\Claude\claude_desktop_config.json` and, in the `gepetto-access` server's `env`,
+`%APPDATA%\Claude\claude_desktop_config.json` and, in the `os-access` server's `env`,
 set **both** (reference: `Gepetto/EC/file_service/config/claude_desktop_mcp.json`):
 ```json
 "ACCESS_CLIENT_ID": "external_1",

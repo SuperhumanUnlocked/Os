@@ -7,7 +7,7 @@
 // RuntimeStatusStore built over those same instances (F185-15). Nothing here
 // is put on `window`.
 
-import { GepettoApiClient } from '../services/api-client.js';
+import { OsApiClient } from '../services/api-client.js';
 import { RouterClient } from '../services/router-client.js';
 import { HeavyClient } from '../services/heavy-client.js';
 import { RuntimeClient } from '../services/runtime-client.js';
@@ -124,7 +124,7 @@ export function isChatReady(snapshot) {
  * @param {() => number} now
  */
 export function createLoadSpecs(config, now) {
-  const client = new GepettoApiClient('', (config && config.clientId) || 'gepetto_ui');
+  const client = new OsApiClient('', (config && config.clientId) || 'gepetto_ui');
   return async function loadSpecs() {
     const response = await client.request('GET', `${RUNTIME_SPECS_PATH}?v=${now()}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);

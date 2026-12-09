@@ -323,7 +323,7 @@ def _remove_store(role: str, path: Path, points: list[Path]) -> None:
             raise _reset_refuse(
                 LaneResetRefusal.RESET_STORE_HELD, path,
                 f"held by a running process ({error}); stop this lane first "
-                f"(gepetto stop), then repeat the reset", points) from error
+                f"(os stop), then repeat the reset", points) from error
         except OSError as error:
             raise _reset_refuse(LaneResetRefusal.RESET_STEP_FAILED, path,
                                 f"remove {role}: {error}", points) from error

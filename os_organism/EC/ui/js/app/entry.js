@@ -198,7 +198,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
   const fail = (err) => {
     renderBootError(content || doc.body, err);
     if (host.console && typeof host.console.error === 'function') {
-      host.console.error('[Gepetto UI] boot failed:', err);
+      host.console.error('[Os UI] boot failed:', err);
     }
   };
 
@@ -243,7 +243,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
       if (!app) return;
       app.navigation.navigate(id).catch((err) => {
         if (host.console && typeof host.console.error === 'function') {
-          host.console.error(`[Gepetto UI] could not open ${id}:`, err);
+          host.console.error(`[Os UI] could not open ${id}:`, err);
         }
       });
     });
@@ -315,7 +315,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
   // Home has no status consumer; the shell and approval card retain the owner.
   const navigateLogged = (id) => app.navigation.navigate(id).catch((err) => {
     if (host.console && typeof host.console.error === 'function') {
-      host.console.error(`[Gepetto UI] could not open ${id}:`, err);
+      host.console.error(`[Os UI] could not open ${id}:`, err);
     }
   });
   app.navigation.register(HOME_VIEW_ID, () => createHomeView({ navigate: navigateLogged, config }),
@@ -330,7 +330,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
     platform,
     navigate: (id) => app.navigation.navigate(id).catch((err) => {
       if (host.console && typeof host.console.error === 'function') {
-        host.console.error(`[Gepetto UI] could not open ${id}:`, err);
+        host.console.error(`[Os UI] could not open ${id}:`, err);
       }
     }),
   });
@@ -342,7 +342,7 @@ export function bootWorkbench({ host = globalThis } = {}) {
     accessClient: app.services.accessClient,
     navigate: (id) => app.navigation.navigate(id).catch((err) => {
       if (host.console && typeof host.console.error === 'function') {
-        host.console.error(`[Gepetto UI] could not open ${id}:`, err);
+        host.console.error(`[Os UI] could not open ${id}:`, err);
       }
     }),
     host: shell.cardHost(),

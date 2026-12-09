@@ -1901,7 +1901,7 @@ def _lane_reset(args, lane: Path, reference) -> int:
           f"{', '.join(plan.dropped_profile_ids) or 'none'}")
     for step in plan.rebuild_steps:
         print(f"{label} | STEP | {step.kind.value} | {', '.join(step.targets)}")
-    print(f"{label} | NOTE | stop this lane first (gepetto stop)")
+    print(f"{label} | NOTE | stop this lane first (os stop)")
     if plan.refusals:
         for refused in plan.refusals:
             _print_lane_refusal(refused)
@@ -2225,7 +2225,7 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m os_organism.persistence",
         description=(
-            "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
+            "Os persistence CLI: status, migrate, adopt, seed, stamp, "
             "resilience-policy-check, export-baseline, recover, preflight, "
             "release-identity, release-build, release-preview, release-rehearse, "
             "release-receipt-check, lane-provision, "

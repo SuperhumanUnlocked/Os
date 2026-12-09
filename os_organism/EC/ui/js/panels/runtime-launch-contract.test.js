@@ -281,7 +281,7 @@ test('the action is keyed on the reason, so one state can demand opposite action
 // BL-185 AP-4c-1: both are native ESM; the suite reads them off one object as before.
 const heavyContext = {
   HeavyClient: require('../services/heavy-client.js').HeavyClient,
-  GepettoApiClient: require('../services/api-client.js').GepettoApiClient,
+  OsApiClient: require('../services/api-client.js').OsApiClient,
 };
 
 function heavyClient() {
@@ -1595,12 +1595,12 @@ async function withFetch(stub, fn) {
   try { return await fn(); } finally { globalThis.fetch = saved; }
 }
 
-test('AP-4c-1 smoke: api-client exports GepettoApiClient and requests without a window', async () => {
+test('AP-4c-1 smoke: api-client exports OsApiClient and requests without a window', async () => {
   const mod = await smokeImport('../services/api-client.js');
-  assert.deepStrictEqual(Object.keys(mod), ['GepettoApiClient']);
-  assertNoGlobal('GepettoApiClient');
+  assert.deepStrictEqual(Object.keys(mod), ['OsApiClient']);
+  assertNoGlobal('OsApiClient');
   await withPoisonedGlobals(async () => {
-    const client = new mod.GepettoApiClient('/base', 'slot-a');
+    const client = new mod.OsApiClient('/base', 'slot-a');
     const seen = [];
     await withFetch(async (url, init) => {
       seen.push([url, init.method, init.headers['X-Client-Id'], init.body]);
@@ -1612,12 +1612,12 @@ test('AP-4c-1 smoke: api-client exports GepettoApiClient and requests without a 
 
 test('AP-4c-1 smoke: router-client takes config as an option and keeps its defaults', async () => {
   const mod = await smokeImport('../services/router-client.js');
-  const { GepettoApiClient } = await smokeImport('../services/api-client.js');
+  const { OsApiClient } = await smokeImport('../services/api-client.js');
   assert.deepStrictEqual(Object.keys(mod), ['RouterClient']);
   assertNoGlobal('RouterClient');
   await withPoisonedGlobals(() => {
     const plain = new mod.RouterClient();
-    assert.ok(plain instanceof GepettoApiClient, 'extends the imported base');
+    assert.ok(plain instanceof OsApiClient, 'extends the imported base');
     assert.deepStrictEqual([plain.baseUrl, plain.clientId], ['/router', 'gepetto_ui'], 'window.OS_ORGANISM_CONFIG was read');
     const set = new mod.RouterClient({ config: { clientId: 'c', services: { router: { primary: { baseUrl: '/r' } } } } });
     assert.deepStrictEqual([set.baseUrl, set.clientId], ['/r', 'c']);
@@ -1627,12 +1627,12 @@ test('AP-4c-1 smoke: router-client takes config as an option and keeps its defau
 
 test('AP-4c-1 smoke: heavy-client takes config as an option and keeps its defaults', async () => {
   const mod = await smokeImport('../services/heavy-client.js');
-  const { GepettoApiClient } = await smokeImport('../services/api-client.js');
+  const { OsApiClient } = await smokeImport('../services/api-client.js');
   assert.deepStrictEqual(Object.keys(mod), ['HeavyClient']);
   assertNoGlobal('HeavyClient');
   await withPoisonedGlobals(async () => {
     const plain = new mod.HeavyClient();
-    assert.ok(plain instanceof GepettoApiClient, 'extends the imported base');
+    assert.ok(plain instanceof OsApiClient, 'extends the imported base');
     assert.deepStrictEqual([plain.baseUrl, plain.clientId], ['/router', 'gepetto_ui'], 'window.OS_ORGANISM_CONFIG was read');
     const set = new mod.HeavyClient({ config: { clientId: 'c', services: { router: { primary: { baseUrl: '/r' } } } } });
     assert.deepStrictEqual([set.baseUrl, set.clientId], ['/r', 'c']);
@@ -1647,12 +1647,12 @@ test('AP-4c-1 smoke: heavy-client takes config as an option and keeps its defaul
 
 test('AP-4c-1 smoke: runtime-client takes config as an option and keeps its defaults', async () => {
   const mod = await smokeImport('../services/runtime-client.js');
-  const { GepettoApiClient } = await smokeImport('../services/api-client.js');
+  const { OsApiClient } = await smokeImport('../services/api-client.js');
   assert.deepStrictEqual(Object.keys(mod), ['RuntimeClient']);
   assertNoGlobal('RuntimeClient');
   await withPoisonedGlobals(async () => {
     const plain = new mod.RuntimeClient();
-    assert.ok(plain instanceof GepettoApiClient, 'extends the imported base');
+    assert.ok(plain instanceof OsApiClient, 'extends the imported base');
     assert.deepStrictEqual([plain.baseUrl, plain.clientId], ['/router', 'gepetto_ui'], 'window.OS_ORGANISM_CONFIG was read');
     const set = new mod.RuntimeClient({ config: { clientId: 'c', services: { router: { primary: { baseUrl: '/r' } } } } });
     assert.deepStrictEqual([set.baseUrl, set.clientId], ['/r', 'c']);

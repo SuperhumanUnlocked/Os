@@ -52,10 +52,10 @@ from typing import Protocol
 # does not exist and nothing allocates a console.
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-# Window identity (F162-29): `gepetto-` + 12 hex of sha256(normalised instance
+# Window identity (F162-29): `os-organism-` + 12 hex of sha256(normalised instance
 # root). 48 bits keep two instance roots on one host apart; the prefix makes a
 # Gepetto window recognisable among the operator's own.
-WINDOW_PREFIX = "gepetto-"
+WINDOW_PREFIX = "os-organism-"
 WINDOW_DIGEST_CHARS = 12
 # `wt -w` targets that are positions, not names: an integer window id (0 = the
 # most recently used window), `new` and `last`. Any of them lets a second

@@ -474,3 +474,87 @@ fn lost_database_coverage_is_reported_once_and_settles() {
     let quiet = collect(&mut source, Duration::from_millis(1500));
     assert!(quiet.is_empty(), "no loop: {quiet:?}");
 }
+
+const V1_MANIFEST_KEYS: &str = r#""tag":"t","commit":"c","source_digest":"s","tree_digest":"t","lock_digest":"l","python":"p","uv_version":"u","materializer_version":"m","caddy":{},"venv_digest":"v","rehearsal":false,"materialized_at":"a""#;
+
+/// A root's package-relative rows follow its validated layout (BL-205 O-2):
+/// a checkout and a v2 `os_organism` release under `os_organism`, a v1 release
+/// under `Gepetto`; a manifest that does not validate applies none of them.
+#[test]
+fn package_rows_follow_the_validated_layout_of_the_root() {
+    let rows = |root: &Path| {
+        let set = RootSet::new(vec![(RootKey::Lane1, root.to_path_buf())], None);
+        set.rows(RootKey::Lane1)
+            .into_iter()
+            .filter(|(_, row, _)| row.world == "cargo-world-observer")
+            .map(|(_, _, dir)| dir)
+            .collect::<Vec<_>>()
+    };
+    let manifest =
+        |root: &Path, text: String| std::fs::write(root.join("release.json"), text).unwrap();
+    let listing = |root: &Path, package: &str| {
+        std::fs::write(
+            root.join("release.files.sha256"),
+            format!("{}  {package}/__init__.py\n", "0".repeat(64)),
+        )
+        .unwrap()
+    };
+
+    let checkout = tempfile::tempdir().unwrap();
+    assert_eq!(
+        rows(checkout.path()),
+        [checkout.path().join(r"os_organism\Epoptis\observer")]
+    );
+    assert_eq!(layout::package_dir(checkout.path()), Some("os_organism"));
+
+    let v1 = tempfile::tempdir().unwrap();
+    manifest(
+        v1.path(),
+        format!(r#"{{"schema_version":1,{V1_MANIFEST_KEYS}}}"#),
+    );
+    assert_eq!(
+        rows(v1.path()),
+        [v1.path().join(r"Gepetto\Epoptis\observer")]
+    );
+
+    let v2 = tempfile::tempdir().unwrap();
+    manifest(
+        v2.path(),
+        format!(r#"{{"schema_version":2,"package":"os_organism",{V1_MANIFEST_KEYS}}}"#),
+    );
+    assert!(
+        rows(v2.path()).is_empty(),
+        "a package the listing does not confirm validates nothing"
+    );
+    listing(v2.path(), "os_organism");
+    assert_eq!(
+        rows(v2.path()),
+        [v2.path().join(r"os_organism\Epoptis\observer")]
+    );
+
+    for refused in [
+        format!(r#"{{"schema_version":2,"package":"Elsewhere",{V1_MANIFEST_KEYS}}}"#),
+        format!(r#"{{"schema_version":1,"package":"Gepetto",{V1_MANIFEST_KEYS}}}"#),
+        format!(r#"{{"schema_version":3,{V1_MANIFEST_KEYS}}}"#),
+        r#"{"schema_version":1}"#.to_string(),
+        "not json".to_string(),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        manifest(root.path(), refused.clone());
+        listing(root.path(), "Elsewhere");
+        assert!(rows(root.path()).is_empty(), "{refused}");
+        assert_eq!(layout::package_dir(root.path()), None, "{refused}");
+    }
+
+    // The identity input keeps the full root-relative path, so a checkout's
+    // identity is the one the fixed table gave before.
+    let set = RootSet::new(vec![(RootKey::Lane1, v1.path().to_path_buf())], None);
+    let row = WATCH_TABLE
+        .iter()
+        .find(|row| row.world == "cargo-world-observer")
+        .unwrap();
+    assert_eq!(
+        set.relative_dir(RootKey::Lane1, row).as_deref(),
+        Some("Gepetto/Epoptis/observer")
+    );
+}

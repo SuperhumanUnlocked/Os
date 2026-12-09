@@ -207,6 +207,38 @@ def entry_files() -> dict[str, str | bytes]:
     return files
 
 
+# The package-level pass-throughs of a release that predates the rename
+# (BL-205 O-1): `Gepetto\bin\gepetto[-mcp].cmd`, the targets of the way-back
+# forwarder `<ProdRoot>\gepetto.cmd` (tools/release/gepetto.cmd, E4). Their
+# working lines are those of the last tree that carried them (a4bafac7): each
+# hands every argument to the release-level entry `bin\os[-mcp].cmd` beside
+# the package, naming itself in OS_ENTRY_NAME.
+_V1_PASS_THROUGH = r"""@echo off
+setlocal EnableExtensions
+rem Fixture: the v1-layout pass-through Gepetto\bin\{name}.cmd (BL-205 O-1).
+for %%I in ("%~dp0..\..\bin\{entry}.cmd") do set "GEPETTO_ENTRY=%%~fI"
+if not exist "%GEPETTO_ENTRY%" (
+    >&2 echo {name}: the release-level entry is missing: "%GEPETTO_ENTRY%"
+    exit /b 2
+)
+set "OS_ENTRY_NAME={name}"
+set "GEPETTO_ENTRY=" & "%GEPETTO_ENTRY%" %*
+exit /b %ERRORLEVEL%
+"""
+#: The v1-layout package directory of the way-back forwarder's targets.
+V1_WRAPPER_DIR = "Gepetto/bin"
+
+
+def v1_wrapper_files() -> dict[str, str | bytes]:
+    """The v1-layout pass-throughs `Gepetto/bin/gepetto[-mcp].cmd` (CRLF), for a
+    fixture release reached through the way-back forwarder `<ProdRoot>\\gepetto.cmd`."""
+    return {
+        f"{V1_WRAPPER_DIR}/{name}.cmd":
+            _V1_PASS_THROUGH.format(name=name, entry=entry).replace("\n", "\r\n").encode("ascii")
+        for name, entry in (("gepetto", "os"), ("gepetto-mcp", "os-mcp"))
+    }
+
+
 # Materialize step 6c runs the tag's own Observer lane command from the release
 # directory. A fixture tag carries this stand-in at that path
 # (no toolchain, no real build in a fixture): it answers the release

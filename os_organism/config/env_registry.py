@@ -78,7 +78,7 @@ DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     # The observed-environment child envelope inherits the parent environment
     # minus the removed Python/uv variables (`ChildEnvelope.environment`).
     ("os_organism/Epoptis/dependency_reporting/probes.py", "*"): EnvReason.PROCESS_BOUNDARY,
-    ("os_organism/Epoptis/dependency_reporting/probes.py", "GEPETTO_PM_HOME"): EnvReason.HOST_INTEGRATION,
+    ("os_organism/Epoptis/dependency_reporting/probes.py", "OS_PM_HOME"): EnvReason.HOST_INTEGRATION,
     ("os_organism/Epoptis/dependency_reporting/probes.py", "USERPROFILE"): EnvReason.HOST_INTEGRATION,
     ("os_organism/Epoptis/dependency_reporting/probes.py", "ProgramFiles"): EnvReason.HOST_INTEGRATION,
     ("os_organism/Epoptis/dependency_reporting/probes.py", "ProgramFiles(x86)"): EnvReason.HOST_INTEGRATION,

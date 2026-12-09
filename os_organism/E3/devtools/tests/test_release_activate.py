@@ -77,6 +77,7 @@ from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - aut
     tree_state,
     unseal,
     unseal_scratch_releases,
+    v1_wrapper_files,
     venv_home,
     write,
 )
@@ -123,7 +124,9 @@ LOCK_NAME = "bootstrap-campaign.lock"
 def store(tmp_path_factory) -> Path:
     """Two rehearsal releases, r1 (v1.0.0) and r2 (v1.1.0), materialized once.
 
-    Both carry the real wrappers and stub entry modules (`entry_files`), and
+    Both carry the real wrappers and stub entry modules (`entry_files`) and
+    the v1-layout pass-throughs the way-back forwarder reaches
+    (`v1_wrapper_files`, BL-205 O-1), and
     the first materialization installs the forwarder beside `releases`. Each
     is the outgoing release of some case, whose code answers the fence's
     probes: its venv borrows this suite's site-packages (pydantic, yaml,
@@ -131,7 +134,7 @@ def store(tmp_path_factory) -> Path:
     recomputed so the release still verifies.
     """
     base = tmp_path_factory.mktemp("activate-store")
-    repo = build_repo(base, extra=_outgoing_files() | entry_files())
+    repo = build_repo(base, extra=_outgoing_files() | entry_files() | v1_wrapper_files())
     write(repo / "os_organism" / "core.py", "VALUE = 2\n")
     commit(repo, "second release", tag="v1.1.0")
     prod, temp = base / "prod", base / "temp"
@@ -1346,7 +1349,7 @@ class TestActivationCycle:
     # delimiters reach the forwarder exactly as an MCP client's config writes
     # them. The expected argv is stated here, never read from an installed
     # forwarder. Both forwarders reach the same entry modules of r1: gepetto.cmd
-    # through the os_organism\bin pass-throughs, os.cmd through bin\os[-mcp].cmd
+    # through the v1-layout Gepetto\bin pass-throughs, os.cmd through bin\os[-mcp].cmd
     # (BL-205), which also gets the second layout's instance variable.
     @pytest.mark.parametrize("forwarder", ["gepetto.cmd", "os.cmd"])
     @pytest.mark.parametrize("line,entry,argv,code", [
@@ -1410,8 +1413,8 @@ class TestActivationCycle:
     # Now each route ends at once, naming its target and the ProdRoot on
     # stderr, nothing on stdout. A scratch root: only the forwarder.
     @pytest.mark.parametrize("forwarder,line,target", [
-        pytest.param("gepetto.cmd", "status --service router", r"current\os_organism\bin\gepetto.cmd", id="lifecycle"),
-        pytest.param("gepetto.cmd", "mcp", r"current\os_organism\bin\gepetto-mcp.cmd", id="mcp"),
+        pytest.param("gepetto.cmd", "status --service router", r"current\Gepetto\bin\gepetto.cmd", id="lifecycle"),
+        pytest.param("gepetto.cmd", "mcp", r"current\Gepetto\bin\gepetto-mcp.cmd", id="mcp"),
         pytest.param("gepetto.cmd", "release v9.9.9 --source x", "current", id="release"),
         pytest.param("os.cmd", "status --service router", r"current\bin\os.cmd", id="os-lifecycle"),
         pytest.param("os.cmd", "mcp", r"current\bin\os-mcp.cmd", id="os-mcp"),
@@ -1437,12 +1440,12 @@ class TestActivationCycle:
 
     def test_os_forwarder_never_falls_back_to_the_gepetto_wrappers(self, tmp_path):
         """A current release without bin\\os.cmd (one that predates BL-205) is
-        refused by os.cmd even though its os_organism\\bin wrapper is there: such a
+        refused by os.cmd even though its v1-layout Gepetto\\bin wrapper is there: such a
         release is reached through gepetto.cmd, never by a second try."""
         root = tmp_path / "prod"
         release = root / "releases" / "old"
-        (release / "os_organism" / "bin").mkdir(parents=True)
-        write(release / "os_organism" / "bin" / "gepetto.cmd", "@echo off\r\n>&2 echo REACHED\r\nexit /b 0\r\n")
+        (release / "Gepetto" / "bin").mkdir(parents=True)
+        write(release / "Gepetto" / "bin" / "gepetto.cmd", "@echo off\r\n>&2 echo REACHED\r\nexit /b 0\r\n")
         shutil.copyfile(TOOLS / "os.cmd", root / "os.cmd")
         subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "current"), str(release)],
                        check=True, capture_output=True, creationflags=NO_WINDOW)
@@ -2668,7 +2671,7 @@ _BEFORE_THE_STOP = [
         "the port/lock proof failed on {candidate} (exit 1); nothing was stopped", "PREVIEWED",
         ("[PREVIEWED]",), ("[probes] ",), {"candidate probes before the stop": None}, id="probe-cannot-run"),
     pytest.param(
-        _probes_fault('\n_NETSTAT_ARGV = ("gepetto-no-such-netstat",)\n'), "",
+        _probes_fault('\n_NETSTAT_ARGV = ("os-organism-no-such-netstat",)\n'), "",
         "release: refused: the candidate's probe the port/lock proof could not observe the ports "
         "(probe: the TCP table (netstat) could not be run: FileNotFoundError", "PREVIEWED",
         ("[PREVIEWED]",), ("[probes] ",), {"candidate probes before the stop": None},
@@ -2973,8 +2976,8 @@ class TestCutoverRefusals:
         gepetto.cmd otherwise. A listing that does not match tree_digest, or
         none, is a refusal: the choice is never made by trying a forwarder."""
         listings = {
-            "with-entry": f"{'1' * 64}  os_organism/bin/gepetto.cmd\n{'2' * 64}  bin/os.cmd\n",
-            "without-entry": f"{'1' * 64}  os_organism/bin/gepetto.cmd\n",
+            "with-entry": f"{'1' * 64}  Gepetto/bin/gepetto.cmd\n{'2' * 64}  bin/os.cmd\n",
+            "without-entry": f"{'1' * 64}  Gepetto/bin/gepetto.cmd\n",
             "only-lookalikes": f"{'2' * 64}  tools/bin/os.cmd\n{'3' * 64}  bin/os.cmd.bak\n",
         }
         cases = {}
@@ -3010,7 +3013,7 @@ class TestCutoverRefusals:
             'cmd.exe /c ""D:\\P\\current\\bin\\os-mcp.cmd" "': True,
             "cmd.exe /c os-mcp.cmd": True,
             'cmd.exe /c "D:\\P\\gepetto.cmd" mcp': True,
-            "cmd.exe /c D:\\P\\current\\os_organism\\bin\\gepetto-mcp.cmd": True,
+            "cmd.exe /c D:\\P\\current\\Gepetto\\bin\\gepetto-mcp.cmd": True,
             "python.exe -P -m os_organism.EC.file_service.adapters.mcp_adapter": True,
             'cmd.exe /c "D:\\P\\chaos-mcp.cmd"': False,
             "cmd.exe /c D:\\P\\pos.cmd mcp": False,
@@ -3021,7 +3024,7 @@ class TestCutoverRefusals:
             "cmd.exe /c D:\\P\\current\\bin\\os-mcp.cmd": "D:\\P\\current\\",
             'cmd.exe /c "D:\\P\\os.cmd" mcp': "D:\\P\\",
             "cmd.exe /c D:\\P\\current\\bin\\os.cmd start": "D:\\P\\current\\",
-            "cmd.exe /c D:\\P\\current\\os_organism\\bin\\gepetto.cmd": "D:\\P\\current\\",
+            "cmd.exe /c D:\\P\\current\\Gepetto\\bin\\gepetto.cmd": "D:\\P\\current\\",
             "cmd.exe /c D:\\P\\chaos.cmd": "",
         }
         data = tmp_path / "lines.json"
@@ -3333,7 +3336,7 @@ class TestCutoverRefusals:
         assert f"services are running: listener on port {prod.ports['router']} (pid {os.getpid()})" in result.stderr
 
     @pytest.mark.parametrize("probe,fault,listen,named", [
-        ("this", '_NETSTAT_ARGV = ("gepetto-no-such-netstat",)', False,
+        ("this", '_NETSTAT_ARGV = ("os-organism-no-such-netstat",)', False,
          "the port observation was not made (probe: the TCP table (netstat) could not be run: FileNotFoundError"),
         ("this", '_NETSTAT_ARGV = (sys.executable, "-c", "raise SystemExit(7)")', False,
          "the port observation was not made (probe: the TCP table (netstat) exited 7"),

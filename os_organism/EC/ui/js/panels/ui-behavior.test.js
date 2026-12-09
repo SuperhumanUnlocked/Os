@@ -1290,13 +1290,13 @@ test('BL202 AP-4a: Router release HTTP, network, JSON and abort failures reject 
 
 test('AP-4c-1 smoke: access-client exports its client and errors and requires config as before', async () => {
   const mod = await smokeImport('../services/access-client.js');
-  const { GepettoApiClient } = await smokeImport('../services/api-client.js');
+  const { OsApiClient } = await smokeImport('../services/api-client.js');
   assert.deepEqual(Object.keys(mod), ['AccessClient', 'PendingOperationError', 'WorkspaceRootError']);
   for (const name of Object.keys(mod)) assertNoGlobal(name);
   await withPoisonedGlobals(async () => {
     assert.throws(() => new mod.AccessClient(), TypeError, 'no config still throws, and the window one is not read');
     const client = new mod.AccessClient({ config: { clientId: 'c', services: { access: { baseUrl: '/a' } } } });
-    assert.ok(client instanceof GepettoApiClient, 'extends the imported base');
+    assert.ok(client instanceof OsApiClient, 'extends the imported base');
     assert.deepEqual([client.baseUrl, client.clientId], ['/a', 'c']);
     const urls = [];
     await withFetch(async (url) => {
@@ -1314,12 +1314,12 @@ test('AP-4c-1 smoke: access-client exports its client and errors and requires co
 
 test('AP-4c-1 smoke: m2-client takes config as an option and keeps its defaults', async () => {
   const mod = await smokeImport('../services/m2-client.js');
-  const { GepettoApiClient } = await smokeImport('../services/api-client.js');
+  const { OsApiClient } = await smokeImport('../services/api-client.js');
   assert.deepEqual(Object.keys(mod), ['M2Client']);
   assertNoGlobal('M2Client');
   await withPoisonedGlobals(() => {
     const plain = new mod.M2Client();
-    assert.ok(plain instanceof GepettoApiClient, 'extends the imported base');
+    assert.ok(plain instanceof OsApiClient, 'extends the imported base');
     assert.deepEqual([plain.baseUrl, plain.clientId], ['/m2', 'gepetto_ui'], 'window.OS_ORGANISM_CONFIG was read');
     const set = new mod.M2Client({ config: { clientId: 'c', services: { m2: { baseUrl: '/m' } } } });
     assert.deepEqual([set.baseUrl, set.clientId], ['/m', 'c']);
@@ -1401,7 +1401,7 @@ function entryHost({ config = BOOT_CONFIG, storage } = {}) {
     docListeners,
     configBody: 'window.OS_ORGANISM_CONFIG = { uiBuild: "build-1" };',
     routes: {
-      '/access/health': [200, { status: 'healthy', service: 'Gepetto Access Service' }],
+      '/access/health': [200, { status: 'healthy', service: 'Os Access Service' }],
       '/access/ops/clients': [200, { clients: [{ client_id: 'internal_2', display_name: 'Spark' }] }],
       '/router/api/profiles': [200, []],
       '/router/api/profiles/token': [200, { token: '' }],
@@ -1682,7 +1682,7 @@ const ssSessions = (n) => ({ requests: Array.from({ length: n }, (_, i) => ({ re
 function ssAccess() {
   const a = {
     healthCalls: 0, lists: [], sessionCalls: 0,
-    healthResult: () => Promise.resolve({ status: 'healthy', service: 'Gepetto Access Service' }),
+    healthResult: () => Promise.resolve({ status: 'healthy', service: 'Os Access Service' }),
     writeResult: () => Promise.resolve(ssWrites(0)),
     sessionResult: () => Promise.resolve(ssSessions(0)),
     health() { a.healthCalls += 1; return a.healthResult(); },
@@ -1765,7 +1765,7 @@ test('AP-5a Access dot: first read at mount, online only on a successful read, e
   assert.match(f.accessDot.title, /Access: offline — Access service health check failed/);
   assert.equal(f.summary.accessStatus.get(), 'offline');
 
-  f.access.healthResult = () => Promise.resolve({ status: 'unhealthy', service: 'Gepetto Access Service' });
+  f.access.healthResult = () => Promise.resolve({ status: 'unhealthy', service: 'Os Access Service' });
   f.timers.tick(30000);
   await settle();
   assert.equal(f.accessDot.attributes['data-reason'], 'Access reports unhealthy');
@@ -1930,7 +1930,7 @@ test('AP-5a entry: one summary mounted into the header; Governance reads its liv
     assert.equal(every(30000).length, 1);
     assert.equal(every(10000).length, 1);
 
-    host.routes['/access/health'] = [200, { status: 'healthy', service: 'Gepetto Access Service' }];
+    host.routes['/access/health'] = [200, { status: 'healthy', service: 'Os Access Service' }];
     every(30000)[0].fn();
     await settle();
     assert.equal(h.access.className, 'status-dot online');
@@ -2060,7 +2060,7 @@ test('AP-9b-1 formatPendingBadge / isPendingBadgeHidden: one wording for N, N+ a
 
 test('AP-9b-1 Access dot: online only on the Access health body; a 200 with {} is offline with a reason', async () => {
   const { accessDotFromHealth, ACCESS_SERVICE_NAME } = await statusSummaryModule;
-  assert.equal(ACCESS_SERVICE_NAME, 'Gepetto Access Service', 'EC/file_service/adapters/http_adapter.py:182');
+  assert.equal(ACCESS_SERVICE_NAME, 'Os Access Service', 'EC/file_service/adapters/http_adapter.py:182');
   // The served body (http_adapter.py:180-194), workspace_root only for a worker-self caller.
   const served = { status: 'healthy', service: ACCESS_SERVICE_NAME, version: '1.0.0', http_enabled: true, ip_allowlist_count: 2 };
   assert.deepEqual(accessDotFromHealth(served), { state: 'online', reason: '' });
@@ -2071,7 +2071,7 @@ test('AP-9b-1 Access dot: online only on the Access health body; a 200 with {} i
     ['<html>', 'unexpected health body'],
     [[served], 'unexpected health body'],
     [{ status: 'healthy' }, 'unexpected health body: not the Access service'],
-    [{ status: 'healthy', service: 'Gepetto Router' }, 'unexpected health body: not the Access service'],
+    [{ status: 'healthy', service: 'Os Router' }, 'unexpected health body: not the Access service'],
     [{ status: 'degraded', service: ACCESS_SERVICE_NAME }, 'Access reports degraded'],
     [{ service: ACCESS_SERVICE_NAME }, 'Access reports no status'],
   ];
@@ -2514,7 +2514,7 @@ test('AP-5b shell boot: the real summary feeds the popovers; rail and "Open Gove
     const every = (ms) => Array.from(host.intervals.values()).filter((t) => t.ms === ms);
     assert.deepEqual([every(30000).length, every(10000).length], [1, 1], 'no poll was added');
 
-    host.routes['/access/health'] = [200, { status: 'healthy', service: 'Gepetto Access Service' }];
+    host.routes['/access/health'] = [200, { status: 'healthy', service: 'Os Access Service' }];
     every(30000)[0].fn();
     await settle();
     assert.equal(by('system-trigger').attributes['data-status'], 'ok');
@@ -3716,7 +3716,7 @@ test('AP-X-1 I1 (F185-73): every sheet and wordmark URL in index.html carries ?v
   const config = fs.readFileSync(path.join(ui, 'config.js'), 'utf8');
   const build = (/uiBuild:\s*"([^"]+)"/.exec(config) || [])[1];
   assert.ok(build, 'config.js names its uiBuild');
-  const PREVIOUS_BUILD = '2026-11-07.5';                 // the build before X-1 (X-2b-0b)
+  const PREVIOUS_BUILD = '2026-12-01.11';                 // the build before X-1 (X-2b-0b)
   assert.notEqual(build, PREVIOUS_BUILD, 'the release bumped uiBuild');
   const markup = html.replace(/<!--[\s\S]*?-->/g, '');
   const sheets = [...markup.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
@@ -4537,7 +4537,7 @@ test('WO-UI-F boot: the real summary reads GET /access/ops/clients on the Access
   host.document.body.removeChild(host.tabs);
   host.document.body.removeChild(host.content);
   host.document.querySelector = (sel) => (sel === 'header.global-header' ? page.header : null);
-  host.routes['/access/health'] = [200, { status: 'healthy', service: 'Gepetto Access Service' }];
+  host.routes['/access/health'] = [200, { status: 'healthy', service: 'Os Access Service' }];
   host.routes['/access/ops/pending'] = [200, ssWrites(0)];
   host.routes['/access/ops/sessions/requests'] = [200, ssSessions(0)];
   host.routes['/access/ops/clients'] = [200, ufPolicy(false)];
@@ -4616,7 +4616,7 @@ test('WO-UI-G boot: marker and pending count together; the count, its "?" look, 
   host.document.body.removeChild(host.tabs);
   host.document.body.removeChild(host.content);
   host.document.querySelector = (sel) => (sel === 'header.global-header' ? page.header : null);
-  host.routes['/access/health'] = [200, { status: 'healthy', service: 'Gepetto Access Service' }];
+  host.routes['/access/health'] = [200, { status: 'healthy', service: 'Os Access Service' }];
   host.routes['/access/ops/pending'] = [200, ssWrites(2)];
   host.routes['/access/ops/sessions/requests'] = [200, ssSessions(0)];
   host.routes['/access/ops/clients'] = [200, ufPolicy(true)];

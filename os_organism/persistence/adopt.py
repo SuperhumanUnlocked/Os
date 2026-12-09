@@ -261,7 +261,7 @@ def _compute_expected_schema(
     Internally creates a temp SQLite DB, runs the migrations against it
     via ``MigrationRunner``, dumps the domain schema, then cleans up.
     """
-    tmp_root = tempfile.mkdtemp(prefix="gepetto_adopt_")
+    tmp_root = tempfile.mkdtemp(prefix="os_organism_adopt_")
     try:
         expected_db = Path(tmp_root) / "expected.db"
         runner = MigrationRunner(expected_db, migrations_dir)

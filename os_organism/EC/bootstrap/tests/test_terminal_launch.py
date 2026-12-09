@@ -239,7 +239,7 @@ class TestArgvStaysAList:
         argv = windows_terminal_argv(
             scripts, (self.launch(),),
             shell="pwsh.exe",
-            window="gepetto-test",
+            window="os-organism-test",
             terminal="C:\\Program Files\\WindowsApps\\Microsoft.WindowsTerminal_x\\wt.exe",
         )
         assert isinstance(argv, tuple)
@@ -496,7 +496,7 @@ class TestPaneLayout:
             [Path(f"pane-{item.identity}.ps1") for item in launches],
             launches,
             shell="pwsh.exe",
-            window="gepetto-test",
+            window="os-organism-test",
             label="DEV",
         )
         commands = _wt_commands(argv)

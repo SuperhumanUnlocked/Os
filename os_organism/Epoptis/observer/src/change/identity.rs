@@ -70,8 +70,9 @@ pub fn scope_identity(roots: &RootSet, env: RootKey, world: &str) -> String {
         .into_iter()
         .filter(|(_, row, _)| row.world == world)
     {
+        let relative = roots.relative_dir(env, row).unwrap_or_default();
         for file in row.files {
-            let entry = format!("{}/{}={}\n", row.dir, file, file_identity(&dir.join(file)));
+            let entry = format!("{relative}/{}={}\n", file, file_identity(&dir.join(file)));
             hash = fnv1a(hash, entry.as_bytes());
         }
     }

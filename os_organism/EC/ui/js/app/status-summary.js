@@ -82,7 +82,7 @@ export const PENDING_BADGE_ID = 'pending-badge';
 // The Access /health body as EC/file_service/adapters/http_adapter.py:172-196
 // serves it: always 200 {status: 'healthy', service: ACCESS_SERVICE_NAME,
 // version, http_enabled, ip_allowlist_count[, workspace_root]}.
-export const ACCESS_SERVICE_NAME = 'Gepetto Access Service';
+export const ACCESS_SERVICE_NAME = 'Os Access Service';
 
 const QUALITY_INIT = 'INIT';
 const QUALITY_STALE = 'UNKNOWN_STATUS_STALE';

@@ -50,7 +50,7 @@ class TestDeclaredDocuments:
         template = json.loads(
             (S1_ROOT / "config" / "claude_desktop_mcp.json.template").read_text(encoding="utf-8")
         )
-        server = template["mcpServers"]["gepetto-access"]
+        server = template["mcpServers"]["os-access"]
         assert server["command"].endswith("\\os.cmd")
         assert server["args"] == ["mcp"]
         assert set(server) == {"command", "args", "env"}

@@ -1399,7 +1399,7 @@ def test_a_productive_store_behind_the_code_is_migrated_only_by_a_release(
     assert cli.main(["--db", str(store), *command]) == cli.EXIT_REFUSED
     refusal = capsys.readouterr().err.strip().splitlines()[-1]
     assert refusal.startswith(f"{command[0]} | REFUSED | RELEASE_MIGRATION_REQUIRED | {store} ")
-    assert f"pending migrations {expected:03d}" in refusal and "gepetto.cmd release <tag>" in refusal
+    assert f"pending migrations {expected:03d}" in refusal and "os.cmd release <tag>" in refusal
     assert _tree(state) == before
 
 

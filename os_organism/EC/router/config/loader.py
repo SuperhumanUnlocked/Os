@@ -10,7 +10,7 @@ from typing import Any, Dict
 import yaml
 
 from os_organism.config.errors import RuntimeConfigError
-from os_organism.config.loader import load_config as gepetto_load_config
+from os_organism.config.loader import load_config as os_organism_load_config
 from os_organism.config.models import RuntimeCapability
 from os_organism.config.yaml_strict import strict_safe_load
 
@@ -65,14 +65,14 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
     if not isinstance(config_dict, dict):
         raise ValueError(f"Config file must contain a YAML object, got {type(config_dict)}")
 
-    config_dict = _apply_gepetto_config(config_dict)
+    config_dict = _apply_os_organism_config(config_dict)
     try:
         return RouterConfig(**config_dict)
     except Exception as e:
         raise ValueError(f"Invalid configuration: {e}") from e
 
 
-def _apply_gepetto_config(config_dict: Dict[str, Any]) -> Dict[str, Any]:
+def _apply_os_organism_config(config_dict: Dict[str, Any]) -> Dict[str, Any]:
     """
     Project Router bind topology and the Access origin from typed Gepetto config.
 
@@ -97,16 +97,16 @@ def _apply_gepetto_config(config_dict: Dict[str, Any]) -> Dict[str, Any]:
             "router.yaml", "runtime.cors_origins must be a YAML list"
         )
 
-    gepetto = gepetto_load_config()
-    runtime["host"] = gepetto.services.router.host
-    runtime["port"] = gepetto.services.router.port
-    access_origin = gepetto.services.access.http_url
+    os_organism_config = os_organism_load_config()
+    runtime["host"] = os_organism_config.services.router.host
+    runtime["port"] = os_organism_config.services.router.port
+    access_origin = os_organism_config.services.access.http_url
     extras = [origin for origin in yaml_origins if origin != access_origin]
     runtime["cors_origins"] = [access_origin, *extras]
 
     for backend in config_dict.get("backends", []):
         if backend.get("id") == SPARK_BACKEND_ID:
-            backend["base_url"] = gepetto.runtime_target.project(
+            backend["base_url"] = os_organism_config.runtime_target.project(
                 RuntimeCapability.OLLAMA_INFERENCE,
                 backend["base_url"],
             ).endpoint

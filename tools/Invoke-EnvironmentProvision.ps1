@@ -85,7 +85,7 @@ if spec is not None:
     found = [str(p) for p in (spec.submodule_search_locations or [])]
     if spec.origin and spec.origin not in ('namespace', 'built-in'):
         found.append(str(spec.origin))
-print(json.dumps({'version': '{}.{}.{}'.format(*sys.version_info[:3]), 'prefix': sys.prefix, 'gepetto': found}))
+print(json.dumps({'version': '{}.{}.{}'.format(*sys.version_info[:3]), 'prefix': sys.prefix, 'os_organism': found}))
 '@
 
 # >>> OBSERVER (os_organism/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py executes this block)
@@ -183,7 +183,7 @@ function Invoke-JsonPython([string]$What, [string]$Python, [string]$Snippet, [st
 }
 
 function New-NeutralDirectory([string]$Root) {
-    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ('gepetto-provision-' + [guid]::NewGuid().ToString('N'))
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ('os-organism-provision-' + [guid]::NewGuid().ToString('N'))
     if (Test-PathInside $dir $Root) { Stop-Refused "the temporary directory $dir lies inside $Root" }
     New-Item -ItemType Directory -Path $dir | Out-Null
     return $dir
@@ -285,7 +285,7 @@ function Invoke-WorldVerify($Layout, [string]$Root, $Row) {
         if (-not (Get-CanonicalPath "$($facts.prefix)").Equals($Layout.Venv, [System.StringComparison]::OrdinalIgnoreCase)) {
             Stop-Refused "sys.prefix $($facts.prefix) is not the world's .venv $($Layout.Venv)"
         }
-        foreach ($location in @($facts.gepetto)) {
+        foreach ($location in @($facts.os_organism)) {
             if (-not (Test-PathInside "$location" $Root)) { Stop-Refused "an installed os_organism package resolves outside ${Root}: $location" }
         }
 

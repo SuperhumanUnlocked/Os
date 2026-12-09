@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def now():
     return datetime.now(timezone.utc).isoformat()
 def probe(**extra):
-    env = {k: v for k, v in os.environ.items() if k.upper().startswith("GEPETTO_")}
+    env = {k: v for k, v in os.environ.items() if k.upper().startswith(("GEPETTO_", "OS_ORGANISM_"))}
     json.dump({"env": env, "argv": sys.argv[1:], "cwd": os.getcwd(), "pid": os.getpid(), **extra},
               open(os.path.join(OUT, "probe.json"), "w"))
 def document(status="EVALUATED", root=None, pad=0):
@@ -192,6 +192,7 @@ fn poisoned() -> Vec<(OsString, OsString)> {
         ("OS_ORGANISM_ROOT", r"D:\Gepetto_Prod\current"),
         ("Gepetto_Instance_Dir", r"D:\Gepetto_Prod\instance"),
         ("gepetto_root", r"D:\Elsewhere"),
+        ("Os_Organism_Instance_Dir", r"D:\Elsewhere\instance"),
         ("OS_ORGANISM_SPARK_ENDPOINT", "http://192.0.2.1:9"),
         ("PYTHONPATH", r"D:\Elsewhere\site"),
     ] {
@@ -237,7 +238,8 @@ fn attempt_out(scratch: &Path) -> PathBuf {
     attempt.join("out")
 }
 
-/// The envelope drops every ambient `GEPETTO_*` (any spelling) and the
+/// The envelope drops every ambient `GEPETTO_*` and `OS_ORGANISM_*` (any
+/// spelling) and the
 /// launcher's removed variables, and sets exactly the own bundle root and the
 /// own instance directory: production's `instance_root`, a lane's
 /// `<root>\os_organism\config`.
@@ -245,16 +247,22 @@ fn attempt_out(scratch: &Path) -> PathBuf {
 fn the_child_environment_binds_the_own_instance_whatever_is_ambient() {
     let own = settings(Path::new(r"D:\Gepetto_Os"), Path::new(r"D:\S"), DEADLINE);
     let env = environment(poisoned(), &own);
-    let gepetto: Vec<(&str, &str)> = env
+    let layout_vars: Vec<(&str, &str)> = env
         .iter()
-        .filter(|(n, _)| n.to_ascii_uppercase().starts_with("GEPETTO_"))
+        .filter(|(n, _)| {
+            let upper = n.to_ascii_uppercase();
+            upper.starts_with("GEPETTO_") || upper.starts_with("OS_ORGANISM_")
+        })
         .map(|(n, v)| (n.as_str(), v.as_str()))
         .collect();
     assert_eq!(
-        gepetto,
+        layout_vars,
         [
             ("OS_ORGANISM_ROOT", r"D:\Gepetto_Os\os_organism"),
-            ("OS_ORGANISM_INSTANCE_DIR", r"D:\Gepetto_Os\os_organism\config")
+            (
+                "OS_ORGANISM_INSTANCE_DIR",
+                r"D:\Gepetto_Os\os_organism\config"
+            )
         ]
     );
     assert!(

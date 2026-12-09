@@ -10,8 +10,10 @@ from os_organism.EC.bootstrap.ports import (
     expected_port,
     launch_argv,
     owner_signature,
+    signature_needles,
 )
 from os_organism.EC.bootstrap.tests.support import (
+    ACCESS_CMD,
     ACCESS_PORT,
     CADDY_CMD,
     CADDY_PORT,
@@ -19,6 +21,8 @@ from os_organism.EC.bootstrap.tests.support import (
     M2_PORT,
     ROUTER_CMD,
     ROUTER_PORT,
+    WORKERBEE_CMD,
+    WORKERBEE_PORT,
     free,
     listening,
     make_context,
@@ -137,9 +141,38 @@ class TestOwnerMatching:
     def test_matching_ignores_slash_direction_and_case(self):
         signature = r"D:\repo\os_organism\EC\caddy\runtime\caddy.exe"
         observation = listening(
-            CADDY_PORT, r'"d:/REPO/gepetto/ec/caddy/runtime/caddy.exe" run --config x'
+            CADDY_PORT, r'"d:/REPO/Os_Organism/ec/caddy/runtime/caddy.exe" run --config x'
         )
         assert classify_port(observation, signature).port_class is PortClass.OWNED_BY_EXPECTED
+
+    @pytest.mark.parametrize("package", ["os_organism", "Gepetto"])
+    @pytest.mark.parametrize(("identity", "port", "command"), [
+        ("access", ACCESS_PORT, ACCESS_CMD),
+        ("router", ROUTER_PORT, ROUTER_CMD),
+        ("workerbee", WORKERBEE_PORT, WORKERBEE_CMD),
+        ("m2", M2_PORT, M2_CMD),
+    ])
+    def test_a_module_signature_owns_a_service_of_either_package_layout(self, identity, port, command, package):
+        """D-24 (BL-205): `-m Gepetto.<module>` and `-m os_organism.<module>` are the same service."""
+        signature = owner_signature(fact_for(identity), make_context())
+        observation = listening(port, command.replace("os_organism.", f"{package}."))
+        assert classify_port(observation, signature).port_class is PortClass.OWNED_BY_EXPECTED
+
+    @pytest.mark.parametrize("module", [
+        "other.M2.service", "notgepetto.M2.service", "Gepetto.M2.other", "os_organism_M2.service",
+    ])
+    def test_only_the_package_token_of_a_module_signature_has_two_spellings(self, module):
+        signature = owner_signature(fact_for("m2"), make_context())
+        observation = listening(M2_PORT, rf'"D:\repo\.venv\Scripts\python.exe" -m {module}')
+        assert classify_port(observation, signature).port_class is PortClass.FOREIGN_CONFLICT
+
+    def test_signature_needles_add_the_other_layout_for_module_names_only(self):
+        assert signature_needles("-m os_organism.M2.service") == ("-m os_organism.m2.service", "-m gepetto.m2.service")
+        assert signature_needles("-m uvicorn Gepetto.EC.router.service:app") == (
+            "-m uvicorn gepetto.ec.router.service:app", "-m uvicorn os_organism.ec.router.service:app")
+        assert signature_needles(r"D:\repo\os_organism\EC\caddy.exe") == ("d:/repo/os_organism/ec/caddy.exe",)
+        assert signature_needles("caddy.exe") == ("caddy.exe",)
+        assert signature_needles("") == ()
 
     def test_router_is_not_matched_by_an_unrelated_uvicorn(self):
         # S2's declared signature names the app, not uvicorn: `-m uvicorn` alone

@@ -14,7 +14,8 @@
 //!   --machine-config <the Observer's own configuration file> --output-dir
 //!   <attempt>\out`, and a deadline of its own ([`DEADLINE`]).
 //! - **Binding** ([`environment`]): the launcher's envelope without every
-//!   ambient `GEPETTO_*` variable, plus `OS_ORGANISM_ROOT` = the own root's
+//!   ambient `GEPETTO_*` and `OS_ORGANISM_*` variable (the environment prefixes
+//!   of both package layouts, BL-205), plus `OS_ORGANISM_ROOT` = the own root's
 //!   bundle (`<root>\os_organism`, where `config\runtime.json` is) and
 //!   `OS_ORGANISM_INSTANCE_DIR` = the own instance directory, both from the
 //!   Observer's configuration: nothing ambient can point the child at another
@@ -74,6 +75,9 @@ pub const INSTANCE_DIR_VARIABLE: &str = "OS_ORGANISM_INSTANCE_DIR";
 /// The bundle directory under a root (the configuration's BundleRoot: its
 /// marker is `<root>\os_organism\config\runtime.json`).
 pub const BUNDLE_DIR: &str = "os_organism";
+/// The environment prefixes of both package layouts (`persistence.release_manifest.
+/// LAYOUTS`): no ambient variable of either reaches the child (BL-205 O-2).
+pub const STRIPPED_PREFIXES: &[&str] = &["GEPETTO_", "OS_ORGANISM_"];
 
 /// Everything the database collector runs with: all from the Observer's own
 /// configuration.
@@ -119,15 +123,20 @@ impl DatabaseSettings {
 }
 
 /// The child's environment: the launcher's envelope of `ambient` without any
-/// `GEPETTO_*` variable (names compared case-insensitively), plus the own
-/// root and instance directory.
+/// variable of either layout's prefix ([`STRIPPED_PREFIXES`], names compared
+/// case-insensitively), plus the own root and instance directory.
 pub fn environment(
     ambient: impl IntoIterator<Item = (OsString, OsString)>,
     settings: &DatabaseSettings,
 ) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = launcher::environment_from(ambient)
         .into_iter()
-        .filter(|(name, _)| !name.to_ascii_uppercase().starts_with("GEPETTO_"))
+        .filter(|(name, _)| {
+            let upper = name.to_ascii_uppercase();
+            !STRIPPED_PREFIXES
+                .iter()
+                .any(|prefix| upper.starts_with(prefix))
+        })
         .collect();
     out.push((
         ROOT_VARIABLE.into(),

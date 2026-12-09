@@ -63,14 +63,14 @@ class TestWrapperExportsBundleRoot:
         assert not (REPO_ROOT / MARKER).is_file()
 
     @pytest.mark.parametrize("wrapper", WRAPPERS)
-    def test_wrapper_exports_gepetto_root_as_the_bundle_root(self, wrapper: Path):
+    def test_wrapper_exports_os_organism_root_as_the_bundle_root(self, wrapper: Path):
         text = wrapper.read_text(encoding="utf-8")
         assert 'set "OS_ORGANISM_ROOT=%OS_ORGANISM_REPO%\\os_organism"' in text
         # The repo root goes to PYTHONPATH, because imports are `os_organism.*`.
         assert 'set "PYTHONPATH=%OS_ORGANISM_REPO%"' in text
 
     @pytest.mark.parametrize("wrapper", WRAPPERS)
-    def test_wrapper_never_exports_the_repo_root_as_gepetto_root(self, wrapper: Path):
+    def test_wrapper_never_exports_the_repo_root_as_os_organism_root(self, wrapper: Path):
         """The exact line that broke the smoke, pinned so it cannot return."""
         text = wrapper.read_text(encoding="utf-8")
         assert 'set "OS_ORGANISM_ROOT=%OS_ORGANISM_REPO%"' not in text

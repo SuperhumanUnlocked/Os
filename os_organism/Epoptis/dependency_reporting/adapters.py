@@ -269,7 +269,7 @@ class GitHubAdapter:
 
         headers = {
             "Accept": "application/vnd.github+json",
-            "User-Agent": "gepetto-bl121-dependency-reporter",
+            "User-Agent": "os-organism-bl121-dependency-reporter",
         }
         token = github_token()
         if token:
@@ -470,7 +470,7 @@ class PyPIAdapter:
 
         request = urllib.request.Request(  # noqa: S310 - fixed https host, canonicalised name only
             f"{self.base_url}/{name}/",
-            headers={"Accept": PYPI_SIMPLE_ACCEPT, "User-Agent": "gepetto-bl121-dependency-reporter"},
+            headers={"Accept": PYPI_SIMPLE_ACCEPT, "User-Agent": "os-organism-bl121-dependency-reporter"},
             method="GET",
         )
         try:
@@ -569,7 +569,7 @@ CRATES_IO_INDEX_URL = "https://index.crates.io"
 CRATES_IO_API_URL = "https://crates.io/api/v1"
 RUST_DIST_URL = "https://static.rust-lang.org/dist"
 # Identifies the application; deliberately no personal contact address.
-RUST_USER_AGENT = "gepetto-dependency-reporter/1 (Epoptis dependency observation)"
+RUST_USER_AGENT = "os-organism-dependency-reporter/1 (Epoptis dependency observation)"
 CRATES_IO_API_INTERVAL_SEC = 1.0
 
 _CRATE_SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.\-]+))?(?:\+[0-9A-Za-z.\-]+)?$")

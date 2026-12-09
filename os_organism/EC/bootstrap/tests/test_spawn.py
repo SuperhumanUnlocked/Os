@@ -117,7 +117,7 @@ class TestWindowsTerminalArgv:
         launches = [launch(f"svc{i}") for i in range(count)]
         scripts = [Path(f"D:/logs/pane-svc{i}.ps1") for i in range(count)]
         return (
-            windows_terminal_argv(scripts, launches, shell=r"C:\pwsh.exe", window="gepetto-test"),
+            windows_terminal_argv(scripts, launches, shell=r"C:\pwsh.exe", window="os-organism-test"),
             launches,
         )
 
@@ -214,7 +214,7 @@ class TestInstanceWindow:
         logs = tmp_path / "log"
         argv = self._spawn_argv(logs / "bootstrap" / "panes", logs)
         assert argv[1:3] == ("-w", instance_window_name(logs))
-        assert re.fullmatch(r"gepetto-[0-9a-f]{12}", argv[2])
+        assert re.fullmatch(r"os-organism-[0-9a-f]{12}", argv[2])
         assert argv[argv.index("-w") + 1] != "0"
         assert argv.count("-w") == 1
 
@@ -223,7 +223,7 @@ class TestInstanceWindow:
         expected = hashlib.sha256(
             os.path.normcase(os.path.abspath(tmp_path)).encode("utf-8")
         ).hexdigest()[:12]
-        assert instance_window_name(tmp_path) == f"gepetto-{expected}"
+        assert instance_window_name(tmp_path) == f"os-organism-{expected}"
 
     @pytest.mark.tier_b
     def test_one_root_names_one_window_across_spawner_instances(self, tmp_path):

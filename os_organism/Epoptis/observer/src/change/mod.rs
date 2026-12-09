@@ -30,6 +30,7 @@
 //!   ordinary write does not. No content is read, no database is opened.
 
 pub mod identity;
+pub mod layout;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -78,6 +79,10 @@ pub enum Base {
     /// The production tools root (`production_context.tools_root`); such rows
     /// apply to production only.
     ToolsRoot,
+    /// The package directory of the observed root, from its validated layout
+    /// ([`layout::package_dir`]: `os_organism`, or `Gepetto` in a v1 release);
+    /// such rows do not apply to a root whose layout does not validate.
+    Package,
 }
 
 /// One directory of a world (or of a root-scoped tool) and the files in it
@@ -119,33 +124,33 @@ pub const WATCH_TABLE: &[WatchRow] = &[
         files: VENV,
     },
     WatchRow {
-        base: Base::Root,
+        base: Base::Package,
         world: "uv-world-device-agents",
-        dir: "os_organism/EC/device_agents",
+        dir: "EC/device_agents",
         files: UV_PROJECT,
     },
     WatchRow {
-        base: Base::Root,
+        base: Base::Package,
         world: "uv-world-device-agents",
-        dir: "os_organism/EC/device_agents/.venv",
+        dir: "EC/device_agents/.venv",
         files: VENV,
     },
     WatchRow {
-        base: Base::Root,
+        base: Base::Package,
         world: "uv-world-assessment",
-        dir: "os_organism/E3/assessment",
+        dir: "E3/assessment",
         files: UV_PROJECT,
     },
     WatchRow {
-        base: Base::Root,
+        base: Base::Package,
         world: "uv-world-assessment",
-        dir: "os_organism/E3/assessment/.venv",
+        dir: "E3/assessment/.venv",
         files: VENV,
     },
     WatchRow {
-        base: Base::Root,
+        base: Base::Package,
         world: "cargo-world-observer",
-        dir: "os_organism/Epoptis/observer",
+        dir: "Epoptis/observer",
         files: CARGO,
     },
     WatchRow {
@@ -156,9 +161,9 @@ pub const WATCH_TABLE: &[WatchRow] = &[
     },
     // Root-scoped tools: a replaced binary is a change.
     WatchRow {
-        base: Base::Root,
+        base: Base::Package,
         world: "caddy",
-        dir: "os_organism/EC/caddy/runtime",
+        dir: "EC/caddy/runtime",
         files: &["caddy.exe"],
     },
     WatchRow {
@@ -189,11 +194,31 @@ impl RootSet {
     }
 
     /// The directory a row's `dir` is relative to in `env`, if it applies.
-    pub fn base_dir(&self, env: RootKey, base: Base) -> Option<&Path> {
+    pub fn base_dir(&self, env: RootKey, base: Base) -> Option<PathBuf> {
         match base {
-            Base::Root => self.root(env),
-            Base::ToolsRoot if env == RootKey::Production => self.tools_root.as_deref(),
+            Base::Root => self.root(env).map(Path::to_path_buf),
+            Base::ToolsRoot if env == RootKey::Production => self.tools_root.clone(),
             Base::ToolsRoot => None,
+            Base::Package => {
+                let root = self.root(env)?;
+                layout::package_dir(root).map(|package| root.join(package))
+            }
+        }
+    }
+
+    /// A row's directory relative to its base's root, `/`-separated: the
+    /// package-relative rows carry the root's package (identity input).
+    pub fn relative_dir(&self, env: RootKey, row: &WatchRow) -> Option<String> {
+        match row.base {
+            Base::Package => {
+                let package = layout::package_dir(self.root(env)?)?;
+                Some(if row.dir.is_empty() {
+                    package.into()
+                } else {
+                    format!("{package}/{}", row.dir)
+                })
+            }
+            _ => Some(row.dir.into()),
         }
     }
 
@@ -204,7 +229,7 @@ impl RootSet {
             .enumerate()
             .filter_map(|(index, row)| {
                 self.base_dir(env, row.base)
-                    .map(|base| (index, row, row_dir(base, row.dir)))
+                    .map(|base| (index, row, row_dir(&base, row.dir)))
             })
             .collect()
     }

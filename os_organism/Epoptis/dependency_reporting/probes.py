@@ -172,7 +172,7 @@ def default_roots(
     """
     roots = {
         "%OS_ORGANISM_OS_ROOT%": str(repo_root),
-        "%PM_ROOT%": pm_root or os.environ.get("GEPETTO_PM_HOME", ""),
+        "%PM_ROOT%": pm_root or os.environ.get("OS_PM_HOME", ""),
         "%USERPROFILE%": os.environ.get("USERPROFILE", str(Path.home())),
         "%PROGRAMFILES%": os.environ.get("ProgramFiles", r"C:\Program Files"),
         "%SYSTEMROOT%": os.environ.get("SystemRoot", r"C:\Windows"),

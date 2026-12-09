@@ -1552,7 +1552,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def now():
     return datetime.now(timezone.utc).isoformat()
 def probe(**extra):
-    env = {k: v for k, v in os.environ.items() if k.upper().startswith("GEPETTO_")}
+    env = {k: v for k, v in os.environ.items() if k.upper().startswith(("GEPETTO_", "OS_ORGANISM_"))}
     json.dump({"env": env, "pid": os.getpid(), **extra}, open(os.path.join(OUT, "probe.json"), "w"))
 def document():
     d = json.load(open(os.path.join(HERE, "fixture.json"), encoding="utf-8"))
@@ -1653,7 +1653,7 @@ fn idle(port: u16) {
 }
 
 /// The own database subject is collected at start; under poisoned ambient
-/// `GEPETTO_*` values the child receives only the own root and instance
+/// `OS_ORGANISM_*` values the child receives only the own root and instance
 /// directory; a manual scan of `lane_1` with guard `database` collects it
 /// again; one of `lane_2` is refused; the Dependency subjects of both targets
 /// are collected beside it.

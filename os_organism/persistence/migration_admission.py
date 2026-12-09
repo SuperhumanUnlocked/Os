@@ -139,7 +139,7 @@ class Pending:
 
 
 def _scratch(parent: Optional[Path]) -> tempfile.TemporaryDirectory:
-    holder = tempfile.TemporaryDirectory(prefix="gepetto-admission-", dir=parent)
+    holder = tempfile.TemporaryDirectory(prefix="os-organism-admission-", dir=parent)
     if productive_marker(Path(holder.name) / "probe") is not None:
         holder.cleanup()
         raise AdmissionRefused(

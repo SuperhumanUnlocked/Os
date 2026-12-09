@@ -71,7 +71,7 @@ class TestObservationCacheTakesALiveObservation:
     """
 
     def test_the_replay_carries_the_live_answer_unchanged(self, monkeypatch):
-        marker = f"gepetto-cache-live-{uuid.uuid4().hex}"
+        marker = f"os-organism-cache-live-{uuid.uuid4().hex}"
         host_observation_cache.install(monkeypatch)
         argv = _unique_argv(marker)
 

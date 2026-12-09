@@ -1028,7 +1028,7 @@ def _operator_text(role: str, refused: ReferenceRefused) -> str:
 @contextmanager
 def _live_copy(db_path: Path) -> Iterator[Path]:
     """A byte copy (db and ``-wal``) in a fresh temp directory; never ``-shm``."""
-    with tempfile.TemporaryDirectory(prefix="gepetto-add-check-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="os-organism-add-check-") as tmp:
         copy = Path(tmp) / Path(db_path).name
         shutil.copyfile(db_path, copy)
         wal = Path(db_path).with_name(Path(db_path).name + "-wal")

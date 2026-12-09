@@ -75,7 +75,11 @@ fn stand_in(top: &str, main: &str) -> tempfile::TempDir {
     .unwrap();
     let reporter = root.path().join(launcher::REPORTER_DIR);
     std::fs::create_dir_all(&reporter).unwrap();
-    for package in [r"os_organism", r"os_organism\Epoptis", launcher::REPORTER_DIR] {
+    for package in [
+        r"os_organism",
+        r"os_organism\Epoptis",
+        launcher::REPORTER_DIR,
+    ] {
         std::fs::write(root.path().join(package).join("__init__.py"), "").unwrap();
     }
     std::fs::write(

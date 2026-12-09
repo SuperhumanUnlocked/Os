@@ -23,7 +23,7 @@ from typing import Any
 from .capture import PhaseMark, TransitionRecord
 from .planning import CampaignCause, CampaignVerdict
 
-STOP_HINT = "gepetto stop = stop"
+STOP_HINT = "os stop = stop"
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,7 +140,7 @@ def render(report: CampaignReport) -> str:
     width = 64
     lines: list[str] = [
         "=" * width,
-        f" Gepetto Workbench bootstrap -- {_headline(report)}",
+        f" Os bootstrap -- {_headline(report)}",
         "=" * width,
         report.detail,
         "",
@@ -182,7 +182,7 @@ def render(report: CampaignReport) -> str:
         if started and report.verdict is CampaignVerdict.FAILED:
             lines.append(
                 "  The campaign failed but these were NOT torn down. Use "
-                "`gepetto stop` to stop them."
+                "`os stop` to stop them."
             )
         lines.append("")
 

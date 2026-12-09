@@ -591,6 +591,11 @@ def _ref_release(production, tmp_path, *, registry_pending: bool = False) -> _Re
     r1 and its sibling r0 (the outgoing release) carry copies of the tracked
     sources."""
     state, prod = production
+    # The tracked sources copied into r1 below sit under this checkout's package
+    # (`_MK[0]`, `os_organism` since BL-205), so r1's manifest states that layout:
+    # a v1 manifest would send every reader to the v1 package directory
+    # (REFERENCE_SOURCE_INVALID).
+    _as_layout(prod / "releases" / "r1", _MK[0])
     identity = sr.production_identity()
     build = tmp_path / "build"
     (build / "governance").mkdir(parents=True)
@@ -1240,12 +1245,13 @@ def test_release_preview_of_identical_trees_expects_nothing(ref, capsys, candida
 def test_release_preview_refuses_an_outgoing_tree_without_its_stated_package(ref, capsys):
     """A manifest stating a package its tree does not carry is a structural
     refusal naming both, before any role is read -- never an outgoing v0."""
-    _as_layout(ref.outgoing, _MK[0], stated=_OTHER_LAYOUT)
+    # The tree's code is under `_MK[0]` (os_organism); the manifest states the v1 layout.
+    _as_layout(ref.outgoing, _MK[0], stated=V1_LAYOUT.package)
     code, lines, result, text = _command(
         ["release-preview", "--outgoing-root", str(ref.outgoing), "--instance-dir", str(ref.instance)],
         _tree_specs(ref), capsys)
     assert (code, result["refused"]) == (cli_mod.RELEASE_REFUSED, "OUTGOING_LAYOUT_MISMATCH"), text
-    assert repr(_OTHER_LAYOUT) in result["detail"] and lines == []
+    assert repr(V1_LAYOUT.package) in result["detail"] and lines == []
 
 
 def test_release_preview_names_a_role_the_outgoing_package_lacks_as_introduced(ref, capsys):

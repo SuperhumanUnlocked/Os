@@ -33,6 +33,7 @@ from os_organism.EC.mainhost_lifecycle.win_process import (
     retire_pane,
     same_incarnation,
     send_ctrl_break,
+    signature_matches,
     stop_leaf,
     stop_with_command,
     terminate_if_same,
@@ -504,3 +505,10 @@ class TestStopCommand:
         assert 90 in live and 5 in live
         if runs:
             assert result.command_exit == code
+@pytest.mark.parametrize("package", ["os_organism", "Gepetto"])
+def test_signature_matches_a_module_of_either_package_layout(package):
+    """D-24 (BL-205): stop and adoption accept a service a release of either layout started."""
+    leaf = _inc(31, r"C:\Python\python.exe", rf"C:\venv\Scripts\python.exe -m {package}.M2.service", parent=20)
+    assert signature_matches(leaf, "-m os_organism.M2.service")
+    assert not signature_matches(leaf, "-m os_organism.EC.workerbee.http_adapter")
+    assert not signature_matches(leaf, "")

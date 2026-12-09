@@ -225,7 +225,7 @@ def _snapshot(tool):
 
 
 def _registered_tools():
-    tools = register_tools(FastMCP("Gepetto Access Service"), _SpyAdapter({}), channel_tools())
+    tools = register_tools(FastMCP("Os Access Service"), _SpyAdapter({}), channel_tools())
     return {t.name: t for t in tools}
 
 
@@ -287,7 +287,7 @@ def test_all_tools_match_canonical_baseline() -> None:
 def test_access_read_behavioral_parity_success_and_error(tool_name, calls_attr, cases) -> None:
     for response, kwargs, expected_calls in cases:
         spy = _SpyAdapter(response)
-        tools = register_tools(FastMCP("Gepetto Access Service"), spy, channel_tools())
+        tools = register_tools(FastMCP("Os Access Service"), spy, channel_tools())
         tool = {t.name: t for t in tools}[tool_name]
         assert tool.fn(**kwargs) == response
         assert getattr(spy, calls_attr) == expected_calls
@@ -301,7 +301,7 @@ class TestWriteApproveThroughSeam:
     the pending -> approve/execute cycle through the registered tool's fn."""
 
     def _registered(self, adapter):
-        tools = register_tools(FastMCP("Gepetto Access Service"), adapter, channel_tools())
+        tools = register_tools(FastMCP("Os Access Service"), adapter, channel_tools())
         return {t.name: t for t in tools}
 
     @patch("time.sleep")
@@ -412,7 +412,7 @@ def _regenerated_tools():
     compares against the same truth: the D6 title suppression is a property of
     the emitted schema, not of the dispatch wiring this helper bypasses.
     """
-    mcp = FastMCP("Gepetto Access Service")
+    mcp = FastMCP("Os Access Service")
     tools = [
         register_capability(mcp, cap, lambda **kw: {}, _catalog_meta(cap))
         for name, cap in MANIFEST.items()
@@ -727,7 +727,7 @@ def test_handler_runs_on_the_caller_thread() -> None:
 
     tools = {
         t.name: t
-        for t in register_tools(FastMCP("Gepetto Access Service"),
+        for t in register_tools(FastMCP("Os Access Service"),
                                 _ThreadRecordingAdapter(), channel_tools())
     }
     caller = threading.get_ident()

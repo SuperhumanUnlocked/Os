@@ -71,15 +71,15 @@ EXIT_DEGRADED_USABLE = 3
 _VERBS = ("start", "status", "stop", "restart")
 _RELEASE_VERBS = ("start", "restart")
 
-USAGE = """Gepetto Workbench lifecycle
+USAGE = """Os lifecycle
 
 usage:
-  gepetto start [--service <id>] [--release]     start the requested MainHost scope
-  gepetto status [--service <id>]                observe the requested MainHost scope
-  gepetto stop [--service <id>]                  stop the requested MainHost scope
-  gepetto restart [--service <id>] [--release]   verified stop then start
-  gepetto --help                                 show this message
-  gepetto lane-provision <args>                  build this dev lane's state (forwarded to
+  os start [--service <id>] [--release]          start the requested MainHost scope
+  os status [--service <id>]                     observe the requested MainHost scope
+  os stop [--service <id>]                       stop the requested MainHost scope
+  os restart [--service <id>] [--release]        verified stop then start
+  os --help                                      show this message
+  os lane-provision <args>                       build this dev lane's state (forwarded to
                                                  the persistence CLI; its exit code)
 
 Default scope is the six managed services: the five Workbench services and,
@@ -96,7 +96,7 @@ exit codes:
   1  FAILED            refused or failed lifecycle outcome; STATUS CONFLICT/UNKNOWN
   2  USAGE             the entry could not be used
 
-A failed START leaves whatever it already started running. Use gepetto stop
+A failed START leaves whatever it already started running. Use os stop
 to stop MainHost services. HelperHost Heavy lifecycle is a separate scope."""
 
 
@@ -377,7 +377,7 @@ def forward_lane_provision(args: Sequence[str], err: TextIO) -> int:
         completed = subprocess.run(argv, cwd=probes._code_root(), check=False)  # noqa: S603
     except (OSError, subprocess.SubprocessError) as exc:
         print(
-            f"gepetto: {LANE_PROVISION} could not start the persistence CLI: "
+            f"os: {LANE_PROVISION} could not start the persistence CLI: "
             f"{type(exc).__name__}: {exc}",
             file=err,
         )
@@ -390,15 +390,15 @@ def parse_argv(
 ) -> tuple[str | None, tuple[str, ...], bool, str | None]:
     """Split argv into (verb, scope, release, error). error set means usage failure."""
     if not args:
-        return None, (), False, "gepetto: no verb given."
+        return None, (), False, "os: no verb given."
     if args[0] == "--help":
         if len(args) != 1:
             extra = " ".join(args[1:])
-            return None, (), False, f"gepetto: '--help' takes no arguments (got: {extra})."
+            return None, (), False, f"os: '--help' takes no arguments (got: {extra})."
         return "--help", (), False, None
     verb = args[0]
     if verb not in _VERBS:
-        return None, (), False, f"gepetto: unknown verb '{verb}'."
+        return None, (), False, f"os: unknown verb '{verb}'."
     rest = list(args[1:])
     # One occurrence, anywhere after the verb, so it composes with --service;
     # a second one is left in `rest` and fails as an unexpected argument.
@@ -408,15 +408,15 @@ def parse_argv(
     if not rest:
         return verb, (), release, None
     if rest[0] == "--force":
-        return None, (), False, "gepetto: there is no --force."
+        return None, (), False, "os: there is no --force."
     if rest[0] != "--service":
         extra = " ".join(rest)
-        return None, (), False, f"gepetto: '{verb}' takes no arguments (got: {extra})."
+        return None, (), False, f"os: '{verb}' takes no arguments (got: {extra})."
     if len(rest) < 2 or not rest[1] or rest[1].startswith("-"):
-        return None, (), False, "gepetto: --service requires a service identity."
+        return None, (), False, "os: --service requires a service identity."
     if len(rest) > 2:
         extra = " ".join(rest[2:])
-        return None, (), False, f"gepetto: '{verb}' got unexpected arguments (got: {extra})."
+        return None, (), False, f"os: '{verb}' got unexpected arguments (got: {extra})."
     return verb, (rest[1],), release, None
 
 
@@ -497,7 +497,7 @@ def main(
             stop = f"release identity probe failed: {type(exc).__name__}: {exc}"
         if stop is not None:
             print(
-                "gepetto: boot stopped -- the release identity of this root "
+                "os: boot stopped -- the release identity of this root "
                 "could not be proven (R-3); nothing was locked, stopped or "
                 "spawned.",
                 file=err,
@@ -511,7 +511,7 @@ def main(
             stop = f"state root probe failed: {type(exc).__name__}: {exc}"
         if stop is not None:
             print(
-                "gepetto: boot stopped -- the active production release may not "
+                "os: boot stopped -- the active production release may not "
                 "use its configured state root (absent, or no valid marker of "
                 "its own; BL-203 F203-08); nothing was locked, stopped or "
                 "spawned.",

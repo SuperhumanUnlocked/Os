@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_GEPETTO = _REPO_ROOT / "os_organism"
+_OS_ORGANISM = _REPO_ROOT / "os_organism"
 
 _CLI_MODULE = "os_organism.persistence.cli"
 _PERSISTENCE_PKG = "os_organism.persistence"
@@ -33,12 +33,12 @@ _SEAM_SYMBOLS = frozenset({
 _EXCLUDED_PARTS = frozenset({"venv", ".venv", "Z_Archiv", "Spark", "__pycache__"})
 
 # The one production module allowed to import the CLI (it IS the CLI entry).
-_ALLOWED_CLI_IMPORTER = _GEPETTO / "persistence" / "__main__.py"
+_ALLOWED_CLI_IMPORTER = _OS_ORGANISM / "persistence" / "__main__.py"
 
 
 def _iter_py_files() -> list[Path]:
     return [
-        p for p in _GEPETTO.rglob("*.py")
+        p for p in _OS_ORGANISM.rglob("*.py")
         if not (_EXCLUDED_PARTS & set(p.parts))
     ]
 

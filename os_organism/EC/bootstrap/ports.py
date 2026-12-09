@@ -17,6 +17,7 @@ that way until a bounded usability proof turns it into `FREE` or
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -78,14 +79,37 @@ def _normalise(text: str) -> str:
     return text.replace("\\", "/").casefold()
 
 
+# D-24 (BL-205): the package of a declared module is `os_organism` since M2, but
+# a service a `Gepetto`-layout release started is still the same service. Only
+# the package token of a module name (`-m <package>.<module>`) has two spellings;
+# everything else in the signature, and every root and process identity check,
+# is unchanged. Compared after `_normalise`, so the tokens are case-folded.
+_PACKAGE_TOKEN = re.compile(r"(?<![\w.])(os_organism|gepetto)\.(?=\w)")
+_OTHER_PACKAGE = {"os_organism": "gepetto", "gepetto": "os_organism"}
+
+
+def signature_needles(signature: str) -> tuple[str, ...]:
+    """The normalised needles one declared signature matches with (D-24).
+
+    The signature itself, plus its spelling under the other package layout when
+    it names a module of the package. Empty for an empty signature.
+    """
+    needle = _normalise(signature)
+    if not needle:
+        return ()
+    other = _PACKAGE_TOKEN.sub(lambda m: _OTHER_PACKAGE[m.group(1)] + ".", needle)
+    return (needle,) if other == needle else (needle, other)
+
+
 def _matches(process: ProcessObservation, signature: str) -> bool:
     """True if ``signature`` appears anywhere in the process's ancestry chain.
 
     Tree-aware by construction (F4): the socket owner is the trampoline's child
-    and may carry the signature itself, on its parent, or on both.
+    and may carry the signature itself, on its parent, or on both. Either
+    package spelling of a module signature matches (D-24).
     """
-    needle = _normalise(signature)
-    return any(needle in _normalise(line) for line in process.chain())
+    needles = signature_needles(signature)
+    return any(needle in _normalise(line) for line in process.chain() for needle in needles)
 
 
 def classify_port(

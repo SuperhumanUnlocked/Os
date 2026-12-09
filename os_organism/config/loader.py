@@ -566,7 +566,7 @@ def print_resolved_config(config: RuntimeConfig | Mapping[str, Any] | None = Non
 
     header = (
         "=" * 60 + "\n"
-        "Gepetto Workbench — Resolved Configuration\n"
+        "Os — Resolved Configuration\n"
         "=" * 60
     )
     body = _format_dict(config)

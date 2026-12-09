@@ -344,9 +344,9 @@ class TestSingleTrackedPlace:
 # One row per AC6(a) failure branch: what the sandbox lacks, and the text the
 # refusal must carry (`{name}` is the wrapper's name).
 _ENTRY_CHECK_BRANCHES = [
-    pytest.param(False, None, ("{name}: cannot resolve the Gepetto repository root", "pyproject.toml", "{entry}"),
+    pytest.param(False, None, ("{name}: cannot resolve the Os repository root", "pyproject.toml", "{entry}"),
                  id="missing-root-marker"),
-    pytest.param(True, None, ("{name}: the Gepetto interpreter is missing", INTERPRETER_FRAGMENT),
+    pytest.param(True, None, ("{name}: the Os interpreter is missing", INTERPRETER_FRAGMENT),
                  id="missing-interpreter"),
     # `if exist` answers yes for a directory; "executable" means a file.
     pytest.param(True, "directory", ("is a directory, not an executable",), id="interpreter-is-a-directory"),
@@ -391,7 +391,7 @@ class TestEntryCheckFailureModes:
             result = via_cmd(link / wrapper.relative_to(REPO_ROOT))
         finally:
             os.rmdir(link)  # the junction only, never the sandbox behind it
-        refused = f"{name}: the Gepetto interpreter path is a directory" in result.stderr
+        refused = f"{name}: the Os interpreter path is a directory" in result.stderr
         assert refused is (interpreter == "directory"), result.stderr
         if interpreter == "file":
             # Past every AC6(a) check: the fake interpreter itself is what fails.
@@ -526,7 +526,7 @@ class TestShellMatrix:
         target = sandbox(wrapper, root_marker=True, interpreter=None)
         result = invoke(target)
         assert result.returncode == ENTRY_CHECK_EXIT
-        assert f"{name}: the Gepetto interpreter is missing" in result.stderr
+        assert f"{name}: the Os interpreter is missing" in result.stderr
 
     @pytest.mark.parametrize("invoke", SHELLS)
     @pytest.mark.parametrize("address", MCP_ADDRESSES)
@@ -665,8 +665,8 @@ class TestOperatorWrapperReachesTheInterpreter:
     @requires_local_interpreter
     def test_ac6a_passes_against_the_real_repository(self):
         result = via_cmd(OPERATOR_ENTRY, "--help")
-        assert "cannot resolve the Gepetto repository root" not in result.stderr
-        assert "the Gepetto interpreter is missing" not in result.stderr
+        assert "cannot resolve the Os repository root" not in result.stderr
+        assert "the Os interpreter is missing" not in result.stderr
         assert result.returncode != ENTRY_CHECK_EXIT
 
     # Only `--help`-class argv is compared: calls the entry answers by printing

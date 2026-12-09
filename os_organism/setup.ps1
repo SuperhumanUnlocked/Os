@@ -33,7 +33,7 @@ if (-not (Test-Path $MarkerFile)) {
 
 Write-Host ""
 Write-Host "========================================" -ForegroundColor Cyan
-Write-Host "  Gepetto Workbench Setup v2.0" -ForegroundColor Cyan
+Write-Host "  Os Setup v2.0" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "  BundleRoot: $BundleRoot" -ForegroundColor Gray

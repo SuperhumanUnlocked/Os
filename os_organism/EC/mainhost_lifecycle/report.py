@@ -14,7 +14,7 @@ def render_operation(result: OperationResult) -> str:
         headline += f"({result.cause})"
     lines: list[str] = [
         "=" * _WIDTH,
-        f" Gepetto Workbench -- {headline}",
+        f" Os -- {headline}",
         "=" * _WIDTH,
         result.detail or "",
         "",

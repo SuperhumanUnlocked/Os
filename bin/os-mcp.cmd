@@ -83,7 +83,7 @@ for %%V in (WALK LINKED DEPTH ATTR UP LINK_PATH RESOLVER BIN) do set "OS_ORGANIS
 
 rem AC6(a).1 -- repo root resolvable.
 if not exist "%OS_ORGANISM_REPO%\pyproject.toml" (
-    >&2 echo %OS_ENTRY%: cannot resolve the Gepetto repository root.
+    >&2 echo %OS_ENTRY%: cannot resolve the Os repository root.
     >&2 echo   expected root marker: "%OS_ORGANISM_REPO%\pyproject.toml"
     >&2 echo   resolved from entry: "%~f0"
     >&2 echo   the entry must stay at ^<release^>\bin\ -- moving or copying it
@@ -95,7 +95,7 @@ set "OS_ORGANISM_PYTHON=%OS_ORGANISM_REPO%\.venv\Scripts\python.exe"
 
 rem AC6(a).2 -- interpreter exists.
 if not exist "%OS_ORGANISM_PYTHON%" (
-    >&2 echo %OS_ENTRY%: the Gepetto interpreter is missing.
+    >&2 echo %OS_ENTRY%: the Os interpreter is missing.
     >&2 echo   expected: "%OS_ORGANISM_PYTHON%"
     >&2 echo   the environment is not provisioned; create it from the repository root
     >&2 echo   with the project's uv-managed provisioning before starting the adapter.
@@ -108,7 +108,7 @@ rem FILE reached through a junction, which refused every start through
 rem <ProdRoot>\current. %%~aI starts with "d" for a directory.
 for %%I in ("%OS_ORGANISM_PYTHON%") do set "OS_ORGANISM_PYTHON_ATTR=%%~aI"
 if /i "%OS_ORGANISM_PYTHON_ATTR:~0,1%"=="d" (
-    >&2 echo %OS_ENTRY%: the Gepetto interpreter path is a directory, not an executable.
+    >&2 echo %OS_ENTRY%: the Os interpreter path is a directory, not an executable.
     >&2 echo   expected an executable file at: "%OS_ORGANISM_PYTHON%"
     exit /b 2
 )

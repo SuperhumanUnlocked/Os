@@ -71,7 +71,7 @@ from . import reference as _reference
 MAX_DIFFERENCES = 64
 #: Versions named per direction in one ``versions`` difference.
 _MAX_VERSIONS_NAMED = 10
-_SCRATCH_PREFIX = "gepetto-dbguard-expected-"
+_SCRATCH_PREFIX = "os-organism-dbguard-expected-"
 
 #: The only tables the schema reader reads (the seam refuses every other).
 SCHEMA_TABLES: frozenset[str] = frozenset({

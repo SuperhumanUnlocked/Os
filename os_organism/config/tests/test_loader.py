@@ -247,7 +247,7 @@ class TestPrintResolvedConfig:
     def test_print_returns_string(self, bundle_root, clean_env, capsys):
         config = load_config(bundle_root=bundle_root)
         output = print_resolved_config(config)
-        assert "Gepetto Workbench" in output
+        assert "Os — Resolved Configuration" in output
         assert "access" in output
 
     def test_secrets_redacted(self, bundle_root, clean_env):

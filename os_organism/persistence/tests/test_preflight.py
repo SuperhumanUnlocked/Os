@@ -1126,7 +1126,7 @@ class TestMigrateUpProvisioning:
         captured = capsys.readouterr()
         assert text in captured.out + captured.err
         if store_at == 1 and not extra:
-            assert "pending migrations 002" in captured.err and "gepetto.cmd release" in captured.err
+            assert "pending migrations 002" in captured.err and "os.cmd release" in captured.err
         assert _entries(production_state) == before
 
     @pytest.mark.parametrize("granted", [False, True], ids=["no-authority", "migration-authority"])

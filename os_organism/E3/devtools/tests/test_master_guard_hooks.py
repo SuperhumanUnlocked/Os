@@ -38,7 +38,7 @@ class Repo:
         empty.write_text("", encoding="utf-8")
         self.env = {
             key: value for key, value in os.environ.items()
-            if not key.startswith(("GEPETTO_", "GIT_"))
+            if not key.startswith(("OS_DEVINFRA_", "GIT_"))
         }
         self.env.update(GIT_CONFIG_GLOBAL=str(empty), GIT_CONFIG_NOSYSTEM="1")
 
@@ -93,9 +93,9 @@ def test_a_direct_commit_on_master_is_refused(repo):
 
 def test_break_glass_without_a_reason_is_refused(repo):
     before = repo.head()
-    done = repo.commit("break-glass", env={"GEPETTO_MASTER_GUARD": "break-glass"})
+    done = repo.commit("break-glass", env={"OS_DEVINFRA_MASTER_GUARD": "break-glass"})
     assert done.returncode != 0
-    assert "BLOCK: break-glass requires GEPETTO_MASTER_GUARD_REASON" in done.stderr
+    assert "BLOCK: break-glass requires OS_DEVINFRA_MASTER_GUARD_REASON" in done.stderr
     assert repo.head() == before
     assert repo.audit_lines() == []
 
@@ -103,8 +103,8 @@ def test_break_glass_without_a_reason_is_refused(repo):
 def test_break_glass_with_a_reason_commits_and_leaves_one_audit_line(repo):
     before = repo.head()
     done = repo.commit("break-glass", env={
-        "GEPETTO_MASTER_GUARD": "break-glass",
-        "GEPETTO_MASTER_GUARD_REASON": "incident\t42\nescalated",
+        "OS_DEVINFRA_MASTER_GUARD": "break-glass",
+        "OS_DEVINFRA_MASTER_GUARD_REASON": "incident\t42\nescalated",
     })
     assert done.returncode == 0, done.stderr
     assert repo.head() != before

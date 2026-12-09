@@ -801,7 +801,7 @@ class TestProductionPredicate:
         _set_ambient(tmp_path / "state")
         assert sr.is_production_root(root=root) is False
 
-    def test_a_forged_gepetto_root_at_a_manifest_dir_grants_nothing(
+    def test_a_forged_os_organism_root_at_a_manifest_dir_grants_nothing(
         self, tmp_path, monkeypatch
     ):
         """ENV never grants authority: OS_ORGANISM_ROOT may point the config loader
@@ -887,29 +887,29 @@ class TestStorePathOracle:
         {"tests", "venv", ".venv", "Z_Archiv", "Spark", "__pycache__"})
 
     def _production_files(self):
-        gepetto = Path(__file__).resolve().parents[2]
-        for path in sorted(gepetto.rglob("*.py")):
+        package_dir = Path(__file__).resolve().parents[2]
+        for path in sorted(package_dir.rglob("*.py")):
             if self._EXCLUDED_PARTS & set(path.parts):
                 continue
             if path.name.startswith("test_") or path.name == "conftest.py":
                 continue
-            if path == gepetto / "persistence" / "db_registry.py":
+            if path == package_dir / "persistence" / "db_registry.py":
                 continue                                # the one allowed holder
-            if path == gepetto / "persistence" / "store_generation.py":
+            if path == package_dir / "persistence" / "store_generation.py":
                 # The base-store list names the payload directory to REFUSE it;
                 # its agreement with db_registry is pinned in TestBaseStoreNames.
                 continue
-            yield gepetto, path
+            yield package_dir, path
 
     def test_only_the_registry_constructs_store_paths(self):
         offenders = []
-        for gepetto, path in self._production_files():
+        for package_dir, path in self._production_files():
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if (isinstance(node, ast.Constant) and isinstance(node.value, str)
                         and self._NAMES.fullmatch(node.value)):
                     offenders.append(
-                        f"{path.relative_to(gepetto).as_posix()}:{node.lineno} "
+                        f"{path.relative_to(package_dir).as_posix()}:{node.lineno} "
                         f"{node.value!r}")
         assert offenders == [], offenders
 
@@ -992,8 +992,8 @@ class TestProductiveMarker:
         reader (kept local to add no import edge; its classification is
         pinned to `productive_marker` in `test_assessment_db.py`)."""
         holders = [
-            path.relative_to(gepetto).as_posix()
-            for gepetto, path in TestStorePathOracle()._production_files()
+            path.relative_to(package_dir).as_posix()
+            for package_dir, path in TestStorePathOracle()._production_files()
             if "PRODUCTIVE_MARKER_NAME" in (text := path.read_text(encoding="utf-8"))
             or "gepetto-productive-state-root" in text
         ]

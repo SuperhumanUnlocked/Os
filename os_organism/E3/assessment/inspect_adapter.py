@@ -568,7 +568,7 @@ class DisposableRepository:
         #: One entry per tool call: `{tool, path, result, cause}` (WO-1-F1b containment log).
         self.call_log: list[dict[str, Any]] = []
         self.calls = self.writes = 0
-        self._temporary = tempfile.TemporaryDirectory(prefix="gepetto-ap2-")
+        self._temporary = tempfile.TemporaryDirectory(prefix="os-organism-ap2-")
         self.root = Path(self._temporary.name)
         self.workspace = self.root / "workspace"
         self.workspace.mkdir()

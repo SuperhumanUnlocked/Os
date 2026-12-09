@@ -185,7 +185,7 @@ class TestStartVerb:
         """M2: the operation report surfaces on the console, not only in the log."""
         code, out, err, _ = run("start", campaign=lambda: report(CampaignVerdict.READY))
         assert code == 0
-        assert "Gepetto Workbench" in out
+        assert " Os -- " in out
         assert "START" in out
         assert "SUCCESS" in out
         assert err == ""

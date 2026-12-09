@@ -261,7 +261,7 @@ def create_app() -> FastAPI:
     config = get_config()
 
     app = FastAPI(
-        title="Gepetto Router Service",
+        title="Os Router Service",
         description="Platform-independent LLM routing service with Heavy Slot support",
         version="2.9.2.1-dev",
         lifespan=lifespan,
@@ -292,7 +292,7 @@ def create_app() -> FastAPI:
 
         return {
             "status": "ok",
-            "service": "gepetto-router",
+            "service": "os-router",
             "version": "2.9.2.1-dev",
             "config": {
                 "backends": len(config.backends),

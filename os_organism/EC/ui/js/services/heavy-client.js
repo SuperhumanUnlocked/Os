@@ -1,7 +1,7 @@
 // ESM (BL-185 AP-4c-1): the former window.OS_ORGANISM_CONFIG read is `options.config`.
-import { GepettoApiClient } from './api-client.js';
+import { OsApiClient } from './api-client.js';
 
-export class HeavyClient extends GepettoApiClient {
+export class HeavyClient extends OsApiClient {
   /**
    * @param {{config?: object}} [options] - `config` is what was
    *   `window.OS_ORGANISM_CONFIG`. Absent (or no field) = today's defaults:

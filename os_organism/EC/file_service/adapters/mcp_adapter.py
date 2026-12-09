@@ -1127,7 +1127,7 @@ def build_mcp_server(adapter: MCPAdapter) -> FastMCP:
     returns, so the registered tools and their schema cannot differ between
     transports.
     """
-    mcp = FastMCP("Gepetto Access Service")
+    mcp = FastMCP("Os Access Service")
     projected = adapter.projected_tools()
     register_tools(mcp, adapter, projected)
     _logger.info(

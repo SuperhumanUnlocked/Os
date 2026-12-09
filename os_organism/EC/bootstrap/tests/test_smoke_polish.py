@@ -214,7 +214,7 @@ class TestBrowserParity:
 
         class Recorder(io.StringIO):
             def write(self, text):
-                if "Gepetto Workbench" in text:
+                if " Os " in text:
                     events.append("report")
                 return super().write(text)
 
@@ -372,7 +372,7 @@ class TestProgressVisibility:
         text = out.getvalue()
         assert "[*] reading configuration" in text
         assert "[*] running preflight checks" in text
-        assert text.index("[*] reading configuration") < text.index("Gepetto Workbench")
+        assert text.index("[*] reading configuration") < text.index(" Os ")
 
     def test_a_campaign_seam_that_takes_no_recorder_still_works(self):
         """The arity check must not run the campaign twice."""

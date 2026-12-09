@@ -295,7 +295,7 @@ def classify(
 
     if None in held:
         return not_diagnosed("whether a process holds the store cannot be established")
-    with tempfile.TemporaryDirectory(prefix="gepetto-diagnose-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="os-organism-diagnose-") as tmp:
         copy, why = _copy_at_rest(db_path, Path(tmp).resolve())
         if copy is None:
             return not_diagnosed(why)

@@ -62,9 +62,9 @@ class TestArgvResolutionLive:
         """Non-vacuity for the resolution above: an empty PATH resolves nothing,
         so the success next door is the shim being found and not a fallback."""
         monkeypatch.setenv("PATH", str(tmp_path))
-        spawned, text, _code = probes.run_argv(["gepetto-probe-shim"])
+        spawned, text, _code = probes.run_argv(["os-organism-probe-shim"])
         assert spawned is False
-        assert "gepetto-probe-shim" in text
+        assert "os-organism-probe-shim" in text
 
 
 class TestChildEnvelope:

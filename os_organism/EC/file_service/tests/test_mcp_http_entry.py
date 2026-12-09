@@ -688,7 +688,7 @@ def test_app_shape_over_the_wire(world: World, monkeypatch, capture_logs) -> Non
     assert init.status_code == 200
     assert init.headers["content-type"].startswith("application/json")
     assert "mcp-session-id" not in init.headers
-    assert init.json()["result"]["serverInfo"]["name"] == "Gepetto Access Service"
+    assert init.json()["result"]["serverInfo"]["name"] == "Os Access Service"
 
     assert listed.status_code == 200
     names = {t["name"] for t in listed.json()["result"]["tools"]}

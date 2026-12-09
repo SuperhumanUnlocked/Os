@@ -96,7 +96,7 @@ $CaddyPort   = $Config.services.caddy.port
 
 Write-Host ""
 Write-Host "========================================" -ForegroundColor Cyan
-Write-Host "  Gepetto Workbench Smoke Test" -ForegroundColor Cyan
+Write-Host "  Os Smoke Test" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "  BundleRoot:  $BundleRoot" -ForegroundColor Gray

@@ -213,7 +213,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Gepetto S5 Worker Bee",
+    title="Os S5 Worker Bee",
     version="0.1.0",
     lifespan=lifespan,
 )

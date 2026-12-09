@@ -1,6 +1,6 @@
 // ESM (BL-185 AP-4c-1): the former window.OS_ORGANISM_CONFIG reads are
 // `options.config`, REQUIRED as before (no default; absent = TypeError).
-import { GepettoApiClient } from './api-client.js';
+import { OsApiClient } from './api-client.js';
 
 /**
  * Structured error for the per-client workspace_root apply path.
@@ -43,7 +43,7 @@ export class PendingOperationError extends Error {
  */
 const OBSERVER_ACTION_STATUSES = Object.freeze([200, 403, 409, 503, 500]);
 
-export class AccessClient extends GepettoApiClient {
+export class AccessClient extends OsApiClient {
   /**
    * @param {{config: object}} options - `config` is what was
    *   `window.OS_ORGANISM_CONFIG`; required, exactly as before (a missing one

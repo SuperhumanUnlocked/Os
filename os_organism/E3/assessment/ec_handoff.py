@@ -230,7 +230,7 @@ def _ec(registry: Path, governance: Path, *args: str, python: str,
         return subprocess.run([python, "-m", EC_REGISTRY_CLI, *arguments],
                               capture_output=True, text=True, encoding="utf-8", env=environment,
                               cwd=_REPO_ROOT, check=False)
-    with tempfile.TemporaryDirectory(prefix="gepetto-ec-child-") as neutral:
+    with tempfile.TemporaryDirectory(prefix="os-organism-ec-child-") as neutral:
         done = subprocess.run(assessment_db.bound_child_argv(python, source_root, EC_REGISTRY_CLI, *arguments),
                               capture_output=True, text=True, encoding="utf-8", env=environment,
                               cwd=neutral, check=False)
@@ -347,7 +347,7 @@ def plan_projection(
     registry = _require(registry, HandoffFailure.REGISTRY_MISSING, "Registry")
     governance = _require(governance, HandoffFailure.GOVERNANCE_MISSING, "governance")
     profile_id = payload["runtime_profile_id"]
-    with tempfile.TemporaryDirectory(prefix="gepetto-handoff-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="os-organism-handoff-") as scratch:
         directory = Path(scratch)
         consistent = source_root is not None
         registry_copy = _copy_db(registry, directory / "registry", consistent=consistent)
@@ -435,7 +435,7 @@ def plan_handoff(
     source_root: Path | None = None,
 ) -> HandoffPlan:
     """Decide CREATE / UPDATE / UNCHANGED with EC's own checks. Opens no live database for writing."""
-    with tempfile.TemporaryDirectory(prefix="gepetto-handoff-store-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="os-organism-handoff-store-") as scratch:
         store = _copy_db(Path(db_path), Path(scratch), consistent=source_root is not None)
         ruling = assessment_db.read_ruling(store, ruling_identity)
         if ruling is None:
@@ -491,7 +491,7 @@ def handoff(
         db_path, ruling_identity=ruling_identity, runtime_profile_id=plan.payload["runtime_profile_id"],
         profile_revision=plan.profile_revision, action=plan.action.value, handed_off_at=stamp)
     registry, governance = Path(registry), Path(governance)
-    with tempfile.TemporaryDirectory(prefix="gepetto-handoff-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="os-organism-handoff-") as scratch:
         directory = Path(scratch)
         if plan.action is HandoffAction.CREATE:
             done = _ec(registry, governance, "intake", str(_write(directory, "intake.json", plan.request)),

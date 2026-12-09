@@ -177,7 +177,7 @@ class TestLivingServices:
         assert "Access:8100" in text
         assert STOP_HINT in text
         assert "NOT torn down" in text
-        assert "gepetto stop" in text
+        assert "os stop" in text
         assert "pane windows" not in text
 
     def test_the_report_distinguishes_started_here_from_already_running(self):

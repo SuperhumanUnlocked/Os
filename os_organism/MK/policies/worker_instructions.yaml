@@ -28,7 +28,7 @@ worker_instructions:
     EXECUTION: Obtain the evidence the task needs and no more. Stop when the answer is complete.
 
   codebase_overview: |
-    Application code sits in a Gepetto package: EC (execution: file_service, router,
+    Application code sits in the os_organism package: EC (execution: file_service, router,
     workerbee, ui, caddy), M2 (governance), MK/policies (policy YAML), contracts,
     config, E3. Tests sit beside their module as
     tests/test_{name}.py.
@@ -39,7 +39,7 @@ worker_instructions:
 
     Worker flow: UI > Caddy > M2 /execute > S5 /run > vLLM + S1 tools.
 
-    Where topics live inside the Gepetto package:
+    Where topics live inside the os_organism package:
     - Governance: MK/policies, then M2/policy
     - Worker loop: EC/workerbee/worker_loop.py
     - File tools: EC/file_service (domain in file_ops, HTTP in adapters)

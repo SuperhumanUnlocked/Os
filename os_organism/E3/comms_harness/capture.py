@@ -166,7 +166,7 @@ def build_mcp_server() -> list[Tool]:
     the only synchronous view FastMCP supports of its own registration -- and
     it is exactly what the projection functions consume.
     """
-    return register_tools(FastMCP("Gepetto Access Service"), _StubAdapter(), channel_tools())
+    return register_tools(FastMCP("Os Access Service"), _StubAdapter(), channel_tools())
 
 
 class _StubAdapter:

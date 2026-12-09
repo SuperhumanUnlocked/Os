@@ -93,7 +93,7 @@ def _route_inventory(router) -> set[tuple[str, str]]:
 
 
 def _registered_mcp_tools() -> set[str]:
-    tools = register_tools(FastMCP("Gepetto Access Service"), _AdapterStub(), channel_tools())
+    tools = register_tools(FastMCP("Os Access Service"), _AdapterStub(), channel_tools())
     return {tool.name for tool in tools}
 
 

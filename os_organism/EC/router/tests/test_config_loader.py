@@ -40,10 +40,10 @@ def clean_env(monkeypatch, tmp_path):
     # The loader now sources runtime.port / the Access CORS origin from the
     # Gepetto config layer; pin it to a bundle carrying the committed defaults
     # so these tests never depend on the machine's runtime.local.json.
-    monkeypatch.setenv("OS_ORGANISM_ROOT", str(_gepetto_bundle(tmp_path)))
+    monkeypatch.setenv("OS_ORGANISM_ROOT", str(_os_organism_bundle(tmp_path)))
 
 
-def _gepetto_bundle(
+def _os_organism_bundle(
     tmp_path,
     router_port=8000,
     router_host="127.0.0.1",
@@ -185,7 +185,7 @@ def test_runtime_target_projects_backend(
 ):
     monkeypatch.setenv(
         "OS_ORGANISM_ROOT",
-        str(_gepetto_bundle(tmp_path, runtime_target_host="10.20.30.40")),
+        str(_os_organism_bundle(tmp_path, runtime_target_host="10.20.30.40")),
     )
 
     config = load_config(spark_config_path)
@@ -270,13 +270,13 @@ def test_unreachable_config_layer_is_a_named_failure(tmp_path, clean_env, monkey
 @pytest.mark.parametrize(
     ("local_port", "env_port", "expected"),
     [(9002, None, 9002), (None, "9003", 9003)],
-    ids=["local_override_moves_router_port", "gepetto_env_override_moves_router_port"],
+    ids=["local_override_moves_router_port", "os_organism_env_override_moves_router_port"],
 )
 def test_local_override_moves_router_port(
     tmp_path, clean_env, monkeypatch, local_port, env_port, expected
 ):
     if local_port is not None:
-        bundle = _gepetto_bundle(tmp_path)
+        bundle = _os_organism_bundle(tmp_path)
         (bundle / "config" / "runtime.local.json").write_text(
             json.dumps({"services": {"router": {"port": local_port}}}),
             encoding="utf-8",
@@ -290,8 +290,8 @@ def test_local_override_moves_router_port(
 
 
 @pytest.mark.os_organism_proof("cross.runtime_config_surface.wiring.router")
-def test_router_bind_host_comes_from_gepetto_config(tmp_path, clean_env, monkeypatch):
-    monkeypatch.setenv("OS_ORGANISM_ROOT", str(_gepetto_bundle(tmp_path)))
+def test_router_bind_host_comes_from_os_organism_config(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("OS_ORGANISM_ROOT", str(_os_organism_bundle(tmp_path)))
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
     assert load_config(str(yaml_file)).runtime.host == "127.0.0.1"
@@ -301,7 +301,7 @@ def test_router_direct_entry_rejects_non_loopback_host(tmp_path, clean_env, monk
     """BL-160 AC5: the Router entry reaches the typed MainHost validation."""
     monkeypatch.setenv(
         "OS_ORGANISM_ROOT",
-        str(_gepetto_bundle(tmp_path, router_host="0.0.0.0")),
+        str(_os_organism_bundle(tmp_path, router_host="0.0.0.0")),
     )
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
@@ -316,7 +316,7 @@ def test_router_direct_entry_rejects_non_loopback_host(tmp_path, clean_env, monk
 def test_cors_origin_derived_from_access_service(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv(
         "OS_ORGANISM_ROOT",
-        str(_gepetto_bundle(tmp_path, access_host="10.0.0.5", access_port=9100)),
+        str(_os_organism_bundle(tmp_path, access_host="10.0.0.5", access_port=9100)),
     )
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))

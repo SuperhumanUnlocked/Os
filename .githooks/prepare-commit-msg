@@ -4,31 +4,31 @@
 # D12 self-test: prove this hook loads and that its master guard is wired, then
 # leave before any policy branch or audit write. Never skipped on state -- the
 # report has the same shape whether or not the guard would engage here.
-if [ "${GEPETTO_HOOK_SELFTEST:-}" = 1 ]; then
+if [ "${OS_DEVINFRA_HOOK_SELFTEST:-}" = 1 ]; then
     selftest_branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || selftest_branch=
-    echo "GEPETTO_HOOK_SELFTEST ok hook=prepare-commit-msg guard=refs/heads/master branch=${selftest_branch:-<detached>}"
+    echo "OS_DEVINFRA_HOOK_SELFTEST ok hook=prepare-commit-msg guard=refs/heads/master branch=${selftest_branch:-<detached>}"
     exit 0
 fi
 
 audit_break_glass() {
     common=$(git rev-parse --git-common-dir 2>/dev/null) || common=.git
     case "$common" in /*|[A-Za-z]:/*) ;; *) common="$(pwd)/$common" ;; esac
-    reason=$(printf %s "$GEPETTO_MASTER_GUARD_REASON" | tr '\r\n\t' '   ')
+    reason=$(printf %s "$OS_DEVINFRA_MASTER_GUARD_REASON" | tr '\r\n\t' '   ')
     printf '%s\thook=prepare-commit-msg\treason=%s\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$reason" \
         >>"$common/gepetto-master-guard.audit.log" 2>/dev/null || {
         echo 'BLOCK: break-glass audit trace could not be written' >&2; exit 1;
     }
     echo '*** WARNING: GEPETTO MASTER GUARD BREAK-GLASS ACTIVE ***' >&2
-    echo "Reason: $GEPETTO_MASTER_GUARD_REASON" >&2
+    echo "Reason: $OS_DEVINFRA_MASTER_GUARD_REASON" >&2
 }
 
 branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || exit 0
 [ "$branch" = master ] || exit 0
 
-if [ "${GEPETTO_MASTER_GUARD:-}" = break-glass ]; then
-    [ -n "${GEPETTO_MASTER_GUARD_REASON:-}" ] || {
-        echo 'BLOCK: break-glass requires GEPETTO_MASTER_GUARD_REASON' >&2; exit 1;
+if [ "${OS_DEVINFRA_MASTER_GUARD:-}" = break-glass ]; then
+    [ -n "${OS_DEVINFRA_MASTER_GUARD_REASON:-}" ] || {
+        echo 'BLOCK: break-glass requires OS_DEVINFRA_MASTER_GUARD_REASON' >&2; exit 1;
     }
     audit_break_glass
     exit 0

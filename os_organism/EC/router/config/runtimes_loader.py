@@ -115,8 +115,8 @@ def load_from_registry(
     """
     if runtime_config is None:
         try:
-            from os_organism.config.loader import load_config as load_gepetto_config
-            runtime_config = load_gepetto_config()
+            from os_organism.config.loader import load_config as load_os_organism_config
+            runtime_config = load_os_organism_config()
         except Exception as e:
             raise ConfigurationError(f"Cannot load runtime.json: {e}") from e
 

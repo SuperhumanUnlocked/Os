@@ -341,7 +341,7 @@ _LANE_OUTCOMES = [
     pytest.param(_own_complete, "machine", (*_RESET, *_DRY), 1, 0, "out",
                  ("lane-provision | RESET-PLAN | lane=", "lane-provision | KEEP | access, assessment",
                   "lane-provision | DROPPED | clients | none",
-                  "lane-provision | NOTE | stop this lane first (gepetto stop)",
+                  "lane-provision | NOTE | stop this lane first (os stop)",
                   "lane-provision | DRY-RUN | nothing written"), True, id="reset-dry-run"),
     # Under capture nothing can be typed: the reset is cancelled before any change.
     pytest.param(_own_complete, "machine", _RESET, 1, 1, "err",

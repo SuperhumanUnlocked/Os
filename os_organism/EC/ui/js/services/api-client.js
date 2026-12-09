@@ -1,6 +1,6 @@
 // ESM (BL-185 AP-4c-1). Uses the host's standard `fetch` and `console`, looked
 // up at call time exactly as before; no window/DOM global.
-export class GepettoApiClient {
+export class OsApiClient {
   constructor(baseUrl, clientId) {
     this.baseUrl = baseUrl;
     this.clientId = clientId;

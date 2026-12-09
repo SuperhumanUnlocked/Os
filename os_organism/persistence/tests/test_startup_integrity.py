@@ -224,7 +224,7 @@ def test_a_store_whose_integrity_check_raises_keeps_its_wal(tmp_path, copies):
     before = _tree(tmp_path)
     r = _classify(db)
     assert r.failure_class == "file_header_corruption" and r.db_path == db
-    assert "gepetto-diagnose-" not in r.detail
+    assert "os-organism-diagnose-" not in r.detail
     assert _tree(tmp_path) == before and copies == ["x.db", "x.db-wal"]
 
 

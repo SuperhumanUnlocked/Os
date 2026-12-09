@@ -82,7 +82,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Gepetto Access Service HTTP API",
+    title="Os Access Service HTTP API",
     version="1.0.0",
     lifespan=lifespan
 )
@@ -191,7 +191,7 @@ async def health(request: Request):
     )
     payload = {
         "status": "healthy",
-        "service": "Gepetto Access Service",
+        "service": "Os Access Service",
         "version": "1.0.0",
         # Constant by construction: this handler only answers when the HTTP
         # adapter is serving. Previously read from service.yaml http.enabled,
@@ -260,7 +260,7 @@ def create_app(
     
     # Create app WITHOUT lifespan (state set synchronously below)
     new_app = FastAPI(
-        title="Gepetto Access Service HTTP API",
+        title="Os Access Service HTTP API",
         version="1.0.0"
     )
     

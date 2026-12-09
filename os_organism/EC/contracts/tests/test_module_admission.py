@@ -80,7 +80,7 @@ from os_organism.MK.governance.tooling import GovernanceTooling
 CLIENT = "internal_2"  # the Worker's client: one slot for all three channels
 TOOL = "run_tests"
 HOLDER = "external_3"  # a bare second row for the reference query
-REPO_GEPETTO = Path(__file__).resolve().parents[3]
+REPO_OS_ORGANISM = Path(__file__).resolve().parents[3]
 
 # The fixture's declaration, in the catalog's own entry shape -- it lives in a
 # COPY of the catalog only.
@@ -564,15 +564,15 @@ def test_f_production_declares_registers_and_imports_nothing_of_it() -> None:
     assert ACTION not in production.actions()
 
     offenders = []
-    for path in REPO_GEPETTO.rglob("*.py"):
-        parts = set(path.relative_to(REPO_GEPETTO).parts)
+    for path in REPO_OS_ORGANISM.rglob("*.py"):
+        parts = set(path.relative_to(REPO_OS_ORGANISM).parts)
         if "tests" in parts or ".venv" in parts or "__pycache__" in parts:
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if "run_tests_executor" in text or "RunTestsExecutor" in text:
             offenders.append(str(path))
     assert offenders == []
-    contracts_init = (REPO_GEPETTO / "EC" / "contracts" / "__init__.py").read_text(encoding="utf-8")
+    contracts_init = (REPO_OS_ORGANISM / "EC" / "contracts" / "__init__.py").read_text(encoding="utf-8")
     assert contracts_init.strip() == ""
 
 

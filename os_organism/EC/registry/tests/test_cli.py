@@ -209,8 +209,8 @@ class TestListShow:
         marker = {
             "port": 8123,
             "kv_cache_budget_default": 0.77,
-            "container_name": "gepetto-show-probe",
-            "start_script": "gepetto-show-probe_start.sh",
+            "container_name": "os-organism-show-probe",
+            "start_script": "os-organism-show-probe_start.sh",
             "stop_script": "vllm_stop.sh",
         }
         assert set(marker) == set(PROVISIONABLE_FIELDS), (

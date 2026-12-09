@@ -97,7 +97,7 @@ class TestMCPProjectionAtSpawn:
     @staticmethod
     def _spawn(adapter):
         """What `main()` does at process start: project, then register."""
-        tools = register_tools(FastMCP("Gepetto Access Service"), adapter,
+        tools = register_tools(FastMCP("Os Access Service"), adapter,
                                adapter.projected_tools())
         return {t.name: t for t in tools}
 
@@ -232,7 +232,7 @@ class TestMCPMainEntry:
             assert projected == channel_tools()
         else:
             assert set(projected) == _MCP_READS | {'access_edit', 'access_poll'}
-        direct = register_tools(FastMCP("Gepetto Access Service"), adapter, projected)
+        direct = register_tools(FastMCP("Os Access Service"), adapter, projected)
         assert schema_fingerprint(served) == schema_fingerprint(direct)
         assert messages[-2:] == [
             f"MCP schema fingerprint: sha256={schema_fingerprint(direct)} "

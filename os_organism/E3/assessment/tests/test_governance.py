@@ -802,15 +802,15 @@ def test_file_content_with_a_host_like_path_passes_unredacted():
 
 
 @pytest.mark.parametrize("root,text,expected", [
-    ("C:\\Users\\op\\AppData\\Local\\Temp\\gepetto-ap2-x\\workspace",
+    ("C:\\Users\\op\\AppData\\Local\\Temp\\os-organism-ap2-x\\workspace",
      "escapes client_root: C:\\Users\\op\\AppData\\Local\\Temp\\etc\\hosts",
      "escapes client_root: <outside workspace>"),
-    ("C:\\Users\\op\\AppData\\Local\\Temp\\gepetto-ap2-x\\workspace",
-     "resolved C:\\workspace\\dispatch; in C:/Users/op/AppData/Local/Temp/gepetto-ap2-x/workspace/dispatch/a.py",
+    ("C:\\Users\\op\\AppData\\Local\\Temp\\os-organism-ap2-x\\workspace",
+     "resolved C:\\workspace\\dispatch; in C:/Users/op/AppData/Local/Temp/os-organism-ap2-x/workspace/dispatch/a.py",
      "resolved <outside workspace>; in /workspace/dispatch/a.py"),
-    ("/tmp/gepetto-ap2-x/workspace", "escapes client_root: /tmp/etc/hosts",
+    ("/tmp/os-organism-ap2-x/workspace", "escapes client_root: /tmp/etc/hosts",
      "escapes client_root: <outside workspace>"),
-    ("/tmp/gepetto-ap2-x/workspace", "read /tmp/gepetto-ap2-x/workspace/README.md, not /var/tmp/x or /tmpfoo",
+    ("/tmp/os-organism-ap2-x/workspace", "read /tmp/os-organism-ap2-x/workspace/README.md, not /var/tmp/x or /tmpfoo",
      "read /workspace/README.md, not /var/tmp/x or /tmpfoo"),
 ])
 @pytest.mark.tier_b
