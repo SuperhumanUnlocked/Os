@@ -227,7 +227,7 @@ def run_campaign(
 def crash_log_dir() -> Path:
     """Where a campaign whose config failed to load writes its log and lock.
 
-    ``%LOCALAPPDATA%\\os_organism\\log`` -- per-user and always writable, and never
+    ``%LOCALAPPDATA%\\Gepetto\\log`` -- per-user and always writable, and never
     inside the checkout (BL-162 GM-3): a release root is sealed, and a failed
     start must not be the one thing that still writes into it. Off Windows
     (no ``LOCALAPPDATA``) the system temp dir stands in. Absolute either way.

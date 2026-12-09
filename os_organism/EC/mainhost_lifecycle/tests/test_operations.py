@@ -567,7 +567,7 @@ def test_without_a_config_the_lock_dir_is_the_crash_log_dir(tmp_path, monkeypatc
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     lock_dir = MainHostOperations()._lock_dir(None)
-    assert lock_dir == crash_log_dir() == tmp_path.resolve() / "os_organism" / "log"
+    assert lock_dir == crash_log_dir() == tmp_path.resolve() / "Gepetto" / "log"
     checkout = Path(operations_mod.__file__).resolve().parents[3]
     assert checkout not in lock_dir.parents
 

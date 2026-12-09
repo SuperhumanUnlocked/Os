@@ -122,13 +122,13 @@ class TestLogsDirIsNeverRelative:
         """The exact smoke state: config `None`, bundle_root ``.
 
         This returned `var\\log` -- relative -- which is what put the lock under
-        the caller's CWD. Since BL-162 GM-3 it is `%LOCALAPPDATA%\\os_organism\\log`:
+        the caller's CWD. Since BL-162 GM-3 it is `%LOCALAPPDATA%\\Gepetto\\log`:
         absolute, writable, and never inside the checkout.
         """
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
         result = cli._logs_dir(None, "")
         assert result.is_absolute(), f"{result} is relative; the lock would follow the CWD"
-        assert result == tmp_path.resolve() / "os_organism" / "log"
+        assert result == tmp_path.resolve() / "Gepetto" / "log"
         assert BUNDLE_ROOT not in result.parents
 
     @pytest.mark.tier_b
@@ -155,7 +155,7 @@ class TestLogsDirIsNeverRelative:
 
         monkeypatch.delenv("LOCALAPPDATA", raising=False)
         assert cli.crash_log_dir() == (
-            Path(tempfile.gettempdir()) / "os_organism" / "log").resolve()
+            Path(tempfile.gettempdir()) / "Gepetto" / "log").resolve()
 
     @pytest.mark.tier_b
     def test_a_config_failure_names_the_fallback_path(self, tmp_path, monkeypatch):
