@@ -38,6 +38,6 @@ paths = ['''\.venv/''', '''tools/bin/''']
 description = "access_db_sha256 digest in the D0 preservation fixture is not a credential (F168-12)"
 condition = "AND"
 targetRules = ["generic-api-key"]
-paths = ['''(^|/)Gepetto/MK/governance/tests/fixtures/d0_preservation\.json$''']
+paths = ['''(^|/)os_organism/MK/governance/tests/fixtures/d0_preservation\.json$''']
 regexTarget = "line"
 regexes = ['''^\s*"access_db_sha256":\s*"[0-9a-f]{64}",?\s*$''']

@@ -518,7 +518,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gepetto-rust-seed"
+name = "os-rust-seed"
 version = "0.0.0"
 dependencies = [
  "anyhow",

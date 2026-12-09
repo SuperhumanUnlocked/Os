@@ -97,16 +97,24 @@ try:
     identity="sha256:"+hashlib.sha256(canonical(descriptor)).hexdigest()
     assert identity==binding["export_identity"], "RUN_BINDING_MISMATCH"
     assert (root/".gepetto-export.json").read_bytes()==canonical(descriptor|{"identity":identity}), "EXPORT_IDENTITY_MISMATCH"
+    # D-16 (BL-205): the package name is the one the verified revision carries: one of
+    # os_devinfra/ and gepetto_devinfra/ with __init__.py; anything else refuses.
+    found=sorted(n for n in ("os_devinfra","gepetto_devinfra") if n+"/__init__.py" in expected)
+    assert len(found)<2, "DEVINFRA_NAMESPACE_AMBIGUOUS: "+" and ".join(found)
+    assert found, "DEVINFRA_NAMESPACE_MISSING: neither os_devinfra nor gepetto_devinfra"
+    namespace=found[0]
     # Only verified bytes may execute the binary-store and common-state validator.
     sys.path.insert(0,str(root))
-    revisions=importlib.import_module("gepetto_devinfra.revisions")
+    revisions=importlib.import_module(namespace+".revisions")
     selected=revisions.selected_binding(sys.argv[2],require_run=True)
     assert pathlib.Path(selected["export"]).resolve()==root, "RUN_BINDING_MISMATCH"
-    print(root)
+    print(namespace+"|"+str(root))
 except Exception as error:
     print("BLOCK: RUN_BOUND_EXPORT_REFUSED: "+str(error),file=sys.stderr)
     raise SystemExit(2)
 ' "$common" "$repo_root") || return 1
+    devinfra_package=${devinfra_root%%|*}
+    devinfra_root=${devinfra_root#*|}
     case "$(uname -s 2>/dev/null)" in
         MINGW*|MSYS*|CYGWIN*)
             provider_path="$repo_root;$devinfra_root" ;;
@@ -116,12 +124,13 @@ except Exception as error:
     PYTHONPATH="$provider_path" "$canonical_python" -B -c '
 import importlib.machinery as m, pathlib, sys
 root=pathlib.Path(sys.argv[1]).resolve()
+package=sys.argv[2]
 locations=sys.path
-for name, relative in (("gepetto_devinfra", "gepetto_devinfra/__init__.py"), ("gepetto_devinfra.quality", "gepetto_devinfra/quality/__init__.py"), ("gepetto_devinfra.quality.integration", "gepetto_devinfra/quality/integration.py")):
+for name, relative in ((package, package+"/__init__.py"), (package+".quality", package+"/quality/__init__.py"), (package+".quality.integration", package+"/quality/integration.py")):
     spec=m.PathFinder.find_spec(name, locations)
     assert spec is not None and spec.origin and pathlib.Path(spec.origin).resolve()==root/relative
     locations=spec.submodule_search_locations
-' "$devinfra_root" >/dev/null 2>&1 || {
+' "$devinfra_root" "$devinfra_package" >/dev/null 2>&1 || {
         echo 'BLOCK: DEVINFRA_ORIGIN_MISMATCH: integration must resolve from run-bound export' >&2; return 1;
     }
 }
@@ -172,7 +181,7 @@ while read local_ref local_sha remote_ref remote_sha; do
         echo 'BLOCK: master push range contains a first-parent non-merge commit' >&2; exit 1;
     }
     resolve_devinfra_root || exit 1
-    current=$(PYTHONPATH="$provider_path" "$canonical_python" -B -m gepetto_devinfra.quality.integration fingerprint --repo-root "$repo_root" 2>/dev/null) || {
+    current=$(PYTHONPATH="$provider_path" "$canonical_python" -B -m "$devinfra_package.quality.integration" fingerprint --repo-root "$repo_root" 2>/dev/null) || {
         echo 'BLOCK: current integration candidate fingerprint unavailable' >&2; exit 1;
     }
     [ "$current" = "$candidate" ] || {

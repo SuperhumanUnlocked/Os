@@ -1,0 +1,21 @@
+[Unit]
+Description=Gepetto Device Agent
+After=network.target
+
+[Service]
+Type=simple
+User={service_user}
+Group={service_group}
+WorkingDirectory={agent_root}/current
+Environment=OS_ORGANISM_SPECS_DIR={profiles_root}/current/specs
+Environment=OS_ORGANISM_SCRIPTS_DIR={profiles_root}/current/scripts
+Environment=OS_ORGANISM_IDENTITY_FILE={agent_root}/config/identity.json
+Environment=OS_ORGANISM_LOOP=auto
+EnvironmentFile=-{agent_root}/config/agent.env
+UnsetEnvironment=PYTHONASYNCIODEBUG
+ExecStart={agent_root}/current/venv/bin/uvicorn app.main:app --host {bind_host} --port {port} --loop $OS_ORGANISM_LOOP
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

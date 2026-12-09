@@ -1,5 +1,5 @@
 [project]
-name = "gepetto-os"
+name = "os-organism"
 version = "0.0.0"
 requires-python = ">=3.14,<3.15"
 dependencies = [
@@ -45,7 +45,7 @@ default-groups = ["dev"]
 # spelling matches the Windows paths pytest actually reports (F120-36 verified,
 # not assumed). `data_file` is left at its default so `.coverage` lands beside
 # pyproject and stays inside the existing self-ignoring artefact rule (F120-27).
-source = ["Gepetto"]
+source = ["os_organism"]
 branch = true
 omit = [
     "*/tests/*",
@@ -60,7 +60,7 @@ omit = [
 target-version = "py314"
 preview = false
 # Frozen coding fixtures are shown to assessed models; their bytes define case identity, so never lint them.
-extend-exclude = ["Gepetto/E3/assessment/instruments/coding/cases"]
+extend-exclude = ["os_organism/E3/assessment/instruments/coding/cases"]
 force-exclude = true
 
 [tool.ruff.lint]
@@ -74,14 +74,14 @@ ignore = ["E501"]
 typeCheckingMode = "standard"
 pythonVersion = "3.14"
 pythonPlatform = "All"
-include = ["Gepetto"]
+include = ["os_organism"]
 exclude = [
     "**/tests",
     "**/tests/**",
     "**/test_*.py",
     "**/conftest.py",
-    "Gepetto/EC/device_agents",
-    "Gepetto/E3/assessment",
+    "os_organism/EC/device_agents",
+    "os_organism/E3/assessment",
     # `exclude` REPLACES pyright's defaults, so the default two are restated.
     "**/__pycache__",
     "**/.venv",
@@ -98,14 +98,14 @@ python-version = "3.14"
 
 [tool.ty.src]
 # `include` is explicit because `tools/check-gitattributes.py` sits outside the
-# Gepetto package root and would otherwise widen the default project scope.
-include = ["Gepetto"]
+# os_organism package root and would otherwise widen the default project scope.
+include = ["os_organism"]
 exclude = [
     "**/tests/",
     "**/test_*.py",
     "**/conftest.py",
-    "Gepetto/EC/device_agents/",
-    "Gepetto/E3/assessment/",
+    "os_organism/EC/device_agents/",
+    "os_organism/E3/assessment/",
     "**/__pycache__/",
 ]
 
