@@ -73,20 +73,32 @@ $OBSERVER_NOT_RUNNING = 4
 # (generation-frozen\), cut-over (cutover-*.json) and thaw (thaw-*.json) records.
 $RECEIPT_DIR = 'release-ops'
 $SIDECARS = @('-wal', '-shm', '-journal')
+# The production forwarders beside releases\ (materialize step 9), each with
+# its own pin instance\<name>.sha256 (BL-205): gepetto.cmd reaches a release's
+# Gepetto\bin wrappers, os.cmd only its release-level entries. A release is
+# reached through os.cmd exactly when its verified listing names
+# $RELEASE_ENTRY (Get-ForwarderName).
+$FORWARDER_NAMES = @('gepetto.cmd', 'os.cmd')
+$RELEASE_ENTRY = 'bin/os.cmd'
 # Real command lines: start_tunnel.cmd runs `tunnel-client.exe run --mcp.command
 # "command=<ProdRoot>/tools/OpenAITunnelclient/start_chatgpt_mcp.cmd"`; MCP
-# clients run `<ProdRoot>\gepetto.cmd mcp`, which ends in gepetto-mcp.cmd and
+# clients run `<ProdRoot>\gepetto.cmd mcp` (ends in gepetto-mcp.cmd) or
+# `<ProdRoot>\os.cmd mcp` (ends in bin\os-mcp.cmd), then
 # `python -m ...file_service.adapters.mcp_adapter` on <ProdRoot>\current\.venv.
+# The os names are anchored: a path separator, a quote, a blank or the start
+# of the line before them, so `chaos-mcp.cmd` or `pos.cmd mcp` is no adapter.
 $TUNNEL_PATTERN = 'tunnel-client|start_chatgpt_mcp'
-$ADAPTER_PATTERN = 'adapters\.mcp_adapter|gepetto-mcp|gepetto\.cmd"?\s+"?mcp\b'
+$ADAPTER_PATTERN = 'adapters\.mcp_adapter|gepetto-mcp|gepetto\.cmd"?\s+"?mcp\b|(?<![^\\/"\s])os-mcp\.cmd\b|(?<![^\\/"\s])os\.cmd"?\s+"?mcp\b'
 # A uv venv's python.exe launches the base interpreter, so the image path says
 # nothing about a process's role: only a readable command line can clear it,
 # and the base interpreter's command line need not name any root at all.
 $WRITER_IMAGE = '^(python\w*|tunnel-client)\.exe$'
 $TUNNEL_IMAGE = '^tunnel-client\.exe$'
 # A Gepetto root as a path names it: <root>\.venv\, <root>\Gepetto\bin\,
-# <root>\tools\OpenAITunnelclient\, <root>\gepetto[-mcp].cmd (slashes folded).
-$ROOT_PATTERN = '(?i)(?<![A-Za-z0-9])(?<root>[A-Za-z]:\\(?:[^"\\:*?<>|\r\n]+\\)*?)(?:\.venv\\|Gepetto\\bin\\|tools\\OpenAITunnelclient\\|gepetto(?:-mcp)?\.cmd\b)'
+# <root>\tools\OpenAITunnelclient\, <root>\gepetto[-mcp].cmd, a release's
+# <root>\bin\os[-mcp].cmd and the forwarder <root>\os.cmd (slashes folded).
+# The root is the shortest prefix, so ...\current\bin\os.cmd names ...\current.
+$ROOT_PATTERN = '(?i)(?<![A-Za-z0-9])(?<root>[A-Za-z]:\\(?:[^"\\:*?<>|\r\n]+\\)*?)(?:\.venv\\|Gepetto\\bin\\|tools\\OpenAITunnelclient\\|gepetto(?:-mcp)?\.cmd\b|bin\\os(?:-mcp)?\.cmd\b|os\.cmd\b)'
 $ANCESTRY_DEPTH = 32
 # Win32 codes in an IOException's HResult (0x8007xxxx): sharing / lock violation.
 $HELD_CODES = @(32, 33)
@@ -262,6 +274,27 @@ function Get-ReleaseIntegrityProblem(
     if (-not (Test-Path -LiteralPath $caddy -PathType Leaf)) { return "${caddyName}: missing" }
     if ((Get-Sha256Hex $caddy) -cne $CaddySha256) { return "${caddyName}: does not match caddy.sha256" }
     return $null
+}
+
+function Get-ForwarderName([string]$ReleaseDir, $Manifest = $null) {
+    <# The production forwarder that reaches the release $ReleaseDir (BL-205):
+       'os.cmd' when its verified listing -- release.files.sha256, whose
+       sha256 is the manifest's tree_digest -- names $RELEASE_ENTRY, else
+       'gepetto.cmd'. Decided from the listing, never by trying a forwarder.
+       $Manifest is the release's manifest when the caller already read it
+       (Read-ReleaseManifest); a listing that is missing or does not match
+       tree_digest is a refusal. #>
+    if ($null -eq $Manifest) { $Manifest = Read-ReleaseManifest $ReleaseDir }
+    $filesPath = Join-Path $ReleaseDir $FILES_NAME
+    if (-not (Test-Path -LiteralPath $filesPath -PathType Leaf)) {
+        Stop-Refused "${ReleaseDir}\${FILES_NAME}: missing; the forwarder of that release cannot be chosen"
+    }
+    if (('sha256:' + (Get-Sha256Hex $filesPath)) -cne $Manifest.tree_digest) {
+        Stop-Refused "${ReleaseDir}\${FILES_NAME}: does not match tree_digest; the forwarder of that release cannot be chosen"
+    }
+    $listing = [System.IO.File]::ReadAllText($filesPath, $script:UTF8)
+    if ($listing -cmatch "(?m)^[0-9a-f]{64}  $([regex]::Escape($RELEASE_ENTRY))$") { return 'os.cmd' }
+    return 'gepetto.cmd'
 }
 
 function Write-DurableFile([string]$Path, [string]$Text, [switch]$Replace) {
@@ -3613,14 +3646,21 @@ function Write-StartHint([string]$ProdRootFull) {
        snapshot/seed restore unattended, and only `start --release` refuses
        one. Which kind `current` is stays the operator's reading. The module
        is the layout package of the release `current` names (BL-205); one
-       that cannot be read is named as such, never guessed. #>
-    $forwarder = Join-Path $ProdRootFull 'gepetto.cmd'
-    $entry = if (Test-Path -LiteralPath $forwarder -PathType Leaf) { $forwarder } else {
+       that cannot be read is named as such, never guessed. The entry is the
+       forwarder valid for that release (Get-ForwarderName) when it is
+       installed, else that release's own entry behind `current`. #>
+    $currentDir = $null
+    $package = try {
+        $currentDir = Join-Path (Join-Path $ProdRootFull 'releases') (Get-ReleaseJunction $ProdRootFull 'current')
+        (Get-ReleaseLayout $currentDir).package
+    } catch { '<package of current>' }
+    $name = try { if ($currentDir) { Get-ForwarderName $currentDir } else { 'gepetto.cmd' } } catch { 'gepetto.cmd' }
+    $forwarder = Join-Path $ProdRootFull $name
+    $entry = if (Test-Path -LiteralPath $forwarder -PathType Leaf) { $forwarder } elseif ($name -ceq 'os.cmd') {
+        Join-Path $ProdRootFull 'current\bin\os.cmd'
+    } else {
         Join-Path $ProdRootFull 'current\Gepetto\bin\gepetto.cmd'
     }
-    $package = try {
-        (Get-ReleaseLayout (Join-Path (Join-Path $ProdRootFull 'releases') (Get-ReleaseJunction $ProdRootFull 'current'))).package
-    } catch { '<package of current>' }
     Write-Host 'next (services are NOT started by this tool), from a directory outside every worktree:'
     Write-Host "  a release that ships start --release:  `"$entry`" start --release"
     Write-Host "  a v1.0.x release (no --release):       first & `$GP -m $package.persistence preflight --dry-run (that release's operator shell);"

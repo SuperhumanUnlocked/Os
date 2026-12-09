@@ -50,9 +50,12 @@ Consequences an agent must not "improve":
 
 | Address | Runs | Owner |
 |---|---|---|
-| `<repo>\Gepetto\bin\gepetto.cmd` | `-m Gepetto.EC.bootstrap` (lifecycle CLI) | **Gepetto.EC.Bootstrap** entry; verbs owned by MainHost lifecycle |
-| `<repo>\Gepetto\bin\gepetto-mcp.cmd` | `-m Gepetto.EC.file_service.adapters.mcp_adapter` | S1 Access (adapter); shares the wrapper shape |
+| `<repo>\bin\os.cmd` | `-m Gepetto.EC.bootstrap` (lifecycle CLI) | release-level entry (BL-205): holds the start logic and names the release's values literally; **Gepetto.EC.Bootstrap** entry; verbs owned by MainHost lifecycle |
+| `<repo>\bin\os-mcp.cmd` | `-m Gepetto.EC.file_service.adapters.mcp_adapter` | release-level entry (BL-205); S1 Access (adapter); shares the wrapper shape |
+| `<repo>\Gepetto\bin\gepetto.cmd` | pass-through to `<repo>\bin\os.cmd` (names itself, so refusals still read `gepetto:`) | **Gepetto.EC.Bootstrap** entry; old address kept |
+| `<repo>\Gepetto\bin\gepetto-mcp.cmd` | pass-through to `<repo>\bin\os-mcp.cmd` (refusals read `gepetto-mcp:`) | S1 Access (adapter); old address kept |
 | `<ProdRoot>\gepetto.cmd` (production: `<ProdRoot>\gepetto.cmd`) | forwarder into `<ProdRoot>\current\Gepetto\bin\` (argument contract below) | release tooling (`tools/release/gepetto.cmd`, installed by `materialize.ps1`) |
+| `<ProdRoot>\os.cmd` | forwarder into `<ProdRoot>\current\bin\os[-mcp].cmd`; also sets `OS_ORGANISM_INSTANCE_DIR`; a missing target is exit 2, no fallback | release tooling (`tools/release/os.cmd`, installed by `materialize.ps1` when absent) |
 
 **Production start goes through the forwarder**, the one file that knows the
 ProdRoot layout. It decides exactly two things:
@@ -70,6 +73,11 @@ ProdRoot layout. It decides exactly two things:
     `mcp` inside a later argument is never touched);
   - every other first argument (including an unbalanced `"mcp`) →
     `current\Gepetto\bin\gepetto.cmd` with the whole line as typed.
+
+  `<ProdRoot>\os.cmd` follows the same contract with the targets
+  `current\bin\os-mcp.cmd` and `current\bin\os.cmd`. The release flow picks
+  the forwarder of a release from its verified listing (`bin/os.cmd` listed →
+  `os.cmd`, else `gepetto.cmd`), never by trial (`tools/release/README.md`).
 
   Neither path uses `call` (it would double carets and expand percent signs
   twice); control passes to the release wrapper, whose exit code is the

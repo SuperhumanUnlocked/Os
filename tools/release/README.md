@@ -5,7 +5,7 @@ This README is the canonical FACT_SHEET for `tools/release/`.
 `materialize`, `activate` and `switch-back` turn a git tag into a sealed, self-verifying release
 root and switch a production root between releases; `handover` and `activate -AdoptFrom` move
 production from one root to a new one (*Handover and adoption*). They never start, stop or restart a
-service and print the next command. `<ProdRoot>\gepetto.cmd release` is the single address of a whole
+service and print the next command. `<ProdRoot>\<forwarder> release` is the single address of a whole
 release operation: its flow stops production once, after a typed PL confirmation, and starts the
 new release once. Operator Golden Paths (cutover, abort, emergency restart):
 `<GEPETTO_PM_HOME>\Core\Runbook.md`.
@@ -17,10 +17,11 @@ new release once. Operator Golden Paths (cutover, abort, emergency restart):
 | `switch-back.ps1` | journaled cut-over back to `previous` (current ↔ previous) |
 | `handover.ps1` | hands a ProdRoot's current store generation over for an adoption at another root (frozen, `current` unmoved); `-Verify`, `-Revoke` |
 | `release-common.ps1` | shared verification, release fence, journal and junction code and handover records (dot-sourced) |
-| `release-entry.ps1` | host entry of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`: binds ProdRoot and source, hands over to the next stage |
+| `release-entry.ps1` | host entry of `<ProdRoot>\<forwarder> release <tag> --source <worktree>`: binds ProdRoot and source, hands over to the next stage |
 | `release-prepare.ps1` | the outgoing release's prepare stage: tag → approved commit → clone → the tag's own `materialize.ps1` → the candidate's flow |
 | `release-flow.ps1` | the candidate's flow, run from `releases\<tag>` by absolute path: preview → confirmation → stop → snapshots → FREEZE → rehearsal → BUILD → SWITCH → start → identity → retirement (*Stages of the flow* below); receipt in `release-ops\` |
-| `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd` |
+| `gepetto.cmd` | forwarder template, installed as `<ProdRoot>\gepetto.cmd`: reaches `current\Gepetto\bin\gepetto[-mcp].cmd`; the way back to a release without release-level entries |
+| `os.cmd` | forwarder template (BL-205), installed as `<ProdRoot>\os.cmd`: reaches only `current\bin\os[-mcp].cmd`, the release-level entries; names no package |
 | `caddy.lock` | the Caddy every release carries: `{version, url, zip_sha256, exe_sha256}` |
 
 All of them need PowerShell 7.4+ and run without elevation. `materialize.ps1` runs
@@ -48,10 +49,11 @@ replaces as stale.
   releases\<tag>\    sealed: git-archive export + .venv + pyc + Caddy + Observer + release.json + release.files.sha256
   current  -> releases\<tag>    junction (the launch address)
   previous -> releases\<old>    junction (last known-good; absent until the first cut-over after v1.0.0)
-  instance\          runtime.local.json, client_topology.local.json, gepetto.cmd.sha256 (operator pin; never in a release)
+  instance\          runtime.local.json, client_topology.local.json, gepetto.cmd.sha256 and os.cmd.sha256 (operator pins; never in a release)
   activation.json    cut-over journal
   release.lock       held while a release tool or the release flow runs (never broken automatically)
-  gepetto.cmd        forwarder (stable address for shortcut and MCP clients)
+  gepetto.cmd        forwarder (stable address for shortcut and MCP clients; the way back to v1.11.0)
+  os.cmd             forwarder of releases that carry bin\os.cmd (BL-205)
   tools\cache\       verified Caddy archive (caddy-<version>.zip)
   tools\OpenAITunnelclient\   machine-local tunnel drop (no script creates or restores it)
 <StateRoot>\    data_dir: registry\ governance\ access\ assessment\ log\ epoptis\ dist\ release\ deploy-locks\ deployment_targets.yaml
@@ -82,12 +84,22 @@ fence (*Fence*, row Observer).
 | Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `<GEPETTO_PM_HOME>\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `<StateRoot>` |
 | A dev lane | `<lane root>\Gepetto\bin\gepetto.cmd …` | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
 
+**Which forwarder (BL-205).** A release that carries the release-level entries `bin\os.cmd` and
+`bin\os-mcp.cmd` (they hold the start logic; `Gepetto\bin\gepetto[-mcp].cmd` only pass through to
+them) is reached through `<ProdRoot>\os.cmd`, which sets `GEPETTO_INSTANCE_DIR` and
+`OS_ORGANISM_INSTANCE_DIR` and calls only `current\bin\os[-mcp].cmd` and the release entry; an
+older release through `<ProdRoot>\gepetto.cmd`, as in the table above. The release flow decides per
+release from its verified `release.files.sha256` (listed `bin/os.cmd` → `os.cmd`), never by trying a
+forwarder; the entries below name `gepetto.cmd` and hold the same way for `os.cmd`.
+
 **A root without a usable `current`** (a prepared new root, a renamed old root whose junction
 dangles, a `current` without the wrapper): the forwarder tests each target before it launches it and
 refuses at once — exit 2, one line on stderr naming the missing target and the ProdRoot, nothing on
 stdout — `gepetto: no usable current release under ProdRoot "<ProdRoot>\": "<target>" does not exist`
 (lifecycle: `current\Gepetto\bin\gepetto.cmd`; `mcp`: `current\Gepetto\bin\gepetto-mcp.cmd`; the
-release verb: `current` itself, "is missing or dangling"). Every launch is followed by an exit,
+release verb: `current` itself, "is missing or dangling"; through `os.cmd` the line starts `os:` and
+names `current\bin\os.cmd` / `current\bin\os-mcp.cmd`, with no fallback to another entry). Every
+launch is followed by an exit,
 so no path continues after a failed launch; before WO-2-F a failed launch fell through the labels back
 into itself and an MCP client hung on a cmd.exe burning CPU. A reached target's exit code is the
 forwarder's, unchanged.
@@ -133,7 +145,7 @@ one line (exit 2) before anything is read, created or changed. Every printed nex
 | 6c | the Epoptis Observer: the tag's own lane command `Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -ReleaseCommit <commit>`, run from the release directory, builds the crate from the extracted sources (offline, `--frozen`, `/Brepro`, its target directory outside the tree and removed afterwards) and places `Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json` (receipt schema 1: `commit` = the tag commit, `dirty` false, `lane_root` the release directory); the materializer checks both files are there and that the receipt names this commit and this binary. Needs the pinned Rust toolchain and the offline crate cache on the materializing host. A failure ends as `FAILED at step 6c (observer): …` |
 | 7 | `release.files.sha256` → `tree_digest`; `venv_digest`; `release.json`; full self-check |
 | 8 | seal (below) and prove it: a new file and an append must fail |
-| 9 | install `<ProdRoot>\gepetto.cmd` when absent (kept otherwise; `-ForceForwarder` replaces it); print the activate command |
+| 9 | install `<ProdRoot>\gepetto.cmd` and `<ProdRoot>\os.cmd` when absent (kept otherwise; `-ForceForwarder` replaces them); print the activate command |
 
 **The installed forwarder is kept.**
 Materialize while production runs **without** `-ForceForwarder`; replacing the installed forwarder is
@@ -714,7 +726,7 @@ removing it is the documented unseal + delete).
 2. PREVIEWED — the candidate's `release-preview`; then, without a phase, the candidate's own fence
    probes, the emergency-proof exercise and the failed-release guard; the `stale` and `retire` lines.
 3. CONFIRMED — the PL types the tag; then the lock and the writer check.
-4. STOP_ISSUED → STOPPED — `gepetto.cmd stop` and the port/lock proof.
+4. STOP_ISSUED → STOPPED — `<forwarder of the outgoing release> stop` and the port/lock proof.
 5. quiet proof (no phase) — the writer listing once more and the holder test of every store file.
 6. SNAPSHOTTED — one `persistence snapshot` per store, verified.
 7. FREEZE (no phase; `[FROZEN]`) — the outgoing generation folded, frozen and held.
@@ -723,12 +735,12 @@ removing it is the documented unseal + delete).
 9. BUILDING → BUILT — the candidate's `release-build`, its build integrity and validity, then the
    outgoing generation's frozen integrity through the held handles.
 10. SWITCHED — the candidate's `activate.ps1`.
-11. STARTED — `gepetto.cmd start --release`.
+11. STARTED — `<forwarder of the candidate> start --release`.
 12. VERIFIED — the identity; then the retirement (*Retirement*).
 
 **Flow, leg 1 — PREPARED** (`release-flow.ps1`, the candidate's own): it runs from `-Candidate`, which
 must be `<ProdRoot>\releases\<tag>`; the candidate manifest names `-Tag`/`-Commit`; the installed
-`<ProdRoot>\gepetto.cmd` hashes to the pin; the candidate's own `state_root` on its own interpreter
+forwarders hash to their pins and each release's forwarder is chosen (*Operator pin*); the candidate's own `state_root` on its own interpreter
 reports `release | OK | … | production=False` (the predicates `release-identity` prints, without the
 CLI's imports; one file read, no store opened). It then prints `[PREPARED]` with tag, commit, candidate,
 current (and the outgoing path), previous, the `prunes` lines and per store a `kept` line
@@ -784,8 +796,8 @@ refusal is BLOCKED (2), nothing stopped.
 |---|---|---|
 | confirm | PREPARED lists every restore point retention will delete (`prunes`); the question also names a stale candidate generation to remove, a stale `base.json` to replace and the number of `retire` items; the PL types the tag, or exactly `<tag> prune` when the `prunes` list is not empty | anything else or end of input → CANCELLED (2), nothing changed |
 | lock | `<ProdRoot>\release.lock` created exclusively, one JSON line `{pid, op, tag, host, started_at, token, attempt_id}` — `pid` the flow's pwsh, `op` `release`, `token` the one it hands to `activate -ReleaseLock`, `attempt_id` this attempt's receipt name (exactly the key set persistence's release admission reads); removed on every end | an existing lock → refusal (2) naming its holder; never broken automatically, the PL deletes it after checking |
-| writers | process table: every MCP adapter (`adapters.mcp_adapter`, `gepetto-mcp`, `gepetto.cmd mcp`) and tunnel (`tunnel-client.exe`, `start_chatgpt_mcp`) process is a writer — bound (its path or command line names this ProdRoot) or not — unless it, or its nearest ancestor that names any root (`<root>\.venv\`, `\Gepetto\bin\`, `\tools\OpenAITunnelclient\`, `\gepetto[-mcp].cmd`), names only provably **different** roots: a git checkout, or a release / ProdRoot none of whose `release.json` is this ProdRoot's (content compared, so a path alias still counts as this root). An unreadable command line, a missing parent or a reused pid ends the walk unproven. **Any** `python*.exe` / `tunnel-client.exe` with an unreadable command line is `unknown` unless it has exited. Listed, **never ended** — a tunnel line shows `taskkill /PID <pid> /T /F` for the PL to run; Enter re-checks, 3 checks | `abort`/end of input → CANCELLED (2); still listed after 3, or the process table unreadable → BLOCKED (2) |
-| stop | `"<ProdRoot>\gepetto.cmd" stop` with the outgoing root as cwd (the wrapper's `python -m` puts the cwd ahead of `PYTHONPATH`), then the bootstrap's port/lock proof on the outgoing code (a port observation not made is no proof). Exit 3 is named: `MainHost stop returned exit 3: the Observer was not stopped (MainHost stopped the other services only); nothing was snapshotted or switched -- close the Observer's pane, then run the release again`. Before SWITCH the cut-over's fence proves the Observer absent (above) | non-zero exit or proof failed → 1, state ATTEMPTED |
+| writers | process table: every MCP adapter (`adapters.mcp_adapter`, `gepetto-mcp`, `gepetto.cmd mcp`, `os-mcp.cmd`, `os.cmd mcp` -- the os names after a separator, quote or blank) and tunnel (`tunnel-client.exe`, `start_chatgpt_mcp`) process is a writer — bound (its path or command line names this ProdRoot) or not — unless it, or its nearest ancestor that names any root (`<root>\.venv\`, `\Gepetto\bin\`, `\tools\OpenAITunnelclient\`, `\gepetto[-mcp].cmd`, `\bin\os[-mcp].cmd`, `\os.cmd`), names only provably **different** roots: a git checkout, or a release / ProdRoot none of whose `release.json` is this ProdRoot's (content compared, so a path alias still counts as this root). An unreadable command line, a missing parent or a reused pid ends the walk unproven. **Any** `python*.exe` / `tunnel-client.exe` with an unreadable command line is `unknown` unless it has exited. Listed, **never ended** — a tunnel line shows `taskkill /PID <pid> /T /F` for the PL to run; Enter re-checks, 3 checks | `abort`/end of input → CANCELLED (2); still listed after 3, or the process table unreadable → BLOCKED (2) |
+| stop | `"<ProdRoot>\<forwarder of the outgoing release>" stop` with the outgoing root as cwd (the wrapper's `python -m` puts the cwd ahead of `PYTHONPATH`), then the bootstrap's port/lock proof on the outgoing code (a port observation not made is no proof). Exit 3 is named: `MainHost stop returned exit 3: the Observer was not stopped (MainHost stopped the other services only); nothing was snapshotted or switched -- close the Observer's pane, then run the release again`. Before SWITCH the cut-over's fence proves the Observer absent (above) | non-zero exit or proof failed → 1, state ATTEMPTED |
 | quiet | after STOPPED, immediately before the first snapshot: the writer listing once more (no prompt, no retry), then every DbSpec file and its `-wal`/`-shm`/`-journal` opened exclusively (no SQLite connection, no WAL fold): FREE / HELD (sharing or lock violation) / ABSENT (sidecars only) / UNKNOWN (any other error, e.g. access denied). This holder test is side-effect free; persistence's own holder probe (in `restore`) is side-effect free on Windows only and takes an SQLite lock on the live file elsewhere | any writer (`BLOCKED: a writer appeared after the stop: …`), or anything but FREE/ABSENT (`BLOCKED: not provably free: …`) → FAILED_AFTER_STOP (1), no snapshot taken, the full start named |
 | snapshot | before **each** one the prune lists are re-read and must equal the confirmed ones; then `persistence snapshot --db <name>`, `PRAGMA integrity_check` (read-only) + sha256 of the file it names; the snapshot stays where the producer wrote it and goes into the receipt | a moved prune list or a failure → 1, no further snapshot or deletion, no cut-over |
 | freeze | after SNAPSHOTTED: the outgoing generation (a capable outgoing release: its own `generations\<id>`, where its stores must lie; a pre-generation one: the base layout, record `base.json`) is folded by the outgoing release's own code (`checkpoint_wal` of every store), then frozen (*Store generations and freeze records*): the record written, every file held read-only until the cut-over call, at rest proven — a `-wal` with content, a `-journal`, a `recovery_breaker.*.json` or a `panic_recovery.*.marker` ends it, no remedy is tried — and the record completed; the receipt's `generation` block binds the record's sha256. `[FROZEN] <generation> (<dir>): <n> file(s) held read-only, record <record> (sha256 …)`. A stale `base.json` a pre-generation return left is named before the confirmation and replaced | a store not folded, not at rest, a file held for writing, or a freeze record already present (`… is already frozen (…); this attempt froze nothing and removes nothing`) → FAILED_AFTER_STOP (1); see *The end of an attempt before SWITCH* |
@@ -862,8 +874,8 @@ itself restarts, retries and switches back nothing. In the production operator s
 
 | End | Printed, in this order |
 |---|---|
-| no start issued | `pwsh -NoProfile -File "<candidate>\tools\release\switch-back.ps1" -ProdRoot "<ProdRoot>"`; `& $GP -m Gepetto.persistence status`; `… preflight --dry-run`; `& "<ProdRoot>\gepetto.cmd" start --release` |
-| a start was issued (a failed start, an unproven identity) | **option A**: diagnose, then `& "<ProdRoot>\gepetto.cmd" stop` and `start --release` of the new release again; **option B**: `& "<ProdRoot>\gepetto.cmd" stop`, then the way back above. Never a lone switch-back. |
+| no start issued | `pwsh -NoProfile -File "<candidate>\tools\release\switch-back.ps1" -ProdRoot "<ProdRoot>"`; `& $GP -m Gepetto.persistence status`; `… preflight --dry-run`; `& "<ProdRoot>\<forwarder of the outgoing release>" start --release` |
+| a start was issued (a failed start, an unproven identity) | **option A**: diagnose, then `& "<ProdRoot>\<forwarder of the new release>" stop` and `start --release` of the new release again; **option B**: the same stop, then the way back above. Never a lone switch-back. |
 
 The switch-back is a standalone cut-over (*Standalone cut-over*): its target, the outgoing release,
 has its frozen generation and freeze record (or the base layout and `base.json`) from this attempt's
@@ -884,7 +896,7 @@ with `&`, every path quoted); `test_release_activate.py` executes them on scratc
 the outgoing release on the result. The commands also go into the receipt's `manual_actions`
 (`way back <n>: …`, `option A: …`).
 
-**Flow, leg 4 — start and verify, once.** `"<ProdRoot>\gepetto.cmd" start --release` with the
+**Flow, leg 4 — start and verify, once.** `"<ProdRoot>\<forwarder of the candidate>" start --release` with the
 candidate root as cwd; its output is shown and kept. Its exit is the MainHost verdict (0 READY, 3
 DEGRADED_USABLE, anything else failed) and the evidence for the services — preflight, profile
 reconcile and startup evidence ran inside it; nothing is reconciled or probed a second time. A planned
@@ -977,6 +989,13 @@ The lock of `activate` and `switch-back` run on their own has the same keys, wit
 every release; the sealed candidate compares it with the installed forwarder before any stop or
 re-point (`release-flow.ps1`; missing, malformed or different is a refusal). It detects drift, not a
 same-user change of both files.
+
+**Operator pin of `os.cmd`** `<ProdRoot>\instance\os.cmd.sha256` (BL-205): the same form for
+`<ProdRoot>\os.cmd` (`<sha256>  os.cmd` and a LF), written only by the PL after checking the
+forwarder materialize installed. The flow checks every installed forwarder against its own pin: a
+forwarder without its pin, or a pin without its forwarder, is a refusal; `gepetto.cmd` and each
+forwarder the flow selects must be installed and pinned. `gepetto.cmd` and its pin stay: they are
+the way back to a release without release-level entries.
 
 ### One-time forwarder bridge (PL)
 

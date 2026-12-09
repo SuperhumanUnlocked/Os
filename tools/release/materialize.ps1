@@ -57,8 +57,9 @@
     to the tag.
 
 .PARAMETER ForceForwarder
-    Replaces an existing <ProdRoot>\gepetto.cmd with this materializer's
-    template. Without it an existing forwarder is never touched.
+    Replaces an existing <ProdRoot>\gepetto.cmd and <ProdRoot>\os.cmd with
+    this materializer's templates. Without it an existing forwarder is never
+    touched; an absent one is installed.
 
 .PARAMETER NoSeal
     Skips step 8. For tests only, and refused outside -Rehearsal: a release
@@ -319,14 +320,16 @@ function Unprotect-ReleaseRoot([string]$ReleaseDir) {
 # Step 9: the forwarder
 # --------------------------------------------------------------------------- #
 
-function Install-Forwarder([string]$ProdRootDir, [bool]$Force) {
-    <# <ProdRoot>\gepetto.cmd, the stable production entry, byte for byte from
-       tools\release\gepetto.cmd. It names no release, so an existing one is
+function Install-Forwarder([string]$ProdRootDir, [string]$Name, [bool]$Force) {
+    <# <ProdRoot>\<Name>, a stable production entry, byte for byte from
+       tools\release\<Name>: gepetto.cmd (the way back to a release without
+       release-level entries) and os.cmd (BL-205: only the release-level
+       entries of `current`). Neither names a release, so an existing one is
        kept unless -ForceForwarder asks for this template; the write is atomic
-       either way. #>
-    $template = Join-Path $PSScriptRoot 'gepetto.cmd'
+       either way. Each is checked against its own pin by the release flow. #>
+    $template = Join-Path $PSScriptRoot $Name
     if (-not (Test-Path -LiteralPath $template -PathType Leaf)) { throw "the forwarder template is missing: $template" }
-    $target = Join-Path $ProdRootDir 'gepetto.cmd'
+    $target = Join-Path $ProdRootDir $Name
     $exists = Test-Path -LiteralPath $target
     if ($exists -and -not $Force) {
         $same = (Get-Sha256Hex $target) -ceq (Get-Sha256Hex $template)
@@ -571,7 +574,7 @@ try {
 
     # -- step 9 ----------------------------------------------------------------
     $script:CurrentStep = '9 (forwarder)'
-    Install-Forwarder $prodFull ([bool]$ForceForwarder)
+    foreach ($forwarderName in $FORWARDER_NAMES) { Install-Forwarder $prodFull $forwarderName ([bool]$ForceForwarder) }
 
     $script:CurrentStep = '9 (report)'
     $kind = if ($Rehearsal) { 'rehearsal release' } else { 'release' }

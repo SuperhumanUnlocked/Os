@@ -93,8 +93,8 @@ $REFUSED_LINE = '(?<db>[A-Za-z0-9_.-]+) \| REFUSED \| (?<what>[^|]*[^|\s])'
 # The recovery command the candidate's start names, below its layout package
 # (Get-RecoveryPattern, BL-205).
 $RECOVERY_COMMAND_FORMAT = 'python -m {0}\.persistence recover --db [A-Za-z0-9_.-]+'
-$PIN_NAME = 'gepetto.cmd.sha256'
-$PIN_LINE = '\A(?<sha>[0-9a-f]{64})  gepetto\.cmd\n\z'
+# Each forwarder's pin: instance\<name>.sha256, one line `<sha256>  <name>`.
+$PIN_LINE_FORMAT = '\A(?<sha>[0-9a-f]{{64}})  {0}\n\z'
 $WRITER_CHECKS = 3
 
 # The verdict `release-identity` prints, from the same state_root functions,
@@ -179,17 +179,45 @@ function Assert-Absolute([string]$What, [string]$Path) {
     return [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
 }
 
-function Assert-ForwarderPin([string]$ProdRootFull) {
-    $pin = Join-Path (Join-Path $ProdRootFull 'instance') $PIN_NAME
-    $forwarder = Join-Path $ProdRootFull 'gepetto.cmd'
-    if (-not (Test-Path -LiteralPath $pin -PathType Leaf)) { Stop-Refused "no forwarder pin at $pin (the one-time bridge writes it)" }
+function Assert-ForwarderPin([string]$ProdRootFull, [string]$Name) {
+    <# The installed forwarder <ProdRoot>\$Name matches its own pin
+       instance\$Name.sha256; returns its sha256. #>
+    $pin = Join-Path (Join-Path $ProdRootFull 'instance') "$Name.sha256"
+    $forwarder = Join-Path $ProdRootFull $Name
+    if (-not (Test-Path -LiteralPath $pin -PathType Leaf)) {
+        Stop-Refused "no forwarder pin at $pin ($(if ($Name -ceq 'gepetto.cmd') { 'the one-time bridge writes it' } else { 'the PL writes it after checking the installed forwarder' }))"
+    }
     $text = [System.IO.File]::ReadAllText($pin, $script:UTF8)
-    if ($text -cnotmatch $PIN_LINE) { Stop-Refused "the forwarder pin $pin is not one line '<sha256>  gepetto.cmd'" }
+    if ($text -cnotmatch ($PIN_LINE_FORMAT -f [regex]::Escape($Name))) { Stop-Refused "the forwarder pin $pin is not one line '<sha256>  $Name'" }
     $pinned = $Matches['sha']
     if (-not (Test-Path -LiteralPath $forwarder -PathType Leaf)) { Stop-Refused "no installed forwarder at $forwarder" }
     $installed = Get-Sha256Hex $forwarder
     if ($installed -cne $pinned) { Stop-Refused "the installed forwarder $forwarder (sha256 $installed) does not match its pin $pinned" }
     return $installed
+}
+
+function Get-FlowForwarder([string]$Side) {
+    <# The forwarder name this flow selected for the 'outgoing' or the
+       'candidate' release; gepetto.cmd before the selection ran. #>
+    $name = if ($Side -ceq 'candidate') { $script:CandidateForwarder } else { $script:OutgoingForwarder }
+    if ($name) { return $name }
+    return 'gepetto.cmd'
+}
+
+function Assert-ForwarderPins([string]$ProdRootFull, [string[]]$Required) {
+    <# Every installed forwarder against its own pin (BL-205): a forwarder
+       without its pin, or a pin without its forwarder, is a refusal; the
+       $Required ones (gepetto.cmd, the way back, and each one this flow
+       selects) must be installed and pinned. Returns name -> sha256, in
+       $FORWARDER_NAMES order. #>
+    $found = [ordered]@{}
+    foreach ($name in $FORWARDER_NAMES) {
+        $pin = Join-Path (Join-Path $ProdRootFull 'instance') "$name.sha256"
+        $hasPin = Test-Path -LiteralPath $pin -PathType Leaf
+        $hasForwarder = Test-Path -LiteralPath (Join-Path $ProdRootFull $name) -PathType Leaf
+        if ($Required -ccontains $name -or $hasPin -or $hasForwarder) { $found[$name] = Assert-ForwarderPin $ProdRootFull $name }
+    }
+    return $found
 }
 
 function Read-Answer([string]$Prompt) {
@@ -574,10 +602,13 @@ function Write-WayBack([System.Collections.Generic.List[string]]$Actions, [switc
        start. Nothing here is run by the flow. #>
     # `& "<path>"`: the production operator shell is PowerShell, where a quoted
     # path alone is a string, not a call.
-    $forwarder = "& `"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
+    # The stop runs while the candidate is current, the start after the
+    # switch-back: each through the forwarder of that release (BL-205).
+    $stopper = "& `"$(Join-Path $script:ProdFull (Get-FlowForwarder 'candidate'))`""
+    $forwarder = "& `"$(Join-Path $script:ProdFull (Get-FlowForwarder 'outgoing'))`""
     $gp = Join-Path $script:ProdFull 'current\.venv\Scripts\python.exe'
     $steps = [System.Collections.Generic.List[object]]::new()
-    if ($Stop) { $steps.Add(@("$forwarder stop", 'whatever may run')) }
+    if ($Stop) { $steps.Add(@("$stopper stop", 'whatever may run')) }
     $steps.Add(@("pwsh -NoProfile -File `"$(Join-Path $script:CandidateFull 'tools\release\switch-back.ps1')`" -ProdRoot `"$($script:ProdFull)`"", "current -> releases\$($script:CurrentId); switch-back of the candidate tree"))
     # $GP is the outgoing release's interpreter after the switch-back: its layout package.
     $outgoingPackage = try { (Get-ReleaseLayout $script:OutgoingFull).package } catch { '<package of the outgoing release>' }
@@ -621,7 +652,8 @@ function Write-StateBlock {
     # Read from disk, not from what this run meant to do: the end block must
     # stay true when the cut-over refused, failed half-way or never ran.
     # `& "<path>"`: the production operator shell is PowerShell (see Write-WayBack).
-    $forwarder = "& `"$(Join-Path $script:ProdFull 'gepetto.cmd')`""
+    # Option A runs while the candidate is current: its forwarder (BL-205).
+    $forwarder = "& `"$(Join-Path $script:ProdFull (Get-FlowForwarder 'candidate'))`""
     try {
         $current = Get-ReleaseJunction $script:ProdFull 'current'
         $previous = Get-ReleaseJunction $script:ProdFull 'previous'
@@ -739,6 +771,8 @@ function Invoke-ReleaseFlow {
     $script:CutoverCalled = $false
     $script:StaleGeneration = $null
     $script:OutgoingLayout = $null
+    $script:OutgoingForwarder = $null
+    $script:CandidateForwarder = $null
     $script:Retirement = @()
     $script:StaleBaseRecord = $null
     try {
@@ -788,8 +822,15 @@ function Invoke-ReleaseFlow {
         if ($manifest.tag -cne $Tag -or $manifest.commit -cne $Commit) {
             Stop-Refused "the candidate manifest names $($manifest.tag) @ $($manifest.commit), expected $Tag @ $Commit"
         }
-        $forwarderSha = Assert-ForwarderPin $script:ProdFull
-        Write-Host "[flow] forwarder matches its pin ($forwarderSha)"
+        # The forwarder of each release (BL-205), from its verified listing:
+        # the stop runs while the outgoing release is current (and the way
+        # back's start after the switch-back), the start, option A and the
+        # way back's stop while the candidate is.
+        $script:OutgoingForwarder = Get-ForwarderName $script:OutgoingFull
+        $script:CandidateForwarder = Get-ForwarderName $candidateFull $manifest
+        $pinned = Assert-ForwarderPins $script:ProdFull @('gepetto.cmd', $script:OutgoingForwarder, $script:CandidateForwarder)
+        foreach ($name in $pinned.Keys) { Write-Host "[flow] forwarder $name matches its pin ($($pinned[$name]))" }
+        Write-Host "[flow] forwarders: releases\$($script:CurrentId) through $($script:OutgoingForwarder), releases\$Tag through $($script:CandidateForwarder)"
         $identity = Invoke-ToolPython $IDENTITY_SNIPPET @()
         if ($identity.ContainsKey('error')) { Stop-Refused "the candidate's release identity is unreadable: $($identity.error)" }
         if ($identity.tag -cne $Tag -or $identity.commit -cne $Commit) {
@@ -931,7 +972,7 @@ function Invoke-ReleaseFlow {
         }
         Write-Host '[window] no tunnel, MCP adapter or uninspectable python of this host blocks'
 
-        $forwarder = Join-Path $script:ProdFull 'gepetto.cmd'
+        $forwarder = Join-Path $script:ProdFull (Get-FlowForwarder 'outgoing')
         Write-Host "[stop] `"$forwarder`" stop"
         $script:StopState = 'ATTEMPTED'
         Set-LastCommand "`"$forwarder`" stop" $script:OutgoingFull $null
@@ -1143,6 +1184,7 @@ function Invoke-ReleaseFlow {
         # == leg 4: start once, verify once ========================================
         # The start's own verdict is the evidence for the services (preflight,
         # reconcile, startup evidence); only the identity is asked afterwards.
+        $forwarder = Join-Path $script:ProdFull (Get-FlowForwarder 'candidate')
         $command = "`"$forwarder`" start --release"
         Write-Host "[start] $command   (cwd $candidateFull)"
         Set-LastCommand $command $candidateFull $null

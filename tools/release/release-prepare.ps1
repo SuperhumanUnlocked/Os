@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Prepare stage of `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>`,
+    Prepare stage of `<ProdRoot>\<forwarder> release <tag> --source <worktree>`,
     run in-process by release-entry.ps1: the approved tag, materialized by the
     tag's own materializer from a clone, then the candidate's sealed
     release-flow.ps1 by absolute path.

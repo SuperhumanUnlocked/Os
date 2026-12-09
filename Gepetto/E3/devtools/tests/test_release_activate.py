@@ -727,12 +727,12 @@ def _source_worktree(path: Path, *, git_dir: bool = True, materializer: bool = T
 
 
 def _forward(prod: Prod, line: str, cwd: Path, *, timeout: int = 120, answers: str = "",
-             **env: str) -> subprocess.CompletedProcess:
-    """`<ProdRoot>\\gepetto.cmd <line>` exactly as typed (see the dispatch cases);
+             forwarder: str = "gepetto.cmd", **env: str) -> subprocess.CompletedProcess:
+    """`<ProdRoot>\\<forwarder> <line>` exactly as typed (see the dispatch cases);
     `answers` is the operator's typed input, end of input after it."""
     child = {key: value for key, value in os.environ.items()
              if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH")}
-    return subprocess.run(f'cmd.exe /d /s /c ""{prod.root / "gepetto.cmd"}" {line}"',
+    return subprocess.run(f'cmd.exe /d /s /c ""{prod.root / forwarder}" {line}"',
                           cwd=cwd, env=child | env, input=answers, capture_output=True, text=True,
                           creationflags=NO_WINDOW, timeout=timeout)
 
@@ -1160,13 +1160,14 @@ def _production_releases(prod: Prod) -> None:
             _rewrite_manifest(prod.root / "releases" / rid, rehearsal=False)
 
 
-def _install_forwarder(prod: Prod, store: Path) -> str:
-    """The forwarder copied from beside `store` into `prod`'s root and pinned
-    in its instance; returns its digest."""
-    shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
-    digest = sha(prod.root / "gepetto.cmd")
-    write(prod.root / "instance" / "gepetto.cmd.sha256", f"{digest}  gepetto.cmd\n")
-    return digest
+def _install_forwarder(prod: Prod, store: Path, names: tuple[str, ...] = ("gepetto.cmd", "os.cmd")) -> str:
+    """The forwarders copied from beside `store` into `prod`'s root, each
+    pinned in its instance (BL-205: every installed forwarder has its own
+    pin); returns gepetto.cmd's digest."""
+    for name in names:
+        shutil.copyfile(store.parent / name, prod.root / name)
+        write(prod.root / "instance" / f"{name}.sha256", f"{sha(prod.root / name)}  {name}\n")
+    return sha(prod.root / "gepetto.cmd")
 
 
 def _readme_bridge_blocks(root: Path) -> tuple[str, str]:
@@ -1281,7 +1282,7 @@ class TestActivationCycle:
         assert prod.junctions() == ("r1", "r2")
         doc = prod.journal_doc()
         assert (doc["op"], doc["target"], doc["old_current"], doc["step"]) == ("switch-back", "r1", "r2", "done")
-        _assert_guarded_start_hint(back.stdout, prod.root / "current" / "Gepetto" / "bin" / "gepetto.cmd")
+        _assert_guarded_start_hint(back.stdout, prod.root / "current" / "bin" / "os.cmd")
 
         again = prod.activate("r2")
         assert again.returncode == EXIT_OK, again.stdout + again.stderr
@@ -1303,7 +1304,7 @@ class TestActivationCycle:
         prod.link("previous", "r2")
         result = prod.activate("r2")
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
-        _assert_guarded_start_hint(result.stdout, prod.root / "current" / "Gepetto" / "bin" / "gepetto.cmd")
+        _assert_guarded_start_hint(result.stdout, prod.root / "current" / "bin" / "os.cmd")
         for port in prod.ports.values():
             with socket.socket() as probe:
                 assert probe.connect_ex(("127.0.0.1", port)) != 0, f"something listens on {port}"
@@ -1338,13 +1339,16 @@ class TestActivationCycle:
         through = _identity_line(prod, prod.root / "current", tmp_path)
         assert through.endswith(f"| root={release} | production=True")
 
-    # -- the forwarder <ProdRoot>\gepetto.cmd ---------------------------------------
+    # -- the forwarders <ProdRoot>\gepetto.cmd and <ProdRoot>\os.cmd ----------------
 
     # Each command line is passed to cmd.exe as typed (not built by
     # list2cmdline), so a quoted verb, an empty argument and cmd's own
     # delimiters reach the forwarder exactly as an MCP client's config writes
     # them. The expected argv is stated here, never read from an installed
-    # forwarder.
+    # forwarder. Both forwarders reach the same entry modules of r1: gepetto.cmd
+    # through the Gepetto\bin pass-throughs, os.cmd through bin\os[-mcp].cmd
+    # (BL-205), which also gets the second layout's instance variable.
+    @pytest.mark.parametrize("forwarder", ["gepetto.cmd", "os.cmd"])
     @pytest.mark.parametrize("line,entry,argv,code", [
         pytest.param("start", "bootstrap", ["start"], 0, id="start"),
         pytest.param("status --service router", "bootstrap", ["status", "--service", "router"], 3, id="status"),
@@ -1354,16 +1358,17 @@ class TestActivationCycle:
                      id="lifecycle-cmd-specials", marks=pytest.mark.tier_b),
     ])
     def test_the_forwarder_dispatches_into_the_current_release(
-        self, prod, store, tmp_path, line, entry, argv, code
+        self, prod, store, tmp_path, line, entry, argv, code, forwarder
     ):
         prod.link("current", "r1")
-        shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        shutil.copyfile(store.parent / forwarder, prod.root / forwarder)
         report = tmp_path / "report.json"
         env = {key: value for key, value in os.environ.items()
-               if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH")}
+               if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH",
+                              "OS_ORGANISM_INSTANCE_DIR", "OS_ENTRY_NAME")}
         env |= {"GEPETTO_FIXTURE_REPORT": str(report), "GEPETTO_FIXTURE_EXIT": str(code)}
         # /s: cmd strips exactly the outer pair of quotes, whatever the line holds.
-        result = subprocess.run(f'cmd.exe /d /s /c ""{prod.root / "gepetto.cmd"}" {line}"',
+        result = subprocess.run(f'cmd.exe /d /s /c ""{prod.root / forwarder}" {line}"',
                                 cwd=tmp_path, env=env, capture_output=True, text=True,
                                 creationflags=NO_WINDOW)
         assert result.returncode == code, result.stderr
@@ -1377,19 +1382,24 @@ class TestActivationCycle:
             "GEPETTO_ROOT": str(prod.root / "releases" / "r1" / "Gepetto"),
             "GEPETTO_REPO": None,
             "GEPETTO_FORWARD_ARGS": None,
+            "OS_ORGANISM_INSTANCE_DIR": str(prod.root / "instance") if forwarder == "os.cmd" else None,
+            "OS_FORWARD_ARGS": None,
+            "OS_ENTRY_NAME": None,   # the pass-through's name never reaches the child
+            "OS_ENTRY": None,
         }
         assert seen["dont_write_bytecode"] == 1
         real = (prod.root / "releases" / "r1").resolve()
         assert seen["code_root"] == str(real)            # Python resolves through it
         assert sr.release_identity(root=Path(seen["code_root"])).root == real
 
-    def test_the_forwarder_passes_the_mcp_stream_through_untouched(self, prod, store, tmp_path):
+    @pytest.mark.parametrize("forwarder", ["gepetto.cmd", "os.cmd"])
+    def test_the_forwarder_passes_the_mcp_stream_through_untouched(self, prod, store, tmp_path, forwarder):
         prod.link("current", "r1")
-        shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        shutil.copyfile(store.parent / forwarder, prod.root / forwarder)
         payload = '{"jsonrpc": "2.0", "id": 1, "result": {}}\n'
         env = os.environ | {"GEPETTO_FIXTURE_REPORT": str(tmp_path / "r.json"),
                             "GEPETTO_FIXTURE_STDOUT": payload}
-        result = subprocess.run(["cmd.exe", "/c", str(prod.root / "gepetto.cmd"), "mcp"],
+        result = subprocess.run(["cmd.exe", "/c", str(prod.root / forwarder), "mcp"],
                                 cwd=tmp_path, env=env, capture_output=True, creationflags=NO_WINDOW)
         assert result.returncode == 0
         assert result.stdout == payload.encode("utf-8")
@@ -1399,36 +1409,67 @@ class TestActivationCycle:
     # labels back into itself -- an MCP client hung on a cmd.exe burning CPU.
     # Now each route ends at once, naming its target and the ProdRoot on
     # stderr, nothing on stdout. A scratch root: only the forwarder.
-    @pytest.mark.parametrize("line,target", [
-        pytest.param("status --service router", r"current\Gepetto\bin\gepetto.cmd", id="lifecycle"),
-        pytest.param("mcp", r"current\Gepetto\bin\gepetto-mcp.cmd", id="mcp"),
-        pytest.param("release v9.9.9 --source x", "current", id="release"),
+    @pytest.mark.parametrize("forwarder,line,target", [
+        pytest.param("gepetto.cmd", "status --service router", r"current\Gepetto\bin\gepetto.cmd", id="lifecycle"),
+        pytest.param("gepetto.cmd", "mcp", r"current\Gepetto\bin\gepetto-mcp.cmd", id="mcp"),
+        pytest.param("gepetto.cmd", "release v9.9.9 --source x", "current", id="release"),
+        pytest.param("os.cmd", "status --service router", r"current\bin\os.cmd", id="os-lifecycle"),
+        pytest.param("os.cmd", "mcp", r"current\bin\os-mcp.cmd", id="os-mcp"),
+        pytest.param("os.cmd", "release v9.9.9 --source x", "current", id="os-release"),
     ])
     @pytest.mark.parametrize("current", ["missing", "dangling"])
-    def test_the_forwarder_ends_at_once_without_a_usable_current(self, tmp_path, current, line, target):
+    def test_the_forwarder_ends_at_once_without_a_usable_current(self, tmp_path, current, forwarder, line, target):
         root = tmp_path / "prod root"
         root.mkdir()
-        shutil.copyfile(TOOLS / "gepetto.cmd", root / "gepetto.cmd")
+        shutil.copyfile(TOOLS / forwarder, root / forwarder)
         if current == "dangling":
             (root / "releases" / "gone").mkdir(parents=True)
             subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "current"), str(root / "releases" / "gone")],
                            check=True, capture_output=True, creationflags=NO_WINDOW)
             (root / "releases" / "gone").rmdir()
-        result = subprocess.run(f'cmd.exe /d /s /c ""{root / "gepetto.cmd"}" {line}"', cwd=tmp_path,
+        result = subprocess.run(f'cmd.exe /d /s /c ""{root / forwarder}" {line}"', cwd=tmp_path,
                                 capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
         assert result.returncode == EXIT_REFUSED, result.stderr[:2000]
         assert result.stdout == ""
         assert result.stderr.splitlines() == [
-            f'gepetto: no usable current release under ProdRoot "{root}\\": "{root / target}" '
+            f'{forwarder.removesuffix(".cmd")}: no usable current release under ProdRoot "{root}\\": "{root / target}" '
             + ("is missing or dangling" if target == "current" else "does not exist")]
 
+    def test_os_forwarder_never_falls_back_to_the_gepetto_wrappers(self, tmp_path):
+        """A current release without bin\\os.cmd (one that predates BL-205) is
+        refused by os.cmd even though its Gepetto\\bin wrapper is there: such a
+        release is reached through gepetto.cmd, never by a second try."""
+        root = tmp_path / "prod"
+        release = root / "releases" / "old"
+        (release / "Gepetto" / "bin").mkdir(parents=True)
+        write(release / "Gepetto" / "bin" / "gepetto.cmd", "@echo off\r\n>&2 echo REACHED\r\nexit /b 0\r\n")
+        shutil.copyfile(TOOLS / "os.cmd", root / "os.cmd")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "current"), str(release)],
+                       check=True, capture_output=True, creationflags=NO_WINDOW)
+        try:
+            result = subprocess.run(f'cmd.exe /d /s /c ""{root / "os.cmd"}" status"', cwd=tmp_path,
+                                    capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
+        finally:
+            os.rmdir(root / "current")  # the junction only
+        assert result.returncode == EXIT_REFUSED
+        assert "REACHED" not in result.stderr
+        assert result.stderr.splitlines() == [
+            f'os: no usable current release under ProdRoot "{root}\\": "{root / "current" / "bin" / "os.cmd"}" does not exist']
+
     @pytest.mark.tier_b
-    def test_the_forwarder_carries_no_absolute_path_and_is_crlf(self):
-        raw = (TOOLS / "gepetto.cmd").read_bytes()
+    @pytest.mark.parametrize("forwarder", ["gepetto.cmd", "os.cmd"])
+    def test_the_forwarder_carries_no_absolute_path_and_is_crlf(self, forwarder):
+        raw = (TOOLS / forwarder).read_bytes()
         assert raw.count(b"\n") == raw.count(b"\r\n")
         text = raw.decode("ascii")
         assert ":\\" not in text and "%~dp0" in text
         assert 'set "GEPETTO_INSTANCE_DIR=%~dp0instance"' in text
+        if forwarder == "os.cmd":
+            # BL-205: no package name, only the release-level entries.
+            assert 'set "OS_ORGANISM_INSTANCE_DIR=%~dp0instance"' in text
+            executable = [line for line in text.splitlines() if not line.lower().startswith("rem")]
+            assert not [line for line in executable if "Gepetto" in line or "gepetto" in line.replace(
+                "GEPETTO_INSTANCE_DIR", "")], "os.cmd names a package or the old wrappers"
         executable = [line for line in text.splitlines() if not line.lower().startswith("rem")]
         assert not [line for line in executable if line.strip().lower().startswith("echo")]
         # cmd expands percent signs before it sees `rem`: a comment with one
@@ -1517,19 +1558,21 @@ class TestActivationCycle:
     # cmd's own delimiters. The entry runs from the current release, binds the
     # ProdRoot from the forwarder's location and hands tag and source on
     # unchanged -- a source path full of cmd's special characters included.
-    @pytest.mark.parametrize("line,code", [
-        pytest.param('release v9.9.9 --source "{src}"', 0, id="bare"),
-        pytest.param('RELEASE v9.9.9 --source "{src}"', 5, id="upper-exit-passes", marks=pytest.mark.tier_b),
+    @pytest.mark.parametrize("line,code,forwarder", [
+        pytest.param('release v9.9.9 --source "{src}"', 0, "gepetto.cmd", id="bare"),
+        pytest.param('RELEASE v9.9.9 --source "{src}"', 5, "gepetto.cmd", id="upper-exit-passes",
+                     marks=pytest.mark.tier_b),
+        pytest.param('release v9.9.9 --source "{src}"', 0, "os.cmd", id="os-bare"),
     ])
     def test_the_forwarder_routes_release_to_the_entry_of_the_current_release(
-        self, prod, store, tmp_path, line, code
+        self, prod, store, tmp_path, line, code, forwarder
     ):
         prod.link("current", "r1")
-        shutil.copyfile(store.parent / "gepetto.cmd", prod.root / "gepetto.cmd")
+        shutil.copyfile(store.parent / forwarder, prod.root / forwarder)
         _install_stage_stub(prod)
         src = _source_worktree(tmp_path / "src a&b 50% c^d!e (1)")
         report = tmp_path / "report.json"
-        result = _forward(prod, line.format(src=src), tmp_path,
+        result = _forward(prod, line.format(src=src), tmp_path, forwarder=forwarder,
                           GEPETTO_FIXTURE_REPORT=str(report), GEPETTO_FIXTURE_EXIT=str(code))
         assert result.returncode == code, result.stdout + result.stderr
         assert result.stdout == ""
@@ -1585,7 +1628,9 @@ class TestActivationCycle:
         assert f"[prepare] origin/master {tip} (local ref, not fetched; ref updated" in out
         assert f"[prepare] hand-over to {candidate / 'tools' / 'release' / 'release-flow.ps1'}" in out
         assert f"[flow] {candidate / 'tools' / 'release' / 'release-flow.ps1'}" in out
-        assert f"[flow] forwarder matches its pin ({pinned})" in out
+        assert f"[flow] forwarder gepetto.cmd matches its pin ({pinned})" in out
+        assert f"[flow] forwarder os.cmd matches its pin ({sha(prod.root / 'os.cmd')})" in out
+        assert "[flow] forwarders: releases\\r1 through os.cmd, releases\\v2.0.0 through os.cmd" in out
         assert f"| tag=v2.0.0 | commit={commit_id} | rehearsal=False | root={candidate} | production=False" in out
         assert f"[PREPARED] tag=v2.0.0 commit={commit_id}" in out
         assert f"    candidate  {candidate}" in out
@@ -1667,7 +1712,7 @@ class TestActivationCycle:
         assert f"[cutover] {candidate / 'tools' / 'release' / 'activate.ps1'} -Tag v2.0.0 -Commit " in out
         assert "[fence] services stopped (ports " in out and f"(probes on {prod.root / 'releases' / 'r1'})" in out
         assert "[SWITCHED] current -> releases\\v2.0.0; previous -> releases\\r1; journal done" in out
-        assert f'[start] "{prod.root / "gepetto.cmd"}" start --release   (cwd {candidate})' in out
+        assert f'[start] "{prod.root / "os.cmd"}" start --release   (cwd {candidate})' in out
         assert "    services   READY (started by start --release: READY)" in out
         assert f"[verify] release | OK | tag=v2.0.0 | commit={commit_id} | production=True" in out
         assert "    current    releases\\v2.0.0\n    previous   releases\\r1\n" in out
@@ -1739,7 +1784,7 @@ class TestActivationCycle:
         assert not (stale / "registry" / "leftover.bin").exists()
         assert store_generation.validity_problem(stale, release_id="v2.0.0", commit=commit_id) is None
         assert not list(temp.glob("gepetto-release-rehearse-*")), "the rehearsal scratch was left behind"
-        forwarder = prod.root / "gepetto.cmd"
+        forwarder = prod.root / "os.cmd"   # the candidate carries bin/os.cmd (BL-205)
         assert json.loads((temp / "stop-r1.json").read_text(encoding="utf-8"))["argv"] == ["stop"]
         started = json.loads((temp / "stop.json").read_text(encoding="utf-8"))
         assert (started["argv"], started["code_root"]) == (["start", "--release"], str(candidate.resolve()))
@@ -2922,6 +2967,75 @@ class TestCutoverRefusals:
                 assert named[case] in seen[case], (case, seen[case])
         assert tree_state(tmp_path) == before
 
+    def test_the_forwarder_of_a_release_is_chosen_from_its_verified_listing(self, tmp_path):
+        """BL-205 (`Get-ForwarderName`): os.cmd exactly when release.files.sha256
+        -- the file tree_digest names -- lists `bin/os.cmd` as a whole path;
+        gepetto.cmd otherwise. A listing that does not match tree_digest, or
+        none, is a refusal: the choice is never made by trying a forwarder."""
+        listings = {
+            "with-entry": f"{'1' * 64}  Gepetto/bin/gepetto.cmd\n{'2' * 64}  bin/os.cmd\n",
+            "without-entry": f"{'1' * 64}  Gepetto/bin/gepetto.cmd\n",
+            "only-lookalikes": f"{'2' * 64}  tools/bin/os.cmd\n{'3' * 64}  bin/os.cmd.bak\n",
+        }
+        cases = {}
+        for case, text in listings.items():
+            write(tmp_path / case / "release.files.sha256", text)
+            cases[case] = (tmp_path / case, "sha256:" + sha(tmp_path / case / "release.files.sha256"))
+        (tmp_path / "empty").mkdir()
+        cases["digest-mismatch"] = (tmp_path / "with-entry", "sha256:" + "0" * 64)
+        cases["no-listing"] = (tmp_path / "empty", "sha256:" + "0" * 64)
+        script = f". '{COMMON}'; " + "".join(
+            f"$r = try {{ Get-ForwarderName '{root}' @{{ tree_digest = '{digest}' }} }} "
+            f"catch {{ 'REFUSED ' + $_.Exception.Message }}; '{case}|' + $r; "
+            for case, (root, digest) in cases.items())
+        out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script],
+                             capture_output=True, text=True, check=True, creationflags=NO_WINDOW).stdout
+        seen = dict(line.split("|", 1) for line in out.strip().splitlines())
+        unchosen = "the forwarder of that release cannot be chosen"
+        assert seen == {
+            "with-entry": "os.cmd", "without-entry": "gepetto.cmd", "only-lookalikes": "gepetto.cmd",
+            "digest-mismatch": f"REFUSED {tmp_path / 'with-entry' / 'release.files.sha256'}: does not match "
+                               f"tree_digest; {unchosen}",
+            "no-listing": f"REFUSED {tmp_path / 'empty' / 'release.files.sha256'}: missing; {unchosen}",
+        }
+
+    def test_the_process_patterns_know_the_release_level_entries(self, tmp_path):
+        """BL-205: an adapter started through `os.cmd mcp` or `bin\\os-mcp.cmd` is a
+        writer, the os names anchored behind a separator, quote or blank, so a
+        name merely ending in them is not; the old shapes still are. A path to
+        `<root>\\bin\\os[-mcp].cmd` or the forwarder `<root>\\os.cmd` names that root."""
+        adapter = {
+            'cmd.exe /c "D:\\P\\os.cmd" mcp': True,
+            "C:\\WINDOWS\\system32\\cmd.exe /c D:\\P\\os.cmd \"mcp\"": True,
+            'cmd.exe /c ""D:\\P\\current\\bin\\os-mcp.cmd" "': True,
+            "cmd.exe /c os-mcp.cmd": True,
+            'cmd.exe /c "D:\\P\\gepetto.cmd" mcp': True,
+            "cmd.exe /c D:\\P\\current\\Gepetto\\bin\\gepetto-mcp.cmd": True,
+            "python.exe -P -m Gepetto.EC.file_service.adapters.mcp_adapter": True,
+            'cmd.exe /c "D:\\P\\chaos-mcp.cmd"': False,
+            "cmd.exe /c D:\\P\\pos.cmd mcp": False,
+            'cmd.exe /c "D:\\P\\os.cmd" status': False,
+            "cmd.exe /c D:\\P\\current\\bin\\os.cmd start": False,
+        }
+        roots = {
+            "cmd.exe /c D:\\P\\current\\bin\\os-mcp.cmd": "D:\\P\\current\\",
+            'cmd.exe /c "D:\\P\\os.cmd" mcp': "D:\\P\\",
+            "cmd.exe /c D:\\P\\current\\bin\\os.cmd start": "D:\\P\\current\\",
+            "cmd.exe /c D:\\P\\current\\Gepetto\\bin\\gepetto.cmd": "D:\\P\\current\\",
+            "cmd.exe /c D:\\P\\chaos.cmd": "",
+        }
+        data = tmp_path / "lines.json"
+        write(data, json.dumps({"adapter": list(adapter), "roots": list(roots)}))
+        script = (f". '{COMMON}'; $c = Get-Content -Raw -LiteralPath '{data}' | ConvertFrom-Json; "
+                  "foreach ($l in $c.adapter) { 'A|' + [bool]($l -match $ADAPTER_PATTERN) }; "
+                  "foreach ($l in $c.roots) { 'R|' + ((@([regex]::Matches($l, $ROOT_PATTERN) | "
+                  "ForEach-Object { $_.Groups['root'].Value })) -join ';') }")
+        out = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script],
+                             capture_output=True, text=True, check=True, creationflags=NO_WINDOW).stdout
+        lines = out.splitlines()
+        assert [line.split("|", 1)[1] == "True" for line in lines if line.startswith("A|")] == list(adapter.values())
+        assert [line.split("|", 1)[1] for line in lines if line.startswith("R|")] == list(roots.values())
+
     @pytest.mark.parametrize("args", [
         pytest.param((ACTIVATE, "-Tag", "r1"), id="activate"),
         pytest.param((ACTIVATE, "-Resume"), id="resume"),
@@ -3530,6 +3644,24 @@ class TestCutoverRefusals:
             refused = run()
             assert refused.returncode == EXIT_REFUSED and named in refused.stderr, refused.stdout + refused.stderr
         write(pin, f"{pinned}  gepetto.cmd\n")
+        # BL-205: os.cmd against its own pin. The candidate and r1 both carry
+        # bin/os.cmd, so os.cmd is selected and must be installed and pinned;
+        # a forwarder without its pin and a pin without its forwarder refuse.
+        os_forwarder, os_pin = prod.root / "os.cmd", prod.root / "instance" / "os.cmd.sha256"
+        os_pinned = sha(os_forwarder)
+        os_bytes = os_forwarder.read_bytes()
+        for change, named in (
+            (lambda: os_pin.unlink(), f"no forwarder pin at {os_pin}"),
+            (lambda: os_forwarder.unlink(), f"no installed forwarder at {os_forwarder}"),
+            (lambda: (os_pin.unlink(), os_forwarder.unlink()), f"no forwarder pin at {os_pin}"),
+            (lambda: write(os_pin, f"{'0' * 64}  os.cmd\n"), f"the installed forwarder {os_forwarder}"),
+            (lambda: write(os_pin, f"{os_pinned}  gepetto.cmd\n"), "is not one line '<sha256>  os.cmd'"),
+        ):
+            change()
+            refused = run()
+            assert refused.returncode == EXIT_REFUSED and named in refused.stderr, refused.stdout + refused.stderr
+            write(os_forwarder, os_bytes)
+            write(os_pin, f"{os_pinned}  os.cmd\n")
         for override, named in (
             ({"-Commit": "f" * 40}, f"the candidate manifest names v2.0.0 @ {commit_id}, expected v2.0.0 @ {'f' * 40}"),
             ({"-Candidate": str(prod.root / "current")}, f"is not {candidate}"),
@@ -3868,7 +4000,7 @@ class TestCutoverRefusals:
         result = _run_seamed_flow(prod, candidate, commit_id, tmp_path / "t", "v2.0.0\n", _IDLE_TABLE,
                                   f"function Get-ProductionAnswer {{ {answer.format(**names)} }};")
         assert result.returncode == code, result.stdout + result.stderr
-        out, forwarder = result.stdout, prod.root / "gepetto.cmd"
+        out, forwarder = result.stdout, prod.root / "os.cmd"   # the candidate's forwarder
         assert f"[{terminal}] releases\\v2.0.0 is current and started (MainHost READY)" in out
         assert f"    diagnosis  expected v2.0.0 @ {commit_id}, production=True; {answered.format(**names)}" in out
         assert "    services   READY (started by start --release: READY; the release identity is NOT proven)" in out
@@ -3902,7 +4034,7 @@ class TestCutoverRefusals:
         result, candidate = _run_leg4(prod, store, prepared, commit_id, temp, start_exit=1,
                                       stdout=_REFUSED_START)
         assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
-        out, forwarder = result.stdout, prod.root / "gepetto.cmd"
+        out, forwarder = result.stdout, prod.root / "os.cmd"   # the candidate's forwarder
         assert ("release: FAILED: start --release returned exit 1 (a planned restore was refused: registry | "
                 "REFUSED | action=restore_snapshot); nothing is restarted, retried, restored or switched back"
                 in result.stderr)
