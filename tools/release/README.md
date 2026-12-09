@@ -146,7 +146,7 @@ one line (exit 2) before anything is read, created or changed. Every printed nex
 | 6c | the Epoptis Observer: the tag's own lane command `Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -ReleaseCommit <commit>`, run from the release directory, builds the crate from the extracted sources (offline, `--frozen`, `/Brepro`, its target directory outside the tree and removed afterwards) and places `Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json` (receipt schema 1: `commit` = the tag commit, `dirty` false, `lane_root` the release directory); the materializer checks both files are there and that the receipt names this commit and this binary. Needs the pinned Rust toolchain and the offline crate cache on the materializing host. A failure ends as `FAILED at step 6c (observer): …` |
 | 7 | `release.files.sha256` → `tree_digest`; `venv_digest`; `release.json`; full self-check |
 | 8 | seal (below) and prove it: a new file and an append must fail |
-| 9 | install `<ProdRoot>\gepetto.cmd` and `<ProdRoot>\os.cmd` when absent (kept otherwise; `-ForceForwarder` replaces them); print the activate command |
+| 9 | install `<ProdRoot>\gepetto.cmd` and `<ProdRoot>\os.cmd` when absent (kept otherwise; `-ForceForwarder` replaces them); print the activate command. The first `os.cmd` is the PL's, installed and pinned before the release (*Operator pin of `os.cmd`*) |
 
 **The installed forwarder is kept.**
 Materialize while production runs **without** `-ForceForwarder`; replacing the installed forwarder is
@@ -994,8 +994,33 @@ re-point (`release-flow.ps1`; missing, malformed or different is a refusal). It 
 same-user change of both files.
 
 **Operator pin of `os.cmd`** `<ProdRoot>\instance\os.cmd.sha256` (BL-205): the same form for
-`<ProdRoot>\os.cmd` (`<sha256>  os.cmd` and a LF), written only by the PL after checking the
-forwarder materialize installed. The flow checks every installed forwarder against its own pin: a
+`<ProdRoot>\os.cmd` (`<sha256>  os.cmd` and a LF), written only by the PL. **The first `os.cmd` is
+installed and pinned before the first release that carries `bin\os.cmd`**, never after it (PL ruling
+2026-12-09, proven on materialized releases in BL-205 M1.2):
+
+1. The PL copies `tools\release\os.cmd` from the release commit's source tree (the `--source` worktree
+   at that commit, clean) to `<ProdRoot>\os.cmd`, and writes its pin.
+2. `release <tag>` runs through `<ProdRoot>\gepetto.cmd` (the current release has no `bin\os.cmd`).
+   Prepare's materialize finds `os.cmd` present and keeps it (`[9] forwarder kept`); the flow checks
+   both forwarders against their pins.
+3. At the flow's `[confirm]`, before typing the tag, the PL checks that `<ProdRoot>\os.cmd` equals the
+   candidate's sealed `releases\<tag>\tools\release\os.cmd`. If they differ, any other answer cancels
+   the attempt before anything is stopped.
+
+No `-ForceForwarder`, and no release is deleted or materialized again to get the forwarder
+installed.
+
+```powershell
+$P = '<ProdRoot>'; $S = '<source worktree at the release commit>'
+git -C $S rev-parse HEAD; git -C $S status --short                    # the release commit; nothing
+Copy-Item "$S\tools\release\os.cmd" "$P\os.cmd"
+$h = (Get-FileHash "$P\os.cmd" -Algorithm SHA256).Hash.ToLower()
+[IO.File]::WriteAllText("$P\instance\os.cmd.sha256", "$h  os.cmd`n", [Text.UTF8Encoding]::new($false))
+# at the flow's [confirm], before typing the tag:
+(Get-FileHash "$P\os.cmd" -Algorithm SHA256).Hash.ToLower() -ceq (Get-FileHash "$P\releases\<tag>\tools\release\os.cmd" -Algorithm SHA256).Hash.ToLower()   # True, else cancel
+```
+
+The flow checks every installed forwarder against its own pin: a
 forwarder without its pin, or a pin without its forwarder, is a refusal; `gepetto.cmd` and each
 forwarder the flow selects must be installed and pinned. `gepetto.cmd` and its pin stay: they are
 the way back to a release without release-level entries.

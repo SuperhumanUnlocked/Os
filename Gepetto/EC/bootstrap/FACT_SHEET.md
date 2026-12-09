@@ -57,7 +57,7 @@ Consequences an agent must not "improve":
 | `<repo>\Gepetto\bin\gepetto.cmd` | pass-through to `<repo>\bin\os.cmd` (names itself, so refusals still read `gepetto:`) | **Gepetto.EC.Bootstrap** entry; old address kept |
 | `<repo>\Gepetto\bin\gepetto-mcp.cmd` | pass-through to `<repo>\bin\os-mcp.cmd` (refusals read `gepetto-mcp:`) | S1 Access (adapter); old address kept |
 | `<ProdRoot>\gepetto.cmd` (production: `<ProdRoot>\gepetto.cmd`) | forwarder into `<ProdRoot>\current\Gepetto\bin\` (argument contract below) | release tooling (`tools/release/gepetto.cmd`, installed by `materialize.ps1`) |
-| `<ProdRoot>\os.cmd` | forwarder into `<ProdRoot>\current\bin\os[-mcp].cmd`; also sets `OS_ORGANISM_INSTANCE_DIR`; a missing target is exit 2, no fallback | release tooling (`tools/release/os.cmd`, installed by `materialize.ps1` when absent) |
+| `<ProdRoot>\os.cmd` | forwarder into `<ProdRoot>\current\bin\os[-mcp].cmd`; also sets `OS_ORGANISM_INSTANCE_DIR`; a missing target is exit 2, no fallback | release tooling (`tools/release/os.cmd`). The PL copies and pins the first one before the first release that carries `bin\os.cmd` (`tools/release/README.md`, *Operator pin of `os.cmd`*); after that, `materialize.ps1` installs it only when absent and keeps it otherwise |
 
 **Production start goes through the forwarder**, the one file that knows the
 ProdRoot layout. It decides exactly two things:
