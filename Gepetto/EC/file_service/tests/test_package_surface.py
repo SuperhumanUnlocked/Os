@@ -45,14 +45,15 @@ class TestDeclaredDocuments:
         saying is the stable production address -- the ProdRoot forwarder with
         the `mcp` verb and nothing else (BL-162 OD6; BL-085 kept the binding
         free of interpreter, module spec and PYTHONPATH) -- and the forwarder
-        template and the release wrapper it calls must exist."""
+        template and the release entry it calls must exist. Since BL-205 that
+        is the M1 forwarder `os.cmd` and the release-level `bin/os-mcp.cmd`."""
         template = json.loads(
             (S1_ROOT / "config" / "claude_desktop_mcp.json.template").read_text(encoding="utf-8")
         )
         server = template["mcpServers"]["gepetto-access"]
-        assert server["command"].endswith("\\gepetto.cmd")
+        assert server["command"].endswith("\\os.cmd")
         assert server["args"] == ["mcp"]
         assert set(server) == {"command", "args", "env"}
         assert set(server["env"]) == {"ACCESS_CLIENT_ID", "ACCESS_ADAPTER_ANCHOR"}
-        assert (REPO_ROOT / "tools" / "release" / "gepetto.cmd").is_file()
-        assert (REPO_ROOT / "Gepetto" / "bin" / "gepetto-mcp.cmd").is_file()
+        assert (REPO_ROOT / "tools" / "release" / "os.cmd").is_file()
+        assert (REPO_ROOT / "bin" / "os-mcp.cmd").is_file()
