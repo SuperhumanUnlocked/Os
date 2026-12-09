@@ -28,7 +28,14 @@ from pathlib import Path
 
 import pytest
 
+from os_organism.Epoptis.dependency_reporting import constraints as _constraints
+from os_organism.Epoptis.dependency_reporting import consumers as _consumers
+from os_organism.Epoptis.dependency_reporting import probes as _probes
+from os_organism.Epoptis.dependency_reporting import report as _report
 from os_organism.Epoptis.dependency_reporting import worlds as w
+from os_organism.Epoptis.dependency_reporting.manifest import (
+    load_manifest as _load_manifest,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -1250,3 +1257,111 @@ def _rule_the_root_world_of_the_same_release_is_unchanged(tmp_path):
 ])
 def test_nested_world_rules(rule, run_rule):
     run_rule(rule)
+
+
+# --- BL-205 WO-3-C2: the Reporter's locations follow the observed tree's layout ---------
+
+#: Every row whose locations lie below the code package: caddy, both nested uv
+#: worlds and the Observer's Cargo world.
+_PACKAGE_ROWS = ("caddy", "uv-world-device-agents", "uv-world-assessment", "cargo-world-observer")
+
+
+def _layout_tree(base: Path, layout: str) -> Path:
+    """``checkout``: no manifest; ``v1``: a v1 release (layout ``Gepetto``);
+    ``v2``: a v2 release of layout ``os_organism`` its listing confirms;
+    ``v2-unconfirmed``: the same manifest without the listing entry."""
+    if layout == "checkout":
+        base.mkdir(parents=True)
+        return base
+    package = None if layout == "v1" else "os_organism"
+    root = _release_with_assessment(base, package=package)
+    if layout == "v2-unconfirmed":
+        (root / "release.files.sha256").write_text("", encoding="utf-8")
+    return root
+
+
+class TestReporterLayout:
+    """Package-relative locations resolve below the observed tree's package."""
+
+    @pytest.mark.parametrize(("layout", "package"), [
+        ("checkout", "os_organism"), ("v1", "Gepetto"), ("v2", "os_organism"), ("v2-unconfirmed", None),
+    ])
+    def test_the_observed_package_is_the_validated_layout(self, tmp_path, layout, package):
+        assert w.observed_package(_layout_tree(tmp_path / "t", layout)) == package
+
+    def test_an_unreadable_manifest_states_no_layout(self, tmp_path):
+        (tmp_path / "release.json").write_text("{not json", encoding="utf-8")
+        assert w.observed_package(tmp_path) is None
+
+    @pytest.mark.parametrize(("layout", "package"), [("v1", "Gepetto"), ("v2", "os_organism"), ("checkout", "os_organism")])
+    def test_every_package_row_resolves_below_the_observed_package(self, tmp_path, layout, package):
+        root = _layout_tree(tmp_path / "t", layout)
+        roots = _probes.default_roots(root, package=w.observed_package(root))
+        rows = {row["id"]: row for row in _load_manifest(_report.MODULE_DIR / _report.MANIFEST_FILENAME).rows}
+        expected = {
+            "caddy": ("EC/caddy/runtime", "EC/caddy/runtime/caddy.exe"),
+            "uv-world-device-agents": ("EC/device_agents", "EC/device_agents/.venv/Scripts/python.exe"),
+            "uv-world-assessment": ("E3/assessment", "E3/assessment/.venv/Scripts/python.exe"),
+            "cargo-world-observer": ("Epoptis/observer", None),
+        }
+        for row_id in _PACKAGE_ROWS:
+            location, binary = expected[row_id]
+            row = rows[row_id]
+            assert Path(_probes.resolve_tokens(row["install_location"], roots)) == root / package / location
+            if binary is not None:
+                assert Path(_probes.resolve_tokens(row["version_check"]["bin"], roots)) == root / package / binary
+
+    def test_a_tree_with_no_validated_layout_leaves_package_rows_unexpanded(self, tmp_path):
+        root = _layout_tree(tmp_path / "t", "v2-unconfirmed")
+        roots = _probes.default_roots(root, package=w.observed_package(root))
+        assert _probes.PACKAGE_ROOT_TOKEN not in roots
+        resolved = _probes.resolve_tokens(f"{_probes.PACKAGE_ROOT_TOKEN}/E3/assessment", roots)
+        assert resolved.startswith(_probes.PACKAGE_ROOT_TOKEN)
+
+    def test_the_nested_worlds_are_found_under_a_v1_release(self, tmp_path):
+        """The Assessment world of a v1 release is observed at Gepetto/E3/assessment."""
+        root = _layout_tree(tmp_path / "t", "v1")
+        roots = _probes.default_roots(root, package=w.observed_package(root))
+        world = Path(_probes.resolve_tokens(f"{_probes.PACKAGE_ROOT_TOKEN}/E3/assessment", roots))
+        assert world == root / "Gepetto" / "E3" / "assessment"
+        assert (world / "uv.lock").is_file()
+        assert w.classify_origin(root, world).kind == w.ORIGIN_RELEASE
+
+    @pytest.mark.parametrize(("package", "under"), [("Gepetto", "Gepetto"), ("os_organism", "os_organism"), (None, "os_organism")])
+    def test_declared_sources_below_the_package_are_read_from_the_observed_package(self, tmp_path, package, under):
+        package_root = None if package is None else tmp_path / package
+        cited = _constraints.cited_path("os_organism/E3/assessment/pyproject.toml", tmp_path, package_root)
+        assert cited == tmp_path / under / "E3" / "assessment" / "pyproject.toml"
+        assert _constraints.cited_path("tools/rust/seed/Cargo.toml", tmp_path, package_root) == (
+            tmp_path / "tools" / "rust" / "seed" / "Cargo.toml")
+
+    def test_a_declared_constraint_resolves_in_a_v1_release(self, tmp_path):
+        source = tmp_path / "Gepetto" / "E3" / "assessment" / ".python-version"
+        source.parent.mkdir(parents=True)
+        source.write_text("3.14\n", encoding="utf-8")
+        entry = {"source": "os_organism/E3/assessment/.python-version", "field": "pin", "anchor": {"whole_file": True}}
+        found = _constraints.verify_anchor(entry, tmp_path, tmp_path / "Gepetto")
+        assert found.status != _constraints.ANCHOR_FAILED, found
+        missing = _constraints.verify_anchor(entry, tmp_path, tmp_path / "os_organism")
+        assert missing.status == _constraints.ANCHOR_FAILED
+
+    @pytest.mark.parametrize("package", ["Gepetto", "os_organism"])
+    def test_the_reporter_directory_of_the_observed_package_is_not_a_consumer(self, tmp_path, package):
+        own = tmp_path / package / "Epoptis" / "dependency_reporting" / "self.py"
+        other = tmp_path / package / "EC" / "user.py"
+        for path in (own, other):
+            path.parent.mkdir(parents=True)
+            path.write_text("import zzprobe\n", encoding="utf-8")
+        facts = _consumers.scan(({"id": "zz", "aliases": ["zzprobe"]},), tmp_path, package)
+        assert facts["zz"].consumer_edges == [f"{package}/EC/user.py"]
+
+    @pytest.mark.parametrize(("layout", "package", "source"), [
+        ("v1", "Gepetto", "release.json layout"),
+        ("checkout", "os_organism", "no release manifest: a checkout of this code"),
+        ("v2-unconfirmed", None, "no validated layout: release.json is not accepted"),
+    ])
+    def test_the_run_records_the_package_root_it_resolved(self, tmp_path, layout, package, source):
+        root = _layout_tree(tmp_path / "t", layout)
+        entry = _report.observed_roots(root, True, None, None)[_probes.PACKAGE_ROOT_TOKEN]
+        assert entry["path"] == (None if package is None else str(root / package))
+        assert entry["source"] == source

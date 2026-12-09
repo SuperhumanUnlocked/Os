@@ -87,10 +87,10 @@ def install(monkeypatch) -> None:
 
     real_scan = report.scan_consumers
 
-    def cached_scan(rows, repo_root):
-        key = _rows_key(rows, repo_root)
+    def cached_scan(rows, repo_root, package=None):
+        key = (_rows_key(rows, repo_root), package)
         if key not in _CONSUMER_FACTS:
-            _CONSUMER_FACTS[key] = real_scan(rows, repo_root)
+            _CONSUMER_FACTS[key] = real_scan(rows, repo_root, package)
         # ConsumerFacts carries a mutable list and callers are free to touch it;
         # sharing one instance would let one test's report edit the next one's.
         return copy.deepcopy(_CONSUMER_FACTS[key])

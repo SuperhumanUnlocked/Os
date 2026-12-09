@@ -54,6 +54,25 @@ ANCHOR_FAILED = "failed"
 _ANCHOR_KINDS = ("key", "text", "whole_file")
 
 
+#: The code package the manifest's ``source`` paths are written under: the
+#: package of this code. In an observed tree of another layout (BL-205) such a
+#: path is read below that tree's own package instead.
+MANIFEST_PACKAGE = __name__.split(".", 1)[0]
+
+
+def cited_path(source: str, repo_root: Path, package_root: Path | None = None) -> Path:
+    """Where a manifest ``source`` lies in the observed tree.
+
+    A path below :data:`MANIFEST_PACKAGE` is read below ``package_root``, the
+    observed tree's package directory from its validated layout; every other
+    path, and every path when no package root was resolved, below ``repo_root``.
+    """
+    head, _, rest = source.partition("/")
+    if package_root is not None and head == MANIFEST_PACKAGE and rest:
+        return Path(package_root) / rest
+    return Path(repo_root) / source
+
+
 class AnchorError(ValueError):
     """An anchor is malformed. Raised by the loader's check, never at read time."""
 
@@ -141,11 +160,13 @@ def _text_matches(path: Path, needle: str) -> list[str]:
     return [line.strip() for line in lines if needle in line]
 
 
-def resolve_constraint(entry: dict[str, Any], repo_root: Path) -> DeclaredConstraint:
+def resolve_constraint(
+    entry: dict[str, Any], repo_root: Path, package_root: Path | None = None
+) -> DeclaredConstraint:
     """Resolve one ``declared_constraints`` entry to its live value."""
     source = str(entry.get("source", ""))
     field = str(entry.get("field", ""))
-    path = repo_root / source
+    path = cited_path(source, repo_root, package_root)
 
     try:
         kind, anchor = anchor_of(entry)
@@ -185,7 +206,7 @@ def resolve_constraint(entry: dict[str, Any], repo_root: Path) -> DeclaredConstr
     return DeclaredConstraint(source, field, matches[0], True)
 
 
-def verify_anchor(entry: dict[str, Any], repo_root: Path) -> AnchorVerdict:
+def verify_anchor(entry: dict[str, Any], repo_root: Path, package_root: Path | None = None) -> AnchorVerdict:
     """Prove that one citation still points at what it names.
 
     Separate from :func:`resolve_constraint` on purpose. Resolution asks "what
@@ -195,7 +216,7 @@ def verify_anchor(entry: dict[str, Any], repo_root: Path) -> AnchorVerdict:
     """
     source = str(entry.get("source", ""))
     field = str(entry.get("field", ""))
-    path = repo_root / source
+    path = cited_path(source, repo_root, package_root)
 
     try:
         kind, anchor = anchor_of(entry)
@@ -216,13 +237,15 @@ def verify_anchor(entry: dict[str, Any], repo_root: Path) -> AnchorVerdict:
             "no anchor: the cited file exists and this entry names no single value in it",
         )
 
-    resolved = resolve_constraint(entry, repo_root)
+    resolved = resolve_constraint(entry, repo_root, package_root)
     if resolved.resolved:
         return AnchorVerdict(source, field, kind, text_anchor, ANCHOR_VERIFIED, "anchor resolves")
     return AnchorVerdict(source, field, kind, text_anchor, ANCHOR_FAILED, resolved.note or "did not resolve")
 
 
-def verify_integrity_provenance(row: dict[str, Any], repo_root: Path) -> AnchorVerdict | None:
+def verify_integrity_provenance(
+    row: dict[str, Any], repo_root: Path, package_root: Path | None = None
+) -> AnchorVerdict | None:
     """``expected_sha.provenance`` is an anchor too, and is checked like one.
 
     It is located by ``artifact_name``, which must occur exactly once in the cited
@@ -239,7 +262,7 @@ def verify_integrity_provenance(row: dict[str, Any], repo_root: Path) -> AnchorV
     # checked: an external provenance is `unanchored`, not `failed`. Failure is
     # reserved for a citation that names a repository location and is wrong about
     # it — the two must not read alike.
-    path = repo_root / source
+    path = cited_path(source, repo_root, package_root)
     if not path.is_file():
         return AnchorVerdict(
             source,
@@ -264,20 +287,22 @@ def verify_integrity_provenance(row: dict[str, Any], repo_root: Path) -> AnchorV
     return AnchorVerdict(source, field, "text", str(name), ANCHOR_VERIFIED, "digest line located by artifact name")
 
 
-def verify_all(rows: tuple[dict[str, Any], ...] | list[dict[str, Any]], repo_root: Path) -> list[dict[str, Any]]:
+def verify_all(
+    rows: tuple[dict[str, Any], ...] | list[dict[str, Any]], repo_root: Path, package_root: Path | None = None
+) -> list[dict[str, Any]]:
     """Every anchor in the manifest, with the row it belongs to."""
     out: list[dict[str, Any]] = []
     for row in rows:
         for entry in row.get("declared_constraints", []):
-            out.append({"row": row["id"], **verify_anchor(entry, repo_root).to_dict()})
-        integrity = verify_integrity_provenance(row, repo_root)
+            out.append({"row": row["id"], **verify_anchor(entry, repo_root, package_root).to_dict()})
+        integrity = verify_integrity_provenance(row, repo_root, package_root)
         if integrity is not None:
             out.append({"row": row["id"], **integrity.to_dict()})
     return out
 
 
-def resolve_all(row: dict[str, Any], repo_root: Path) -> list[DeclaredConstraint]:
-    return [resolve_constraint(e, repo_root) for e in row.get("declared_constraints", [])]
+def resolve_all(row: dict[str, Any], repo_root: Path, package_root: Path | None = None) -> list[DeclaredConstraint]:
+    return [resolve_constraint(e, repo_root, package_root) for e in row.get("declared_constraints", [])]
 
 
 _PIN = re.compile(r"^\d+(?:\.\d+)*$")

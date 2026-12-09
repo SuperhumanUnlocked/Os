@@ -660,6 +660,35 @@ def _release_package(data: dict[str, Any]) -> str:
     return data.get("package", "Gepetto")  # v1's closed key set has no package: layout Gepetto
 
 
+#: The code package this Reporter runs from. A tree without a release manifest
+#: is a checkout, and a checkout carries the package of its own code (BL-205).
+OWN_PACKAGE = __name__.split(".", 1)[0]
+
+
+def observed_package(root: Path) -> str | None:
+    """The code package of the tree under ``root``, from its validated layout.
+
+    No ``release.json``: a checkout, :data:`OWN_PACKAGE`. An accepted manifest
+    (v1, or v2 whose package the release's file listing confirms; the rules of
+    :func:`classify_origin`): the package it states. A manifest that is
+    unreadable or not accepted: ``None`` -- the tree states no layout, and every
+    package-relative location of it stays unresolved rather than guessed.
+    """
+    manifest = Path(root) / RELEASE_MANIFEST_NAME
+    if not manifest.exists():
+        return OWN_PACKAGE
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if _release_manifest_problem(data) is not None:
+        return None
+    package = _release_package(data)
+    if data["schema_version"] != 1 and _release_layout_problem(Path(root), package) is not None:
+        return None
+    return package
+
+
 def _nested_release_world(root: Path, world: Path, data: dict[str, Any], evidence: dict[str, Any],
                           unknown: Callable[[str], EnvironmentOrigin]) -> EnvironmentOrigin:
     """A nested world under a valid release root: the Assessment world, when the

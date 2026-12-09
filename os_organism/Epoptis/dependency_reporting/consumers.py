@@ -67,6 +67,8 @@ EXCLUDED_DIR_PARTS = (
     ".upstream_cache",
 )
 
+#: The Reporter's own directory below the code package.
+_SELF_DIR = ("Epoptis", "dependency_reporting")
 SCANNED_SUFFIXES = (".ps1", ".cmd", ".bat", ".sh", ".py", ".toml", ".yaml", ".yml", ".json", ".md", ".vbs")
 
 
@@ -102,14 +104,19 @@ def _is_excluded(path: Path, repo_root: Path) -> bool:
     return any(part in EXCLUDED_DIR_PARTS for part in rel_parts)
 
 
-def scan(rows: tuple[dict, ...], repo_root: Path) -> dict[str, ConsumerFacts]:
-    """Grep the repository once, attributing every hit to the rows it names."""
+def scan(rows: tuple[dict, ...], repo_root: Path, package: str | None = None) -> dict[str, ConsumerFacts]:
+    """Grep the repository once, attributing every hit to the rows it names.
+
+    ``package`` is the observed tree's code package (its validated layout,
+    BL-205); the Reporter's own directory below it is not a consumer. Without
+    one, the package of this code.
+    """
     patterns = {
         row["id"]: re.compile("|".join(re.escape(t) for t in _search_terms(row)), re.IGNORECASE)
         for row in rows
     }
     facts = {row["id"]: ConsumerFacts() for row in rows}
-    self_dir = repo_root / "os_organism" / "Epoptis" / "dependency_reporting"
+    self_dir = repo_root.joinpath(package or __name__.split(".", 1)[0], *_SELF_DIR)
 
     for path in repo_root.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in SCANNED_SUFFIXES:

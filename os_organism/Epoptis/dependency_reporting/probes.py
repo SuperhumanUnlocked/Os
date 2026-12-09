@@ -149,6 +149,10 @@ def resolve_tokens(value: str | None, roots: dict[str, str]) -> str | None:
 TOOLS_ROOT_TOKEN = "%OS_ORGANISM_TOOLS_ROOT%"
 INSTANCE_ROOT_TOKEN = "%OS_ORGANISM_INSTANCE_ROOT%"
 PROGRAMFILES_X86_TOKEN = "%PROGRAMFILES_X86%"
+#: The observed tree's code package directory, from its validated layout
+#: (``worlds.observed_package``, BL-205): ``<root>/os_organism`` for a checkout
+#: or a v2 release of that layout, ``<root>/Gepetto`` for a v1 release.
+PACKAGE_ROOT_TOKEN = "%OS_ORGANISM_PACKAGE_ROOT%"
 
 
 def default_roots(
@@ -157,6 +161,7 @@ def default_roots(
     *,
     tools_root: Path | None = None,
     instance_root: Path | None = None,
+    package: str | None = None,
 ) -> dict[str, str]:
     """Token → root for one run.
 
@@ -164,6 +169,9 @@ def default_roots(
     both name machine-local locations outside every repository and release, so
     only the caller can say where they are. Unset, the token is
     simply absent and stays visibly unexpanded in every path that uses it.
+    The package root follows the same rule: ``package`` is the observed tree's
+    code package from its validated layout; ``None`` (no layout validates)
+    leaves every package-relative path unexpanded.
 
     The 32-bit program root follows the same rule from the other side: it comes
     only from ``ProgramFiles(x86)``, which a 64-bit Windows sets and nothing else
@@ -184,6 +192,8 @@ def default_roots(
         roots[TOOLS_ROOT_TOKEN] = str(tools_root)
     if instance_root is not None:
         roots[INSTANCE_ROOT_TOKEN] = str(instance_root)
+    if package is not None:
+        roots[PACKAGE_ROOT_TOKEN] = str(Path(repo_root) / package)
     return roots
 
 

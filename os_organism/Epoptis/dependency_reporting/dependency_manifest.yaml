@@ -164,6 +164,12 @@ meta:
   location_tokens:
     - token: "%OS_ORGANISM_OS_ROOT%"
       meaning: "engineering repo root (worktree containing this file)"
+    # BL-205 WO-3-C2. The observed tree's code package directory, from its
+    # validated layout (worlds.observed_package): <root>/os_organism for a
+    # checkout or a v2 release of that layout, <root>/Gepetto for a v1 release;
+    # unexpanded when the tree's release manifest is not accepted.
+    - token: "%OS_ORGANISM_PACKAGE_ROOT%"
+      meaning: "code package directory of the observed tree (its validated layout)"
     - token: "%PM_ROOT%"
       meaning: "PM truth root (OS_PM_HOME)"
     - token: "%USERPROFILE%"
@@ -465,7 +471,7 @@ dependencies:
     # names, so the edge now asserts a maintenance path that genuinely exists.
     # unmanaged_reason is dropped with it — the row is no longer an unmanaged leaf.
     acquisition_kind: winget
-    install_location: "%OS_ORGANISM_OS_ROOT%/os_organism/EC/caddy/runtime"
+    install_location: "%OS_ORGANISM_PACKAGE_ROOT%/EC/caddy/runtime"
     # The winget payload owns runtime/ outright. The parent EC/caddy holds only
     # repo-owned control files (Caddyfile) and docs (README.md), so a portable
     # install can never overwrite tracked content (BL-132 AP-2 WO-2).
@@ -486,7 +492,7 @@ dependencies:
         field: "release lock version (tools/release caddy.lock)"
     version_check:
       strategy: cli_regex
-      bin: "%OS_ORGANISM_OS_ROOT%/os_organism/EC/caddy/runtime/caddy.exe"
+      bin: "%OS_ORGANISM_PACKAGE_ROOT%/EC/caddy/runtime/caddy.exe"
       args: ["version"]
       regex: '^v(\d+\.\d+\.\d+)'
     expected_sha:
@@ -843,7 +849,7 @@ dependencies:
     manager_ref: uv
     acquisition_kind: uv
     world_id: device-agents
-    install_location: "%OS_ORGANISM_OS_ROOT%/os_organism/EC/device_agents"
+    install_location: "%OS_ORGANISM_PACKAGE_ROOT%/EC/device_agents"
     declared_constraints:
       # No anchor: the fact is the whole declaration block, not one value.
       - source: "os_organism/EC/device_agents/pyproject.toml"
@@ -863,7 +869,7 @@ dependencies:
     # See uv-world-root: same AP-4c change, same reason.
     version_check:
       strategy: cli_regex
-      bin: "%OS_ORGANISM_OS_ROOT%/os_organism/EC/device_agents/.venv/Scripts/python.exe"
+      bin: "%OS_ORGANISM_PACKAGE_ROOT%/EC/device_agents/.venv/Scripts/python.exe"
       args: ["--version"]
       regex: '^Python (\d+\.\d+\.\d+)'
     latest_source: null
@@ -884,7 +890,7 @@ dependencies:
     manager_ref: uv
     acquisition_kind: uv
     world_id: assessment
-    install_location: "%OS_ORGANISM_OS_ROOT%/os_organism/E3/assessment"
+    install_location: "%OS_ORGANISM_PACKAGE_ROOT%/E3/assessment"
     declared_constraints:
       # No anchor: the fact is the whole declaration block, not one value.
       - source: "os_organism/E3/assessment/pyproject.toml"
@@ -904,7 +910,7 @@ dependencies:
     # See uv-world-root: same AP-4c change, same reason.
     version_check:
       strategy: cli_regex
-      bin: "%OS_ORGANISM_OS_ROOT%/os_organism/E3/assessment/.venv/Scripts/python.exe"
+      bin: "%OS_ORGANISM_PACKAGE_ROOT%/E3/assessment/.venv/Scripts/python.exe"
       args: ["--version"]
       regex: '^Python (\d+\.\d+\.\d+)'
     latest_source: null
@@ -1100,7 +1106,7 @@ dependencies:
     class: cargo-world
     manager_ref: rust-toolchain
     acquisition_kind: cargo
-    install_location: "%OS_ORGANISM_OS_ROOT%/os_organism/Epoptis/observer"
+    install_location: "%OS_ORGANISM_PACKAGE_ROOT%/Epoptis/observer"
     declared_constraints:
       # No anchor: the fact is the whole declaration block, not one value.
       - source: "os_organism/Epoptis/observer/Cargo.toml"

@@ -56,7 +56,7 @@ from .constraints import evaluate_declared, resolve_all
 from .consumers import ConsumerFacts
 from .declarations import PEP440, observe_declarations
 from .manifest import Manifest
-from .probes import probe, resolve_tokens
+from .probes import PACKAGE_ROOT_TOKEN, probe, resolve_tokens
 from .worlds import UV_WORLD_CLASS, EnvironmentOrigin, WorldState, classify_origin
 
 EQUAL, BEHIND, AHEAD, INCOMPARABLE, UNKNOWN = "equal", "behind", "ahead", "incomparable", "unknown"
@@ -67,6 +67,13 @@ EQUAL, BEHIND, AHEAD, INCOMPARABLE, UNKNOWN = "equal", "behind", "ahead", "incom
 MANAGER_DELEGATED = "manager-delegated"
 
 _SEMVER_CORE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
+
+
+def _package_root(roots: dict[str, str]) -> Path | None:
+    """The observed tree's package directory this run resolved from its
+    validated layout (BL-205), or ``None`` when none was resolved."""
+    value = roots.get(PACKAGE_ROOT_TOKEN)
+    return None if value is None else Path(value)
 
 
 @dataclass
@@ -486,7 +493,7 @@ def observe_row(
     probe_result = probe(row, roots)
     installed = probe_result.value
 
-    declared = resolve_all(row, repo_root)
+    declared = resolve_all(row, repo_root, _package_root(roots))
     declared_verdict, declared_reasons = evaluate_declared(installed, declared)
 
     is_cascaded = row["id"] in cascaded

@@ -89,6 +89,7 @@ from .probes import (
     ENVELOPE_REMOVED_PREFIXES,
     ENVELOPE_REMOVED_VARIABLES,
     INSTANCE_ROOT_TOKEN,
+    PACKAGE_ROOT_TOKEN,
     TOOLS_ROOT_TOKEN,
     child_envelope,
     default_roots,
@@ -96,7 +97,7 @@ from .probes import (
 )
 from .render import render_markdown
 from .runtimes import observe_governed_runtimes, observe_host_inventory
-from .worlds import RELEASE_MANIFEST_NAME, UvWorldObserver
+from .worlds import RELEASE_MANIFEST_NAME, UvWorldObserver, observed_package
 
 MODULE_DIR = Path(__file__).resolve().parent
 
@@ -311,8 +312,16 @@ def observed_roots(
         name: bool(instance_root is not None and (Path(instance_root) / name).is_file())
         for name in INSTANCE_FILES
     }
+    package = observed_package(root)
+    if package is None:
+        package_entry = _root_entry(None, f"no validated layout: {RELEASE_MANIFEST_NAME} is not accepted")
+    else:
+        source = f"{RELEASE_MANIFEST_NAME} layout" if (Path(root) / RELEASE_MANIFEST_NAME).exists() else (
+            "no release manifest: a checkout of this code")
+        package_entry = _root_entry(Path(root) / package, source)
     return {
         "%OS_ORGANISM_OS_ROOT%": _root_entry(root, "--repo-root" if repo_root_given else "module location"),
+        PACKAGE_ROOT_TOKEN: package_entry,
         TOOLS_ROOT_TOKEN: _root_entry(tools_root, "--tools-root" if tools_root is not None else "not given"),
         INSTANCE_ROOT_TOKEN: instance,
     }
@@ -369,12 +378,13 @@ def _build_report(
     # happened to be observed first.
     package_caps = manifest.comparison_caps(PEP440)
 
-    roots = default_roots(root, tools_root=tools_root, instance_root=instance_root)
+    roots = default_roots(root, tools_root=tools_root, instance_root=instance_root,
+                          package=observed_package(root))
     cache = ResponseCache(Path(cache_dir) if cache_dir else MODULE_DIR / CACHE_DIRNAME)
     adapters = adapters or AdapterSet.build(cache)
     observer = world_observer if world_observer is not None else UvWorldObserver(origin_root=root)
 
-    consumer_facts = scan_consumers(manifest.rows, root)
+    consumer_facts = scan_consumers(manifest.rows, root, observed_package(root))
 
     # A manager that cannot enumerate poisons its whole subtree. Resolve that
     # first so no child is probed against an upstream we already know is blind.
@@ -646,7 +656,8 @@ def _verify_anchors(manifest_path: Path | None, repo_root: Path | None) -> int:
         print(f"MANIFEST REJECTED: {exc}", file=sys.stderr)
         return 2
 
-    verdicts = verify_anchors(manifest.rows, root)
+    package = observed_package(root)
+    verdicts = verify_anchors(manifest.rows, root, None if package is None else root / package)
     width = max((len(v["source"]) for v in verdicts), default=10)
     for verdict in verdicts:
         anchor = verdict["anchor"] if verdict["anchor"] is not None else "—"
