@@ -48,21 +48,24 @@ $JOURNAL_OPS = @('activate', 'switch-back')
 $SAFE_NAME = '^[A-Za-z0-9][A-Za-z0-9._-]*$'
 $HEX64 = '^[0-9a-f]{64}$'
 $HEX40 = '^[0-9a-f]{40}$'
-$CADDY_RELATIVE = 'Gepetto\EC\caddy\runtime\caddy.exe'
-# Outside the tree inventory (materialize step 7): the venv has its
-# own digest, bytecode is derived, the Caddy binary is pinned by the manifest's
-# caddy.sha256, and the two files written last cannot list themselves.
-$TREE_EXCLUDED_FILES = @(
-    'Gepetto/EC/caddy/runtime/caddy.exe',
-    $MANIFEST_NAME,
-    $FILES_NAME
-)
+# Release layouts (BL-205): the package directory a release keeps its code in,
+# and the environment prefix that code reads. The same table as the strict
+# reader's (persistence/release_manifest.py LAYOUTS). The strict reader is the
+# authority on a target's layout; this copy names the packages a tree is
+# searched for and the layout of a manifest read as data. Every manifest v1
+# states $V1_PACKAGE. No other package name appears in the release tools,
+# except the forwarder template, the launch lines and the process patterns.
+$LAYOUTS = [ordered]@{ 'Gepetto' = 'GEPETTO_'; 'os_organism' = 'OS_ORGANISM_' }
+$V1_PACKAGE = 'Gepetto'
+# Below the package (Get-CaddyRelative): the pinned Caddy binary.
+$CADDY_IN_PACKAGE = 'EC\caddy\runtime\caddy.exe'
 $VENV_DIGEST_DIRS = @('Lib/site-packages', 'Scripts')
 
 $RELEASE_LOCK_NAME = 'release.lock'
 # BL-192 AP-9 (D1.2): the Observer lane command of the release or checkout a
-# tool belongs to answers the fence's absence proof (`probe`, read-only).
-$OBSERVER_PROBE_COMMAND = 'Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1'
+# tool belongs to answers the fence's absence proof (`probe`, read-only); below
+# the tool root's own package (Get-OwnLayout).
+$OBSERVER_PROBE_IN_PACKAGE = 'Epoptis\dependency_reporting\Invoke-Observer.ps1'
 $OBSERVER_PORT_OFFSET = 820
 # probe's answers: 4 not running (the only pass), 0 running, 5 cannot tell, 2 refused.
 $OBSERVER_NOT_RUNNING = 4
@@ -70,25 +73,41 @@ $OBSERVER_NOT_RUNNING = 4
 # (generation-frozen\), cut-over (cutover-*.json) and thaw (thaw-*.json) records.
 $RECEIPT_DIR = 'release-ops'
 $SIDECARS = @('-wal', '-shm', '-journal')
+# The production forwarders beside releases\ (materialize step 9), each with
+# its own pin instance\<name>.sha256 (BL-205): gepetto.cmd reaches a release's
+# Gepetto\bin wrappers, os.cmd only its release-level entries. A release is
+# reached through os.cmd exactly when its verified listing names
+# $RELEASE_ENTRY (Get-ForwarderName).
+$FORWARDER_NAMES = @('gepetto.cmd', 'os.cmd')
+$RELEASE_ENTRY = 'bin/os.cmd'
 # Real command lines: start_tunnel.cmd runs `tunnel-client.exe run --mcp.command
 # "command=<ProdRoot>/tools/OpenAITunnelclient/start_chatgpt_mcp.cmd"`; MCP
-# clients run `<ProdRoot>\gepetto.cmd mcp`, which ends in gepetto-mcp.cmd and
+# clients run `<ProdRoot>\gepetto.cmd mcp` (ends in gepetto-mcp.cmd) or
+# `<ProdRoot>\os.cmd mcp` (ends in bin\os-mcp.cmd), then
 # `python -m ...file_service.adapters.mcp_adapter` on <ProdRoot>\current\.venv.
+# The os names are anchored: a path separator, a quote, a blank or the start
+# of the line before them, so `chaos-mcp.cmd` or `pos.cmd mcp` is no adapter.
 $TUNNEL_PATTERN = 'tunnel-client|start_chatgpt_mcp'
-$ADAPTER_PATTERN = 'adapters\.mcp_adapter|gepetto-mcp|gepetto\.cmd"?\s+"?mcp\b'
+$ADAPTER_PATTERN = 'adapters\.mcp_adapter|gepetto-mcp|gepetto\.cmd"?\s+"?mcp\b|(?<![^\\/"\s])os-mcp\.cmd\b|(?<![^\\/"\s])os\.cmd"?\s+"?mcp\b'
 # A uv venv's python.exe launches the base interpreter, so the image path says
 # nothing about a process's role: only a readable command line can clear it,
 # and the base interpreter's command line need not name any root at all.
 $WRITER_IMAGE = '^(python\w*|tunnel-client)\.exe$'
 $TUNNEL_IMAGE = '^tunnel-client\.exe$'
 # A Gepetto root as a path names it: <root>\.venv\, <root>\Gepetto\bin\,
-# <root>\tools\OpenAITunnelclient\, <root>\gepetto[-mcp].cmd (slashes folded).
-$ROOT_PATTERN = '(?i)(?<![A-Za-z0-9])(?<root>[A-Za-z]:\\(?:[^"\\:*?<>|\r\n]+\\)*?)(?:\.venv\\|Gepetto\\bin\\|tools\\OpenAITunnelclient\\|gepetto(?:-mcp)?\.cmd\b)'
+# <root>\tools\OpenAITunnelclient\, <root>\gepetto[-mcp].cmd, a release's
+# <root>\bin\os[-mcp].cmd and the forwarder <root>\os.cmd (slashes folded).
+# The root is the shortest prefix, so ...\current\bin\os.cmd names ...\current.
+$ROOT_PATTERN = '(?i)(?<![A-Za-z0-9])(?<root>[A-Za-z]:\\(?:[^"\\:*?<>|\r\n]+\\)*?)(?:\.venv\\|Gepetto\\bin\\|tools\\OpenAITunnelclient\\|gepetto(?:-mcp)?\.cmd\b|bin\\os(?:-mcp)?\.cmd\b|os\.cmd\b)'
 $ANCESTRY_DEPTH = 32
 # Win32 codes in an IOException's HResult (0x8007xxxx): sharing / lock violation.
 $HELD_CODES = @(32, 33)
 
 $script:UTF8 = [System.Text.UTF8Encoding]::new($false)
+# Layouts read in this process: the tool root's own (Get-OwnLayout) and each
+# code root's, by full path (Get-ReleaseLayout).
+$script:OwnLayout = $null
+$script:ReleaseLayouts = @{}  # a literal: no call at load (source-order pin); keys case-insensitive
 
 # --------------------------------------------------------------------------- #
 # Refusals
@@ -149,12 +168,27 @@ function Test-BytecodePath([string]$Relative) {
     return ('/' + $Relative + '/').Contains('/__pycache__/')
 }
 
-function Get-TreeDomain([string]$ReleaseDir) {
+function Get-CaddyRelative([string]$Package) {
+    <# The Caddy binary of a release whose layout names $Package. #>
+    return "$Package\$CADDY_IN_PACKAGE"
+}
+
+function Get-TreeExcludedFiles([string]$Package) {
+    <# Outside the tree inventory (materialize step 7) of a release whose
+       layout names $Package: the venv has its own digest, bytecode is
+       derived, the Caddy binary is pinned by the manifest's caddy.sha256, and
+       the two files written last cannot list themselves. #>
+    return @((Get-CaddyRelative $Package).Replace('\', '/'), $MANIFEST_NAME, $FILES_NAME)
+}
+
+function Get-TreeDomain([string]$ReleaseDir, [string]$Package) {
+    if (-not $Package) { throw 'Get-TreeDomain needs the layout package of the release it walks' }
+    $excluded = Get-TreeExcludedFiles $Package
     $paths = [System.Collections.Generic.List[string]]::new()
     foreach ($relative in Get-RelativeFiles $ReleaseDir) {
         if ($relative.StartsWith('.venv/')) { continue }
         if (Test-BytecodePath $relative) { continue }
-        if ($TREE_EXCLUDED_FILES -contains $relative) { continue }
+        if ($excluded -contains $relative) { continue }
         $paths.Add($relative)
     }
     $paths.Sort([System.StringComparer]::Ordinal)
@@ -192,14 +226,18 @@ function Get-VenvListing([string]$ReleaseDir) {
 }
 
 function Get-ReleaseIntegrityProblem(
-    [string]$ReleaseDir, [string]$TreeDigest, [string]$VenvDigest, [string]$CaddySha256
+    [string]$ReleaseDir, [string]$TreeDigest, [string]$VenvDigest, [string]$CaddySha256, [string]$Package
 ) {
     <# The full verification of a release tree against its manifest values.
        $null when the release is intact; otherwise the FIRST problem, naming
        the path it concerns: the file list is canonical and is what
        tree_digest names; every listed file exists with its sha256; no file in
        the digest domain is unlisted; venv_digest recomputes; caddy.exe is the
-       binary caddy.sha256 names. #>
+       binary caddy.sha256 names. $Package is the layout package of that
+       release (its verified manifest), which places the Caddy binary and
+       the files outside the inventory. The strict reader's layout listing
+       check never replaces this verification. #>
+    if (-not $Package) { throw 'the integrity check needs the layout package of the release it verifies' }
     $filesPath = Join-Path $ReleaseDir $FILES_NAME
     if (-not (Test-Path -LiteralPath $filesPath -PathType Leaf)) { return "${FILES_NAME}: missing" }
     if (('sha256:' + (Get-Sha256Hex $filesPath)) -cne $TreeDigest) { return "${FILES_NAME}: does not match tree_digest" }
@@ -223,18 +261,40 @@ function Get-ReleaseIntegrityProblem(
         if ((Get-Sha256Hex $full) -cne $sha) { return "${relative}: sha256 does not match ${FILES_NAME}" }
         [void]$listed.Add($relative)
     }
-    $domain = Get-TreeDomain $ReleaseDir   # one List object; assign before iterating
+    $domain = Get-TreeDomain $ReleaseDir $Package   # one List object; assign before iterating
     foreach ($relative in $domain) {
         if (-not $listed.Contains($relative)) { return "${relative}: in the release tree but not listed" }
     }
     if (('sha256:' + (Get-TextSha256Hex (Get-VenvListing $ReleaseDir))) -cne $VenvDigest) {
         return '.venv: venv_digest does not recompute'
     }
-    $caddy = Join-Path $ReleaseDir $CADDY_RELATIVE
-    $caddyName = $CADDY_RELATIVE.Replace('\', '/')
+    $caddyRelative = Get-CaddyRelative $Package
+    $caddy = Join-Path $ReleaseDir $caddyRelative
+    $caddyName = $caddyRelative.Replace('\', '/')
     if (-not (Test-Path -LiteralPath $caddy -PathType Leaf)) { return "${caddyName}: missing" }
     if ((Get-Sha256Hex $caddy) -cne $CaddySha256) { return "${caddyName}: does not match caddy.sha256" }
     return $null
+}
+
+function Get-ForwarderName([string]$ReleaseDir, $Manifest = $null) {
+    <# The production forwarder that reaches the release $ReleaseDir (BL-205):
+       'os.cmd' when its verified listing -- release.files.sha256, whose
+       sha256 is the manifest's tree_digest -- names $RELEASE_ENTRY, else
+       'gepetto.cmd'. Decided from the listing, never by trying a forwarder.
+       $Manifest is the release's manifest when the caller already read it
+       (Read-ReleaseManifest); a listing that is missing or does not match
+       tree_digest is a refusal. #>
+    if ($null -eq $Manifest) { $Manifest = Read-ReleaseManifest $ReleaseDir }
+    $filesPath = Join-Path $ReleaseDir $FILES_NAME
+    if (-not (Test-Path -LiteralPath $filesPath -PathType Leaf)) {
+        Stop-Refused "${ReleaseDir}\${FILES_NAME}: missing; the forwarder of that release cannot be chosen"
+    }
+    if (('sha256:' + (Get-Sha256Hex $filesPath)) -cne $Manifest.tree_digest) {
+        Stop-Refused "${ReleaseDir}\${FILES_NAME}: does not match tree_digest; the forwarder of that release cannot be chosen"
+    }
+    $listing = [System.IO.File]::ReadAllText($filesPath, $script:UTF8)
+    if ($listing -cmatch "(?m)^[0-9a-f]{64}  $([regex]::Escape($RELEASE_ENTRY))$") { return 'os.cmd' }
+    return 'gepetto.cmd'
 }
 
 function Write-DurableFile([string]$Path, [string]$Text, [switch]$Replace) {
@@ -338,13 +398,27 @@ function Assert-ReleaseInterpreter(
 # Python probes, by subprocess on the tool's own root
 # --------------------------------------------------------------------------- #
 
-# Strict manifest v1, then the raw document it validated.
-$READER_SNIPPET = @'
-import json, sys
-from pathlib import Path
+# Every snippet runs as `python -I -c <snippet> <code root> <package> <args...>`
+# (Invoke-ToolPython, Invoke-RootPython): the code root first on sys.path and
+# the code's modules imported below the layout package it is given (BL-205).
+# The called modules, functions and outputs are the same in every release.
+$PACKAGE_PREAMBLE = @'
+import importlib, sys
 sys.path.insert(0, sys.argv[1])
-from Gepetto.persistence import state_root
-root = Path(sys.argv[2])
+PACKAGE = sys.argv[2]
+def package_module(name):
+    return importlib.import_module(PACKAGE + "." + name)
+
+'@
+
+# Strict manifest (v1, or v2 since BL-205), then the raw document it validated
+# and the layout it states. A release older than BL-205 has no `layout` on its
+# identity and reads v1 only: `layout` is then null (layout $V1_PACKAGE).
+$READER_SNIPPET = $PACKAGE_PREAMBLE + @'
+import json
+from pathlib import Path
+state_root = package_module("persistence.state_root")
+root = Path(sys.argv[3])
 try:
     ident = state_root.release_identity(root=root)
 except state_root.ReleaseManifestError as error:
@@ -354,7 +428,9 @@ if ident is None:
     print(json.dumps({"error": "no release.json"}))
     raise SystemExit(0)
 doc = json.loads((root / "release.json").read_text(encoding="utf-8"))
-print(json.dumps({"manifest": doc, "root": str(ident.root)}))
+layout = getattr(ident, "layout", None)
+layout = None if layout is None else {"package": layout.package, "env_prefix": layout.env_prefix}
+print(json.dumps({"manifest": doc, "root": str(ident.root), "layout": layout}))
 '@
 
 # "Services stopped": no listener on any port the instance configures for the
@@ -368,16 +444,16 @@ print(json.dumps({"manifest": doc, "root": str(ident.root)}))
 # whose listeners on these ports count as well. A witness that cannot read
 # the table is an observation not made. `services` (identity -> effective
 # port) is data for the release flow's receipt; no judgement reads it.
-$SERVICES_SNIPPET = @'
-import json, sys
-sys.path.insert(0, sys.argv[1])
-from Gepetto.EC.bootstrap import probes
-from Gepetto.EC.bootstrap.facts import SERVICE_FACTS
-from Gepetto.EC.bootstrap.observations import PortObservation
-from Gepetto.EC.bootstrap.ports import expected_port
-from Gepetto.EC.mainhost_lifecycle.guard import (
-    LOCK_FILENAME, HolderVerdict, LockHolder, classify_holder, process_is_live,
-)
+$SERVICES_SNIPPET = $PACKAGE_PREAMBLE + @'
+import json
+probes = package_module("EC.bootstrap.probes")
+facts = package_module("EC.bootstrap.facts")
+SERVICE_FACTS = facts.SERVICE_FACTS
+PortObservation = package_module("EC.bootstrap.observations").PortObservation
+expected_port = package_module("EC.bootstrap.ports").expected_port
+guard = package_module("EC.mainhost_lifecycle.guard")
+LOCK_FILENAME, HolderVerdict, LockHolder = guard.LOCK_FILENAME, guard.HolderVerdict, guard.LockHolder
+classify_holder, process_is_live = guard.classify_holder, guard.process_is_live
 config, error = probes.load_config_safely()
 if config is None:
     print(json.dumps({"error": error}))
@@ -385,10 +461,7 @@ if config is None:
 # Derived keys: the Epoptis Observer's port is Os + 820 and has
 # no config key. An outgoing release older than that has no sixth service and
 # no helper; its bare context is then the whole answer.
-try:
-    from Gepetto.EC.bootstrap.facts import with_derived_keys
-except ImportError:
-    with_derived_keys = dict
+with_derived_keys = getattr(facts, "with_derived_keys", dict)
 context = with_derived_keys(config.as_context())
 services = {fact.identity: expected_port(fact, context) for fact in SERVICE_FACTS}
 ports = sorted(set(services.values()))
@@ -448,11 +521,11 @@ print(json.dumps({"ports": ports, "services": services, "busy": busy, "lock": lo
 # restore points earlier releases left beside them (tag `release_<hex>`: one
 # per tag, so the retention never deletes one; they go with the base layout
 # when it is retired).
-$STORES_SNIPPET = @'
-import json, sys
-sys.path.insert(0, sys.argv[1])
+$STORES_SNIPPET = $PACKAGE_PREAMBLE + @'
+import json
 from pathlib import Path
-from Gepetto.persistence import db_registry, snapshot
+db_registry = package_module("persistence.db_registry")
+snapshot = package_module("persistence.snapshot")
 out = {}
 for name in db_registry.DEFAULT_DB_REGISTRY:
     db = Path(db_registry.DEFAULT_DB_REGISTRY[name].db_path)
@@ -469,12 +542,11 @@ print(json.dumps(out))
 # release's own checkpoint_wal (persistence _db, in every release since
 # v1.0.0), on its own interpreter. False for a WAL store SQLite could not
 # fold completely.
-$FOLD_SNIPPET = @'
-import json, sys
-sys.path.insert(0, sys.argv[1])
+$FOLD_SNIPPET = $PACKAGE_PREAMBLE + @'
+import json
 from pathlib import Path
-from Gepetto.persistence import db_registry
-from Gepetto.persistence._db import checkpoint_wal
+db_registry = package_module("persistence.db_registry")
+checkpoint_wal = package_module("persistence._db").checkpoint_wal
 out = {}
 for name in db_registry.DEFAULT_DB_REGISTRY:
     db = Path(db_registry.DEFAULT_DB_REGISTRY[name].db_path)
@@ -502,18 +574,102 @@ function Set-ProcessEnvironment([hashtable]$Values) {
     return $saved
 }
 
+# --------------------------------------------------------------------------- #
+# Release layouts (BL-205): which package a code root's modules live in
+# --------------------------------------------------------------------------- #
+
+function New-ReleaseLayout([string]$Package, [string]$What) {
+    <# @{package; env_prefix} of a layout-table package; anything else is a
+       refusal naming the value. #>
+    if (@($LAYOUTS.Keys) -cnotcontains $Package) {
+        Stop-Refused "${What}: package '$Package' is not a known layout, expected one of $(@($LAYOUTS.Keys) -join ', ')"
+    }
+    return @{ package = $Package; env_prefix = $LAYOUTS[$Package] }
+}
+
+function Get-ManifestPackage([string]$Root) {
+    <# The layout package $Root's release.json states, read as data (no
+       code): $V1_PACKAGE for schema_version 1, `package` for 2. '' when the
+       root carries no release.json. A manifest that states no layout is a
+       refusal naming the field and value. Used where no code may run yet:
+       the tool root's own layout, and the package a release's own reader is
+       started with (that reader then states the layout itself). #>
+    $path = Join-Path $Root $MANIFEST_NAME
+    if (-not (Test-Path -LiteralPath $path)) { return '' }
+    $doc = Read-JsonRecord $path
+    if ($null -eq $doc) { Stop-Refused "${path}: not a readable JSON object; it states no layout" }
+    $version = if ($doc.Contains('schema_version')) { $doc['schema_version'] } else { $null }
+    if (Test-SchemaOne $version) { return $V1_PACKAGE }
+    if (($version -is [long] -or $version -is [int]) -and $version -eq 2) {
+        $package = if ($doc.Contains('package')) { $doc['package'] } else { $null }
+        if ($package -isnot [string]) { Stop-Refused "${path}: schema_version 2 states no package (package: '$package')" }
+        return $package
+    }
+    Stop-Refused "${path}: schema_version '$version' states no known layout (expected 1 or 2)"
+}
+
+function Find-TreePackage([string]$Root, [string]$What) {
+    <# The one layout-table package whose __init__.py $Root carries: the
+       layout of a tree without a manifest. None or several is a refusal. #>
+    $found = @(@($LAYOUTS.Keys) | Where-Object { Test-Path -LiteralPath (Join-Path $Root "$_\__init__.py") -PathType Leaf })
+    if ($found.Count -ne 1) {
+        $seen = if ($found.Count -eq 0) { 'none' } else { $found -join ', ' }
+        Stop-Refused "${What}: $Root must carry exactly one layout package of $(@($LAYOUTS.Keys) -join ', ') (<package>\__init__.py); found: $seen"
+    }
+    return $found[0]
+}
+
+function Get-OwnLayout {
+    <# The layout of the release or checkout these tools belong to: its own
+       release.json when present (read as data), else the one layout-table
+       package its tree carries. Read once per process. #>
+    if ($null -eq $script:OwnLayout) {
+        $root = Get-ToolRoot
+        $what = "the release tools' own root"
+        $package = Get-ManifestPackage $root
+        if (-not $package) { $package = Find-TreePackage $root $what }
+        $script:OwnLayout = New-ReleaseLayout $package "$what $root"
+    }
+    return $script:OwnLayout
+}
+
+function Get-ReleaseLayout([string]$Root) {
+    <# The layout of the code root $Root: a release's from its manifest
+       verified by the strict reader (Read-ReleaseManifest, which records
+       it), the tool root's own without a manifest (Get-OwnLayout), any other
+       root without a manifest by the one package its tree carries. #>
+    $key = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
+    if ($script:ReleaseLayouts.ContainsKey($key)) { return $script:ReleaseLayouts[$key] }
+    if (Test-Path -LiteralPath (Join-Path $key $MANIFEST_NAME)) {
+        [void](Read-ReleaseManifest $key)
+        return $script:ReleaseLayouts[$key]
+    }
+    if ($key -ieq (Get-ToolRoot).TrimEnd('\')) { return Get-OwnLayout }
+    $what = "the code root $key"
+    $script:ReleaseLayouts[$key] = New-ReleaseLayout (Find-TreePackage $key $what) $what
+    return $script:ReleaseLayouts[$key]
+}
+
+function Get-LayoutEnvironment($Layout, [string]$InstanceDir) {
+    <# The instance variable of $Layout's prefix set, its root variable
+       removed so only the instance dir places configuration. #>
+    return @{ "$($Layout.env_prefix)INSTANCE_DIR" = $InstanceDir; "$($Layout.env_prefix)ROOT" = $null }
+}
+
 function Invoke-ToolPython([string]$Snippet, [string[]]$Arguments, [hashtable]$Environment = @{}) {
     <# Runs a snippet on the tool root's interpreter with -I (no PYTHON*
        variables, no cwd on sys.path); the snippet puts the tool root on
-       sys.path itself. Returns the parsed JSON of its single stdout line. #>
+       sys.path itself and imports below the tool root's own layout package
+       (Get-OwnLayout). Returns the parsed JSON of its single stdout line. #>
     $root = Get-ToolRoot
     $python = Join-Path $root '.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
         Stop-Refused "the release tools need their root's interpreter: $python is missing"
     }
+    $package = (Get-OwnLayout).package
     $saved = Set-ProcessEnvironment $Environment
     try {
-        $out = Invoke-Native 'python probe' $python (@('-I', '-c', $Snippet, $root) + $Arguments)
+        $out = Invoke-Native 'python probe' $python (@('-I', '-c', $Snippet, $root, $package) + $Arguments)
     } finally {
         [void](Set-ProcessEnvironment $saved)
     }
@@ -536,10 +692,23 @@ function Read-ReleaseManifest([string]$ReleaseDir, [switch]$OwnInterpreter) {
     <# The strict manifest reader on the tool root's interpreter and code, or
        -OwnInterpreter: on the release's own interpreter and code, as activate
        reads its target when it runs from that target (switch-back's
-       emergency proof, F191-10: no Python of the failed current release). #>
+       emergency proof, F191-10: no Python of the failed current release).
+       The release's own reader is started with the package its manifest
+       states as data (Get-ManifestPackage) and must state that same layout.
+       Records the verified layout for Get-ReleaseLayout (BL-205); returns
+       the manifest. #>
+    $boot = ''
+    if ($OwnInterpreter) {
+        $boot = Get-ManifestPackage $ReleaseDir
+        if (-not $boot) { Stop-Refused "${ReleaseDir}\${MANIFEST_NAME}: no release.json" }
+        [void](New-ReleaseLayout $boot "${ReleaseDir}\${MANIFEST_NAME}")
+        if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $ReleaseDir $boot) '__init__.py') -PathType Leaf)) {
+            Stop-Refused "${ReleaseDir}\${MANIFEST_NAME}: contradicting layout: the manifest states package '$boot' as data, the release carries no $boot\__init__.py"
+        }
+    }
     try {
         if ($OwnInterpreter) {
-            $run = Invoke-RootPython $ReleaseDir (Join-Path ([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($ReleaseDir))) 'instance') $READER_SNIPPET @($ReleaseDir)
+            $run = Invoke-RootPython $ReleaseDir (Join-Path ([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetDirectoryName($ReleaseDir))) 'instance') $READER_SNIPPET @($ReleaseDir) -Package $boot
             if ($run.Code -ne 0 -or $run.Lines.Count -eq 0) { throw "the manifest reader failed on $ReleaseDir (exit $($run.Code))" }
             $answer = ($run.Lines | Select-Object -Last 1) | ConvertFrom-Json -AsHashtable
         } else {
@@ -551,6 +720,17 @@ function Read-ReleaseManifest([string]$ReleaseDir, [switch]$OwnInterpreter) {
         throw
     }
     if ($answer.ContainsKey('error')) { Stop-Refused "${ReleaseDir}\${MANIFEST_NAME}: $($answer.error)" }
+    # A reader older than BL-205 states no layout: it reads manifest v1 only.
+    $stated = if ($answer.ContainsKey('layout') -and $answer.layout -is [System.Collections.IDictionary]) { $answer.layout.package } else { $V1_PACKAGE }
+    $layout = New-ReleaseLayout $stated "${ReleaseDir}\${MANIFEST_NAME}"
+    if ($answer.ContainsKey('layout') -and $answer.layout -is [System.Collections.IDictionary] -and
+        $answer.layout.env_prefix -cne $layout.env_prefix) {
+        Stop-Refused "${ReleaseDir}\${MANIFEST_NAME}: contradicting layout: the reader states prefix '$($answer.layout.env_prefix)' for package '$stated', the release tools '$($layout.env_prefix)'"
+    }
+    if ($OwnInterpreter -and $layout.package -cne $boot) {
+        Stop-Refused "${ReleaseDir}\${MANIFEST_NAME}: contradicting layout: the manifest states package '$boot' as data, its own reader states '$($layout.package)'"
+    }
+    $script:ReleaseLayouts[[System.IO.Path]::GetFullPath($ReleaseDir).TrimEnd('\')] = $layout
     return $answer.manifest
 }
 
@@ -566,9 +746,12 @@ function Get-VenvBaseInterpreter([string]$Root) {
 }
 
 function Invoke-RootPython([string]$Root, [string]$InstanceDir, [string]$Snippet, [string[]]$Arguments,
-                           [switch]$Direct, [switch]$MergeErrors) {
+                           [switch]$Direct, [switch]$MergeErrors, [string]$Package = '') {
     <# A release's code on its own interpreter: -I with the root first on
-       sys.path and the root as cwd, GEPETTO_ROOT removed so only the instance
+       sys.path and the root as cwd, the snippet given the root's layout
+       package (Get-ReleaseLayout; -Package: the package Read-ReleaseManifest
+       starts a release's own reader with), the instance variable of that
+       layout's prefix set and its root variable removed so only the instance
        dir places configuration. Returns @{Code; Lines}.
        -Direct: the interpreter is this pwsh's own child. A venv's
        Scripts\python.exe is a launcher that starts the base interpreter as
@@ -580,7 +763,8 @@ function Invoke-RootPython([string]$Root, [string]$InstanceDir, [string]$Snippet
     $python = Join-Path $Root '.venv\Scripts\python.exe'
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "no interpreter at $python" }
     $exe = $python
-    $environment = @{ GEPETTO_INSTANCE_DIR = $InstanceDir; GEPETTO_ROOT = $null }
+    $layout = if ($Package) { New-ReleaseLayout $Package "the code root $Root" } else { Get-ReleaseLayout $Root }
+    $environment = Get-LayoutEnvironment $layout $InstanceDir
     if ($Direct) {
         $exe = Get-VenvBaseInterpreter $Root
         $environment['__PYVENV_LAUNCHER__'] = $python
@@ -589,9 +773,9 @@ function Invoke-RootPython([string]$Root, [string]$InstanceDir, [string]$Snippet
     Push-Location -LiteralPath $Root
     try {
         if ($MergeErrors) {
-            $lines = @(& $exe -I -B -c $Snippet $Root @Arguments 2>&1 | ForEach-Object { "$_" })
+            $lines = @(& $exe -I -B -c $Snippet $Root $layout.package @Arguments 2>&1 | ForEach-Object { "$_" })
         } else {
-            $lines = @(& $exe -I -B -c $Snippet $Root @Arguments)
+            $lines = @(& $exe -I -B -c $Snippet $Root $layout.package @Arguments)
         }
         $code = $LASTEXITCODE
     } finally {
@@ -1067,7 +1251,7 @@ function Get-OwnManifests([string]$ProdRootFull) {
 
 function Get-RootVerdict([string]$Root, $Context) {
     <# 'this' (this ProdRoot, or a path to its content), 'other' (provably a
-       different Gepetto root: a git checkout -- production roots never carry
+       different root: a git checkout -- production roots never carry
        .git -- or a release / ProdRoot none of whose manifests is ours), or
        'unknown'. #>
     $full = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
@@ -1927,7 +2111,7 @@ function Get-StateRoot([string]$ProdRootFull) {
 }
 
 # BL-203: the one value rule of paths.machine_config_dir, as
-# Gepetto/config/models.py machine_config_dir_refusal states it, read without
+# <package>/config/models.py machine_config_dir_refusal states it, read without
 # Python (the emergency fence runs no Python of any release).
 $MACHINE_CONFIG_LEAF = 'machine-config'
 $OBSERVER_MACHINE_FILE = 'observer.local.json'
@@ -2865,7 +3049,7 @@ function Assert-ObserverAbsent([string]$ProdRootFull, [int]$Port, [object[]]$Hol
         $instanceFile = Join-Path (Join-Path $ProdRootFull 'instance') 'runtime.local.json'
         Stop-Refused "paths.machine_config_dir is not set in ${instanceFile}: the Observer cannot be proven absent; nothing was changed"
     }
-    $lane = Join-Path (Get-ToolRoot) $OBSERVER_PROBE_COMMAND
+    $lane = Join-Path (Join-Path (Get-ToolRoot) (Get-OwnLayout).package) $OBSERVER_PROBE_IN_PACKAGE
     if (-not (Test-Path -LiteralPath $lane -PathType Leaf)) {
         Stop-Refused "BLOCKED: the Observer cannot be proven absent: no lane command at $lane"
     }
@@ -3442,7 +3626,7 @@ function Assert-CutoverPreconditions([string]$ProdRootFull, [string]$Id, [switch
     $manifest = Read-ReleaseManifest $releaseDir -OwnInterpreter:$OwnReader
     if ($manifest.rehearsal) { Assert-RehearsalTargetAllowed $ProdRootFull }
     try {
-        $problem = Get-ReleaseIntegrityProblem $releaseDir $manifest.tree_digest $manifest.venv_digest $manifest.caddy.sha256
+        $problem = Get-ReleaseIntegrityProblem $releaseDir $manifest.tree_digest $manifest.venv_digest $manifest.caddy.sha256 (Get-ReleaseLayout $releaseDir).package
     } catch {
         $problem = $_.Exception.Message
     }
@@ -3460,14 +3644,26 @@ function Assert-CutoverPreconditions([string]$ProdRootFull, [string]$Id, [switch
 function Write-StartHint([string]$ProdRootFull) {
     <# Both ways, never a bare `start`: a v1.0.x start executes a planned
        snapshot/seed restore unattended, and only `start --release` refuses
-       one. Which kind `current` is stays the operator's reading. #>
-    $forwarder = Join-Path $ProdRootFull 'gepetto.cmd'
-    $entry = if (Test-Path -LiteralPath $forwarder -PathType Leaf) { $forwarder } else {
+       one. Which kind `current` is stays the operator's reading. The module
+       is the layout package of the release `current` names (BL-205); one
+       that cannot be read is named as such, never guessed. The entry is the
+       forwarder valid for that release (Get-ForwarderName) when it is
+       installed, else that release's own entry behind `current`. #>
+    $currentDir = $null
+    $package = try {
+        $currentDir = Join-Path (Join-Path $ProdRootFull 'releases') (Get-ReleaseJunction $ProdRootFull 'current')
+        (Get-ReleaseLayout $currentDir).package
+    } catch { '<package of current>' }
+    $name = try { if ($currentDir) { Get-ForwarderName $currentDir } else { 'gepetto.cmd' } } catch { 'gepetto.cmd' }
+    $forwarder = Join-Path $ProdRootFull $name
+    $entry = if (Test-Path -LiteralPath $forwarder -PathType Leaf) { $forwarder } elseif ($name -ceq 'os.cmd') {
+        Join-Path $ProdRootFull 'current\bin\os.cmd'
+    } else {
         Join-Path $ProdRootFull 'current\Gepetto\bin\gepetto.cmd'
     }
     Write-Host 'next (services are NOT started by this tool), from a directory outside every worktree:'
     Write-Host "  a release that ships start --release:  `"$entry`" start --release"
-    Write-Host '  a v1.0.x release (no --release):       first & $GP -m Gepetto.persistence preflight --dry-run (that release''s operator shell);'
-    Write-Host "                                         a planned restore -> attended & `$GP -m Gepetto.persistence recover --db <db>; then `"$entry`" start"
+    Write-Host "  a v1.0.x release (no --release):       first & `$GP -m $package.persistence preflight --dry-run (that release's operator shell);"
+    Write-Host "                                         a planned restore -> attended & `$GP -m $package.persistence recover --db <db>; then `"$entry`" start"
     Write-Host '  Runbook: Golden Path: Release switch (step 5); Golden Path: Bridge release (back-out)'
 }

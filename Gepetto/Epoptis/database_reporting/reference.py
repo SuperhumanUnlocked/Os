@@ -52,6 +52,8 @@ from . import inventory as _inventory
 MAX_KEYS = 64
 _PUBLIC = "seedable-public"
 _DURABLE_CURATED = "durable-curated"
+#: The package this code (and so its own source tree) lives in.
+_OWN_PACKAGE = __name__.split(".")[0]
 _SOURCES = {source.db_role: source for source in (_lane.REGISTRY_SOURCE, _lane.GOVERNANCE_SOURCE)}
 #: The owner declaration that makes a subset binding, per role.
 C2_DECLARATION = ("MK/governance consistency_checks.RequiredRowCheck (C2): every authz_manifest.json role "
@@ -125,7 +127,10 @@ def prepare(inventory: _inventory.Inventory, role: str) -> Projection | Referenc
     if source is None:
         return _final(role, ReferenceStatus.NOT_DECLARED, None, "the owner declares no reference artifact")
     root = Path(inventory.binding.source_root)
-    path = source.baseline_path(root)
+    try:
+        path = source.baseline_path(root)
+    except _lane.LaneReferenceRefused as error:
+        return _final(role, ReferenceStatus.UNKNOWN, ReferenceUnknown.ARTIFACT_INVALID, str(error), source)
     relative = path.relative_to(root).as_posix()
     try:
         resolved = path.resolve(strict=True)
@@ -269,7 +274,7 @@ def _final(role: str, status: ReferenceStatus, unknown: Optional[ReferenceUnknow
     return ReferenceConformity(
         role=role, status=status, declarations=(), table=source.table if source else None,
         key=source.key if source else None,
-        artifact=source.baseline_path(Path(".")).as_posix() if source else None, artifact_sha256=None,
+        artifact=source.relative_baseline(_OWN_PACKAGE).as_posix() if source else None, artifact_sha256=None,
         binding_keys=(), binding_fields=(), binding_differences=(), missing_keys=(), extra_keys=(),
         changed=(), truncated=0, unknown=unknown, detail=detail)
 

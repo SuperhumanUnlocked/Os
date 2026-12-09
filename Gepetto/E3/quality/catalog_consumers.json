@@ -7992,7 +7992,8 @@
     "Gepetto/Epoptis/dependency_reporting/tests/test_observation.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_probes.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_runtime_context.py",
-    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
+    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py",
+    "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
   "Gepetto/Epoptis/dependency_reporting/adapters.py": {
@@ -8252,7 +8253,8 @@
     "Gepetto/Epoptis/dependency_reporting/tests/test_adapters.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_declarations.py",
     "Gepetto/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py",
-    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
+    "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py",
+    "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },
   "Gepetto/Epoptis/test_justification/__init__.py": {
@@ -11303,6 +11305,16 @@
     "Gepetto/persistence/tests/test_reference_intake.py"
    ]
   },
+  "Gepetto/persistence/release_manifest.py": {
+   "production": [
+    "Gepetto/persistence/state_root.py"
+   ],
+   "providers": [],
+   "tests": [
+    "Gepetto/persistence/tests/test_migration_admission.py",
+    "Gepetto/persistence/tests/test_state_admission.py"
+   ]
+  },
   "Gepetto/persistence/resilience_policy.py": {
    "production": [
     "Gepetto/persistence/baseline.py",
@@ -12307,6 +12319,7 @@
     "Gepetto/persistence/migration_rehearsal.py",
     "Gepetto/persistence/recovery.py",
     "Gepetto/persistence/reference_intake.py",
+    "Gepetto/persistence/release_manifest.py",
     "Gepetto/persistence/resilience_policy.py",
     "Gepetto/persistence/runner.py",
     "Gepetto/persistence/seed.py",

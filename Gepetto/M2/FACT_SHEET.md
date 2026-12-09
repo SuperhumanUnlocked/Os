@@ -241,10 +241,10 @@ Gepetto/M2/
 
 ## Start
 
-Production: `<ProdRoot>\gepetto.cmd start` starts it with the stack (pane
+Production: `<ProdRoot>\os.cmd start` starts it with the stack (pane
 `PROD M2 Service :8200`, `<ProdRoot>\current\.venv\Scripts\python.exe -m Gepetto.M2.service`,
 config `<ProdRoot>\instance`, Registry/governance under `<StateRoot>`). A dev lane
-starts it with `<lane root>\Gepetto\bin\gepetto.cmd start`, or standalone for debugging on the
+starts it with `<lane root>\bin\os.cmd start`, or standalone for debugging on the
 lane interpreter — the direct call, never `uv run` (`--locked` silently resyncs the `.venv`):
 
 ```powershell

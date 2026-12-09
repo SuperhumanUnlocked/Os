@@ -146,6 +146,23 @@ EXIT_RECONCILE_OK = 0
 EXIT_RECONCILE_DEGRADED = 2
 
 
+def _reconcile_document(lines: tuple[str, ...]) -> Any:
+    """The reconcile's `--json` document: the JSON object that ends its stdout.
+
+    Progress lines (`deploy profiles ...`, the echoed `+ scp ...` command) come
+    before the document on the same stream, so the whole output is not JSON;
+    the document is the first suffix that starts with a `{` line and parses.
+    Raises ValueError when no suffix does.
+    """
+    for start, line in enumerate(lines):
+        if line.lstrip().startswith("{"):
+            try:
+                return json.loads("\n".join(lines[start:]))
+            except ValueError:
+                continue
+    raise ValueError("no JSON document in the reconcile output")
+
+
 def _reconcile_summary(lines: tuple[str, ...]) -> str:
     """One line naming the aggregate, from the reconcile's `--json` document.
 
@@ -164,7 +181,7 @@ def _reconcile_summary(lines: tuple[str, ...]) -> str:
     if not lines:
         return ""
     try:
-        payload = json.loads("\n".join(lines))
+        payload = _reconcile_document(lines)
         status = str(payload.get("status") or "").strip()
         message = str(payload.get("message") or status or "").strip()
         if status and message.startswith(f"{status}: "):
@@ -182,7 +199,7 @@ def _reconcile_details(lines: tuple[str, ...]) -> tuple[str, ...]:
     reason an operator reads this block at all.
     """
     try:
-        payload = json.loads("\n".join(lines))
+        payload = _reconcile_document(lines)
         clients = payload["clients"]
     except (ValueError, KeyError, TypeError):
         return ()

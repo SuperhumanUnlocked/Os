@@ -9,7 +9,7 @@
 > |---|---|
 > | Productive governance writes (`apply-topology`, snapshot, recover) | the production operator shell, `<GEPETTO_PM_HOME>\Core\Runbook.md` (release interpreter `<ProdRoot>\current\.venv`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`; store `<StateRoot>\governance\governance.db`; direct interpreter calls, no `uv run`) |
 > | Topology file | productive `<ProdRoot>\instance\client_topology.local.json`; a dev lane `<lane root>\Gepetto\MK\governance\config\client_topology.local.json` (`MK/governance/FACT_SHEET.md` § Provisioning: `apply-topology`) |
-> | MCP client binding (Claude Desktop, ChatGPT) | command `<ProdRoot>\gepetto.cmd`, args `["mcp"]` — the adapter runs from the active release, not from `<LaneRoot>` (`EC/file_service/config/claude_desktop_mcp.json.template`) |
+> | MCP client binding (Claude Desktop, ChatGPT) | command `<ProdRoot>\os.cmd`, args `["mcp"]` (a release without `bin\os.cmd`: `<ProdRoot>\gepetto.cmd`) — the adapter runs from the active release, not from `<LaneRoot>` (`EC/file_service/config/claude_desktop_mcp.json.template`) |
 > | Client IDs, anchors, bindings | `MK/governance/FACT_SHEET.md`; the live `governance.db` |
 > | Former step 5 oracle | retired; replaced under BL-106 |
 

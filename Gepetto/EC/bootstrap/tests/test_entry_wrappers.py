@@ -18,6 +18,12 @@ would broaden every future plan that touches it.
 `-m Gepetto.EC.bootstrap` are owned by the lifecycle CLI tests. This suite
 proves the wrapper contract: resolve, check, exec, return the child exit.
 The MCP adapter supplies a real, non-productive exec target for passthrough.
+
+**Two addresses, one logic (BL-205).** The start logic lives in the
+release-level entries `bin/os.cmd` and `bin/os-mcp.cmd`; `Gepetto/bin/gepetto.cmd`
+and `gepetto-mcp.cmd` pass through to them and name themselves, so a refusal
+reads the same as before. Every behavioural case runs through both addresses;
+a synthetic root therefore carries all four files (`_install_entries`).
 """
 
 from __future__ import annotations
@@ -40,6 +46,13 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 BIN_DIR = REPO_ROOT / "Gepetto" / "bin"
 OPERATOR_WRAPPER = BIN_DIR / "gepetto.cmd"
 MCP_WRAPPER = BIN_DIR / "gepetto-mcp.cmd"
+# BL-205: the release-level entries that hold the start logic.
+RELEASE_BIN = REPO_ROOT / "bin"
+OPERATOR_ENTRY = RELEASE_BIN / "os.cmd"
+MCP_ENTRY = RELEASE_BIN / "os-mcp.cmd"
+ENTRY_OF = {OPERATOR_WRAPPER: OPERATOR_ENTRY, MCP_WRAPPER: MCP_ENTRY,
+            OPERATOR_ENTRY: OPERATOR_ENTRY, MCP_ENTRY: MCP_ENTRY}
+ALL_LAUNCHERS = (OPERATOR_WRAPPER, MCP_WRAPPER, OPERATOR_ENTRY, MCP_ENTRY)
 
 # The interpreter binding this AP is about. Written as a fragment and joined at
 # runtime so that this evidence file does not itself become a second tracked
@@ -155,7 +168,23 @@ SHELLS = [
 WRAPPERS = [
     pytest.param(OPERATOR_WRAPPER, "gepetto", id="operator"),
     pytest.param(MCP_WRAPPER, "gepetto-mcp", id="mcp"),
+    pytest.param(OPERATOR_ENTRY, "os", id="os"),
+    pytest.param(MCP_ENTRY, "os-mcp", id="os-mcp"),
 ]
+# The two that hold the logic, and the two MCP addresses.
+RELEASE_ENTRIES = [
+    pytest.param(OPERATOR_ENTRY, "os", id="os"),
+    pytest.param(MCP_ENTRY, "os-mcp", id="os-mcp"),
+]
+MCP_ADDRESSES = [pytest.param(MCP_WRAPPER, id="mcp"), pytest.param(MCP_ENTRY, id="os-mcp")]
+
+
+def _install_entries(root: Path) -> None:
+    """All four launchers at their places below a synthetic root."""
+    for launcher in ALL_LAUNCHERS:
+        target = root / launcher.relative_to(REPO_ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(launcher, target)
 
 
 def _mark_foreign_checkout(root: Path) -> None:
@@ -183,12 +212,11 @@ def sandbox(tmp_path: Path):
     """
     def build(wrapper: Path, *, root_marker: bool, interpreter: str | None) -> Path:
         root = tmp_path / "sandbox root"          # the space is the point
-        (root / "Gepetto" / "bin").mkdir(parents=True, exist_ok=True)
+        _install_entries(root)
         _mark_foreign_checkout(root)
         if root_marker:
             (root / "pyproject.toml").write_text("[project]\nname='sandbox'\n")
-        target = root / "Gepetto" / "bin" / wrapper.name
-        shutil.copyfile(wrapper, target)
+        target = root / wrapper.relative_to(REPO_ROOT)
         if interpreter == "file":
             scripts = root / ".venv" / "Scripts"
             scripts.mkdir(parents=True, exist_ok=True)
@@ -233,11 +261,9 @@ def shadowed(tmp_path_factory):
     """
     base = tmp_path_factory.mktemp("shadowed")
     release = base / "release"
-    (release / "Gepetto" / "bin").mkdir(parents=True)
+    _install_entries(release)
     (release / "pyproject.toml").write_text("[project]\nname='release'\n")
     _mark_foreign_checkout(release)
-    for wrapper in (OPERATOR_WRAPPER, MCP_WRAPPER):
-        shutil.copyfile(wrapper, release / "Gepetto" / "bin" / wrapper.name)
     scripts = release / ".venv" / "Scripts"
     scripts.mkdir(parents=True)
     shutil.copyfile(_LOCAL_INTERPRETER, scripts / "python.exe")
@@ -257,18 +283,32 @@ def shadowed(tmp_path_factory):
 @pytest.mark.tier_b
 class TestSingleTrackedPlace:
     def test_both_wrappers_exist_at_the_stable_address(self):
-        assert OPERATOR_WRAPPER.is_file()
-        assert MCP_WRAPPER.is_file()
+        for launcher in ALL_LAUNCHERS:
+            assert launcher.is_file(), launcher
 
     def test_the_address_is_the_repo_root_bin_not_a_module_subdirectory(self):
         # D1: the address is layout-independent, so it hangs off the package
-        # root and not off whatever directory currently owns the code.
+        # root and not off whatever directory currently owns the code. The
+        # release-level entries hang off the release root itself (BL-205).
         assert OPERATOR_WRAPPER.parent == REPO_ROOT / "Gepetto" / "bin"
         assert MCP_WRAPPER.parent == REPO_ROOT / "Gepetto" / "bin"
+        assert OPERATOR_ENTRY.parent == MCP_ENTRY.parent == REPO_ROOT / "bin"
 
-    @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
+    @pytest.mark.parametrize("wrapper,_name", RELEASE_ENTRIES)
     def test_wrapper_binds_the_interpreter(self, wrapper: Path, _name: str):
         assert INTERPRETER_FRAGMENT in wrapper.read_text()
+
+    @pytest.mark.parametrize("wrapper", [OPERATOR_WRAPPER, MCP_WRAPPER], ids=["operator", "mcp"])
+    def test_the_old_address_only_passes_through_to_its_release_entry(self, wrapper: Path):
+        """BL-205: Gepetto/bin binds no interpreter and names no module; it hands
+        everything to bin/<entry> by its own location, without `call`."""
+        text = wrapper.read_text()
+        assert INTERPRETER_FRAGMENT not in text
+        assert " -m " not in text and "PYTHONPATH" not in text
+        entry = ENTRY_OF[wrapper].name
+        assert f'"%~dp0..\\..\\bin\\{entry}"' in text
+        assert not [line for line in text.splitlines()
+                    if line.strip().lower().startswith("call ")], "call doubles carets and percent signs"
 
     @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
     def test_wrapper_hardcodes_no_absolute_repo_root(self, wrapper: Path, _name: str):
@@ -301,8 +341,9 @@ class TestSingleTrackedPlace:
             path for path in launchers
             if INTERPRETER_FRAGMENT in (REPO_ROOT / path).read_text(errors="ignore")
         }
-        expected = {"Gepetto/bin/gepetto.cmd", "Gepetto/bin/gepetto-mcp.cmd"}
-        # Before the AP-3 commit the wrappers are untracked, so the tracked set
+        expected = {"bin/os.cmd", "bin/os-mcp.cmd"}
+        # BL-205: the release-level entries bind it; the Gepetto/bin wrappers
+        # only pass through. Before the entries are committed the tracked set
         # is empty; after it, it is exactly the two. Never a third.
         assert binding <= expected, f"a third tracked launcher binds the interpreter: {binding - expected}"
 
@@ -328,7 +369,7 @@ class TestSingleTrackedPlace:
 # One row per AC6(a) failure branch: what the sandbox lacks, and the text the
 # refusal must carry (`{name}` is the wrapper's name).
 _ENTRY_CHECK_BRANCHES = [
-    pytest.param(False, None, ("{name}: cannot resolve the Gepetto repository root", "pyproject.toml", "{target}"),
+    pytest.param(False, None, ("{name}: cannot resolve the Gepetto repository root", "pyproject.toml", "{entry}"),
                  id="missing-root-marker"),
     pytest.param(True, None, ("{name}: the Gepetto interpreter is missing", INTERPRETER_FRAGMENT),
                  id="missing-interpreter"),
@@ -348,10 +389,11 @@ class TestEntryCheckFailureModes:
         entry (F3), simply correct for the operator entry; and AC6(a) stays
         mechanical (F2): no lifecycle, no config policy in its text."""
         target = sandbox(wrapper, root_marker=root_marker, interpreter=interpreter)
+        entry = target.parents[len(wrapper.relative_to(REPO_ROOT).parts) - 1] / ENTRY_OF[wrapper].relative_to(REPO_ROOT)
         result = via_cmd(target)
         assert result.returncode == ENTRY_CHECK_EXIT
         for text in expected:
-            assert text.format(name=name, target=target) in result.stderr
+            assert text.format(name=name, entry=entry) in result.stderr
         assert result.stdout == "", f"wrote to stdout on an AC6(a) failure: {result.stdout!r}"
         stderr = result.stderr.lower()
         for forbidden in ("port", "service", "campaign", "already running", "config value"):
@@ -366,12 +408,12 @@ class TestEntryCheckFailureModes:
         junction. `if exist "<file>\\"` answers yes for a FILE reached through a
         junction, so the old idiom refused every such start; the attribute
         check must pass a file and still refuse a directory."""
-        target = sandbox(wrapper, root_marker=True, interpreter=interpreter)
+        sandbox(wrapper, root_marker=True, interpreter=interpreter)
         link = tmp_path / "current"
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target.parents[2])],
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(tmp_path / "sandbox root")],
                        check=True, capture_output=True, creationflags=NO_WINDOW)
         try:
-            result = via_cmd(link / "Gepetto" / "bin" / wrapper.name)
+            result = via_cmd(link / wrapper.relative_to(REPO_ROOT))
         finally:
             os.rmdir(link)  # the junction only, never the sandbox behind it
         refused = f"{name}: the Gepetto interpreter path is a directory" in result.stderr
@@ -389,9 +431,9 @@ class TestEntryCheckFailureModes:
         without `_quiet_error_mode` its grandchild opens a modal hard-error box and
         the budget below runs out.
         """
-        target = sandbox(OPERATOR_WRAPPER, root_marker=True, interpreter="file")
+        sandbox(OPERATOR_WRAPPER, root_marker=True, interpreter="file")
         link = tmp_path / "current"
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target.parents[2])],
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(tmp_path / "sandbox root")],
                        check=True, capture_output=True, creationflags=NO_WINDOW)
         caller = (
             "import ctypes, sys\n"
@@ -435,7 +477,8 @@ class TestEntryCheckFailureModes:
 @pytest.mark.tier_b
 class TestMcpStdioDiscipline:
     @requires_local_interpreter
-    def test_no_banner_or_echo_on_the_success_path(self):
+    @pytest.mark.parametrize("address", MCP_ADDRESSES)
+    def test_no_banner_or_echo_on_the_success_path(self, address):
         """The real adapter, on its documented no-op surface.
 
         `ACCESS_CLIENT_ID` unset makes the adapter print its own guidance to
@@ -444,12 +487,13 @@ class TestMcpStdioDiscipline:
         interpreter found, module imported and run -- with nothing productive
         started, and it is stable regardless of what AP-4 does to the entry.
         """
-        result = via_cmd(MCP_WRAPPER)
+        result = via_cmd(address)
         assert result.stdout == "", f"stdout must carry only JSON-RPC, got {result.stdout!r}"
         assert "ACCESS_CLIENT_ID" in result.stderr
 
     @requires_local_interpreter
-    def test_the_wrapper_itself_contributes_nothing_to_stdout(self):
+    @pytest.mark.parametrize("address", MCP_ADDRESSES)
+    def test_the_wrapper_itself_contributes_nothing_to_stdout(self, address):
         """Everything on stdout came from the adapter, never from the wrapper.
 
         Proven by difference: invoking the module directly and through the
@@ -460,11 +504,12 @@ class TestMcpStdioDiscipline:
             [str(interpreter), "-m", "Gepetto.EC.file_service.adapters.mcp_adapter"],
             cwd=REPO_ROOT,
         )
-        through = via_cmd(MCP_WRAPPER)
+        through = via_cmd(address)
         assert through.stdout == direct.stdout == ""
         assert through.returncode == direct.returncode
 
-    def test_wrapper_does_not_bind_a_client_identity(self):
+    @pytest.mark.parametrize("address", MCP_ADDRESSES)
+    def test_wrapper_does_not_bind_a_client_identity(self, address):
         """ACCESS_CLIENT_ID is the client's config, not the shared address's.
 
         The precedent wrapper bakes in `external_2`; that is correct for a
@@ -475,14 +520,15 @@ class TestMcpStdioDiscipline:
         # Scanned over executable lines only: the file *documents* this choice
         # in a `rem` block, and the documentation is not the binding.
         executable = [
-            line for line in MCP_WRAPPER.read_text().splitlines()
+            line for line in address.read_text().splitlines()
             if not line.strip().lower().startswith("rem")
         ]
         assigned = [line for line in executable if "ACCESS_CLIENT_ID" in line]
         assert not assigned, f"wrapper binds a client identity: {assigned}"
 
-    def test_echo_is_off_so_no_command_text_can_leak(self):
-        text = MCP_WRAPPER.read_text()
+    @pytest.mark.parametrize("address", MCP_ADDRESSES)
+    def test_echo_is_off_so_no_command_text_can_leak(self, address):
+        text = address.read_text()
         assert text.lstrip().startswith("@echo off")
         # Every diagnostic redirects before it prints.
         for line in text.splitlines():
@@ -508,18 +554,20 @@ class TestShellMatrix:
         assert f"{name}: the Gepetto interpreter is missing" in result.stderr
 
     @pytest.mark.parametrize("invoke", SHELLS)
+    @pytest.mark.parametrize("address", MCP_ADDRESSES)
     @requires_local_interpreter
-    def test_exit_code_passes_through_the_shell_unchanged(self, invoke):
+    def test_exit_code_passes_through_the_shell_unchanged(self, invoke, address):
         """The adapter exits 1; every shell must report 1, not its own code.
 
         PowerShell in particular will happily report success for a failed native
         child unless the exit code is propagated deliberately.
         """
-        assert invoke(MCP_WRAPPER).returncode == 1
+        assert invoke(address).returncode == 1
 
     @pytest.mark.parametrize("invoke", SHELLS)
-    def test_spaced_path_survives_every_shell(self, sandbox, invoke):
-        target = sandbox(MCP_WRAPPER, root_marker=True, interpreter=None)
+    @pytest.mark.parametrize("address", MCP_ADDRESSES)
+    def test_spaced_path_survives_every_shell(self, sandbox, invoke, address):
+        target = sandbox(address, root_marker=True, interpreter=None)
         assert " " in str(target), "the sandbox must actually exercise a spaced path"
         result = invoke(target)
         assert result.returncode == ENTRY_CHECK_EXIT
@@ -550,12 +598,13 @@ class TestCwdIndependence:
         assert len(roots) == 1, f"CWD changed the resolved root: {roots}"
 
     @requires_local_interpreter
-    def test_real_wrapper_resolves_the_real_root_from_anywhere(self, tmp_path):
+    @pytest.mark.parametrize("address", MCP_ADDRESSES)
+    def test_real_wrapper_resolves_the_real_root_from_anywhere(self, tmp_path, address):
         """The productive address, exercised for real from a foreign CWD.
 
         Uses the MCP no-op surface so nothing productive starts.
         """
-        result = via_cmd(MCP_WRAPPER, cwd=tmp_path)
+        result = via_cmd(address, cwd=tmp_path)
         assert result.returncode == 1
         assert result.stdout == ""
         assert "ACCESS_CLIENT_ID" in result.stderr
@@ -570,6 +619,10 @@ class TestCwdIndependence:
                 OPERATOR_WRAPPER, _OPERATOR_MODULE, ["status", "--service", "a b"], id="status",
             ),
             pytest.param(MCP_WRAPPER, _MCP_MODULE, [], id="mcp"),
+            pytest.param(
+                OPERATOR_ENTRY, _OPERATOR_MODULE, ["status", "--service", "a b"], id="os-status",
+            ),
+            pytest.param(MCP_ENTRY, _MCP_MODULE, [], id="os-mcp"),
         ],
     )
     def test_a_shadowing_cwd_never_replaces_the_release_code(
@@ -578,7 +631,7 @@ class TestCwdIndependence:
         """A stand-in release whose entry modules report where they were
         imported from, run from a cwd holding a `Gepetto` package of its own."""
         release, cwd = shadowed
-        target = release / "Gepetto" / "bin" / wrapper.name
+        target = release / wrapper.relative_to(REPO_ROOT)
         result = via_cmd(target, *argv, cwd=cwd)
         assert "SHADOW" not in result.stderr
         assert result.returncode == _STUB_EXIT, result.stderr
@@ -613,6 +666,8 @@ class TestCwdIndependence:
         [
             pytest.param(OPERATOR_WRAPPER, ["--help"], 0, "stdout", "usage:", id="operator"),
             pytest.param(MCP_WRAPPER, [], 1, "stderr", "ACCESS_CLIENT_ID", id="mcp"),
+            pytest.param(OPERATOR_ENTRY, ["--help"], 0, "stdout", "usage:", id="os"),
+            pytest.param(MCP_ENTRY, [], 1, "stderr", "ACCESS_CLIENT_ID", id="os-mcp"),
         ],
     )
     def test_the_real_wrappers_ignore_a_shadowing_cwd(
@@ -650,6 +705,7 @@ class TestOperatorWrapperReachesTheInterpreter:
     # and the differential proof does not need one to show that argv, streams
     # and exit code cross the wrapper untouched.
     @pytest.mark.tier_b
+    @pytest.mark.parametrize("address", [OPERATOR_WRAPPER, OPERATOR_ENTRY], ids=["operator", "os"])
     @pytest.mark.parametrize(
         "argv",
         [
@@ -660,7 +716,7 @@ class TestOperatorWrapperReachesTheInterpreter:
         ],
     )
     @requires_local_interpreter
-    def test_control_reaches_the_configured_interpreter(self, argv: list[str]):
+    def test_control_reaches_the_configured_interpreter(self, argv: list[str], address: Path):
         """Whatever the module entry answers, the answer comes from our venv.
 
         Compared against a direct interpreter invocation of the same module
@@ -671,7 +727,7 @@ class TestOperatorWrapperReachesTheInterpreter:
         direct = _run(
             [str(interpreter), "-m", "Gepetto.EC.bootstrap", *argv], cwd=REPO_ROOT
         )
-        through = via_cmd(OPERATOR_WRAPPER, *argv)
+        through = via_cmd(address, *argv)
         assert through.returncode == direct.returncode
         assert through.stdout == direct.stdout
         assert through.stderr == direct.stderr
@@ -696,9 +752,13 @@ class TestOperatorWrapperReachesTheInterpreter:
         conflating the two broke the AP-4 smoke; `test_smoke_regression.py`
         owns that contract in detail.
         """
-        text = OPERATOR_WRAPPER.read_text()
+        text = OPERATOR_ENTRY.read_text()
         assert 'set "PYTHONPATH=%GEPETTO_REPO%"' in text
         assert 'set "GEPETTO_ROOT=' in text
+        # The release's values, literally (BL-205): the evidence derivation
+        # reads `-m Gepetto.X` from release-level bin/* and nothing assembled.
+        assert '-P -m Gepetto.EC.bootstrap %*' in text
+        assert '-P -m Gepetto.EC.file_service.adapters.mcp_adapter %*' in MCP_ENTRY.read_text()
 
 
 # --------------------------------------------------------------------------- #
@@ -766,10 +826,8 @@ def prod_root(tmp_path: Path):
     prod = tmp_path / "prod"
     for release_id in ("r1", "r2"):
         root = prod / "releases" / release_id
-        (root / "Gepetto" / "bin").mkdir(parents=True)
+        _install_entries(root)
         (root / "pyproject.toml").write_text("[project]\nname='release'\n")
-        for wrapper in (OPERATOR_WRAPPER, MCP_WRAPPER):
-            shutil.copyfile(wrapper, root / "Gepetto" / "bin" / wrapper.name)
         scripts = root / ".venv" / "Scripts"
         scripts.mkdir(parents=True)
         shutil.copyfile(_LOCAL_INTERPRETER, scripts / "python.exe")
@@ -778,7 +836,7 @@ def prod_root(tmp_path: Path):
         persistence = root / "Gepetto" / "persistence"
         persistence.mkdir()
         (persistence / "__init__.py").touch()
-        for module in ("state_root.py", "store_generation.py"):
+        for module in ("state_root.py", "release_manifest.py", "store_generation.py"):
             shutil.copyfile(_PERSISTENCE / module, persistence / module)
         manifest = {
             "schema_version": 1, "tag": f"bl195-binding {tmp_path.name}", "commit": "0" * 40,
@@ -872,7 +930,7 @@ class TestReleaseTreeBinding:
         admitted, so r2 is a valid production tree for the same probe."""
         prod, state, probe = prod_root
         r1, r2 = prod / "releases" / "r1", prod / "releases" / "r2"
-        with _bound_process(prod / "current" / "Gepetto" / "bin" / wrapper.name, state, probe) as (process, info):
+        with _bound_process(prod / "current" / wrapper.relative_to(REPO_ROOT), state, probe) as (process, info):
             assert info["env"] == {
                 "GEPETTO_PYTHON": str(r1 / INTERPRETER_FRAGMENT),
                 "PYTHONPATH": str(r1), "GEPETTO_ROOT": str(r1 / "Gepetto"),
@@ -883,7 +941,7 @@ class TestReleaseTreeBinding:
             stderr = _released(process, probe)
         assert f"CODE {r1 / 'Gepetto' / 'persistence' / 'state_root.py'}" in stderr
         assert "VERDICT NOT_PRODUCTION_ROOT not_production" in stderr
-        with _bound_process(r2 / "Gepetto" / "bin" / wrapper.name, state, probe) as (control, info):
+        with _bound_process(r2 / wrapper.relative_to(REPO_ROOT), state, probe) as (control, info):
             assert info["env"]["PYTHONPATH"] == str(r2)
             stderr = _released(control, probe)
         assert "VERDICT ADMITTED" in stderr
@@ -898,21 +956,22 @@ class TestReleaseTreeBinding:
         env.update(PROBE_DIR=str(probe), PROBE_STATE=str(state), COMSPEC=str(prod / "no-shell.exe"))
         with _quiet_error_mode():
             result = subprocess.run(
-                ["cmd.exe", "/c", str(prod / "current" / "Gepetto" / "bin" / wrapper.name)],
+                ["cmd.exe", "/c", str(prod / "current" / wrapper.relative_to(REPO_ROOT))],
                 env=env, capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW,
             )
         assert result.returncode == ENTRY_CHECK_EXIT
-        assert f"{name}: cannot resolve the physical directory of this wrapper" in result.stderr
+        assert f"{name}: cannot resolve the physical directory of this entry" in result.stderr
         assert result.stdout == ""
         assert not list(probe.glob("*.json")), "the entry module was started"
 
-    def test_the_release_fence_sees_both_spellings_after_a_switch(self, prod_root):
+    @pytest.mark.parametrize("address", MCP_ADDRESSES)
+    def test_the_release_fence_sees_both_spellings_after_a_switch(self, prod_root, address):
         """The fence's process attribution (release-common.ps1): the wrapper's
         `cmd.exe` names `current`, the interpreter it starts names
         `releases\\r1`. After `current` moves to r2, all three are writers of
         this ProdRoot, and the emergency observation for r2 sees the r1 ones."""
         prod, state, probe = prod_root
-        with _bound_process(prod / "current" / "Gepetto" / "bin" / MCP_WRAPPER.name, state, probe) as (process, info):
+        with _bound_process(prod / "current" / address.relative_to(REPO_ROOT), state, probe) as (process, info):
             _repoint(prod, "r2")
             pids = [process.pid, info["ppid"], info["pid"]]
             script = (

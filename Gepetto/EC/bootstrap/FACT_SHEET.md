@@ -18,7 +18,9 @@ is the defect.
 Start the managed MainHost services **once**, deterministically, with
 every outcome classified. This package is START campaign machinery. Operator
 lifecycle verbs `start|status|stop|restart` are owned by
-`Gepetto.EC.mainhost_lifecycle` and exposed through `gepetto.cmd`.
+`Gepetto.EC.mainhost_lifecycle` and exposed through `os.cmd` (operator address
+`<ProdRoot>\os.cmd`; `gepetto.cmd` remains as pass-through and as the way back
+to a release without `bin\os.cmd`).
 
 **Managed scope** is exactly six services: the five Workbench services
 `access`, `router`, `workerbee`, `m2`, `caddy`, and the optional Epoptis
@@ -50,9 +52,12 @@ Consequences an agent must not "improve":
 
 | Address | Runs | Owner |
 |---|---|---|
-| `<repo>\Gepetto\bin\gepetto.cmd` | `-m Gepetto.EC.bootstrap` (lifecycle CLI) | **Gepetto.EC.Bootstrap** entry; verbs owned by MainHost lifecycle |
-| `<repo>\Gepetto\bin\gepetto-mcp.cmd` | `-m Gepetto.EC.file_service.adapters.mcp_adapter` | S1 Access (adapter); shares the wrapper shape |
+| `<repo>\bin\os.cmd` | `-m Gepetto.EC.bootstrap` (lifecycle CLI) | release-level entry (BL-205): holds the start logic and names the release's values literally; **Gepetto.EC.Bootstrap** entry; verbs owned by MainHost lifecycle |
+| `<repo>\bin\os-mcp.cmd` | `-m Gepetto.EC.file_service.adapters.mcp_adapter` | release-level entry (BL-205); S1 Access (adapter); shares the wrapper shape |
+| `<repo>\Gepetto\bin\gepetto.cmd` | pass-through to `<repo>\bin\os.cmd` (names itself, so refusals still read `gepetto:`) | **Gepetto.EC.Bootstrap** entry; old address kept |
+| `<repo>\Gepetto\bin\gepetto-mcp.cmd` | pass-through to `<repo>\bin\os-mcp.cmd` (refusals read `gepetto-mcp:`) | S1 Access (adapter); old address kept |
 | `<ProdRoot>\gepetto.cmd` (production: `<ProdRoot>\gepetto.cmd`) | forwarder into `<ProdRoot>\current\Gepetto\bin\` (argument contract below) | release tooling (`tools/release/gepetto.cmd`, installed by `materialize.ps1`) |
+| `<ProdRoot>\os.cmd` | forwarder into `<ProdRoot>\current\bin\os[-mcp].cmd`; also sets `OS_ORGANISM_INSTANCE_DIR`; a missing target is exit 2, no fallback | release tooling (`tools/release/os.cmd`). The PL copies and pins the first one before the first release that carries `bin\os.cmd` (`tools/release/README.md`, *Operator pin of `os.cmd`*); after that, `materialize.ps1` installs it only when absent and keeps it otherwise |
 
 **Production start goes through the forwarder**, the one file that knows the
 ProdRoot layout. It decides exactly two things:
@@ -71,15 +76,22 @@ ProdRoot layout. It decides exactly two things:
   - every other first argument (including an unbalanced `"mcp`) →
     `current\Gepetto\bin\gepetto.cmd` with the whole line as typed.
 
+  `<ProdRoot>\os.cmd` follows the same contract with the targets
+  `current\bin\os-mcp.cmd` and `current\bin\os.cmd`. The release flow picks
+  the forwarder of a release from its verified listing (`bin/os.cmd` listed →
+  `os.cmd`, else `gepetto.cmd`), never by trial (`tools/release/README.md`).
+
   Neither path uses `call` (it would double carets and expand percent signs
   twice); control passes to the release wrapper, whose exit code is the
   process's exit code, unchanged. The forwarder prints nothing on any path —
   STDOUT belongs to the MCP client's JSON-RPC stream on the `mcp` verb.
 
-**Location is not ownership.** The wrappers sit under `Gepetto/bin/`, not under
-`Gepetto/EC/bootstrap/`, so the external address never follows module layout.
-`gepetto.cmd` is nevertheless owned by this module. Callers bind to *that path*
-and never to an interpreter, a module spec, or a worktree drive letter.
+**Location is not ownership.** The entries sit under the release-level `bin/`
+(and the pass-throughs under `Gepetto/bin/`), not under `Gepetto/EC/bootstrap/`,
+so the external address never follows module layout. `os.cmd` is nevertheless
+owned by this module. Callers bind to *that path* (`<ProdRoot>\os.cmd`, a dev
+lane `<lane root>\bin\os.cmd`) and never to an interpreter, a module spec, or a
+worktree drive letter.
 
 ### Wrapper contract
 
@@ -338,7 +350,7 @@ next action:
 | Exit | `apply` does | Why |
 |---|---|---|
 | `0` | continues, silently | converged |
-| `2` | continues, appends a `profile reconcile DEGRADED: …` warning plus a line per client | an absence, not a defect: a device is offline, a host is not provisioned yet, a Registry row was staged and never finished (`PROFILE_COMPLETION_REQUIRED`), or the executing code is not the active production release (`NOT_PRODUCTION_ROOT`: the `EC/profiles` gate refuses before any binding or Registry read). Nothing was generated and no device can diverge, so the boot continues and the warning names the rows and columns. This is what keeps a lane, rehearsal or inactive-release boot tolerant |
+| `2` | continues, appends a `profile reconcile DEGRADED: …` warning plus a line per client (both read from the `--json` document that ends the reconcile's stdout, after any deploy progress lines) | an absence, not a defect: a device is offline, a host is not provisioned yet, a Registry row was staged and never finished (`PROFILE_COMPLETION_REQUIRED`), or the executing code is not the active production release (`NOT_PRODUCTION_ROOT`: the `EC/profiles` gate refuses before any binding or Registry read). Nothing was generated and no device can diverge, so the boot continues and the warning names the rows and columns. This is what keeps a lane, rehearsal or inactive-release boot tolerant |
 | `3` | `FAILED`, `cause=PROFILE_RECONCILE_FAILED`, nothing spawned | something is WRONG rather than merely absent: a release refused on a defect (an unsupported runtime, a name collision, a script column naming a file the generator will not write), or a malformed binding file. Waiting does not fix any of them |
 | `-1` | `FAILED`, same cause | the step could not be run, or did not answer within 600 s. A timeout is FAILED and not degraded on purpose — a step that never answered is not evidence that the devices are merely stale |
 
@@ -1047,8 +1059,9 @@ belongs to the wrapper, not here.
 preflight inside apply, pane label, the `lane-provision` forwarder) and `Gepetto.EC.profiles` (reconcile) are
 invoked as subprocesses, never imported.
 
-**Used by:** `Gepetto/bin/gepetto.cmd` — the operator entry, reached in
-production through `<ProdRoot>\gepetto.cmd` — and
+**Used by:** `bin/os.cmd` — the operator entry, reached in production through
+`<ProdRoot>\os.cmd` (a release without `bin\os.cmd`: `<ProdRoot>\gepetto.cmd`; the pass-through
+`Gepetto/bin/gepetto.cmd` reaches the same entry) — and
 `<GEPETTO_PM_HOME>\Core\Runbook.md` § *Golden Path: Start Gepetto*, which documents
 this module's operator-facing contract and must be reviewed whenever that
 contract changes.

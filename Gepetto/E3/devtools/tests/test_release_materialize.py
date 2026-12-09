@@ -169,27 +169,34 @@ class TestHappyPath:
     # -- step 9: the forwarder (WO-3-C2) -----------------------------------------
 
     @pytest.mark.tier_b
-    def test_the_forwarder_is_installed_beside_releases(self, released):
-        assert (released.prod / "gepetto.cmd").read_bytes() == (TOOLS / "gepetto.cmd").read_bytes()
-        assert f"[9] forwarder installed: {released.prod / 'gepetto.cmd'}" in released.result.stdout
+    @pytest.mark.parametrize("name", ["gepetto.cmd", "os.cmd"])
+    def test_the_forwarder_is_installed_beside_releases(self, released, name):
+        assert (released.prod / name).read_bytes() == (TOOLS / name).read_bytes()
+        assert f"[9] forwarder installed: {released.prod / name}" in released.result.stdout
 
     @pytest.mark.tier_b
-    def test_an_existing_forwarder_is_kept_unless_forced(self, tmp_path):
+    @pytest.mark.parametrize("kept_name,absent_name", [("gepetto.cmd", "os.cmd"), ("os.cmd", "gepetto.cmd")])
+    def test_an_existing_forwarder_is_kept_unless_forced(self, tmp_path, kept_name, absent_name):
+        """Each forwarder on its own (BL-205): an existing one is kept while the
+        absent one is installed in the same run; -ForceForwarder replaces both."""
         repo = build_repo(tmp_path)
         prod = tmp_path / "prod"
-        forwarder = prod / "gepetto.cmd"
+        forwarder = prod / kept_name
         _write(forwarder, b"@echo off\r\nrem the operator's own\r\n")
         kept = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod),
                            "-Rehearsal", "-ReleaseId", "r-keep", "-NoSeal")
         assert kept.returncode == EXIT_OK, kept.stdout + kept.stderr
         assert forwarder.read_bytes() == b"@echo off\r\nrem the operator's own\r\n"
-        assert "[9] forwarder kept:" in kept.stdout and "-ForceForwarder replaces it" in kept.stdout
+        assert f"[9] forwarder kept: {forwarder}" in kept.stdout and "-ForceForwarder replaces it" in kept.stdout
+        assert (prod / absent_name).read_bytes() == (TOOLS / absent_name).read_bytes()
+        assert f"[9] forwarder installed: {prod / absent_name}" in kept.stdout
         forced = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod),
                              "-Rehearsal", "-ReleaseId", "r-force", "-NoSeal", "-ForceForwarder")
         assert forced.returncode == EXIT_OK, forced.stdout + forced.stderr
-        assert forwarder.read_bytes() == (TOOLS / "gepetto.cmd").read_bytes()
-        assert "[9] forwarder replaced:" in forced.stdout
-        assert not list(prod.glob("gepetto.cmd.*.tmp"))
+        for name in (kept_name, absent_name):
+            assert (prod / name).read_bytes() == (TOOLS / name).read_bytes()
+            assert f"[9] forwarder replaced: {prod / name}" in forced.stdout
+        assert not list(prod.glob("*.cmd.*.tmp"))
 
     @pytest.mark.tier_b
     def test_the_activate_command_is_printed(self, released):
@@ -577,6 +584,23 @@ class TestRefusals:
         assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
         assert f"tag 'v-nolock' carries no {ASSESSMENT}/uv.lock" in result.stderr
         assert "[4]" not in result.stdout
+        assert not (tmp_path / "prod").exists()
+
+    @pytest.mark.parametrize("case", ["none", "several"])
+    def test_a_tag_without_exactly_one_layout_package_is_refused_before_anything_is_created(self, tmp_path, case):
+        """BL-205: every path follows the tag's one layout-table package."""
+        repo = build_repo(tmp_path)
+        if case == "none":
+            (repo / "Gepetto" / "__init__.py").unlink()
+        else:
+            _write(repo / "os_organism" / "__init__.py", "")
+        _commit(repo, f"layout {case}", tag="v-layout")
+        result = materialize(repo, tmp_path / "temp", "-Tag", "v-layout", "-ProdRoot", str(tmp_path / "prod"))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        found = "none" if case == "none" else "Gepetto, os_organism"
+        assert (f"tag 'v-layout' must carry exactly one layout package of Gepetto, os_organism "
+                f"(<package>/__init__.py); found: {found}") in result.stderr
+        assert "[1]" not in result.stdout
         assert not (tmp_path / "prod").exists()
 
     def test_an_uncommitted_materializer_is_refused(self, tmp_path):

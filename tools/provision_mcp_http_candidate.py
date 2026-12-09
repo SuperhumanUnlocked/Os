@@ -11,8 +11,9 @@ Creates, under an absent or empty ``<root>``:
 * ``access/access.db`` -- ``prepare_access_data_dir``;
 * ``workspace/`` -- the slot's workspace root.
 
-Start the origin on it with the lane's MCP entry wrapper,
-``Gepetto/bin/gepetto-mcp.cmd --http --candidate-state-root <root>``, and
+Start the origin on it with the lane's release-level MCP entry,
+``bin/os-mcp.cmd --http --candidate-state-root <root>`` (the pass-through
+``Gepetto/bin/gepetto-mcp.cmd`` reaches the same entry), and
 ``ACCESS_ADAPTER_ANCHOR=<the dummy anchor>``.
 
 The dotted adapter module path is deliberately not spelled here: the consumer

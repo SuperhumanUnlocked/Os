@@ -39,16 +39,16 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import stat
 import sys
 from dataclasses import dataclass
-from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+from Gepetto.persistence import release_manifest as _manifest
 from Gepetto.persistence import store_generation as _generation
+from Gepetto.persistence.release_manifest import ReleaseLayout
 from Gepetto.persistence.store_generation import GENERATION_ROLES
 
 # Layout under the state root. Named once, joined below -- each store
@@ -240,36 +240,17 @@ def deployment_binding_path(*, bundle_root: Optional[Path] = None) -> Path:
 # ==========================================================================
 
 # The manifest a materialized release carries beside its code: ``<root>/
-# release.json``, where ``<root>`` is the directory holding the ``Gepetto``
-# package. Written by the materializer (AP-3); only read here.
-_RELEASE_MANIFEST_NAME = "release.json"
-_RELEASE_SCHEMA_VERSION = 1
-
-# Manifest v1 is a closed key set. An extra key is a schema mismatch, not a
-# tolerated addition: a materializer that writes something new says so by
-# bumping ``schema_version``, and a reader that skipped unknown keys could not
-# tell a newer release from a corrupted one.
-_RELEASE_KEYS: frozenset[str] = frozenset({
-    "schema_version", "tag", "commit", "source_digest", "tree_digest",
-    "lock_digest", "python", "uv_version", "materializer_version", "caddy",
-    "venv_digest", "rehearsal", "materialized_at",
-})
+# release.json``, where ``<root>`` is the directory holding the code package.
+# Written by the materializer (AP-3); only read here. Its schema, value rules
+# and the layout it states are ``release_manifest``'s (BL-205): v1 (layout
+# ``Gepetto``) and v2 (v1 plus a ``package`` from the layout table).
+_RELEASE_MANIFEST_NAME = _manifest.MANIFEST_NAME
 # The identity reads these, after ``schema_version``; the rest is provenance.
 _IDENTITY_KEYS = ("tag", "commit", "source_digest", "tree_digest", "lock_digest")
-# Value rules of manifest v1 (concept v1.3 §3.2), checked in full: a manifest
-# is either structurally v1 or it is no identity at all.
-_TEXT_KEYS = ("tag", "commit", "python", "uv_version", "materializer_version")
-_DIGEST_KEYS = ("source_digest", "tree_digest", "lock_digest", "venv_digest")
-_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-_HEX64 = re.compile(r"[0-9a-f]{64}")
-# The full object name of the tagged commit, never an abbreviation: a short sha
-# is ambiguous by construction and names no commit on its own (BL-162 WO-3-B1).
-_COMMIT = re.compile(r"[0-9a-f]{40}")
-_CADDY_KEYS: frozenset[str] = frozenset({"version", "sha256"})
 
 
 class ReleaseManifestError(RuntimeError):
-    """A ``release.json`` exists but cannot be read as manifest v1.
+    """A ``release.json`` exists but cannot be read as an accepted manifest.
 
     Never "not a release": a root that carries a manifest IS one, and a
     damaged manifest on it is a fault the boot must stop on (R-3), not a
@@ -288,6 +269,8 @@ class ReleaseIdentity:
 
     ``rehearsal`` is carried so status and activation can read a rehearsal
     release; it never makes a root productive (``production_identity``).
+    ``layout`` is the package and environment prefix the manifest states
+    (``Gepetto`` / ``GEPETTO_`` for every manifest v1).
     """
 
     root: Path
@@ -297,6 +280,7 @@ class ReleaseIdentity:
     tree_digest: str
     lock_digest: str
     rehearsal: bool
+    layout: ReleaseLayout = _manifest.V1_LAYOUT
 
 
 # Fixed once, at import: a process is the code it was started from, so a
@@ -322,7 +306,10 @@ def release_identity(*, root: Optional[Path] = None) -> Optional[ReleaseIdentity
 
     ``None`` when there is no ``release.json`` -- a development checkout.
     Raises ``ReleaseManifestError`` when the file exists but is unreadable,
-    not JSON, or not structurally manifest v1 (``_validate_manifest``).
+    not JSON, or not an accepted manifest (``release_manifest.manifest_problem``:
+    v1, or v2 with a known ``package``), and when a v2 manifest states a
+    package whose ``__init__.py`` its own ``release.files.sha256`` does not
+    list. A v1 manifest is read exactly as before BL-205.
     ``root`` is a test seam; production passes nothing.
     """
     manifest = release_manifest_path(root=root)
@@ -337,12 +324,18 @@ def release_identity(*, root: Optional[Path] = None) -> Optional[ReleaseIdentity
         data = json.loads(raw)
     except ValueError as error:
         raise ReleaseManifestError(manifest, f"not valid JSON ({error})") from error
-    problem = _validate_manifest(data)
+    problem = _manifest.manifest_problem(data)
     if problem is not None:
         raise ReleaseManifestError(manifest, problem)
+    layout = _manifest.manifest_layout(data)
+    if data["schema_version"] != 1:
+        problem = _manifest.layout_listing_problem(base, layout)
+        if problem is not None:
+            raise ReleaseManifestError(manifest, problem)
     return ReleaseIdentity(
         root=base,
         rehearsal=data["rehearsal"],
+        layout=layout,
         **{key: data[key] for key in _IDENTITY_KEYS},
     )
 
@@ -353,54 +346,22 @@ def release_manifest_path(*, root: Optional[Path] = None) -> Path:
     return base / _RELEASE_MANIFEST_NAME
 
 
-def _validate_manifest(data: object) -> Optional[str]:
-    """The first way ``data`` is not manifest v1, or ``None`` when it is.
+#: The layout of the executing code: the package it is imported as.
+OWN_LAYOUT: ReleaseLayout = _manifest.LAYOUTS[__name__.split(".")[0]]
 
-    Full structural validation: the closed key set, then every value's type
-    and shape. Partial checking is how a hand-edited or truncated manifest
-    would pass as an identity, so nothing here is optional.
+
+def tree_layout(root: Path) -> ReleaseLayout:
+    """The layout of the tree at ``root``, for code that reads another tree's files.
+
+    A tree with ``release.json`` has the layout its validated manifest states
+    (``release_identity``: v1 -> ``Gepetto``, v2 -> its listed ``package``),
+    never the reading code's own -- an outgoing or older release may be of
+    the other layout (BL-205 WO-2-E). A tree without one is a development
+    checkout, which only ever holds the executing code's layout
+    (``OWN_LAYOUT``). Raises ``ReleaseManifestError`` like ``release_identity``.
     """
-    if not isinstance(data, dict):
-        return "not a JSON object"
-    missing = sorted(_RELEASE_KEYS - data.keys())
-    extra = sorted(data.keys() - _RELEASE_KEYS)
-    if missing or extra:
-        parts = []
-        if missing:
-            parts.append(f"missing keys {missing}")
-        if extra:
-            parts.append(f"unknown keys {extra}")
-        return "; ".join(parts)
-    version = data["schema_version"]
-    if type(version) is not int or version != _RELEASE_SCHEMA_VERSION:
-        return f"schema_version {version!r}, expected {_RELEASE_SCHEMA_VERSION}"
-    for key in _TEXT_KEYS:
-        value = data[key]
-        if not isinstance(value, str) or not value.strip():
-            return f"{key} must be a non-empty string"
-    if not _COMMIT.fullmatch(data["commit"]):
-        return "commit must be 40 lowercase hex (the full commit sha)"
-    for key in _DIGEST_KEYS:
-        value = data[key]
-        if not isinstance(value, str) or not _DIGEST.fullmatch(value):
-            return f"{key} must match sha256:<64 lowercase hex>"
-    if type(data["rehearsal"]) is not bool:
-        return "rehearsal must be a boolean"
-    caddy = data["caddy"]
-    if not isinstance(caddy, dict) or set(caddy) != _CADDY_KEYS:
-        return f"caddy must be an object with exactly {sorted(_CADDY_KEYS)}"
-    if not isinstance(caddy["version"], str) or not caddy["version"].strip():
-        return "caddy.version must be a non-empty string"
-    if not isinstance(caddy["sha256"], str) or not _HEX64.fullmatch(caddy["sha256"]):
-        return "caddy.sha256 must be 64 lowercase hex"
-    stamp = data["materialized_at"]
-    if not isinstance(stamp, str) or not stamp.strip():
-        return "materialized_at must be an ISO-8601 string"
-    try:
-        datetime.fromisoformat(stamp)
-    except ValueError:
-        return f"materialized_at {stamp!r} is not ISO-8601"
-    return None
+    identity = release_identity(root=Path(root))
+    return OWN_LAYOUT if identity is None else identity.layout
 
 
 def _inside_vcs_tree(root: Path) -> bool:

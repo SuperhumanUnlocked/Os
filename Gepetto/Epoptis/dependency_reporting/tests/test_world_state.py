@@ -311,13 +311,19 @@ def fake_uv(monkeypatch):
 class TestOriginClassification:
     """Which evidence selects which projection — and what evidence cannot."""
 
-    def test_a_manifest_v1_naming_this_lock_is_a_release_projected_without_dev(self, tmp_path):
-        world = _world(tmp_path / "release", release=_release_manifest())
+    @pytest.mark.parametrize("package", [None, "os_organism"], ids=["v1", "v2-os_organism"])
+    def test_a_manifest_v1_naming_this_lock_is_a_release_projected_without_dev(self, tmp_path, package):
+        """v1, and v2 whose package its own file listing confirms (BL-205)."""
+        layout = {} if package is None else {"schema_version": 2, "package": package}
+        world = _world(tmp_path / "release", release=_release_manifest(**layout))
+        if package is not None:
+            (world / "release.files.sha256").write_text(f"{'0' * 64}  {package}/__init__.py\n", encoding="utf-8")
         origin = w.classify_origin(world, world)
         assert origin.kind == w.ORIGIN_RELEASE
         assert origin.projection_flags == ("--no-dev",)
         assert origin.evidence["lock_digest"] == origin.evidence["observed_lock_digest"]
         assert origin.evidence["tag"] == "v9.9.9"
+        assert origin.evidence["package"] == (package or "Gepetto")
         assert "--no-dev" in origin.reason
 
     @pytest.mark.parametrize(
@@ -353,18 +359,24 @@ _NESTED_REASONS = {
 
 
 def _release_with_assessment(base: Path, *, venv: bool = True, listed: bool = True, on_disk: bool = True,
-                             tree_digest: str | None = None) -> Path:
+                             tree_digest: str | None = None, package: str | None = None) -> Path:
+    """``package``: a manifest v2 of that layout (its ``__init__.py`` listed),
+    the Assessment world under it; ``None``: manifest v1."""
     root = _world(base)
-    markers = [f"{_ASSESSMENT}/{marker}" for marker in _ASSESSMENT_MARKERS if venv or not marker.startswith(".venv/")]
+    world = _ASSESSMENT if package is None else f"{package}/E3/assessment"
+    markers = [f"{world}/{marker}" for marker in _ASSESSMENT_MARKERS if venv or not marker.startswith(".venv/")]
     if on_disk:
         for marker in markers:
             (root / marker).parent.mkdir(parents=True, exist_ok=True)
             (root / marker).write_bytes(b"marker\n")
     entries = {"uv.lock": _LOCK_TEXT.encode("utf-8")} | ({marker: b"marker\n" for marker in markers} if listed else {})
+    if package is not None:
+        entries[f"{package}/__init__.py"] = b""
     inventory = "".join(f"{hashlib.sha256(data).hexdigest()}  {path}\n" for path, data in sorted(entries.items()))
     (root / "release.files.sha256").write_bytes(inventory.encode("utf-8"))
     digest = "sha256:" + hashlib.sha256(inventory.encode("utf-8")).hexdigest()
-    (root / "release.json").write_text(json.dumps(_release_manifest(tree_digest=tree_digest or digest)),
+    layout = {} if package is None else {"schema_version": 2, "package": package}
+    (root / "release.json").write_text(json.dumps(_release_manifest(tree_digest=tree_digest or digest, **layout)),
                                        encoding="utf-8")
     return root
 
@@ -387,6 +399,20 @@ class TestNestedReleaseWorld:
         assert origin.projection_flags == ()
         hits = [name for name, phrase in _NESTED_REASONS.items() if phrase in origin.reason]
         assert hits == [case], origin.reason
+
+
+@pytest.mark.parametrize("package", [None, "os_organism"], ids=["v1-Gepetto", "v2-os_organism"])
+def test_the_assessment_world_is_found_through_the_observed_release_layout(tmp_path, package):
+    """The Assessment world lies under the package the observed release's
+    manifest states, never under the observing code's own package: an
+    Observer of one layout reads a release of the other (BL-205 WO-2-E)."""
+    root = _release_with_assessment(tmp_path / "release", package=package)
+    stated, other = ("Gepetto", "os_organism") if package is None else (package, "Gepetto")
+    found = w.classify_origin(root, root / stated / "E3" / "assessment")
+    assert (found.kind, found.projection_flags) == (w.ORIGIN_RELEASE, ("--no-dev",)), found.reason
+    assert found.evidence["assessment_markers"] == [f"{stated}/E3/assessment/{m}" for m in _ASSESSMENT_MARKERS]
+    wrong = w.classify_origin(root, root / other / "E3" / "assessment")
+    assert wrong.kind == w.ORIGIN_UNKNOWN and _NESTED_REASONS["other-world"] in wrong.reason, wrong.reason
 
 
 class TestObservationFollowsOrigin:

@@ -264,6 +264,15 @@ class TestSummaryParsing:
         pytest.param(("{", '"status": "DEGRADED"'), '"status": "DEGRADED"', (), id="truncated-document"),
         pytest.param(("[1, 2, 3]",), "[1, 2, 3]", None, id="valid-json-wrong-shape"),
         pytest.param((), "", (), id="no-output"),
+        # A deploy attempt prints its progress before the document on the same
+        # stdout (BL-205 M1.2: the summary read only `}`).
+        pytest.param(("deploy profiles e3b0c44298fc -> m@t.invalid (client external_9)",
+                      "+ scp -o BatchMode=yes profiles.tar.gz m@t.invalid:profiles.tar.gz",
+                      *json.dumps({"status": "DEGRADED", "message": "DEGRADED: external_9=UNREACHABLE",
+                                   "clients": [{"client_id": "external_9", "status": "UNREACHABLE",
+                                                "detail": "scp failed (exit 255)"}]}, indent=2).splitlines()),
+                     "external_9=UNREACHABLE", ("external_9 UNREACHABLE: scp failed (exit 255)",),
+                     id="progress-lines-before-the-document"),
         pytest.param(tuple(json.dumps({
             "clients": [{"client_id": "a", "status": "UNCHANGED"}, {"nonsense": 1}],
         }).splitlines()), None, ("a UNCHANGED",), id="client-missing-a-field"),

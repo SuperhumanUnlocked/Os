@@ -391,14 +391,21 @@ def capture_instrument_snapshot(
 # Productive source origin
 # ==========================================================================
 
-#: Manifest v1 as the materializer writes it beside a release's code. Read
-#: locally with the same closed key set and value rules as the persistence
-#: reading, so a manifest is v1 here exactly when it is v1 there (pinned).
+#: The release manifest beside a release's code, read locally with the rules of
+#: `persistence.release_manifest` (BL-205: v1 with layout `Gepetto`, v2 with a
+#: `package` from the layout table, the v2 package confirmed by the release's
+#: file listing). A local copy, not an import: this package may not import the
+#: persistence layer, and the cross-domain import baseline is pinned. The copy
+#: accepts exactly what `state_root.release_identity` accepts (pinned in
+#: `tests/test_assessment_db.py`); change both together.
 RELEASE_MANIFEST_NAME = "release.json"
-_RELEASE_KEYS = frozenset({
+_RELEASE_LISTING_NAME = "release.files.sha256"
+_RELEASE_LAYOUTS = MappingProxyType({"Gepetto": "GEPETTO_", "os_organism": "OS_ORGANISM_"})
+_RELEASE_V1_KEYS = frozenset({
     "schema_version", "tag", "commit", "source_digest", "tree_digest", "lock_digest", "python",
     "uv_version", "materializer_version", "caddy", "venv_digest", "rehearsal", "materialized_at",
 })
+_RELEASE_SCHEMA_KEYS = MappingProxyType({1: _RELEASE_V1_KEYS, 2: _RELEASE_V1_KEYS | {"package"}})
 _RELEASE_TEXT_KEYS = ("tag", "commit", "python", "uv_version", "materializer_version")
 _RELEASE_DIGEST_KEYS = ("source_digest", "tree_digest", "lock_digest", "venv_digest")
 _SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
@@ -461,42 +468,73 @@ def _manifest_present(root: Path) -> bool:
 
 
 def _manifest_problem(data: Any) -> str | None:
-    if not isinstance(data, dict) or set(data) != _RELEASE_KEYS:
-        return "not manifest v1 (closed key set)"
-    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
-        return f"schema_version {data['schema_version']!r}, expected 1"
+    """The first way `data` is not an accepted manifest (the rules of
+    `persistence.release_manifest.manifest_problem`), or `None`."""
+    if not isinstance(data, dict):
+        return "not a JSON object"
+    if "schema_version" not in data:
+        return "missing keys ['schema_version']"
+    version = data["schema_version"]
+    if type(version) is not int or version not in _RELEASE_SCHEMA_KEYS:
+        return f"schema_version {version!r}, expected one of {sorted(_RELEASE_SCHEMA_KEYS)}"
+    expected = _RELEASE_SCHEMA_KEYS[version]
+    missing, extra = sorted(expected - data.keys()), sorted(data.keys() - expected)
+    if missing or extra:
+        parts = ([f"missing keys {missing}"] if missing else []) + ([f"unknown keys {extra}"] if extra else [])
+        return f"schema_version {version}: " + "; ".join(parts)
     for key in _RELEASE_TEXT_KEYS:
         if not isinstance(data[key], str) or not data[key].strip():
-            return f"{key} must be a non-empty string"
+            return f"{key} must be a non-empty string, got {data[key]!r}"
     if not _COMMIT.fullmatch(data["commit"]):
-        return "commit must be 40 lowercase hex (the full commit sha)"
+        return f"commit must be 40 lowercase hex (the full commit sha), got {data['commit']!r}"
     for key in _RELEASE_DIGEST_KEYS:
         if not isinstance(data[key], str) or not _SHA256.fullmatch(data[key]):
-            return f"{key} must match sha256:<64 lowercase hex>"
+            return f"{key} must match sha256:<64 lowercase hex>, got {data[key]!r}"
     if type(data["rehearsal"]) is not bool:
-        return "rehearsal must be a boolean"
+        return f"rehearsal must be a boolean, got {data['rehearsal']!r}"
     caddy = data["caddy"]
-    if (not isinstance(caddy, dict) or set(caddy) != {"version", "sha256"}
-            or not isinstance(caddy["version"], str) or not caddy["version"].strip()
-            or not isinstance(caddy["sha256"], str) or not _HEX64.fullmatch(caddy["sha256"])):
-        return "caddy must be {version: non-empty string, sha256: 64 lowercase hex}"
+    if not isinstance(caddy, dict) or set(caddy) != {"version", "sha256"}:
+        return f"caddy must be an object with exactly ['sha256', 'version'], got {caddy!r}"
+    if not isinstance(caddy["version"], str) or not caddy["version"].strip():
+        return f"caddy.version must be a non-empty string, got {caddy['version']!r}"
+    if not isinstance(caddy["sha256"], str) or not _HEX64.fullmatch(caddy["sha256"]):
+        return f"caddy.sha256 must be 64 lowercase hex, got {caddy['sha256']!r}"
     stamp = data["materialized_at"]
+    if not isinstance(stamp, str) or not stamp.strip():
+        return f"materialized_at must be an ISO-8601 string, got {stamp!r}"
     try:
-        if not isinstance(stamp, str) or not stamp.strip():
-            raise ValueError(stamp)
         datetime.fromisoformat(stamp)
     except ValueError:
-        return "materialized_at must be an ISO-8601 string"
+        return f"materialized_at {stamp!r} is not ISO-8601"
+    if version >= 2 and (not isinstance(data["package"], str) or data["package"] not in _RELEASE_LAYOUTS):
+        return f"package {data['package']!r} is not a known layout, expected one of {sorted(_RELEASE_LAYOUTS)}"
+    return None
+
+
+def _layout_listing_problem(root: Path, package: str) -> str | None:
+    """`None` when `root`'s file listing lists `<package>/__init__.py`
+    (`persistence.release_manifest.layout_listing_problem`)."""
+    entry = f"{package}/__init__.py"
+    try:
+        lines = (Path(root) / _RELEASE_LISTING_NAME).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as error:
+        return f"package {package!r}: {_RELEASE_LISTING_NAME} unreadable ({type(error).__name__})"
+    if entry not in {line.split("  ", 1)[1] for line in lines if "  " in line}:
+        return f"package {package!r}: {entry} is not listed in {_RELEASE_LISTING_NAME}"
     return None
 
 
 def _release_manifest(root: Path) -> tuple[dict[str, Any] | None, str | None]:
-    """`(manifest, None)` for a valid manifest v1 beside `root`, else `(None, problem)`."""
+    """`(manifest, None)` for an accepted manifest beside `root`, else `(None, problem)`.
+
+    A v2 manifest must also be confirmed by the release's own file listing."""
     try:
         data = json.loads((Path(root) / RELEASE_MANIFEST_NAME).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as error:
         return None, f"unreadable ({type(error).__name__})"
     problem = _manifest_problem(data)
+    if problem is None and data["schema_version"] != 1:
+        problem = _layout_listing_problem(root, data["package"])
     return (None, problem) if problem is not None else (data, None)
 
 
@@ -713,7 +751,8 @@ def require_release_source(
     run, unchanged. Otherwise, in this order, each failure a `SourceOriginError`:
 
     1. `code_root` (default: the code running this) carries a valid,
-       non-rehearsal manifest v1, has no `.git` at or above it, and is the
+       non-rehearsal manifest (v1, or v2 confirmed by its file listing), has no
+       `.git` at or above it, and is the
        active release (`<root>/../../current` resolves to it);
     2. no target lies inside that release;
     3. the interpreter writes no bytecode (`PYTHONDONTWRITEBYTECODE=1`), runs

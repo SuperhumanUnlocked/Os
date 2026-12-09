@@ -21,7 +21,7 @@ requests (status, scan, recovery, schedule) over a per-instance local named pipe
 read listener.
 
 **Lifecycle.** MainHost starts, observes and stops the Observer as its sixth, optional service
-`epoptis` (`Gepetto/EC/bootstrap/FACT_SHEET.md`): `gepetto.cmd start` runs the lane command's
+`epoptis` (`Gepetto/EC/bootstrap/FACT_SHEET.md`): `os.cmd start` runs the lane command's
 `check` and then `start` by port (Os port + 820) in a pane of the instance window, judges it by
 the port's listener (the Observer binary) and `GET /health`, and `stop` runs the lane command's
 `stop`. A missing binary, receipt or instance entry leaves it unstarted and the start

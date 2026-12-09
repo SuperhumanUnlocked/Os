@@ -39,7 +39,17 @@ MARKER = Path("config") / "runtime.json"
 OPERATOR_WRAPPER = BUNDLE_ROOT / "bin" / "gepetto.cmd"
 MCP_WRAPPER = BUNDLE_ROOT / "bin" / "gepetto-mcp.cmd"
 
+# BL-205: the start logic lives in the release-level entries; the Gepetto/bin
+# wrappers only pass through to them, so the root export is pinned there.
+OPERATOR_ENTRY = REPO_ROOT / "bin" / "os.cmd"
+MCP_ENTRY = REPO_ROOT / "bin" / "os-mcp.cmd"
+
 WRAPPERS = [
+    pytest.param(OPERATOR_ENTRY, id="os"),
+    pytest.param(MCP_ENTRY, id="os-mcp"),
+]
+ALL_LAUNCHERS = [
+    *WRAPPERS,
     pytest.param(OPERATOR_WRAPPER, id="operator"),
     pytest.param(MCP_WRAPPER, id="mcp"),
 ]
@@ -77,10 +87,10 @@ class TestWrapperExportsBundleRoot:
         """Not just 'a different string' -- the value the loader demands.
 
         `Gepetto/config/FACT_SHEET.md`: GEPETTO_ROOT "must point at a dir
-        containing `config/runtime.json`". Resolved here the way the wrapper
-        resolves it: its own location, two levels up, plus `Gepetto`.
+        containing `config/runtime.json`". Resolved here the way the entry
+        resolves it: its own location, one level up, plus `Gepetto`.
         """
-        exported = wrapper.parent.parent.parent / "Gepetto"
+        exported = wrapper.parent.parent / "Gepetto"
         assert (exported / MARKER).is_file()
 
     @pytest.mark.tier_b
@@ -90,7 +100,7 @@ class TestWrapperExportsBundleRoot:
         assert 'set "GEPETTO_REPO="' in text
 
     @pytest.mark.tier_b
-    @pytest.mark.parametrize("wrapper", WRAPPERS)
+    @pytest.mark.parametrize("wrapper", ALL_LAUNCHERS)
     def test_wrapper_is_pure_crlf(self, wrapper: Path):
         """A batch file with mixed endings is a latent parsing hazard.
 

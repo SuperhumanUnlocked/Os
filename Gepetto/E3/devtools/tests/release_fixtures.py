@@ -178,6 +178,7 @@ report = {
     "env": {key: os.environ.get(key) for key in (
         "GEPETTO_INSTANCE_DIR", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH",
         "GEPETTO_ROOT", "GEPETTO_REPO", "GEPETTO_FORWARD_ARGS",
+        "OS_ORGANISM_INSTANCE_DIR", "OS_FORWARD_ARGS", "OS_ENTRY_NAME", "OS_ENTRY",
     )},
     "dont_write_bytecode": sys.flags.dont_write_bytecode,
     "code_root": str(root),
@@ -191,11 +192,13 @@ raise SystemExit(int(os.environ.get("GEPETTO_FIXTURE_EXIT", "0")))
 
 
 def entry_files() -> dict[str, str | bytes]:
-    """The two real wrappers plus stub entry modules, for a fixture release
-    that can be started through `<ProdRoot>\\gepetto.cmd`."""
+    """The real release-level entries `bin/os[-mcp].cmd` (BL-205), the two
+    real pass-through wrappers and stub entry modules, for a fixture release
+    that can be started through `<ProdRoot>\\os.cmd` or `<ProdRoot>\\gepetto.cmd`."""
     files: dict[str, str | bytes] = {
-        f"Gepetto/bin/{name}": (REPO_ROOT / "Gepetto" / "bin" / name).read_bytes()
-        for name in ("gepetto.cmd", "gepetto-mcp.cmd")
+        f"{folder}/{name}": (REPO_ROOT / folder / name).read_bytes()
+        for folder, name in (("Gepetto/bin", "gepetto.cmd"), ("Gepetto/bin", "gepetto-mcp.cmd"),
+                             ("bin", "os.cmd"), ("bin", "os-mcp.cmd"))
     }
     for package in ("Gepetto/EC", "Gepetto/EC/bootstrap", "Gepetto/EC/file_service",
                     "Gepetto/EC/file_service/adapters"):

@@ -658,7 +658,7 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
 
 | Field | Production | A dev lane |
 |---|---|---|
-| Target | `"<ProdRoot>\gepetto.cmd" start` | `"<lane root>\Gepetto\bin\gepetto.cmd" start` |
+| Target | `"<ProdRoot>\os.cmd" start` | `"<lane root>\bin\os.cmd" start` |
 | Start in | `<ProdRoot>` | `<lane root>` |
 | Icon | `<ProdRoot>\current\Gepetto\EC\ui\assets\os.ico` | `<lane root>\Gepetto\EC\ui\assets\os.ico` |
 
@@ -666,15 +666,18 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
    above, then name it `Os`.
 2. Open the shortcut's Properties. Set Start in. Then Change Icon… → Browse →
    the Icon path above → OK.
-3. Double-click it: a console window runs `gepetto.cmd start`. `status`, `stop`
+3. Double-click it: a console window runs `os.cmd start`. `status`, `stop`
    and `restart` stay command-line actions.
 
 - **Production only after a release that carries `assets/os.ico`.** The icon
   path goes through the `current` junction, so it follows every activation and
   switch-back without being edited.
 - **Taskbar pin.** Windows does not pin a `.cmd` target. To pin, use
-  `%SystemRoot%\System32\cmd.exe /c ""<ProdRoot>\gepetto.cmd" start"` as
+  `%SystemRoot%\System32\cmd.exe /c ""<ProdRoot>\os.cmd" start"` as
   the Target, with the same icon.
+- **Back on a release without `bin\os.cmd`.** After a way back to such a
+  release, `<ProdRoot>\os.cmd` refuses (exit 2); point the Target at
+  `<ProdRoot>\gepetto.cmd` until a release with `bin\os.cmd` is current again.
 
 ## 16. Epoptis Observer view (BL-192 AP-7)
 
@@ -1223,7 +1226,7 @@ navigation/task-continuity protections remain in that suite.
 
 ```powershell
 cd <lane root>
-Gepetto\bin\gepetto.cmd start
+bin\os.cmd start
 ```
 
 | # | Test | Expected |

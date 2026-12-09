@@ -21,10 +21,13 @@ UNKNOWN = "unknown"
 #
 # BOOT PATH: files that run to bring the Workbench up on this host. Criterion:
 #   the dependency is referenced by setup.ps1 (bootstrap) or by the
-#   operator entry and the campaign behind it (service launch).
+#   operator entry and the campaign behind it (service launch). The operator
+#   entry is the release-level bin/os.cmd, which holds the start logic since
+#   BL-205; Gepetto/bin/gepetto.cmd only passes through to it and references
+#   no dependency of its own.
 BOOT_PATH_FILES = (
     "Gepetto/setup.ps1",
-    "Gepetto/bin/gepetto.cmd",
+    "bin/os.cmd",
     "Gepetto/EC/bootstrap/__main__.py",
 )
 

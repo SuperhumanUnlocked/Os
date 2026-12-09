@@ -60,6 +60,7 @@ from Gepetto.persistence.migration_rehearsal import (
     record_digest,
     rehearse_store,
 )
+from Gepetto.persistence.release_manifest import V1_LAYOUT
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.snapshot import SnapshotError
 from Gepetto.persistence.tests.test_lane_reference import (
@@ -91,7 +92,11 @@ from Gepetto.persistence.tests.test_reference_intake import (
     _write_machine,
 )
 from Gepetto.persistence.tests.test_reference_intake import _tree as _copy_tree
-from Gepetto.persistence.tests.test_state_root import active_release, mark_state_root
+from Gepetto.persistence.tests.test_state_root import (
+    active_release,
+    manifest_doc,
+    mark_state_root,
+)
 
 _INIT = "CREATE TABLE items (item_id TEXT PRIMARY KEY NOT NULL, label TEXT NOT NULL);"
 _ADD = "ALTER TABLE items ADD COLUMN extra TEXT NOT NULL DEFAULT 'x';"
@@ -1066,15 +1071,32 @@ def _command(argv: list[str], specs: dict, capsys) -> tuple[int, list[str], dict
     return code, lines[:-1], json.loads(lines[-1]), captured.out + captured.err
 
 
-def _tree_specs(r: _RefRelease) -> dict[str, DbSpec]:
+def _tree_specs(r: _RefRelease, package: str = _MK[0]) -> dict[str, DbSpec]:
     """The two reference roles with their migrations in the candidate tree
-    (r1), as the executing release's own DbSpecs have them."""
+    (r1, its code under ``package``), as the executing release's own DbSpecs
+    have them."""
     return {
         "governance": dataclasses.replace(r.specs["governance"],
-                                          migrations_dir=r.executing.joinpath(*_MK, "migrations")),
+                                          migrations_dir=r.executing.joinpath(package, *_MK[1:], "migrations")),
         "registry": dataclasses.replace(r.specs["registry"],
-                                        migrations_dir=r.executing.joinpath(*_EC, "migrations")),
+                                        migrations_dir=r.executing.joinpath(package, *_EC[1:], "migrations")),
     }
+
+
+def _as_layout(tree: Path, package: str, *, stated: Optional[str] = None) -> None:
+    """Give ``tree`` (a copy of this checkout's sources, under ``_MK[0]``) the
+    layout ``package``: its code directory moved there, and a ``release.json``
+    stating ``stated`` (default ``package``) -- v1 for the v1 layout, else v2
+    with the file listing that confirms the stated package."""
+    stated = stated or package
+    if package != _MK[0]:
+        (tree / _MK[0]).rename(tree / package)
+    if stated == V1_LAYOUT.package:
+        doc = manifest_doc()
+    else:
+        doc = manifest_doc(schema_version=2, package=stated)
+        (tree / "release.files.sha256").write_text(f"{'0' * 64}  {stated}/__init__.py\n", encoding="utf-8")
+    (tree / "release.json").write_text(json.dumps(doc), encoding="utf-8")
 
 
 def _candidate_registry_migration(r: _RefRelease, declarations: Optional[str], *, baseline: bool) -> None:
@@ -1191,13 +1213,53 @@ def test_an_introduced_client_production_lacks_is_refused_without_its_role(ref):
     assert live.read_bytes() == before
 
 
-def test_release_preview_of_identical_trees_expects_nothing(ref, capsys):
-    code, lines, result, _ = _command(
+_OTHER_LAYOUT = "os_organism"
+
+
+@pytest.mark.parametrize(("candidate", "outgoing"), [
+    (None, None),
+    (_OTHER_LAYOUT, V1_LAYOUT.package),
+    (V1_LAYOUT.package, _OTHER_LAYOUT),
+], ids=["same-layout", "candidate-v2-outgoing-v1", "candidate-v1-outgoing-v2"])
+def test_release_preview_of_identical_trees_expects_nothing(ref, capsys, candidate, outgoing):
+    """Equal sources expect nothing, also when the two releases have different
+    layouts: each tree's paths come from its own manifest, never the
+    candidate's package (BL-205 WO-2-E; before, every migration of the
+    outgoing tree read as v0, undeclared)."""
+    if candidate is not None:
+        _as_layout(ref.executing, candidate)
+        _as_layout(ref.outgoing, outgoing)
+    code, lines, result, text = _command(
         ["release-preview", "--outgoing-root", str(ref.outgoing), "--instance-dir", str(ref.instance)],
-        _tree_specs(ref), capsys)
-    assert code == 0 and result["changes_expected"] is False
+        _tree_specs(ref, candidate or _MK[0]), capsys)
+    assert code == 0 and result["changes_expected"] is False, text
     assert result["counts"] == {"BLOCK": 0, "WARN": 0, "INFO": 2}  # one "expected migrations: none" per role
     assert result["expected_migrations"] == {"governance": [], "registry": []}
+
+
+def test_release_preview_refuses_an_outgoing_tree_without_its_stated_package(ref, capsys):
+    """A manifest stating a package its tree does not carry is a structural
+    refusal naming both, before any role is read -- never an outgoing v0."""
+    _as_layout(ref.outgoing, _MK[0], stated=_OTHER_LAYOUT)
+    code, lines, result, text = _command(
+        ["release-preview", "--outgoing-root", str(ref.outgoing), "--instance-dir", str(ref.instance)],
+        _tree_specs(ref), capsys)
+    assert (code, result["refused"]) == (cli_mod.RELEASE_REFUSED, "OUTGOING_LAYOUT_MISMATCH"), text
+    assert repr(_OTHER_LAYOUT) in result["detail"] and lines == []
+
+
+def test_release_preview_names_a_role_the_outgoing_package_lacks_as_introduced(ref, capsys):
+    """Under a present outgoing package, an absent role directory is a role
+    this release introduces: outgoing v0, said so -- the legitimate case the
+    layout refusal above must not swallow."""
+    shutil.rmtree(ref.outgoing.joinpath(*_EC, "migrations"))
+    code, lines, result, text = _command(
+        ["release-preview", "--outgoing-root", str(ref.outgoing), "--instance-dir", str(ref.instance)],
+        _tree_specs(ref), capsys)
+    assert any(line.startswith("release-preview | INFO | registry | role introduced by this release")
+               for line in lines), lines
+    assert not any(" | governance | role introduced" in line for line in lines), lines
+    assert result["expected_migrations"]["registry"][0] == 1 and result["expected_migrations"]["governance"] == []
 
 
 def _rehearse_command(r: _RefRelease, tmp_path: Path, capsys) -> tuple[int, list[str], dict, str]:

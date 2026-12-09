@@ -15,8 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.Epoptis.dependency_reporting import worlds as epoptis_worlds
+from Gepetto.persistence import release_manifest, store_generation
 from Gepetto.persistence import state_root as sr
-from Gepetto.persistence import store_generation
 from Gepetto.persistence._db import connect_provision, connect_read, connect_write
 from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.tests.test_preflight import stale_wal_db
@@ -1324,3 +1325,37 @@ class TestReleaseBuildCommand:
         assert code == 1
         assert out.err.startswith("release-build | REFUSED | BUILD_IDENTITY_INVALID | ")
         assert _tree(source.scene.tmp) == before
+
+
+# BL-205: the Epoptis copy of the manifest rules, pinned from a root-world-only
+# persistence test (test_state_root.py is executed in the Assessment world too).
+@pytest.mark.parametrize("case", [
+    {}, {"schema_version": 2}, {"schema_version": True}, {"tag": ""}, {"python": " "}, {"commit": "abc"},
+    {"commit": "A" * 40}, {"lock_digest": "sha256:" + "A" * 64}, {"venv_digest": "c" * 64},
+    {"rehearsal": "false"}, {"rehearsal": True}, {"caddy": {"version": "2.8.4"}},
+    {"caddy": {"version": "2.8.4", "sha256": "D" * 64}}, {"caddy": {"version": 2, "sha256": "d" * 64}},
+    {"materialized_at": "yesterday"}, {"materialized_at": 1}, {"materialized_at": "2026-10-13T00:00:00+02:00"},
+    {"extra": 1}, "drop:tag", "raw:[]", {"schema_version": 3}, {"package": "Gepetto"},
+    {"schema_version": 2, "package": "Gepetto"}, {"schema_version": 2, "package": "os_organism"},
+    {"schema_version": 2, "package": "Other"},
+], ids=str)
+def test_the_epoptis_copy_of_the_rules_agrees(tmp_path, case):
+    """BL-205: Epoptis `worlds.py` keeps a local copy of these rules (PL
+    ruling b: Epoptis imports no persistence, tests included), so the copy
+    is pinned from here: equal problem text, equal listing verdict."""
+    if case == "raw:[]":
+        data: object = []
+    else:
+        data = manifest_doc()
+        if isinstance(case, str):
+            data.pop(case.removeprefix("drop:"))
+        else:
+            data |= case
+    # Lists the Gepetto package only: v2 Gepetto is confirmed, v2 os_organism is not.
+    (tmp_path / release_manifest.FILE_LISTING_NAME).write_text(
+        f"{'0' * 64}  Gepetto/__init__.py\n", encoding="utf-8")
+    problem = release_manifest.manifest_problem(data)
+    assert epoptis_worlds._release_manifest_problem(data) == problem
+    if problem is None and data["schema_version"] >= 2:
+        expected = release_manifest.layout_listing_problem(tmp_path, release_manifest.manifest_layout(data))
+        assert (epoptis_worlds._release_layout_problem(tmp_path, data["package"]) is None) is (expected is None)
