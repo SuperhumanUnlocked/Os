@@ -346,6 +346,24 @@ def release_manifest_path(*, root: Optional[Path] = None) -> Path:
     return base / _RELEASE_MANIFEST_NAME
 
 
+#: The layout of the executing code: the package it is imported as.
+OWN_LAYOUT: ReleaseLayout = _manifest.LAYOUTS[__name__.split(".")[0]]
+
+
+def tree_layout(root: Path) -> ReleaseLayout:
+    """The layout of the tree at ``root``, for code that reads another tree's files.
+
+    A tree with ``release.json`` has the layout its validated manifest states
+    (``release_identity``: v1 -> ``Gepetto``, v2 -> its listed ``package``),
+    never the reading code's own -- an outgoing or older release may be of
+    the other layout (BL-205 WO-2-E). A tree without one is a development
+    checkout, which only ever holds the executing code's layout
+    (``OWN_LAYOUT``). Raises ``ReleaseManifestError`` like ``release_identity``.
+    """
+    identity = release_identity(root=Path(root))
+    return OWN_LAYOUT if identity is None else identity.layout
+
+
 def _inside_vcs_tree(root: Path) -> bool:
     """True iff ``root`` or any ancestor holds a ``.git`` entry (file or dir).
 

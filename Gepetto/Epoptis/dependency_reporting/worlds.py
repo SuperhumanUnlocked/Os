@@ -647,15 +647,25 @@ def classify_origin(origin_root: Path, world_root: Path) -> EnvironmentOrigin:
 # inventory and checked for presence only: verifying the tree is the release
 # tools' job, and this reading grants nothing.
 _RELEASE_INVENTORY_NAME = "release.files.sha256"
-_ASSESSMENT_WORLD = ("Gepetto", "E3", "assessment")
+#: The Assessment world below the release's code package; the package is the
+#: one that release's manifest states (v1 -> ``Gepetto``, v2 -> ``package``),
+#: never this code's own: the observed release may be of the other layout
+#: (BL-205 WO-2-E).
+_ASSESSMENT_WORLD = ("E3", "assessment")
 _ASSESSMENT_MARKERS = ("uv.lock", ".python-version", ".venv/pyvenv.cfg", ".venv/Scripts/python.exe")
+
+
+def _release_package(data: dict[str, Any]) -> str:
+    """The code package an accepted manifest states (v1 -> ``Gepetto``)."""
+    return data.get("package", "Gepetto")  # v1's closed key set has no package: layout Gepetto
 
 
 def _nested_release_world(root: Path, world: Path, data: dict[str, Any], evidence: dict[str, Any],
                           unknown: Callable[[str], EnvironmentOrigin]) -> EnvironmentOrigin:
     """A nested world under a valid release root: the Assessment world, when the
     release's own inventory (bound by ``tree_digest``) lists its markers and they exist."""
-    if world != root.joinpath(*_ASSESSMENT_WORLD):
+    assessment = (_release_package(data), *_ASSESSMENT_WORLD)
+    if world != root.joinpath(*assessment):
         return unknown(
             f"{RELEASE_MANIFEST_NAME} evidences only the root environment ({RELEASE_SYNC_CONTRACT}); "
             f"no release evidence states how an environment under {world} was made"
@@ -673,7 +683,7 @@ def _nested_release_world(root: Path, world: Path, data: dict[str, Any], evidenc
         return unknown(f"contradictory: the release inventory digest {observed} differs from "
                        f"{RELEASE_MANIFEST_NAME} tree_digest {data['tree_digest']}")
     listed = {line.split("  ", 1)[1] for line in lines if "  " in line}
-    markers = ["/".join((*_ASSESSMENT_WORLD, marker)) for marker in _ASSESSMENT_MARKERS]
+    markers = ["/".join((*assessment, marker)) for marker in _ASSESSMENT_MARKERS]
     unlisted = [marker for marker in markers if marker not in listed]
     absent = [marker for marker in markers if not (root / marker).is_file()]
     if unlisted and set(unlisted) <= set(absent):

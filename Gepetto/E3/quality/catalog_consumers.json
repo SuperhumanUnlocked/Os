@@ -11311,6 +11311,7 @@
    ],
    "providers": [],
    "tests": [
+    "Gepetto/persistence/tests/test_migration_admission.py",
     "Gepetto/persistence/tests/test_state_admission.py"
    ]
   },

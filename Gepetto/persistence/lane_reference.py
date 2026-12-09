@@ -27,7 +27,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
@@ -67,10 +67,12 @@ from Gepetto.persistence.classification import load_manifest as load_classificat
 from Gepetto.persistence.db_registry import DbSpec, expected_version
 from Gepetto.persistence.runner import MigrationError
 from Gepetto.persistence.state_root import (
+    ReleaseManifestError,
     dev_checkout_refusal,
     is_production_root,
     productive_marker,
     release_manifest_path,
+    tree_layout,
 )
 
 TOPOLOGY_FILE = "client_topology.local.json"
@@ -152,8 +154,25 @@ class ReferenceSource:
     key: str
     package: tuple[str, ...]
 
+    def relative_dir(self, package: str) -> PurePosixPath:
+        """The owner directory inside a tree whose code lives in ``package``."""
+        return PurePosixPath(package, *self.package)
+
     def dir(self, repo_root: Path) -> Path:
-        return repo_root.joinpath("Gepetto", *self.package)
+        """The owner directory in the tree at ``repo_root``, through that tree's
+        own layout (``state_root.tree_layout``), never the reading code's: a
+        candidate reads an outgoing release of the other layout (BL-205
+        WO-2-E). An invalid manifest refuses ``SOURCE_NOT_READY``."""
+        repo_root = Path(repo_root)
+        try:
+            package = tree_layout(repo_root).package
+        except ReleaseManifestError as error:
+            raise _refuse(LaneRefusal.SOURCE_NOT_READY, error.path, error.detail) from error
+        return repo_root.joinpath(*self.relative_dir(package).parts)
+
+    def relative_baseline(self, package: str) -> PurePosixPath:
+        """The baseline's path inside a tree whose code lives in ``package``."""
+        return self.relative_dir(package) / "seeds" / f"{self.db_role}_baseline.json"
 
     def baseline_path(self, repo_root: Path) -> Path:
         return self.dir(repo_root) / "seeds" / f"{self.db_role}_baseline.json"

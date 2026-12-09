@@ -111,6 +111,7 @@ from Gepetto.persistence.state_root import (
     productive_marker,
     release_identity,
     release_manifest_path,
+    tree_layout,
 )
 
 # ==========================================================================
@@ -1317,15 +1318,43 @@ def _outgoing_tree(value: str) -> Path | None:
     return path.resolve()
 
 
-def _expected_migrations(spec: DbSpec, candidate: Path, outgoing: Path) -> tuple[int, int]:
-    """(outgoing highest, candidate highest) migration version of ``spec``'s
-    role, read from the migration files of both trees (production runs at the
-    outgoing version: every open checks the schema)."""
+def _layout_package_dir(tree: Path) -> Path:
+    """``tree``'s code package directory, through the tree's own layout
+    (``state_root.tree_layout``). Raises ``ReleaseManifestError`` for an
+    invalid manifest and ``_LayoutMismatch`` when the stated package is not
+    in the tree."""
+    package = tree / tree_layout(tree).package
+    if not package.is_dir():
+        raise _LayoutMismatch(f"{tree}: its layout states the package {package.name!r}, "
+                              f"but the directory {package} does not exist")
+    return package
+
+
+class _LayoutMismatch(Exception):
+    """A tree whose stated layout package it does not carry."""
+
+
+def _expected_migrations(spec: DbSpec, candidate_package: Path,
+                         outgoing_package: Path) -> tuple[int, int, bool]:
+    """(outgoing highest, candidate highest, introduced) migration version of
+    ``spec``'s role, read from the migration files of both trees (production
+    runs at the outgoing version: every open checks the schema).
+
+    The role's directory is mapped package to package, each tree through its
+    own layout (``_layout_package_dir``), never by the candidate's path: an
+    outgoing release of the other layout keeps the same directory under
+    another package (BL-205 WO-2-E). Both package directories exist (checked
+    by the caller), so a role directory absent under the outgoing package is a
+    role the candidate introduces (``introduced``, version 0) -- not a layout
+    mismatch, which the caller refuses before any role is read. A damaged
+    outgoing tree is the release integrity check's finding (``tree_digest``).
+    """
     candidate_dir = Path(spec.migrations_dir).resolve()
-    relative = candidate_dir.relative_to(candidate)  # ValueError: not in the candidate tree
-    outgoing_dir = outgoing / relative
-    old = _expected_version(dataclasses.replace(spec, migrations_dir=outgoing_dir)) if outgoing_dir.is_dir() else 0
-    return old, _expected_version(spec)
+    relative = candidate_dir.relative_to(candidate_package.resolve())  # ValueError: not in the candidate package
+    outgoing_dir = outgoing_package / relative
+    if not outgoing_dir.is_dir():
+        return 0, _expected_version(spec), True
+    return _expected_version(dataclasses.replace(spec, migrations_dir=outgoing_dir)), _expected_version(spec), False
 
 
 def cmd_release_preview(args: argparse.Namespace, db_registry: Mapping[str, DbSpec]) -> int:
@@ -1372,19 +1401,34 @@ def cmd_release_preview(args: argparse.Namespace, db_registry: Mapping[str, DbSp
     if outgoing is None:
         return _release_refusal(label, "OUTGOING_ROOT_INVALID",
                                 f"{args.outgoing_root} is not an absolute release directory")
+    try:
+        candidate_package = _layout_package_dir(candidate)
+    except (ReleaseManifestError, _LayoutMismatch) as error:
+        return _release_refusal(label, "CANDIDATE_UNREADABLE", str(error))
+    try:
+        outgoing_package = _layout_package_dir(outgoing)
+    except ReleaseManifestError as error:
+        return _release_refusal(label, "OUTGOING_ROOT_INVALID", str(error))
+    except _LayoutMismatch as error:
+        return _release_refusal(label, "OUTGOING_LAYOUT_MISMATCH", str(error))
     instance = Path(args.instance_dir) if args.instance_dir else resolve_instance_dir()
 
     expected: dict[str, list[int]] = {}
     for name in db_registry:
         spec = db_registry[name]
         try:
-            old, new = _expected_migrations(spec, candidate, outgoing)
+            old, new, introduced = _expected_migrations(spec, candidate_package, outgoing_package)
         except ValueError:
             return _release_refusal(label, "MIGRATIONS_OUTSIDE_CANDIDATE",
-                                    f"{name}: {spec.migrations_dir} is not in the candidate tree {candidate}")
+                                    f"{name}: {spec.migrations_dir} is not in the candidate package "
+                                    f"{candidate_package}")
         except MigrationError as error:
             emit("BLOCK", name, f"MIGRATIONS_UNREADABLE: {error}")
             continue
+        if introduced:
+            emit("INFO", name, f"role introduced by this release: no "
+                               f"{Path(spec.migrations_dir).resolve().relative_to(candidate_package.resolve())} "
+                               f"under the outgoing package {outgoing_package}")
         if new < old:
             emit("BLOCK", name, f"CODE_OLDER_THAN_PRODUCTION: candidate v{new}, outgoing v{old}")
             continue
@@ -1560,6 +1604,12 @@ def cmd_release_rehearse(args: argparse.Namespace, db_registry: Mapping[str, DbS
     if outgoing is None:
         return _release_refusal(label, "OUTGOING_ROOT_INVALID",
                                 f"{args.outgoing_root} is not an absolute release directory")
+    try:
+        _layout_package_dir(outgoing)
+    except ReleaseManifestError as error:
+        return _release_refusal(label, "OUTGOING_ROOT_INVALID", str(error))
+    except _LayoutMismatch as error:
+        return _release_refusal(label, "OUTGOING_LAYOUT_MISMATCH", str(error))
     candidate = Path(identity.root).resolve()
     instance = Path(args.instance_dir) if args.instance_dir else resolve_instance_dir()
     scratch = Path(args.scratch_dir)
