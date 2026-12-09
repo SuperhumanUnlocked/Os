@@ -137,12 +137,17 @@ class TestHappyPath:
             tree_digest=released.manifest["tree_digest"],
             lock_digest=released.manifest["lock_digest"],
             rehearsal=False,
+            layout=ident.layout,
         )
+        # The fixture tag carries the os_organism package: a v2 manifest of that layout.
+        assert (ident.layout.package, ident.layout.env_prefix) == ("os_organism", "OS_ORGANISM_")
 
-    def test_the_manifest_is_exactly_v1_with_provenance(self, released):
+    def test_the_manifest_is_exactly_v2_with_provenance(self, released):
+        """The fixture tag carries the os_organism package, so the manifest is v2:
+        the v1 keys plus that ``package`` (BL-205)."""
         doc = released.manifest
-        assert set(doc) == MANIFEST_KEYS
-        assert doc["schema_version"] == 1 and doc["rehearsal"] is False
+        assert set(doc) == MANIFEST_KEYS | {"package"}
+        assert doc["schema_version"] == 2 and doc["package"] == "os_organism" and doc["rehearsal"] is False
         assert re.fullmatch(r"[0-9a-f]{40}", doc["commit"])
         assert doc["materializer_version"] == _git(released.repo, "rev-parse", "HEAD:tools/release")
         assert doc["caddy"] == {"version": CADDY_VERSION, "sha256": EXE_SHA}
@@ -593,7 +598,7 @@ class TestRefusals:
         if case == "none":
             (repo / "os_organism" / "__init__.py").unlink()
         else:
-            _write(repo / "os_organism" / "__init__.py", "")
+            _write(repo / "Gepetto" / "__init__.py", "")
         _commit(repo, f"layout {case}", tag="v-layout")
         result = materialize(repo, tmp_path / "temp", "-Tag", "v-layout", "-ProdRoot", str(tmp_path / "prod"))
         assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
