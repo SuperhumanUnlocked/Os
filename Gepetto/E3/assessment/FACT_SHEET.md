@@ -1705,7 +1705,7 @@ worlds*; this section is the Assessment side.
 | `Gepetto` is **not installed** here (`[tool.uv] package = false`); it comes from `PYTHONPATH` = lane root (production: the release, §8f) | `pyproject.toml`; `<gepetto.devinfraRoot>/gepetto_devinfra/quality/member_coverage.py` `provider_pythonpath` |
 | Every root runtime dependency is declared here verbatim (extras, specifier, marker), and shared packages resolve to one version in both locks | `Gepetto/E3/devtools/tests/test_dep_surface.py::TestWorldLockParity` (Family `cross.world_lock_parity`) |
 | One venv per lane root `<X>`; every lane, a linked worktree included, owns its own. Its interpreter is derived from the root one: `<X>\.venv\Scripts\python.exe` → `<X>\Gepetto\E3\assessment\.venv\Scripts\python.exe`. `tools/lane-exec.ps1` defaults `-CanonicalPython` to `<X>\.venv\Scripts\python.exe`; an explicit value wins | `<gepetto.devinfraRoot>/gepetto_devinfra/quality/worlds.py` `world_interpreter`; `tools/lane-exec.ps1` help |
-| No service runs from this world; every service launcher binds the root `.venv` | `Gepetto/setup.ps1` step 11; `Gepetto/bin/gepetto.cmd` |
+| No service runs from this world; every service launcher binds the root `.venv` | `Gepetto/setup.ps1` step 11; `bin/os.cmd` |
 
 **Engine versions.** `inspect-ai` 0.3.286 (BL-180 AP-3a) and `inspect-evals` 0.27.0 (BL-180 AP-3b; floors `>=0.3.277` / `>=0.23.0`), Python 3.14.10, locked and synced with uv (`required-version >=0.12.17`). Neither package is in the root lock. Every run's snapshot binds the installed versions (`provenance_snapshot`: `assessment_world.packages` and each `method.datasets[].inspect_evals_version`); no catalog spec pins a package version, so an upgrade runs and is recorded (BL-180 D3).
 

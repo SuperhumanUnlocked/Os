@@ -52,8 +52,8 @@ replaces as stale.
   instance\          runtime.local.json, client_topology.local.json, gepetto.cmd.sha256 and os.cmd.sha256 (operator pins; never in a release)
   activation.json    cut-over journal
   release.lock       held while a release tool or the release flow runs (never broken automatically)
-  gepetto.cmd        forwarder (stable address for shortcut and MCP clients; the way back to v1.11.0)
-  os.cmd             forwarder of releases that carry bin\os.cmd (BL-205)
+  gepetto.cmd        forwarder of releases without bin\os.cmd (the way back to v1.11.0 and older)
+  os.cmd             forwarder of releases that carry bin\os.cmd (BL-205): the operator and MCP client address
   tools\cache\       verified Caddy archive (caddy-<version>.zip)
   tools\OpenAITunnelclient\   machine-local tunnel drop (no script creates or restores it)
 <StateRoot>\    data_dir: registry\ governance\ access\ assessment\ log\ epoptis\ dist\ release\ deploy-locks\ deployment_targets.yaml
@@ -78,11 +78,12 @@ fence (*Fence*, row Observer).
 
 | Who | Entry | Runs |
 |---|---|---|
-| Production lifecycle | `<ProdRoot>\gepetto.cmd start\|stop\|status\|restart` | forwarder → `current\Gepetto\bin\gepetto.cmd` (release wrapper) with `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance` |
-| Production MCP clients | `<ProdRoot>\gepetto.cmd mcp` (command + single arg `mcp`) | forwarder → `current\Gepetto\bin\gepetto-mcp.cmd`; prints nothing on stdout |
-| Release operation (once the bridge below is done) | `<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
+| Production lifecycle | `<ProdRoot>\os.cmd start\|stop\|status\|restart` | forwarder → `current\bin\os.cmd` (release entry) with `GEPETTO_INSTANCE_DIR` and `OS_ORGANISM_INSTANCE_DIR` = `<ProdRoot>\instance` |
+| Production MCP clients | `<ProdRoot>\os.cmd mcp` (command + single arg `mcp`) | forwarder → `current\bin\os-mcp.cmd`; prints nothing on stdout |
+| Release operation (once the bridge below is done) | `<ProdRoot>\os.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
+| Way back: a current release without `bin\os.cmd` | `<ProdRoot>\gepetto.cmd` with the same verbs | forwarder → `current\Gepetto\bin\gepetto[-mcp].cmd` / the release entry, `GEPETTO_INSTANCE_DIR` only |
 | Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `<GEPETTO_PM_HOME>\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `<StateRoot>` |
-| A dev lane | `<lane root>\Gepetto\bin\gepetto.cmd …` | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
+| A dev lane | `<lane root>\bin\os.cmd …` (or the pass-through `<lane root>\Gepetto\bin\gepetto.cmd …`) | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
 
 **Which forwarder (BL-205).** A release that carries the release-level entries `bin\os.cmd` and
 `bin\os-mcp.cmd` (they hold the start logic; `Gepetto\bin\gepetto[-mcp].cmd` only pass through to
@@ -90,7 +91,7 @@ them) is reached through `<ProdRoot>\os.cmd`, which sets `GEPETTO_INSTANCE_DIR` 
 `OS_ORGANISM_INSTANCE_DIR` and calls only `current\bin\os[-mcp].cmd` and the release entry; an
 older release through `<ProdRoot>\gepetto.cmd`, as in the table above. The release flow decides per
 release from its verified `release.files.sha256` (listed `bin/os.cmd` → `os.cmd`), never by trying a
-forwarder; the entries below name `gepetto.cmd` and hold the same way for `os.cmd`.
+forwarder; the forwarder entries below name `gepetto.cmd` and hold the same way for `os.cmd`.
 
 **A root without a usable `current`** (a prepared new root, a renamed old root whose junction
 dangles, a `current` without the wrapper): the forwarder tests each target before it launches it and
@@ -681,8 +682,10 @@ X's instance or starts a service.
 ## release: the host entry
 
 ```powershell
-<ProdRoot>\gepetto.cmd release <tag> --source <absolute path of the source worktree>
+<ProdRoot>\os.cmd release <tag> --source <absolute path of the source worktree>
 ```
+
+(Current release without `bin\os.cmd`: the same line through `<ProdRoot>\gepetto.cmd`.)
 
 The forwarder routes a leading `release` / `"release"` (any case) to
 `current\tools\release\release-entry.ps1` under `pwsh -NoProfile -File` (PowerShell 7 on `PATH`),
@@ -1082,7 +1085,8 @@ A BL merged to master after T3 is **RELEASE PENDING**; nothing in a BL activates
 state (`<StateRoot>` and `<ProdRoot>\instance`) with its presence, readability and
 provenance recorded. No tool makes or reads it, and it is not the flow's stop-state snapshots. On
 **PL GO** the operator runs
-`<ProdRoot>\gepetto.cmd release <tag> --source <worktree>` (*release: the host entry* above;
+`<ProdRoot>\os.cmd release <tag> --source <worktree>` (or `<ProdRoot>\gepetto.cmd`, when the
+current release has no `bin\os.cmd`; *release: the host entry* above;
 `<GEPETTO_PM_HOME>\Core\Runbook.md`, Golden Path: Release with one command), then the health and
 post-start checks. A release that was never current goes live only through the verb: a standalone
 `activate` refuses it (*Standalone cut-over*); the one exception is a new root without `current`,

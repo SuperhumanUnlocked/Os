@@ -133,11 +133,11 @@ certutil -hashfile runtime\caddy.exe SHA256
 Caddy is started, stopped and supervised as part of the MainHost lifecycle — never on its own:
 
 ```powershell
-<ProdRoot>\gepetto.cmd start           # production (forwarder -> current\Gepetto\bin\gepetto.cmd); also: status | stop | restart
-<lane root>\Gepetto\bin\gepetto.cmd start   # a dev lane, on its own ports
+<ProdRoot>\os.cmd start           # production (forwarder -> current\bin\os.cmd); also: status | stop | restart
+<lane root>\bin\os.cmd start      # a dev lane, on its own ports
 ```
 
-`gepetto.cmd` forwards to `python -m Gepetto.EC.bootstrap`. The Bootstrap campaign loads the typed runtime configuration (`runtime.json` → `runtime.local.json` → registered `GEPETTO_*` ENV), exports exactly the `facts._CADDY_ENV` set from it, and spawns `paths.caddy_bin` with `paths.caddyfile`. Only this path carries the lifecycle guarantees (single owner, port checks, health probes, clean stop).
+`os.cmd` forwards to `python -m Gepetto.EC.bootstrap` (a release without `bin\os.cmd`: `<ProdRoot>\gepetto.cmd` start). The Bootstrap campaign loads the typed runtime configuration (`runtime.json` → `runtime.local.json` → registered `GEPETTO_*` ENV), exports exactly the `facts._CADDY_ENV` set from it, and spawns `paths.caddy_bin` with `paths.caddyfile`. Only this path carries the lifecycle guarantees (single owner, port checks, health probes, clean stop).
 
 ### Loopback only — why
 

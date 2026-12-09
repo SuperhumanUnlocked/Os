@@ -229,10 +229,10 @@ Gepetto/EC/workerbee/
 
 ## Start
 
-Production: `<ProdRoot>\gepetto.cmd start` starts it with the stack (pane
+Production: `<ProdRoot>\os.cmd start` starts it with the stack (pane
 `PROD S5 Worker Bee :8300`, `<ProdRoot>\current\.venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter`,
 config `<ProdRoot>\instance`, state `<StateRoot>`). A dev lane starts it with
-`<lane root>\Gepetto\bin\gepetto.cmd start`, or standalone for debugging (lane ports):
+`<lane root>\bin\os.cmd start`, or standalone for debugging (lane ports):
 
 ```powershell
 cd <lane root>
