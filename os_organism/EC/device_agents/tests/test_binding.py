@@ -148,18 +148,18 @@ def test_both_entry_points_default_to_the_state_root(tmp_path, monkeypatch):
 def test_render_unit_full():
     out = render_unit({
         "service_user": "gep", "service_group": "gg",
-        "agent_root": "/opt/gepetto/device-agent", "profiles_root": "/opt/gepetto/profiles",
+        "agent_root": "/opt/os_organism/device-agent", "profiles_root": "/opt/os_organism/profiles",
         "bind_host": "0.0.0.0", "port": 8000,
     })
     assert "{" not in out and "}" not in out          # zero unrendered placeholders
     assert "User=gep" in out and "Group=gg" in out
-    assert "WorkingDirectory=/opt/gepetto/device-agent/current" in out
-    assert "Environment=OS_ORGANISM_SPECS_DIR=/opt/gepetto/profiles/current/specs" in out
-    assert "Environment=OS_ORGANISM_SCRIPTS_DIR=/opt/gepetto/profiles/current/scripts" in out
-    assert "Environment=OS_ORGANISM_IDENTITY_FILE=/opt/gepetto/device-agent/config/identity.json" in out
+    assert "WorkingDirectory=/opt/os_organism/device-agent/current" in out
+    assert "Environment=OS_ORGANISM_SPECS_DIR=/opt/os_organism/profiles/current/specs" in out
+    assert "Environment=OS_ORGANISM_SCRIPTS_DIR=/opt/os_organism/profiles/current/scripts" in out
+    assert "Environment=OS_ORGANISM_IDENTITY_FILE=/opt/os_organism/device-agent/config/identity.json" in out
     assert "--host 0.0.0.0 --port 8000 --loop $OS_ORGANISM_LOOP" in out  # unbraced survives format_map
     assert "Environment=OS_ORGANISM_LOOP=auto" in out
-    assert "EnvironmentFile=-/opt/gepetto/device-agent/config/agent.env" in out  # leading - = optional
+    assert "EnvironmentFile=-/opt/os_organism/device-agent/config/agent.env" in out  # leading - = optional
     assert "UnsetEnvironment=PYTHONASYNCIODEBUG" in out
     assert "current/venv/bin/uvicorn" in out                          # venv path unchanged
     assert "WantedBy=multi-user.target" in out

@@ -4,7 +4,7 @@ Header_Standard: "V1.4"
 Title: "Spark-Agent Main Application"
 DocType: "Code"
 CodeType: "Service"
-System: "Gepetto"
+System: "Os"
 Component: "os_organism.EC.DeviceAgents"
 FilePath: "os_organism/EC/device_agents/app/main.py"
 Layer: "Orchestration"
@@ -57,7 +57,7 @@ logger = logging.getLogger("spark-agent")
 # App metadata. Version is the single agent truth (app.__version__), so /health
 # and /info agree — no Spark-era internal API version lingering here.
 APP_VERSION = __version__
-APP_TITLE = "Gepetto Spark-Agent"
+APP_TITLE = "Os Device Agent"
 APP_DESCRIPTION = "C3 Spec Resolver + Capability Reality Layer (C3-3b)"
 
 # Lifespan

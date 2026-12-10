@@ -5,10 +5,10 @@ agent:
   bind_host: "0.0.0.0"
   port: 8000
 layout:
-  agent_root: /opt/gepetto/device-agent
-  profiles_root: /opt/gepetto/profiles
+  agent_root: /opt/os_organism/device-agent
+  profiles_root: /opt/os_organism/profiles
 prerequisites:                  # EXPECTATIONS, checked by bootstrap, never created
-  secrets_env: ~/.config/gepetto/secrets.env
+  secrets_env: ~/.config/os_organism/secrets.env
   hf_cache: ~/trtllm/hf-cache
   docker_nvidia_runtime: required
   ollama: optional_on_demand

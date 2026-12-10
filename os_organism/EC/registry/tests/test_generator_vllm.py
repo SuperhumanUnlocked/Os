@@ -406,10 +406,14 @@ class TestStartScript:
 
     def test_secret_values_are_sourced_never_inlined(self):
         script = build_start_script(_row())
-        assert ".config/gepetto/secrets.env" in script
+        assert ".config/os_organism/secrets.env" in script
         assert "--env HF_TOKEN" in script
         # The forwarding form carries no value.
         assert "HF_TOKEN=" not in script.split("secrets.env")[-1]
+        # A missing secrets file refuses unless HF_TOKEN already arrives from
+        # the environment: `--env HF_TOKEN` must never launch with nothing.
+        branch = script.split('elif [ -z "${HF_TOKEN:-}" ]; then', 1)[1].split("\nfi", 1)[0]
+        assert "exit 1" in branch
 
     def test_labels_bind_the_container_to_the_revision(self):
         """WO-2-C's lesson: every fact recoverable two weeks later came from

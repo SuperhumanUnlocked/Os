@@ -30,12 +30,12 @@ from os_organism.EC.registry.generator.core import (
     register_emitter,
 )
 from os_organism.EC.registry.generator.scripts import (
-    SECRETS_ENV_PATH,
     container_block,
     docker_frame,
     run_manifest_block,
     runtime_flags,
     script_header,
+    secrets_source_lines,
     stop_script,
 )
 from os_organism.EC.registry.launch_schema import (
@@ -236,10 +236,7 @@ def build_start_script(row: Any) -> str:
         ),
     ))
     lines.append("")
-    lines.append("# Secrets are sourced, never inlined: the Registry records")
-    lines.append("# environment variable NAMES and never their values.")
-    lines.append(f"# shellcheck source=/dev/null")
-    lines.append(f'[ -f "{SECRETS_ENV_PATH}" ] && . "{SECRETS_ENV_PATH}"')
+    lines.extend(secrets_source_lines())
     lines.append("")
     lines.append(f'CONTAINER_NAME="{row.container_name}"')
     lines.append(f'IMAGE="{row.container_image}"')

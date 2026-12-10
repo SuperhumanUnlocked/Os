@@ -172,7 +172,17 @@ prune_releases() {  # keep only current + previous under a releases dir
 }
 
 # --- Step 1: deployment lock (process-bound fd, non-blocking) ---
-mkdir -p "$AGENT_ROOT" "$PROFILES_ROOT" "$AGENT_RELEASES" "$PROFILES_RELEASES"
+# Both roots belong to bootstrap, which creates them with sudo and hands them to
+# the service user; this script runs unprivileged and only creates their
+# subdirectories. A missing or foreign-owned root is a layout fault, named here
+# instead of surfacing as a bare mkdir failure outside the exit-code contract.
+for root in "$AGENT_ROOT" "$PROFILES_ROOT"; do
+  if [[ ! -d "$root" || ! -w "$root" ]]; then
+    echo "layout root missing or not writable: $root (run bootstrap)" >&2
+    exit "$E_VALIDATION"
+  fi
+done
+mkdir -p "$AGENT_RELEASES" "$PROFILES_RELEASES"
 exec 9>"$AGENT_ROOT/.deploy.lock"
 if ! flock -n 9; then
   echo "DEPLOYMENT_BUSY"

@@ -52,7 +52,7 @@ class DeployInProgressError(Exception):
 def device_key(binding: Any) -> str:
     """The identity this lock serialises on: `<ssh_user>@<host>`.
 
-    What is actually contended is ONE directory — `~/.gepetto-deploy` in the
+    What is actually contended is ONE directory — `~/.os_organism-deploy` in the
     remote account's home — which every deploy wipes and re-unpacks
     (`ops._activate_remote_cmd`, `ops._profiles_remote_cmd`). That directory is
     determined by the account the transport logs into and by nothing else, so

@@ -104,7 +104,7 @@ def _fake_uv(stdout="uv 0.12.5\n", returncode=0, stderr=""):
 def _pyproject(tmp_path, tool_uv='[tool.uv]\nrequired-version = ">=0.12.2"\n'):
     p = tmp_path / "pyproject.toml"
     p.write_text(
-        '[project]\nname = "gepetto-device-agent"\nversion = "0.0.0"\n' + tool_uv,
+        '[project]\nname = "os-device-agent"\nversion = "0.0.0"\n' + tool_uv,
         encoding="utf-8",
     )
     return p

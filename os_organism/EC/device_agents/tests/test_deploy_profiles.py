@@ -21,8 +21,8 @@ from ._release_fixture import write_release
 MANIFEST = {
     "platform": "linux", "target_type": "dgx_spark",
     "agent": {"bind_host": "0.0.0.0", "port": 8000},
-    "layout": {"agent_root": "/opt/gepetto/device-agent",
-               "profiles_root": "/opt/gepetto/profiles"},
+    "layout": {"agent_root": "/opt/os_organism/device-agent",
+               "profiles_root": "/opt/os_organism/profiles"},
 }
 
 

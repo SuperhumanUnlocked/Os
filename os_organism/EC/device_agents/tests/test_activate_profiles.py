@@ -170,7 +170,7 @@ class Device:
             "installed_release": INSTALLED_RELEASE,
             "use_stub": "1" if use_stub else "0",
             "release_id": release_id,
-            "service": "gepetto-device-agent",
+            "service": "os-device-agent",
             "stub": {"info": info_body, "resolve_validated": resolve},
         }), encoding="utf-8")
 
@@ -393,8 +393,8 @@ FULL_MODE_TRACE = [
     "uv --version",                       # the uv gate, before any mutation
     "uv python install --project {staged_agent}",
     "uv sync --project {staged_agent} --locked --managed-python --no-build --no-dev",
-    "systemctl stop gepetto-device-agent",
-    "systemctl start gepetto-device-agent",
+    "systemctl stop os-device-agent",
+    "systemctl start os-device-agent",
 ]
 
 

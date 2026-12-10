@@ -35,8 +35,8 @@ HOLDER = "os_organism.EC.device_agents.tests._single_flight_holder"
 MANIFEST = {
     "platform": "linux", "target_type": "dgx_spark",
     "agent": {"bind_host": "0.0.0.0", "port": 8000},
-    "layout": {"agent_root": "/opt/gepetto/device-agent",
-               "profiles_root": "/opt/gepetto/profiles"},
+    "layout": {"agent_root": "/opt/os_organism/device-agent",
+               "profiles_root": "/opt/os_organism/profiles"},
 }
 
 # Hosts that cannot resolve. Belt and braces: if the runner seam ever missed
@@ -232,7 +232,7 @@ class TestOneDeployPerDeviceAcrossProcesses:
     def test_the_same_host_under_a_different_account_is_a_different_key(
         self, locks, tmp_path
     ):
-        """`~/.gepetto-deploy` is per ACCOUNT, so the key is too. Two accounts
+        """`~/.os_organism-deploy` is per ACCOUNT, so the key is too. Two accounts
         on one machine stage into two different home directories and do not
         contend."""
         with _Holder(locks, tmp_path, ssh_user="gep"):
@@ -269,7 +269,7 @@ class TestLockScope:
 
     def test_the_lock_is_held_while_the_legs_run(self, locks, release, tmp_path):
         """Held across build, transfer AND activate — not merely around the
-        activation. The remote unpack wipes `~/.gepetto-deploy/bundle` before
+        activation. The remote unpack wipes `~/.os_organism-deploy/bundle` before
         `activate.sh` takes the device's own flock, so a lock that started at
         activation would leave the destructive step unprotected."""
         seen: list[bool] = []
@@ -347,7 +347,7 @@ class TestLockScope:
 class TestFullAndProfilesShareOneLock:
 
     def test_both_entries_resolve_to_one_lock_file(self, locks):
-        """They stage into the SAME `~/.gepetto-deploy`, so they must contend
+        """They stage into the SAME `~/.os_organism-deploy`, so they must contend
         on the same file. Asserted on the derivation, not inferred from two
         refusals that could both be accidents."""
         binding = _binding()

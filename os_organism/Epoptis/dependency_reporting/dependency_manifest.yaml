@@ -878,7 +878,7 @@ dependencies:
     prerequisite_notes:
       - "Synchronised on the host by tools/Invoke-EnvironmentProvision.ps1 (`uv sync --locked --managed-python`), which os_organism/setup.ps1 step 10 calls, and on the deployment target by os_organism/EC/device_agents/deploy/remote/activate.sh."
       - "The device-side uv binary path is a deploy-time input, not a host property: <state_root>/deployment_targets.yaml, key `uv_bin`."
-      - "Three of the nine dependency-contract files at <gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py."
+      - "Three of the nine dependency-contract files at <gepetto.devinfraRoot>/os_devinfra/devtools/dep_surface.py."
     aliases: ["os-device-agent", "world-2", "device-agent world"]
     source_annotation: >
       Same no-package-rows rule as uv-world-root. This world is locked

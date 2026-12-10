@@ -263,10 +263,10 @@ class TestConfigMount:
         assert 'RELEASE_DIR="$(cd "$(dirname "$0")" && pwd)"' in script
         assert 'CONFIG_FILE="$RELEASE_DIR/trt_qwen30b.llmargs.yaml"' in script
         assert (
-            '--volume "$CONFIG_FILE:/gepetto/profiles/trt_qwen30b.llmargs.yaml:ro"'
+            '--volume "$CONFIG_FILE:/os_organism/profiles/trt_qwen30b.llmargs.yaml:ro"'
             in script
         )
-        assert '--config "/gepetto/profiles/trt_qwen30b.llmargs.yaml"' in script
+        assert '--config "/os_organism/profiles/trt_qwen30b.llmargs.yaml"' in script
 
     def test_a_missing_config_aborts_before_docker_run(self):
         script = build_start_script(_qwen())

@@ -232,29 +232,31 @@ TRACKED_REVISIONS = {
 
 #: sha256 of every artefact the six rows emit, once the two host facts above
 #: are supplied. Sixteen files: one Spec plus one start script per profile,
-#: one stop script per family, and the TensorRT llmargs sidecars.
+#: one stop script per family, and the TensorRT llmargs sidecars. The banner
+#: module name, the secrets path and the TensorRT in-container mount are part
+#: of these bytes, so renaming any of them re-pins the bundle (BL-205 O-C6).
 TRACKED_ARTEFACTS = {
-    "trt-gptoss120b.yaml": "8f522de9333c6508efca3fbb5df857b1c8844ea091bb3828c7e22e22d433e60f",
-    "trt-qwen30b-moe-fp4.yaml": "b7323ef11ed3de176a7ff26db035f17e9dfcecdb8bc363e23eec9cb5fd503422",
-    "trt_gptoss120b.llmargs.yaml": "e36ac60918d4d94273302b519e27df8942e5f6d67751ff34b77fc9f3970faaaa",
-    "trt_gptoss120b_start.sh": "f3ada0a52b74628a2822e1d2302aeb2afe08eaf06baadadbc9a801125e7c0bf1",
-    "trt_qwen30b_moe_fp4.llmargs.yaml": "de32be6e8d7c6d90906a254b8bb9c7c92642dd6a73a155e581070a9485173939",
-    "trt_qwen30b_moe_fp4_start.sh": "6a176a3ea63c4389d049b5e8f4308a1858cd2a81b9e9bdf5b1198ee3602d88a0",
-    "trt_stop.sh": "16a4fc51194cb242a7f51bf4079e54f74dd4fa6754fa412a028449048b99c228",
+    "trt-gptoss120b.yaml": "2c9c6867ec731f30fd1017ffa6ba6e8633612ca84f6d30935a94cbb994675170",
+    "trt-qwen30b-moe-fp4.yaml": "1b87d055ec929c940322ffe5b532a3bc43ecb7325d056d028077db3c11e677ba",
+    "trt_gptoss120b.llmargs.yaml": "c793a91abebc42e825b362ba7b1fd808dc7ae8135d08e0b3205df02f5e62361b",
+    "trt_gptoss120b_start.sh": "fb331568b627c7faaaa6414b00596d1734b14ebf3ea0546c380e4ae5bf71bda5",
+    "trt_qwen30b_moe_fp4.llmargs.yaml": "b64d933f98478b87b9353ed2d08974fdabcf1761972dc43cb8ac620d1c523930",
+    "trt_qwen30b_moe_fp4_start.sh": "b1f2f2136308548015c208d38271e7bb471b93c2a248ac89ca68b5cb310fc236",
+    "trt_stop.sh": "e49a7ef264039bc229716b2f6313f2763dd97c96bd6c00bbe48215f0580e3177",
     "vllm-gptoss120b.yaml": "73dec44a227c037a6e47aec362e2aaf89993cf9b3d89c852dea7fbfde7ed276b",
     "vllm-llama70b-fp4.yaml": "df779327627a6fdd7389b36283a2267830b37f4c3d6fc058c4ea865e12720312",
     "vllm-nemotron-nano30b.yaml": "e1ecce9f937df8754fd792f2b2650e60a16c582d70b8abf42830ef23162af34b",
     "vllm-qwen38-27b-nvfp4-nvidia.yaml": "a715a003112195cb59f4ba937538e3720b138e2365787e532471788bd6a160f0",
-    "vllm_gptoss120b_start.sh": "81bb068eebf2212e00c03bb8de9c1cb14a1f98c7423cd1dde242942c06e3e8b0",
-    "vllm_llama70b_fp4_start.sh": "6ee791ab088afa6b5607d6dd448ccc0680280399086bb5025dc5564ec4793a69",
-    "vllm_nemotron_nano30b_start.sh": "b688011af89d720a6884759f8769ba7be2dfe36a7e5852b013a9050ecc66206e",
-    "vllm_qwen38_27b_nvfp4_nvidia_start.sh": "9bb55f51869d3b583757dcba661d23ae327c6436c4cfe3504d955164e26584fa",
-    "vllm_stop.sh": "b2ee2b116e14f95c9dcbe3c6e8e744a590bc92eff90fce7c18d9775c30b60763",
+    "vllm_gptoss120b_start.sh": "ad715c292837adf06e9583e5e4638f5ae1939c5ef88180bee4cccfc83a695f47",
+    "vllm_llama70b_fp4_start.sh": "d83e376cd13f3865069ab39dec70681a3053027c85557cdc19d7e21c4e7cf6d7",
+    "vllm_nemotron_nano30b_start.sh": "e91dcf63892a29597ed46ac03a1fa1326f6975624cfd21fa32a854bfd5dcd2d9",
+    "vllm_qwen38_27b_nvfp4_nvidia_start.sh": "9a63170d14268fb4b4ed7f4a5d880e42c1e7823f6bf0be07ed20fbf61eb78682",
+    "vllm_stop.sh": "aaf9336a1d5ac5f8d53326dc13d8f18a7755a9a70cf065ff10481ae8e025eafb",
 }
 
 #: The bundle identity the sixteen artefacts add up to.
 TRACKED_BUNDLE_ID = (
-    "2b09230f81778f5a66f38f49fbf9767fcc1cd7220d01f7e431259708289783e6"
+    "120980d8e367d45be1697effea1848fcfbe58f70b544892d0ce844da7d9e1661"
 )
 
 

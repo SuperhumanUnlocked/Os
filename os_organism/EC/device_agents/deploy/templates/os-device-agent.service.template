@@ -1,5 +1,5 @@
 [Unit]
-Description=Gepetto Device Agent
+Description=Os Device Agent
 After=network.target
 
 [Service]

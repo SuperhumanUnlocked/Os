@@ -1,10 +1,10 @@
-"""Renders the gepetto-device-agent systemd unit from its template and refuses
+"""Renders the os-device-agent systemd unit from its template and refuses
 to emit a unit with any unresolved placeholder.
 """
 
 from pathlib import Path
 
-SERVICE_NAME = "gepetto-device-agent"  # C-12: fixed service name
+SERVICE_NAME = "os-device-agent"  # C-12: fixed service name
 _TEMPLATE = Path(__file__).resolve().parent / "templates" / f"{SERVICE_NAME}.service.template"
 
 _PLACEHOLDERS = ("service_user", "service_group", "agent_root", "profiles_root", "bind_host", "port")

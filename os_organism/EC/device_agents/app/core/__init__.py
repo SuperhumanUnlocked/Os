@@ -3,7 +3,7 @@
 # Title: "Device Agent Core Package"
 # DocType: "Code"
 # CodeType: "Module"
-# System: "Gepetto"
+# System: "Os"
 # Component: "os_organism.EC.DeviceAgents"
 # FilePath: "os_organism/EC/device_agents/app/core/__init__.py"
 # Layer: "Core"

@@ -129,7 +129,7 @@ STATUS_MAP = {
     16: ACTIVATION_UNVERIFIED,
 }
 
-REMOTE_STAGING = "~/.gepetto-deploy"
+REMOTE_STAGING = "~/.os_organism-deploy"
 DEFAULT_TIMEOUT = 900  # venv build on target is slow
 
 
@@ -295,7 +295,7 @@ def deploy_profiles(binding, release_dir, *, manifest=None, budget=None,
     SINGLE-FLIGHT. All three legs run under one cross-process
     lock on this target device, taken before the build and released however the
     body ends. A second caller gets DEPLOY_IN_PROGRESS and runs no leg at all:
-    the remote unpack wipes `~/.gepetto-deploy/bundle` before `activate.sh`
+    the remote unpack wipes `~/.os_organism-deploy/bundle` before `activate.sh`
     takes the device's own flock, so two overlapping deploys could otherwise
     delete each other's staged bundle mid-flight.
     """
@@ -320,7 +320,7 @@ def _deploy_profiles_locked(binding, release_dir, *, manifest, budget,
     layout, agent = manifest["layout"], manifest["agent"]
     host = f"{binding.ssh_user}@{binding.host}"
 
-    tmp = Path(tempfile.mkdtemp(prefix="gepetto-profiles-"))
+    tmp = Path(tempfile.mkdtemp(prefix="os_organism-profiles-"))
     try:
         try:
             bundle_path = build_profiles_bundle(
@@ -416,7 +416,7 @@ def deploy(binding, manifest, bundle_path, *, timeout=DEFAULT_TIMEOUT,
            transfer_timeout=None, runner=subprocess.run, locks_dir=None) -> int:
     """Push a FULL bundle and activate it, under the same device lock.
 
-    The full deploy stages into the same `~/.gepetto-deploy` the profiles
+    The full deploy stages into the same `~/.os_organism-deploy` the profiles
     deploy does (`_activate_remote_cmd`), so the two must exclude each other —
     a full deploy and a profiles reconcile overlapping on one device is exactly
     the collision the lock exists for, not a pair of unrelated operations.
@@ -549,7 +549,7 @@ def _bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
     layout, agent = manifest["layout"], manifest["agent"]
     agent_root, profiles_root = layout["agent_root"], layout["profiles_root"]
     owner = f"{binding.service_user}:{binding.service_group}"
-    secrets = (manifest.get("prerequisites") or {}).get("secrets_env", "~/.config/gepetto/secrets.env")
+    secrets = (manifest.get("prerequisites") or {}).get("secrets_env", "~/.config/os_organism/secrets.env")
 
     # Step 1 - preflight (report-only, no mutation).
     print("== step 1: preflight (report-only) ==")
@@ -564,11 +564,15 @@ def _bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
     # the step itself must still have run.
     _checked(runner, _ssh_argv(host, preflight, interactive=True), what="preflight")
 
-    # Step 2 - privileged one-time layout.
-    print("== step 2: create agent-root layout (sudo) ==")
-    priv = (f"sudo mkdir -p {agent_root}/releases {agent_root}/config "
-            f"&& sudo chown -R {owner} {agent_root}")
-    _checked(runner, _ssh_argv(host, priv, interactive=True), what="create agent-root layout")
+    # Step 2 - privileged one-time layout. Both roots are created and handed to
+    # the service user here: activate.sh runs unprivileged and only creates
+    # their subdirectories, so a profiles root under a root-owned parent
+    # (/opt/os_organism) that bootstrap left out could never be activated.
+    print("== step 2: create agent-root and profiles-root layout (sudo) ==")
+    priv = (f"sudo mkdir -p {agent_root}/releases {agent_root}/config {profiles_root}/releases "
+            f"&& sudo chown -R {owner} {agent_root} {profiles_root}")
+    _checked(runner, _ssh_argv(host, priv, interactive=True),
+             what="create agent-root and profiles-root layout")
 
     # Step 3 - identity.json (provisioning act; four binding fields only, D-8).
     print("== step 3: write identity.json ==")
@@ -578,12 +582,12 @@ def _bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
         "device_id": binding.device_id,
         "device_name": binding.device_name,
     }, indent=2)
-    _provision_file(runner, host, identity, "~/.gepetto-identity.json",
+    _provision_file(runner, host, identity, "~/.os_organism-identity.json",
                     f"{agent_root}/config/identity.json", owner)
 
     # Step 3b - loop fallback seed: agent.env=auto, only if absent. A re-bootstrap
     # must never overwrite an operator's active OS_ORGANISM_LOOP=asyncio fallback.
-    _provision_file(runner, host, "OS_ORGANISM_LOOP=auto\n", "~/.gepetto-agent.env",
+    _provision_file(runner, host, "OS_ORGANISM_LOOP=auto\n", "~/.os_organism-agent.env",
                     f"{agent_root}/config/agent.env", owner, only_if_absent=True)
 
     # Step 4 - systemd unit.
@@ -597,7 +601,7 @@ def _bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
         "port": agent["port"],
     })
     _provision_file(
-        runner, host, unit_text, "~/.gepetto-unit.service",
+        runner, host, unit_text, "~/.os_organism-unit.service",
         f"/etc/systemd/system/{SERVICE_NAME}.service", "root:root",
         extra_after=f"sudo systemctl daemon-reload && sudo systemctl enable {SERVICE_NAME}",
     )

@@ -14,7 +14,7 @@ from ._release_fixture import CLIENT_ID, write_release
 MANIFEST = {
     "platform": "linux", "target_type": "dgx_spark",
     "agent": {"bind_host": "0.0.0.0", "port": 8000},
-    "layout": {"agent_root": "/opt/gepetto/device-agent", "profiles_root": "/opt/gepetto/profiles"},
+    "layout": {"agent_root": "/opt/os_organism/device-agent", "profiles_root": "/opt/os_organism/profiles"},
 }
 
 
@@ -89,9 +89,9 @@ def test_deploy_command_construction(bundle, locks):
     assert ssh_argv[0] == "ssh" and "BatchMode=yes" in ssh_argv and "-t" not in ssh_argv
     remote = ssh_argv[-1]
     assert "activate.sh" in remote
-    assert "--agent-root /opt/gepetto/device-agent" in remote
-    assert "--profiles-root /opt/gepetto/profiles" in remote
-    assert "--service gepetto-device-agent" in remote
+    assert "--agent-root /opt/os_organism/device-agent" in remote
+    assert "--profiles-root /opt/os_organism/profiles" in remote
+    assert "--service os-device-agent" in remote
     assert "--port 8000" in remote
     # The two ids travel separately and neither mentions the other's part:
     # --release-id names the agent, --bundle-id the profile content.
@@ -152,25 +152,32 @@ def test_bootstrap_sequence_and_interactivity(bundle, capsys, locks):
     assert all("-t" in a for a in ssh_calls)
     assert all("BatchMode=yes" not in a for a in scp_calls)
 
-    # step 2 chown; step 3 identity; step 4 unit install; step 5 activate
-    assert any("chown -R svc:grp /opt/gepetto/device-agent" in a[-1] for a in ssh_calls)
-    assert any("/opt/gepetto/device-agent/config/identity.json" in a[-1] for a in ssh_calls)
+    # step 2 creates AND chowns both roots: activate.sh runs as the service user
+    # and cannot create a profiles root under root-owned /opt/os_organism.
+    # step 3 identity; step 4 unit install; step 5 activate
     assert any(
-        "/etc/systemd/system/gepetto-device-agent.service" in a[-1]
-        and "daemon-reload" in a[-1] and "enable gepetto-device-agent" in a[-1]
+        "sudo mkdir -p /opt/os_organism/device-agent/releases" in a[-1]
+        and "/opt/os_organism/profiles/releases" in a[-1]
+        and "chown -R svc:grp /opt/os_organism/device-agent /opt/os_organism/profiles" in a[-1]
+        for a in ssh_calls
+    )
+    assert any("/opt/os_organism/device-agent/config/identity.json" in a[-1] for a in ssh_calls)
+    assert any(
+        "/etc/systemd/system/os-device-agent.service" in a[-1]
+        and "daemon-reload" in a[-1] and "enable os-device-agent" in a[-1]
         for a in ssh_calls
     )
     assert any("activate.sh" in a[-1] for a in ssh_calls)
 
     # provisioning scp destinations
-    assert any(a[-1] == "gep@spark-1:~/.gepetto-identity.json" for a in scp_calls)
-    assert any(a[-1] == "gep@spark-1:~/.gepetto-unit.service" for a in scp_calls)
-    assert any(a[-1] == "gep@spark-1:~/.gepetto-agent.env" for a in scp_calls)
+    assert any(a[-1] == "gep@spark-1:~/.os_organism-identity.json" for a in scp_calls)
+    assert any(a[-1] == "gep@spark-1:~/.os_organism-unit.service" for a in scp_calls)
+    assert any(a[-1] == "gep@spark-1:~/.os_organism-agent.env" for a in scp_calls)
 
     # agent.env is seeded only-if-absent (must not clobber an active asyncio fallback)
     assert any(
-        "test -f /opt/gepetto/device-agent/config/agent.env ||" in a[-1]
-        and "cp ~/.gepetto-agent.env /opt/gepetto/device-agent/config/agent.env" in a[-1]
+        "test -f /opt/os_organism/device-agent/config/agent.env ||" in a[-1]
+        and "cp ~/.os_organism-agent.env /opt/os_organism/device-agent/config/agent.env" in a[-1]
         for a in ssh_calls
     )
 
@@ -181,7 +188,7 @@ def test_bootstrap_sequence_and_interactivity(bundle, capsys, locks):
     assert out.count("+ ") >= len(runner.calls)
 
     # the identity file is scp'd from a local temp; the sudo-cp targets config
-    assert any("cp ~/.gepetto-identity.json /opt/gepetto/device-agent/config/identity.json"
+    assert any("cp ~/.os_organism-identity.json /opt/os_organism/device-agent/config/identity.json"
                in a[-1] for a in ssh_calls)
 
 

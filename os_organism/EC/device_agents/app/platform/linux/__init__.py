@@ -3,7 +3,7 @@
 # Title: "Device Agent Linux Platform Package"
 # DocType: "Code"
 # CodeType: "Module"
-# System: "Gepetto"
+# System: "Os"
 # Component: "os_organism.EC.DeviceAgents"
 # FilePath: "os_organism/EC/device_agents/app/platform/linux/__init__.py"
 # Layer: "Infrastructure"

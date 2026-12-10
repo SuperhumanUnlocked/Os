@@ -3,7 +3,7 @@
 # Title: "Device Agent Runtime API"
 # DocType: "Code"
 # CodeType: "Service"
-# System: "Gepetto"
+# System: "Os"
 # Component: "os_organism.EC.DeviceAgents"
 # FilePath: "os_organism/EC/device_agents/app/api/runtime.py"
 # Layer: "Orchestration"
@@ -66,7 +66,7 @@ logger = logging.getLogger("spark-agent.api.runtime")
 router = APIRouter(prefix="/runtime", tags=["runtime"])
 
 # IC-8: SCRIPTS_DIR from ENV, not hardcoded
-SCRIPTS_DIR = os.getenv("OS_ORGANISM_SCRIPTS_DIR", "/opt/gepetto/profiles")
+SCRIPTS_DIR = os.getenv("OS_ORGANISM_SCRIPTS_DIR", "/opt/os_organism/profiles")
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 

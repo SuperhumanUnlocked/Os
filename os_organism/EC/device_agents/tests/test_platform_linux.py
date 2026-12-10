@@ -174,7 +174,7 @@ def test_an_absent_docker_bin_is_the_same_result_with_a_real_subprocess():
     exception it handles is the one a real absent binary produces, so the two
     cannot drift apart on a host where docker genuinely is not installed.
     """
-    inspector = DockerInspector(docker_bin="gepetto-docker-that-does-not-exist")
+    inspector = DockerInspector(docker_bin="os-docker-that-does-not-exist")
     assert inspector.image_identity("vllm/vllm-openai:v0.6.3") is None
     cp = inspector._run(["inspect", "x"])
     assert cp.returncode == -1

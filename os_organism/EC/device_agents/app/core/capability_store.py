@@ -4,7 +4,7 @@ Header_Standard: "V1.4"
 Title: "Capability Store"
 DocType: "Code"
 CodeType: "Component"
-System: "Gepetto"
+System: "Os"
 Component: "os_organism.EC.DeviceAgents"
 FilePath: "os_organism/EC/device_agents/app/core/capability_store.py"
 Layer: "Infrastructure"
@@ -171,7 +171,7 @@ class CapabilityStore:
 
     @staticmethod
     def _default_path() -> Path:
-        return Path.home() / ".cache" / "gepetto" / "capabilities" / "capability_store.json"
+        return Path.home() / ".cache" / "os_organism" / "capabilities" / "capability_store.json"
 
     # ------------------------------------------------------------------
     # Load / Save

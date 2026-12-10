@@ -25,7 +25,7 @@ def test_deployed_launch_context(tmp_path):
     shutil.copytree(_APP_SRC, agent_root / "app", ignore=shutil.ignore_patterns("__pycache__"))
 
     # Clean env: drop PYTHONPATH so `app` resolves via cwd (sys.path[0]), not the
-    # repo's fully-qualified Gepetto.* package — the deployed context, not the repo.
+    # repo's fully-qualified os_organism.* package — the deployed context, not the repo.
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 
     result = subprocess.run(

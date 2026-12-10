@@ -6,6 +6,9 @@
 # it does not live here at all -- BL-050 AP-3 moved it off this package root.
 # These are DEPLOY-TIME INPUTS only; runtime identity truth is identity.json on
 # the device (D-8). device_id is provisioned, NEVER derived from the hostname.
+# The device account `gepetto` (user, group, /home/gepetto) is machine-local and
+# retained (BL-205 K5); the agent layout, unit and config dir follow the target
+# manifest (/opt/os_organism, os-device-agent.service, ~/.config/os_organism).
 
 spark:                              # free deployment name = key (pass via --target)
   target_type: dgx_spark           # must match a targets/<type>/ manifest
