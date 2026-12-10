@@ -3365,10 +3365,18 @@ class TestCutoverRefusals:
             package = "Gepetto"
         bootstrap = r1 / package / "EC" / "bootstrap"
         if probe != "this":
-            for name in ("probes.py", "observations.py"):
-                write(bootstrap / name, subprocess.run(
-                    [GIT, "-C", str(REPO_ROOT), "show", f"{probe}:Gepetto/EC/bootstrap/{name}"],
-                    capture_output=True, check=True, creationflags=NO_WINDOW).stdout)
+            # The fence loads EC.bootstrap (probes, facts, observations, ports)
+            # and EC.mainhost_lifecycle.guard from the outgoing release's own
+            # root, so in a real cut-over they are always of one release: r1
+            # carries both packages of the tag, never a mix with this tree's.
+            for owner in ("bootstrap", "mainhost_lifecycle"):
+                listing = subprocess.run(
+                    [GIT, "-C", str(REPO_ROOT), "ls-tree", "--name-only", probe, f"Gepetto/EC/{owner}/"],
+                    capture_output=True, check=True, text=True, creationflags=NO_WINDOW).stdout.split()
+                for path in [p for p in listing if p.endswith(".py")]:
+                    write(r1 / path, subprocess.run(
+                        [GIT, "-C", str(REPO_ROOT), "show", f"{probe}:{path}"],
+                        capture_output=True, check=True, creationflags=NO_WINDOW).stdout)
         if fault:
             write(bootstrap / "probes.py", (bootstrap / "probes.py").read_text(encoding="utf-8") + "\n" + fault + "\n")
         prod.link("current", "r1")
