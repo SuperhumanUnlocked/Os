@@ -22,6 +22,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tomllib
@@ -439,7 +440,9 @@ def _listing(base: Path, paths: list[str]) -> str:
 
 def expected_tree_listing(release: Path) -> str:
     """Materialize step 7, restated independently of the script."""
-    excluded = {"os_organism/EC/caddy/runtime/caddy.exe", "release.json", "release.files.sha256"}
+    # caddy.exe lies under the release's package: either layout's (BL-205).
+    excluded = {"os_organism/EC/caddy/runtime/caddy.exe", "Gepetto/EC/caddy/runtime/caddy.exe",
+                "release.json", "release.files.sha256"}
     paths = []
     for file in release.rglob("*"):
         if not file.is_file():
@@ -449,6 +452,64 @@ def expected_tree_listing(release: Path) -> str:
             continue
         paths.append(rel)
     return _listing(release, paths)
+
+
+#: Text files of a package whose self-references follow its layout.
+_V1_TEXT_SUFFIXES = (".py", ".json", ".yaml", ".yml", ".toml")
+#: A line naming both layouts (a layout table, a both-layout test) stays as it is.
+_BOTH_LAYOUTS = re.compile(r"(?=.*(?:\bGepetto\b|GEPETTO_))(?=.*(?:\bos_organism\b|OS_ORGANISM_))")
+#: The fixture harness's own variables (`_ENTRY_STUB`) are not the product's.
+_V1_ENV = re.compile(r"OS_ORGANISM_(?!FIXTURE_)")
+
+
+#: The last tree of the Gepetto layout (BL-205): its release-level entries
+#: `bin/os[-mcp].cmd` name `Gepetto` literally, as every v1 release's do.
+V1_TREE = "a4bafac7bfe895bc18125d8713991cb7d16899f9"
+
+
+def as_v1_release(release: Path) -> None:
+    """Model ``release`` (a materialized layout-``os_organism`` fixture release)
+    as the release of a tree that predates the rename: layout ``Gepetto``.
+
+    All four facts agree afterwards: the package directory is ``Gepetto/``;
+    the package's code names itself ``Gepetto`` and reads ``GEPETTO_*``
+    (imports, ``-m`` targets, package literals; a line naming both layouts is
+    a layout table and stays); ``release.json`` is manifest v1 (no
+    ``package``); and ``release.files.sha256`` and ``tree_digest`` list the
+    tree as it now is. The release-level entries ``bin/os[-mcp].cmd`` are
+    those of `V1_TREE` (CRLF, as materialized), which start ``-m
+    Gepetto.EC.bootstrap``; the v1 pass-throughs under ``Gepetto/bin``
+    (`v1_wrapper_files`) stay. ``__pycache__`` of the moved package is
+    dropped (it named the other package); the root ``.venv`` and
+    ``venv_digest`` are untouched.
+    """
+    source, target = release / "os_organism", release / "Gepetto"
+    for file in sorted(p for p in source.rglob("*") if p.is_file()):
+        rel = file.relative_to(source)
+        if "__pycache__" in rel.parts:
+            continue
+        data = file.read_bytes()
+        if file.suffix in _V1_TEXT_SUFFIXES:
+            lines = data.decode("utf-8").splitlines(keepends=True)
+            data = "".join(
+                line if _BOTH_LAYOUTS.search(line)
+                else _V1_ENV.sub("GEPETTO_", re.sub(r"\bos_organism\b", "Gepetto", line))
+                for line in lines).encode("utf-8")
+        write(target / rel, data)
+    shutil.rmtree(source)
+    for name in ("os.cmd", "os-mcp.cmd"):
+        if (release / "bin" / name).is_file():
+            blob = subprocess.run([GIT, "-C", str(REPO_ROOT), "show", f"{V1_TREE}:bin/{name}"],
+                                  capture_output=True, check=True, creationflags=NO_WINDOW).stdout
+            write(release / "bin" / name, blob.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    manifest = release / "release.json"
+    doc = json.loads(manifest.read_text(encoding="utf-8"))
+    doc.pop("package", None)
+    doc["schema_version"] = 1
+    listing = release / "release.files.sha256"
+    listing.write_bytes(expected_tree_listing(release).encode("utf-8"))
+    doc["tree_digest"] = "sha256:" + sha(listing)
+    manifest.write_bytes((json.dumps(doc, indent=2) + "\n").encode("utf-8"))
 
 
 def expected_venv_listing(release: Path) -> str:

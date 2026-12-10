@@ -60,6 +60,7 @@ from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - aut
     TAG,
     TOOLS,
     UV,
+    as_v1_release,
     build_repo,
     child_env,
     commit,
@@ -3148,7 +3149,8 @@ class TestCutoverRefusals:
         marker.unlink()
         assert ask() == ["allowed", "allowed"]
 
-    @pytest.mark.parametrize("package", ["Other", "os_organism"])
+    # "Gepetto": a layout-table package the fixture release does not carry.
+    @pytest.mark.parametrize("package", ["Other", "Gepetto"])
     def test_an_unknown_or_contradicting_layout_is_refused_under_the_lock(self, prod, package):
         """BL-205 WO-2-B2: the target layout is the verified manifest's own. A
         v2 manifest naming a package outside the layout table, or one the
@@ -3353,11 +3355,18 @@ class TestCutoverRefusals:
         older than the signal (production's v1.5.0, read from its tag) is
         judged by the witness read: a listener its blind netstat missed still
         blocks, a witness that cannot read refuses, a quiet host passes."""
-        bootstrap = prod.root / "releases" / "r1" / "os_organism" / "EC" / "bootstrap"
+        r1 = prod.root / "releases" / "r1"
+        package = "os_organism"
+        if probe != "this":
+            # v1.5.0 predates the rename: its probe runs in a release of the
+            # Gepetto layout, as production's did (BL-205).
+            as_v1_release(r1)
+            package = "Gepetto"
+        bootstrap = r1 / package / "EC" / "bootstrap"
         if probe != "this":
             for name in ("probes.py", "observations.py"):
                 write(bootstrap / name, subprocess.run(
-                    [GIT, "-C", str(REPO_ROOT), "show", f"{probe}:os_organism/EC/bootstrap/{name}"],
+                    [GIT, "-C", str(REPO_ROOT), "show", f"{probe}:Gepetto/EC/bootstrap/{name}"],
                     capture_output=True, check=True, creationflags=NO_WINDOW).stdout)
         if fault:
             write(bootstrap / "probes.py", (bootstrap / "probes.py").read_text(encoding="utf-8") + "\n" + fault + "\n")
@@ -4378,11 +4387,16 @@ def _freeze_state(tmp_path: Path, quiet_state: Path) -> tuple[Path, Path]:
     return prod_root, state
 
 
+def _code_dir(release: Path) -> Path:
+    """The package directory `release`'s manifest states (v1: `Gepetto`)."""
+    return release / json.loads((release / "release.json").read_text(encoding="utf-8")).get("package", "Gepetto")
+
+
 def _capable_candidate(prod: Prod, store: Path, prepared: Path, *, stop_stub: bool = True) -> Path:
     """`_candidate`; with `stop_stub`, r1's stop as `_run_leg4` runs it."""
     candidate = _candidate(prod, store, prepared)
     if stop_stub:
-        write(prod.root / "releases" / "r1" / "os_organism" / "EC" / "bootstrap" / "__main__.py", _OUTGOING_STOP)
+        write(_code_dir(prod.root / "releases" / "r1") / "EC" / "bootstrap" / "__main__.py", _OUTGOING_STOP)
     return candidate
 
 
@@ -5421,12 +5435,16 @@ def _capable_tool(prod: Prod, tool: str, temp: Path, answers: str, *args: str) -
                           env=child_env(temp), timeout=600, creationflags=NO_WINDOW)
 
 
-def _first_capable_release(prod: Prod, store: Path, source, prepared: Path, tmp_path: Path, *, migrate: bool) -> str:
+def _first_capable_release(prod: Prod, store: Path, source, prepared: Path, tmp_path: Path, *, migrate: bool,
+                           v1: bool = False) -> str:
     """r1 (pre-generation) -> v2.0.0 (capable), a real flow; production-shaped
-    stores, Access one migration behind when `migrate`."""
+    stores, Access one migration behind when `migrate`. `v1`: v2.0.0 is a
+    capable release that predates the rename (layout Gepetto, `as_v1_release`)."""
     if migrate:
         _access_behind(prod, tmp_path)
     candidate = _build_case(prod, store, prepared, tmp_path)
+    if v1:
+        as_v1_release(candidate)
     commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
     first = _run_capable(prod, candidate, commit_id, tmp_path / "t1")
     assert first.returncode == EXIT_OK, first.stdout + first.stderr
@@ -6021,6 +6039,7 @@ class TestWayBackWithoutCandidate:
         base and completes."""
         from os_organism.persistence import store_generation
 
+        as_v1_release(prod.root / "releases" / "r1")   # a pre-generation release predates the rename
         candidate = _build_case(prod, store, prepared, tmp_path)
         commit_id = git(source, "rev-parse", "v2.0.0^{commit}")
         _failed_start(prod, candidate, commit_id, tmp_path / "t1", "v2.0.0", "r1")
@@ -6055,7 +6074,10 @@ class TestWayBackWithoutCandidate:
         switch-back returns and leaves no freeze record of v2.0.0, though it
         was active; the next release v2.0.2 lists v2.0.0's generation for
         retirement with the was-active notice, read from v2.0.0's receipt."""
-        commit_id = _first_capable_release(prod, store, source, prepared, tmp_path, migrate=False)
+        # The whole chain predates the rename: the pre-generation tools
+        # (`_PRE_GENERATION_TOOLS`) can probe only a Gepetto-layout release.
+        as_v1_release(prod.root / "releases" / "r1")
+        commit_id = _first_capable_release(prod, store, source, prepared, tmp_path, migrate=False, v1=True)
         _pre_generation_tools(prod.root / "releases" / "r1")
         _reseal_inventory(prod.root / "releases" / "r1")     # the case's own edits of its r1 copy
         back = _tree_tool(prod, "r1", "switch-back.ps1", tmp_path / "back", "")

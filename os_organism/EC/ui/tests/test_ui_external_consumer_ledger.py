@@ -25,7 +25,9 @@ UI_PREFIX = "os_organism/EC/ui/"
 # BL-185 AP-4c-2: the served entry and the served Runtime view are named too.
 # AP-9a: the retired renderer left the scan with its file; its served
 # equivalent, runtime-view.js, was already named (candidate set unchanged, 25).
-UI_REFERENCE = (r'OS_ORGANISM_UI_ROOT|EC[/\\]ui|runtime-view.js|app/entry.js'
+# Both layouts' names of the UI-root variable: a v1 (Gepetto) release reads
+# GEPETTO_UI_ROOT, and a file naming it consumes the UI root (BL-205).
+UI_REFERENCE = (r'(OS_ORGANISM|GEPETTO)_UI_ROOT|EC[/\\]ui|runtime-view.js|app/entry.js'
                 r'|runtime_specs.v0.json|/ "ui"')
 DISPOSITIONS = {"WIRING", "ORACLE", "KEEP", "NOT_MATERIAL"}
 
