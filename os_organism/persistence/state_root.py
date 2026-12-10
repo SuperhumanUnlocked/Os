@@ -638,7 +638,7 @@ UNMARKED_PRODUCTION_ROOT = "UNMARKED_PRODUCTION_ROOT"
 #: An outdated (or newer) productive store: only a release migrates it.
 PRODUCTIVE_RELEASE_INSTRUCTION = (
     "pending migrations of a productive store run only inside a release: "
-    "os.cmd release <tag> (Core/Runbook.md, Release with one command)"
+    "os.cmd release <tag> (tools/release/README.md, release: the host entry)"
 )
 
 

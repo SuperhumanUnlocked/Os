@@ -69,7 +69,7 @@ RESET_REBUILD_STEPS = (
     LaneStep(LaneStepKind.APPLY_TOPOLOGY, ("governance",)),
     LaneStep(LaneStepKind.REGISTRY_IMPORT, ("registry",)),
 )
-_RUNBOOK_REBUILD = 'rebuild the lane per Runbook "Golden Path: Lane worlds"'
+_REBUILD_POINTER = 'rebuild the lane per os_organism/persistence/FACT_SHEET.md "Lane state rebuild"'
 
 # Recovery restores the lexicographically last valid snapshot name, and within
 # one timestamp second "pre_reset" sorts after "post_reset". A post_reset
@@ -244,12 +244,12 @@ def plan_lane_reset(lane_root: Path, reference: LaneReference) -> LaneResetPlan:
                     LaneResetRefusal.RESET_REBUILD_NOT_OWN, "access, assessment",
                     f"without Registry and Governance the lane plans "
                     f"{rebuild.lane_class.value} {[s.kind.value for s in rebuild.steps]}, "
-                    f"not the rebuild; {_RUNBOOK_REBUILD}"))
+                    f"not the rebuild; {_REBUILD_POINTER}"))
         except LaneStateRefused as refused:
             refusals.append(_reset_refuse(
                 LaneResetRefusal.RESET_REBUILD_NOT_OWN, refused.subject,
                 f"without Registry and Governance the lane is refused ({refused}); "
-                f"{_RUNBOOK_REBUILD}"))
+                f"{_REBUILD_POINTER}"))
         return LaneResetPlan(
             lane_root=lane, state_root=state_root,
             replaced=tuple(ResetStore(role, paths[role], findings[role].present)

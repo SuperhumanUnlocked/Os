@@ -110,7 +110,7 @@ class TestRootCoverage:
     @pytest.mark.parametrize("value", [None, "", "  ", "relative\\pm", "missing"])
     def test_the_pm_home_must_be_an_existing_absolute_directory(self, value, tmp_path) -> None:
         given = str(tmp_path / "absent") if value == "missing" else value
-        with pytest.raises(rb.PreconditionFailed, match="PM home given|not an existing absolute directory"):
+        with pytest.raises(rb.PreconditionFailed, match="--pm-home given|not an existing absolute directory"):
             rb.resolve_pm_home(given)
 
     def test_an_existing_absolute_pm_home_is_taken_normalized(self, tmp_path) -> None:
@@ -124,7 +124,7 @@ class TestRootCoverage:
         called = []
         monkeypatch.setattr(rb, "check_s2_reachable", lambda *_a: called.append("s2"))
         assert rb.main(["--model", "vllm-x"]) == 2
-        assert "ABORT — no PM home given" in capsys.readouterr().err
+        assert "ABORT — no --pm-home given" in capsys.readouterr().err
         assert called == []
 
 

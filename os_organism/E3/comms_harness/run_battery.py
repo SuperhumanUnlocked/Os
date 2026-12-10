@@ -14,7 +14,7 @@ records it and does not enforce that across runs.
 B1 and B2 name absolute files through two root placeholders instead:
 `<GEPETTO_PM_HOME>` (the one explicit input `--pm-home`) and `<LaneRoot>` (this
 checkout, REPO_ROOT). Both are replaced by absolute paths before a prompt
-reaches the model; a missing or unusable PM home refuses before any task runs.
+reaches the model; a missing or unusable --pm-home refuses before any task runs.
 
 Evidence discipline: the FULL /execute response body is written to disk
 unmodified, one file per task, before anything is derived from it. M2 persists
@@ -147,7 +147,7 @@ def resolve_pm_home(value: str | Path | None) -> Path:
     """The `<GEPETTO_PM_HOME>` value: an existing absolute directory, else abort."""
     if value is None or not str(value).strip():
         raise PreconditionFailed(
-            "no PM home given: pass --pm-home <absolute directory> "
+            "no --pm-home given: pass --pm-home <any absolute directory with a master.md> "
             f"(B1 reads {PM_HOME_TOKEN}\\master.md)"
         )
     path = Path(value)
@@ -178,7 +178,7 @@ def check_root_coverage(root: Path, required: tuple[Path, ...]) -> None:
         raise PreconditionFailed(
             f"battery targets outside root: internal_2 workspace_root "
             f"'{root}' does not cover {', '.join(missing)}. The battery reads "
-            "from both the lane root and the PM home; under this root those "
+            "from both the lane root and the --pm-home directory; under this root those "
             "tasks are unsolvable and would misread as model failures."
         )
 
@@ -613,7 +613,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--pm-home",
-        help="absolute PM directory substituted for <GEPETTO_PM_HOME> (B1); required",
+        help="any absolute directory with a master.md, substituted for <GEPETTO_PM_HOME> (B1); required",
     )
     args = parser.parse_args(argv)
 

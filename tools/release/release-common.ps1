@@ -3556,7 +3556,7 @@ function Assert-ResumeTarget([string]$ProdRootFull, $Journal) {
         if (-not (Test-Refused $_) -or (Test-ProbeNotRun $_)) { throw }
         Stop-Refused ("the interrupted $($Journal.op) -> $($Journal.target) (step $($Journal.step)) is not finished: " +
             "$($_.Exception.Message). $(Get-JournalPath $ProdRootFull) and the pointers are left as they are. Way out: " +
-            "<GEPETTO_PM_HOME>\Core\Runbook.md, Golden Path: Release Roots (resume) -- repair or re-materialize " +
+            "tools\release\README.md, activate, switch-back, resume -- repair or re-materialize " +
             "releases\$($Journal.target), or set current/previous by hand and only then remove the journal")
     }
 }
@@ -3665,5 +3665,5 @@ function Write-StartHint([string]$ProdRootFull) {
     Write-Host "  a release that ships start --release:  `"$entry`" start --release"
     Write-Host "  a v1.0.x release (no --release):       first & `$GP -m $package.persistence preflight --dry-run (that release's operator shell);"
     Write-Host "                                         a planned restore -> attended & `$GP -m $package.persistence recover --db <db>; then `"$entry`" start"
-    Write-Host '  Runbook: Golden Path: Release switch (step 5); Golden Path: Bridge release (back-out)'
+    Write-Host "  way back: switch-back.ps1 of the newest release on disk with -ProdRoot `"$ProdRootFull`", then a start as above (tools\release\README.md, activate, switch-back, resume)"
 }

@@ -615,7 +615,7 @@ function Write-WayBack([System.Collections.Generic.List[string]]$Actions, [switc
     $steps.Add(@("& `$GP -m $outgoingPackage.persistence status", "now the outgoing release releases\$($script:CurrentId)"))
     $steps.Add(@("& `$GP -m $outgoingPackage.persistence preflight --dry-run", 'every boot-gated store action=none'))
     $steps.Add(@("$forwarder start --release", "starts the outgoing release releases\$($script:CurrentId)"))
-    Write-Host "    way back   in the production operator shell (Runbook, Golden Path: Production operator shell; `$GP = `"$gp`")"
+    Write-Host "    way back   in the production operator shell (tools\release\README.md, The way back; `$GP = `"$gp`")"
     for ($index = 0; $index -lt $steps.Count; $index++) {
         $number = "$($index + 1)".PadRight(10)
         Write-Host "    $number $($steps[$index][0])   ($($steps[$index][1]))"

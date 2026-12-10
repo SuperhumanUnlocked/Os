@@ -166,7 +166,7 @@ python -m Gepetto.persistence <command> [options]
 | Command | Purpose |
 |---------|---------|
 | `status [--db <n>]` | Report per-DB schema version vs. expected. Exit 0 iff every listed DB is OK — `assessment` included (its line carries `NOT_BOOT_GATED`; `unstamped` counts as OK). A store under a productive marker never gets `migrate up` as its `recovery:` line (Bootstrap Check below). |
-| `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations to an **unmarked** (dev, lane, test) store. A real apply with pending work takes a verified `pre_migration` snapshot first; a snapshot failure aborts the migration. Dry runs and fresh DBs take none. On a **marked** (productive) store it never migrates and never opens the live file: version, `CODE_TOO_OLD` and `--dry-run` come from a byte copy (`migration_admission.pending_from_copy`). No pending work → `no pending migrations`, exit 0. Pending work → stderr `migrate up \| REFUSED \| RELEASE_MIGRATION_REQUIRED \| <path> pending migrations NNN, … (vA -> vB); pending migrations of a productive store run only inside a release: gepetto.cmd release <tag> (Core/Runbook.md, Release with one command)`, exit 1. An absent marked store → `REFUSED \| STORE_MISSING`, exit 1: a migration never creates one. A store newer than the code → stderr `<db> \| REFUSED \| CODE_TOO_OLD \| schema version N exceeds this code's highest migration M; run a release that carries it`, exit 1 (marked and unmarked). |
+| `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations to an **unmarked** (dev, lane, test) store. A real apply with pending work takes a verified `pre_migration` snapshot first; a snapshot failure aborts the migration. Dry runs and fresh DBs take none. On a **marked** (productive) store it never migrates and never opens the live file: version, `CODE_TOO_OLD` and `--dry-run` come from a byte copy (`migration_admission.pending_from_copy`). No pending work → `no pending migrations`, exit 0. Pending work → stderr `migrate up \| REFUSED \| RELEASE_MIGRATION_REQUIRED \| <path> pending migrations NNN, … (vA -> vB); pending migrations of a productive store run only inside a release: os.cmd release <tag> (tools/release/README.md, release: the host entry)`, exit 1. An absent marked store → `REFUSED \| STORE_MISSING`, exit 1: a migration never creates one. A store newer than the code → stderr `<db> \| REFUSED \| CODE_TOO_OLD \| schema version N exceeds this code's highest migration M; run a release that carries it`, exit 1 (marked and unmarked). |
 | `adopt --db <n> --as-version N` | One-shot adoption of a pre-existing DB with fingerprint verification. A missing store is refused (exit 1); on a productive store the advice is `recover --db <n>` (a role without a recovery arm: `restore --db <n> --snapshot <path>`), never `migrate up`. |
 | `seed --db <n> [--force]` | Apply ordered seed files. Refuses on non-empty target unless `--force`. |
 | `stamp [--db <n>]` | Write the `_sys_metadata` identity stamp (role + owner). Default: every boot-gated DB. Idempotent; refuses to overwrite a differing stamp. |
@@ -358,7 +358,7 @@ It never touches production or another lane: `load_lane_reference` refuses a lan
 | Code | When | Changed so far |
 |---|---|---|
 | `RESET_DROPS_CLIENT` / `RESET_DROPS_PROFILE` | a current client ID (inactive included) / profile ID is not in the lane reference | nothing |
-| `RESET_REBUILD_NOT_OWN` | `plan_lane_state` on a scratch copy without Registry and Governance (the lane's bundle config, copies of Access and Assessment, no topology file) is refused or not PARTIAL with exactly the rebuild steps: a kept store is not this command's own build (a lane built by other means); the text points to the Runbook ("Golden Path: Lane worlds") | nothing |
+| `RESET_REBUILD_NOT_OWN` | `plan_lane_state` on a scratch copy without Registry and Governance (the lane's bundle config, copies of Access and Assessment, no topology file) is refused or not PARTIAL with exactly the rebuild steps: a kept store is not this command's own build (a lane built by other means); the text points to *Lane state rebuild* below | nothing |
 | `RESET_STORE_UNSTAMPED` | a replaced store has no identity stamp: its snapshot could not be restored (`restore` checks identity) | nothing |
 | `RESET_STORE_LEFTOVER` | a `-journal` beside a replaced store, or a sidecar without its store | nothing |
 | `STORE_HELD` (`LaneStateRefused`) | a process holds a store file or sidecar at the preview or the re-plan | nothing |
@@ -396,6 +396,17 @@ lane-provision | RESTORE-POINT | <path>
 ```
 
 Exit: `0` reset COMPLETE or a refusal-free dry run; `1` any refusal (a preview refusal prints after the preview, also with `--dry-run`); `2` usage error. The confirmation is one line read from stdin (`input()`); end of input or no readable stdin is `""`, i.e. cancelled.
+
+### Lane state rebuild
+
+The way on after `RESET_REBUILD_NOT_OWN`. `--reset-state` replaces Registry and Governance only and refuses a lane whose kept Access or Assessment store is not this command's own build (a lane built by other means). `lane-provision` builds a lane only from `EMPTY` (all four stores absent or without schema) or resumes `PARTIAL` (*Lane state plan*); it never replaces or removes an existing store, and no command does. A rebuild therefore starts from a lane without its four stores, in this order:
+
+1. Stop the lane (`<lane root>\bin\os.cmd stop`); a held store file or sidecar refuses `STORE_HELD`.
+2. Move the four store directories out of the lane: `<state root>\<role>\` for governance, registry, access and assessment (dev lane state root `<lane root>\os_organism\var\data`, `paths.data_dir`). A store directory holds the DB, its sidecars and its `snapshots/`, so the moved directory is also the way back (move it in again). The topology file at the MK topology path must be absent or equal to the lane reference, else `TOPOLOGY_FILE_MISMATCH`; move it aside too when it differs.
+3. `python -m os_organism.persistence lane-provision --machine-config <absolute-dir> --dry-run` on the lane's interpreter: `PLAN | EMPTY` and the six steps (migrate, governance seed, stamp, topology file, apply topology, registry import). Any other class or a `REFUSED` line: stop here.
+4. The same command without `--dry-run`: `APPLIED | built | COMPLETE`, exit 0. A failed step leaves a `PARTIAL` lane; the same command resumes it (*Lane state apply*).
+
+Preconditions are those of *Lane provision*: the lane is the executing code root, the machine-config directory is absolute and outside the lane, a Git worktree and a production root, and the state root lies inside the lane and under no productive-state-root marker.
 
 ### Store comparison (`store_compare.compare_stores`)
 

@@ -7,8 +7,8 @@ root and switch a production root between releases; `handover` and `activate -Ad
 production from one root to a new one (*Handover and adoption*). They never start, stop or restart a
 service and print the next command. `<ProdRoot>\<forwarder> release` is the single address of a whole
 release operation: its flow stops production once, after a typed PL confirmation, and starts the
-new release once. Operator Golden Paths (cutover, abort, emergency restart):
-`<GEPETTO_PM_HOME>\Core\Runbook.md`.
+new release once. Operator entries: *Golden Path entries*; a release: *release: the host entry*; its
+back-out: *The way back*; a cut-over without the verb: *Legacy v1.0.x break-glass (PL)*.
 
 | File | Role |
 |---|---|
@@ -82,7 +82,7 @@ fence (*Fence*, row Observer).
 | Production MCP clients | `<ProdRoot>\os.cmd mcp` (command + single arg `mcp`) | forwarder → `current\bin\os-mcp.cmd`; prints nothing on stdout |
 | Release operation (once the bridge below is done) | `<ProdRoot>\os.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
 | Way back: a current release without `bin\os.cmd` | `<ProdRoot>\gepetto.cmd` with the same verbs | forwarder → `current\Gepetto\bin\gepetto[-mcp].cmd` / the release entry, `GEPETTO_INSTANCE_DIR` only |
-| Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell, `<GEPETTO_PM_HOME>\Core\Runbook.md` (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `<StateRoot>` |
+| Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `<StateRoot>` |
 | A dev lane | `<lane root>\bin\os.cmd …` (or the pass-through `<lane root>\Gepetto\bin\gepetto.cmd …`) | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
 
 **Which forwarder (BL-205).** A release that carries the release-level entries `bin\os.cmd` and
@@ -364,7 +364,7 @@ BLOCKED (2)):
   refuse; a missing receipt is never read as a success — it is simply no proof of a failure.
 - **What it does not cover:** a receipt removed, or frozen before `SWITCHED` (no proof is left); a
   release activated by hand, which writes no receipt; an edited receipt (receipts are not signed).
-- **Binding entry:** the tools of the newest release on disk (Runbook rule). A sealed older release's
+- **Binding entry:** the tools of the newest release on disk. A sealed older release's
   own tools do not carry the guard. There is no override: who wants the failed code back releases a
   new tag.
 - **The newest release on disk** is the release under `<ProdRoot>\releases\` whose readable
@@ -387,7 +387,7 @@ create, so finishing twice is finishing once. Nothing ever switches back by itse
 | Journal at tool start | Result |
 |---|---|
 | none / `done` | without `-Resume`: the tool's own work. On `-Resume`: the fence on `current`, then the thaw of a frozen current generation (*Resume and thaw* below); pointers and journal unchanged |
-| `intent` / `previous_done` / `current_done` | finished from the journal alone, then the tool's own work (an `activate` of the release just finished then refuses "already current") — only if the pointers are a state that interruption leaves (`intent` current = old current; `previous_done` previous = old current, current old / absent / target; `current_done` both re-pointed), **and** the target has stores to run on (a capable target a valid generation, a pre-generation target its four base `<role>.db`: `the interrupted <op> -> <target> is not finished: …; the journal and the pointers are left as they are`), **and** its target passes the preconditions above (manifest, rehearsal rule, full verification, interpreter; "already current" is not one of them), **and** the fence on `old_current` passes, with switch-back's emergency branch for a probe that did not run and a capable target's generation held to it as at a new cut-over (row *target generation*). A failing target refuses naming the check; journal and pointers stay byte-equal; way out: Runbook, Golden Path: Release Roots. Afterwards the target's freeze record, if any, is removed only on the confirmed cut-over record of exactly this operation (*Resume and thaw*); no question is asked, no new freeze record is written and the failed-release guard is not asked |
+| `intent` / `previous_done` / `current_done` | finished from the journal alone, then the tool's own work (an `activate` of the release just finished then refuses "already current") — only if the pointers are a state that interruption leaves (`intent` current = old current; `previous_done` previous = old current, current old / absent / target; `current_done` both re-pointed), **and** the target has stores to run on (a capable target a valid generation, a pre-generation target its four base `<role>.db`: `the interrupted <op> -> <target> is not finished: …; the journal and the pointers are left as they are`), **and** its target passes the preconditions above (manifest, rehearsal rule, full verification, interpreter; "already current" is not one of them), **and** the fence on `old_current` passes, with switch-back's emergency branch for a probe that did not run and a capable target's generation held to it as at a new cut-over (row *target generation*). A failing target refuses naming the check; journal and pointers stay byte-equal; way out (named in the refusal): repair or re-materialize the target, or set `current`/`previous` by hand and only then remove the journal. Afterwards the target's freeze record, if any, is removed only on the confirmed cut-over record of exactly this operation (*Resume and thaw*); no question is asked, no new freeze record is written and the failed-release guard is not asked |
 | `intent` / `previous_done` / `current_done` beside an adoption's pending record (`release-ops\handover\pending.json`) | refused at every tool start: only `activate -Tag <target> -ProdRoot <ProdRoot> -AdoptFrom <handed-over root> -Resume` finishes it (*Handover and adoption*); journal and pointers kept |
 | unparsable | refused naming the file, never rewritten |
 | orphaned (a release it names is missing), pointers that contradict it, or — inside a release operation — another cut-over or a target that is not `-Tag @ -Commit` | refused, kept as it is |
@@ -1056,7 +1056,7 @@ Move-Item -LiteralPath "$P\gepetto.cmd.new" -Destination "$P\gepetto.cmd" -Force
 
 Then open Claude Desktop, start the tunnel and make one tool call per client in a new chat.
 **Restore** when any check fails, or at a back-out, then the client calls again. `$P` as in step 1;
-`$old` and `$bak` too when it is the same shell — in a new one (the Runbook back-out runs it after
+`$old` and `$bak` too when it is the same shell — in a new one (a back-out runs it after
 stop, switch-back and start) the first line re-derives them from the one bridge backup:
 
 ```powershell
@@ -1086,7 +1086,7 @@ to a v1.0.x — and its own tools lack every guard above:
 | new cut-over | target integrity, instance, ports/lifecycle lock and interpreter only: no release lock, no writer listing, no holder probe |
 | `gepetto.cmd start` (no `--release`) | a planned `restore_snapshot` / `restore_seed` runs unattended |
 
-Rules for a cut-over without the verb (Runbook, Golden Path: Release switch):
+Rules for a cut-over without the verb:
 
 - Run the cut-over tools of the **newest release on disk** by absolute path
   (`releases\<newest>\tools\release\activate.ps1 -ReleaseId <id>`, `switch-back.ps1`, `activate.ps1 -Resume`,
@@ -1111,8 +1111,7 @@ state (`<StateRoot>` and `<ProdRoot>\instance`) with its presence, readability a
 provenance recorded. No tool makes or reads it, and it is not the flow's stop-state snapshots. On
 **PL GO** the operator runs
 `<ProdRoot>\os.cmd release <tag> --source <worktree>` (or `<ProdRoot>\gepetto.cmd`, when the
-current release has no `bin\os.cmd`; *release: the host entry* above;
-`<GEPETTO_PM_HOME>\Core\Runbook.md`, Golden Path: Release with one command), then the health and
+current release has no `bin\os.cmd`; *release: the host entry* above), then the health and
 post-start checks. A release that was never current goes live only through the verb: a standalone
 `activate` refuses it (*Standalone cut-over*); the one exception is a new root without `current`,
 which takes production over by an adoption of the tag its handed-over root runs (*Handover and

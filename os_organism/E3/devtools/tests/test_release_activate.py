@@ -1215,7 +1215,8 @@ def _assert_guarded_start_hint(out: str, entry: Path) -> None:
     assert f'"{entry}" start --release' in hint[1]
     assert "first & $GP -m os_organism.persistence preflight --dry-run" in hint[2]
     assert f'recover --db <db>; then "{entry}" start' in hint[3] and hint[3].endswith(f'then "{entry}" start')
-    assert "Golden Path: Release switch (step 5)" in hint[4] and "Golden Path: Bridge release (back-out)" in hint[4]
+    assert hint[4].startswith("  way back: switch-back.ps1 of the newest release on disk with -ProdRoot ")
+    assert "tools\\release\\README.md, activate, switch-back, resume" in hint[4]
     bare = [line for line in lines if line.rstrip().endswith(f'"{entry}" start') and "; then " not in line]
     assert bare == [], bare
 
@@ -2241,7 +2242,7 @@ class TestInterruptedCutover:
         assert (f"{tool}: refused: the interrupted activate -> r2 (step intent) is not finished: release r2 failed "
                 "verification: os_organism/core.py: sha256 does not match release.files.sha256") in result.stderr
         assert f"{prod.journal} and the pointers are left as they are" in result.stderr
-        assert "Runbook.md, Golden Path: Release Roots (resume)" in result.stderr
+        assert "Way out: tools\\release\\README.md, activate, switch-back, resume" in result.stderr
         assert "[fence]" not in result.stdout, "the target is refused before the fence"
 
     def test_a_rehearsal_target_is_never_resumed_at_a_root_showing_production_authority(self, prod):
