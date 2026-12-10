@@ -19,6 +19,54 @@ from types import MappingProxyType
 
 
 @dataclass(frozen=True, slots=True)
+class Installation:
+    """The installation whose services a bootstrap owns (BL-205 E-18).
+
+    `kind` is `release` or `lane`. `anchor` is the directory every owned
+    process image must resolve inside: `<ProdRoot>\\releases` for a release
+    (so a release owns what another release of the same ProdRoot started), the
+    lane root for a lane. `code_root` is the bootstrap's own tree. All three
+    are resolved paths (junctions followed); `probes.own_installation` builds
+    it, the decision core only compares.
+    """
+
+    kind: str
+    anchor: str
+    code_root: str
+
+    def __post_init__(self) -> None:
+        if self.kind not in ("release", "lane"):
+            raise ValueError("installation.kind must be 'release' or 'lane'")
+        if not self.anchor or not self.code_root:
+            raise ValueError("installation.anchor and code_root must be set")
+
+
+@dataclass(frozen=True, slots=True)
+class ImageFacts:
+    """What one process runs, resolved by the observer (junctions followed).
+
+    `executable` is the image the OS reports, `argv0` the first command-line
+    token when it is an absolute path; "" when unreadable or not absolute.
+    """
+
+    executable: str = ""
+    argv0: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ReceiptFacts:
+    """The build receipt beside an observed binary (BL-205 E-19), as read.
+
+    `problem` is "" only when the receipt was readable, valid and its
+    `binary_sha256` equals the sha256 of the observed process's own
+    executable; `lane_root` is the receipt's lane root, resolved.
+    """
+
+    lane_root: str = ""
+    problem: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class ProcessObservation:
     """One observed process, with the ancestry needed for tree-aware matching.
 
@@ -30,12 +78,25 @@ class ProcessObservation:
     `owner_unknown` is the reason the process table could not be read (empty
     when it was). Such a process has no command line and no ancestry: its
     owner is unknown -- never "foreign" and never "ours" (F191-12).
+
+    `image` and `parent_image` are the resolved images of the process and its
+    direct parent; `receipt` is the build receipt beside the process's binary
+    where one decides membership (a lane's Observer). Ownership needs them
+    (BL-205 E-18/E-19, `ports.judge_owner`): the process carrying the service's
+    signature must be the port holder or its direct parent, and its image must
+    resolve inside this installation. The first entry of
+    `ancestor_command_lines` is therefore always the direct parent's line, even
+    when that line is empty. An observation built without image facts (a
+    synthetic one) is judged on the argv0 text of its command lines.
     """
 
     pid: int
     command_line: str
     ancestor_command_lines: tuple[str, ...] = ()
     owner_unknown: str = ""
+    image: ImageFacts | None = None
+    parent_image: ImageFacts | None = None
+    receipt: ReceiptFacts | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.pid, int) or isinstance(self.pid, bool) or self.pid < 0:
@@ -46,7 +107,10 @@ class ProcessObservation:
             raise ValueError("process.ancestor_command_lines must be a tuple")
         if not isinstance(self.owner_unknown, str):
             raise ValueError("process.owner_unknown must be a string")
-        if self.owner_unknown and (self.command_line or self.ancestor_command_lines):
+        if self.owner_unknown and (
+            self.command_line or self.ancestor_command_lines
+            or self.image or self.parent_image or self.receipt
+        ):
             raise ValueError("a process whose owner is unknown carries no command lines")
 
     def chain(self) -> tuple[str, ...]:
@@ -183,6 +247,9 @@ class EnvironmentObservation:
     windows_terminal_present: bool = False
     repo_root: str = ""
     bundle_root: str = ""
+    # The installation this bootstrap owns services of (BL-205 E-18); None
+    # when it could not be determined, which makes every listener UNKNOWN.
+    installation: Installation | None = None
 
     def __post_init__(self) -> None:
         for name in (

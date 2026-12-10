@@ -51,6 +51,7 @@ from .ports import (
     PortClassification,
     classify_port,
     expected_port,
+    installation_from,
     owner_signature,
 )
 from .preflight import PreflightResult
@@ -322,7 +323,10 @@ def _base_action(
             port=port,
         )
 
-    classification = classify_port(observation, signature, observations.proof(port))
+    classification = classify_port(
+        observation, signature, observations.proof(port),
+        installation=installation_from(context),
+    )
     common = {
         "port": port,
         "port_class": classification.port_class,

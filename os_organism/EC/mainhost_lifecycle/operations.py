@@ -22,7 +22,11 @@ from os_organism.EC.bootstrap.facts import (
     with_derived_keys,
 )
 from os_organism.EC.bootstrap.lock import CampaignLock, GuardReason, LockOutcome
-from os_organism.EC.bootstrap.observations import CampaignObservations, PortObservation
+from os_organism.EC.bootstrap.observations import (
+    CampaignObservations,
+    Installation,
+    PortObservation,
+)
 from os_organism.EC.bootstrap.planning import CampaignCause, CampaignVerdict
 from os_organism.EC.bootstrap.ports import expected_port, owner_signature
 from os_organism.EC.bootstrap.report import CampaignReport
@@ -53,7 +57,11 @@ from .win_process import (
     StopKind,
     StopResult,
     prove_resource_reusable,
+)
+from .win_process import (
     stop_leaf as win_stop_leaf,
+)
+from .win_process import (
     stop_with_command as win_stop_with_command,
 )
 
@@ -374,6 +382,16 @@ class MainHostOperations:
     guard_factory: Callable[[Path], CampaignLock] | None = None
     now: Callable[[], str] = field(default=_stamp)
     stop_hooks: StopHooks | None = None
+    # The installation whose services this MainHost owns (BL-205 E-18). None
+    # = this code's own (`probes.own_installation`); tests name theirs.
+    installation: Installation | None = None
+
+    def _installation(self) -> Installation:
+        if self.installation is not None:
+            return self.installation
+        from os_organism.EC.bootstrap.probes import own_installation
+
+        return own_installation()
 
     def run(
         self,
@@ -442,6 +460,7 @@ class MainHostOperations:
             instance_ids=_instance_ids(port_map),
             observed_at=self.now(),
             facts=tuple(SERVICE_FACTS),
+            installation=self._installation(),
         )
 
     def _status(self, scope: tuple[str, ...]) -> OperationResult:
@@ -686,12 +705,14 @@ class MainHostOperations:
                     signature,
                     command,
                     hooks=self.stop_hooks,
+                    installation=self._installation(),
                 )
             else:
                 result = self.stop_leaf(
                     port,
                     signature,
                     hooks=self.stop_hooks,
+                    installation=self._installation(),
                 )
             state, cause = _stop_state(result)
             if not result.ok:

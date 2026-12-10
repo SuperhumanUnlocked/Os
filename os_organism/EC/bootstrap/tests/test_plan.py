@@ -313,7 +313,7 @@ class TestDependsOnGating:
         assert result.for_service("leaf").action is PlanAction.START
 
     def test_dependency_already_running_leaves_the_dependent_eligible(self):
-        result = self._plan((listening(ACCESS_PORT, "-m pkg.root"), evidence("root"), None))
+        result = self._plan((listening(ACCESS_PORT, r'"D:\repo\.venv\Scripts\python.exe" -m pkg.root'), evidence("root"), None))
         assert result.for_service("root").action is PlanAction.ALREADY_RUNNING
         assert result.for_service("leaf").action is PlanAction.START
 

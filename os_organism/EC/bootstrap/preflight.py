@@ -31,7 +31,13 @@ from os_organism.config.env_registry import CONFIG_FINGERPRINT_ENV
 from os_organism.config.loader import ENV_OVERRIDES
 from os_organism.config.models import RuntimeConfig
 
-from .facts import SERVICE_FACTS, ServiceFact, placeholder_paths, with_derived_keys
+from .facts import (
+    INSTALLATION_KEY,
+    SERVICE_FACTS,
+    ServiceFact,
+    placeholder_paths,
+    with_derived_keys,
+)
 from .observations import EnvironmentObservation, PersistenceDryRun
 
 
@@ -222,6 +228,9 @@ def run_preflight(
         context["_repo_root"] = environment.repo_root
         context["_bundle_root"] = environment.bundle_root or str(config.bundle_root)
         context["_interpreter"] = environment.interpreter_path
+        # Not a placeholder: the installation ownership is judged against
+        # (BL-205 E-18, `ports.installation_from`).
+        context[INSTALLATION_KEY] = environment.installation
 
         unresolved = [
             path for path in _fact_placeholders(slice_) if _lookup(context, path) is None

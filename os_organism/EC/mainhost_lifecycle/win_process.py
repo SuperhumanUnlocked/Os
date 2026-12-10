@@ -24,8 +24,19 @@ from typing import Any
 import psutil
 
 from os_organism.EC.bootstrap.facts import ServiceFact, resolve_placeholders
+from os_organism.EC.bootstrap.observations import Installation
+from os_organism.EC.bootstrap.ports import (
+    Membership,
+    OwnerLink,
+    installation_from,
+    judge_owner,
+)
 from os_organism.EC.bootstrap.ports import owner_signature as declared_owner_signature
-from os_organism.EC.bootstrap.ports import signature_needles
+from os_organism.EC.bootstrap.probes import (
+    image_facts,
+    membership_receipt,
+    own_installation,
+)
 from os_organism.EC.bootstrap.spawn import resolve_shell
 
 from .guard import process_is_live
@@ -260,17 +271,47 @@ def same_incarnation(left: ProcessIncarnation, right: ProcessIncarnation) -> boo
     return _normalise(left.executable) == _normalise(right.executable)
 
 
-def signature_matches(incarnation: ProcessIncarnation, signature: str, ancestry: Sequence[ProcessIncarnation] = ()) -> bool:
-    """Tree-aware owner match. Signature may sit on the leaf or an ancestor.
+def judge_incarnation(
+    incarnation: ProcessIncarnation,
+    signature: str,
+    ancestry: Sequence[ProcessIncarnation] = (),
+    *,
+    installation: Installation | None = None,
+) -> tuple[Membership, str]:
+    """Is this port holder the installation's service? (BL-205 E-18, E-19)
 
-    Either package spelling of a module signature matches (D-24, `signature_needles`).
+    The same decision `classify_port` makes for start and status
+    (`ports.judge_owner`), on facts read here: the holder and its direct parent
+    only (the venv launcher), with resolved images, plus the build receipt
+    beside a lane Observer's binary. Either package spelling of a module
+    signature matches (D-24).
     """
-    needles = signature_needles(signature)
-    if not needles:
-        return False
-    chain = (incarnation, *ancestry)
-    return any(needle in _normalise(item.command_line)
-               for item in chain if item.command_line for needle in needles)
+    owned_by = installation if installation is not None else own_installation()
+    parent = ancestry[0] if ancestry and ancestry[0].pid == incarnation.parent_pid else None
+    holder = OwnerLink(
+        incarnation.command_line,
+        image_facts(incarnation.executable, incarnation.command_line),
+    )
+    parent_link = (
+        OwnerLink(parent.command_line, image_facts(parent.executable, parent.command_line))
+        if parent is not None else None
+    )
+    return judge_owner(
+        holder, parent_link, signature, owned_by,
+        membership_receipt(incarnation.executable, owned_by),
+    )
+
+
+def signature_matches(
+    incarnation: ProcessIncarnation,
+    signature: str,
+    ancestry: Sequence[ProcessIncarnation] = (),
+    *,
+    installation: Installation | None = None,
+) -> bool:
+    """True only when `judge_incarnation` proves ownership (OWNED)."""
+    verdict, _ = judge_incarnation(incarnation, signature, ancestry, installation=installation)
+    return verdict is Membership.OWNED
 
 
 def mutation_allowed(discovery: LeafDiscovery) -> bool:
@@ -441,9 +482,15 @@ def discover_leaf(
     owner_signature: str,
     *,
     hooks: StopHooks | None = None,
+    installation: Installation | None = None,
 ) -> LeafDiscovery:
-    """Locate the resource-owning leaf for ``port`` + declared owner signature."""
+    """Locate the resource-owning leaf for ``port`` + declared owner signature.
+
+    A listener is EXPECTED only when `judge_incarnation` proves it belongs to
+    ``installation`` (default: this code's own); not provable is UNVERIFIED.
+    """
     hooks = hooks or StopHooks()
+    installation = installation if installation is not None else own_installation()
     if not _is_windows():
         return LeafDiscovery(
             DiscoveryVerdict.INDETERMINATE,
@@ -507,23 +554,41 @@ def discover_leaf(
         )
 
     matched: list[tuple[ProcessIncarnation, tuple[ProcessIncarnation, ...]]] = []
-    unmatched: list[ProcessIncarnation] = []
+    unmatched: list[tuple[ProcessIncarnation, str]] = []
+    unproven: list[tuple[ProcessIncarnation, str]] = []
     for snap in snapshots:
         ancestry = _walk_ancestry(snap, read_snapshot)
-        if signature_matches(snap, owner_signature, ancestry):
+        verdict, why = judge_incarnation(snap, owner_signature, ancestry, installation=installation)
+        if verdict is Membership.OWNED:
             matched.append((snap, ancestry))
+        elif verdict is Membership.UNKNOWN:
+            unproven.append((snap, why))
         else:
-            unmatched.append(snap)
+            unmatched.append((snap, why))
 
+    if unproven:
+        # BL-205 E-18/E-19: membership not provable is never ours to mutate.
+        first, why = unproven[0]
+        return LeafDiscovery(
+            DiscoveryVerdict.UNVERIFIED,
+            port,
+            owner_signature,
+            (
+                f"listener pid {first.pid} ({first.executable or first.name}: "
+                f"{first.command_line!r}) is not provably this installation's: {why}"
+            ),
+            listener_pids=listener_pids,
+        )
     if unmatched and not matched:
-        first = unmatched[0]
+        first, why = unmatched[0]
         return LeafDiscovery(
             DiscoveryVerdict.FOREIGN,
             port,
             owner_signature,
             (
-                f"listener pid {first.pid} ({first.executable or first.name}) "
-                f"does not match expected identity {owner_signature!r}"
+                f"listener pid {first.pid} ({first.executable or first.name}: "
+                f"{first.command_line!r}) does not match expected identity "
+                f"{owner_signature!r}: {why}"
             ),
             leaf=first,
             ancestry=_walk_ancestry(first, read_snapshot),
@@ -595,7 +660,9 @@ def discover_service_leaf(
     """Discover from canonical service facts. Port comes from the declared placeholder."""
     resolved_port = int(resolve_placeholders("{" + fact.port + "}", dict(context)))
     signature = declared_owner_signature(fact, dict(context))
-    return discover_leaf(resolved_port, signature, hooks=hooks)
+    return discover_leaf(
+        resolved_port, signature, hooks=hooks, installation=installation_from(context),
+    )
 
 
 def prove_incarnation(
@@ -604,8 +671,15 @@ def prove_incarnation(
     owner_signature: str = "",
     ancestry: Sequence[ProcessIncarnation] = (),
     hooks: StopHooks | None = None,
+    installation: Installation | None = None,
 ) -> ProcessIncarnation | None:
-    """Re-read the live pid. None means gone, changed, or unverifiable."""
+    """Re-read the live pid. None means gone, changed, or unverifiable.
+
+    With an owner signature the whole decision is re-made on live facts right
+    before the mutation (BL-205 E-18): same pid, start time and executable,
+    the same direct parent incarnation (the chain ownership was proven on),
+    and ownership again.
+    """
     hooks = hooks or StopHooks()
     read_snapshot = hooks.read_snapshot or _read_live_snapshot
     live = read_snapshot(captured.pid)
@@ -613,7 +687,18 @@ def prove_incarnation(
         return None
     if not same_incarnation(captured, live):
         return None
-    if owner_signature and not signature_matches(live, owner_signature, ancestry):
+    if not owner_signature:
+        return live
+    if live.parent_pid != captured.parent_pid:
+        return None
+    chain: tuple[ProcessIncarnation, ...] = ()
+    parent = ancestry[0] if ancestry and ancestry[0].pid == captured.parent_pid else None
+    if parent is not None:
+        live_parent = read_snapshot(parent.pid)
+        if live_parent is None or not same_incarnation(parent, live_parent):
+            return None
+        chain = (live_parent,)
+    if not signature_matches(live, owner_signature, chain, installation=installation):
         return None
     return live
 
@@ -700,6 +785,7 @@ def terminate_if_same(
     owner_signature: str = "",
     ancestry: Sequence[ProcessIncarnation] = (),
     hooks: StopHooks | None = None,
+    installation: Installation | None = None,
 ) -> TerminateResult:
     """Force-kill only after re-proving the same incarnation. Never a new PID."""
     if _is_windows_terminal(captured):
@@ -721,6 +807,7 @@ def terminate_if_same(
         owner_signature=owner_signature,
         ancestry=ancestry,
         hooks=hooks,
+        installation=installation,
     )
     if live is None:
         return TerminateResult(
@@ -848,15 +935,17 @@ def stop_leaf(
     force_timeout: float = FORCE_TIMEOUT_SEC,
     resource_timeout: float = RESOURCE_PROOF_TIMEOUT_SEC,
     hooks: StopHooks | None = None,
+    installation: Installation | None = None,
 ) -> StopResult:
     """Graceful CTRL_BREAK, bounded same-incarnation force, reuse, pane retire."""
     hooks = hooks or StopHooks()
+    installation = installation if installation is not None else own_installation()
     sleep = hooks.sleep
     prove_reuse = hooks.prove_reuse or (
         lambda p, h: prove_resource_reusable(p, h, attempts=3, timeout=0.15)
     )
 
-    discovery = discover_leaf(port, owner_signature, hooks=hooks)
+    discovery = discover_leaf(port, owner_signature, hooks=hooks, installation=installation)
     if discovery.verdict is DiscoveryVerdict.ABSENT:
         resource = _wait_resource(port, host, resource_timeout, prove_reuse, sleep)
         ok = resource.reusable
@@ -892,6 +981,7 @@ def stop_leaf(
         owner_signature=owner_signature,
         ancestry=discovery.ancestry,
         hooks=hooks,
+        installation=installation,
     )
     if live is None:
         return StopResult(
@@ -918,6 +1008,7 @@ def stop_leaf(
             owner_signature=owner_signature,
             ancestry=discovery.ancestry,
             hooks=hooks,
+            installation=installation,
         )
         if force_result.status is TerminateStatus.REFUSED:
             return StopResult(
@@ -1079,6 +1170,7 @@ def stop_with_command(
     force_timeout: float = FORCE_TIMEOUT_SEC,
     resource_timeout: float = RESOURCE_PROOF_TIMEOUT_SEC,
     hooks: StopHooks | None = None,
+    installation: Installation | None = None,
 ) -> StopResult:
     """STOP through the service's own declared stop command.
 
@@ -1090,6 +1182,7 @@ def stop_with_command(
     before the command runs.
     """
     hooks = hooks or StopHooks()
+    installation = installation if installation is not None else own_installation()
     sleep = hooks.sleep
     run_command = hooks.run_command or run_stop_command
     list_listeners = hooks.list_listeners or _list_listener_pids
@@ -1097,7 +1190,7 @@ def stop_with_command(
         lambda p, h: prove_resource_reusable(p, h, attempts=3, timeout=0.15)
     )
 
-    discovery = discover_leaf(port, owner_signature, hooks=hooks)
+    discovery = discover_leaf(port, owner_signature, hooks=hooks, installation=installation)
     if discovery.verdict is DiscoveryVerdict.ABSENT:
         code, line = run_command(command, command_timeout)
         said = _command_text(code, line)
@@ -1142,6 +1235,7 @@ def stop_with_command(
         owner_signature=owner_signature,
         ancestry=discovery.ancestry,
         hooks=hooks,
+        installation=installation,
     )
     if live is None:
         return StopResult(
@@ -1198,6 +1292,7 @@ def stop_with_command(
             owner_signature=owner_signature,
             ancestry=discovery.ancestry,
             hooks=hooks,
+            installation=installation,
         )
         if force_result.status is TerminateStatus.REFUSED:
             return failed(StopKind.REFUSED, f"{said}; {force_result.detail}", force_result)

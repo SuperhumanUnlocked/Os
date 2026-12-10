@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import functools
 import inspect
 from pathlib import Path
 
 import pytest
 
 from os_organism.EC.bootstrap.facts import (
+    INSTALLATION_KEY,
     CwdAnchor,
     EvidenceKind,
     LaunchKind,
@@ -15,6 +17,7 @@ from os_organism.EC.bootstrap.facts import (
     ServiceFact,
     StartupEvidence,
 )
+from os_organism.EC.bootstrap.observations import Installation
 from os_organism.EC.mainhost_lifecycle.win_process import (
     _CTRL_BREAK_HELPER,
     BreakResult,
@@ -43,6 +46,16 @@ pytestmark = pytest.mark.os_organism_proof("ec_bootstrap.start_decision_core.wir
 
 PORT = 59999
 SIG = "-m uvicorn disposable.app:app"
+
+# BL-205 E-18: every synthetic chain below lives in the lane `C:\venv` (the
+# launcher's image, the leaf's argv0); ownership is judged against it.
+INSTALLATION = Installation(kind="lane", anchor=r"C:\venv", code_root=r"C:\venv")
+discover_leaf = functools.partial(discover_leaf, installation=INSTALLATION)
+prove_incarnation = functools.partial(prove_incarnation, installation=INSTALLATION)
+signature_matches = functools.partial(signature_matches, installation=INSTALLATION)
+stop_leaf = functools.partial(stop_leaf, installation=INSTALLATION)
+stop_with_command = functools.partial(stop_with_command, installation=INSTALLATION)
+terminate_if_same = functools.partial(terminate_if_same, installation=INSTALLATION)
 
 
 def _inc(
@@ -377,7 +390,7 @@ class TestHelperShape:
         assert "os.kill" not in source
         # GenerateConsoleCtrlEvent exists only inside the helper string.
         module_fn_sources = "\n".join(
-            inspect.getsource(fn)
+            inspect.getsource(getattr(fn, "func", fn))
             for fn in (send_ctrl_break, terminate_if_same, stop_leaf, discover_leaf)
         )
         assert "GenerateConsoleCtrlEvent" not in module_fn_sources
@@ -409,7 +422,7 @@ class TestServiceFactDiscovery:
             ),
             bootstrap_required=False,
         )
-        context = {"services": {"probe": {"port": PORT}}}
+        context = {"services": {"probe": {"port": PORT}}, INSTALLATION_KEY: INSTALLATION}
         discovery = discover_service_leaf(fact, context, hooks=_hooks(_owned_tree(), (30,)))
         assert discovery.port == PORT
         assert discovery.verdict is DiscoveryVerdict.EXPECTED
@@ -512,3 +525,69 @@ def test_signature_matches_a_module_of_either_package_layout(package):
     assert signature_matches(leaf, "-m os_organism.M2.service")
     assert not signature_matches(leaf, "-m os_organism.EC.workerbee.http_adapter")
     assert not signature_matches(leaf, "")
+
+
+# --- BL-205 E-18/E-19: STOP ends only what this installation owns ------------
+#
+# Failure mechanism (WO-4-A): a look-alike `-m <module>` started from a foreign
+# folder was rated EXPECTED and stop could end it. Ownership is proven on the
+# port holder or its direct parent only, and re-proven on live facts (pid,
+# start time, executable, parent incarnation) right before the mutation.
+
+LOOK_ALIKE_LAUNCHER = _inc(
+    20, r"C:\other\.venv\Scripts\python.exe",
+    r"C:\other\.venv\Scripts\python.exe -m uvicorn disposable.app:app --port 59999", parent=10,
+)
+LOOK_ALIKE_LEAF = _inc(
+    30, r"C:\Python\python.exe",
+    r"C:\other\.venv\Scripts\python.exe -m uvicorn disposable.app:app --port 59999", parent=20,
+)
+# The module sits two links above the holder: never proof for the holder.
+FAR_CARRIER = _inc(20, r"C:\Python\python.exe", r"C:\Python\python.exe shim.py", parent=10)
+FAR_LEAF = _inc(30, r"C:\Python\python.exe", r"C:\Python\python.exe worker.py", parent=20)
+FAR_TOP = _inc(10, r"C:\venv\Scripts\python.exe", rf"C:\venv\Scripts\python.exe {SIG}", parent=5)
+
+
+class TestInstallationStop:
+    @pytest.mark.parametrize(("processes", "why"), [
+        ({5: WT, 10: PWSH, 20: LOOK_ALIKE_LAUNCHER, 30: LOOK_ALIKE_LEAF}, "outside"),
+        ({5: WT, 10: FAR_TOP, 20: FAR_CARRIER, 30: FAR_LEAF}, "direct parent"),
+    ], ids=["look-alike-from-a-foreign-folder", "carrier-not-in-the-holders-chain"])
+    def test_stop_refuses_a_process_it_does_not_own(self, processes, why):
+        hooks = _hooks(processes, (30,))
+        discovery = discover_leaf(PORT, SIG, hooks=hooks)
+        assert discovery.verdict is DiscoveryVerdict.FOREIGN
+        assert why in discovery.detail
+        result = stop_leaf(PORT, SIG, hooks=hooks)
+        assert result.kind is StopKind.REFUSED
+        assert result.force_result is None
+        assert hooks.is_live(30)
+
+    def test_an_unprovable_image_is_unverified_and_refused(self):
+        leaf = _inc(30, "", "python -m uvicorn disposable.app:app", parent=20)
+        hooks = _hooks({5: WT, 10: PWSH, 20: _inc(20, "", "python", parent=10), 30: leaf}, (30,))
+        assert discover_leaf(PORT, SIG, hooks=hooks).verdict is DiscoveryVerdict.UNVERIFIED
+        assert stop_leaf(PORT, SIG, hooks=hooks).kind is StopKind.REFUSED
+
+    @pytest.mark.parametrize("change", [
+        "leaf-start-time", "leaf-executable", "leaf-reparented", "parent-reincarnated",
+    ])
+    def test_an_identity_change_between_decision_and_stop_refuses(self, change):
+        leaf, launcher = LEAF, LAUNCHER
+        if change == "leaf-start-time":
+            leaf = dataclasses.replace(LEAF, create_time="999.0")
+        elif change == "leaf-executable":
+            leaf = dataclasses.replace(LEAF, executable=r"C:\other\python.exe")
+        elif change == "leaf-reparented":
+            leaf = dataclasses.replace(LEAF, parent_pid=10)
+        else:
+            launcher = dataclasses.replace(LAUNCHER, create_time="999.0")
+        hooks = _hooks({5: WT, 10: PWSH, 20: launcher, 30: leaf}, (30,))
+        assert prove_incarnation(LEAF, owner_signature=SIG, ancestry=(LAUNCHER, PWSH), hooks=hooks) is None
+        result = terminate_if_same(LEAF, owner_signature=SIG, ancestry=(LAUNCHER, PWSH, WT), hooks=hooks)
+        assert result.status is TerminateStatus.REFUSED
+        assert hooks.is_live(30)
+
+    def test_the_unchanged_owned_leaf_is_still_proven(self):
+        hooks = _hooks(_owned_tree(), (30,))
+        assert prove_incarnation(LEAF, owner_signature=SIG, ancestry=(LAUNCHER, PWSH), hooks=hooks) == LEAF

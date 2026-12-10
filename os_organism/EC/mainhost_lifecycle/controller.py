@@ -18,7 +18,7 @@ from os_organism.EC.bootstrap.facts import (
     fact_for,
     managed_identities,
 )
-from os_organism.EC.bootstrap.observations import PortObservation
+from os_organism.EC.bootstrap.observations import Installation, PortObservation
 from os_organism.EC.bootstrap.ports import PortClass, classify_port, owner_signature
 
 from .guard import LockOutcome
@@ -97,6 +97,7 @@ def project_observation(
     instance_id: str | None = None,
     observed_at: str,
     extra_facts: Mapping[str, str] | None = None,
+    installation: Installation | None = None,
 ) -> MainHostProcessObservation:
     """Project one port observation into presence + ownership.
 
@@ -116,7 +117,7 @@ def project_observation(
         )
 
     facts.setdefault("port", str(observation.port))
-    classification = classify_port(observation, signature)
+    classification = classify_port(observation, signature, installation=installation)
     facts["port_class"] = classification.port_class.value
     if classification.owner_pid is not None:
         facts["owner_pid"] = str(classification.owner_pid)
@@ -185,8 +186,13 @@ def project_scope(
     instance_ids: Mapping[str, str] | None = None,
     observed_at: str,
     facts: tuple[ServiceFact, ...] | None = None,
+    installation: Installation | None = None,
 ) -> tuple[MainHostProcessObservation, ...]:
-    """Project every requested identity. Missing facts fail closed."""
+    """Project every requested identity. Missing facts fail closed.
+
+    Ownership is judged against ``installation`` (BL-205 E-18); without one
+    every listener is OWNER_UNKNOWN.
+    """
     identities = tuple(observations)
     resolve_scope(identities, facts)
     ids = instance_ids or {}
@@ -200,6 +206,7 @@ def project_scope(
                 owner_signature(fact, context),
                 instance_id=ids.get(identity),
                 observed_at=observed_at,
+                installation=installation,
             )
         )
     return tuple(projected)

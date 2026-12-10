@@ -33,6 +33,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Any
 
 # A placeholder is a dotted config path in braces: `{services.access.port}`.
@@ -339,6 +340,9 @@ WORKBENCH_UI: str = "http://{services.caddy.host}:{services.caddy.port}/"
 # here, once, under `_`-prefixed keys loader output can never carry.
 # ---------------------------------------------------------------------------
 
+# The resolution-context key carrying the bootstrap's own `Installation`
+# (BL-205 E-18). Not a placeholder: ownership decisions read it.
+INSTALLATION_KEY: str = "_installation"
 EPOPTIS_KEY: str = "_epoptis"
 EPOPTIS_PORT_OFFSET: int = 820
 # The lane command, relative to the bundle root (`<code root>\os_organism`, the
@@ -352,6 +356,16 @@ EPOPTIS_LANE_COMMAND: str = r"Epoptis\dependency_reporting\Invoke-Observer.ps1"
 # (BL-203). The lane command has no default machine file (F203-02): an empty
 # third argument is "not given", which it refuses for every verb used here.
 EPOPTIS_MACHINE_FILE: str = "observer.local.json"
+# BL-205 E-19: a lane's Observer binary lives in machine-local state
+# (`<machine root>\epoptis-observer\<lane key>\bin`), outside the lane root, so
+# installation membership cannot be read from its path. It is proven instead
+# by the build receipt the Observer contract writes beside every placed
+# binary: `lane_root` must be this lane, `binary_sha256` the running file.
+# Read only, never located or computed: the binary is the observed process's
+# own executable (`ports.judge_owner`). Keyed by owner signature.
+LANE_RECEIPTS: Mapping[str, str] = MappingProxyType(
+    {"epoptis-observer.exe": "epoptis-observer.receipt.json"}
+)
 
 
 def with_derived_keys(context: Mapping[str, Any]) -> dict[str, Any]:

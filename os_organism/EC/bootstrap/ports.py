@@ -17,13 +17,28 @@ that way until a bounded usability proof turns it into `FREE` or
 
 from __future__ import annotations
 
+import ntpath
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from .facts import LaunchKind, ServiceFact, resolve_placeholders
-from .observations import PortObservation, PortUsabilityProof, ProcessObservation
+from .facts import (
+    INSTALLATION_KEY,
+    LANE_RECEIPTS,
+    LaunchKind,
+    ServiceFact,
+    resolve_placeholders,
+)
+from .observations import (
+    ImageFacts,
+    Installation,
+    PortObservation,
+    PortUsabilityProof,
+    ProcessObservation,
+    ReceiptFacts,
+)
 
 
 class PortClass(StrEnum):
@@ -101,21 +116,148 @@ def signature_needles(signature: str) -> tuple[str, ...]:
     return (needle,) if other == needle else (needle, other)
 
 
-def _matches(process: ProcessObservation, signature: str) -> bool:
-    """True if ``signature`` appears anywhere in the process's ancestry chain.
+class Membership(StrEnum):
+    """Whether a port holder is this installation's service (BL-205 E-18)."""
 
-    Tree-aware by construction (F4): the socket owner is the trampoline's child
-    and may carry the signature itself, on its parent, or on both. Either
-    package spelling of a module signature matches (D-24).
+    OWNED = "OWNED"
+    FOREIGN = "FOREIGN"
+    # Membership could not be proven either way: never ours, never stopped.
+    UNKNOWN = "UNKNOWN"
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerLink:
+    """One process of the port holder's chain, as ownership reads it."""
+
+    command_line: str
+    image: ImageFacts | None = None
+
+
+def installation_from(context: Mapping[str, Any]) -> Installation | None:
+    """The bootstrap's own installation carried in the resolution context."""
+    value = context.get(INSTALLATION_KEY)
+    return value if isinstance(value, Installation) else None
+
+
+def argv0(command_line: str) -> str:
+    """The first token of a Windows command line, if it is an absolute path."""
+    text = command_line.strip()
+    if text.startswith('"'):
+        token = text[1:].partition('"')[0]
+    else:
+        token = text.split(maxsplit=1)[0] if text else ""
+    drive, _ = ntpath.splitdrive(token)
+    return token if drive and ntpath.isabs(token) else ""
+
+
+def _path_key(path: str) -> str:
+    return ntpath.normcase(ntpath.normpath(path))
+
+
+def path_inside(path: str, anchor: str) -> bool:
+    """True if ``path`` is ``anchor`` or lies below it (no OS access: both are
+    expected resolved already; `..` is folded, case and slashes too)."""
+    if not path or not anchor:
+        return False
+    inner, outer = _path_key(path), _path_key(anchor).rstrip("\\")
+    return inner == outer or inner.startswith(outer + "\\")
+
+
+def _image_of(link: OwnerLink) -> ImageFacts:
+    # A synthetic observation carries no resolved image: its argv0 text stands
+    # in (normalised, not resolved). The live observers always resolve.
+    return link.image if link.image is not None else ImageFacts(argv0=argv0(link.command_line))
+
+
+def judge_owner(
+    holder: OwnerLink,
+    parent: OwnerLink | None,
+    signature: str,
+    installation: Installation | None,
+    receipt: ReceiptFacts | None = None,
+) -> tuple[Membership, str]:
+    """Is the port holder this installation's service? (BL-205 E-18, E-19)
+
+    Identity, membership and the port holder are proven in one chain: the
+    process carrying the declared signature (either package spelling, D-24)
+    must be the holder or its direct parent (the venv launcher of the base
+    interpreter), and that process's executable or argv0 must resolve inside
+    the installation's anchor. A lane's Observer binary lives outside the lane
+    (machine-local), so for a lane its membership is the build receipt beside
+    the observed binary instead -- never the path, never the name alone.
+    Pure: the observer resolved every path and read the receipt.
     """
+    if installation is None:
+        return Membership.UNKNOWN, "the bootstrap's own installation is unknown"
     needles = signature_needles(signature)
-    return any(needle in _normalise(line) for line in process.chain() for needle in needles)
+    if not needles:
+        return Membership.UNKNOWN, "owner signature is missing; identity cannot be established"
+
+    def carries(link: OwnerLink | None) -> bool:
+        return link is not None and any(
+            needle in _normalise(link.command_line) for needle in needles
+        )
+
+    carriers = [link for link in (holder, parent) if carries(link)]
+    if not carriers:
+        return Membership.FOREIGN, (
+            f"neither the port holder nor its direct parent carries {signature!r}"
+        )
+
+    receipt_name = next(
+        (name for key, name in LANE_RECEIPTS.items() if _normalise(key) == _normalise(signature)),
+        "",
+    )
+    if installation.kind == "lane" and receipt_name:
+        if not carries(holder):
+            return Membership.FOREIGN, f"the port holder itself does not carry {signature!r}"
+        if receipt is None:
+            return Membership.UNKNOWN, f"no {receipt_name} evidence beside the observed binary"
+        if receipt.problem:
+            return Membership.UNKNOWN, receipt.problem
+        if _path_key(receipt.lane_root) != _path_key(installation.code_root):
+            return Membership.UNKNOWN, (
+                f"{receipt_name} names lane {receipt.lane_root}, not this lane "
+                f"{installation.code_root}"
+            )
+        return Membership.OWNED, f"{receipt_name} proves lane {installation.code_root}"
+
+    seen: list[str] = []
+    for link in carriers:
+        image = _image_of(link)
+        for path in (image.executable, image.argv0):
+            if not path:
+                continue
+            if path_inside(path, installation.anchor):
+                return Membership.OWNED, f"{path} lies inside {installation.anchor}"
+            seen.append(path)
+    if seen:
+        return Membership.FOREIGN, (
+            f"carries {signature!r} but runs {seen[0]}, outside {installation.anchor}"
+        )
+    return Membership.UNKNOWN, (
+        f"the image of the process carrying {signature!r} could not be read"
+    )
+
+
+def _judge(process: ProcessObservation, signature: str,
+           installation: Installation | None) -> tuple[Membership, str]:
+    parent = None
+    if process.ancestor_command_lines or process.parent_image is not None:
+        first = process.ancestor_command_lines[0] if process.ancestor_command_lines else ""
+        parent = OwnerLink(first, process.parent_image)
+    return judge_owner(
+        OwnerLink(process.command_line, process.image), parent, signature,
+        installation, process.receipt,
+    )
 
 
 def classify_port(
     observation: PortObservation | None,
     signature: str,
     proof: PortUsabilityProof | None = None,
+    *,
+    installation: Installation | None = None,
 ) -> PortClassification:
     """Classify one port from an observation, a declared signature and a proof.
 
@@ -124,6 +266,10 @@ def classify_port(
     port must never be spawned into. An observation carrying `unobserved` is
     UNOBSERVED with its reason; a listener carrying `owner_unknown` is
     OWNER_UNKNOWN -- never FOREIGN_CONFLICT, never OWNED_BY_EXPECTED.
+
+    A listener is OWNED_BY_EXPECTED only when `judge_owner` proves it is this
+    `installation`'s service (BL-205 E-18); one whose membership cannot be
+    proven is OWNER_UNKNOWN, and without an installation every listener is.
     """
     if observation is None:
         return PortClassification(
@@ -158,20 +304,35 @@ def classify_port(
                 ),
                 owner_pid=unknown[0].pid,
             )
-        matched = [item for item in observation.listeners if _matches(item, signature)]
+        judged = [(item, *_judge(item, signature, installation)) for item in observation.listeners]
+        matched = [(item, why) for item, verdict, why in judged if verdict is Membership.OWNED]
         if matched:
-            # L2: listen + owner match against the declared execution identity.
-            owner = matched[0]
+            # L2: listen + owner match against the declared execution identity,
+            # in this installation (E-18).
+            owner, why = matched[0]
             return PortClassification(
                 port=port,
                 port_class=PortClass.OWNED_BY_EXPECTED,
                 detail=(
                     f"listening, owned by expected identity {signature!r} "
-                    f"(pid {owner.pid})"
+                    f"(pid {owner.pid}; {why})"
                 ),
                 owner_pid=owner.pid,
             )
-        foreign = observation.listeners[0]
+        unproven = [(item, why) for item, verdict, why in judged if verdict is Membership.UNKNOWN]
+        if unproven:
+            # E-18/E-19: membership not provable is neither ours nor foreign.
+            item, why = unproven[0]
+            return PortClassification(
+                port=port,
+                port_class=PortClass.OWNER_UNKNOWN,
+                detail=(
+                    f"listening, owner not provable (pid {item.pid}: "
+                    f"{item.command_line!r}): {why}"
+                ),
+                owner_pid=item.pid,
+            )
+        foreign, _, why = judged[0]
         # L2: listen + unmatched owner is FOREIGN_CONFLICT. It is deliberately
         # not "someone else's copy of us" -- the bootstrap has no way to prove
         # that and must not spawn a second instance onto a held port.
@@ -180,7 +341,7 @@ def classify_port(
             port_class=PortClass.FOREIGN_CONFLICT,
             detail=(
                 f"listening, owner does not match expected identity {signature!r} "
-                f"(pid {foreign.pid}: {foreign.command_line!r})"
+                f"(pid {foreign.pid}: {foreign.command_line!r}; {why})"
             ),
             owner_pid=foreign.pid,
         )

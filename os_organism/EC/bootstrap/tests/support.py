@@ -4,13 +4,19 @@ from typing import Any
 
 from os_organism.config.loader import _deep_merge, _hydrate_config
 from os_organism.config.models import RuntimeConfig
-from os_organism.EC.bootstrap.facts import EPOPTIS_PORT_OFFSET, with_derived_keys
+from os_organism.EC.bootstrap.facts import (
+    EPOPTIS_PORT_OFFSET,
+    INSTALLATION_KEY,
+    with_derived_keys,
+)
 from os_organism.EC.bootstrap.observations import (
     CampaignObservations,
     EvidenceObservation,
+    Installation,
     PortObservation,
     PortUsabilityProof,
     ProcessObservation,
+    ReceiptFacts,
 )
 from os_organism.EC.bootstrap.preflight import (
     CheckStatus,
@@ -27,6 +33,12 @@ M2_PORT = 8200
 CADDY_PORT = 8080
 # Derived, never configured (BL-192 AP-8): the Observer pairs with the Os port.
 EPOPTIS_PORT = CADDY_PORT + EPOPTIS_PORT_OFFSET
+
+# The lane every synthetic command line below lives in (BL-205 E-18): owned
+# services resolve inside it. Its Observer runs from machine-local state and
+# is owned through its build receipt (E-19).
+INSTALLATION = Installation(kind="lane", anchor=r"D:\repo", code_root=r"D:\repo")
+EPOPTIS_RECEIPT = ReceiptFacts(lane_root=r"D:\repo")
 
 
 def make_config(**overrides: Any) -> RuntimeConfig:
@@ -66,6 +78,7 @@ def make_context(config: RuntimeConfig | None = None) -> dict[str, Any]:
     context["_repo_root"] = r"D:\repo"
     context["_bundle_root"] = r"D:\repo\os_organism"
     context["_interpreter"] = r"D:\repo\.venv\Scripts\python.exe"
+    context[INSTALLATION_KEY] = INSTALLATION
     return context
 
 
@@ -87,12 +100,24 @@ def failing_preflight(name: str = "caddy_binary") -> PreflightResult:
     )
 
 
-def listening(port: int, command_line: str, *, pid: int = 4242, ancestors: tuple[str, ...] = ()):
+def listening(
+    port: int,
+    command_line: str,
+    *,
+    pid: int = 4242,
+    ancestors: tuple[str, ...] = (),
+    receipt: ReceiptFacts | None = None,
+):
     """A port held by one listener with the given command line."""
     return PortObservation(
         port=port,
         listeners=(
-            ProcessObservation(pid=pid, command_line=command_line, ancestor_command_lines=ancestors),
+            ProcessObservation(
+                pid=pid,
+                command_line=command_line,
+                ancestor_command_lines=ancestors,
+                receipt=receipt,
+            ),
         ),
     )
 
@@ -141,7 +166,7 @@ def all_running_observations() -> CampaignObservations:
             WORKERBEE_PORT: listening(WORKERBEE_PORT, WORKERBEE_CMD, pid=103),
             M2_PORT: listening(M2_PORT, M2_CMD, pid=104),
             CADDY_PORT: listening(CADDY_PORT, CADDY_CMD, pid=105),
-            EPOPTIS_PORT: listening(EPOPTIS_PORT, EPOPTIS_CMD, pid=106),
+            EPOPTIS_PORT: listening(EPOPTIS_PORT, EPOPTIS_CMD, pid=106, receipt=EPOPTIS_RECEIPT),
         },
         evidence={
             name: evidence(name)

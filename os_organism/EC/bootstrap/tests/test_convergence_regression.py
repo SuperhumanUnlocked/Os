@@ -175,6 +175,7 @@ class TestProcessAncestry:
     def _tables(monkeypatch, lines, parents):
         monkeypatch.setattr(probes, "_command_lines", lambda: lines)
         monkeypatch.setattr(probes, "_parent_map", lambda: parents)
+        monkeypatch.setattr(probes, "_executable_map", dict)
 
     def test_the_chain_is_parent_first(self, monkeypatch):
         self._tables(
@@ -186,18 +187,17 @@ class TestProcessAncestry:
         assert observation.command_line == "child"
         assert observation.ancestor_command_lines == ("parent", "grandparent")
 
-    def test_an_unnamed_ancestor_is_dropped_but_does_not_stop_the_walk(
-        self, monkeypatch
-    ):
+    def test_an_unnamed_ancestor_does_not_stop_the_walk(self, monkeypatch):
         # A pid whose command line the table could not read must not truncate
-        # the chain: the signature this walk is looking for may be above it.
+        # the chain. The direct parent keeps its place even unnamed (BL-205
+        # E-18: ownership is proven on the holder or its direct parent only).
         self._tables(
             monkeypatch,
             {10: "child", 11: "", 12: "grandparent"},
             {10: 11, 11: 12},
         )
         observation = probes._process_observation(10)
-        assert observation.ancestor_command_lines == ("grandparent",)
+        assert observation.ancestor_command_lines == ("", "grandparent")
 
     def test_a_parent_cycle_terminates(self, monkeypatch):
         # Windows reuses pids, so a stale table can name a cycle. Terminating is

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import functools
+
 import pytest
 
 from os_organism.EC.bootstrap.facts import fact_for, managed_identities
 from os_organism.EC.bootstrap.observations import PortObservation, ProcessObservation
 from os_organism.EC.bootstrap.ports import owner_signature
-from os_organism.EC.bootstrap.tests.support import make_context
+from os_organism.EC.bootstrap.tests.support import INSTALLATION, make_context
 from os_organism.EC.mainhost_lifecycle.controller import (
     ScopeError,
     decide_mutation,
@@ -30,6 +32,10 @@ pytestmark = pytest.mark.os_organism_proof("ec_bootstrap.start_decision_core.wir
 
 MANAGED = managed_identities()
 STAMP = "2026-09-06T00:00:00+00:00"
+
+# BL-205 E-18: projections judge ownership in the synthetic lane `D:\repo`.
+project_observation = functools.partial(project_observation, installation=INSTALLATION)
+project_scope = functools.partial(project_scope, installation=INSTALLATION)
 
 
 def _acquired(*, reclaimed=False) -> LockOutcome:
@@ -102,7 +108,7 @@ def _port(kind: str, signature: str) -> PortObservation | None:
         "unobserved": None,
         "free": _free(),
         "time_wait": _time_wait(),
-        "expected": _listener("access", signature, pid=51),
+        "expected": _listener("access", rf'"D:\repo\.venv\Scripts\python.exe" {signature}', pid=51),
         "foreign": _listener("access", "C:\\other\\python.exe -m not.us", pid=9),
     }[kind]
 

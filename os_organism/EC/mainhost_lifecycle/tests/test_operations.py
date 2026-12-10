@@ -15,6 +15,8 @@ from os_organism.EC.bootstrap.tests.support import (
     ACCESS_PORT,
     CADDY_PORT,
     EPOPTIS_PORT,
+    EPOPTIS_RECEIPT,
+    INSTALLATION,
     M2_PORT,
     ROUTER_PORT,
     WORKERBEE_PORT,
@@ -52,6 +54,14 @@ def _sig(identity: str) -> str:
     return owner_signature(fact_for(identity), make_context())
 
 
+def _owned_command(signature: str) -> str:
+    """A command line of the synthetic lane `D:\\repo` carrying ``signature``
+    (BL-205 E-18: owned images resolve inside the installation)."""
+    if signature.startswith("-m "):
+        return rf'"D:\repo\.venv\Scripts\python.exe" {signature}'
+    return rf'"D:\repo\bin\{signature}" run'
+
+
 def observations(*, present=(), foreign=(), missing_evidence=()):
     present = set(present)
     foreign = set(foreign)
@@ -62,7 +72,12 @@ def observations(*, present=(), foreign=(), missing_evidence=()):
         if identity in foreign:
             ports[port] = listening(port, r"C:\other\not-us.exe", pid=9)
         elif identity in present:
-            ports[port] = listening(port, _sig(identity), pid=1000 + port)
+            ports[port] = listening(
+                port,
+                _owned_command(_sig(identity)),
+                pid=1000 + port,
+                receipt=EPOPTIS_RECEIPT if identity == "epoptis" else None,
+            )
             if identity not in missing_evidence:
                 ev[identity] = evidence(identity, True)
         else:
@@ -172,6 +187,7 @@ def engine(
         stop_with_command=command_stop or RecordingCommandStop(),
         prove_reuse=reuse or (lambda port, host="127.0.0.1": ResourceProof(port, True, "ok")),
         guard_factory=guard_factory,
+        installation=INSTALLATION,
     )
 
 

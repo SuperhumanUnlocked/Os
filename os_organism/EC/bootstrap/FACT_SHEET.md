@@ -385,7 +385,7 @@ never what they say.
 | Read | Command, limit | Read when | Fails closed as |
 |---|---|---|---|
 | TCP table | `netstat -ano -p TCP`, 30 s | once per observation | every port `unobserved=<reason>` |
-| process table | one `Win32_Process` CIM query via pwsh/powershell, 60 s, cached per process | only when a listener needs an owner | every listener `owner_unknown=<reason>` |
+| process table | one `Win32_Process` CIM query via pwsh/powershell (pid, parent pid, executable, command line), 60 s, cached per process | only when a listener needs an owner | every listener `owner_unknown=<reason>` |
 
 The reason names the failure: the command could not run, gave no answer within
 its limit, exited non-zero, or answered without a readable row.
@@ -811,7 +811,8 @@ answer a different question than the service's own bind.
 |---|---|---|---|
 | `plan(*, preflight, observations, facts=None)` | pure | Generate the campaign plan | `StartPlan` |
 | `run_preflight(*, environment, config, persistence, config_error="", facts=None, spark_warning=None)` | pure | Prerequisite verdict + ENV map | `PreflightResult` |
-| `classify_port(observation, signature, proof=None)` | pure | Classify one port | `PortClassification` |
+| `classify_port(observation, signature, proof=None, *, installation=None)` | pure | Classify one port; ownership judged against `installation` (none → `OWNER_UNKNOWN`) | `PortClassification` |
+| `judge_owner(holder, parent, signature, installation, receipt=None)` | pure | Ownership of one listener: `OWNED` / `FOREIGN` / `UNKNOWN` + why (BL-205 E-18/E-19) | `(Membership, str)` |
 | `owner_signature(fact, context)` | pure | Resolve declared execution identity | `str` |
 | `expected_port(fact, context)` | pure | Resolve declared port | `int` |
 | `resolve_placeholders(template, context)` | pure | Substitute `{dotted.path}` | `str` |
@@ -834,7 +835,9 @@ answer a different question than the service's own bind.
 | `spawn.WindowsTerminalSpawner(script_dir, *, instance_root=None, instance_label="", shell=None, terminal=None, runner=…)` | **impure** | Productive pane seam; `window_name` fixed at construction (default `script_dir`), label (str or callable) resolved once per spawn and only with work | `Spawner` |
 | `internal_failure(exc, *, runtime=None, stage="campaign")` | **impure** | Crash → classified `FAILED(INTERNAL)` | `CampaignReport` |
 | `probes.load_config_safely()` | **impure** | `load_config()` without raising | `(config, error)` |
-| `probes.observe_environment(config, *, interpreter=None)` | **impure** | Filesystem/PATH facts | `EnvironmentObservation` |
+| `probes.observe_environment(config, *, interpreter=None)` | **impure** | Filesystem/PATH facts, incl. this checkout's `installation` | `EnvironmentObservation` |
+| `probes.own_installation(code_root=None)` | **impure** | Release (`release.json` under `releases\`; anchor `<ProdRoot>\releases`) or lane (anchor = code root), junctions resolved | `Installation` |
+| `probes.receipt_facts(executable, receipt_name)` | **impure** | Read-only verdict on the build receipt beside a lane binary: `lane_root` and a fresh sha256 of the running image; never cached | `ReceiptFacts` |
 | `probes.observe_ports(ports)` | **impure** | Listeners + TIME_WAIT, tree-aware; fail-closed: a TCP table (netstat) that cannot run, exits non-zero or has no readable row gives every port `unobserved=<reason>`; a process table (Win32_Process) that fails the same ways gives every listener `owner_unknown=<reason>` | `dict[int, PortObservation]` |
 | `probes.prove_port_usable(port, host="127.0.0.1", *, attempts=3, timeout=0.25)` | **impure** | Bounded bind proof | `PortUsabilityProof` |
 | `probes.probe_startup_evidence(fact, context)` | **impure** | Declared evidence, read-only | `(bool, str)` |
@@ -902,7 +905,11 @@ stop commands below carry the same third argument.
 The lane command verifies the build receipt, so MainHost never builds.
 
 - **Owner signature:** `epoptis-observer.exe`, found through the port's
-  listener like every other service. No PID record is kept. A running Observer
+  listener like every other service. No PID record is kept. A lane's
+  Observer runs from machine-local state, outside the lane: it is owned only
+  when the receipt beside the running binary is readable, names this lane as
+  `lane_root` and carries the sha256 of that binary; anything else is
+  `OWNER_UNKNOWN` (BL-205 E-19). A release Observer follows the release rule. A running Observer
   of this instance (listener owned, `/health` 200) is `ALREADY_RUNNING`: no
   second pane. The evidence probe's plain `urllib` GET satisfies the
   Observer's request gate: exactly one `Host: 127.0.0.1:<port>` (http.client
@@ -950,7 +957,7 @@ The lane command verifies the build receipt, so MainHost never builds.
     exit 4 = nothing to do. Nothing is ever forced in that case.
   - With a verified listener leaf, a leaf still present 3 s after the command
     is forced by the generic `terminate_if_same`, only after the identity
-    recheck and only while that leaf is still the port's listener. A leaf
+    and ownership recheck and only while that leaf is still the port's listener. A leaf
     that no longer listens is reported, not forced.
   - STOPPED needs all three: exit 0 or 4, the listener gone, the port
     exclusive-bind reusable. A leaf forced after exit 5 is gone but **not**
@@ -975,9 +982,9 @@ The lane command verifies the build receipt, so MainHost never builds.
 | Class | Condition | Final? |
 |---|---|---|
 | `UNOBSERVED` | the observation carries `unobserved` (the TCP table could not be read) | yes |
-| `OWNER_UNKNOWN` | a listener carries `owner_unknown` (the process table could not be read) — neither ours nor foreign | yes |
-| `OWNED_BY_EXPECTED` | listener present AND signature matches listener or an ancestor | yes |
-| `FOREIGN_CONFLICT` | listener present, no signature match | yes |
+| `OWNER_UNKNOWN` | a listener carries `owner_unknown` (the process table could not be read), or `judge_owner` = `UNKNOWN` (membership not provable) — neither ours nor foreign | yes |
+| `OWNED_BY_EXPECTED` | listener present AND `judge_owner` = `OWNED` | yes |
+| `FOREIGN_CONFLICT` | listener present, `judge_owner` = `FOREIGN` (no carrier, or a carrier outside the installation) | yes |
 | `TRANSIENT_CANDIDATE` | TIME_WAIT > 0, no listener, no proof | **no** |
 | `FREE` | no listener + no TIME_WAIT, or a candidate with `proof.usable=True` | yes |
 | `TEMPORARILY_UNAVAILABLE` | proof failed, or observation absent | yes |
@@ -987,9 +994,17 @@ as ALIVE + UNVERIFIED: STATUS reports `UNKNOWN` (exit 1), STOP and RESTART
 refuse, and the refusal line carries the failed read's reason. An isolated
 member (`lifecycle.isolated`) is instead left untouched and reported (§9).
 
-Owner match folds path case and slash direction, and walks `command_line` then
-`ancestor_command_lines` — under a uv trampoline the socket owner is the
-grandchild. `TRANSIENT_CANDIDATE` is **not** a decision; acting on it without a
+Ownership (BL-205 E-18) is service identity **and** installation membership,
+proven in one chain. The signature (path case and slash direction folded,
+both package layouts per D-24) must sit on the port holder or its **direct
+parent** — the venv launcher of a base-interpreter child — never further up.
+That carrier's executable or argv0 (junctions resolved) must lie under the
+installation anchor: `<ProdRoot>\releases` for a release (so a sibling
+release of the same ProdRoot is owned), the code root for a lane. A carrier
+outside it is `FOREIGN`; an image that cannot be resolved, a missing
+installation or a failed receipt is `UNKNOWN`. Start, status and stop share
+this judgement; STOP re-proves pid, start time, executable and the parent
+incarnation on live facts right before it ends a process. `TRANSIENT_CANDIDATE` is **not** a decision; acting on it without a
 proof reintroduces the TIME_WAIT race the proof exists to close.
 
 ### Plan actions

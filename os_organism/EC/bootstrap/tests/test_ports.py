@@ -1,9 +1,19 @@
 from __future__ import annotations
 
+import functools
+import hashlib
+import json
+import os
+
 import pytest
 
+from os_organism.EC.bootstrap import probes
 from os_organism.EC.bootstrap.facts import SERVICE_FACTS, fact_for
-from os_organism.EC.bootstrap.observations import PortObservation, ProcessObservation
+from os_organism.EC.bootstrap.observations import (
+    Installation,
+    PortObservation,
+    ProcessObservation,
+)
 from os_organism.EC.bootstrap.ports import (
     PortClass,
     classify_port,
@@ -17,6 +27,7 @@ from os_organism.EC.bootstrap.tests.support import (
     ACCESS_PORT,
     CADDY_CMD,
     CADDY_PORT,
+    INSTALLATION,
     M2_CMD,
     M2_PORT,
     ROUTER_CMD,
@@ -31,6 +42,10 @@ from os_organism.EC.bootstrap.tests.support import (
 )
 
 SIGNATURE = "-m os_organism.M2.service"
+
+# BL-205 E-18: ownership is judged against an installation; every case here
+# runs in the synthetic lane `D:\repo` its command lines live in.
+classify_port = functools.partial(classify_port, installation=INSTALLATION)
 
 
 # ---------------------------------------------------------------------------
@@ -257,3 +272,116 @@ class TestFactResolution:
         assert fact.startup_evidence.target == WORKBENCH_UI
         assert url == f"http://127.0.0.1:{CADDY_PORT}/"
         assert CADDY_CMD  # the live shape this signature was taken from
+
+
+# ---------------------------------------------------------------------------
+# BL-205 E-18/E-19: a service is ours only in our own installation
+# ---------------------------------------------------------------------------
+#
+# Failure mechanism: ownership was a module-name substring anywhere in the
+# chain, so `python -m Gepetto.M2.service` started from a foreign folder held
+# the M2 port as EXPECTED and STOP could end it (WO-4-A look-alike).
+
+RELEASE = Installation(kind="release", anchor=r"D:\P\releases", code_root=r"D:\P\releases\m2b")
+M2_SIG = "-m os_organism.M2.service"
+OBSERVER_SIG = "epoptis-observer.exe"
+RECEIPT_NAME = "epoptis-observer.receipt.json"
+
+
+def _judged(command: str, installation, *, ancestors=(), receipt=None, signature=M2_SIG):
+    observation = listening(M2_PORT, command, pid=4321, ancestors=ancestors, receipt=receipt)
+    return classify_port.func(observation, signature, installation=installation)
+
+
+class TestInstallationMembership:
+    @pytest.mark.parametrize("command", [
+        r'"D:\P\releases\m2b\.venv\Scripts\python.exe" -m os_organism.M2.service',
+        # 7a: M1 started it, from another release of the same ProdRoot (D-24).
+        r'"D:\P\releases\v1.12.0\.venv\Scripts\python.exe" -m Gepetto.M2.service',
+    ], ids=["m2-layout", "m1-layout-same-prodroot"])
+    def test_a_service_of_the_same_installation_is_owned(self, command):
+        assert _judged(command, RELEASE).port_class is PortClass.OWNED_BY_EXPECTED
+
+    @pytest.mark.parametrize(("command", "installation"), [
+        (r'"D:\Q\releases\v1\.venv\Scripts\python.exe" -m os_organism.M2.service', RELEASE),
+        (r'"D:\Os\Dev_Lane2\.venv\Scripts\python.exe" -m os_organism.M2.service', INSTALLATION),
+        (r'"C:\uv\python\python.exe" -m Gepetto.M2.service', RELEASE),
+    ], ids=["other-prodroot", "other-lane", "look-alike-from-a-foreign-folder"])
+    def test_a_service_of_another_installation_is_foreign_and_named(self, command, installation):
+        result = _judged(command, installation)
+        assert result.port_class is PortClass.FOREIGN_CONFLICT
+        assert repr(command) in result.detail  # observed with its command line
+
+    def test_the_signature_must_sit_on_the_holder_or_its_direct_parent(self):
+        result = _judged(
+            r'"C:\uv\python\python.exe" worker.py', RELEASE,
+            ancestors=(r'"C:\other\shim.exe"', r'"D:\P\releases\m2b\.venv\Scripts\python.exe" -m os_organism.M2.service'),
+        )
+        assert result.port_class is PortClass.FOREIGN_CONFLICT
+
+    @pytest.mark.parametrize(("command", "installation"), [
+        ("python -m os_organism.M2.service", RELEASE),
+        (r'"D:\P\releases\m2b\.venv\Scripts\python.exe" -m os_organism.M2.service', None),
+    ], ids=["image-not-resolvable", "no-installation"])
+    def test_membership_that_cannot_be_proven_is_owner_unknown(self, command, installation):
+        assert _judged(command, installation).port_class is PortClass.OWNER_UNKNOWN
+
+    def test_own_installation_tells_a_release_from_a_lane(self, tmp_path):
+        release = tmp_path / "P" / "releases" / "r1"
+        release.mkdir(parents=True)
+        (release / "release.json").write_text("{}", encoding="utf-8")
+        lane = tmp_path / "lane"
+        lane.mkdir()
+        assert probes.own_installation(release).kind == "release"
+        assert probes.own_installation(release).anchor == os.path.realpath(release.parent)
+        assert probes.own_installation(lane) == Installation(
+            kind="lane", anchor=os.path.realpath(lane), code_root=os.path.realpath(lane)
+        )
+
+
+class TestLaneObserverReceipt:
+    """E-19: a lane's Observer runs from machine-local state; only its build
+    receipt (read-only) proves it belongs to this lane."""
+
+    @staticmethod
+    def _lane_observer(tmp_path, receipt: object, *, lane_root: str = ""):
+        lane = tmp_path / "lane"
+        lane.mkdir(exist_ok=True)
+        binary = tmp_path / "machine" / "epoptis-observer" / "0123456789ab" / "bin" / OBSERVER_SIG
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_bytes(b"observer build")
+        digest = hashlib.sha256(b"observer build").hexdigest()
+        target = binary.with_name(RECEIPT_NAME)
+        if receipt == "valid":
+            target.write_text(json.dumps({"lane_root": lane_root or str(lane), "binary_sha256": digest}))
+        elif receipt == "hash-mismatch":
+            target.write_text(json.dumps({"lane_root": str(lane), "binary_sha256": "0" * 64}))
+        elif receipt == "unreadable":
+            target.mkdir()
+        elif receipt == "invalid":
+            target.write_text("{ not json", encoding="utf-8")
+        facts = probes.membership_receipt(str(binary), probes.own_installation(lane))
+        return _judged(
+            rf'"{binary}" run --config x', probes.own_installation(lane),
+            receipt=facts, signature=OBSERVER_SIG,
+        )
+
+    def test_a_receipt_naming_this_lane_and_the_running_binary_owns_it(self, tmp_path):
+        assert self._lane_observer(tmp_path, "valid").port_class is PortClass.OWNED_BY_EXPECTED
+
+    @pytest.mark.parametrize(("receipt", "reason"), [
+        ("missing", "is missing"),
+        ("unreadable", "cannot be read"),
+        ("invalid", "not valid JSON"),
+        ("hash-mismatch", "does not match the running"),
+        ("other-lane", "not this lane"),
+    ])
+    def test_any_other_receipt_is_owner_unknown(self, tmp_path, receipt, reason):
+        other = tmp_path / "other-lane"
+        other.mkdir()
+        result = self._lane_observer(
+            tmp_path, "valid" if receipt == "other-lane" else receipt,
+            lane_root=str(other) if receipt == "other-lane" else "",
+        )
+        assert result.port_class is PortClass.OWNER_UNKNOWN
+        assert reason in result.detail

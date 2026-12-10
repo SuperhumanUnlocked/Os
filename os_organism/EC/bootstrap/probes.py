@@ -10,6 +10,10 @@ measure bindability.
 from __future__ import annotations
 
 import functools
+import hashlib
+import json
+import os
+import re
 import shutil
 import socket
 import subprocess
@@ -28,13 +32,18 @@ from os_organism.config.loader import (
 )
 from os_organism.config.models import RuntimeConfig
 
+from .facts import LANE_RECEIPTS
 from .observations import (
     EnvironmentObservation,
+    ImageFacts,
+    Installation,
     PersistenceDryRun,
     PortObservation,
     PortUsabilityProof,
     ProcessObservation,
+    ReceiptFacts,
 )
+from .ports import argv0
 from .spawn import NO_WINDOW
 
 _MARKER = Path("config") / "runtime.json"
@@ -87,6 +96,7 @@ def observe_environment(
         windows_terminal_present=shutil.which("wt.exe") is not None,
         repo_root=str(bundle_root.parent) if bundle_root else "",
         bundle_root=str(bundle_root) if bundle_root else "",
+        installation=own_installation(),
     )
 
 
@@ -489,6 +499,96 @@ def _tail(text: str) -> str:
     return f" ({lines[-1][:160]})" if lines else ""
 
 
+# ---------------------------------------------------------------------------
+# Installation membership evidence (BL-205 E-18, E-19). Gathered here, at the
+# impure edge, for `ports.judge_owner` to decide on. Shared by the MainHost
+# stop path (`win_process`), so start, status and stop judge the same facts.
+# ---------------------------------------------------------------------------
+
+_SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
+
+
+def _resolved(path: str) -> str:
+    """``path`` with junctions and links followed; "" for a non-absolute one."""
+    if not path or not os.path.isabs(path) or not os.path.splitdrive(path)[0]:
+        return ""
+    try:
+        return os.path.realpath(path)
+    except (OSError, ValueError):
+        return ""
+
+
+def own_installation(code_root: Path | None = None) -> Installation:
+    """The installation of the code running (default) or of ``code_root``.
+
+    A release tree (``release.json`` beside the code) directly under a
+    ``releases`` folder belongs to ``<ProdRoot>\\releases``: it owns what any
+    release of its own ProdRoot started (7a). Anything else is a lane: its
+    own root. The same distinction the Observer contract makes.
+    """
+    root = Path(os.path.realpath(code_root if code_root is not None else _code_root()))
+    if (root / RELEASE_MANIFEST_NAME).is_file() and root.parent.name.casefold() == "releases":
+        return Installation(kind="release", anchor=str(root.parent), code_root=str(root))
+    return Installation(kind="lane", anchor=str(root), code_root=str(root))
+
+
+def image_facts(executable: str, command_line: str) -> ImageFacts:
+    """The resolved image and argv0 of one observed process."""
+    return ImageFacts(executable=_resolved(executable), argv0=_resolved(argv0(command_line)))
+
+
+def receipt_facts(executable: str, receipt_name: str) -> ReceiptFacts:
+    """Read the build receipt beside the observed binary ``executable``.
+
+    Read only, never cached: the hash is of the running process's own file.
+    Any fault is a `problem`, which `judge_owner` turns into UNKNOWN.
+    """
+    binary = _resolved(executable)
+    if not binary:
+        return ReceiptFacts(problem="the observed process's executable could not be read")
+    receipt = Path(binary).with_name(receipt_name)
+    try:
+        raw = receipt.read_bytes()
+    except FileNotFoundError:
+        return ReceiptFacts(problem=f"{receipt} is missing")
+    except OSError as exc:
+        return ReceiptFacts(problem=f"{receipt} cannot be read: {type(exc).__name__}: {exc}")
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        return ReceiptFacts(problem=f"{receipt} is not valid JSON: {exc}")
+    lane_root = data.get("lane_root") if isinstance(data, dict) else None
+    expected = data.get("binary_sha256") if isinstance(data, dict) else None
+    if not isinstance(lane_root, str) or not lane_root.strip():
+        return ReceiptFacts(problem=f"{receipt} has no lane_root")
+    if not isinstance(expected, str) or not _SHA256_HEX.fullmatch(expected):
+        return ReceiptFacts(problem=f"{receipt} has no valid binary_sha256")
+    digest = hashlib.sha256()
+    try:
+        with open(binary, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError as exc:
+        return ReceiptFacts(problem=f"{binary} cannot be hashed: {type(exc).__name__}: {exc}")
+    resolved_lane = _resolved(lane_root) or lane_root
+    if digest.hexdigest() != expected.lower():
+        return ReceiptFacts(
+            lane_root=resolved_lane,
+            problem=f"{receipt} binary_sha256 does not match the running {binary}",
+        )
+    return ReceiptFacts(lane_root=resolved_lane)
+
+
+def membership_receipt(executable: str, installation: Installation) -> ReceiptFacts | None:
+    """The receipt evidence ``judge_owner`` needs for this image, if any: only
+    a lane's binaries named in `LANE_RECEIPTS` are proven by a receipt."""
+    if installation.kind != "lane" or not executable:
+        return None
+    image = Path(executable).name.casefold()
+    name = next((value for key, value in LANE_RECEIPTS.items() if key.casefold() == image), "")
+    return receipt_facts(executable, name) if name else None
+
+
 def _process_observation(pid: int, *, owner_unknown: str = "") -> ProcessObservation:
     """The listener `pid` with its ancestry, or with `owner_unknown` and no
     command line when the process table could not be read."""
@@ -496,24 +596,38 @@ def _process_observation(pid: int, *, owner_unknown: str = "") -> ProcessObserva
         return ProcessObservation(pid=pid, command_line="", owner_unknown=owner_unknown)
     command_lines = _command_lines()
     parents = _parent_map()
+    executables = _executable_map()
     chain: list[str] = []
     seen: set[int] = set()
-    current = parents.get(pid, 0)
+    parent = parents.get(pid, 0)
+    current = parent
     while current and current not in seen:
         seen.add(current)
         chain.append(command_lines.get(current, ""))
         current = parents.get(current, 0)
+    # The direct parent keeps its place even with an empty line: ownership is
+    # proven on the port holder or its direct parent only (`ports.judge_owner`).
+    ancestors = tuple(chain[:1]) + tuple(line for line in chain[1:] if line)
+    command_line = command_lines.get(pid, "")
+    executable = executables.get(pid, "")
     return ProcessObservation(
         pid=pid,
-        command_line=command_lines.get(pid, ""),
-        ancestor_command_lines=tuple(line for line in chain if line),
+        command_line=command_line,
+        ancestor_command_lines=ancestors,
+        image=image_facts(executable, command_line),
+        parent_image=(
+            image_facts(executables.get(parent, ""), command_lines.get(parent, ""))
+            if parent else None
+        ),
+        receipt=membership_receipt(executable, own_installation()),
     )
 
 
 @functools.lru_cache(maxsize=1)
-def _process_table() -> tuple[dict[int, str], dict[int, int], str]:
-    """One CIM query for every process: command line, parent pid, and the
-    reason the query failed ("" when it answered).
+def _process_table() -> tuple[dict[int, str], dict[int, int], str, dict[int, str]]:
+    """One CIM query for every process: command line, parent pid, the reason
+    the query failed ("" when it answered), and the executable path ("" where
+    the OS does not report one; BL-205 E-18 ownership reads it).
 
     The failure is returned, not raised, because the answer is cached for the
     process: an exception would re-run the query for every listener. It fails
@@ -530,15 +644,17 @@ def _process_table() -> tuple[dict[int, str], dict[int, int], str]:
     # managed port into a FOREIGN_CONFLICT.
     script = (
         "Get-CimInstance Win32_Process | "
-        "ForEach-Object { '{0}\t{1}\t{2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }"
+        "ForEach-Object { '{0}\t{1}\t{2}\t{3}' -f "
+        "$_.ProcessId, $_.ParentProcessId, $_.ExecutablePath, $_.CommandLine }"
     )
     command_lines: dict[int, str] = {}
     parents: dict[int, int] = {}
+    executables: dict[int, str] = {}
     shell = next((found for name in _PROCESS_SHELLS if (found := shutil.which(name))), None)
     if shell is None:
         return command_lines, parents, (
             "the process table (Win32_Process) could not be run: no pwsh or powershell found"
-        )
+        ), executables
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             [shell, "-NoProfile", "-NonInteractive", "-Command", script],
@@ -548,31 +664,36 @@ def _process_table() -> tuple[dict[int, str], dict[int, int], str]:
     except subprocess.TimeoutExpired:
         return command_lines, parents, (
             "the process table (Win32_Process) gave no answer within 60 s"
-        )
+        ), executables
     except (OSError, subprocess.SubprocessError) as exc:
         return command_lines, parents, (
             f"the process table (Win32_Process) could not be run: {type(exc).__name__}: {exc}"
-        )
+        ), executables
     if completed.returncode != 0:
         return command_lines, parents, (
             f"the process table (Win32_Process) exited {completed.returncode}"
             + _tail(completed.stderr or completed.stdout)
-        )
+        ), executables
     for line in completed.stdout.splitlines():
         pid_text, _, rest = line.partition("\t")
-        parent_text, _, cmdline = rest.partition("\t")
+        parent_text, _, rest = rest.partition("\t")
+        # The command line is the last column: it is the only one that may
+        # itself contain a tab.
+        executable, _, cmdline = rest.partition("\t")
         if not pid_text.strip().isdigit():
             continue
         pid = int(pid_text.strip())
         command_lines[pid] = cmdline.strip()
+        if executable.strip():
+            executables[pid] = executable.strip()
         if parent_text.strip().isdigit():
             parents[pid] = int(parent_text.strip())
     if not command_lines:
         return command_lines, parents, (
             "the process table (Win32_Process) answered without a readable row"
             + _tail(completed.stderr or completed.stdout)
-        )
-    return command_lines, parents, ""
+        ), executables
+    return command_lines, parents, "", executables
 
 
 def _command_lines() -> dict[int, str]:
@@ -586,3 +707,7 @@ def _parent_map() -> dict[int, int]:
 def _process_table_failure() -> str:
     """Why the process table could not be read, or "" when it was."""
     return _process_table()[2]
+
+
+def _executable_map() -> dict[int, str]:
+    return _process_table()[3]
