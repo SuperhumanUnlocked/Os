@@ -3461,6 +3461,7 @@
     "os_organism/EC/mainhost_lifecycle/tests/test_inventory.py",
     "os_organism/EC/mainhost_lifecycle/tests/test_operations.py",
     "os_organism/EC/mainhost_lifecycle/tests/test_win_process.py",
+    "os_organism/EC/mainhost_lifecycle/tests/test_win_process_windows.py",
     "os_organism/EC/profiles/tests/test_provisioning.py"
    ]
   },
@@ -3583,7 +3584,8 @@
     "os_organism/EC/bootstrap/tests/test_preflight.py",
     "os_organism/EC/bootstrap/tests/test_smoke_polish.py",
     "os_organism/EC/mainhost_lifecycle/tests/test_controller.py",
-    "os_organism/EC/mainhost_lifecycle/tests/test_operations.py"
+    "os_organism/EC/mainhost_lifecycle/tests/test_operations.py",
+    "os_organism/EC/mainhost_lifecycle/tests/test_win_process.py"
    ]
   },
   "os_organism/EC/bootstrap/planning.py": {
@@ -3650,10 +3652,13 @@
    "tests": [
     "os_organism/EC/bootstrap/tests/test_convergence_regression.py",
     "os_organism/EC/bootstrap/tests/test_main.py",
+    "os_organism/EC/bootstrap/tests/test_ports.py",
     "os_organism/EC/bootstrap/tests/test_preflight.py",
     "os_organism/EC/bootstrap/tests/test_real_observation.py",
     "os_organism/EC/bootstrap/tests/test_release_stop.py",
-    "os_organism/EC/bootstrap/tests/test_spawn.py"
+    "os_organism/EC/bootstrap/tests/test_spawn.py",
+    "os_organism/EC/mainhost_lifecycle/tests/test_operations.py",
+    "os_organism/EC/mainhost_lifecycle/tests/test_win_process_windows.py"
    ]
   },
   "os_organism/EC/bootstrap/report.py": {

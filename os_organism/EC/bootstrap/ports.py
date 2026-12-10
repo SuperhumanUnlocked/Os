@@ -38,6 +38,7 @@ from .observations import (
     PortUsabilityProof,
     ProcessObservation,
     ReceiptFacts,
+    argv0,
 )
 
 
@@ -137,17 +138,6 @@ def installation_from(context: Mapping[str, Any]) -> Installation | None:
     """The bootstrap's own installation carried in the resolution context."""
     value = context.get(INSTALLATION_KEY)
     return value if isinstance(value, Installation) else None
-
-
-def argv0(command_line: str) -> str:
-    """The first token of a Windows command line, if it is an absolute path."""
-    text = command_line.strip()
-    if text.startswith('"'):
-        token = text[1:].partition('"')[0]
-    else:
-        token = text.split(maxsplit=1)[0] if text else ""
-    drive, _ = ntpath.splitdrive(token)
-    return token if drive and ntpath.isabs(token) else ""
 
 
 def _path_key(path: str) -> str:

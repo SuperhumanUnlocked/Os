@@ -42,8 +42,8 @@ from .observations import (
     PortUsabilityProof,
     ProcessObservation,
     ReceiptFacts,
+    argv0,
 )
-from .ports import argv0
 from .spawn import NO_WINDOW
 
 _MARKER = Path("config") / "runtime.json"

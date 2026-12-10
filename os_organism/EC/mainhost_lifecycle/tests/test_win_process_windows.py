@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import functools
 import os
 import shutil
 import socket
@@ -14,9 +15,11 @@ from pathlib import Path
 import psutil
 import pytest
 
+from os_organism.EC.bootstrap import probes
 from os_organism.EC.mainhost_lifecycle import win_process
 from os_organism.EC.mainhost_lifecycle.win_process import (
     DiscoveryVerdict,
+    StopHooks,
     StopKind,
     TerminateStatus,
     discover_leaf,
@@ -25,6 +28,16 @@ from os_organism.EC.mainhost_lifecycle.win_process import (
     stop_leaf,
     terminate_if_same,
 )
+
+# BL-205 E-18/E-19: the measured processes run this lane's interpreter, so
+# they are judged against this lane with the evidence MainHostOperations wires.
+_OWN = {
+    "installation": probes.own_installation(),
+    "hooks": StopHooks(image_of=probes.image_facts, receipt_of=probes.membership_receipt),
+}
+discover_leaf = functools.partial(discover_leaf, **_OWN)
+stop_leaf = functools.partial(stop_leaf, **_OWN)
+terminate_if_same = functools.partial(terminate_if_same, **_OWN)
 
 WINDOWS_ONLY = pytest.mark.skipif(
     sys.platform != "win32", reason="measured Windows leaf control"

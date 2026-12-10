@@ -1004,7 +1004,11 @@ release of the same ProdRoot is owned), the code root for a lane. A carrier
 outside it is `FOREIGN`; an image that cannot be resolved, a missing
 installation or a failed receipt is `UNKNOWN`. Start, status and stop share
 this judgement; STOP re-proves pid, start time, executable and the parent
-incarnation on live facts right before it ends a process. `TRANSIENT_CANDIDATE` is **not** a decision; acting on it without a
+incarnation on live facts right before it ends a process. Its evidence
+(resolved images, the lane Observer's receipt) reaches `win_process` through
+`StopHooks.image_of` / `receipt_of`, which `MainHostOperations` fills from
+`probes.image_facts` / `probes.membership_receipt`; left empty, images are
+judged on their unresolved text and a lane Observer is never owned. `TRANSIENT_CANDIDATE` is **not** a decision; acting on it without a
 proof reintroduces the TIME_WAIT race the proof exists to close.
 
 ### Plan actions

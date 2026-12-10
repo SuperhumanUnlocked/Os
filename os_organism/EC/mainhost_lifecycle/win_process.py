@@ -24,19 +24,17 @@ from typing import Any
 import psutil
 
 from os_organism.EC.bootstrap.facts import ServiceFact, resolve_placeholders
-from os_organism.EC.bootstrap.observations import Installation
 from os_organism.EC.bootstrap.ports import (
+    ImageFacts,
+    Installation,
     Membership,
     OwnerLink,
+    ReceiptFacts,
+    argv0,
     installation_from,
     judge_owner,
 )
 from os_organism.EC.bootstrap.ports import owner_signature as declared_owner_signature
-from os_organism.EC.bootstrap.probes import (
-    image_facts,
-    membership_receipt,
-    own_installation,
-)
 from os_organism.EC.bootstrap.spawn import resolve_shell
 
 from .guard import process_is_live
@@ -221,7 +219,14 @@ class StopResult:
 
 @dataclass(frozen=True, slots=True)
 class StopHooks:
-    """Optional test seams. Production callers leave this empty."""
+    """Seams. Tests fake the process reads; production leaves those empty.
+
+    ``image_of`` and ``receipt_of`` are the ownership evidence (BL-205 E-18,
+    E-19): `MainHostOperations` fills them from `bootstrap.probes`
+    (`image_facts`, `membership_receipt`). Left empty, images are judged on
+    their unresolved text and no receipt exists, so a lane Observer is never
+    owned.
+    """
 
     list_listeners: Callable[[int], tuple[int, ...]] | None = None
     read_snapshot: Callable[[int], ProcessIncarnation | None] | None = None
@@ -231,6 +236,8 @@ class StopHooks:
     prove_reuse: Callable[[int, str], ResourceProof] | None = None
     is_live: Callable[[int], bool] | None = None
     run_command: Callable[[tuple[str, ...], float], tuple[int | None, str]] | None = None
+    image_of: Callable[[str, str], ImageFacts] | None = None
+    receipt_of: Callable[[str, Installation], ReceiptFacts | None] | None = None
     sleep: Callable[[float], None] = time.sleep
 
 
@@ -277,28 +284,39 @@ def judge_incarnation(
     ancestry: Sequence[ProcessIncarnation] = (),
     *,
     installation: Installation | None = None,
+    hooks: StopHooks | None = None,
 ) -> tuple[Membership, str]:
     """Is this port holder the installation's service? (BL-205 E-18, E-19)
 
     The same decision `classify_port` makes for start and status
-    (`ports.judge_owner`), on facts read here: the holder and its direct parent
-    only (the venv launcher), with resolved images, plus the build receipt
-    beside a lane Observer's binary. Either package spelling of a module
-    signature matches (D-24).
+    (`ports.judge_owner`): the holder and its direct parent only (the venv
+    launcher), with the images and the lane Observer's build receipt that
+    ``hooks`` supplies. No installation proves nothing (UNKNOWN). Either
+    package spelling of a module signature matches (D-24).
     """
-    owned_by = installation if installation is not None else own_installation()
+    hooks = hooks or StopHooks()
+    image_of = hooks.image_of or _text_image
     parent = ancestry[0] if ancestry and ancestry[0].pid == incarnation.parent_pid else None
     holder = OwnerLink(
         incarnation.command_line,
-        image_facts(incarnation.executable, incarnation.command_line),
+        image_of(incarnation.executable, incarnation.command_line),
     )
     parent_link = (
-        OwnerLink(parent.command_line, image_facts(parent.executable, parent.command_line))
+        OwnerLink(parent.command_line, image_of(parent.executable, parent.command_line))
         if parent is not None else None
     )
-    return judge_owner(
-        holder, parent_link, signature, owned_by,
-        membership_receipt(incarnation.executable, owned_by),
+    receipt = (
+        hooks.receipt_of(incarnation.executable, installation)
+        if hooks.receipt_of is not None and installation is not None else None
+    )
+    return judge_owner(holder, parent_link, signature, installation, receipt)
+
+
+def _text_image(executable: str, command_line: str) -> ImageFacts:
+    """Image facts as reported, unresolved (no evidence hook supplied)."""
+    return ImageFacts(
+        executable=argv0(f'"{executable}"') if executable else "",
+        argv0=argv0(command_line),
     )
 
 
@@ -308,9 +326,12 @@ def signature_matches(
     ancestry: Sequence[ProcessIncarnation] = (),
     *,
     installation: Installation | None = None,
+    hooks: StopHooks | None = None,
 ) -> bool:
     """True only when `judge_incarnation` proves ownership (OWNED)."""
-    verdict, _ = judge_incarnation(incarnation, signature, ancestry, installation=installation)
+    verdict, _ = judge_incarnation(
+        incarnation, signature, ancestry, installation=installation, hooks=hooks
+    )
     return verdict is Membership.OWNED
 
 
@@ -487,10 +508,9 @@ def discover_leaf(
     """Locate the resource-owning leaf for ``port`` + declared owner signature.
 
     A listener is EXPECTED only when `judge_incarnation` proves it belongs to
-    ``installation`` (default: this code's own); not provable is UNVERIFIED.
+    ``installation``; not provable (no installation included) is UNVERIFIED.
     """
     hooks = hooks or StopHooks()
-    installation = installation if installation is not None else own_installation()
     if not _is_windows():
         return LeafDiscovery(
             DiscoveryVerdict.INDETERMINATE,
@@ -558,7 +578,9 @@ def discover_leaf(
     unproven: list[tuple[ProcessIncarnation, str]] = []
     for snap in snapshots:
         ancestry = _walk_ancestry(snap, read_snapshot)
-        verdict, why = judge_incarnation(snap, owner_signature, ancestry, installation=installation)
+        verdict, why = judge_incarnation(
+            snap, owner_signature, ancestry, installation=installation, hooks=hooks
+        )
         if verdict is Membership.OWNED:
             matched.append((snap, ancestry))
         elif verdict is Membership.UNKNOWN:
@@ -698,7 +720,9 @@ def prove_incarnation(
         if live_parent is None or not same_incarnation(parent, live_parent):
             return None
         chain = (live_parent,)
-    if not signature_matches(live, owner_signature, chain, installation=installation):
+    if not signature_matches(
+        live, owner_signature, chain, installation=installation, hooks=hooks
+    ):
         return None
     return live
 
@@ -939,7 +963,6 @@ def stop_leaf(
 ) -> StopResult:
     """Graceful CTRL_BREAK, bounded same-incarnation force, reuse, pane retire."""
     hooks = hooks or StopHooks()
-    installation = installation if installation is not None else own_installation()
     sleep = hooks.sleep
     prove_reuse = hooks.prove_reuse or (
         lambda p, h: prove_resource_reusable(p, h, attempts=3, timeout=0.15)
@@ -1182,7 +1205,6 @@ def stop_with_command(
     before the command runs.
     """
     hooks = hooks or StopHooks()
-    installation = installation if installation is not None else own_installation()
     sleep = hooks.sleep
     run_command = hooks.run_command or run_stop_command
     list_listeners = hooks.list_listeners or _list_listener_pids

@@ -35,7 +35,12 @@ from os_organism.EC.mainhost_lifecycle.operations import (
     MainHostOperations,
     _default_start_campaign,
 )
-from os_organism.EC.mainhost_lifecycle.win_process import ResourceProof, StopKind, StopResult
+from os_organism.EC.mainhost_lifecycle.win_process import (
+    ResourceProof,
+    StopHooks,
+    StopKind,
+    StopResult,
+)
 
 pytestmark = pytest.mark.os_organism_proof("ec_bootstrap.start_decision_core.wiring")
 
@@ -738,3 +743,17 @@ class TestIsolatedRestart:
             assert result.exit_class is ExitClass.DEGRADED
             assert result.cause == operations_mod.ISOLATED_NOT_STOPPED
             assert any(i in warning for warning in result.warnings for i in ISOLATED)
+
+
+def test_stop_judges_ownership_with_this_machines_evidence(tmp_path):
+    """BL-205 E-18/E-19: STOP's ownership evidence (resolved images, the lane
+    Observer's receipt) comes from `bootstrap.probes`; without it a lane
+    Observer is never owned. Test seams the caller supplies are kept."""
+    from os_organism.EC.bootstrap import probes
+
+    hooks = engine(tmp_path)._stop_hooks()
+    assert hooks.image_of is probes.image_facts
+    assert hooks.receipt_of is probes.membership_receipt
+    seam = StopHooks(is_live=lambda pid: True)
+    kept = MainHostOperations(stop_hooks=seam)._stop_hooks()
+    assert kept.is_live is seam.is_live and kept.image_of is probes.image_facts

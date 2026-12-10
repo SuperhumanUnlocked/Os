@@ -13,6 +13,7 @@ therefore walks the chain rather than trusting one PID.
 
 from __future__ import annotations
 
+import ntpath
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -51,6 +52,17 @@ class ImageFacts:
 
     executable: str = ""
     argv0: str = ""
+
+
+def argv0(command_line: str) -> str:
+    """The first token of a Windows command line, if it is an absolute path."""
+    text = command_line.strip()
+    if text.startswith('"'):
+        token = text[1:].partition('"')[0]
+    else:
+        token = text.split(maxsplit=1)[0] if text else ""
+    drive, _ = ntpath.splitdrive(token)
+    return token if drive and ntpath.isabs(token) else ""
 
 
 @dataclass(frozen=True, slots=True)

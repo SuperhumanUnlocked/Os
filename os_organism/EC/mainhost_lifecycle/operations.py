@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -393,6 +393,19 @@ class MainHostOperations:
 
         return own_installation()
 
+    def _stop_hooks(self) -> StopHooks:
+        """The stop seams plus this machine's ownership evidence (BL-205 E-18/E-19)."""
+        hooks = self.stop_hooks or StopHooks()
+        if hooks.image_of is not None and hooks.receipt_of is not None:
+            return hooks
+        from os_organism.EC.bootstrap.probes import image_facts, membership_receipt
+
+        return replace(
+            hooks,
+            image_of=hooks.image_of or image_facts,
+            receipt_of=hooks.receipt_of or membership_receipt,
+        )
+
     def run(
         self,
         verb: LifecycleVerb | str,
@@ -704,14 +717,14 @@ class MainHostOperations:
                     port,
                     signature,
                     command,
-                    hooks=self.stop_hooks,
+                    hooks=self._stop_hooks(),
                     installation=self._installation(),
                 )
             else:
                 result = self.stop_leaf(
                     port,
                     signature,
-                    hooks=self.stop_hooks,
+                    hooks=self._stop_hooks(),
                     installation=self._installation(),
                 )
             state, cause = _stop_state(result)
