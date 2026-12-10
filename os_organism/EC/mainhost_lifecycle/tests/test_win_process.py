@@ -47,9 +47,9 @@ pytestmark = pytest.mark.os_organism_proof("ec_bootstrap.start_decision_core.wir
 PORT = 59999
 SIG = "-m uvicorn disposable.app:app"
 
-# BL-205 E-18: every synthetic chain below lives in the lane `C:\venv` (the
-# launcher's image, the leaf's argv0); ownership is judged against it.
-INSTALLATION = Installation(kind="lane", anchor=r"C:\venv", code_root=r"C:\venv")
+# BL-205 E-18/E-21: every synthetic chain below lives in the lane `C:\lane`:
+# the launcher's real image is its venv interpreter, a known lane image.
+INSTALLATION = Installation(kind="lane", anchor=r"C:\lane", code_root=r"C:\lane")
 discover_leaf = functools.partial(discover_leaf, installation=INSTALLATION)
 prove_incarnation = functools.partial(prove_incarnation, installation=INSTALLATION)
 signature_matches = functools.partial(signature_matches, installation=INSTALLATION)
@@ -81,13 +81,13 @@ def _inc(
 LEAF = _inc(
     30,
     r"C:\Python\python.exe",
-    r"C:\venv\Scripts\python.exe -m uvicorn disposable.app:app --port 59999",
+    r"C:\lane\.venv\Scripts\python.exe -m uvicorn disposable.app:app --port 59999",
     parent=20,
 )
 LAUNCHER = _inc(
     20,
-    r"C:\venv\Scripts\python.exe",
-    r"C:\venv\Scripts\python.exe -m uvicorn disposable.app:app --port 59999",
+    r"C:\lane\.venv\Scripts\python.exe",
+    r"C:\lane\.venv\Scripts\python.exe -m uvicorn disposable.app:app --port 59999",
     parent=10,
 )
 PWSH = _inc(10, r"C:\Program Files\PowerShell\7\pwsh.exe", "pwsh -File pane.ps1", parent=5)
@@ -521,10 +521,12 @@ class TestStopCommand:
 @pytest.mark.parametrize("package", ["os_organism", "Gepetto"])
 def test_signature_matches_a_module_of_either_package_layout(package):
     """D-24 (BL-205): stop and adoption accept a service a release of either layout started."""
-    leaf = _inc(31, r"C:\Python\python.exe", rf"C:\venv\Scripts\python.exe -m {package}.M2.service", parent=20)
-    assert signature_matches(leaf, "-m os_organism.M2.service")
-    assert not signature_matches(leaf, "-m os_organism.EC.workerbee.http_adapter")
-    assert not signature_matches(leaf, "")
+    command = rf"C:\lane\.venv\Scripts\python.exe -m {package}.M2.service"
+    leaf = _inc(31, r"C:\Python\python.exe", command, parent=20)
+    launcher = _inc(20, r"C:\lane\.venv\Scripts\python.exe", command, parent=10)
+    assert signature_matches(leaf, "-m os_organism.M2.service", (launcher,))
+    assert not signature_matches(leaf, "-m os_organism.EC.workerbee.http_adapter", (launcher,))
+    assert not signature_matches(leaf, "", (launcher,))
 
 
 # --- BL-205 E-18/E-19: STOP ends only what this installation owns ------------
@@ -545,12 +547,12 @@ LOOK_ALIKE_LEAF = _inc(
 # The module sits two links above the holder: never proof for the holder.
 FAR_CARRIER = _inc(20, r"C:\Python\python.exe", r"C:\Python\python.exe shim.py", parent=10)
 FAR_LEAF = _inc(30, r"C:\Python\python.exe", r"C:\Python\python.exe worker.py", parent=20)
-FAR_TOP = _inc(10, r"C:\venv\Scripts\python.exe", rf"C:\venv\Scripts\python.exe {SIG}", parent=5)
+FAR_TOP = _inc(10, r"C:\lane\.venv\Scripts\python.exe", rf"C:\lane\.venv\Scripts\python.exe {SIG}", parent=5)
 
 
 class TestInstallationStop:
     @pytest.mark.parametrize(("processes", "why"), [
-        ({5: WT, 10: PWSH, 20: LOOK_ALIKE_LAUNCHER, 30: LOOK_ALIKE_LEAF}, "outside"),
+        ({5: WT, 10: PWSH, 20: LOOK_ALIKE_LAUNCHER, 30: LOOK_ALIKE_LEAF}, "not a known image"),
         ({5: WT, 10: FAR_TOP, 20: FAR_CARRIER, 30: FAR_LEAF}, "direct parent"),
     ], ids=["look-alike-from-a-foreign-folder", "carrier-not-in-the-holders-chain"])
     def test_stop_refuses_a_process_it_does_not_own(self, processes, why):
@@ -591,3 +593,29 @@ class TestInstallationStop:
     def test_the_unchanged_owned_leaf_is_still_proven(self):
         hooks = _hooks(_owned_tree(), (30,))
         assert prove_incarnation(LEAF, owner_signature=SIG, ancestry=(LAUNCHER, PWSH), hooks=hooks) == LEAF
+
+
+class TestRealExecutableStop:
+    """BL-205 E-21 on the stop path: the real executable at a known place,
+    the parent only with a proven relation; otherwise stop refuses."""
+
+    @pytest.mark.parametrize("processes", [
+        # argv0 names the lane interpreter, but no process really runs it.
+        {5: WT, 10: PWSH,
+         20: _inc(20, r"C:\other\python.exe", LAUNCHER.command_line, parent=10),
+         30: _inc(30, r"C:\Python\python.exe", LEAF.command_line, parent=20)},
+        # The "parent" pid names a process started after the holder: a reused pid.
+        {5: WT, 10: PWSH, 20: dataclasses.replace(LAUNCHER, create_time="200.0"), 30: LEAF},
+        # The interpreter lies in the lane, but not at its known place.
+        {5: WT, 10: PWSH,
+         20: _inc(20, r"C:\lane\tools\python.exe", LAUNCHER.command_line, parent=10),
+         30: LEAF},
+    ], ids=["argv0-inside-real-exe-outside", "parent-relation-broken", "not-a-known-place"])
+    def test_stop_refuses_without_a_known_real_image_in_a_proven_chain(self, processes):
+        hooks = _hooks(processes, (30,))
+        discovery = discover_leaf(PORT, SIG, hooks=hooks)
+        assert discovery.verdict is DiscoveryVerdict.FOREIGN
+        result = stop_leaf(PORT, SIG, hooks=hooks)
+        assert result.kind is StopKind.REFUSED
+        assert result.force_result is None
+        assert hooks.is_live(30)

@@ -42,7 +42,6 @@ from .observations import (
     PortUsabilityProof,
     ProcessObservation,
     ReceiptFacts,
-    argv0,
 )
 from .spawn import NO_WINDOW
 
@@ -532,9 +531,22 @@ def own_installation(code_root: Path | None = None) -> Installation:
     return Installation(kind="lane", anchor=str(root), code_root=str(root))
 
 
-def image_facts(executable: str, command_line: str) -> ImageFacts:
-    """The resolved image and argv0 of one observed process."""
-    return ImageFacts(executable=_resolved(executable), argv0=_resolved(argv0(command_line)))
+def image_facts(executable: str) -> ImageFacts:
+    """The real image of one observed process (BL-205 E-21): its resolved path
+    and the materialized release holding it, if any. Never the command line."""
+    resolved = _resolved(executable)
+    return ImageFacts(executable=resolved, release=_materialized_release(resolved))
+
+
+def _materialized_release(path: str) -> str:
+    """The release tree holding ``path``: an ancestor with ``release.json``
+    directly under a ``releases`` folder; "" when there is none."""
+    if not path:
+        return ""
+    for parent in Path(path).parents:
+        if parent.parent.name.casefold() == "releases" and (parent / RELEASE_MANIFEST_NAME).is_file():
+            return str(parent)
+    return ""
 
 
 def receipt_facts(executable: str, receipt_name: str) -> ReceiptFacts:
@@ -597,6 +609,7 @@ def _process_observation(pid: int, *, owner_unknown: str = "") -> ProcessObserva
     command_lines = _command_lines()
     parents = _parent_map()
     executables = _executable_map()
+    started = _creation_map()
     chain: list[str] = []
     seen: set[int] = set()
     parent = parents.get(pid, 0)
@@ -610,24 +623,28 @@ def _process_observation(pid: int, *, owner_unknown: str = "") -> ProcessObserva
     ancestors = tuple(chain[:1]) + tuple(line for line in chain[1:] if line)
     command_line = command_lines.get(pid, "")
     executable = executables.get(pid, "")
+    # E-21: the parent is evidence only while the relation is proven -- it
+    # started no later than the holder (Windows reuses pids; a parent pid whose
+    # process is younger than its "child" names someone else).
+    linked = bool(parent) and 0 < started.get(parent, 0) <= started.get(pid, 0)
     return ProcessObservation(
         pid=pid,
         command_line=command_line,
         ancestor_command_lines=ancestors,
-        image=image_facts(executable, command_line),
-        parent_image=(
-            image_facts(executables.get(parent, ""), command_lines.get(parent, ""))
-            if parent else None
-        ),
+        image=image_facts(executable),
+        parent_image=image_facts(executables.get(parent, "")) if linked else None,
         receipt=membership_receipt(executable, own_installation()),
     )
 
 
 @functools.lru_cache(maxsize=1)
-def _process_table() -> tuple[dict[int, str], dict[int, int], str, dict[int, str]]:
+def _process_table() -> tuple[
+    dict[int, str], dict[int, int], str, dict[int, str], dict[int, int]
+]:
     """One CIM query for every process: command line, parent pid, the reason
-    the query failed ("" when it answered), and the executable path ("" where
-    the OS does not report one; BL-205 E-18 ownership reads it).
+    the query failed ("" when it answered), the executable path ("" where the
+    OS does not report one) and the creation time as FILETIME (absent where
+    unreported); BL-205 E-18/E-21 ownership reads the last two.
 
     The failure is returned, not raised, because the answer is cached for the
     process: an exception would re-run the query for every listener. It fails
@@ -644,17 +661,20 @@ def _process_table() -> tuple[dict[int, str], dict[int, int], str, dict[int, str
     # managed port into a FOREIGN_CONFLICT.
     script = (
         "Get-CimInstance Win32_Process | "
-        "ForEach-Object { '{0}\t{1}\t{2}\t{3}' -f "
-        "$_.ProcessId, $_.ParentProcessId, $_.ExecutablePath, $_.CommandLine }"
+        "ForEach-Object { '{0}\t{1}\t{2}\t{3}\t{4}' -f "
+        "$_.ProcessId, $_.ParentProcessId, "
+        "$(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { '' }), "
+        "$_.ExecutablePath, $_.CommandLine }"
     )
     command_lines: dict[int, str] = {}
     parents: dict[int, int] = {}
     executables: dict[int, str] = {}
+    creations: dict[int, int] = {}
     shell = next((found for name in _PROCESS_SHELLS if (found := shutil.which(name))), None)
     if shell is None:
         return command_lines, parents, (
             "the process table (Win32_Process) could not be run: no pwsh or powershell found"
-        ), executables
+        ), executables, creations
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             [shell, "-NoProfile", "-NonInteractive", "-Command", script],
@@ -664,19 +684,20 @@ def _process_table() -> tuple[dict[int, str], dict[int, int], str, dict[int, str
     except subprocess.TimeoutExpired:
         return command_lines, parents, (
             "the process table (Win32_Process) gave no answer within 60 s"
-        ), executables
+        ), executables, creations
     except (OSError, subprocess.SubprocessError) as exc:
         return command_lines, parents, (
             f"the process table (Win32_Process) could not be run: {type(exc).__name__}: {exc}"
-        ), executables
+        ), executables, creations
     if completed.returncode != 0:
         return command_lines, parents, (
             f"the process table (Win32_Process) exited {completed.returncode}"
             + _tail(completed.stderr or completed.stdout)
-        ), executables
+        ), executables, creations
     for line in completed.stdout.splitlines():
         pid_text, _, rest = line.partition("\t")
         parent_text, _, rest = rest.partition("\t")
+        created_text, _, rest = rest.partition("\t")
         # The command line is the last column: it is the only one that may
         # itself contain a tab.
         executable, _, cmdline = rest.partition("\t")
@@ -686,14 +707,16 @@ def _process_table() -> tuple[dict[int, str], dict[int, int], str, dict[int, str
         command_lines[pid] = cmdline.strip()
         if executable.strip():
             executables[pid] = executable.strip()
+        if created_text.strip().isdigit():
+            creations[pid] = int(created_text.strip())
         if parent_text.strip().isdigit():
             parents[pid] = int(parent_text.strip())
     if not command_lines:
         return command_lines, parents, (
             "the process table (Win32_Process) answered without a readable row"
             + _tail(completed.stderr or completed.stdout)
-        ), executables
-    return command_lines, parents, "", executables
+        ), executables, creations
+    return command_lines, parents, "", executables, creations
 
 
 def _command_lines() -> dict[int, str]:
@@ -711,3 +734,7 @@ def _process_table_failure() -> str:
 
 def _executable_map() -> dict[int, str]:
     return _process_table()[3]
+
+
+def _creation_map() -> dict[int, int]:
+    return _process_table()[4]

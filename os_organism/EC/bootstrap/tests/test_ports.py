@@ -10,6 +10,7 @@ import pytest
 from os_organism.EC.bootstrap import probes
 from os_organism.EC.bootstrap.facts import SERVICE_FACTS, fact_for
 from os_organism.EC.bootstrap.observations import (
+    ImageFacts,
     Installation,
     PortObservation,
     ProcessObservation,
@@ -35,6 +36,7 @@ from os_organism.EC.bootstrap.tests.support import (
     WORKERBEE_CMD,
     WORKERBEE_PORT,
     free,
+    image_from,
     listening,
     make_context,
     proof,
@@ -108,7 +110,7 @@ class TestPortClasses:
     def test_listeners_outrank_timewait(self):
         observation = PortObservation(
             port=M2_PORT,
-            listeners=(ProcessObservation(pid=5, command_line=M2_CMD),),
+            listeners=(ProcessObservation(pid=5, command_line=M2_CMD, image=image_from(M2_CMD)),),
             time_wait=4,
         )
         assert classify_port(observation, SIGNATURE).port_class is PortClass.OWNED_BY_EXPECTED
@@ -203,7 +205,7 @@ class TestOwnerMatching:
             port=M2_PORT,
             listeners=(
                 ProcessObservation(pid=1, command_line="foreign"),
-                ProcessObservation(pid=2, command_line=M2_CMD),
+                ProcessObservation(pid=2, command_line=M2_CMD, image=image_from(M2_CMD)),
             ),
         )
         result = classify_port(observation, SIGNATURE)
@@ -385,3 +387,79 @@ class TestLaneObserverReceipt:
         )
         assert result.port_class is PortClass.OWNER_UNKNOWN
         assert reason in result.detail
+
+
+class TestRealExecutableMembership:
+    """BL-205 E-21: membership is the real executable at a known place of a
+    materialized release (or of the lane), never argv0, never "somewhere below
+    the anchor"; the parent counts only with a proven relation."""
+
+    M2_IN_RELEASE = r'"D:\P\releases\m2b\.venv\Scripts\python.exe" -m os_organism.M2.service'
+
+    @pytest.mark.parametrize(("executable", "release"), [
+        (r"C:\uv\python\python.exe", ""),
+        (r"D:\P\releases\m2b\tools\python.exe", r"D:\P\releases\m2b"),
+        (r"D:\P\releases\python.exe", ""),
+        (r"D:\P\releases\m2b\.venv\Scripts\python.exe", ""),
+        (r"D:\P\releases\m2b\.venv\Scripts\python.exe", r"D:\Q\releases\m2b"),
+    ], ids=[
+        "argv0-inside-real-exe-outside",
+        "under-releases-not-a-known-place",
+        "directly-under-releases",
+        "release-not-materialized",
+        "materialized-in-another-prodroot",
+    ])
+    def test_only_a_known_image_of_a_materialized_release_is_owned(self, executable, release):
+        image = ImageFacts(executable=executable, release=release)
+        result = _judged_image(self.M2_IN_RELEASE, RELEASE, image=image)
+        assert result.port_class is PortClass.FOREIGN_CONFLICT
+        assert executable in result.detail
+
+    @pytest.mark.parametrize(("signature", "relative"), [
+        ("-m os_organism.M2.service", r".venv\Scripts\python.exe"),
+        ("caddy.exe", r"os_organism\EC\caddy\runtime\caddy.exe"),
+        ("caddy.exe", r"Gepetto\EC\caddy\runtime\caddy.exe"),
+        ("epoptis-observer.exe", r"os_organism\Epoptis\observer\bin\epoptis-observer.exe"),
+    ])
+    def test_each_known_image_of_a_materialized_release_is_owned(self, signature, relative):
+        executable = rf"D:\P\releases\v1.12.0\{relative}"
+        image = ImageFacts(executable=executable, release=r"D:\P\releases\v1.12.0")
+        command = rf'"{executable}" {signature if signature.startswith("-m") else "run"}'
+        result = _judged_image(command, RELEASE, image=image, signature=signature)
+        assert result.port_class is PortClass.OWNED_BY_EXPECTED
+
+    def test_a_binary_signature_is_not_owned_through_the_interpreter(self):
+        image = ImageFacts(executable=r"D:\P\releases\m2b\.venv\Scripts\python.exe", release=r"D:\P\releases\m2b")
+        result = _judged_image(r'"D:\P\releases\m2b\.venv\Scripts\python.exe" fake\caddy.exe',
+                               RELEASE, image=image, signature="caddy.exe")
+        assert result.port_class is PortClass.FOREIGN_CONFLICT
+
+    @pytest.mark.parametrize(("parent_image", "expected"), [
+        (ImageFacts(executable=r"D:\P\releases\m2b\.venv\Scripts\python.exe", release=r"D:\P\releases\m2b"),
+         PortClass.OWNED_BY_EXPECTED),
+        (None, PortClass.FOREIGN_CONFLICT),
+    ], ids=["relation-proven", "relation-broken"])
+    def test_the_venv_child_is_owned_only_through_its_proven_launcher(self, parent_image, expected):
+        observation = listening(
+            M2_PORT, self.M2_IN_RELEASE, pid=4321, ancestors=(self.M2_IN_RELEASE,),
+            image=ImageFacts(executable=r"C:\uv\python\python.exe"), parent_image=parent_image,
+        )
+        assert classify_port.func(observation, M2_SIG, installation=RELEASE).port_class is expected
+
+    def test_materialized_release_is_read_from_the_tree(self, tmp_path):
+        release = tmp_path / "P" / "releases" / "m2b"
+        (release / ".venv" / "Scripts").mkdir(parents=True)
+        (release / ".venv" / "Scripts" / "python.exe").write_bytes(b"")
+        bare = tmp_path / "P" / "releases" / "bare" / ".venv" / "Scripts"
+        bare.mkdir(parents=True)
+        (bare / "python.exe").write_bytes(b"")
+        (release / "release.json").write_text("{}", encoding="utf-8")
+        found = probes.image_facts(str(release / ".venv" / "Scripts" / "python.exe"))
+        assert found.release == os.path.realpath(release)
+        assert probes.image_facts(str(bare / "python.exe")).release == ""
+        assert probes.image_facts("python.exe") == ImageFacts()
+
+
+def _judged_image(command, installation, *, image, signature=M2_SIG):
+    observation = listening(M2_PORT, command, pid=4321, image=image)
+    return classify_port.func(observation, signature, installation=installation)

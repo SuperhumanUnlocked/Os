@@ -64,7 +64,9 @@ def _owned_command(signature: str) -> str:
     (BL-205 E-18: owned images resolve inside the installation)."""
     if signature.startswith("-m "):
         return rf'"D:\repo\.venv\Scripts\python.exe" {signature}'
-    return rf'"D:\repo\bin\{signature}" run'
+    if signature == "caddy.exe":  # E-21: its known tree place
+        return r'"D:\repo\os_organism\EC\caddy\runtime\caddy.exe" run'
+    return rf'"D:\repo\bin\{signature}" run'  # the Observer: owned by receipt
 
 
 def observations(*, present=(), foreign=(), missing_evidence=()):

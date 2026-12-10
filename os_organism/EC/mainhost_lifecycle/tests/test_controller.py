@@ -7,7 +7,11 @@ import pytest
 from os_organism.EC.bootstrap.facts import fact_for, managed_identities
 from os_organism.EC.bootstrap.observations import PortObservation, ProcessObservation
 from os_organism.EC.bootstrap.ports import owner_signature
-from os_organism.EC.bootstrap.tests.support import INSTALLATION, make_context
+from os_organism.EC.bootstrap.tests.support import (
+    INSTALLATION,
+    image_from,
+    make_context,
+)
 from os_organism.EC.mainhost_lifecycle.controller import (
     ScopeError,
     decide_mutation,
@@ -61,7 +65,7 @@ def _unknown() -> LockOutcome:
 def _listener(identity: str, command: str, pid: int = 77) -> PortObservation:
     return PortObservation(
         port=8100,
-        listeners=(ProcessObservation(pid=pid, command_line=command),),
+        listeners=(ProcessObservation(pid=pid, command_line=command, image=image_from(command)),),
     )
 
 

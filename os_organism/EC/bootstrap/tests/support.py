@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ntpath
 from typing import Any
 
 from os_organism.config.loader import _deep_merge, _hydrate_config
@@ -12,6 +13,7 @@ from os_organism.EC.bootstrap.facts import (
 from os_organism.EC.bootstrap.observations import (
     CampaignObservations,
     EvidenceObservation,
+    ImageFacts,
     Installation,
     PortObservation,
     PortUsabilityProof,
@@ -107,8 +109,20 @@ def listening(
     pid: int = 4242,
     ancestors: tuple[str, ...] = (),
     receipt: ReceiptFacts | None = None,
+    image: ImageFacts | None | str = "derived",
+    parent_image: ImageFacts | None | str = "derived",
 ):
-    """A port held by one listener with the given command line."""
+    """A port held by one listener with the given command line.
+
+    BL-205 E-21 judges the real executable. The model here: unless given,
+    a process's real executable is the absolute first token of its command
+    line (and its release the `releases\\<tag>` tree that path names), and the
+    first ancestor is its proven direct parent.
+    """
+    if image == "derived":
+        image = image_from(command_line)
+    if parent_image == "derived":
+        parent_image = image_from(ancestors[0]) if ancestors else None
     return PortObservation(
         port=port,
         listeners=(
@@ -116,10 +130,26 @@ def listening(
                 pid=pid,
                 command_line=command_line,
                 ancestor_command_lines=ancestors,
+                image=image,
+                parent_image=parent_image,
                 receipt=receipt,
             ),
         ),
     )
+
+
+def image_from(command_line: str) -> ImageFacts | None:
+    """The modelled real image of a synthetic command line (see `listening`)."""
+    text = command_line.strip()
+    token = text[1:].partition('"')[0] if text.startswith('"') else (text.split() or [""])[0]
+    if not ntpath.splitdrive(token)[0] or not ntpath.isabs(token):
+        return None
+    parts = token.split("\\")
+    lowered = [part.casefold() for part in parts]
+    release = ""
+    if "releases" in lowered and lowered.index("releases") + 2 < len(parts):
+        release = "\\".join(parts[: lowered.index("releases") + 2])
+    return ImageFacts(executable=token, release=release)
 
 
 def free(port: int) -> PortObservation:

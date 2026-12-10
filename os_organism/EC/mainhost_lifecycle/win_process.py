@@ -11,6 +11,7 @@ venv launcher and the inner Python leaf can share argv.
 
 from __future__ import annotations
 
+import ntpath
 import socket
 import subprocess
 import sys
@@ -30,7 +31,6 @@ from os_organism.EC.bootstrap.ports import (
     Membership,
     OwnerLink,
     ReceiptFacts,
-    argv0,
     installation_from,
     judge_owner,
 )
@@ -224,8 +224,8 @@ class StopHooks:
     ``image_of`` and ``receipt_of`` are the ownership evidence (BL-205 E-18,
     E-19): `MainHostOperations` fills them from `bootstrap.probes`
     (`image_facts`, `membership_receipt`). Left empty, images are judged on
-    their unresolved text and no receipt exists, so a lane Observer is never
-    owned.
+    their unresolved real path in no materialized release (a release owns
+    nothing) and no receipt exists (a lane Observer is never owned).
     """
 
     list_listeners: Callable[[int], tuple[int, ...]] | None = None
@@ -236,7 +236,7 @@ class StopHooks:
     prove_reuse: Callable[[int, str], ResourceProof] | None = None
     is_live: Callable[[int], bool] | None = None
     run_command: Callable[[tuple[str, ...], float], tuple[int | None, str]] | None = None
-    image_of: Callable[[str, str], ImageFacts] | None = None
+    image_of: Callable[[str], ImageFacts] | None = None
     receipt_of: Callable[[str, Installation], ReceiptFacts | None] | None = None
     sleep: Callable[[float], None] = time.sleep
 
@@ -290,19 +290,18 @@ def judge_incarnation(
 
     The same decision `classify_port` makes for start and status
     (`ports.judge_owner`): the holder and its direct parent only (the venv
-    launcher), with the images and the lane Observer's build receipt that
-    ``hooks`` supplies. No installation proves nothing (UNKNOWN). Either
-    package spelling of a module signature matches (D-24).
+    launcher), with the real images and the lane Observer's build receipt that
+    ``hooks`` supplies. The parent counts only while the relation is proven
+    (its pid is the holder's parent pid and it started no later, E-21). No
+    installation proves nothing (UNKNOWN). Either package spelling of a module
+    signature matches (D-24).
     """
     hooks = hooks or StopHooks()
     image_of = hooks.image_of or _text_image
-    parent = ancestry[0] if ancestry and ancestry[0].pid == incarnation.parent_pid else None
-    holder = OwnerLink(
-        incarnation.command_line,
-        image_of(incarnation.executable, incarnation.command_line),
-    )
+    parent = ancestry[0] if ancestry and _is_parent(ancestry[0], incarnation) else None
+    holder = OwnerLink(incarnation.command_line, image_of(incarnation.executable))
     parent_link = (
-        OwnerLink(parent.command_line, image_of(parent.executable, parent.command_line))
+        OwnerLink(parent.command_line, image_of(parent.executable))
         if parent is not None else None
     )
     receipt = (
@@ -312,12 +311,20 @@ def judge_incarnation(
     return judge_owner(holder, parent_link, signature, installation, receipt)
 
 
-def _text_image(executable: str, command_line: str) -> ImageFacts:
-    """Image facts as reported, unresolved (no evidence hook supplied)."""
-    return ImageFacts(
-        executable=argv0(f'"{executable}"') if executable else "",
-        argv0=argv0(command_line),
-    )
+def _text_image(executable: str) -> ImageFacts:
+    """The real image as reported, unresolved, in no release (no hook)."""
+    absolute = bool(executable) and ntpath.isabs(executable) and bool(ntpath.splitdrive(executable)[0])
+    return ImageFacts(executable=executable if absolute else "")
+
+
+def _is_parent(parent: ProcessIncarnation, child: ProcessIncarnation) -> bool:
+    """The parent relation, proven (E-21): pid link plus start order."""
+    if parent.pid != child.parent_pid or parent.pid <= 0:
+        return False
+    try:
+        return 0 < float(parent.create_time) <= float(child.create_time)
+    except ValueError:
+        return False
 
 
 def signature_matches(

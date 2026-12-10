@@ -385,7 +385,7 @@ never what they say.
 | Read | Command, limit | Read when | Fails closed as |
 |---|---|---|---|
 | TCP table | `netstat -ano -p TCP`, 30 s | once per observation | every port `unobserved=<reason>` |
-| process table | one `Win32_Process` CIM query via pwsh/powershell (pid, parent pid, executable, command line), 60 s, cached per process | only when a listener needs an owner | every listener `owner_unknown=<reason>` |
+| process table | one `Win32_Process` CIM query via pwsh/powershell (pid, parent pid, creation time, executable, command line), 60 s, cached per process | only when a listener needs an owner | every listener `owner_unknown=<reason>` |
 
 The reason names the failure: the command could not run, gave no answer within
 its limit, exited non-zero, or answered without a readable row.
@@ -837,6 +837,7 @@ answer a different question than the service's own bind.
 | `probes.load_config_safely()` | **impure** | `load_config()` without raising | `(config, error)` |
 | `probes.observe_environment(config, *, interpreter=None)` | **impure** | Filesystem/PATH facts, incl. this checkout's `installation` | `EnvironmentObservation` |
 | `probes.own_installation(code_root=None)` | **impure** | Release (`release.json` under `releases\`; anchor `<ProdRoot>\releases`) or lane (anchor = code root), junctions resolved | `Installation` |
+| `probes.image_facts(executable)` | **impure** | The real image (junctions resolved) and the materialized release holding it (`release.json`, directly under `releases\`); never the command line (E-21) | `ImageFacts` |
 | `probes.receipt_facts(executable, receipt_name)` | **impure** | Read-only verdict on the build receipt beside a lane binary: `lane_root` and a fresh sha256 of the running image; never cached | `ReceiptFacts` |
 | `probes.observe_ports(ports)` | **impure** | Listeners + TIME_WAIT, tree-aware; fail-closed: a TCP table (netstat) that cannot run, exits non-zero or has no readable row gives every port `unobserved=<reason>`; a process table (Win32_Process) that fails the same ways gives every listener `owner_unknown=<reason>` | `dict[int, PortObservation]` |
 | `probes.prove_port_usable(port, host="127.0.0.1", *, attempts=3, timeout=0.25)` | **impure** | Bounded bind proof | `PortUsabilityProof` |
@@ -998,17 +999,28 @@ Ownership (BL-205 E-18) is service identity **and** installation membership,
 proven in one chain. The signature (path case and slash direction folded,
 both package layouts per D-24) must sit on the port holder or its **direct
 parent** — the venv launcher of a base-interpreter child — never further up.
-That carrier's executable or argv0 (junctions resolved) must lie under the
-installation anchor: `<ProdRoot>\releases` for a release (so a sibling
-release of the same ProdRoot is owned), the code root for a lane. A carrier
-outside it is `FOREIGN`; an image that cannot be resolved, a missing
-installation or a failed receipt is `UNKNOWN`. Start, status and stop share
-this judgement; STOP re-proves pid, start time, executable and the parent
-incarnation on live facts right before it ends a process. Its evidence
-(resolved images, the lane Observer's receipt) reaches `win_process` through
-`StopHooks.image_of` / `receipt_of`, which `MainHostOperations` fills from
-`probes.image_facts` / `probes.membership_receipt`; left empty, images are
-judged on their unresolved text and a lane Observer is never owned. `TRANSIENT_CANDIDATE` is **not** a decision; acting on it without a
+The parent counts only with a **proven relation**: its pid is the holder's
+parent pid and it started no later than the holder (CIM `CreationDate` for
+start/status, psutil create time for stop); a younger "parent" is a reused
+pid and proves nothing. Membership (E-21) rests on that carrier's **real
+executable** (CIM `ExecutablePath` / psutil `exe()`, junctions resolved) —
+never on argv0 — being a **known image** of this installation:
+`<tree>\.venv\Scripts\python.exe` for a module or script signature,
+`<tree>\<package>\EC\caddy\runtime\caddy.exe` for Caddy and
+`<tree>\<package>\Epoptis\observer\bin\epoptis-observer.exe` for the
+Observer (`facts.KNOWN_IMAGES`, both package layouts per D-24). `<tree>` is a
+**materialized release** (`release.json` in it, directly under
+`<ProdRoot>\releases`, so a sibling release of the same ProdRoot is owned)
+for a release, the code root for a lane. Any other path — also one merely
+below `releases\` or the lane — is `FOREIGN`; an unreadable executable, an
+unproven parent relation without another carrier, a missing installation or
+a failed receipt is `UNKNOWN`. Start, status and stop share this judgement;
+STOP re-proves pid, start time, executable and the parent incarnation on live
+facts right before it ends a process. Its evidence (real images with their
+materialized release, the lane Observer's receipt) reaches `win_process`
+through `StopHooks.image_of` / `receipt_of`, which `MainHostOperations` fills
+from `probes.image_facts` / `probes.membership_receipt`; left empty, images
+carry no release (a release owns nothing) and a lane Observer is never owned. `TRANSIENT_CANDIDATE` is **not** a decision; acting on it without a
 proof reintroduces the TIME_WAIT race the proof exists to close.
 
 ### Plan actions

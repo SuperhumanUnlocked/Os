@@ -144,6 +144,14 @@ class TestProcessTable:
     def test_parents_resolve(self):
         assert probes._parent_map().get(os.getpid())
 
+    @WINDOWS_ONLY
+    def test_creation_times_and_executables_resolve(self):
+        """BL-205 E-21 reads both columns from the one live query."""
+        started = probes._creation_map()
+        assert started.get(os.getpid(), 0) > 0
+        assert started[os.getpid()] >= started.get(probes._parent_map()[os.getpid()], 0) > 0
+        assert probes._executable_map().get(os.getpid(), "").lower().endswith("python.exe")
+
     def test_the_query_separates_columns_with_a_real_tab(self):
         """A literal backtick-t would never split, which is the defect."""
         source = probes._process_table.__wrapped__.__code__.co_consts
@@ -172,10 +180,29 @@ class TestProcessAncestry:
     """
 
     @staticmethod
-    def _tables(monkeypatch, lines, parents):
+    def _tables(monkeypatch, lines, parents, executables=None, started=None):
         monkeypatch.setattr(probes, "_command_lines", lambda: lines)
         monkeypatch.setattr(probes, "_parent_map", lambda: parents)
-        monkeypatch.setattr(probes, "_executable_map", dict)
+        monkeypatch.setattr(probes, "_executable_map", lambda: executables or {})
+        monkeypatch.setattr(probes, "_creation_map", lambda: started or {})
+
+    @pytest.mark.parametrize(("started", "linked"), [
+        ({10: 200, 11: 100}, True),
+        ({10: 200, 11: 200}, True),
+        ({10: 100, 11: 200}, False),  # a younger "parent": a reused pid
+        ({10: 200}, False),           # parent start unknown
+        ({}, False),
+    ], ids=["older", "same-tick", "younger-reused-pid", "parent-unknown", "none"])
+    def test_the_parent_is_evidence_only_with_a_proven_relation(self, monkeypatch, started, linked):
+        """BL-205 E-21: holder -> direct parent is proven by pid link plus start
+        order; otherwise the parent's image is withheld and proves nothing."""
+        self._tables(
+            monkeypatch, {10: "child", 11: "launcher"}, {10: 11},
+            {10: r"C:\base\python.exe", 11: r"C:\lane\.venv\Scripts\python.exe"}, started,
+        )
+        observation = probes._process_observation(10)
+        assert (observation.parent_image is not None) is linked
+        assert observation.ancestor_command_lines == ("launcher",)
 
     def test_the_chain_is_parent_first(self, monkeypatch):
         self._tables(

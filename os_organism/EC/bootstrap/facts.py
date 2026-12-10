@@ -368,6 +368,20 @@ LANE_RECEIPTS: Mapping[str, str] = MappingProxyType(
 )
 
 
+# BL-205 E-21: an owned process runs one of these images, relative to a
+# materialized release (`<ProdRoot>\releases\<tag>`) or to a lane root, in
+# either package layout (D-24). A module signature (`-m ...`) runs the tree's
+# own venv interpreter; an image signature its binary at its tree place. The
+# real executable path decides, never the command line.
+VENV_INTERPRETER = r".venv\Scripts\python.exe"
+KNOWN_IMAGES: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    "caddy.exe": tuple(rf"{package}\EC\caddy\runtime\caddy.exe" for package in ("os_organism", "Gepetto")),
+    "epoptis-observer.exe": tuple(
+        rf"{package}\Epoptis\observer\bin\epoptis-observer.exe" for package in ("os_organism", "Gepetto")
+    ),
+})
+
+
 def with_derived_keys(context: Mapping[str, Any]) -> dict[str, Any]:
     """``context`` plus the derived `_epoptis` keys. Pure; reads nothing.
 

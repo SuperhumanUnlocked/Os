@@ -13,7 +13,6 @@ therefore walks the chain rather than trusting one PID.
 
 from __future__ import annotations
 
-import ntpath
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -23,8 +22,8 @@ from types import MappingProxyType
 class Installation:
     """The installation whose services a bootstrap owns (BL-205 E-18).
 
-    `kind` is `release` or `lane`. `anchor` is the directory every owned
-    process image must resolve inside: `<ProdRoot>\\releases` for a release
+    `kind` is `release` or `lane`. `anchor` is where owned images live
+    (E-21: a known image of a materialized release below it, or of the lane): `<ProdRoot>\\releases` for a release
     (so a release owns what another release of the same ProdRoot started), the
     lane root for a lane. `code_root` is the bootstrap's own tree. All three
     are resolved paths (junctions followed); `probes.own_installation` builds
@@ -44,25 +43,18 @@ class Installation:
 
 @dataclass(frozen=True, slots=True)
 class ImageFacts:
-    """What one process runs, resolved by the observer (junctions followed).
+    """What one process runs, as the OS reports it (BL-205 E-21).
 
-    `executable` is the image the OS reports, `argv0` the first command-line
-    token when it is an absolute path; "" when unreadable or not absolute.
+    `executable` is the process's real image path (`Win32_Process.
+    ExecutablePath` / psutil `exe()`), resolved (junctions followed); "" when
+    unreadable. Never the command line's argv0: that text is whatever the
+    starter chose. `release` is the materialized release directory holding
+    that image (`release.json` in it, directly under a `releases` folder),
+    resolved; "" when the image lies in none.
     """
 
     executable: str = ""
-    argv0: str = ""
-
-
-def argv0(command_line: str) -> str:
-    """The first token of a Windows command line, if it is an absolute path."""
-    text = command_line.strip()
-    if text.startswith('"'):
-        token = text[1:].partition('"')[0]
-    else:
-        token = text.split(maxsplit=1)[0] if text else ""
-    drive, _ = ntpath.splitdrive(token)
-    return token if drive and ntpath.isabs(token) else ""
+    release: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,15 +83,16 @@ class ProcessObservation:
     when it was). Such a process has no command line and no ancestry: its
     owner is unknown -- never "foreign" and never "ours" (F191-12).
 
-    `image` and `parent_image` are the resolved images of the process and its
+    `image` and `parent_image` are the real images of the process and its
     direct parent; `receipt` is the build receipt beside the process's binary
     where one decides membership (a lane's Observer). Ownership needs them
-    (BL-205 E-18/E-19, `ports.judge_owner`): the process carrying the service's
-    signature must be the port holder or its direct parent, and its image must
-    resolve inside this installation. The first entry of
-    `ancestor_command_lines` is therefore always the direct parent's line, even
-    when that line is empty. An observation built without image facts (a
-    synthetic one) is judged on the argv0 text of its command lines.
+    (BL-205 E-18/E-19/E-21, `ports.judge_owner`): the process carrying the
+    service's signature must be the port holder or its direct parent, and its
+    real executable must be a known place of this installation. The first entry
+    of `ancestor_command_lines` is therefore always the direct parent's line,
+    even when that line is empty. `parent_image` is set only when the parent
+    relation is proven (the parent started no later than the holder); without
+    it, and in an observation built without image facts, nothing is proven.
     """
 
     pid: int

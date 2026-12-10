@@ -26,7 +26,9 @@ from typing import Any
 
 from .facts import (
     INSTALLATION_KEY,
+    KNOWN_IMAGES,
     LANE_RECEIPTS,
+    VENV_INTERPRETER,
     LaunchKind,
     ServiceFact,
     resolve_placeholders,
@@ -38,7 +40,6 @@ from .observations import (
     PortUsabilityProof,
     ProcessObservation,
     ReceiptFacts,
-    argv0,
 )
 
 
@@ -144,19 +145,36 @@ def _path_key(path: str) -> str:
     return ntpath.normcase(ntpath.normpath(path))
 
 
-def path_inside(path: str, anchor: str) -> bool:
-    """True if ``path`` is ``anchor`` or lies below it (no OS access: both are
-    expected resolved already; `..` is folded, case and slashes too)."""
-    if not path or not anchor:
-        return False
-    inner, outer = _path_key(path), _path_key(anchor).rstrip("\\")
-    return inner == outer or inner.startswith(outer + "\\")
+def known_images(signature: str) -> tuple[str, ...]:
+    """The tree-relative images that may run ``signature`` (BL-205 E-21).
+
+    A signature naming a known binary (Caddy, the Observer) runs that binary
+    at its tree place; any other executable name runs nowhere known; a module
+    (`-m ...`) or a script runs the tree's own venv interpreter.
+    """
+    name = ntpath.basename(signature.strip()).casefold()
+    known = next((paths for key, paths in KNOWN_IMAGES.items() if key.casefold() == name), None)
+    if known is not None:
+        return known
+    if name.endswith(".exe") and not signature.strip().startswith("-m "):
+        return ()
+    return (VENV_INTERPRETER,)
 
 
-def _image_of(link: OwnerLink) -> ImageFacts:
-    # A synthetic observation carries no resolved image: its argv0 text stands
-    # in (normalised, not resolved). The live observers always resolve.
-    return link.image if link.image is not None else ImageFacts(argv0=argv0(link.command_line))
+def _known_place(image: ImageFacts, signature: str, installation: Installation) -> str:
+    """The tree whose known image ``image`` is, or "" (pure; E-21)."""
+    if not image.executable:
+        return ""
+    if installation.kind == "release":
+        tree = image.release
+        if not tree or _path_key(ntpath.dirname(tree)) != _path_key(installation.anchor):
+            return ""
+    else:
+        tree = installation.code_root
+    target = _path_key(image.executable)
+    return tree if any(
+        target == _path_key(ntpath.join(tree, relative)) for relative in known_images(signature)
+    ) else ""
 
 
 def judge_owner(
@@ -171,11 +189,14 @@ def judge_owner(
     Identity, membership and the port holder are proven in one chain: the
     process carrying the declared signature (either package spelling, D-24)
     must be the holder or its direct parent (the venv launcher of the base
-    interpreter), and that process's executable or argv0 must resolve inside
-    the installation's anchor. A lane's Observer binary lives outside the lane
-    (machine-local), so for a lane its membership is the build receipt beside
-    the observed binary instead -- never the path, never the name alone.
-    Pure: the observer resolved every path and read the receipt.
+    interpreter; passed only when the observer proved the relation), and that
+    process's real executable must be a known image of this installation
+    (E-21): `<ProdRoot>\\releases\\<tag>\\` of a materialized release, or the
+    lane root, plus `known_images(signature)`. Never argv0, never a path that
+    merely lies below the anchor. A lane's Observer binary lives outside the
+    lane (machine-local), so for a lane its membership is the build receipt
+    beside the observed binary instead (E-19). Missing evidence is UNKNOWN.
+    Pure: the observer read every path and the receipt.
     """
     if installation is None:
         return Membership.UNKNOWN, "the bootstrap's own installation is unknown"
@@ -214,19 +235,20 @@ def judge_owner(
 
     seen: list[str] = []
     for link in carriers:
-        image = _image_of(link)
-        for path in (image.executable, image.argv0):
-            if not path:
-                continue
-            if path_inside(path, installation.anchor):
-                return Membership.OWNED, f"{path} lies inside {installation.anchor}"
-            seen.append(path)
+        image = link.image or ImageFacts()
+        tree = _known_place(image, signature, installation)
+        if tree:
+            return Membership.OWNED, f"runs {image.executable}, a known image of {tree}"
+        if image.executable:
+            seen.append(image.executable)
     if seen:
         return Membership.FOREIGN, (
-            f"carries {signature!r} but runs {seen[0]}, outside {installation.anchor}"
+            f"carries {signature!r} but runs {seen[0]}, not a known image of "
+            f"{installation.anchor}"
         )
     return Membership.UNKNOWN, (
-        f"the image of the process carrying {signature!r} could not be read"
+        f"the real executable of the process carrying {signature!r} (or its proven "
+        "parent relation) could not be read"
     )
 
 
