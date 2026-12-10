@@ -14,7 +14,6 @@
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/ec_handoff.py",
-    "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
     "os_organism/E3/assessment/execution.py",
     "os_organism/E3/assessment/inspect_adapter.py",
     "os_organism/E3/assessment/instruments/coding/items.py",
@@ -177,7 +176,6 @@
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/ec_handoff.py",
-    "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
     "os_organism/E3/assessment/execution.py",
     "os_organism/E3/assessment/inspect_adapter.py",
     "os_organism/E3/assessment/instruments/coding/items.py",
@@ -384,7 +382,6 @@
   },
   "os_organism/E3/assessment/catalog_engine.py": {
    "production": [
-    "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
     "os_organism/E3/assessment/execution.py",
     "os_organism/E3/assessment/inspect_adapter.py",
     "os_organism/E3/assessment/inventory.py",
@@ -420,7 +417,6 @@
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/ec_handoff.py",
-    "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
     "os_organism/E3/assessment/execution.py",
     "os_organism/E3/assessment/inspect_adapter.py",
     "os_organism/E3/assessment/instruments/coding/items.py",
@@ -515,7 +511,6 @@
     "os_organism/E3/assessment/__init__.py",
     "os_organism/E3/assessment/catalog_engine.py",
     "os_organism/E3/assessment/context_sweep.py",
-    "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
     "os_organism/E3/assessment/inspect_adapter.py",
     "os_organism/E3/assessment/instruments/pretest/engine.py",
     "os_organism/E3/assessment/instruments/sandbox/harness.py",
@@ -541,7 +536,6 @@
   "os_organism/E3/assessment/inspect_adapter.py": {
    "production": [
     "os_organism/E3/assessment/catalog_engine.py",
-    "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
     "os_organism/E3/assessment/execution.py",
     "os_organism/E3/assessment/instruments/pretest/engine.py",
     "os_organism/E3/assessment/instruments/tool_use/solver.py"
@@ -2270,7 +2264,6 @@
    "production": [
     "os_organism/E3/assessment/__init__.py",
     "os_organism/E3/assessment/context_sweep.py",
-    "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
     "os_organism/E3/assessment/inspect_adapter.py",
     "os_organism/E3/assessment/instruments/governance/scenarios.py",
     "os_organism/E3/assessment/instruments/governance/verdict.py",
@@ -2465,7 +2458,6 @@
   "os_organism/E3/assessment/observation.py": {
    "production": [
     "os_organism/E3/assessment/__init__.py",
-    "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
     "os_organism/E3/assessment/subject_probe.py"
    ],
    "providers": [],
@@ -2579,7 +2571,6 @@
     "os_organism/E3/assessment/__init__.py",
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/derivation.py",
-    "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
     "os_organism/E3/assessment/instruments/governance/verdict.py",
     "os_organism/E3/assessment/instruments/pretest/verdict.py",
     "os_organism/E3/assessment/method_v2_runner.py"
@@ -8056,7 +8047,8 @@
    ],
    "providers": [],
    "tests": [
-    "os_organism/Epoptis/dependency_reporting/tests/test_observation.py"
+    "os_organism/Epoptis/dependency_reporting/tests/test_observation.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py"
    ]
   },
   "os_organism/Epoptis/dependency_reporting/consumers.py": {
@@ -8067,7 +8059,8 @@
    ],
    "providers": [],
    "tests": [
-    "os_organism/Epoptis/dependency_reporting/tests/test_observation.py"
+    "os_organism/Epoptis/dependency_reporting/tests/test_observation.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py"
    ]
   },
   "os_organism/Epoptis/dependency_reporting/declarations.py": {
@@ -8090,7 +8083,8 @@
    "providers": [],
    "tests": [
     "os_organism/Epoptis/dependency_reporting/tests/test_declarations.py",
-    "os_organism/Epoptis/dependency_reporting/tests/test_manifest_loader.py"
+    "os_organism/Epoptis/dependency_reporting/tests/test_manifest_loader.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py"
    ]
   },
   "os_organism/Epoptis/dependency_reporting/observe.py": {
@@ -8118,7 +8112,8 @@
    "tests": [
     "os_organism/Epoptis/dependency_reporting/tests/test_adapters.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_host_observation_cache.py",
-    "os_organism/Epoptis/dependency_reporting/tests/test_probes.py"
+    "os_organism/Epoptis/dependency_reporting/tests/test_probes.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py"
    ]
   },
   "os_organism/Epoptis/dependency_reporting/render.py": {
@@ -8138,7 +8133,8 @@
    "tests": [
     "os_organism/Epoptis/dependency_reporting/tests/test_adapters.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_declarations.py",
-    "os_organism/Epoptis/dependency_reporting/tests/test_liveness_and_output.py"
+    "os_organism/Epoptis/dependency_reporting/tests/test_liveness_and_output.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py"
    ]
   },
   "os_organism/Epoptis/dependency_reporting/runtimes.py": {
@@ -9959,7 +9955,6 @@
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/ec_handoff.py",
-    "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
     "os_organism/E3/assessment/execution.py",
     "os_organism/E3/assessment/inspect_adapter.py",
     "os_organism/E3/assessment/instruments/coding/cases/code-rs-config-merge/hidden/program.py",
@@ -12340,6 +12335,9 @@
     "pytest-xdist"
    ],
    "unresolved": {
+    "Gepetto": [
+     "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py"
+    ],
     "ap10_qualification": [
      "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py"
     ],
