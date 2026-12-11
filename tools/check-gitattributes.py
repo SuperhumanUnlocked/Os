@@ -45,8 +45,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 MUST_BE_BINARY = [
-    "os_organism/os_organism.ico",
-    "os_organism/EC/ui/os_organism.ico",
+    "os_organism/EC/ui/assets/os.ico",
     # The three .db.bak suffix styles this repository has actually produced.
     "os_organism/MK/governance/data/governance.db.bak.2026-05-11",
     "os_organism/EC/file_service/data/access.db.bak-bl05w-c4",

@@ -4328,13 +4328,14 @@ test('AP-X-3c dismiss: every "×" icon button in the served UI wears the shared 
   assert.match(read('css/components.css'), /\.os-btn\[data-glyph="dismiss"\] \{\s*--os-glyph: url\("data:image\/svg\+xml,[^"]*stroke-width='1\.75'/);
 });
 
-test('AP-X-3c: os_organism.ico is retired (no served or documented reference); the favicon is assets/os.ico', () => {
+// The literal is the retired file's historical name: a package rename must not rewrite it
+// (BL-205 F205-24). The favicon itself (assets/os.ico, the one icon link) is AP-X-3b's.
+test('AP-X-3c: Gepetto.ico is retired (no file in the UI root, no served or documented reference)', () => {
   const ui = path.join(__dirname, '..', '..');
-  assert.equal(fs.existsSync(path.join(ui, 'os_organism.ico')), false);
+  assert.equal(fs.existsSync(path.join(ui, 'Gepetto.ico')), false);
   for (const rel of ['index.html', 'FACT_SHEET.md']) {
-    assert.ok(!fs.readFileSync(path.join(ui, rel), 'utf8').includes('os_organism.ico'), `${rel} names no os_organism.ico`);
+    assert.ok(!fs.readFileSync(path.join(ui, rel), 'utf8').includes('Gepetto.ico'), `${rel} names no Gepetto.ico`);
   }
-  assert.ok(fs.existsSync(path.join(ui, 'assets', 'os.ico')));
 });
 
 // --- BL-194: the system policy warning in the Actions bell -------------------------
