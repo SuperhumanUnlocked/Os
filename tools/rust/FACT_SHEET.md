@@ -137,7 +137,7 @@ A separate Cargo project, not part of the provisioner. It is an independent cach
 direct crates frozen at BL-183 AP-0 and keeps their Windows-graph sources in the shared Cargo
 registry cache. It is **never built** (no `cargo build`, `check`, `test`, `clippy` or `doc`) and
 proves nothing about the Epoptis Observer, which has its own lock and its own proofs
-(`Gepetto/Epoptis/observer/FACT_SHEET.md`).
+(`os_organism/Epoptis/observer/FACT_SHEET.md`).
 
 | File | Role |
 |---|---|

@@ -2,6 +2,12 @@
 
 This README is the canonical FACT_SHEET for `tools/release/`.
 
+Terms: **PL** is the person who authorizes production changes at the console (types the
+confirmations and writes the operator pins); the tools and their comments use the same word.
+`<package>` is the package directory of the release concerned: `os_organism`, or `Gepetto` in a
+release of the older layout (*Manifest v1 / v2*, Layout); `<PREFIX>` is its environment prefix
+(`OS_ORGANISM_` / `GEPETTO_`).
+
 `materialize`, `activate` and `switch-back` turn a git tag into a sealed, self-verifying release
 root and switch a production root between releases; `handover` and `activate -AdoptFrom` move
 production from one root to a new one (*Handover and adoption*). They never start, stop or restart a
@@ -48,11 +54,11 @@ replaces as stale.
 <ProdRoot>\
   releases\<tag>\    sealed: git-archive export + .venv + pyc + Caddy + Observer + release.json + release.files.sha256
   current  -> releases\<tag>    junction (the launch address)
-  previous -> releases\<old>    junction (last known-good; absent until the first cut-over after v1.0.0)
+  previous -> releases\<old>    junction (last known-good; absent until the first cut-over)
   instance\          runtime.local.json, client_topology.local.json, gepetto.cmd.sha256 and os.cmd.sha256 (operator pins; never in a release)
   activation.json    cut-over journal
   release.lock       held while a release tool or the release flow runs (never broken automatically)
-  gepetto.cmd        forwarder of releases without bin\os.cmd (the way back to v1.11.0 and older)
+  gepetto.cmd        forwarder of releases without bin\os.cmd (the way back to a release of the older layout)
   os.cmd             forwarder of releases that carry bin\os.cmd (BL-205): the operator and MCP client address
   tools\cache\       verified Caddy archive (caddy-<version>.zip)
   tools\OpenAITunnelclient\   machine-local tunnel drop (no script creates or restores it)
@@ -67,11 +73,11 @@ replaces as stale.
 Production's ports are the
 8xxx defaults (`instance\runtime.local.json`: access 8100, router 8000, caddy 8080; M2 8200 and
 WorkerBee 8300 from `config\runtime.json`); dev lanes run on their own blocks (Lane 1 18xxx,
-Lane 2 28xxx) from their worktree `Gepetto\config\runtime.local.json`. The Observer's port is not
+Lane 2 28xxx) from their worktree `os_organism\config\runtime.local.json`. The Observer's port is not
 configured: it is Caddy + 820 (production 8900, Lane 1 18900, Lane 2 28900), and MainHost, the
 Observer lane command and the fence find the instance by that port in the machine file. Without
 an entry for it MainHost does not start the Observer (`START_CHECK_REFUSED`, `DEGRADED_USABLE`;
-`Gepetto/EC/bootstrap/FACT_SHEET.md`) and every activate, switch-back and release refuses at the
+`os_organism/EC/bootstrap/FACT_SHEET.md`) and every activate, switch-back and release refuses at the
 fence (*Fence*, row Observer).
 
 ## Golden Path entries
@@ -83,11 +89,10 @@ fence (*Fence*, row Observer).
 | Release operation (once the bridge below is done) | `<ProdRoot>\os.cmd release <tag> --source <worktree>` | forwarder → `pwsh -NoProfile -File current\tools\release\release-entry.ps1 -ProdRoot <ProdRoot> …` |
 | Way back: a current release without `bin\os.cmd` | `<ProdRoot>\gepetto.cmd` with the same verbs | forwarder → `current\Gepetto\bin\gepetto[-mcp].cmd` / the release entry, `GEPETTO_INSTANCE_DIR` only |
 | Productive operator commands (`persistence`, `registry.cli`, `EC.profiles`, deploy, assessment) | the production operator shell (release interpreter `current\.venv`, instance dir, cwd outside every worktree) | release code against `<StateRoot>` |
-| A dev lane | `<lane root>\bin\os.cmd …` (or the pass-through `<lane root>\Gepetto\bin\gepetto.cmd …`) | the worktree, its own ports and `<lane root>\Gepetto\var\data`; never production |
+| A dev lane | `<LaneRoot>\bin\os.cmd …` | the worktree, its own ports and `<LaneRoot>\os_organism\var\data`; never production |
 
 **Which forwarder (BL-205).** A release that carries the release-level entries `bin\os.cmd` and
-`bin\os-mcp.cmd` (they hold the start logic; `Gepetto\bin\gepetto[-mcp].cmd` only pass through to
-them) is reached through `<ProdRoot>\os.cmd`, which sets `GEPETTO_INSTANCE_DIR` and
+`bin\os-mcp.cmd` (they hold the start logic) is reached through `<ProdRoot>\os.cmd`, which sets `GEPETTO_INSTANCE_DIR` and
 `OS_ORGANISM_INSTANCE_DIR` and calls only `current\bin\os[-mcp].cmd` and the release entry; an
 older release through `<ProdRoot>\gepetto.cmd`, as in the table above. The release flow decides per
 release from its verified `release.files.sha256` (listed `bin/os.cmd` → `os.cmd`), never by trying a
@@ -101,12 +106,12 @@ stdout — `gepetto: no usable current release under ProdRoot "<ProdRoot>\": "<t
 release verb: `current` itself, "is missing or dangling"; through `os.cmd` the line starts `os:` and
 names `current\bin\os.cmd` / `current\bin\os-mcp.cmd`, with no fallback to another entry). Every
 launch is followed by an exit,
-so no path continues after a failed launch; before WO-2-F a failed launch fell through the labels back
-into itself and an MCP client hung on a cmd.exe burning CPU. A reached target's exit code is the
+so no path continues after a failed launch (a fall-through would re-enter the forwarder and leave an
+MCP client hanging on a busy cmd.exe). A reached target's exit code is the
 forwarder's, unchanged.
 
 Audit triad for every productive path: **code origin** = `<ProdRoot>\current` (the release
-wrapper or `& $GP -c "import Gepetto;print(Gepetto.__file__)"`, never a worktree) · **mutation
+wrapper or `& $GP -c "import os_organism;print(os_organism.__file__)"` (`Gepetto` in a release of the older layout), never a worktree) · **mutation
 destination** = `<StateRoot>\<role>` · **binding verified** = `release-identity` ends
 `production=True`.
 
@@ -134,16 +139,16 @@ one line (exit 2) before anything is read, created or changed. Every printed nex
 
 | Step | Does |
 |---|---|
-| preflight | among the refusals before anything is created: the tag must carry exactly one package of the layout table (`<package>/__init__.py` for `Gepetto` or `os_organism`, `$LAYOUTS` in `release-common.ps1`; none or several is refused naming what was found); every path below (`<package>` here, written `Gepetto` for the v1 layout) follows it; the tag's tree must carry `Gepetto/E3/assessment/{pyproject.toml,uv.lock,.python-version}` (read with `git ls-tree`, not from an extraction) |
+| preflight | among the refusals before anything is created: the tag must carry exactly one package of the layout table (`<package>/__init__.py` for `Gepetto` or `os_organism`, `$LAYOUTS` in `release-common.ps1`; none or several is refused naming what was found); every path below follows it; the tag's tree must carry `<package>/E3/assessment/{pyproject.toml,uv.lock,.python-version}` (read with `git ls-tree`, not from an extraction) |
 | 1 | refuse when `releases\<id>` exists, then create it |
 | 2 | `git archive --format=tar -o <tmp>\<tag>.tar refs/tags/<tag>` with `core.autocrlf=false`, `core.eol=lf` → `source_digest` |
 | 3 | `tar.exe -xf` into the release; `uv.lock` → `lock_digest` |
 | 4 | `uv sync --frozen --no-dev --link-mode copy --python-preference only-managed` (root world). Invariant: a sealed release is physically independent of mutable dependency caches, regardless of their filesystem location. Every venv file is a copy, never a link into uv's cache; `--link-mode copy` is an argument, so a caller's `UV_LINK_MODE` cannot change it. The base interpreter stays outside the release (step 6b) |
-| 5 | `python -m compileall -q Gepetto` |
-| 5b | the same sync for the Assessment world, `--project Gepetto\E3\assessment` → `Gepetto\E3\assessment\.venv`; after step 5 so compileall never walks the nested venv; its files are tree content (step 7), not part of `venv_digest` |
-| 6 | Caddy from `caddy.lock`: cache hit when `zip_sha256` matches (a mismatching cache entry is discarded), else one download, verified, cached; `caddy.exe` verified against `exe_sha256` and placed at `Gepetto\EC\caddy\runtime\caddy.exe` |
+| 5 | `python -m compileall -q <package>` |
+| 5b | the same sync for the Assessment world, `--project <package>\E3\assessment` → `<package>\E3\assessment\.venv`; after step 5 so compileall never walks the nested venv; its files are tree content (step 7), not part of `venv_digest` |
+| 6 | Caddy from `caddy.lock`: cache hit when `zip_sha256` matches (a mismatching cache entry is discarded), else one download, verified, cached; `caddy.exe` verified against `exe_sha256` and placed at `<package>\EC\caddy\runtime\caddy.exe` |
 | 6b | for both venvs, root and Assessment: the uv-managed interpreter exists under `uv python dir` and reports the release's Python, which each world's own `.python-version` pins |
-| 6c | the Epoptis Observer: the tag's own lane command `Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -ReleaseCommit <commit>`, run from the release directory, builds the crate from the extracted sources (offline, `--frozen`, `/Brepro`, its target directory outside the tree and removed afterwards) and places `Gepetto\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json` (receipt schema 1: `commit` = the tag commit, `dirty` false, `lane_root` the release directory); the materializer checks both files are there and that the receipt names this commit and this binary. Needs the pinned Rust toolchain and the offline crate cache on the materializing host. A failure ends as `FAILED at step 6c (observer): …` |
+| 6c | the Epoptis Observer: the tag's own lane command `<package>\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -ReleaseCommit <commit>`, run from the release directory, builds the crate from the extracted sources (offline, `--frozen`, `/Brepro`, its target directory outside the tree and removed afterwards) and places `<package>\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json` (receipt schema 1: `commit` = the tag commit, `dirty` false, `lane_root` the release directory); the materializer checks both files are there and that the receipt names this commit and this binary. Needs the pinned Rust toolchain and the offline crate cache on the materializing host. A failure ends as `FAILED at step 6c (observer): …` |
 | 7 | `release.files.sha256` → `tree_digest`; `venv_digest`; `release.json`; full self-check |
 | 8 | seal (below) and prove it: a new file and an append must fail |
 | 9 | install `<ProdRoot>\gepetto.cmd` and `<ProdRoot>\os.cmd` when absent (kept otherwise; `-ForceForwarder` replaces them); print the activate command. The first `os.cmd` is the PL's, installed and pinned before the release (*Operator pin of `os.cmd`*) |
@@ -176,8 +181,9 @@ layout-table package): `schema_version`, `tag`, `commit` (40 hex),
   the tree exclusions, the Observer probe path, the recovery-command pattern
   and the printed hints follow the layout of the release concerned. A
   manifest naming a package outside the table, or one its release does not
-  carry, is refused (`contradicting layout`). The forwarder, the
-  `Gepetto\bin` launch lines and the process patterns are AP-2c.
+  carry, is refused (`contradicting layout`). The forwarders name
+  fixed entries and no layout: `gepetto.cmd` reaches `current\Gepetto\bin\gepetto[-mcp].cmd`,
+  `os.cmd` reaches `current\bin\os[-mcp].cmd`.
 - `tree_digest` = sha256 of `release.files.sha256`: one `<sha256>  <path>` line
   per file, ordinal order, LF, over the whole tree except `.venv/`,
   `__pycache__/`, `<package>/EC/caddy/runtime/caddy.exe`, `release.json` and
@@ -257,7 +263,7 @@ generation is valid when its `generation.json` has exactly the v1 keys, kind
 The fence's Observer proof runs the lane command of the root the running tool belongs to: in a
 release its sealed binary (step 6c). Run from a worktree (`tools\release\activate.ps1` above), it
 needs that worktree's own Observer binary: build it first, with the machine file the instance
-names (`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -Config <machine-config dir>\observer.local.json`;
+names (`os_organism\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -Config <machine-config dir>\observer.local.json`;
 there is no default machine file), else the fence refuses with
 `… the lane command refused: no binary at …`. A lane keeps its binary under the parent of the
 `machine-config` directory, so a build for one machine file is not found through another.
@@ -270,7 +276,7 @@ immediately before every new cut-over; any failure = exit 2, no junction and no 
 | release lock | missing, or not this operation's |
 | instance | `instance\runtime.local.json` missing |
 | services | a listener on any port the instance configures, or a live / unverifiable lifecycle lock; or a port observation that was not made or not reported (`cannot prove the services stopped: the port observation was not made (<by>: <reason>)` / `… does not say whether it was made`) — the TCP table could not be run, exited non-zero or had no readable row; configuration that does not load refuses the same way. When the answering release's `PortObservation` has no `unobserved` field, a witness read of the TCP table through psutil decides (`the witness TCP table (psutil) could not be read: …` / `answered without a row`), and its listeners on those ports count too. A pass prints `[fence] port observation made (by the probe\|witness)` |
-| Observer | the instance's Observer is not proven absent. The Observer port is the outgoing code's Observer fact, else Caddy + 820, derived by the fence itself (an outgoing release older than the Observer). The proof is the `probe <port>` of the Observer lane command (`Gepetto\Epoptis\dependency_reporting\Invoke-Observer.ps1`) of the release or checkout the running tool belongs to: read-only, it stops, signals and writes nothing. It passes only on "not running" (exit 4: no control pipe and no stop event) **and** no listener on that port. It refuses, naming what was found: `… is running: <probe line>` (also an Observer without its listener), `… the probe cannot tell: …`, `… the lane command refused: …` (no instance entry for the port in the machine file, binary or receipt missing), `no lane command at <path>`, or `… is not running, but its port <n> is held (pid …)`. A pass prints `[fence] Observer absent: port <n> free; <probe line> (<where the port came from>; probe by <lane command> -Config <machine file>)`. The same proof runs in switch-back's emergency fence, with the binding's Observer port, else its Caddy port + 820. There is no target check for older releases: they pass the same fence. **Machine file (BL-203):** in both fence paths the probe reads the machine file the instance names. `Get-MachineConfigFile` reads `paths.machine_config_dir` from `instance\runtime.local.json` with PowerShell alone (no Python of any release; the rule of `Gepetto/config/FACT_SHEET.md`): key absent → refused before the lane command is called: `paths.machine_config_dir is not set in <file>: the Observer cannot be proven absent; nothing was changed` (the lane command has no default machine file, F203-02, so nothing would name the file the instance's Observer reads); a fully qualified path (drive with root, or UNC share) whose leaf directory is `machine-config` → `probe <port> -Config <dir>\observer.local.json`, and the pass line ends `probe by <lane command> -Config <file>)`. The probe is the one verb of the lane command that may ask about another tree's instance (the outgoing release's), so the tool's own lane command can answer for it. Everything else refuses before the probe, naming the file: `paths.machine_config_dir in <file>: <reason>` (null, not a string, empty or whitespace-only, relative, drive-relative `D:x`, root-relative `\x`, another leaf) or `paths.machine_config_dir cannot be read: …` (the instance file unreadable, not JSON, not an object, or its `paths` not an object). Nothing is coerced to unset |
+| Observer | the instance's Observer is not proven absent. The Observer port is the outgoing code's Observer fact, else Caddy + 820, derived by the fence itself (an outgoing release older than the Observer). The proof is the `probe <port>` of the Observer lane command (`<package>\Epoptis\dependency_reporting\Invoke-Observer.ps1`) of the release or checkout the running tool belongs to: read-only, it stops, signals and writes nothing. It passes only on "not running" (exit 4: no control pipe and no stop event) **and** no listener on that port. It refuses, naming what was found: `… is running: <probe line>` (also an Observer without its listener), `… the probe cannot tell: …`, `… the lane command refused: …` (no instance entry for the port in the machine file, binary or receipt missing), `no lane command at <path>`, or `… is not running, but its port <n> is held (pid …)`. A pass prints `[fence] Observer absent: port <n> free; <probe line> (<where the port came from>; probe by <lane command> -Config <machine file>)`. The same proof runs in switch-back's emergency fence, with the binding's Observer port, else its Caddy port + 820. There is no target check for older releases: they pass the same fence. **Machine file (BL-203):** in both fence paths the probe reads the machine file the instance names. `Get-MachineConfigFile` reads `paths.machine_config_dir` from `instance\runtime.local.json` with PowerShell alone (no Python of any release; the rule of `os_organism/config/FACT_SHEET.md`): key absent → refused before the lane command is called: `paths.machine_config_dir is not set in <file>: the Observer cannot be proven absent; nothing was changed` (the lane command has no default machine file, F203-02, so nothing would name the file the instance's Observer reads); a fully qualified path (drive with root, or UNC share) whose leaf directory is `machine-config` → `probe <port> -Config <dir>\observer.local.json`, and the pass line ends `probe by <lane command> -Config <file>)`. The probe is the one verb of the lane command that may ask about another tree's instance (the outgoing release's), so the tool's own lane command can answer for it. Everything else refuses before the probe, naming the file: `paths.machine_config_dir in <file>: <reason>` (null, not a string, empty or whitespace-only, relative, drive-relative `D:x`, root-relative `\x`, another leaf) or `paths.machine_config_dir cannot be read: …` (the instance file unreadable, not JSON, not an object, or its `paths` not an object). Nothing is coerced to unset |
 | writers | any MCP adapter, tunnel or uninspectable python of this ProdRoot (the flow's writer rules below); one check, no prompt; never ended |
 | stores | any DbSpec file or sidecar HELD or UNKNOWN (the flow's holder probe below); an absent store is held by nobody and is printed `ABSENT` — the tools never create or restore one, and a switch says nothing about instance readiness (the flow's snapshot stage still needs all four present) |
 | target generation | a capable target (a new cut-over or a pending journal's target): any file of its `generations\<id>` not FREE (an exclusive open fails); a pass prints `[fence] the target's store generation <dir>: every file free`. Not part of the fence of a `-Resume` with nothing pending |
@@ -751,15 +757,15 @@ current (and the outgoing path), previous, the `prunes` lines and per store a `k
 resolved, and when the candidate is not capable of store generations.
 
 **Invariant until SWITCH.** Only the **outgoing** release's code, on its own interpreter (`-I`, its root
-first on `sys.path`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`), opens live productive stores. The
+first on `sys.path`, `<PREFIX>INSTANCE_DIR=<ProdRoot>\instance` for its layout), opens live productive stores. The
 candidate's code (the same way, on its own `.venv`, a direct child of the flow's pwsh) may read the
 verified snapshots as files, work on copies outside the productive state root, and read release trees
 and local input files; it writes no productive store and triggers no device action before SWITCH. The
 flow is the only writer of the receipt.
 
 **Flow, preview — PREVIEWED** (after PREPARED, before the confirmation): the candidate's
-`python -m Gepetto.persistence release-preview --outgoing-root <outgoing> --instance-dir <ProdRoot>\instance`
-(classes and lines: `Gepetto/persistence/FACT_SHEET.md`, "Release preview, rehearsal and receipt check"). Its lines are
+`python -m <package>.persistence release-preview --outgoing-root <outgoing> --instance-dir <ProdRoot>\instance`
+(classes and lines: `os_organism/persistence/FACT_SHEET.md`, "Release preview, rehearsal and receipt check"). Its lines are
 echoed as `    | …`, its JSON result is kept as the observation `release preview`. Exit 1 (a BLOCK) or 3
 (refused) → BLOCKED (2), nothing stopped; any other exit or no JSON result → FAILED (1). Exit 0 prints
 `[PREVIEWED] <n> WARN, <n> INFO, no BLOCK; changes expected: <bool>`.
@@ -806,7 +812,7 @@ refusal is BLOCKED (2), nothing stopped.
 | freeze | after SNAPSHOTTED: the outgoing generation (a capable outgoing release: its own `generations\<id>`, where its stores must lie; a pre-generation one: the base layout, record `base.json`) is folded by the outgoing release's own code (`checkpoint_wal` of every store), then frozen (*Store generations and freeze records*): the record written, every file held read-only until the cut-over call, at rest proven — a `-wal` with content, a `-journal`, a `recovery_breaker.*.json` or a `panic_recovery.*.marker` ends it, no remedy is tried — and the record completed; the receipt's `generation` block binds the record's sha256. `[FROZEN] <generation> (<dir>): <n> file(s) held read-only, record <record> (sha256 …)`. A stale `base.json` a pre-generation return left is named before the confirmation and replaced | a store not folded, not at rest, a file held for writing, or a freeze record already present (`… is already frozen (…); this attempt froze nothing and removes nothing`) → FAILED_AFTER_STOP (1); see *The end of an attempt before SWITCH* |
 | rehearse | the candidate's `release-rehearse --receipt <receipt> --outgoing-root <outgoing> --scratch-dir <scratch> --instance-dir <ProdRoot>\instance`; `<scratch>` = `%TEMP%\gepetto-release-rehearse-<attempt_id>`, created fresh, refused inside the ProdRoot or the state root, removed afterwards (a failed removal is a stderr warning); it reads the receipt file (a receipt that could not be written never gets here: the receipt rule below). Lines echoed; observation `final rehearsal`. **NO-CHANGE** → `rehearsals` stay empty; **PASS** → the returned `rehearsals` go into the receipt; **APPROVAL_REQUIRED** → per approval its text block and one question: `y` or `yes`, in any case, approves; anything else declines, an empty line and end of input included (observation `PL approval <n>/<N>` with the answer); after the last approval the approval entries go into `approvals` and the rehearsals into `rehearsals` | exit 1 (BLOCK) or 3 (refused) → FAILED_AFTER_STOP (1); a declined approval → CANCELLED (2), no approval and no rehearsal written; both: no cut-over, services STOPPED on the unchanged release, its full start named; any other exit or no JSON result → FAILED_AFTER_STOP |
 | receipt check | after REHEARSED, on every release: the candidate's `release-receipt-check --receipt <receipt> --rehearsal-result <file>`, the file holding the JSON line `release-rehearse` printed last (in `%TEMP%\gepetto-release-check-<attempt_id>`, removed afterwards). It proves every record in the written receipt still matches its `record_digest` and that `rehearsals` and `approvals` equal the rehearsal's result as canonical JSON: a value the flow's own JSON round trip changed is caught before the cut-over. Observation `receipt check` | exit 1 (a mismatch) or 3 (refused) → FAILED_AFTER_STOP (1) as a blocking rehearsal: no cut-over, current unchanged, its full start named |
-| build | a stale generation of this id an earlier attempt left (BUILDING, or COMPLETE but never activated; named as `stale` before the confirmation, refused before the stop when its `generation.json` does not prove it) removed first; phase BUILDING; the candidate's `python -m Gepetto.persistence release-build --release-lock <token>`, a direct child of the flow's pwsh, its lines echoed: the eight steps into `<state root>\generations\<tag>` from the frozen outgoing generation (persistence FACT_SHEET, *Release build*); then the candidate's own `store_generation` judges the new generation's build integrity and validity; phase BUILT (`[BUILT] <dir> is COMPLETE; its build integrity and validity hold`, receipt `generation.candidate`); then the outgoing generation's frozen integrity through the held handles: the record is unchanged, every listed file hashes to its entry through its own handle, nothing but a tolerated sidecar appeared (`[build] the outgoing generation <generation> still equals its freeze record (hashed through the held handles)`) | a refusal, a failed step, a build integrity or validity problem, or a changed outgoing file (`the outgoing generation <generation> changed while frozen: …`) → FAILED_AFTER_STOP (1): no cut-over; the generation stays as the build left it, for the next attempt to remove |
+| build | a stale generation of this id an earlier attempt left (BUILDING, or COMPLETE but never activated; named as `stale` before the confirmation, refused before the stop when its `generation.json` does not prove it) removed first; phase BUILDING; the candidate's `python -m <package>.persistence release-build --release-lock <token>`, a direct child of the flow's pwsh, its lines echoed: the eight steps into `<state root>\generations\<tag>` from the frozen outgoing generation (persistence FACT_SHEET, *Release build*); then the candidate's own `store_generation` judges the new generation's build integrity and validity; phase BUILT (`[BUILT] <dir> is COMPLETE; its build integrity and validity hold`, receipt `generation.candidate`); then the outgoing generation's frozen integrity through the held handles: the record is unchanged, every listed file hashes to its entry through its own handle, nothing but a tolerated sidecar appeared (`[build] the outgoing generation <generation> still equals its freeze record (hashed through the held handles)`) | a refusal, a failed step, a build integrity or validity problem, or a changed outgoing file (`the outgoing generation <generation> changed while frozen: …`) → FAILED_AFTER_STOP (1): no cut-over; the generation stays as the build left it, for the next attempt to remove |
 | cut-over | the held handles released, then the candidate's own `releases\<tag>\tools\release\activate.ps1 -Tag -Commit -ReleaseLock` by absolute path, the candidate as cwd: the target check (`[target] the store generation <dir> is this attempt's, valid, COMPLETE and not frozen`), the fence (above, with the target generation), then the journaled re-point; then the flow proves current = candidate, previous = outgoing, journal `activate → <tag>` `done`, and the port/lock proof once more. The outgoing generation stays frozen: its freeze record is what a way back needs | activate refused or failed, or any of it unproven → 1; the end block shows the pointers as they are |
 
 Retention: `snapshot` keeps the newest 10 `manual` snapshots per DB; when 10 exist the next one
@@ -877,7 +883,7 @@ itself restarts, retries and switches back nothing. In the production operator s
 
 | End | Printed, in this order |
 |---|---|
-| no start issued | `pwsh -NoProfile -File "<candidate>\tools\release\switch-back.ps1" -ProdRoot "<ProdRoot>"`; `& $GP -m Gepetto.persistence status`; `… preflight --dry-run`; `& "<ProdRoot>\<forwarder of the outgoing release>" start --release` |
+| no start issued | `pwsh -NoProfile -File "<candidate>\tools\release\switch-back.ps1" -ProdRoot "<ProdRoot>"`; `& $GP -m <package>.persistence status`; `… preflight --dry-run`; `& "<ProdRoot>\<forwarder of the outgoing release>" start --release` |
 | a start was issued (a failed start, an unproven identity) | **option A**: diagnose, then `& "<ProdRoot>\<forwarder of the new release>" stop` and `start --release` of the new release again; **option B**: the same stop, then the way back above. Never a lone switch-back. |
 
 The switch-back is a standalone cut-over (*Standalone cut-over*): its target, the outgoing release,
@@ -904,8 +910,8 @@ candidate root as cwd; its output is shown and kept. Its exit is the MainHost ve
 DEGRADED_USABLE, anything else failed) and the evidence for the services — preflight, profile
 reconcile and startup evidence ran inside it; nothing is reconciled or probed a second time. A planned
 snapshot/seed restore is never run unattended: the start stops with `<db> | REFUSED | …` and
-`recovery: python -m Gepetto.persistence recover --db <db>`, which the flow picks out of its output.
-Then the candidate's own `state_root` on its own interpreter (`GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`)
+`recovery: python -m <package>.persistence recover --db <db>`, which the flow picks out of its output.
+Then the candidate's own `state_root` on its own interpreter (`<PREFIX>INSTANCE_DIR=<ProdRoot>\instance`)
 must report the expected tag @ commit with `production=True`. The state root is resolved first: an
 unreadable manifest, no manifest, an unresolvable state root or a probe that does not run is **no
 answer**; a resolved root makes `production=False` an answer. Optional runtimes that are intentionally
@@ -1125,7 +1131,7 @@ executing release), so:
 
 | When | From which code | Allowed |
 |---|---|---|
-| candidate materialized, `current` still the old release | the **candidate** `releases\<tag>\.venv` (`PYTHONPATH=releases\<tag>`, instance dir, neutral cwd) | `python -m Gepetto.persistence release-identity` — expected `release \| OK \| tag=<tag> \| … \| production=False`; inside the release flow also `release-preview`, `release-rehearse` and `release-receipt-check` (no live store opened; the invariant above) |
+| candidate materialized, `current` still the old release | the **candidate** `releases\<tag>\.venv` (`PYTHONPATH=releases\<tag>`, instance dir, neutral cwd) | `python -m <package>.persistence release-identity` — expected `release \| OK \| tag=<tag> \| … \| production=False`; inside the release flow also `release-preview`, `release-rehearse` and `release-receipt-check` (no live store opened; the invariant above) |
 | productive DB check and stop-state snapshots before activation | the **previous active CURRENT** (`current\.venv`, the production operator shell) | `persistence status`, `persistence snapshot --db <role>` |
 | after activation | the **new CURRENT** | `persistence status` (and the post-start checks) |
 
@@ -1206,7 +1212,7 @@ that tooling's former guarantees, no more.
 
 ## Tests
 
-`Gepetto/E3/devtools/tests/test_release_materialize.py`,
+`os_organism/E3/devtools/tests/test_release_materialize.py`,
 `test_release_activate.py` (Family `dev.release_tooling`, triggered by
 `tools/release/**`). Scratch ProdRoots only; offline. The one full chain
 (`test_a_confirmed_release_stops_production_and_snapshots_every_database`: forwarder → entry → prepare →

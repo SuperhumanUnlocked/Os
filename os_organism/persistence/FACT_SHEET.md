@@ -1,10 +1,7 @@
 # Persistence Framework — Fact Sheet
 
-**Component:** Gepetto.Persistence
+**Component:** os_organism.persistence
 **Fact Sheet Version:** v1.13.0
-**Describes Code Version:** `78051e25`
-**Last Updated:** 2026-11-27
-**Maintainer:** Mirko Kubin
 **Status:** Stable
 
 ---
@@ -17,10 +14,10 @@ Currently managed:
 
 | DB | Role / Owner | File | Migrations | Seeds | Baseline |
 |----|--------------|------|------------|-------|----------|
-| `registry` | `registry` / EC | `state_root.registry_db_path()` = `<data_dir>/registry/registry.db` | `Gepetto/EC/registry/migrations/` | — | `EC/registry/seeds/registry_baseline.json` |
-| `governance` | `governance` / MK | `store_dir("governance")/governance.db` | `Gepetto/MK/governance/migrations/` | `Gepetto/MK/governance/seeds/` | `MK/governance/seeds/governance_baseline.json` |
-| `access` | `access` / EC | `store_dir("access")/access.db` (+ `pending_payloads/` beside it) | `Gepetto/EC/file_service/migrations/` | — | — |
-| `assessment` | `assessment` / E3 | `store_dir("assessment")/assessment.db` — `boot_gate=False` | `Gepetto/E3/assessment/migrations/` | — | — |
+| `registry` | `registry` / EC | `state_root.registry_db_path()` = `<data_dir>/registry/registry.db` | `os_organism/EC/registry/migrations/` | — | `EC/registry/seeds/registry_baseline.json` |
+| `governance` | `governance` / MK | `store_dir("governance")/governance.db` | `os_organism/MK/governance/migrations/` | `os_organism/MK/governance/seeds/` | `MK/governance/seeds/governance_baseline.json` |
+| `access` | `access` / EC | `store_dir("access")/access.db` (+ `pending_payloads/` beside it) | `os_organism/EC/file_service/migrations/` | — | — |
+| `assessment` | `assessment` / E3 | `store_dir("assessment")/assessment.db` — `boot_gate=False` | `os_organism/E3/assessment/migrations/` | — | — |
 
 Every `db_path` is live state on the configured state root: productive `<StateRoot>\<role>\<role>.db` (registry: `registry\registry.db`) for a release without store generations, `<StateRoot>\generations\<release id>\<role>\<role>.db` for a capable one (*Store generations* below), dev lane `<BundleRoot>\var\data\<role>\<role>.db`. No module derives a DB path of its own; `DEFAULT_DB_REGISTRY[name].db_path` is the only address (`db_file_name(role)` gives the bare file name for scratch copies). Snapshots (`snapshots/`), the recovery breaker and panic marker, and the WAL sidecars sit beside the DB, so relocating a store means moving its directory.
 
@@ -37,7 +34,7 @@ The assessment CLI migrates a lane store on first use; a productive one is migra
 ### Configuration Boundary
 
 Persistence has no local runtime config file and reads no environment variable
-itself. It has two narrow dependencies on `Gepetto.config`: `config.loader`
+itself. It has two narrow dependencies on `os_organism.config`: `config.loader`
 (only inside `state_root.resolve_state_root`) and `config.yaml_strict` (policy
 and classification-manifest loading).
 
@@ -137,12 +134,12 @@ and classification-manifest loading).
   baseline locations for the four registered database roles; every `db_path`
   comes from `state_root`. `expected_version()` derives its value from the
   migration files.
-- `Gepetto/MK/policies/resilience_policy.yaml` is the MK-owned resilience
+- `os_organism/MK/policies/resilience_policy.yaml` is the MK-owned resilience
   policy contract consumed directly by Persistence during preflight. A missing
   or invalid policy produces the named fail-closed fallback and visible faults;
   it is not a MainHost runtime-config fallback. **Invalid includes a mapping
   that declares one key twice**: both this loader and `classification.py` read
-  YAML through `Gepetto.config.yaml_strict.strict_safe_load`, so a duplicate is
+  YAML through `os_organism.config.yaml_strict.strict_safe_load`, so a duplicate is
   a parse error rather than a last-wins resolution. `load_resilience_policy`
   classifies it as `INVALID_YAML` and takes the fallback — it still never
   raises — while `load_manifest` lets the `yaml.YAMLError` reach the caller.
@@ -151,7 +148,7 @@ and classification-manifest loading).
   inputs, not competing persistent authorities.
 
 These are Persistence-owned location/recovery contracts (`KEEP LOCAL`), not
-runtime-config keys owned by `Gepetto/config`.
+runtime-config keys owned by `os_organism/config`.
 
 ---
 
@@ -160,7 +157,7 @@ runtime-config keys owned by `Gepetto/config`.
 ### CLI
 
 ```powershell
-python -m Gepetto.persistence <command> [options]
+python -m os_organism.persistence <command> [options]
 ```
 
 | Command | Purpose |
@@ -174,7 +171,7 @@ python -m Gepetto.persistence <command> [options]
 | `export-baseline --db <n> [--force-min-row-shrink]` | Manifest-validated curated export through the structural + semantic gate. **Dev checkout only:** it writes a tracked source file, so it refuses with `NOT_DEV_CHECKOUT` on a release root or anything without a `.git` (`dev_checkout_refusal()`). |
 | `recover --db <n> [--dry-run] [--reset-breaker]` | Snapshot-first recovery with the role's capability arms. `--dry-run` prints `<db> \| DRY-RUN \| action=<a> \| boots=<bool>`, `reason:` and `recovery:`, mutates nothing and exits 0; for a restore plan `boots` is true only with a source a live run would find (*Dry-run readiness* below); `--reset-breaker` clears the circuit breaker first (operator action after the root cause is fixed). On a productive store: refused `RECOVERY_UNDER_RELEASE_LOCK` while `<ProdRoot>\release.lock` exists (dry run included, before anything is read); a missing store is planned onto the role's arms; every arm runs only under a qualified-recovery authority (Qualified recovery below). |
 | `restore --db <n> --snapshot <path> [--allow-downgrade] [--dry-run] [--actor A]` | Operator rollback to a NAMED snapshot (any direction, healthy DB); see Restore below. Exit 0 success / dry run passed, 1 refused or failed. On a productive store refused `RECOVERY_UNDER_RELEASE_LOCK` while a release holds the lock, before its first side effect (dry run included). |
-| `preflight [--dry-run] [--release]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. `--dry-run` exits 0 iff every boot-gated DB would boot, else 1 (also under the fallback); a restore plan counts as bootable only with a restore source (*Dry-run readiness* below). Never resets the breaker. `--release` (the bootstrap's release-mode start) classifies and plans first and executes that same plan: a `restore_snapshot`/`restore_seed` plan is never executed — stderr `<db> \| REFUSED \| action=<a> \| …` plus `recovery: python -m Gepetto.persistence recover --db <db>`, the DB counts as not bootable (exit 1), nothing written; every other action as without the flag. |
+| `preflight [--dry-run] [--release]` | Boot gate over every boot-gated DB (`assessment` observed only). No `--db`. First checks the release manifest (exit 1 on an INVALID manifest, before any DB is touched); then loads the resilience policy — on fallback a live run refuses with exit 3 without touching any DB, a `--dry-run` warns and plans with the fallback. `--dry-run` exits 0 iff every boot-gated DB would boot, else 1 (also under the fallback); a restore plan counts as bootable only with a restore source (*Dry-run readiness* below). Never resets the breaker. `--release` (the bootstrap's release-mode start) classifies and plans first and executes that same plan: a `restore_snapshot`/`restore_seed` plan is never executed — stderr `<db> \| REFUSED \| action=<a> \| …` plus `recovery: python -m os_organism.persistence recover --db <db>`, the DB counts as not bootable (exit 1), nothing written; every other action as without the flag. |
 | `release-identity` | Read `release.json` beside the executing code. Exit 0 with an OK line on a release root, exit 0 with a DEV line on a checkout without a manifest, exit 1 with an INVALID line when a manifest exists and is not accepted (`release_manifest`: v1, or v2 with a confirmed `package`). The OK line is `release | OK | tag=… | commit=… | rehearsal=<bool> | root=… | production=<bool>`; `production` is `is_production_root()`, so beside the manifest it also resolves the state root (a config read). Touches no DB. The boot runs it before START/RESTART takes the lock (`EC/bootstrap` `probes.check_release_identity`, which reads only the `release | OK |` prefix) and again, lazily and only on a release root, for the pane-title label (`campaign.default_instance_label`: `production=True` → `PROD`, else `rehearsal=True` → `REHEARSAL`, anything else → `DEV <root folder>`). |
 | `release-preview --outgoing-root <dir> [--instance-dir <dir>]` | The candidate's store-free preview before STOP (Release preview, rehearsal and receipt check below). Exit 0 / 1 BLOCK / 3 refused. |
 | `release-rehearse --receipt <file> --outgoing-root <dir> --scratch-dir <dir> [--instance-dir <dir>]` | The candidate's final rehearsal over the receipt's snapshots (below). Exit 0 / 1 BLOCK / 3 refused. |
@@ -211,19 +208,19 @@ The read paths are guarded too, because none of them is write-free on every stor
 ### Library
 
 ```python
-from Gepetto.persistence.runner import MigrationRunner
-from Gepetto.persistence.bootstrap import check, BootstrapState
-from Gepetto.persistence.adopt import adopt
-from Gepetto.persistence.seed import apply_seeds
-from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
-from Gepetto.persistence.recovery import restore_from_snapshot, RestoreReport, RestoreRefused
-from Gepetto.persistence.lane_reference import load_lane_reference, LaneReference, LaneReferenceRefused
-from Gepetto.persistence.lane_provision import plan_lane_state, apply_lane_state, LanePlan, LaneStateRefused, LaneApplyRefused
-from Gepetto.persistence.lane_reset import plan_lane_reset, reset_lane_state, LaneResetPlan, LaneResetRefused
-from Gepetto.persistence.store_compare import compare_stores, ChangeDeclaration, DeclaredChange, StoreCompareRefused
-from Gepetto.persistence.migration_rehearsal import rehearse_release, ReleaseRehearsal, rehearse_store, rehearse_role, prepare_rehearsal, apply_rehearsal, inspect_rehearsal, load_declarations, record_digest, RehearsalRefused
-from Gepetto.persistence.migration_admission import pending_from_copy, authorize_build_migration, authorize_qualified_recovery, MigrationAuthority, RecoveryAuthority, AdmissionRefused
-from Gepetto.persistence.reference_intake import diff_reference, diff_authz, judge_store, typed_equal, read_topology_inputs, read_placement_inputs, introduced_without_role, add_governance_client, add_registry_profile, ReferenceDiff, RoleVerdicts, Verdict, ReferenceRefused
+from os_organism.persistence.runner import MigrationRunner
+from os_organism.persistence.bootstrap import check, BootstrapState
+from os_organism.persistence.adopt import adopt
+from os_organism.persistence.seed import apply_seeds
+from os_organism.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
+from os_organism.persistence.recovery import restore_from_snapshot, RestoreReport, RestoreRefused
+from os_organism.persistence.lane_reference import load_lane_reference, LaneReference, LaneReferenceRefused
+from os_organism.persistence.lane_provision import plan_lane_state, apply_lane_state, LanePlan, LaneStateRefused, LaneApplyRefused
+from os_organism.persistence.lane_reset import plan_lane_reset, reset_lane_state, LaneResetPlan, LaneResetRefused
+from os_organism.persistence.store_compare import compare_stores, ChangeDeclaration, DeclaredChange, StoreCompareRefused
+from os_organism.persistence.migration_rehearsal import rehearse_release, ReleaseRehearsal, rehearse_store, rehearse_role, prepare_rehearsal, apply_rehearsal, inspect_rehearsal, load_declarations, record_digest, RehearsalRefused
+from os_organism.persistence.migration_admission import pending_from_copy, authorize_build_migration, authorize_qualified_recovery, MigrationAuthority, RecoveryAuthority, AdmissionRefused
+from os_organism.persistence.reference_intake import diff_reference, diff_authz, judge_store, typed_equal, read_topology_inputs, read_placement_inputs, introduced_without_role, add_governance_client, add_registry_profile, ReferenceDiff, RoleVerdicts, Verdict, ReferenceRefused
 ```
 
 ### Lane reference (`lane_reference.load_lane_reference`)
@@ -238,7 +235,7 @@ Every refusal raises `LaneReferenceRefused(code, subject, detail)` before anythi
 |---|---|---|
 | `SOURCE_NOT_READY` | a baseline's role/owner, schema version (vs. `db_registry.expected_version` over the repo's migrations), table or column set (vs. the seedable-public set of its classification manifest) is off; the authz manifest does not load | `expected_version`, `classification.load_manifest`, MK `authz_manifest.load_manifest` |
 | `LANE_ROOT_MISMATCH` | `repo_root`, `lane_root` and the executing code root are not one canonical directory | `state_root.release_manifest_path` |
-| `TOPOLOGY_TARGET_OUTSIDE_LANE` | the MK topology path (incl. `GEPETTO_INSTANCE_DIR`) lies outside the lane, or the override is invalid | MK `resolve_topology_path` |
+| `TOPOLOGY_TARGET_OUTSIDE_LANE` | the MK topology path (incl. `OS_ORGANISM_INSTANCE_DIR`) lies outside the lane, or the override is invalid | MK `resolve_topology_path` |
 | `MACHINE_CONFIG_NOT_ABSOLUTE` / `_MISSING` / `_INSIDE_LANE` | the machine root is relative, absent (or a machine file is), or inside the lane | — |
 | `MACHINE_CONFIG_IN_GIT_WORKTREE` / `_PRODUCTION_ROOT` / `_STATE_ROOT` | the machine root is in a checkout, in a production root (itself or an ancestor), or under a productive marker | `dev_checkout_refusal`, `is_production_root`, `productive_marker` (probed on a child, so the root's own marker counts) |
 | `MACHINE_INPUT_MALFORMED` | a machine file is not JSON or has a wrong type | — |
@@ -250,7 +247,7 @@ Every refusal raises `LaneReferenceRefused(code, subject, detail)` before anythi
 | `PROFILE_CLIENT_NOT_ACTIVE` | a profile's `client_id` is not an active roster client | — (the rule `RegistryTooling` checks against the store) |
 | `REGISTRY_ROW_INVALID` / `CONTAINER_NAME_COLLISION` / `NOT_GENERATABLE` | the composed row fails the write model, collides on `container_name`, or would not generate | EC `InstanceWriteModel`, `container_name_collisions`, `check_generatable` |
 
-Limits: the topology target is whatever MK resolves; with `GEPETTO_INSTANCE_DIR` unset it is the checkout's `MK/governance/config/` (inside the lane by the root rule).
+Limits: the topology target is whatever MK resolves; with `OS_ORGANISM_INSTANCE_DIR` unset it is the checkout's `MK/governance/config/` (inside the lane by the root rule).
 
 ### Lane state plan (`lane_provision.plan_lane_state`)
 
@@ -315,14 +312,14 @@ Limits: `max_lines` and `max_bytes` are per-instance operating values, not provi
 
 ### Lane provision (`cli lane-provision`)
 
-`python -m Gepetto.persistence lane-provision --machine-config <absolute-dir> [--dry-run]`. The only other option is `--reset-state` (Lane state reset below); there is no `--force`.
+`python -m os_organism.persistence lane-provision --machine-config <absolute-dir> [--dry-run]`. The only other option is `--reset-state` (Lane state reset below); there is no `--force`.
 
 The lane is the executing code root, `state_root.release_manifest_path().parent` (the directory `release-identity` reads); no environment variable or flag selects it. The handler (`cli.cmd_lane_provision`) imports `lane_reference` and `lane_provision` inside the function, then runs `load_lane_reference(lane, <machine-config>, lane)` → `plan_lane_state` → (`--dry-run`: print and stop) → `apply_lane_state`. It holds no rule of its own: no state inspection, path check or retry. The productive-state guard of `main()` runs before it as for every command.
 
 Output, one plain-text line each (stdout; the refusal line on stderr):
 
 ```
-lane-provision | PLAN | <EMPTY|PARTIAL|COMPLETE> | lane=<lane root>
+lane-provision | PLAN | <EMPTY|PARTIAL|COMPLETE> | lane=<LaneRoot>
 lane-provision | STEP | <kind> | <target>, <target>        (one per due step, in order)
 lane-provision | DRY-RUN | nothing written                 (--dry-run only)
 lane-provision | APPLIED | <built|resumed|noop> | COMPLETE   (built: from EMPTY; resumed: from PARTIAL; noop: COMPLETE before)
@@ -337,7 +334,7 @@ It never touches production or another lane: `load_lane_reference` refuses a lan
 
 ### Lane state reset (`lane-provision --reset-state`; `lane_reset.plan_lane_reset` / `reset_lane_state`)
 
-`python -m Gepetto.persistence lane-provision --machine-config <absolute-dir> --reset-state [--dry-run]` replaces **Registry and Governance** of the executing lane and rebuilds them through the existing `apply_lane_state`. Access, Assessment and logs are only ever read (copied for judging); the topology file is rewritten only here. There is no `--force` and no rollback; persistence verifies no service stop — stop the lane first (`gepetto stop`).
+`python -m os_organism.persistence lane-provision --machine-config <absolute-dir> --reset-state [--dry-run]` replaces **Registry and Governance** of the executing lane and rebuilds them through the existing `apply_lane_state`. Access, Assessment and logs are only ever read (copied for judging); the topology file is rewritten only here. There is no `--force` and no rollback; persistence verifies no service stop — stop the lane first (`os stop`).
 
 `plan_lane_reset(lane_root, reference) -> LaneResetPlan` is the preview, write-free like `plan_lane_state` (copies only): `replaced` (`ResetStore(role, db_path, present)` for registry, governance), `kept` (access, assessment), `topology_target` / `topology_present`, the current `client_ids` (every governance row, inactive included) and `profile_ids`, `dropped_client_ids` / `dropped_profile_ids` (current minus the reference's), `rebuild_steps`, `refusals`, `confirmation` (`RESET <lane root folder name>`). It raises `LaneStateRefused` when it cannot judge the lane (root, scratch, `STORE_HELD`, a damaged / drifted / foreign Registry or Governance).
 
@@ -371,12 +368,12 @@ It never touches production or another lane: `load_lane_reference` refuses a lan
 
 `LaneResetRefused` carries `restore_points` (the `pre_reset` snapshots and the moved-aside topology file written before the stop); the CLI prints one `RESTORE-POINT` line each.
 
-**After a stop.** Every stop leaves a state a repeated `--reset-state` proceeds from (absent stores need no snapshot and are not removed again; an absent topology file is not moved), or a named refusal with the restore points intact. After a removal a plain `lane-provision` resumes the rebuild (PARTIAL; Access and Assessment are own builds). **Restore path** (attended): `python -m Gepetto.persistence restore --db registry|governance --snapshot <pre_reset path>` (works on an absent live store whose store directory exists; `restore` never creates the directory), and copy the `.pre-reset.<ts>` topology file back over the live name.
+**After a stop.** Every stop leaves a state a repeated `--reset-state` proceeds from (absent stores need no snapshot and are not removed again; an absent topology file is not moved), or a named refusal with the restore points intact. After a removal a plain `lane-provision` resumes the rebuild (PARTIAL; Access and Assessment are own builds). **Restore path** (attended): `python -m os_organism.persistence restore --db registry|governance --snapshot <pre_reset path>` (works on an absent live store whose store directory exists; `restore` never creates the directory), and copy the `.pre-reset.<ts>` topology file back over the live name.
 
 CLI output (stdout; refusals and restore points on stderr):
 
 ```
-lane-provision | RESET-PLAN | lane=<lane root>
+lane-provision | RESET-PLAN | lane=<LaneRoot>
 lane-provision | REPLACE | registry | <path> | present|absent
 lane-provision | REPLACE | governance | <path> | present|absent
 lane-provision | REPLACE | topology | <path> | moved aside as .pre-reset.<UTC time>|absent
@@ -384,7 +381,7 @@ lane-provision | KEEP | access, assessment
 lane-provision | DROPPED | clients | <ids>|none
 lane-provision | DROPPED | profiles | <ids>|none
 lane-provision | STEP | <kind> | <targets>                  (the rebuild steps)
-lane-provision | NOTE | stop this lane first (gepetto stop)
+lane-provision | NOTE | stop this lane first (os stop)
 lane-provision | DRY-RUN | nothing written                 (--dry-run: stop here, exit 0)
 lane-provision | CONFIRM | type 'RESET <lane folder>' to replace Registry and Governance:
 lane-provision | SNAPSHOT | pre_reset | <path>
@@ -403,11 +400,11 @@ For a lane the command refuses: `RESET_REBUILD_NOT_OWN` (a kept Access or Assess
 
 `--reset-state` replaces Registry and Governance only. `lane-provision` builds a lane only from `EMPTY` (all four stores absent or without schema) or resumes `PARTIAL` (*Lane state plan*); it never replaces or removes an existing store. A rebuild therefore starts from a lane without its four stores:
 
-1. **Stop the lane** (`<lane root>\bin\os.cmd stop`) and check that no process runs from it (`<lane root>\bin\os.cmd status`, and no process whose executable or command line lies under the lane root). The planner refuses a held store file or sidecar (`STORE_HELD`), but it does not see a process that holds no store.
+1. **Stop the lane** (`<LaneRoot>\bin\os.cmd stop`) and check that no process runs from it (`<LaneRoot>\bin\os.cmd status`, and no process whose executable or command line lies under the lane root). The planner refuses a held store file or sidecar (`STORE_HELD`), but it does not see a process that holds no store.
 2. **Decide what is worth keeping.** The operator decides. The rebuild discards the lane's rows; the backup below keeps them.
-3. **Back up, a manual step.** No command moves or deletes a store, because a store is only ever replaced by `--reset-state` (Registry and Governance) or restored from a snapshot. Move the four store directories `<state root>\<role>\` (registry, governance, access, assessment; dev lane state root `<lane root>\os_organism\var\data`, `paths.data_dir`) to a backup folder outside the lane. Each directory carries the DB, its sidecars and its `snapshots/`. Copy the topology file (`resolve_topology_path()`: `<lane root>\os_organism\MK\governance\config\client_topology.local.json`, or the instance dir when `OS_ORGANISM_INSTANCE_DIR` is set) into the same folder, and verify the copy (same SHA-256 as the original).
+3. **Back up, a manual step.** No command moves or deletes a store, because a store is only ever replaced by `--reset-state` (Registry and Governance) or restored from a snapshot. Move the four store directories `<state root>\<role>\` (registry, governance, access, assessment; dev lane state root `<LaneRoot>\os_organism\var\data`, `paths.data_dir`) to a backup folder outside the lane. Each directory carries the DB, its sidecars and its `snapshots/`. Copy the topology file (`resolve_topology_path()`: `<LaneRoot>\os_organism\MK\governance\config\client_topology.local.json`, or the instance dir when `OS_ORGANISM_INSTANCE_DIR` is set) into the same folder, and verify the copy (same SHA-256 as the original).
 4. **Dry run:** `python -m os_organism.persistence lane-provision --machine-config <absolute-dir> --dry-run` on the lane's interpreter must print `PLAN | EMPTY` and the step list (migrate, governance seed, stamp, topology file, apply topology, registry import). The lane keeps an existing topology file that equals the lane reference, and then there is no topology-file step. A differing one refuses `TOPOLOGY_FILE_MISMATCH`. Remove it only after its copy is verified, then repeat the dry run. Any other class or `REFUSED` line: stop.
-5. **Build, repeat, start, stop.** The same command without `--dry-run` prints `APPLIED | built | COMPLETE` with exit 0. Running it again must print `APPLIED | noop | COMPLETE`. Then `<lane root>\bin\os.cmd start` and `stop`. A failed step leaves a `PARTIAL` lane, and the same command resumes it (*Lane state apply*).
+5. **Build, repeat, start, stop.** The same command without `--dry-run` prints `APPLIED | built | COMPLETE` with exit 0. Running it again must print `APPLIED | noop | COMPLETE`. Then `<LaneRoot>\bin\os.cmd start` and `stop`. A failed step leaves a `PARTIAL` lane, and the same command resumes it (*Lane state apply*).
 6. **Backup and back-out.** The backup is deleted only on the operator's explicit decision. To back out, stop the lane, set the new store directories and the new topology file aside, then move the backed-up ones back.
 
 Preconditions are those of *Lane provision*: the lane is the executing code root, the machine-config directory is absolute and outside the lane, a Git worktree and a production root, the topology target lies inside the lane, and the state root lies inside the lane and under no productive-state-root marker.
@@ -438,7 +435,7 @@ Preconditions are those of *Lane provision*: the lane is the executing code root
 | `apply_rehearsal` | Runs the pending migrations on `working.db` only, one `MigrationRunner.migrate_up(target=v)` per version, with no snapshot hook. Records `version`, `file`, `sha256` and `status` (`applied`/`failed`/`not_run`, plus `error`) in order. After each step it folds the WAL and keeps a byte copy `after-<v>.db` (the last step is `working.db`). The first failure stops the run (`MIGRATION_FAILED`, `to_version` = the version reached). A migration file whose bytes change during its step is `MIGRATION_FILE_CHANGED`. |
 | `inspect_rehearsal(applied, declarations, *, example_cap=5, reference=None, state=None, migrated=None, extra_reasons=())` | On `working.db`: `integrity_check`, `foreign_key_check`, and schema version = `expected_version(spec)`. Then `compare_stores(before, after, <that migration's declaration>)` for every applied step; with nothing pending, `reference.db` against `working.db` with no declaration. `migrated` (a byte copy taken right after the migrations) stands in for `working.db` in those comparisons, so a later reference step is never judged as a migration. Any failed check, BLOCK comparison or `extra_reasons` entry is BLOCK; a LOSS_CONSENT_REQUIRED comparison passes through. A Governance or Registry record without `reference` is refused (`REFERENCE_ROLE_REQUIRES_RELEASE`). |
 
-**Declarations.** An owner declares a migration's intended change in `<migrations_dir>/rehearsal_declarations.py`, as `DECLARATIONS = {version: DeclaredChange | (DeclaredChange, ...)}`. Runner discovery reads only `NNN_<desc>.sql`, so it ignores the file. A migration without an entry may change nothing but `_schema_version`. `load_declarations` executes the file from the bytes it hashes, writes no bytecode and runs in the caller's interpreter (owner assertions use stdlib and `Gepetto.persistence` only). An unloadable file, a missing `DECLARATIONS` mapping, a version without a migration file, or a value that is not a `DeclaredChange` is `DECLARATION_INVALID`.
+**Declarations.** An owner declares a migration's intended change in `<migrations_dir>/rehearsal_declarations.py`, as `DECLARATIONS = {version: DeclaredChange | (DeclaredChange, ...)}`. Runner discovery reads only `NNN_<desc>.sql`, so it ignores the file. A migration without an entry may change nothing but `_schema_version`. `load_declarations` executes the file from the bytes it hashes, writes no bytecode and runs in the caller's interpreter (owner assertions use stdlib and `os_organism.persistence` only). An unloadable file, a missing `DECLARATIONS` mapping, a version without a migration file, or a value that is not a `DeclaredChange` is `DECLARATION_INVALID`.
 
 **Record** (`record_version` 2, JSON-serializable, no path and no time):
 - `role`, `store` {db_role, schema_owner}
@@ -538,7 +535,7 @@ ADD through the owners (each refuses an ID the diff does not introduce or the in
 
 | Step | Behaviour |
 |---|---|
-| `add_governance_client(diff, client_id, topology, candidate_root, tooling, *, actor)` | `NewClient` from the candidate artifact row (display fields, visibility, the three flags as bools), the judged topology entry (workspace root, bindings) and the client's own role in the candidate tree's `authz_manifest.json` (`roles[<id>]`), created by `tooling.create_new_client`. MK judges the three together; its verdict text is the refusal (`REFERENCE_ADD_REFUSED`), nothing is reconciled. Refused before any MK call: a row that is not `active` or whose `client_type` is not its kind (`REFERENCE_ADD_REFUSED`; a create writes both), and a client without a manifest role (`REFERENCE_SOURCE_INVALID`, detail `AUTHZ_ROLE_MISSING: introduced client <id> has no entry in Gepetto/MK/governance/authz_manifest.json; …`). |
+| `add_governance_client(diff, client_id, topology, candidate_root, tooling, *, actor)` | `NewClient` from the candidate artifact row (display fields, visibility, the three flags as bools), the judged topology entry (workspace root, bindings) and the client's own role in the candidate tree's `authz_manifest.json` (`roles[<id>]`), created by `tooling.create_new_client`. MK judges the three together; its verdict text is the refusal (`REFERENCE_ADD_REFUSED`), nothing is reconciled. Refused before any MK call: a row that is not `active` or whose `client_type` is not its kind (`REFERENCE_ADD_REFUSED`; a create writes both), and a client without a manifest role (`REFERENCE_SOURCE_INVALID`, detail `AUTHZ_ROLE_MISSING: introduced client <id> has no entry in os_organism/MK/governance/authz_manifest.json; …`). |
 | `introduced_without_role(diff, candidate_root) -> tuple[str, ...]` | Governance diff. The introduced client IDs with no entry in the candidate tree's authz manifest, in diff order. Reads only the candidate tree (the manifest through `load_reference_manifest`): no store, no instance directory, so it runs before production is stopped. A role is required only for an ID that needs an ADD: the preview reports a missing one as WARN, the rehearsal refuses it over its ADD IDs. |
 | `add_registry_profile(diff, profile_id, placement, tooling, *, now=None) -> WriteResult` | Candidate row + placement entry, `now` (default current UTC, ISO) as `last_updated` and `registered_at`; EC write model, then `check_generatable` (`REFERENCE_ADD_NOT_GENERATABLE`), then `tooling.add_instance` on the caller's `RegistryTooling` (`reconcile_hook=None`), which runs the write model, the client FK against its MK store and the container-name check against its registry store — a client or profile added earlier in the same release counts. An owner refusal (`ValueError`, `sqlite3.Error`) is `REFERENCE_ADD_REFUSED` with the owner's text. |
 
@@ -606,7 +603,7 @@ Validity and both integrity checks read files and bytes only; no SQLite open.
 
 ### Release build (`cli release-build`)
 
-`python -m Gepetto.persistence release-build --release-lock <token>` builds the executing candidate's own generation before SWITCH; it is the only productive migration. It runs on the candidate's code as a **direct child of the release flow's pwsh** (the lock's `pid` must be this process's parent). The pre-dispatch guard does not run for it; its only admission is its build context, one per process.
+`python -m os_organism.persistence release-build --release-lock <token>` builds the executing candidate's own generation before SWITCH; it is the only productive migration. It runs on the candidate's code as a **direct child of the release flow's pwsh** (the lock's `pid` must be this process's parent). The pre-dispatch guard does not run for it; its only admission is its build context, one per process.
 
 **Preconditions** (`generation_build.open_build_context`, in order; every refusal is an `AdmissionRefused` before any write):
 
@@ -938,7 +935,7 @@ Two helpers, distinct intent. Both autocommit (`isolation_level=None`), `timeout
 
 On POSIX, `recovery.py`'s held-database probe opens `sqlite3.connect(..., timeout=0)` and runs `BEGIN EXCLUSIVE` / `ROLLBACK` to tell whether another process holds the file (Windows asks for an exclusive file handle instead). So the probe (used by `restore`, `lane-provision` and `lane-provision --reset-state`) is side-effect free on Windows only; on POSIX its close can fold the probed store's WAL. Every raw opener of the package is classified in `tests/test_raw_sqlite_openers.py`.
 
-Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect` calls — they simulate foreign DB states (pre-framework schemas, legacy `_schema_meta` rows) and must not be insulated by the helpers under test.
+Tests in `os_organism/persistence/tests/` deliberately keep direct `sqlite3.connect` calls — they simulate foreign DB states (pre-framework schemas, legacy `_schema_meta` rows) and must not be insulated by the helpers under test.
 
 ---
 
@@ -947,7 +944,7 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | File | Purpose |
 |------|---------|
 | `__init__.py` | Package docstring. |
-| `__main__.py` | `python -m Gepetto.persistence` entry; delegates to `cli.main()`. |
+| `__main__.py` | `python -m os_organism.persistence` entry; delegates to `cli.main()`. |
 | `_db.py` | `connect_read` / `connect_write`, SQLite floor, `checkpoint_wal` / `remove_wal_sidecars`, `applied_schema_version`. |
 | `runner.py` | `MigrationRunner` (`authority=` for marked paths), `Migration`, `MigrationError`, `select_versions`, `format_versions`, `_split_sql`, `_validate_sql`, `_SCHEMA_VERSION_DDL`. |
 | `store_compare.py` | `compare_stores()`, `ChangeDeclaration`, `DeclaredChange`, `StoreCompareRefused` — typed, read-only comparison of two store files. Its connection-taking schema reads are public for a reader with its own read-only connection (Epoptis `database_reporting`): `schema_objects(conn)` (facts of every schema object), `object_alteration(before, after)` (aspects of one altered object), `DATABASE_PROPERTIES`, `SEQUENCE_TABLE` — aliases of the objects `compare_stores` uses, unchanged behaviour. |
@@ -980,10 +977,10 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 
 ## Dependencies
 
-**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `Gepetto.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only. `lane_reference.py` imports `MK/governance` (`topology_local`, `topology_plan`, `identity`, `authz_manifest`) and `EC/registry` (`models`, `tooling`, `launch_schema`, `generator.core`) at module level; only `lane_provision.py`, `lane_reset.py`, `reference_intake.py` and Epoptis `database_reporting/reference.py` (with `reference_intake`, for the reference projection) import it (`reference_intake` imports `MK/governance/tooling` for `NewClient` and `GovernanceTooling`, `MK/governance/store` and `EC/registry` `store` and `tooling` to compose the owners' write facades for the release ADDs, and reaches every other MK and EC rule through `lane_reference`). `lane_provision.py` imports `MK/governance` (`consistency_checks`, `reconstruction_oracle`, `store`, `tooling`, `topology_apply`, `topology_local`) and `EC/registry` (`consistency_scan`, `store`, `tooling`, `generator.core`) at module level; only `lane_reset.py` and the `lane-provision` handler in `cli.py` (inside the function) import it. `lane_reset.py` imports `MK/governance` (`store`) at module level and builds on `lane_provision`'s planner and apply; only that handler imports it.
+**Requires:** Python stdlib (`sqlite3`, `argparse`, `pathlib`, `json`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`, `ctypes` on Windows), PyYAML, and `os_organism.config` (`loader`, `yaml_strict`). The CLI imports `EC/registry` (consistency scan, baseline restore) and `MK/governance` (consistency checks, reconstruction oracle) lazily, inside the semantic gate and seed-restore paths only. `lane_reference.py` imports `MK/governance` (`topology_local`, `topology_plan`, `identity`, `authz_manifest`) and `EC/registry` (`models`, `tooling`, `launch_schema`, `generator.core`) at module level; only `lane_provision.py`, `lane_reset.py`, `reference_intake.py` and Epoptis `database_reporting/reference.py` (with `reference_intake`, for the reference projection) import it (`reference_intake` imports `MK/governance/tooling` for `NewClient` and `GovernanceTooling`, `MK/governance/store` and `EC/registry` `store` and `tooling` to compose the owners' write facades for the release ADDs, and reaches every other MK and EC rule through `lane_reference`). `lane_provision.py` imports `MK/governance` (`consistency_checks`, `reconstruction_oracle`, `store`, `tooling`, `topology_apply`, `topology_local`) and `EC/registry` (`consistency_scan`, `store`, `tooling`, `generator.core`) at module level; only `lane_reset.py` and the `lane-provision` handler in `cli.py` (inside the function) import it. `lane_reset.py` imports `MK/governance` (`store`) at module level and builds on `lane_provision`'s planner and apply; only that handler imports it.
 **Used By:**
-- `python -m Gepetto.persistence` CLI (operator-driven)
-- the bootstrap campaign (`Gepetto/EC/bootstrap`) runs `release-identity` and `preflight --dry-run` to inform the start plan (exit 1 when a boot-gated DB would not boot; a restore plan counts as bootable only with a restore source, *Dry-run readiness*), then `preflight` (`preflight --release` for `start/restart --release`) as the mutating pre-spawn step (all as subprocesses)
+- `python -m os_organism.persistence` CLI (operator-driven)
+- the bootstrap campaign (`os_organism/EC/bootstrap`) runs `release-identity` and `preflight --dry-run` to inform the start plan (exit 1 when a boot-gated DB would not boot; a restore plan counts as bootable only with a restore source, *Dry-run readiness*), then `preflight` (`preflight --release` for `start/restart --release`) as the mutating pre-spawn step (all as subprocesses)
 - library consumers in EC (registry, profiles, device_agents, file_service, router), MK/governance, M2 and E3 (state-root resolvers, `DEFAULT_DB_REGISTRY`, connection helpers, snapshot hooks); Epoptis `database_reporting`, read-only (the public names its FACT_SHEET lists)
 - test fixtures across EC, MK and E3 consume `DEFAULT_DB_REGISTRY` + `expected_version()` to avoid hardcoded version literals.
 
@@ -1004,10 +1001,10 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 ## Test
 
 ```powershell
-cd <lane root>
-.\.venv\Scripts\python.exe -m pytest Gepetto\persistence\tests -v
+cd <LaneRoot>
+.\.venv\Scripts\python.exe -m pytest os_organism\persistence\tests -v
 ```
 
 Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3 full run; T1/T2 plans deselect them. A manual run like the one above includes them.
 
-Use the venv interpreter directly; `uv run --locked` silently resyncs the venv (master §6.3).
+Use the venv interpreter directly; `uv run --locked` silently resyncs the venv.

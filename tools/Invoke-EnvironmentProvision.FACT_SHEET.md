@@ -4,17 +4,17 @@
 
 Provisions and verifies the three locked uv worlds of one lane root. Each world has its own
 `pyproject.toml`, `uv.lock`, `.python-version` and `.venv`; none is a workspace member and
-`Gepetto` is installed in none (callers put the lane root on `PYTHONPATH`).
+`os_organism` is installed in none (callers put the lane root on `PYTHONPATH`).
 
 | World | Directory |
 |---|---|
 | `Root` | `<RepoRoot>` |
-| `Device` | `<RepoRoot>\Gepetto\EC\device_agents` |
-| `Assessment` | `<RepoRoot>\Gepetto\E3\assessment` |
+| `Device` | `<RepoRoot>\os_organism\EC\device_agents` |
+| `Assessment` | `<RepoRoot>\os_organism\E3\assessment` |
 
 Every lane, a linked worktree included, owns its three worlds. The lane is named by
 `-RepoRoot`, never by the script's own location, so one checkout of the tool serves every lane.
-The tool is the only host-side sync path: `Gepetto/setup.ps1` steps 9–11 call it once per world.
+The tool is the only host-side sync path: `os_organism/setup.ps1` steps 9–11 call it once per world.
 It never starts or stops a service, never kills a process and never touches a release
 (`tools/release/**` materializes release worlds itself).
 
@@ -30,7 +30,7 @@ pwsh -NoProfile -File tools\Invoke-EnvironmentProvision.ps1 -RepoRoot <abs lane 
 | `-RepoRoot` | Required. Absolute; must contain `pyproject.toml`. Canonicalized (`\\?\` prefix dropped). |
 | `-Action` | Required. `Provision` or `Verify`. |
 | `-Worlds` | Default all three. Array or one comma-separated string (`pwsh -File` binds a list as one string). Always run in the order Root, Device, Assessment; any other name refuses the invocation. |
-| `-SyncLog` | Optional. Only with `-Action Provision` and exactly one world; absolute path in an existing directory. Receives the combined uv output of that world's sync, written whether uv passes or fails; not written when the world is refused before the sync. `setup.ps1` passes `Gepetto\var\log\uv_sync*.log`. |
+| `-SyncLog` | Optional. Only with `-Action Provision` and exactly one world; absolute path in an existing directory. Receives the combined uv output of that world's sync, written whether uv passes or fails; not written when the world is refused before the sync. `setup.ps1` passes `os_organism\var\log\uv_sync*.log`. |
 
 ## Verify (writes nothing into `-RepoRoot`)
 
@@ -40,8 +40,8 @@ Per world, in order; the first failure blocks the world:
    `-RepoRoot` and no reparse point (junction, symbolic link); the world directory and its three
    contract files exist; `.venv\Scripts\python.exe` exists.
 2. Interpreter: the world's own interpreter runs isolated (`-I -B`, neutral temporary cwd) and
-   reports its executed version, `sys.prefix` and any importable `Gepetto`. Refused: version ≠
-   `.python-version`; `sys.prefix` ≠ the world's `.venv`; a `Gepetto` location outside `-RepoRoot`.
+   reports its executed version, `sys.prefix` and any importable `os_organism`. Refused: version ≠
+   `.python-version`; `sys.prefix` ≠ the world's `.venv`; an `os_organism` location outside `-RepoRoot`.
    The executed version is the evidence, never `pyvenv.cfg`.
 3. Observer: the **Root** world's interpreter runs the `$OBSERVER_PY` block (`-I -B`, repo root
    first on `sys.path`, neutral cwd, observer cache in a temporary directory). It makes one
@@ -100,9 +100,9 @@ Python version (Verify passed, so executed version = pin).
 - `tools/release/release-common.ps1` (dot-sourced): `Stop-Refused`, `Invoke-Native`,
   `Set-ProcessEnvironment`, `Resolve-Tool`, `Get-Sha256Hex`, `Test-ProcessGone`, `$EXIT_OK`,
   `$EXIT_REFUSED`.
-- Epoptis `Gepetto/Epoptis/dependency_reporting` (`worlds.UvWorldObserver`, `probes`), run by
+- Epoptis `os_organism/Epoptis/dependency_reporting` (`worlds.UvWorldObserver`, `probes`), run by
   the lane's Root interpreter. The exact consumed surface is listed under **Used By** in
-  `Gepetto/Epoptis/dependency_reporting/FACT_SHEET.md`; the observer runs uv offline, frozen or
+  `os_organism/Epoptis/dependency_reporting/FACT_SHEET.md`; the observer runs uv offline, frozen or
   locked.
 - `uv` on `PATH` (Provision only). PowerShell 7.4+.
 
@@ -117,7 +117,7 @@ Python version (Verify passed, so executed version = pin).
 
 ## Verification
 
-- `Gepetto/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py` cuts the
+- `os_organism/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py` cuts the
   `$OBSERVER_PY` block from this script and runs it against the real observer, so a rename in
   the consumed Epoptis surface fails a test instead of silently dropping the duplicates refusal.
 - No other automated test covers the script. Behavioural evidence is manual: Provision and
