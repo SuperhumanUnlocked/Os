@@ -41,7 +41,7 @@ _VALID = {
     "host": "127.0.0.1",
     "port": 8443,
     "access_issuer": "https://team.cloudflareaccess.com",
-    "access_audience": "aud-0123456789abcdef",
+    "access_audience": "aud-xxxxxxxxxxxxxxxx",
     "principal_email": _EMAIL,
 }
 _MANAGED = {

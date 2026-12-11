@@ -837,7 +837,7 @@ dependencies:
     version_scheme: "none"
     prerequisite_notes:
       - "Synchronised by tools/Invoke-EnvironmentProvision.ps1 (`uv sync --locked --managed-python`), which os_organism/setup.ps1 step 9 calls. The lock is authoritative; this row deliberately carries no package inventory."
-      - "One of the nine dependency-contract files enumerated at <gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py, the DevInfra declaration of the product world's dependency-contract inputs."
+      - "One of the nine dependency-contract files enumerated at <gepetto.devinfraRoot>/os_devinfra/devtools/dep_surface.py, the DevInfra declaration of the product world's dependency-contract inputs."
     aliases: ["os-organism", "world-1", "root world"]
     source_annotation: >
       Package-level truth belongs to uv.lock alone. Adding any package row to
@@ -920,7 +920,7 @@ dependencies:
       - "The Assessment Center's own dependency world (BL-147 AP-1b). Synchronised on the host by tools/Invoke-EnvironmentProvision.ps1 (`uv sync --locked --managed-python` run in os_organism/E3/assessment), which os_organism/setup.ps1 step 11 calls. It runs no service."
       - "Gepetto itself is never installed into this world: it comes from PYTHONPATH, exactly as in the root world."
       - "Declares all eight root `[project].dependencies` with identical specifiers, so the lock-parity tripwire at os_organism/E3/devtools/tests/test_dep_surface.py can compare the two worlds mechanically."
-      - "The remaining three of the nine dependency-contract files at <gepetto.devinfraRoot>/gepetto_devinfra/devtools/dep_surface.py."
+      - "The remaining three of the nine dependency-contract files at <gepetto.devinfraRoot>/os_devinfra/devtools/dep_surface.py."
     aliases: ["os-assessment", "world-3", "assessment world"]
     source_annotation: >
       Same no-package-rows rule as uv-world-root. This world carries the

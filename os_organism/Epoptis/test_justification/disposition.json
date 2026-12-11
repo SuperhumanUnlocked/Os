@@ -1,6 +1,6 @@
 {
   "schema": "gepetto-test-justification-disposition-v1",
-  "about": "Optional diagnostic risk observations per test module; admission authority is <GEPETTO_PM_HOME>/Core/Test_Strategy.md. severity and likelihood are H, M, L or null; real_catch lists observed fault/test pairs. The reporter reads this file as data and neither requires entries nor decides test admission.",
+  "about": "Optional diagnostic risk observations per test module; test admission is decided by the project's test strategy, outside this file. severity and likelihood are H, M, L or null; real_catch lists observed fault/test pairs. The reporter reads this file as data and neither requires entries nor decides test admission.",
   "modules": {
     "os_organism/Epoptis/dependency_reporting/tests/test_test_justification.py": {
       "severity": null,
