@@ -12,7 +12,7 @@ rem a product declarer), so they are never assembled from a variable.
 rem
 rem Callers: <ProdRoot>\os.cmd (tools\release\os.cmd) and the operator. A
 rem caller may name itself in OS_ENTRY_NAME so a refusal still reads as the
-rem entry the operator typed (the package-level pass-throughs of M1 are gone).
+rem entry the operator typed.
 rem Contract: this entry adds no verbs of its own (F4). Everything after the
 rem entry name is forwarded verbatim to the lifecycle CLI, and its exit code
 rem is returned unchanged. No lifecycle decision is taken here.

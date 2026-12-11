@@ -22,9 +22,7 @@ UNKNOWN = "unknown"
 # BOOT PATH: files that run to bring the Workbench up on this host. Criterion:
 #   the dependency is referenced by setup.ps1 (bootstrap) or by the
 #   operator entry and the campaign behind it (service launch). The operator
-#   entry is the release-level bin/os.cmd, which holds the start logic since
-#   BL-205 (the package-level pass-throughs were removed with the package
-#   rename).
+#   entry is the release-level bin/os.cmd, which holds the start logic.
 BOOT_PATH_FILES = (
     "os_organism/setup.ps1",
     "bin/os.cmd",

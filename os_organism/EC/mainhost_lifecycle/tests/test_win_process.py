@@ -518,6 +518,8 @@ class TestStopCommand:
         assert 90 in live and 5 in live
         if runs:
             assert result.command_exit == code
+
+
 @pytest.mark.parametrize("package", ["os_organism", "Gepetto"])
 def test_signature_matches_a_module_of_either_package_layout(package):
     """D-24 (BL-205): stop and adoption accept a service a release of either layout started."""

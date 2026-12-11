@@ -197,10 +197,9 @@ def test_unknown_assembled_top_level_key_is_rejected(tmp_path) -> None:
 
 
 def test_invalid_runtime_target_endpoint_is_named_and_sanitized(tmp_path, monkeypatch) -> None:
-    # The invalid value must reach validation: an ambient endpoint override
-    # (either layout's name) would replace it before the check runs.
+    # The invalid value must reach validation: an ambient
+    # OS_ORGANISM_SPARK_ENDPOINT override would replace it before the check runs.
     monkeypatch.delenv("OS_ORGANISM_SPARK_ENDPOINT", raising=False)
-    monkeypatch.delenv("GEPETTO_SPARK_ENDPOINT", raising=False)
     value = _valid()
     secret = "synthetic-secret-not-a-url"
     value["spark"]["endpoint"] = secret

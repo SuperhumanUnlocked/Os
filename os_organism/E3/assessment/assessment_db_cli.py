@@ -127,7 +127,7 @@ release. A command on development paths only runs unchanged.
 
 **Migrate on first use (lane stores).** `qualify`, `publish`, `rule`, `handoff --apply`, `ledger`, `snapshot`, `derive`, `benchmark`, `disposition` and `retire` first apply pending migrations when the store's schema is behind the code (`assessment_db.migrate`, pre-migration snapshot as ever) and say so on one stderr line. A `handoff` without `--apply` never migrates: a store behind the code refuses with `NEEDS_MIGRATION` (exit 1). A missing store is still refused; `status` only reports; `migrate` stays the explicit form.
 
-**A productive store is migrated only by a release.** On a store under a productive state root every store command and `migrate` read its pending work from a byte copy (the live store is not opened): pending migrations refuse with `<command> | REFUSED | RELEASE_MIGRATION_REQUIRED | <path> pending migrations NNN; ... gepetto.cmd release <tag> ...` (exit 1, nothing written), no pending work carries on. A missing productive store refuses `STORE_MISSING` with the instruction to restore a named snapshot (Assessment has no recovery arm).
+**A productive store is migrated only by a release.** On a store under a productive state root every store command and `migrate` read its pending work from a byte copy (the live store is not opened): pending migrations refuse with `<command> | REFUSED | RELEASE_MIGRATION_REQUIRED | <path> pending migrations NNN; ... os.cmd release <tag> ...` (exit 1, nothing written), no pending work carries on. A missing productive store refuses `STORE_MISSING` with the instruction to restore a named snapshot (Assessment has no recovery arm).
 """
 from __future__ import annotations
 

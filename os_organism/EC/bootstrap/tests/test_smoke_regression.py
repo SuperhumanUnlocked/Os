@@ -37,8 +37,8 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 BUNDLE_ROOT = REPO_ROOT / "os_organism"
 MARKER = Path("config") / "runtime.json"
 
-# BL-205: the start logic lives in the release-level entries, so the root
-# export is pinned there (the former package-level pass-throughs are gone).
+# The start logic lives in the release-level entries, so the root export
+# is pinned there.
 OPERATOR_ENTRY = REPO_ROOT / "bin" / "os.cmd"
 MCP_ENTRY = REPO_ROOT / "bin" / "os-mcp.cmd"
 
@@ -46,7 +46,6 @@ WRAPPERS = [
     pytest.param(OPERATOR_ENTRY, id="os"),
     pytest.param(MCP_ENTRY, id="os-mcp"),
 ]
-ALL_LAUNCHERS = WRAPPERS
 
 
 # --------------------------------------------------------------------------- #
@@ -94,7 +93,7 @@ class TestWrapperExportsBundleRoot:
         assert 'set "OS_ORGANISM_REPO="' in text
 
     @pytest.mark.tier_b
-    @pytest.mark.parametrize("wrapper", ALL_LAUNCHERS)
+    @pytest.mark.parametrize("wrapper", WRAPPERS)
     def test_wrapper_is_pure_crlf(self, wrapper: Path):
         """A batch file with mixed endings is a latent parsing hazard.
 

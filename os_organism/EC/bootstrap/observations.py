@@ -8,7 +8,7 @@ owner/evidence gate and every campaign verdict without a live stack.
 The trampoline model (F4) is why `ProcessObservation` carries ancestors: the
 process that owns a listening socket is the *grandchild* of the spawn, and its
 own command line may or may not carry the declared signature. Owner matching
-therefore walks the chain rather than trusting one PID.
+therefore looks at the holder and its direct parent rather than trusting one PID.
 """
 
 from __future__ import annotations
@@ -22,10 +22,11 @@ from types import MappingProxyType
 class Installation:
     """The installation whose services a bootstrap owns (BL-205 E-18).
 
-    `kind` is `release` or `lane`. `anchor` is where owned images live
-    (E-21: a known image of a materialized release below it, or of the lane): `<ProdRoot>\\releases` for a release
-    (so a release owns what another release of the same ProdRoot started), the
-    lane root for a lane. `code_root` is the bootstrap's own tree. All three
+    `kind` is `release` or `lane`. `anchor` is where owned images live:
+    `<ProdRoot>\\releases` for a release (so a release owns what another
+    release of the same ProdRoot started), the lane root for a lane; a known
+    image (E-21) of a materialized release below it, or of the lane, is owned.
+    `code_root` is the bootstrap's own tree. All three
     are resolved paths (junctions followed); `probes.own_installation` builds
     it, the decision core only compares.
     """
@@ -116,11 +117,7 @@ class ProcessObservation:
             self.command_line or self.ancestor_command_lines
             or self.image or self.parent_image or self.receipt
         ):
-            raise ValueError("a process whose owner is unknown carries no command lines")
-
-    def chain(self) -> tuple[str, ...]:
-        """Own command line first, then ancestors parent-upward."""
-        return (self.command_line, *self.ancestor_command_lines)
+            raise ValueError("a process whose owner is unknown carries no command lines or image facts")
 
 
 @dataclass(frozen=True, slots=True)

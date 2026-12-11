@@ -1473,8 +1473,8 @@ class TestActivationCycle:
             # BL-205: no package name, only the release-level entries.
             assert 'set "OS_ORGANISM_INSTANCE_DIR=%~dp0instance"' in text
             executable = [line for line in text.splitlines() if not line.lower().startswith("rem")]
-            assert not [line for line in executable if "os_organism" in line or "gepetto" in line.replace(
-                "OS_ORGANISM_INSTANCE_DIR", "")], "os.cmd names a package or the old wrappers"
+            assert not [line for line in executable if "os_organism" in line or "gepetto" in line], (
+                "os.cmd names a package or the old wrappers")
         executable = [line for line in text.splitlines() if not line.lower().startswith("rem")]
         assert not [line for line in executable if line.strip().lower().startswith("echo")]
         # cmd expands percent signs before it sees `rem`: a comment with one

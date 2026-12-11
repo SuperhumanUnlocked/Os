@@ -285,13 +285,12 @@ class TestFactResolution:
 # the M2 port as EXPECTED and STOP could end it (WO-4-A look-alike).
 
 RELEASE = Installation(kind="release", anchor=r"D:\P\releases", code_root=r"D:\P\releases\m2b")
-M2_SIG = "-m os_organism.M2.service"
 OBSERVER_SIG = "epoptis-observer.exe"
 RECEIPT_NAME = "epoptis-observer.receipt.json"
 
 
-def _judged(command: str, installation, *, ancestors=(), receipt=None, signature=M2_SIG):
-    observation = listening(M2_PORT, command, pid=4321, ancestors=ancestors, receipt=receipt)
+def _judged(command: str, installation, *, ancestors=(), receipt=None, image="derived", signature=SIGNATURE):
+    observation = listening(M2_PORT, command, pid=4321, ancestors=ancestors, receipt=receipt, image=image)
     return classify_port.func(observation, signature, installation=installation)
 
 
@@ -411,7 +410,7 @@ class TestRealExecutableMembership:
     ])
     def test_only_a_known_image_of_a_materialized_release_is_owned(self, executable, release):
         image = ImageFacts(executable=executable, release=release)
-        result = _judged_image(self.M2_IN_RELEASE, RELEASE, image=image)
+        result = _judged(self.M2_IN_RELEASE, RELEASE, image=image)
         assert result.port_class is PortClass.FOREIGN_CONFLICT
         assert executable in result.detail
 
@@ -425,12 +424,12 @@ class TestRealExecutableMembership:
         executable = rf"D:\P\releases\v1.12.0\{relative}"
         image = ImageFacts(executable=executable, release=r"D:\P\releases\v1.12.0")
         command = rf'"{executable}" {signature if signature.startswith("-m") else "run"}'
-        result = _judged_image(command, RELEASE, image=image, signature=signature)
+        result = _judged(command, RELEASE, image=image, signature=signature)
         assert result.port_class is PortClass.OWNED_BY_EXPECTED
 
     def test_a_binary_signature_is_not_owned_through_the_interpreter(self):
         image = ImageFacts(executable=r"D:\P\releases\m2b\.venv\Scripts\python.exe", release=r"D:\P\releases\m2b")
-        result = _judged_image(r'"D:\P\releases\m2b\.venv\Scripts\python.exe" fake\caddy.exe',
+        result = _judged(r'"D:\P\releases\m2b\.venv\Scripts\python.exe" fake\caddy.exe',
                                RELEASE, image=image, signature="caddy.exe")
         assert result.port_class is PortClass.FOREIGN_CONFLICT
 
@@ -444,7 +443,7 @@ class TestRealExecutableMembership:
             M2_PORT, self.M2_IN_RELEASE, pid=4321, ancestors=(self.M2_IN_RELEASE,),
             image=ImageFacts(executable=r"C:\uv\python\python.exe"), parent_image=parent_image,
         )
-        assert classify_port.func(observation, M2_SIG, installation=RELEASE).port_class is expected
+        assert classify_port.func(observation, SIGNATURE, installation=RELEASE).port_class is expected
 
     def test_materialized_release_is_read_from_the_tree(self, tmp_path):
         release = tmp_path / "P" / "releases" / "m2b"
@@ -458,8 +457,3 @@ class TestRealExecutableMembership:
         assert found.release == os.path.realpath(release)
         assert probes.image_facts(str(bare / "python.exe")).release == ""
         assert probes.image_facts("python.exe") == ImageFacts()
-
-
-def _judged_image(command, installation, *, image, signature=M2_SIG):
-    observation = listening(M2_PORT, command, pid=4321, image=image)
-    return classify_port.func(observation, signature, installation=installation)

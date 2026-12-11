@@ -546,8 +546,8 @@ fn package_rows_follow_the_validated_layout_of_the_root() {
         assert_eq!(layout::package_dir(root.path()), None, "{refused}");
     }
 
-    // The identity input keeps the full root-relative path, so a checkout's
-    // identity is the one the fixed table gave before.
+    // The identity input keeps the full root-relative path, so a v1 release's
+    // identity is the one the fixed `Gepetto/...` table gave before.
     let set = RootSet::new(vec![(RootKey::Lane1, v1.path().to_path_buf())], None);
     let row = WATCH_TABLE
         .iter()

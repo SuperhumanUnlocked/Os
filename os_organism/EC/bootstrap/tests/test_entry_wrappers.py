@@ -20,10 +20,9 @@ proves the wrapper contract: resolve, check, exec, return the child exit.
 The MCP adapter supplies a real, non-productive exec target for passthrough.
 
 **One address per entry (BL-205).** The start logic lives in the
-release-level entries `bin/os.cmd` and `bin/os-mcp.cmd`. The former
-pass-throughs under the package directory were removed with the package
-rename; a release that predates the entries is reached through
-`<ProdRoot>\\gepetto.cmd` (tools/release), not through this tree. A synthetic
+release-level entries `bin/os.cmd` and `bin/os-mcp.cmd`. A release that
+predates the entries is reached through `<ProdRoot>\\gepetto.cmd`
+(tools/release), not through this tree. A synthetic
 root carries both entries (`_install_entries`).
 """
 
@@ -364,11 +363,10 @@ class TestEntryCheckFailureModes:
         entry (F3), simply correct for the operator entry; and AC6(a) stays
         mechanical (F2): no lifecycle, no config policy in its text."""
         target = sandbox(wrapper, root_marker=root_marker, interpreter=interpreter)
-        entry = target
         result = via_cmd(target)
         assert result.returncode == ENTRY_CHECK_EXIT
         for text in expected:
-            assert text.format(name=name, entry=entry) in result.stderr
+            assert text.format(name=name, entry=target) in result.stderr
         assert result.stdout == "", f"wrote to stdout on an AC6(a) failure: {result.stdout!r}"
         stderr = result.stderr.lower()
         for forbidden in ("port", "service", "campaign", "already running", "config value"):

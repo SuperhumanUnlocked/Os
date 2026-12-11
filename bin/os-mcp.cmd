@@ -11,7 +11,7 @@ rem `-m os_organism.EC.file_service.adapters.mcp_adapter`. Release-level `bin/*`
 rem is a product declarer, so these literals are never assembled.
 rem
 rem Callers: `<ProdRoot>\os.cmd mcp` and MCP client configs; a caller may name
-rem itself in OS_ENTRY_NAME (the package-level pass-throughs of M1 are gone).
+rem itself in OS_ENTRY_NAME.
 rem Scope:    the adapter is UNMANAGED (P7/D6). This entry starts nothing,
 rem           supervises nothing and reports nothing to the campaign. It
 rem           resolves an address and execs. That is all.

@@ -378,13 +378,14 @@ def _build_report(
     # happened to be observed first.
     package_caps = manifest.comparison_caps(PEP440)
 
+    package = observed_package(root)
     roots = default_roots(root, tools_root=tools_root, instance_root=instance_root,
-                          package=observed_package(root))
+                          package=package)
     cache = ResponseCache(Path(cache_dir) if cache_dir else MODULE_DIR / CACHE_DIRNAME)
     adapters = adapters or AdapterSet.build(cache)
     observer = world_observer if world_observer is not None else UvWorldObserver(origin_root=root)
 
-    consumer_facts = scan_consumers(manifest.rows, root, observed_package(root))
+    consumer_facts = scan_consumers(manifest.rows, root, package)
 
     # A manager that cannot enumerate poisons its whole subtree. Resolve that
     # first so no child is probed against an upstream we already know is blind.

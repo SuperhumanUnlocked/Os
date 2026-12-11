@@ -239,8 +239,8 @@ fn attempt_out(scratch: &Path) -> PathBuf {
 }
 
 /// The envelope drops every ambient `GEPETTO_*` and `OS_ORGANISM_*` (any
-/// spelling) and the
-/// launcher's removed variables, and sets exactly the own bundle root and the
+/// spelling) and the launcher's removed variables, and sets exactly the own
+/// bundle root and the
 /// own instance directory: production's `instance_root`, a lane's
 /// `<root>\os_organism\config`.
 #[test]

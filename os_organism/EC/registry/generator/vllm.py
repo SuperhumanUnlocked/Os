@@ -21,7 +21,6 @@ One fact, one source:
 """
 from __future__ import annotations
 
-import json
 from typing import Any, Optional
 
 from os_organism.EC.registry.generator.core import (

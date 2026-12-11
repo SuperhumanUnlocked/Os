@@ -195,7 +195,7 @@ raise SystemExit(int(os.environ.get("OS_ORGANISM_FIXTURE_EXIT", "0")))
 def entry_files() -> dict[str, str | bytes]:
     """The real release-level entries `bin/os[-mcp].cmd` (BL-205) and stub
     entry modules, for a fixture release started through `<ProdRoot>\\os.cmd`.
-    The package-level pass-throughs were removed with the package rename."""
+    The v1-layout pass-throughs are `v1_wrapper_files`."""
     files: dict[str, str | bytes] = {
         f"{folder}/{name}": (REPO_ROOT / folder / name).read_bytes()
         for folder, name in (("bin", "os.cmd"), ("bin", "os-mcp.cmd"))

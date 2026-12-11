@@ -413,7 +413,7 @@ def observe_ports(ports: Sequence[int]) -> dict[int, PortObservation]:
     Listener ownership is resolved tree-aware (F4): the uv trampoline means the
     process holding the socket is the spawn's grandchild, so each listener
     carries its ancestor command lines and the classifier matches against the
-    whole chain rather than one pid.
+    holder and its direct parent (`ports.judge_owner`) rather than one pid.
 
     Fail-closed (F191-12): a TCP table that could not be read gives every port
     an `unobserved` reason and no listener; a process table that could not be

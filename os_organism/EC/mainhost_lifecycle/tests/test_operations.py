@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from os_organism.EC.bootstrap.capture import TransitionRecord
-from os_organism.EC.bootstrap.facts import SERVICE_FACTS, fact_for, managed_identities
+from os_organism.EC.bootstrap.facts import fact_for, managed_identities
 from os_organism.EC.bootstrap.observations import CampaignObservations
 from os_organism.EC.bootstrap.planning import CampaignCause, CampaignVerdict
 from os_organism.EC.bootstrap.ports import owner_signature

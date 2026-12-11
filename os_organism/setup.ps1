@@ -54,7 +54,7 @@ function Write-Log($msg) {
     "$ts  $msg" | Out-File -FilePath $LogFile -Append -Encoding UTF8
 }
 
-Write-Log "=== Gepetto Setup v2.0 started ==="
+Write-Log "=== Os Setup v2.0 started ==="
 Write-Log "BundleRoot: $BundleRoot"
 Write-Log "PowerShell: $($PSVersionTable.PSVersion)"
 Write-Log "CheckUpdates: $CheckUpdates"
