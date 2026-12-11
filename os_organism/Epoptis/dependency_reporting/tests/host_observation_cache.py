@@ -103,10 +103,10 @@ def install(monkeypatch) -> None:
     # carry mutable lists that a caller's report is free to touch.
     real_evidence = report.scan_capability_evidence
 
-    def cached_evidence(repo_root, capabilities_=capabilities.REGISTRY):
-        key = f"{repo_root}|{'|'.join(c.capability_id for c in capabilities_)}"
+    def cached_evidence(repo_root, capabilities_=capabilities.REGISTRY, package=None):
+        key = f"{repo_root}|{package}|{'|'.join(c.capability_id for c in capabilities_)}"
         if key not in _CAPABILITY_EVIDENCE:
-            _CAPABILITY_EVIDENCE[key] = real_evidence(repo_root, capabilities_)
+            _CAPABILITY_EVIDENCE[key] = real_evidence(repo_root, capabilities_, package)
         return copy.deepcopy(_CAPABILITY_EVIDENCE[key])
 
     monkeypatch.setattr(report, "scan_capability_evidence", cached_evidence)

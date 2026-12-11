@@ -44,14 +44,14 @@ from __future__ import annotations
 import ast
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from packaging.version import InvalidVersion, Version
 
 from .adapters import STATUS_OK, STATUS_PARSE_FAILED, STATUS_SOURCE_UNAVAILABLE
-from .consumers import EXCLUDED_DIR_PARTS
+from .consumers import EXCLUDED_DIR_PARTS, _own_dir
 from .probes import observed_envelope, run_argv
 from .worlds import CONFORMS, UNKNOWN, VIOLATES
 
@@ -112,7 +112,8 @@ class CanonicalFloor:
     """Where a capability's floor is DEFINED, when exactly one place defines it.
 
     The R-rule in one field: derive from the authoritative source, never
-    re-encode it. ``path`` is repo-relative and ``symbol`` is a module-level
+    re-encode it. ``path`` is repo-relative (``{package}`` = the observed tree's
+    code package, bound by :func:`scan_evidence`) and ``symbol`` is a module-level
     constant in it; together they are an OD3-shaped anchor — a path plus a name,
     never a position — so any reformatting of the cited file leaves them intact
     and only the constant genuinely going away can invalidate them.
@@ -184,7 +185,7 @@ REGISTRY: tuple[EmbeddedCapability, ...] = (
         # persistence test forbids the M2-local constants that would shadow it.
         # This names that definition; it does not restate it.
         floor_source=CanonicalFloor(
-            path="os_organism/persistence/_db.py",
+            path="{package}/persistence/_db.py",
             symbol="SQLITE_MIN_VERSION",
         ),
         note=(
@@ -327,6 +328,8 @@ def read_canonical_floor(repo_root: Path, source: CanonicalFloor) -> tuple[str |
     SQLITE_MIN_VERSION`` — a change that altered nothing about the floor. A parse
     of the assignment cannot be defeated by how the constant is later used.
     """
+    if "{package}" in source.path:
+        return None, None, f"canonical floor source {source.path} lies below a package no validated layout names"
     path = repo_root / source.path
     if not path.is_file():
         return None, None, f"canonical floor source {source.path} does not exist"
@@ -380,7 +383,7 @@ def _is_excluded(path: Path, repo_root: Path, self_dir: Path) -> bool:
 
 
 def scan_evidence(
-    repo_root: Path, capabilities: tuple[EmbeddedCapability, ...] = REGISTRY
+    repo_root: Path, capabilities: tuple[EmbeddedCapability, ...] = REGISTRY, package: str | None = None
 ) -> dict[str, CapabilityEvidence]:
     """One walk of the repository, answering the evidence question for every capability.
 
@@ -396,6 +399,13 @@ def scan_evidence(
     missing"; this one needs import edges and version comparisons in Python
     source. Sharing one grep would force each question to accept the other's
     criteria.
+
+    ``package`` is the observed tree's code package (``worlds.observed_package``)
+    and is treated as :func:`.consumers.scan` treats it: the Reporter's own
+    directory below it is not evidence, and a ``{package}`` floor source is read
+    below it. ``None`` is never replaced by a guess: the Reporter's directory is
+    recognised below any first-level directory, and such a floor source stays
+    unresolved (``FLOOR_SOURCE_UNREADABLE``).
     """
     evidence = {
         c.capability_id: CapabilityEvidence(c.capability_id, scanned_suffixes=c.evidence_suffixes)
@@ -407,12 +417,11 @@ def scan_evidence(
     }
     wanted = {c.capability_id: {s.lower() for s in c.evidence_suffixes} for c in capabilities}
     suffixes = set().union(*wanted.values()) if wanted else set()
-    self_dir = repo_root / "os_organism" / "Epoptis" / "dependency_reporting"
 
     for path in repo_root.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in suffixes:
             continue
-        if _is_excluded(path, repo_root, self_dir):
+        if _is_excluded(path, repo_root, _own_dir(path, repo_root, package)):
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="ignore")
@@ -431,7 +440,7 @@ def scan_evidence(
         record.consumer_sites = sorted(record.consumer_sites, key=lambda s: (s.path, s.line))
         record.contract_sites = sorted(record.contract_sites, key=lambda s: (s["path"], s["line"]))
         record.status = EVIDENCE_POSITIVE if record.consumer_files else EVIDENCE_NONE
-        _settle_floor(record, repo_root, by_id[record.capability_id].floor_source)
+        _settle_floor(record, repo_root, _floor_in(by_id[record.capability_id].floor_source, package))
     return evidence
 
 
@@ -477,6 +486,13 @@ def _attribute_file(
                     "declared_floor": _version_from_groups(assignment.groups()) if assignment else None,
                 }
             )
+
+
+def _floor_in(source: CanonicalFloor | None, package: str | None) -> CanonicalFloor | None:
+    """The floor source in the observed tree: a ``{package}`` path bound to its package."""
+    if source is None or package is None or "{package}" not in source.path:
+        return source
+    return replace(source, path=source.path.format(package=package))
 
 
 def _settle_floor(

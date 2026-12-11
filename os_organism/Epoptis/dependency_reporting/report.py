@@ -419,7 +419,7 @@ def _build_report(
     # state a capability version that no governed code would ever see.
     governed_runtimes = observe_governed_runtimes(manifest.rows, roots, root)
     host_inventory = observe_host_inventory(manifest.rows, observations, governed_runtimes, roots)
-    capability_evidence = scan_capability_evidence(root, CAPABILITY_REGISTRY)
+    capability_evidence = scan_capability_evidence(root, CAPABILITY_REGISTRY, package)
     embedded_capabilities = [
         observe_capability(capability, capability_evidence[capability.capability_id], governed_runtimes)
         for capability in CAPABILITY_REGISTRY

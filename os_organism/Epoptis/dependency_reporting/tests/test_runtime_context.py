@@ -274,6 +274,40 @@ def test_floor_rules(rule, run_rule):
     run_rule(rule)
 
 
+# --- the observed layout decides where the Reporter and the floor live ------
+
+
+def _layout_files(root: Path, *packages: str) -> None:
+    """Per package: the floor's definition, a consumer and the Reporter's own copy."""
+    for package in packages:
+        _write(root, f"{package}/persistence/_db.py", "import sqlite3\n\nSQLITE_MIN_VERSION = (3, 35, 0)\n")
+        _write(root, f"{package}/M2/store.py", "import sqlite3\n")
+        _write(root, f"{package}/Epoptis/dependency_reporting/probe.py", "import sqlite3\n")
+
+
+def test_a_v1_tree_has_its_reporter_excluded_and_its_floor_read_below_its_package(tmp_path):
+    """The registered entry on a v1 tree (layout ``Gepetto``): nothing is read below this code's package."""
+    _layout_files(tmp_path, "Gepetto")
+    evidence = caps.scan_evidence(tmp_path, (SQLITE_REGISTERED,), "Gepetto")["sqlite"]
+    assert evidence.consumer_files == ["Gepetto/M2/store.py", "Gepetto/persistence/_db.py"]
+    assert evidence.floor_status == caps.FLOOR_DECLARED
+    assert evidence.declared_floor == "3.35.0"
+    assert evidence.floor_provenance["path"] == "Gepetto/persistence/_db.py"
+
+
+def test_an_unvalidated_tree_guesses_no_package_for_the_reporter_or_the_floor(tmp_path):
+    """No layout validates: both Reporter copies are excluded by their place, and
+    the floor stays unresolved although this code's package name would hold one."""
+    _layout_files(tmp_path, "Gepetto", "os_organism")
+    evidence = caps.scan_evidence(tmp_path, (SQLITE_REGISTERED,), None)["sqlite"]
+    assert evidence.consumer_files == [
+        "Gepetto/M2/store.py", "Gepetto/persistence/_db.py", "os_organism/M2/store.py", "os_organism/persistence/_db.py",
+    ]
+    assert evidence.floor_status == caps.FLOOR_SOURCE_UNREADABLE
+    assert evidence.declared_floor is None
+    assert "no validated layout" in evidence.floor_provenance["detail"]
+
+
 def _rule_an_import_edge_admits_the_capability_and_is_quoted(tmp_path):
     _write(tmp_path, "app/store.py", "import os\nimport sqlite3\n\n\ndef go():\n    return sqlite3\n")
     evidence = caps.scan_evidence(tmp_path, (SQLITE,))["sqlite"]
