@@ -1355,6 +1355,46 @@ class TestReporterLayout:
         facts = _consumers.scan(({"id": "zz", "aliases": ["zzprobe"]},), tmp_path, package)
         assert facts["zz"].consumer_edges == [f"{package}/EC/user.py"]
 
+    @staticmethod
+    def _unvalidated_scan(root: Path, files: tuple[str, ...]):
+        """Scan a tree whose release.json is unreadable, as the report does."""
+        (root / "release.json").write_text("{not json", encoding="utf-8")
+        for rel in files:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text("zzprobe\n", encoding="utf-8")
+        package = w.observed_package(root)
+        assert package is None
+        return _consumers.scan(({"id": "zz", "aliases": ["zzprobe"]},), root, package)["zz"]
+
+    def test_an_unvalidated_layout_binds_nothing_to_a_guessed_package(self, tmp_path):
+        """No layout validates: neither this code's package nor the tree's is assumed.
+
+        The tree's own Reporter (below ``Gepetto``) is still not a consumer; the
+        package-bound flags stay unknown, also for files below this code's own
+        package name, which a guess would have read as the boot path.
+        """
+        facts = self._unvalidated_scan(tmp_path, (
+            "Gepetto/Epoptis/dependency_reporting/self.py",
+            "Gepetto/setup.ps1",
+            "Gepetto/EC/device_agents/deploy/ops.py",
+            "Gepetto/EC/file_service/adapters/mcp_adapter.py",
+            "os_organism/setup.ps1",
+        ))
+        assert facts.consumer_edges == [
+            "Gepetto/EC/device_agents/deploy/ops.py",
+            "Gepetto/EC/file_service/adapters/mcp_adapter.py",
+            "Gepetto/setup.ps1",
+            "os_organism/setup.ps1",
+        ]
+        assert (facts.on_boot_path, facts.on_deploy_path, facts.on_pm_access_path) == (
+            _consumers.UNKNOWN, _consumers.UNKNOWN, _consumers.UNKNOWN)
+
+    def test_an_unvalidated_layout_keeps_the_root_level_boot_entry(self, tmp_path):
+        facts = self._unvalidated_scan(tmp_path, ("bin/os.cmd",))
+        assert facts.consumer_edges == ["bin/os.cmd"]
+        assert (facts.on_boot_path, facts.on_deploy_path, facts.on_pm_access_path) == (
+            _consumers.OBSERVED, _consumers.UNKNOWN, _consumers.UNKNOWN)
+
     @pytest.mark.parametrize(("layout", "package", "source"), [
         ("v1", "Gepetto", "release.json layout"),
         ("checkout", "os_organism", "no release manifest: a checkout of this code"),

@@ -105,8 +105,16 @@ def _is_excluded(path: Path, repo_root: Path) -> bool:
     return any(part in EXCLUDED_DIR_PARTS for part in rel_parts)
 
 
-def _bound(files: tuple[str, ...], package: str) -> set[str]:
-    return {path.format(package=package) for path in files}
+def _bound(files: tuple[str, ...], package: str | None) -> set[str]:
+    """The criteria of one tree; with no package, only those outside it."""
+    return {path.format(package=package) for path in files if package is not None or "{package}" not in path}
+
+
+def _own_dir(path: Path, repo_root: Path, package: str | None) -> Path:
+    """The Reporter's directory a scanned ``path`` would lie in: below the
+    package, or below its first-level directory when there is no package."""
+    head = package if package is not None else path.relative_to(repo_root).parts[0]
+    return repo_root.joinpath(head, *_SELF_DIR)
 
 
 def scan(rows: tuple[dict, ...], repo_root: Path, package: str | None = None) -> dict[str, ConsumerFacts]:
@@ -114,15 +122,17 @@ def scan(rows: tuple[dict, ...], repo_root: Path, package: str | None = None) ->
 
     ``package`` is the observed tree's code package (its validated layout,
     BL-205); the Reporter's own directory below it is not a consumer, and the
-    path criteria name files below it. Without one, the package of this code.
+    path criteria name files below it. ``None`` (no layout validates) is never
+    replaced by a guess: criteria below the package are not bound, so a flag
+    that rests only on them stays ``unknown``, while root-level criteria still
+    apply; the Reporter's directory is recognised below any first-level
+    directory of the tree.
     """
     patterns = {
         row["id"]: re.compile("|".join(re.escape(t) for t in _search_terms(row)), re.IGNORECASE)
         for row in rows
     }
     facts = {row["id"]: ConsumerFacts() for row in rows}
-    package = package or __name__.split(".", 1)[0]
-    self_dir = repo_root.joinpath(package, *_SELF_DIR)
     boot, deploy, pm_access = (_bound(files, package)
                                for files in (BOOT_PATH_FILES, DEPLOY_PATH_FILES, PM_ACCESS_PATH_FILES))
 
@@ -133,6 +143,7 @@ def scan(rows: tuple[dict, ...], repo_root: Path, package: str | None = None) ->
             continue
         # The reporter naming a dependency is not a consumer edge; excluding
         # itself keeps the count about the system rather than about this tool.
+        self_dir = _own_dir(path, repo_root, package)
         if self_dir in path.parents or path == self_dir:
             continue
         try:
