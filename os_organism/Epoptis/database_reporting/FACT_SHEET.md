@@ -25,16 +25,16 @@ instance's stores, read-only.
   for the Observer, which launches the entry and reads it with closed types
   (`report::database` in the Observer).
 
-## Import rule (PL ruling 2026-11-29)
+## Import rule
 
 - `database_reporting` may import the standard library, itself and
-  `Gepetto.persistence`, nothing else.
+  `os_organism.persistence`, nothing else.
 - The BL-162 rule "Epoptis imports neither persistence nor config" stays binding
   for `dependency_reporting`.
 - Only public persistence names: no underscore module, imported name or
   attribute of a persistence import.
 - `tests/test_inventory.py::TestImportFence` holds all three rules. It is needed
-  because `tools/check_import_boundaries.py` does not scan `Gepetto/Epoptis`.
+  because `tools/check_import_boundaries.py` does not scan `os_organism/Epoptis`.
 - `inventory.py` imports persistence inside `take_inventory`, not at module
   scope. A seam that cannot be imported raises `InventoryFailure`, never an
   empty or conforming inventory. `conformity.py`, `reference.py` and `backup.py`
@@ -265,7 +265,7 @@ through close), `bounds`.
 `schema_objects` (the `sqlite_schema` count), and `snapshot_stable`
 (`schema_version` and `page_count` read alike before and after the schema count).
 
-**Bounds** (`Bounds`, accepted by PL on 2026-11-29). A caller may only
+**Bounds** (`Bounds`). A caller may only
 tighten them.
 
 | Constant | Value | Enforced by |
@@ -515,7 +515,7 @@ revalidation or recovery entry point, `integrity_check`, `quick_check` or
 
 `restore_evidence` is always "none recorded": no owner persists a restore record.
 
-**Policy** (PL ruling 2026-11-29): no owner declaration requires an artifact to
+**Policy**: no owner declaration requires an artifact to
 exist, at any age or count, so `policy` is `not_declared` for every store and a
 missing artifact is no deviation. No age threshold, no RPO. Count and age prove
 neither integrity nor a restore.
@@ -615,7 +615,7 @@ It is derived from those two only: no integrity verdict.
   schema differences and 3 × 64 reference keys at about 150 bytes, is about
   160 KiB; the real Lane 1 document is a few KiB.
 
-`python -m Gepetto.Epoptis.database_reporting --environment <id>
+`python -m os_organism.Epoptis.database_reporting --environment <id>
 --machine-config <file> --output-dir <dir>` (all required). Exit codes
 (`result.EXIT`): 0 evaluated; 2 usage (argparse); 3 the binding was refused (a
 REFUSED document was written); 4 a failure (a FAILED document was written when
@@ -624,8 +624,9 @@ FAILED document).
 
 **Launched by the Observer** (BL-194 B1-4c): `collector::database` runs this
 entry for its own environment from `<launcher_root>\.venv`, cwd `launcher_root`,
-with every ambient `GEPETTO_*` removed and `GEPETTO_ROOT=<root>\Gepetto`,
-`GEPETTO_INSTANCE_DIR` = the own instance directory set; deadline 120 s (see the
+with every ambient `GEPETTO_*` and `OS_ORGANISM_*` variable removed and
+`OS_ORGANISM_ROOT=<root>\os_organism`, `OS_ORGANISM_INSTANCE_DIR` = the own instance directory set
+(`observer/src/collector/database.rs` `ROOT_VARIABLE`, `INSTANCE_DIR_VARIABLE`, `STRIPPED_PREFIXES`); deadline 120 s (see the
 Observer's FACT_SHEET). Measured on Lane 1's real stores: about 1 s.
 
 `tests/test_result.py` runs the entry in process on synthetic lanes and keeps
@@ -637,9 +638,8 @@ the shape the collector writes.
 - **The inventory reads metadata only.** No `sqlite3` connection, no read of
   database content, nothing written. A present file is not proved to be a
   database, and an undeclared candidate's engine is not asserted.
-- **Real stores.** Lane 1's own four stores were read once (PL
-  admission after PL accepted the bounds); everything else is proven on synthetic
-  databases. The backup evidence has been proven on synthetic trees only.
+- **Real stores.** Apart from one read of a lane's own four stores, everything
+  is proven on synthetic databases. The backup evidence has been proven on synthetic trees only.
 - **The reader is in-package code.** The `ReadConnection` withholds the
   connection API, but it is not a sandbox: Python code that reaches its private
   attribute can remove the authorizer. The protections hold against a reader's

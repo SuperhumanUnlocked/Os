@@ -1,10 +1,6 @@
 # Dependency Reporting - Fact Sheet
 
-**Component:** Gepetto.Epoptis.dependency_reporting
-**Fact Sheet Version:** v1.6.1
-**Describes Code Version:** `7d9eb78f`
-**Last Updated:** 2026-11-24
-**Maintainer:** Mirko Kubin
+**Component:** os_organism.Epoptis.dependency_reporting
 **Status:** Production-Ready
 
 Observation only. This component reports dependency state; it never installs, upgrades, resolves, repairs or recommends.
@@ -17,34 +13,34 @@ Observation only. This component reports dependency state; it never installs, up
 | Entrypoint | Use |
 |---|---|
 | `Invoke-DependencyReport.ps1` | Canonical. Resolves its own lane root's `.venv\Scripts\python.exe` (from the script location, never from `--repo-root`) and runs the module directly. No uv in the startup path. |
-| `Invoke-Observer.ps1` | Not a reporter entrypoint: the Epoptis Observer's lane command (`build`, `check`, `probe`, `start`, `stop`, `rebuild-state`; lane and release mode), hosted in this package for its bounded test routing (`tests/test_world_state.py`, `TestLaneCommand*`). `-Config` (the machine file) by name or positionally after the port; `''` = the default. Documented in `Gepetto/Epoptis/observer/FACT_SHEET.md`, *Lane command*. |
-| `python -m Gepetto.Epoptis.dependency_reporting.report` | Direct module call. Requires the canonical interpreter and the lane root importable (cwd at the lane root, or `PYTHONPATH=<lane root>`): `Gepetto` is not installed in the venv. |
+| `Invoke-Observer.ps1` | Not a reporter entrypoint: the Epoptis Observer's lane command (`build`, `check`, `probe`, `start`, `stop`, `rebuild-state`; lane and release mode), hosted in this package for its bounded test routing (`tests/test_world_state.py`, `TestLaneCommand*`). `-Config` (the machine file) by name or positionally after the port; `''` = the default. Documented in `os_organism/Epoptis/observer/FACT_SHEET.md`, *Lane command*. |
+| `python -m os_organism.Epoptis.dependency_reporting.report` | Direct module call. Requires the canonical interpreter and the lane root importable (cwd at the lane root, or `PYTHONPATH=<LaneRoot>`): `os_organism` is not installed in the venv. |
 
 ### Quick Example (a dev lane observing itself)
 ```powershell
-cd <lane root>
-.\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1
+cd <LaneRoot>
+.\os_organism\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1
 ```
 
 ### Production Form
-Production is observed by the **MainHost-managed Epoptis Observer** of the active release (BL-192): `<ProdRoot>\os.cmd start` starts it with the five services as the optional sixth service `epoptis`, on port 8900 (Caddy + 820), from the release's own sealed binary, for the machine-file instance `production` (in `<machine-config>\observer.local.json`, the file production's `paths.machine_config_dir` names -- there is no default: `launcher_root` `<ProdRoot>\current`, `state_dir` `<data_dir>\epoptis\observer`, `scratch_dir` `<data_dir>\epoptis\collector\production`). Its collector runs this Reporter from `launcher_root` with that root's `.venv` and writes reports and cache only to `scratch_dir`; the state is the Observer's own. `stop` ends it, and the release fence proves it absent before every switch (`tools/release/README.md`, Fence). Start, status, stop and the refusals: `Gepetto/EC/bootstrap/FACT_SHEET.md`; the Observer itself: `Gepetto/Epoptis/observer/FACT_SHEET.md`.
+Production is observed by the **MainHost-managed Epoptis Observer** of the active release (BL-192): `<ProdRoot>\os.cmd start` starts it with the five services as the optional sixth service `epoptis`, on port 8900 (Caddy + 820), from the release's own sealed binary, for the machine-file instance `production` (in `<machine-config>\observer.local.json`, the file production's `paths.machine_config_dir` names -- there is no default: `launcher_root` `<ProdRoot>\current`, `state_dir` `<data_dir>\epoptis\observer`, `scratch_dir` `<data_dir>\epoptis\collector\production`). Its collector runs this Reporter from `launcher_root` with that root's `.venv` and writes reports and cache only to `scratch_dir`; the state is the Observer's own. `stop` ends it, and the release fence proves it absent before every switch (`tools/release/README.md`, Fence). Start, status, stop and the refusals: `os_organism/EC/bootstrap/FACT_SHEET.md`; the Observer itself: `os_organism/Epoptis/observer/FACT_SHEET.md`.
 
 A one-off report by hand stays possible: observe the release, the machine-local tools and the instance explicitly; write only under the state root:
 ```powershell
-.\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 `
+.\os_organism\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 `
     --repo-root <ProdRoot>\current `
     -ToolsRoot <ProdRoot>\tools -InstanceRoot <ProdRoot>\instance `
     -ReportsDir <StateRoot>\epoptis\reports -CacheDir <StateRoot>\epoptis\cache
 ```
-By hand it runs from a lane root (`cd <lane root>`). The interpreter is always the launcher's own root `.venv` (the Observer's collector: `launcher_root`'s); `--repo-root` names only what is observed. Every child listed under **Subprocesses** runs inside the **Child Envelope** the reporter enforces itself, from any entry point. The CLI (launcher or `python -m`) refuses any output directory inside a release (exit 4); a library caller of `generate_report()` must pass a cache directory outside any release itself, because the library does not check it.
+By hand it runs from a lane root (`cd <LaneRoot>`). The interpreter is always the launcher's own root `.venv` (the Observer's collector: `launcher_root`'s); `--repo-root` names only what is observed. Every child listed under **Subprocesses** runs inside the **Child Envelope** the reporter enforces itself, from any entry point. The CLI (launcher or `python -m`) refuses any output directory inside a release (exit 4); a library caller of `generate_report()` must pass a cache directory outside any release itself, because the library does not check it.
 
 ### CLI Flags
 | Flag | Default | Effect |
 |---|---|---|
 | `--manifest` | module `dependency_manifest.yaml` | Manifest path |
-| `--repo-root` | derived from module location | Observation target behind `%GEPETTO_OS_ROOT%`; its `release.json` / `.git` selects each world's projection. Never switches the executing interpreter. Drives all fixture-based tests. No `-RepoRoot` alias |
-| `--tools-root` (`-ToolsRoot`) | none | Machine-local tools root behind `%GEPETTO_TOOLS_ROOT%` (production `<ProdRoot>\tools`). Unset: rows under it stay unexpanded and `source-unavailable` |
-| `--instance-root` (`-InstanceRoot`) | none | Instance root behind `%GEPETTO_INSTANCE_ROOT%` (production `<ProdRoot>\instance`). Observed by file presence only (`runtime.local.json`, `client_topology.local.json`), never by content |
+| `--repo-root` | derived from module location | Observation target behind `%OS_ORGANISM_OS_ROOT%`; its `release.json` / `.git` selects each world's projection. Never switches the executing interpreter. Drives all fixture-based tests. No `-RepoRoot` alias |
+| `--tools-root` (`-ToolsRoot`) | none | Machine-local tools root behind `%OS_ORGANISM_TOOLS_ROOT%` (production `<ProdRoot>\tools`). Unset: rows under it stay unexpanded and `source-unavailable` |
+| `--instance-root` (`-InstanceRoot`) | none | Instance root behind `%OS_ORGANISM_INSTANCE_ROOT%` (production `<ProdRoot>\instance`). Observed by file presence only (`runtime.local.json`, `client_topology.local.json`), never by content |
 | `--reports-dir` (`-ReportsDir`) | module `reports/` | Output directory (production `<StateRoot>\epoptis\reports`). Refused inside a release root |
 | `--cache-dir` (`-CacheDir`) | module `.upstream_cache/` | Upstream response cache (production `<StateRoot>\epoptis\cache`). Refused inside a release root |
 | `--print-md` | off | Also render the markdown view to stdout |
@@ -78,11 +74,11 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 
 **Cache:** `.upstream_cache/` — one file per upstream response, ≥24 h, gitignored. Doubles as the offline path. Production: `<StateRoot>\epoptis\cache`, passed explicitly. Also holds the child envelope's `child-cwd\` (kept empty) and `uv-cache\`.
 
-**Run block (additive):** `run.observed_roots` names the path and source (`--repo-root` / `module location` / `--tools-root` / `--instance-root` / `not given`) and existence behind each of the three Gepetto tokens, plus the instance files' presence; `run.world_origins` maps each uv world to its evidenced origin; `run.child_envelope` states the envelope.
+**Run block (additive):** `run.observed_roots` names the path and source (`--repo-root` / `module location` / `--tools-root` / `--instance-root` / `not given`) and existence behind each of the three root tokens, plus the instance files' presence; `run.world_origins` maps each uv world to its evidenced origin; `run.child_envelope` states the envelope.
 
 ### Configuration and Host Boundary
 
-Dependency Reporting has observation inputs, not Gepetto runtime authority:
+Dependency Reporting has observation inputs, not Os runtime authority:
 
 | Input | Classification | Behavior |
 |---|---|---|
@@ -90,7 +86,7 @@ Dependency Reporting has observation inputs, not Gepetto runtime authority:
 | `release.json` / `.git` at the observed root | observed origin evidence | Selects each world's expected projection; read, never written |
 | `GITHUB_TOKEN` | host/process boundary | Optional GitHub API authentication; empty/whitespace is unset and token values are never reported |
 | `WINGET_DISABLE_INTERACTIVITY` | host integration | Temporarily forced for the Winget subprocess and restored exactly afterward |
-| `GEPETTO_PM_HOME`, `USERPROFILE`, `ProgramFiles`, `SystemRoot` | host-root boundary | Resolves declared portable location tokens from the environment (no CLI override; the library `probes.default_roots(pm_root=…)` overrides `GEPETTO_PM_HOME`); unset `USERPROFILE`, `ProgramFiles`, `SystemRoot` fall back to the home directory, `C:\Program Files`, `C:\Windows` |
+| `OS_PM_HOME`, `USERPROFILE`, `ProgramFiles`, `SystemRoot` | host-root boundary | Resolves declared portable location tokens from the environment (no CLI override; the library `probes.default_roots(pm_root=…)` overrides `OS_PM_HOME`, the source of `%PM_ROOT%`); unset `USERPROFILE`, `ProgramFiles`, `SystemRoot` fall back to the home directory, `C:\Program Files`, `C:\Windows` |
 | `ProgramFiles(x86)` | host-root boundary | Resolves `%PROGRAMFILES_X86%` (the 32-bit program root a 64-bit Windows sets). No default: when the variable is unset the token is not defined, and a row under it stays unexpanded and `source-unavailable` |
 | `runtime.json`, TOML and other cited declarations | derived/observed | Values are read live by key/text/whole-file anchors; the reporter neither supplies nor defaults them |
 
@@ -125,7 +121,7 @@ The environment check's expected set follows how the environment was MADE, as ev
 |---|---|---|
 | `.git` (dir or worktree file) at or above, no `release.json` | `dev-checkout` | default groups (`dev` included) |
 | `release.json` at the observed root that is an accepted manifest under the rules of `persistence.release_manifest`, read by a local copy (BL-205: v1, or v2 whose `package` is in the layout table and whose `<package>/__init__.py` `release.files.sha256` lists); no `.git` at or above; `lock_digest` = sha256 of the observed `uv.lock`; root world | `materialized-release` | `--no-dev` — the sync contract of `tools/release/materialize.ps1` step 4, pinned by `test_world_state.py::TestReleaseSyncContractPin` |
-| the world `<package>/E3/assessment` under a root that classifies as `materialized-release` above, `<package>` being the one that release's manifest states (v1 → `Gepetto`, v2 → its `package`; never the observing code's own, BL-205 WO-2-E); `release.files.sha256` readable and its sha256 = the manifest's `tree_digest`; it lists `<package>/E3/assessment/{uv.lock,.python-version,.venv/pyvenv.cfg,.venv/Scripts/python.exe}`; those four files exist | `materialized-release` | `--no-dev` — materialize step 5b syncs the Assessment world with step 4's flags |
+| the world `<package>/E3/assessment` under a root that classifies as `materialized-release` above, `<package>` being the one that release's manifest states (v1 → `Gepetto`, v2 → its `package`; never the observing code's own); `release.files.sha256` readable and its sha256 = the manifest's `tree_digest`; it lists `<package>/E3/assessment/{uv.lock,.python-version,.venv/pyvenv.cfg,.venv/Scripts/python.exe}`; those four files exist | `materialized-release` | `--no-dev` — materialize step 5b syncs the Assessment world with step 4's flags |
 | both markers; `release.json` not an accepted manifest or unreadable; `lock_digest` naming another lock; any other non-root world under a release, or the Assessment world without the evidence above; no marker at all | `unknown` | none taken: environment `unknown` / `source-unavailable` with the reason |
 
 **Nested Assessment world, UNKNOWN reasons.** Each names its cause:
@@ -164,7 +160,7 @@ Everything else the reporter does there is a file read (`rglob` consumer and cap
 | `uv tree --frozen --offline --no-python-downloads --project <world> [--python …] [--no-dev] --preview-features json-output --format json` | per uv world with an evidenced origin |
 | `<world>\.venv\Scripts\python.exe -c "import platform;print(platform.python_version())"` | interpreter conformity, per world with a venv |
 | `<world>\.venv\Scripts\python.exe -c <identity probe>` (`runtimes.py`) and `-c <sqlite3 probe>` (`capabilities.py`) | governed runtime / capability, per world with a venv |
-| `version_check` of every row: `<world>\.venv\Scripts\python.exe --version` ×3, `%GEPETTO_OS_ROOT%\Gepetto\EC\caddy\runtime\caddy.exe version`, `%GEPETTO_TOOLS_ROOT%\OpenAITunnelclient\tunnel-client.exe --version` | per row |
+| `version_check` of every row: `<world>\.venv\Scripts\python.exe --version` ×3, `%OS_ORGANISM_PACKAGE_ROOT%\EC\caddy\runtime\caddy.exe version`, `%OS_ORGANISM_TOOLS_ROOT%\OpenAITunnelclient\tunnel-client.exe --version` | per row |
 
 Not against the observed root, but still inside the envelope as row `version_check`s: `uv/pwsh/git/winget --version`, `%PROGRAMFILES_X86%\cloudflared\cloudflared.exe --version`, the user-profile `python.exe --version`, `npm ls -g --depth=0`, `powershell.exe -NoProfile -Command (Get-AppxPackage …)`. Outside the envelope, with the parent environment: `winget upgrade --include-unknown --disable-interactivity`, `npm view <pkg> --json`, and HTTP to GitHub, PyPI and npm. uv itself may run the `--python` interpreter to query it, under the envelope's environment, with its cache redirected to `<cache-dir>\uv-cache`.
 
@@ -307,9 +303,9 @@ comparison axis can express**. Three entries.
 - **The host `python` row is not the runtime.** It can report the same Python version as the governed interpreters and still bundle a different SQLite. Never read a capability version, floor comparison or world verdict off it.
 - **A capability floor is only as current as the code it was read from.** It is re-extracted every run, so a renamed constant or a rewritten comparison changes `floor_status` to `version-dependent-usage-without-parsable-floor` rather than silently keeping the old number.
 - **The capability registry is code, not manifest.** A runtime-bundled capability has no acquisition kind and no upstream channel, so it does not fit a manifest row without a governed schema extension. Adding one is a `capabilities.py` registry entry plus its evidence proof — never a special case in the mechanism.
-- **`uv-world-device-agents` observed on ProArt says nothing about Spark.** `uv.lock` resolves universally; the installed set follows from the projection for platform and interpreter, so a Linux target differs by construction.
-- **A device-world lock refresh without a local sync reports `environment: violates`, and that is the honest reading.** The device `.venv` on the build host is not the deployment; a dependency wave that refreshes `Gepetto/EC/device_agents/uv.lock` and verifies it with `uv lock --check` alone leaves that venv behind its own lock, while the target syncs from the bundle during activation. The verdict then comes out `violates` with `missing: []`, `extraneous: []` and one mismatch per moved package — expected count equal to installed count, every version pair `expected` newer than `installed`. Read the mismatch shape before treating a `violates` here as drift: `missing`/`extraneous` non-empty is a different and worse finding. The same cause also shows on the upstream axis — a direct declaration whose installed version is stale reads `behind` even though the lock is current.
-- **The tunnel drop is machine-local custody.** `tunnel-client` resolves through `%GEPETTO_TOOLS_ROOT%/OpenAITunnelclient` (production `<ProdRoot>\tools\OpenAITunnelclient`), outside every repository and release; no clone, materialize or `setup.ps1` restores it. Without `--tools-root` the row is `source-unavailable` by design. It carries no declared constraint: an in-repository anchor would verify while saying nothing about the drop. Its digest provenance is the vendor's release `SHA256SUMS.txt`, which `--verify-anchors` reports `unanchored` (external). The manifest's archive digest and executable witness are recorded facts; only hashing the executable under the tools root shows whether the file there is still the witnessed one. The `cloudflared.exe` inside that archive is not installed and is not the `cloudflared` row.
+- **`uv-world-device-agents` observed on the MainHost says nothing about the model host.** `uv.lock` resolves universally; the installed set follows from the projection for platform and interpreter, so a Linux target differs by construction.
+- **A device-world lock refresh without a local sync reports `environment: violates`, and that is the honest reading.** The device `.venv` on the build host is not the deployment; a dependency wave that refreshes `os_organism/EC/device_agents/uv.lock` and verifies it with `uv lock --check` alone leaves that venv behind its own lock, while the target syncs from the bundle during activation. The verdict then comes out `violates` with `missing: []`, `extraneous: []` and one mismatch per moved package — expected count equal to installed count, every version pair `expected` newer than `installed`. Read the mismatch shape before treating a `violates` here as drift: `missing`/`extraneous` non-empty is a different and worse finding. The same cause also shows on the upstream axis — a direct declaration whose installed version is stale reads `behind` even though the lock is current.
+- **The tunnel drop is machine-local custody.** `tunnel-client` resolves through `%OS_ORGANISM_TOOLS_ROOT%/OpenAITunnelclient` (production `<ProdRoot>\tools\OpenAITunnelclient`), outside every repository and release; no clone, materialize or `setup.ps1` restores it. Without `--tools-root` the row is `source-unavailable` by design. It carries no declared constraint: an in-repository anchor would verify while saying nothing about the drop. Its digest provenance is the vendor's release `SHA256SUMS.txt`, which `--verify-anchors` reports `unanchored` (external). The manifest's archive digest and executable witness are recorded facts; only hashing the executable under the tools root shows whether the file there is still the witnessed one. The `cloudflared.exe` inside that archive is not installed and is not the `cloudflared` row.
 - **`cloudflared` is a host install, not a drop.** The vendor MSI places it under `%PROGRAMFILES_X86%/cloudflared` and runs it as the Windows service `Cloudflared` for the MCP HTTP route; winget lists it by its installer entry but never acquired it (`manual-vendor-drop`). Unlike caddy and tunnel-client, the vendor publishes a digest of the bare executable, so `vendor_attested_digests` covers the installed file; `expected_sha` names the MSI and does not. The tunnel token and the remotely managed tunnel configuration are never read.
 - **In a release only the root and Assessment worlds have an evidenced environment.** The materializer syncs both (steps 4 and 5b). `uv-world-device-agents` under a release, and `uv-world-assessment` under a release without the inventory evidence (above), read `environment: unknown` with their reason, not `violates`.
 - **A dev lane needs its `.git`.** A scratch fixture without `.git` or `release.json` is an unknown origin; a synthetic fixture creates an empty `.git` directory for that reason.
@@ -342,11 +338,11 @@ comparison axis can express**. Three entries.
 ## Test/Smoke
 
 ```powershell
-cd <lane root>
-.\.venv\Scripts\python.exe -m pytest Gepetto\Epoptis\dependency_reporting\tests
-.\Gepetto\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 --print-md
+cd <LaneRoot>
+.\.venv\Scripts\python.exe -m pytest os_organism\Epoptis\dependency_reporting\tests
+.\os_organism\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 --print-md
 ```
 
-Every test runs offline on fixtures; none observes the real host's worlds or the network. Non-interference is proven by the uv argv guard (`tests/test_world_state.py`), which refuses every reconciling verb and every flag that can change the observed state, and cannot be bypassed by `run_uv`. `tests/test_cargo_world.py` uses synthetic Cargo worlds for the declaration shapes and faults, and reads the two tracked Cargo projects (`Gepetto/Epoptis/observer`, `tools/rust/seed`) only for facts that survive a re-lock, checking that their files are byte- and mtime-identical afterwards.
+Every test runs offline on fixtures; none observes the real host's worlds or the network. Non-interference is proven by the uv argv guard (`tests/test_world_state.py`), which refuses every reconciling verb and every flag that can change the observed state, and cannot be bypassed by `run_uv`. `tests/test_cargo_world.py` uses synthetic Cargo worlds for the declaration shapes and faults, and reads the two tracked Cargo projects (`os_organism/Epoptis/observer`, `tools/rust/seed`) only for facts that survive a re-lock, checking that their files are byte- and mtime-identical afterwards.
 
 Tests marked `tier_b` run only at T3; T1/T2 plans deselect them.

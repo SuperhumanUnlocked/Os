@@ -1,6 +1,6 @@
 # E³ Comms Harness — BL-123 Phase A
 
-Offline measurement of everything Gepetto sends to a local LLM for tool
+Offline measurement of everything Os sends to a local LLM for tool
 calling. Zero instrumentation in production code (D2): the harness *calls* the
 live assembly paths, it does not sit inside them.
 
@@ -8,22 +8,22 @@ Four commands, run from a dev lane's root with that lane's canonical interpreter
 (a development tool; it never runs from the production release):
 
 ```powershell
-cd <lane root>
-$env:PYTHONPATH = "<lane root>"
+cd <LaneRoot>
+$env:PYTHONPATH = "<LaneRoot>"
 
 # 1. capture the real payloads
-.\.venv\Scripts\python.exe -m Gepetto.E3.comms_harness.capture --out segments.json
+.\.venv\Scripts\python.exe -m os_organism.E3.comms_harness.capture --out segments.json
 
 # 2. count bytes; anchors are verified on every run
-.\.venv\Scripts\python.exe -m Gepetto.E3.comms_harness.measure `
+.\.venv\Scripts\python.exe -m os_organism.E3.comms_harness.measure `
     --segments segments.json --out measurement.json
 
 # 3. count tokens (Spark only — needs the vLLM runtime env)
-python -m Gepetto.E3.comms_harness.tokenize `
+python -m os_organism.E3.comms_harness.tokenize `
     --segments segments.json --tokenizer-dir /models/<model> --out tokens.json
 
 # 4. compare two measurements
-.\.venv\Scripts\python.exe -m Gepetto.E3.comms_harness.diff `
+.\.venv\Scripts\python.exe -m os_organism.E3.comms_harness.diff `
     --baseline baseline.json --candidate after.json
 ```
 
@@ -71,7 +71,7 @@ is whatever the executing instance's governance answered (above).
     "git_sha": "e28c02b…",
     "capture_date": "2026-08-08",
     "client_id": "internal_2",
-    "workspace_root": "D:\\Gepetto_Os"
+    "workspace_root": "<LaneRoot>"
   },
   "segments": [
     {"channel": "worker", "segment": "system_prompt", "kind": "prose", "content": "…"}
@@ -95,7 +95,7 @@ is whatever the executing instance's governance answered (above).
 | `worker` | `tools_block` | the `tools=` argument | `worker_loop.py:397` |
 | `worker` | `workspace_root_line` | prefix of `messages[1]` | `worker_loop.py:411-415` |
 | `worker` | `codebase_overview` | prefix of `messages[1]` | `worker_loop.py:417-421` |
-| `mcp` | `content` | **gated** — Gepetto-controlled contract data | `capture.content_projection` |
+| `mcp` | `content` | **gated** — Os-controlled contract data | `capture.content_projection` |
 | `mcp` | `repo_projection` | the server's canonical projection (`schema_fingerprint` input) | `mcp_adapter.tools_list_projection` |
 | `mcp` | `wire` | the REAL `tools/list`, as FastMCP serializes it | `capture.wire_projection` |
 | `catalog` | `worker_descriptions` | 16 tool-level worker strings | `tool_catalog._CATALOG` |
@@ -115,8 +115,8 @@ root** (`http_adapter._worker_self_workspace_root`).
 The harness resolves the same value from the governance DbSpec of the
 **executing root's** state root (`DEFAULT_DB_REGISTRY["governance"].db_path`,
 resolved at call time, `capture.governance_db_path`): run in a dev lane (no
-`GEPETTO_INSTANCE_DIR`), that is the lane's dev store
-`<lane root>\Gepetto\var\data\governance\governance.db`, so the captured line
+`OS_ORGANISM_INSTANCE_DIR`), that is the lane's dev store
+`<LaneRoot>\os_organism\var\data\governance\governance.db`, so the captured line
 matches what **that lane's** live worker receives — not production's
 (`<StateRoot>\governance\governance.db`). Compare a capture only with runs
 of the same instance:
@@ -129,10 +129,8 @@ of the same instance:
 
 Always check `workspace_root_source` before comparing this segment across
 captures: a `repo_root_fallback` figure is not comparable to a `mk_governance`
-one. In the BL-123 capture of 2026-08-08 (Lane 1, `D:\Gepetto_Os`) the
-governance root for `internal_2` was `d:\` (28 B for the line) and the repo-root
-fallback `D:\Gepetto_Os` (38 B); both are values of that dated capture, not
-constants.
+one. The byte length of this line follows the root's path, so two captures
+with different roots differ here by construction.
 
 The `catalog` channel is a *content source*, not a wire: it exists so a byte
 delta can be attributed to the text that moved. It has no payload total.
@@ -177,9 +175,8 @@ carry framework structure, reported beside the gate and never added to it.
 
 ### Two budgets, one wire
 
-BL-132 AP-6 established the split (PL policy
-`SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET`) after the MCP boundary moved from the
-SDK-bundled FastMCP 1 to standalone FastMCP 3:
+The policy is `SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET` (the MCP boundary is
+standalone FastMCP 3):
 
 | | Bytes | Status |
 |---|---|---|
@@ -258,7 +255,7 @@ string and a bytes-per-token ratio means something.
 ## Tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest Gepetto\E3 -q --basetemp=D:\Temp\pytest-scoped-lane-1
+.\.venv\Scripts\python.exe -m pytest os_organism\E3 -q --basetemp=<scratch-dir>
 ```
 
 T1 guards: the four serialization anchors reproduce exactly end-to-end, both
