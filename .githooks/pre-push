@@ -100,8 +100,9 @@ try:
     # D-16 (BL-205): the package name is the one the verified revision carries: one of
     # os_devinfra/ and gepetto_devinfra/ with __init__.py; anything else refuses.
     found=sorted(n for n in ("os_devinfra","gepetto_devinfra") if n+"/__init__.py" in expected)
-    assert len(found)<2, "DEVINFRA_NAMESPACE_AMBIGUOUS: "+" and ".join(found)
-    assert found, "DEVINFRA_NAMESPACE_MISSING: neither os_devinfra nor gepetto_devinfra"
+    # Same refusal as revisions.package_layout; restated here because this probe runs
+    # before the revisions.py of the export is verified and so cannot import it.
+    assert len(found)==1, "EXPORT_LAYOUT_INVALID: exactly one of os_devinfra/__init__.py and gepetto_devinfra/__init__.py required, found "+(" and ".join(name for name in ("os_devinfra","gepetto_devinfra") if name in found) or "neither")
     namespace=found[0]
     # Only verified bytes may execute the binary-store and common-state validator.
     sys.path.insert(0,str(root))

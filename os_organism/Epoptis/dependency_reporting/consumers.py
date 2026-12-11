@@ -19,25 +19,28 @@ UNKNOWN = "unknown"
 
 # --- path criteria -------------------------------------------------------
 #
+# ``{package}`` is the scanned tree's code package, the layout ``scan`` is given
+# (``worlds.observed_package``); the other paths are relative to its root.
+#
 # BOOT PATH: files that run to bring the Workbench up on this host. Criterion:
 #   the dependency is referenced by setup.ps1 (bootstrap) or by the
 #   operator entry and the campaign behind it (service launch). The operator
 #   entry is the release-level bin/os.cmd, which holds the start logic.
 BOOT_PATH_FILES = (
-    "os_organism/setup.ps1",
+    "{package}/setup.ps1",
     "bin/os.cmd",
-    "os_organism/EC/bootstrap/__main__.py",
+    "{package}/EC/bootstrap/__main__.py",
 )
 
 # DEPLOY PATH: files that ship or activate a bundle on a device target.
 #   Criterion: referenced by the device-agent deploy package or its on-target
 #   activation script.
 DEPLOY_PATH_FILES = (
-    "os_organism/EC/device_agents/deploy/ops.py",
-    "os_organism/EC/device_agents/deploy/__main__.py",
-    "os_organism/EC/device_agents/deploy/build.py",
-    "os_organism/EC/device_agents/deploy/remote/activate.sh",
-    "os_organism/EC/device_agents/deploy/remote/bundle_verify.py",
+    "{package}/EC/device_agents/deploy/ops.py",
+    "{package}/EC/device_agents/deploy/__main__.py",
+    "{package}/EC/device_agents/deploy/build.py",
+    "{package}/EC/device_agents/deploy/remote/activate.sh",
+    "{package}/EC/device_agents/deploy/remote/bundle_verify.py",
 )
 
 # PM-ACCESS PATH: the chain by which an external client reaches PM/engineering
@@ -45,7 +48,7 @@ DEPLOY_PATH_FILES = (
 #   spawn it live in the machine-local drop under the tools root, outside the
 #   repository this scan walks, so they cannot be listed here.
 PM_ACCESS_PATH_FILES = (
-    "os_organism/EC/file_service/adapters/mcp_adapter.py",
+    "{package}/EC/file_service/adapters/mcp_adapter.py",
 )
 
 # Directories never scanned for call sites: build output, caches, vendored
@@ -102,19 +105,26 @@ def _is_excluded(path: Path, repo_root: Path) -> bool:
     return any(part in EXCLUDED_DIR_PARTS for part in rel_parts)
 
 
+def _bound(files: tuple[str, ...], package: str) -> set[str]:
+    return {path.format(package=package) for path in files}
+
+
 def scan(rows: tuple[dict, ...], repo_root: Path, package: str | None = None) -> dict[str, ConsumerFacts]:
     """Grep the repository once, attributing every hit to the rows it names.
 
     ``package`` is the observed tree's code package (its validated layout,
-    BL-205); the Reporter's own directory below it is not a consumer. Without
-    one, the package of this code.
+    BL-205); the Reporter's own directory below it is not a consumer, and the
+    path criteria name files below it. Without one, the package of this code.
     """
     patterns = {
         row["id"]: re.compile("|".join(re.escape(t) for t in _search_terms(row)), re.IGNORECASE)
         for row in rows
     }
     facts = {row["id"]: ConsumerFacts() for row in rows}
-    self_dir = repo_root.joinpath(package or __name__.split(".", 1)[0], *_SELF_DIR)
+    package = package or __name__.split(".", 1)[0]
+    self_dir = repo_root.joinpath(package, *_SELF_DIR)
+    boot, deploy, pm_access = (_bound(files, package)
+                               for files in (BOOT_PATH_FILES, DEPLOY_PATH_FILES, PM_ACCESS_PATH_FILES))
 
     for path in repo_root.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in SCANNED_SUFFIXES:
@@ -139,7 +149,7 @@ def scan(rows: tuple[dict, ...], repo_root: Path, package: str | None = None) ->
         edges = set(f.consumer_edges)
         f.consumer_edges = sorted(edges)
         f.consumer_count = len(edges)
-        f.on_boot_path = OBSERVED if edges & set(BOOT_PATH_FILES) else UNKNOWN
-        f.on_deploy_path = OBSERVED if edges & set(DEPLOY_PATH_FILES) else UNKNOWN
-        f.on_pm_access_path = OBSERVED if edges & set(PM_ACCESS_PATH_FILES) else UNKNOWN
+        f.on_boot_path = OBSERVED if edges & boot else UNKNOWN
+        f.on_deploy_path = OBSERVED if edges & deploy else UNKNOWN
+        f.on_pm_access_path = OBSERVED if edges & pm_access else UNKNOWN
     return facts

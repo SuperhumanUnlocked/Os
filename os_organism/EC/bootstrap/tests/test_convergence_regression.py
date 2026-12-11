@@ -266,7 +266,9 @@ class TestProcessAncestryLive:
         assert "python" in observation.command_line.lower()
         chain = observation.ancestor_command_lines
         assert chain, "this process has no ancestors; the parent map is empty"
-        assert all(line.strip() for line in chain), "the chain kept an unnamed entry"
+        # Only the direct parent may stay unnamed (`_process_observation` keeps
+        # its place for `ports.judge_owner`); every further hop must be named.
+        assert all(line.strip() for line in chain[1:]), "the chain kept an unnamed ancestor"
 
     @WINDOWS_ONLY
     def test_the_first_hop_is_the_live_parent(self):
@@ -280,18 +282,17 @@ class TestProcessAncestryLive:
         assert parent_pid, "no parent pid for this process"
         parent_line = probes._command_lines().get(parent_pid, "")
         chain = probes._process_observation(os.getpid()).ancestor_command_lines
-        if parent_line:
-            assert chain[0] == parent_line
-        else:
-            # The contract drops an unnamed ancestor; the walk must still have
-            # climbed past it rather than stopped.
-            assert chain, "an unnamed parent truncated the chain"
+        assert chain, "the chain lost the live parent"
+        # An unreadable parent keeps its place as "": a grandparent in hop 1
+        # would be judged as the holder's parent.
+        assert chain[0] == parent_line, "hop 1 is not the live parent"
 
     @WINDOWS_ONLY
     def test_every_ancestor_came_from_the_live_table(self):
         known = set(probes._command_lines().values())
         chain = probes._process_observation(os.getpid()).ancestor_command_lines
-        assert set(chain) <= known, "the chain invented a command line"
+        # "" is the unreadable direct parent's placeholder, not a command line.
+        assert {line for line in chain if line} <= known, "the chain invented a command line"
 
 
 # --------------------------------------------------------------------------- #

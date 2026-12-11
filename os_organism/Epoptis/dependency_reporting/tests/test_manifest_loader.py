@@ -12,10 +12,15 @@ from pathlib import Path
 
 import pytest
 
+from os_organism.Epoptis.dependency_reporting.constraints import (
+    ANCHOR_FAILED,
+    verify_all,
+)
 from os_organism.Epoptis.dependency_reporting.manifest import (
     ManifestError,
     load_manifest,
 )
+from os_organism.Epoptis.dependency_reporting.worlds import observed_package
 
 REAL_MANIFEST = Path(__file__).resolve().parent.parent / "dependency_manifest.yaml"
 
@@ -96,6 +101,24 @@ def test_check_11_requires_every_field(watch_doc, manifest_factory, field):
 
 
 REPO_ROOT = REAL_MANIFEST.parent.parent.parent.parent
+
+
+def test_every_anchor_of_the_shipped_manifest_holds():
+    """The shipped manifest's citations, verified as ``--verify-anchors`` does.
+
+    A citation that stops holding (moved key, reworded line, renamed file)
+    turns its declared constraint into ``unresolved``, and the pin silently
+    drops out of ``comparison_declared``: the report then judges a version
+    against nothing. No gate runs ``--verify-anchors``, so only this catches the
+    edit that breaks one. Files only: no network, no host probe.
+    """
+    manifest = load_manifest(REAL_MANIFEST)
+    package = observed_package(REPO_ROOT)
+    verdicts = verify_all(manifest.rows, REPO_ROOT, None if package is None else REPO_ROOT / package)
+    assert verdicts, "the shipped manifest cites nothing to verify"
+    failed = [f"{v['row']}: {v['source']} {v['anchor']!r}: {v['detail']}"
+              for v in verdicts if v["status"] == ANCHOR_FAILED]
+    assert not failed, "anchors that no longer hold:\n" + "\n".join(failed)
 
 
 # === BL-149 AP-3: a duplicate key is check 1, not a twelfth check ===

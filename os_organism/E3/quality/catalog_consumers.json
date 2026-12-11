@@ -8052,6 +8052,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/Epoptis/dependency_reporting/tests/test_manifest_loader.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_observation.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py"
    ]
@@ -8254,6 +8255,7 @@
     "os_organism/Epoptis/dependency_reporting/tests/test_adapters.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_declarations.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_manifest_loader.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py",
     "os_organism/persistence/tests/test_state_admission.py"
    ]
