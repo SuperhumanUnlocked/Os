@@ -1,10 +1,7 @@
 # MainHost Bootstrap — Fact Sheet
 
-**Component:** Gepetto.EC.Bootstrap
+**Component:** os_organism.EC.bootstrap (package `__version__` = `0.1.0-dev`)
 **Fact Sheet Version:** v1.5.2
-**Describes Code Version:** `fa212594` (package `__version__` = `0.1.0-dev`)
-**Last Updated:** 2026-11-24
-**Maintainer:** Mirko Kubin
 **Status:** Active
 
 This sheet is written for an agent arriving cold. Everything below is stated
@@ -18,8 +15,8 @@ is the defect.
 Start the managed MainHost services **once**, deterministically, with
 every outcome classified. This package is START campaign machinery. Operator
 lifecycle verbs `start|status|stop|restart` are owned by
-`Gepetto.EC.mainhost_lifecycle` and exposed through `os.cmd` (operator address
-`<ProdRoot>\os.cmd`; `gepetto.cmd` remains as pass-through and as the way back
+`os_organism.EC.mainhost_lifecycle` and exposed through `os.cmd` (operator address
+`<ProdRoot>\os.cmd`; `<ProdRoot>\gepetto.cmd` remains as the way back
 to a release without `bin\os.cmd`).
 
 **Managed scope** is exactly six services: the five Workbench services
@@ -28,8 +25,8 @@ Observer `epoptis` (BL-192 AP-8, §9). Out of scope by rule: the ChatGPT tunnel 
 adapters (`external_1`, `external_2`). HelperHost Heavy is a separate lifecycle
 scope.
 
-**Lifecycle authority exists.** `gepetto stop` / `gepetto restart` /
-`gepetto status` are the operator control surface. Window-close is not the
+**Lifecycle authority exists.** `os stop` / `os restart` /
+`os status` are the operator control surface. Window-close is not the
 lifecycle mechanism and is not supervision. This package contains no resident
 monitor, watchdog, or desired-state loop.
 
@@ -37,7 +34,7 @@ Consequences an agent must not "improve":
 
 - **START does not tear down.** A failed start campaign leaves running
   whatever it already started. The report names those services
-  (`report.living`) and `STOP_HINT = "gepetto stop = stop"`.
+  (`report.living`) and `STOP_HINT = "os stop = stop"`.
 - **Panes are diagnosis, not stop.** A pane holds itself open after its service
   exits so output stays readable; that hold lives in the pane script, in the
   child. The bootstrap process itself contains **no** interactive read
@@ -52,68 +49,69 @@ Consequences an agent must not "improve":
 
 | Address | Runs | Owner |
 |---|---|---|
-| `<repo>\bin\os.cmd` | `-m Gepetto.EC.bootstrap` (lifecycle CLI) | release-level entry (BL-205): holds the start logic and names the release's values literally; **Gepetto.EC.Bootstrap** entry; verbs owned by MainHost lifecycle |
-| `<repo>\bin\os-mcp.cmd` | `-m Gepetto.EC.file_service.adapters.mcp_adapter` | release-level entry (BL-205); S1 Access (adapter); shares the wrapper shape |
-| `<repo>\Gepetto\bin\gepetto.cmd` | pass-through to `<repo>\bin\os.cmd` (names itself, so refusals still read `gepetto:`) | **Gepetto.EC.Bootstrap** entry; old address kept |
-| `<repo>\Gepetto\bin\gepetto-mcp.cmd` | pass-through to `<repo>\bin\os-mcp.cmd` (refusals read `gepetto-mcp:`) | S1 Access (adapter); old address kept |
-| `<ProdRoot>\gepetto.cmd` (production: `<ProdRoot>\gepetto.cmd`) | forwarder into `<ProdRoot>\current\Gepetto\bin\` (argument contract below) | release tooling (`tools/release/gepetto.cmd`, installed by `materialize.ps1`) |
-| `<ProdRoot>\os.cmd` | forwarder into `<ProdRoot>\current\bin\os[-mcp].cmd`; also sets `OS_ORGANISM_INSTANCE_DIR`; a missing target is exit 2, no fallback | release tooling (`tools/release/os.cmd`). The PL copies and pins the first one before the first release that carries `bin\os.cmd` (`tools/release/README.md`, *Operator pin of `os.cmd`*); after that, `materialize.ps1` installs it only when absent and keeps it otherwise |
+| `<repo>\bin\os.cmd` | `-m os_organism.EC.bootstrap` (lifecycle CLI) | release-level entry: holds the start logic and names the release's values literally; owned by this module; verbs owned by MainHost lifecycle |
+| `<repo>\bin\os-mcp.cmd` | `-m os_organism.EC.file_service.adapters.mcp_adapter` | release-level entry; S1 Access (adapter); shares the wrapper shape |
+| `<ProdRoot>\os.cmd` | forwarder into `<ProdRoot>\current\bin\os[-mcp].cmd` (argument contract below); a missing target is exit 2, no fallback | release tooling (`tools/release/os.cmd`). The first copy is placed and pinned by the operator (`tools/release/README.md`, *Operator pin of `os.cmd`*); after that `materialize.ps1` installs it only when absent and keeps it otherwise |
+| `<ProdRoot>\gepetto.cmd` | forwarder for a current release that has no `bin\os.cmd` (the way back to such a release); same verbs | release tooling (`tools/release/gepetto.cmd`) |
+
+There are no package-level entries under `os_organism/`; a caller may name itself in
+`OS_ENTRY_NAME` so a refusal reads as the entry the operator typed (the variable is read once
+and cleared, no child inherits it).
 
 **Production start goes through the forwarder**, the one file that knows the
 ProdRoot layout. It decides exactly two things:
 
-- **the instance directory:** it sets `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`
-  from its own location. That variable places configuration only; it grants no
-  production authority (production identity is the release manifest plus the
-  active `current`, `Gepetto/persistence` FACT_SHEET). The release wrapper
-  cannot derive the instance directory — cmd resolves `..` textually through
-  the `current` junction — and carries no config policy.
+- **the instance directory:** it sets `OS_ORGANISM_INSTANCE_DIR` (and, for a release that
+  still reads it, `GEPETTO_INSTANCE_DIR`) to `<ProdRoot>\instance` from its own location.
+  That variable places configuration only; it grants no production authority (production
+  identity is the release manifest plus the active `current`, `os_organism/persistence`
+  FACT_SHEET). The release entry cannot derive the instance directory — cmd resolves `..`
+  textually through the `current` junction — and carries no config policy.
 - **the entry (argument contract):**
-  - a leading `mcp` or `"mcp"` (any case) → `current\Gepetto\bin\gepetto-mcp.cmd`
+  - a leading `mcp` or `"mcp"` (any case) → `current\bin\os-mcp.cmd`
     with exactly that one argument removed and every other argument forwarded
     as typed (quoting preserved; the cut is at the verb's own spelling, so an
     `mcp` inside a later argument is never touched);
   - every other first argument (including an unbalanced `"mcp`) →
-    `current\Gepetto\bin\gepetto.cmd` with the whole line as typed.
+    `current\bin\os.cmd` with the whole line as typed.
 
-  `<ProdRoot>\os.cmd` follows the same contract with the targets
-  `current\bin\os-mcp.cmd` and `current\bin\os.cmd`. The release flow picks
-  the forwarder of a release from its verified listing (`bin/os.cmd` listed →
-  `os.cmd`, else `gepetto.cmd`), never by trial (`tools/release/README.md`).
+  The release flow picks the forwarder of a release from its verified listing
+  (`bin/os.cmd` listed → `os.cmd`, else `gepetto.cmd`), never by trial
+  (`tools/release/README.md`).
 
   Neither path uses `call` (it would double carets and expand percent signs
-  twice); control passes to the release wrapper, whose exit code is the
+  twice); control passes to the release entry, whose exit code is the
   process's exit code, unchanged. The forwarder prints nothing on any path —
   STDOUT belongs to the MCP client's JSON-RPC stream on the `mcp` verb.
 
-**Location is not ownership.** The entries sit under the release-level `bin/`
-(and the pass-throughs under `Gepetto/bin/`), not under `Gepetto/EC/bootstrap/`,
-so the external address never follows module layout. `os.cmd` is nevertheless
-owned by this module. Callers bind to *that path* (`<ProdRoot>\os.cmd`, a dev
-lane `<lane root>\bin\os.cmd`) and never to an interpreter, a module spec, or a
-worktree drive letter.
+**Location is not ownership.** The entries sit under the release-level `bin/`,
+not under `os_organism/EC/bootstrap/`, so the external address never follows
+module layout. `os.cmd` is nevertheless owned by this module. Callers bind to
+*that path* (`<ProdRoot>\os.cmd`, a dev lane `<LaneRoot>\bin\os.cmd`) and never
+to an interpreter, a module spec, or a worktree drive letter.
 
 ### Wrapper contract
 
 The wrapper adds **no verbs of its own**: everything after the wrapper name is
 forwarded verbatim to the module, and the module's exit code is returned
 unchanged. The one decision it owns is whether the entry is mechanically
-usable, as three checks, each exiting `2` with a message on stderr:
+usable, each refusal exiting `2` with a message on stderr:
 
 | # | Check | Why this form |
 |---|---|---|
-| 1 | `%GEPETTO_REPO%\pyproject.toml` exists | the tracked, root-unique marker that also makes `Gepetto.*` importable |
-| 2 | `%GEPETTO_REPO%\.venv\Scripts\python.exe` exists | the environment is provisioned |
+| 0 | the physical directory of the entry resolves | the entry walks up its own directory; only when a component is a junction or directory symlink does it resolve the links (Windows PowerShell, stdin from NUL), so a start through `<ProdRoot>\current` runs from the release the junction names at that moment. A failed resolution refuses; the textual path is never the fallback |
+| 1 | `<repo>\pyproject.toml` exists | the tracked, root-unique marker that also makes `os_organism.*` importable |
+| 2 | `<repo>\.venv\Scripts\python.exe` exists | the environment is provisioned |
 | 3 | that path is **not** a directory (its `%%~aI` attributes do not start with `d`) | the trailing-backslash idiom (`if exist "…\"`) also answers yes for a FILE reached through a junction, so it would refuse every start through `<ProdRoot>\current` |
 
-`GEPETTO_REPO` is derived as `%~dp0..\..` normalised through `%%~fI`, so the
-wrapper is correct from any CWD, any shell, a desktop shortcut, or
-`C:\Windows\System32`. It is unset before the child runs — internal only.
-The wrapper exports `PYTHONPATH=<repo>` and `GEPETTO_ROOT=<repo>\Gepetto` (§3)
+`<repo>` is one level above the entry (`%~dp0..` normalised through `%%~fI`, or the resolved
+physical directory), so the wrapper is correct from any CWD, any shell, a desktop shortcut, or
+`C:\Windows\System32`. Its helper variables are cleared before the child runs.
+The wrapper exports `PYTHONPATH=<repo>` and `OS_ORGANISM_ROOT=<repo>\os_organism` (§3)
 and sets `PYTHONDONTWRITEBYTECODE=1`: a release root is sealed (precompiled at
 materialization), and a dev checkout gains nothing from a second, unsealed
 bytecode copy. Both wrappers run `python -P -m …`: plain `-m` puts the CWD
-ahead of `PYTHONPATH`, so a CWD holding a `Gepetto` package (a worktree) would
+ahead of `PYTHONPATH`, so a CWD holding an `os_organism` package (a worktree) would
 run instead of this root's code. For the same reason every `python -m` child
 of the bootstrap (dry-run, release identity, mutating preflight, profile
 reconcile, pane label) runs with its cwd at the code root.
@@ -125,11 +123,11 @@ runs `probes.check_release_identity()`:
 
 - no `release.json` beside the code → a dev checkout, boot on (filesystem
   check, no process);
-- a manifest and `python -m Gepetto.persistence release-identity` answers exit
+- a manifest and `python -m os_organism.persistence release-identity` answers exit
   0 **with** the `release | OK |` line → boot on;
 - anything else (the INVALID line, a non-zero exit, exit 0 without the OK line,
   timeout, missing interpreter, any exception) → stderr
-  `gepetto: boot stopped -- the release identity of this root could not be proven (R-3); nothing was locked, stopped or spawned.`
+  `os: boot stopped -- the release identity of this root could not be proven (R-3); nothing was locked, stopped or spawned.`
   plus the reason, and exit 1.
 
 This check proves the manifest only. The OK line's `production=` field is not
@@ -139,12 +137,12 @@ is decided by the persistence guard (§5, *Marked productive state root*).
 ### CLI verbs
 
 ```
-gepetto start [--service <id>] [--release]
-gepetto status [--service <id>]
-gepetto stop [--service <id>]
-gepetto restart [--service <id>] [--release]
-gepetto --help
-gepetto lane-provision <args>
+os start [--service <id>] [--release]
+os status [--service <id>]
+os stop [--service <id>]
+os restart [--service <id>] [--release]
+os --help
+os lane-provision <args>
 ```
 
 Default scope is the six managed services. Unknown identities and invalid
@@ -161,12 +159,12 @@ Dispatch is hand-written, deliberately
 
 `lane-provision` is **not a lifecycle verb** and is a pure forwarder.
 `main()` dispatches it before `parse_argv`: `forward_lane_provision` runs
-`[sys.executable, "-m", "Gepetto.persistence", "lane-provision", <args>]` with
+`[sys.executable, "-m", "os_organism.persistence", "lane-provision", <args>]` with
 `cwd` = the code root (the same subprocess seam as every persistence child of
 this package; no import), passes every argument unchanged, parses, validates
 or defaults none, lets the child write to this process's own stdout/stderr and
 returns the child's exit code unchanged (`0` / `1` / `2`). Only a child that
-cannot be started is this side's failure (exit `1`, one `gepetto:` line). No
+cannot be started is this side's failure (exit `1`, one `os:` line). No
 lifecycle step runs on this path: no release check, lock, preflight, service
 start, health probe or log rotation. The command — options, output, exit codes
 and the refusals that keep it off production and other lanes — is documented in
@@ -189,23 +187,23 @@ wrapper's usability checks. Lifecycle terminals are single-sourced on
 
 ## 3. Configuration
 
-**Loader only.** Config is read exclusively through `Gepetto.config.loader`
-(import identity `Gepetto.config.loader`, never `config.loader`). This package
+**Loader only.** Config is read exclusively through `os_organism.config.loader`
+(import identity `os_organism.config.loader`, never `config.loader`). This package
 owns no ENV precedence, defaulting, or config semantics.
 `probes.load_config_safely()` returns typed `RuntimeConfig` or a named config
 error; unexpected incidental exceptions cross to the campaign internal-failure
 boundary instead of being mislabeled as config verdicts.
 
-### `GEPETTO_ROOT` is the BundleRoot, not the repo root
+### `OS_ORGANISM_ROOT` is the BundleRoot, not the repo root
 
 They are different directories:
 
 ```
-PYTHONPATH   = <repo>            e.g. <LaneRoot>
-GEPETTO_ROOT = <repo>\Gepetto    e.g. <LaneRoot>\Gepetto
+PYTHONPATH       = <repo>                e.g. <LaneRoot>
+OS_ORGANISM_ROOT = <repo>\os_organism    e.g. <LaneRoot>\os_organism
 ```
 
-The loader treats `GEPETTO_ROOT` as an override for its marker walk and
+The loader treats `OS_ORGANISM_ROOT` as an override for its marker walk and
 requires `config\runtime.json` **directly inside it**. Exporting the repo root
 there makes `load_config()` raise, and the campaign fails preflight on
 `config_loadable` with its log and lock under `crash_log_dir()` (§5) — a
@@ -222,12 +220,12 @@ The required key set is the union of the declared `env_requirements` across
 
 | Owner | Keys |
 |---|---|
-| `caddy` (`facts._CADDY_ENV`, 9) | `GEPETTO_ACCESS_HOST` · `GEPETTO_ACCESS_PORT` · `GEPETTO_CADDY_HOST` · `GEPETTO_CADDY_PORT` · `GEPETTO_M2_HOST` · `GEPETTO_M2_PORT` · `GEPETTO_ROUTER_HOST` · `GEPETTO_ROUTER_PORT` · `GEPETTO_UI_ROOT` |
+| `caddy` (`facts._CADDY_ENV`, 9) | `OS_ORGANISM_ACCESS_HOST` · `OS_ORGANISM_ACCESS_PORT` · `OS_ORGANISM_CADDY_HOST` · `OS_ORGANISM_CADDY_PORT` · `OS_ORGANISM_M2_HOST` · `OS_ORGANISM_M2_PORT` · `OS_ORGANISM_ROUTER_HOST` · `OS_ORGANISM_ROUTER_PORT` · `OS_ORGANISM_UI_ROOT` |
 | `router` (`facts._ROUTER_ENV`, 0) | none; connectivity travels in the fingerprinted typed config |
 
-Each key resolves via `Gepetto.config.loader.ENV_OVERRIDES[key] -> dotted path
+Each key resolves via `os_organism.config.loader.ENV_OVERRIDES[key] -> dotted path
 -> typed config projection`. **No defaulting, no precedence logic, no derivation.**
-Preflight also adds `GEPETTO_CONFIG_FINGERPRINT`, the SHA-256 identity of the
+Preflight also adds `OS_ORGANISM_CONFIG_FINGERPRINT`, the SHA-256 identity of the
 deterministically normalized static config. `campaign.export_env` writes only
 the keys in `plan.env_map`, values unchanged; it invents nothing. Re-parsing a
 host out of an endpoint URL would be a second ENV-semantics authority and is
@@ -261,8 +259,8 @@ Bare `config.as_context()` cannot resolve the sixth fact's port.
 | Key | Value |
 |---|---|
 | `_epoptis.port` | `services.caddy.port + 820` (`EPOPTIS_PORT_OFFSET`). This is the pairing the Observer enforces in reverse. It has no config key and no ENV key, and is omitted only when the Caddy port itself is missing. |
-| `_epoptis.lane_command` | `<_bundle_root>\Epoptis\dependency_reporting\Invoke-Observer.ps1` (`EPOPTIS_LANE_COMMAND`, joined as a string; `facts.py` stays free of OS access). `_bundle_root` is the loader's `<code root>\Gepetto`. |
-| `_epoptis.machine_file` | `<paths.machine_config_dir>\observer.local.json` (`EPOPTIS_MACHINE_FILE`) when the instance `runtime.local.json` sets `paths.machine_config_dir` (BL-203; rule: `Gepetto/config/FACT_SHEET.md`), else `""`. Always present. |
+| `_epoptis.lane_command` | `<_bundle_root>\Epoptis\dependency_reporting\Invoke-Observer.ps1` (`EPOPTIS_LANE_COMMAND`, joined as a string; `facts.py` stays free of OS access). `_bundle_root` is the loader's `<code root>\os_organism`. |
+| `_epoptis.machine_file` | `<paths.machine_config_dir>\observer.local.json` (`EPOPTIS_MACHINE_FILE`) when the instance `runtime.local.json` sets `paths.machine_config_dir` (BL-203; rule: `os_organism/config/FACT_SHEET.md`), else `""`. Always present. |
 
 All three always resolve, so the Observer can never fail `facts_resolvable`. A
 missing script, binary, receipt or machine-file entry is a start-time failure
@@ -294,11 +292,11 @@ probes (impure) -> run_preflight (pure) -> plan (pure) -> apply (impure) -> Camp
 | # | Phase | Emitted by |
 |---|---|---|
 | 1 | `reading configuration` | `__main__.run_campaign` |
-| 2 | `running preflight checks` | `__main__` — the slow one; it runs `-m Gepetto.persistence preflight --dry-run` as a subprocess |
+| 2 | `running preflight checks` | `__main__` — the slow one; it runs `-m os_organism.persistence preflight --dry-run` as a subprocess |
 | 3 | `observing ports and current service state` | `__main__.observe` — skipped when preflight produced no context |
 | 4 | `acquiring the campaign lock` | `campaign._apply` — skipped when the caller (RESTART) already holds the guard |
-| 5 | `checking the databases` | `campaign._run` — the **mutating** `-m Gepetto.persistence preflight` |
-| 6 | `reconciling device profiles` | `campaign._run` — `-m Gepetto.EC.profiles reconcile --all --json` |
+| 5 | `checking the databases` | `campaign._run` — the **mutating** `-m os_organism.persistence preflight` |
+| 6 | `reconciling device profiles` | `campaign._run` — `-m os_organism.EC.profiles reconcile --all --json` |
 | 7 | `checking <service> before its start` — once per planned START whose fact declares `launch.start_check` (today only `epoptis`) | `campaign._run_start_checks` (`default_start_check`, 60 s bound) |
 | 8 | `starting N service(s)` / `nothing to start; every service is already accounted for` | `campaign._run` (N excludes services whose start check refused) |
 | 9 | `waiting for startup evidence (up to 15s each)` | `campaign._run` (`DEFAULT_EVIDENCE_TIMEOUT = 15.0`, `DEFAULT_POLL_INTERVAL = 0.5`) |
@@ -311,7 +309,7 @@ cannot be compared.
 Order inside `apply` is a constraint, not a preference: **lock → mutating DB
 preflight → profile reconcile → ENV export → spawns → bounded evidence waits →
 report → release**. ENV must precede the Caddy spawn because the Caddyfile
-dereferences `GEPETTO_*` at process start. Caddy's startup evidence is a direct
+dereferences `OS_ORGANISM_*` at process start. Caddy's startup evidence is a direct
 `URL` of `WORKBENCH_UI` (`/`) — the static Workbench HTTP entrypoint. Access
 keeps its own independent `/health` evidence. A terminally-failed plan is
 answered **before** the lock is taken.
@@ -394,7 +392,7 @@ its limit, exited non-zero, or answered without a readable row.
 
 Path: `<logs_dir>/bootstrap-campaign.lock` (`lock.LOCK_FILENAME`). JSON,
 created with `O_CREAT|O_EXCL`. Implementation is the MainHost lifecycle
-mutation guard (`Gepetto.EC.mainhost_lifecycle.guard`); `lock.py` re-exports it
+mutation guard (`os_organism.EC.mainhost_lifecycle.guard`); `lock.py` re-exports it
 and keeps the filename and START import path. One guard serializes mutating
 START/STOP/RESTART. Standalone START acquires and releases it. RESTART may
 enter apply with the guard already held; apply must not reacquire or release a
@@ -510,7 +508,7 @@ When the instance configuration names a state root carrying
 production release (`is_production_root()` false: a dev checkout, a lane, a
 rehearsal, an inactive release), the persistence CLI refuses every store-opening
 command with `<command> | REFUSED | NOT_PRODUCTION_ROOT | …` and exit 1, before
-any DB is opened (`Gepetto/persistence` FACT_SHEET, productive-state guard). The
+any DB is opened (`os_organism/persistence` FACT_SHEET, productive-state guard). The
 campaign therefore stops at the dry-run: preflight check `persistence_dry_run`
 fails, the plan is `FAILED(cause=PREFLIGHT_FAILED)`, and nothing is locked,
 spawned or recovered. The mutating `preflight` inside apply refuses the same
@@ -611,20 +609,20 @@ ending in a traceback.
 ### Family containment
 
 The package is covered by **two** EC.Bootstrap-owned evidence families
-(`<gepetto.devinfraRoot>/gepetto_devinfra/quality/catalog_bootstrap.py`), boundary `complete=True`:
+(`<gepetto.devinfraRoot>/os_devinfra/quality/catalog_bootstrap.py`), boundary `complete=True`:
 
 | Family | Triggers | Members |
 |---|---|---|
-| `ec_bootstrap.start_decision_core` | `Gepetto/EC/bootstrap/**`, `Gepetto/EC/caddy/Caddyfile` | `pytest:Gepetto/EC/bootstrap` (ORACLE, INDEPENDENT) + four `Gepetto/EC/mainhost_lifecycle/tests/` modules as WIRING (`test_controller`, `test_inventory`, `test_operations`, `test_win_process`) |
+| `ec_bootstrap.start_decision_core` | `os_organism/EC/bootstrap/**`, `os_organism/EC/caddy/Caddyfile` | `pytest:os_organism/EC/bootstrap` (ORACLE, INDEPENDENT) + four `os_organism/EC/mainhost_lifecycle/tests/` modules as WIRING (`test_controller`, `test_inventory`, `test_operations`, `test_win_process`) |
 | `ec_bootstrap.real_observation_contract` | `lock.py`, `probes.py`, `spawn.py` | per real-observation seam one ORACLE class and one host-guarded `*Live` NON_VACUITY class (`test_real_observation`, `test_convergence_regression`, `test_preflight`, `test_terminal_launch`, `test_spawn`) |
 
 The second family adds no node to a run — every selector is already inside
-`pytest:Gepetto/EC/bootstrap`; it names the property and, through its
+`pytest:os_organism/EC/bootstrap`; it names the property and, through its
 NON_VACUITY members, refuses on a host where every live half skipped.
 
-A change confined to `Gepetto/EC/bootstrap/**` therefore plans a bounded T1
+A change confined to `os_organism/EC/bootstrap/**` therefore plans a bounded T1
 with no GLOBAL reason. That containment is why this module is cheap to change —
-and why a stray edit outside the prefix is expensive. `Gepetto/bin/**` is
+and why a stray edit outside the prefix is expensive. The release-level `bin/**` is
 **not** catalogued: any wrapper edit is `UNMAPPED_CHANGED_PATH` → GLOBAL
 (accepted, because wrapper edits are rare).
 
@@ -639,7 +637,7 @@ machine-facing half — the class of defect that lives in *observations*
 
 | Suite | Holds |
 |---|---|
-| `test_entry_wrappers.py` | wrapper single-place discipline, usability-check failure modes, MCP stdio purity, shell matrix, CWD independence (incl. a shadowing `Gepetto` package in the CWD), and that the wrapper actually reaches the interpreter |
+| `test_entry_wrappers.py` | wrapper single-place discipline, usability-check failure modes, MCP stdio purity, shell matrix, CWD independence (incl. a shadowing `os_organism` package in the CWD), and that the wrapper actually reaches the interpreter |
 | `test_main.py` | exit-code mapping, public verbs, `--service`, `--release` threading, usage errors, entry discipline, `lane-provision` forwarded verbatim with the child's exit code and no lifecycle step |
 | `test_smoke_regression.py` | wrapper exports BundleRoot; `logs_dir` is never relative; an uncreatable lock is honest and names its path |
 | `test_convergence_regression.py` | listener-state detection, the process-table parse, fail-closed TCP and process-table reads (`UNOBSERVED` / `OWNER_UNKNOWN`), converged stack spawns nothing, held log is classified not crashed, internal-failure boundary, no traceback on the operator path, crash-abandoned lock |
@@ -703,7 +701,7 @@ PowerShell.
 no shell in the middle, no quoting layer can reinterpret a path.
 
 **One named Windows Terminal window per instance.** The argv targets
-`-w gepetto-<12 hex of sha256(normcase(abspath(<logs_dir>)))>`
+`-w os-organism-<12 hex of sha256(normcase(abspath(<logs_dir>)))>`
 (`spawn.instance_window_name`), never a positional target: WT's window `0`
 (most recently used), any integer id, `new` and `last` are refused by
 `windows_terminal_argv`. `wt -w <name>` reuses the window of that name and
@@ -769,7 +767,7 @@ restype the value is unsigned, so `INVALID_HANDLE_VALUE` must be compared as
 `adapter(s) · contract(s) · provider(s) · route(s)` — as a path component, an
 `_adapter`-style suffix, or an `adapter_`-style prefix. A new module in this
 package that trips that rule turns a bounded T1 into a GLOBAL. Check the name
-against `<gepetto.devinfraRoot>/gepetto_devinfra/quality/planner.py` before committing to it; `planning.py`
+against `<gepetto.devinfraRoot>/os_devinfra/quality/planner.py` before committing to it; `planning.py`
 was chosen partly for this reason.
 
 **A `conftest.py` under `tests/` is not free.** `conftest.py` is global test
@@ -818,16 +816,16 @@ answer a different question than the service's own bind.
 | `resolve_placeholders(template, context)` | pure | Substitute `{dotted.path}` | `str` |
 | `fact_for(identity, facts=None)` | pure | Look up one service fact | `ServiceFact` |
 | `with_derived_keys(context)` | pure | Context plus the derived `_epoptis` keys (§3) | `dict` |
-| `required_env_keys(facts=None)` | pure | Declared `GEPETTO_*` requirement set | `tuple[str, ...]` |
+| `required_env_keys(facts=None)` | pure | Declared `OS_ORGANISM_*` requirement set | `tuple[str, ...]` |
 | `campaign_outcome(transitions, facts=None)` | pure | Aggregate per-service outcomes | `(verdict, cause, detail)` |
 | `render(report)` | pure | Final report text | `str` |
 | `apply(plan, runtime, *, facts=None)` | **impure** | Execute the plan; terminal report | `CampaignReport` |
 | `export_env(env_map, environ)` | **impure** | Write the ENV map; invents nothing | `dict[str, str]` |
 | `default_runtime(*, logs_dir, interpreter, evidence_probe, spawner=None, release=False)` | **impure** | Wire WT panes (window bound to `logs_dir`, lazy label via `default_instance_label`) + real DB preflight (`--release` when set) + real profile reconcile + real start checks + real clock | `Runtime` |
 | `default_start_check(*, shell=None, timeout=60.0)` | **impure** | `pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <argv…>` (pwsh 7 via `resolve_shell`), windowless, captured; answers (exit 0, last output line); a shell that cannot run or a timeout is a refusal | `Callable[[tuple[str, ...]], (bool, str)]` |
-| `default_instance_label(interpreter, *, root=None, timeout=60.0)` | **impure** | Lazy pane-title label: no `release.json` → `DEV <folder>` without a process; else one `-m Gepetto.persistence release-identity` subprocess | `Callable[[], str]` |
+| `default_instance_label(interpreter, *, root=None, timeout=60.0)` | **impure** | Lazy pane-title label: no `release.json` → `DEV <folder>` without a process; else one `-m os_organism.persistence release-identity` subprocess | `Callable[[], str]` |
 | `instance_label_from(manifest_present, identity_lines, root_name)` | pure | Label truth table (§7) | `str` |
-| `spawn.instance_window_name(instance_root)` | pure | `gepetto-` + 12 hex of `sha256(normcase(abspath(root)))` | `str` |
+| `spawn.instance_window_name(instance_root)` | pure | `os-organism-` (`WINDOW_PREFIX`) + 12 hex of `sha256(normcase(abspath(root)))` | `str` |
 | `spawn.pane_title(launch, label="")` | pure | `<LABEL> [<group>] <Service> :<port>`; unknown parts omitted | `str` |
 | `spawn.pane_tabs(launches)` | pure | Launch indices per tab, by `pane_group`, tabs by `pane_rank` | `tuple[tuple[int, ...], ...]` |
 | `spawn.split_fraction(index, count)` | pure | `-s` value giving `count` equal panes | `str` |
@@ -858,8 +856,8 @@ is testable without spawning anything.
 ### Quick example
 
 ```python
-from Gepetto.EC.bootstrap import probes, run_preflight, plan
-from Gepetto.EC.bootstrap.observations import CampaignObservations
+from os_organism.EC.bootstrap import probes, run_preflight, plan
+from os_organism.EC.bootstrap.observations import CampaignObservations
 
 config, err = probes.load_config_safely()
 result = run_preflight(
@@ -882,10 +880,10 @@ print(start.verdict.value, start.cause.value,
 
 | Identity | Launch | Port key | Evidence | Required | evidence_requires | Tab |
 |---|---|---|---|---|---|---|
-| `access` | `-m Gepetto.EC.file_service.adapters.http_adapter` | `services.access.port` | `URL /health` | **yes** | — | `edge` |
-| `router` | `-m uvicorn Gepetto.EC.router.service:app --host --port` | `services.router.port` | `URL /api/health` | **yes** | — | `core` |
-| `workerbee` | `-m Gepetto.EC.workerbee.http_adapter` | `services.workerbee.port` | `URL /health` | no | — | `core` |
-| `m2` | `-m Gepetto.M2.service` | `services.m2.port` | `URL /health` (503 = not ready, §5) | no | — | `core` |
+| `access` | `-m os_organism.EC.file_service.adapters.http_adapter` | `services.access.port` | `URL /health` | **yes** | — | `edge` |
+| `router` | `-m uvicorn os_organism.EC.router.service:app --host --port` | `services.router.port` | `URL /api/health` | **yes** | — | `core` |
+| `workerbee` | `-m os_organism.EC.workerbee.http_adapter` | `services.workerbee.port` | `URL /health` | no | — | `core` |
+| `m2` | `-m os_organism.M2.service` | `services.m2.port` | `URL /health` (503 = not ready, §5) | no | — | `core` |
 | `caddy` | `{paths.caddy_bin} run --config {paths.caddyfile}` | `services.caddy.port` | `URL /` | **yes** | — | `edge` |
 | `epoptis` | `{_epoptis.lane_command} start {_epoptis.port} {_epoptis.machine_file}` | `_epoptis.port` (derived, §3) | `URL http://127.0.0.1:<port>/health` | no | — | `edge` |
 
@@ -1071,7 +1069,7 @@ RESTART `FAILED(cause=BLOCKED)` (exit 1), a non-required one `DEGRADED_USABLE`
 | `windows_terminal` | `wt.exe` not on PATH (a prerequisite, not an assumption) |
 | `config_loadable` | `load_config()` raised |
 | `persistence_dry_run` | dry-run exit != 0 (incl. `NOT_PRODUCTION_ROOT` on a marked state root, exit 3 on a resilience-policy fallback), or not executed |
-| `env_derivable` | a required `GEPETTO_*` has no `ENV_OVERRIDES` entry or no config value |
+| `env_derivable` | a required `OS_ORGANISM_*` has no `ENV_OVERRIDES` entry or no config value |
 | `facts_resolvable` | a service-fact placeholder (launch, owner signature, evidence or `lifecycle.stop_command`) does not resolve; the derived `_epoptis` keys always do |
 | `spark_provisioning` | never fails — present only when the loader reports a warning, which it carries into the report |
 
@@ -1084,15 +1082,12 @@ belongs to the wrapper, not here.
 ## 10. Dependencies
 
 **Requires:** Python stdlib, `psutil` (through the guard),
-`Gepetto.config` (`loader`, `models`, `errors`, `env_registry`) and
-`Gepetto.EC.mainhost_lifecycle` (`guard`, `operations`, `report`).
-`Gepetto.persistence` (dry-run and release identity in probes, mutating
-preflight inside apply, pane label, the `lane-provision` forwarder) and `Gepetto.EC.profiles` (reconcile) are
+`os_organism.config` (`loader`, `models`, `errors`, `env_registry`) and
+`os_organism.EC.mainhost_lifecycle` (`guard`, `operations`, `report`).
+`os_organism.persistence` (dry-run and release identity in probes, mutating
+preflight inside apply, pane label, the `lane-provision` forwarder) and `os_organism.EC.profiles` (reconcile) are
 invoked as subprocesses, never imported.
 
 **Used by:** `bin/os.cmd` — the operator entry, reached in production through
-`<ProdRoot>\os.cmd` (a release without `bin\os.cmd`: `<ProdRoot>\gepetto.cmd`; the pass-through
-`Gepetto/bin/gepetto.cmd` reaches the same entry) — and
-`<GEPETTO_PM_HOME>\Core\Runbook.md` § *Golden Path: Start Gepetto*, which documents
-this module's operator-facing contract and must be reviewed whenever that
-contract changes.
+`<ProdRoot>\os.cmd` (a release without `bin\os.cmd`: `<ProdRoot>\gepetto.cmd`). The operator-facing
+start contract is this sheet (§2) together with `tools/release/README.md` (Golden Path entries).

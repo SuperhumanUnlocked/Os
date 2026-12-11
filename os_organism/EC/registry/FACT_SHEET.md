@@ -1,14 +1,13 @@
 # S0 Service Registry — Fact Sheet
 
-**Component:** `Gepetto.EC.Registry`
-**Path:** `Gepetto/EC/registry/`
-**Describes Code Version:** `fa212594` · **Last Updated:** 2026-11-19
+**Component:** `os_organism.EC.registry`
+**Path:** `os_organism/EC/registry/`
 
 ---
 
 ## What it is
 
-**Shared library, no HTTP service.** Single source of truth for runtime profile data: which model runs on which device with which container, network endpoint, KV-cache settings, worker-governance limits, and lifecycle state. Backed by SQLite (`<state root>/registry/registry.db`, WAL mode; the state root is `paths.data_dir`, resolved by `Gepetto.persistence.state_root`, `var/data` in a worktree). All consumers import a store class directly — no IPC.
+**Shared library, no HTTP service.** Single source of truth for runtime profile data: which model runs on which device with which container, network endpoint, KV-cache settings, worker-governance limits, and lifecycle state. Backed by SQLite (`<state root>/registry/registry.db`, WAL mode; the state root is `paths.data_dir`, resolved by `os_organism.persistence.state_root`, `var/data` in a worktree). All consumers import a store class directly — no IPC.
 
 Two tables:
 
@@ -31,8 +30,8 @@ Choosing the right class matters — using `RegistryStore` directly for writes b
 | `OllamaDesiredStateStore` | `ollama_desired_state_store.py` | Thin facade over the shared `RegistryStore` connection for `runtime_desired_state` | S2 Router (`router/service.py`, `router/api/ollama.py`), sole writer |
 
 Cross-DB import isolation enforced by `tests/test_import_guard.py`:
-- `Gepetto.MK.**` must NOT import `RuntimeLifecycleStore`
-- `Gepetto.EC.file_service.**` must NOT import `RuntimeLifecycleStore`
+- `os_organism.MK.**` must NOT import `RuntimeLifecycleStore`
+- `os_organism.EC.file_service.**` must NOT import `RuntimeLifecycleStore`
 
 **Opening a store.** `RegistryStore(db_path=None, *, create=False)` (default
 path: `state_root.registry_db_path()`) refuses with a `RegistryOpenRefused`
@@ -42,7 +41,7 @@ path: `state_root.registry_db_path()`) refuses with a `RegistryOpenRefused`
 | Code | Class | When |
 |------|-------|------|
 | `NOT_PRODUCTION_ROOT` | `ProductiveRegistryRefused` | the DB lies under a productive-state-root marker (`state_root.productive_marker`, via any spelling incl. instance config, explicit path, junction alias) and the code is not `is_production_root()`. Checked **before** `sqlite3.connect`; marker first, so an unmarked path never reads a release manifest; not cached. `create=True` does not lift it |
-| `REGISTRY_MISSING` | `RegistryMissingError` | the DB does not exist — default or explicit path, production or dev. The ordinary open is **one** SQLite connect with `mode=rw`, which never creates a file; when it fails and the path does not exist, the failure is `REGISTRY_MISSING`. No race between a check and the open can create a file. The detail names the next step: under a productive marker `recover it: python -m Gepetto.persistence recover --db registry`; otherwise `provision it explicitly (persistence CLI: migrate up --db registry)` |
+| `REGISTRY_MISSING` | `RegistryMissingError` | the DB does not exist — default or explicit path, production or dev. The ordinary open is **one** SQLite connect with `mode=rw`, which never creates a file; when it fails and the path does not exist, the failure is `REGISTRY_MISSING`. No race between a check and the open can create a file. The detail names the next step: under a productive marker `recover it: python -m os_organism.persistence recover --db registry`; otherwise `provision it explicitly (persistence CLI: migrate up --db registry)` |
 
 `create=True` is the explicit provisioning intent (`mode=rwc`: directory and
 empty DB created when absent); it never bypasses the marker guard. No
@@ -77,7 +76,7 @@ return a `WriteResult`:
 | `cleared` | rows removed before an import's insert; 0 elsewhere |
 | `sync` | the reconciliation answer, or `None` when none was owed |
 
-`sync` is a `ProfileSyncResult` from `Gepetto/EC/profiles/contracts.py` —
+`sync` is a `ProfileSyncResult` from `os_organism/EC/profiles/contracts.py` —
 `EC/profiles` is the profile-reconcile seam, and `registry` imports it, never
 the reverse. Two vocabularies stay apart: the EC write is committed either way,
 and a failed sync never rolls it back. A hook that *raises* is caught and
@@ -225,8 +224,8 @@ key written twice on either side would silently drop the losing value before
 `OVERLAY_CONFLICT` could ever be raised over it.
 
 **Two inputs.** The frozen base manifest is byte-stable by ruling and is never
-edited. Facts recovered *after* the freeze live in an additive overlay (e.g.
-`<GEPETTO_PM_HOME>\BL-050_Evidence\bl052_freeze_launch_addendum.yaml`), whose
+edited. Facts recovered *after* the freeze live in an additive overlay (an operator-held YAML file passed as
+`--addendum <overlay.yaml>`), whose
 entries are `{value, source, base_line?, note?}` — a `source` is mandatory,
 because a value without provenance is indistinguishable from a guess. Merge
 rule per key: base evidenced wins; base `UNRECORDED` is filled by the overlay;
@@ -435,7 +434,7 @@ side effect of an emitter module, and `generator/__init__.py` performs those
 imports, so
 
 ```python
-from Gepetto.EC.registry.generator import check_generatable   # complete
+from os_organism.EC.registry.generator import check_generatable   # complete
 ```
 
 is complete on its own and **no consumer names a concrete emitter** — not even
@@ -452,7 +451,7 @@ forgotten, and `tests/test_generator_registration.py` is what makes forgetting
 fail there — it derives the emitter set from the module-level
 `register_emitter(...)` calls the package ships, proves a FRESH interpreter
 importing only the package sees every one of them, and fails on any production
-module outside `Gepetto/EC/registry/` that names an emitter. The reviewed
+module outside `os_organism/EC/registry/` that names an emitter. The reviewed
 cross-capability edges into the generator are exactly two, both at the package:
 `router/core/runtime_manager.py` and `profiles/reconcile.py`, as reviewed in
 DevInfra's consumer-containment check (a gate property, so it has no product
@@ -521,7 +520,7 @@ anatomy — present in every freeze container, and a credential the Registry
 deliberately never stores.
 
 **Secrets are sourced, never inlined.** Generated scripts `.`-source
-`$HOME/.config/gepetto/secrets.env` and forward secret-valued variables by
+`$HOME/.config/os_organism/secrets.env` (`generator/scripts.py` `SECRETS_ENV_PATH`) and forward secret-valued variables by
 name (`--env NAME`, from `cli_flags.container.env_names` and the family
 `HF_TOKEN`). No credential value ever reaches a generated file.
 
@@ -540,7 +539,7 @@ and a profile's own evidence can name one bind under different keys
 reports, they just read like two different facts in the run record.
 
 **Provenance that outlives the container.** Every launch carries
-`--label gepetto.profile_id` / `--label gepetto.profile_revision` and writes
+`--label gepetto.profile_id` / `--label gepetto.profile_revision` (retained label names) and writes
 `/tmp/gepetto_run_<container>.json` including the revision. Facts recorded on
 the container (`docker inspect`) survive; facts left only in files get lost. No
 `--rm`, so the container survives its own exit and stays inspectable.
@@ -635,7 +634,7 @@ consulted in two places:
 | Entry | Where the rule is applied |
 |---|---|
 | Registry write hook | `cli._write_tooling` → `_reconcile_hook_for`, at composition, before the hook is wired |
-| `python -m Gepetto.EC.profiles reconcile` (operator **and** boot campaign, incl. `--db`) | `profiles.reconcile.reconcile_all`, after the client universe is read and before the loop, so before any release is generated |
+| `python -m os_organism.EC.profiles reconcile` (operator **and** boot campaign, incl. `--db`) | `profiles.reconcile.reconcile_all`, after the client universe is read and before the loop, so before any release is generated |
 
 Both call the same function — defence in depth, not two rules that can drift.
 
@@ -677,7 +676,7 @@ ignores the `store._DEFAULT_DB_PATH` override slot, which is a test seam no
 production code sets — honouring it would let a redirected default make a tmp
 database authoritative, disarming the guard exactly inside a test suite.
 
-The direct `python -m Gepetto.EC.profiles reconcile --db <path>` entry with a
+The direct `python -m os_organism.EC.profiles reconcile --db <path>` entry with a
 non-authoritative `--db` generates nothing, contacts no device, and reports
 `NOT_STATE_ROOT_REGISTRY` per client with exit 2.
 
@@ -736,31 +735,31 @@ allow-list) · `test_store.py`
 ## CLI
 
 **Productive Registry** (`<StateRoot>\registry\registry.db`): only from the production
-operator shell (`Core/Runbook.md` §Golden Path: Production operator shell — release interpreter
-`$GP` of `<ProdRoot>\current`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`, cwd outside
+operator shell (`tools/release/README.md`, Golden Path entries — release interpreter
+`$GP` of `<ProdRoot>\current`, `OS_ORGANISM_INSTANCE_DIR=<ProdRoot>\instance`, cwd outside
 every worktree):
 
 ```powershell
-& $GP -m Gepetto.EC.registry.cli <subcommand>
+& $GP -m os_organism.EC.registry.cli <subcommand>
 ```
 
-Audit triad: code origin = the release (`& $GP -c "import Gepetto;print(Gepetto.__file__)"`) ·
+Audit triad: code origin = the release (`& $GP -c "import os_organism;print(os_organism.__file__)"`) ·
 mutation destination = `<StateRoot>\registry\registry.db` · binding verified =
-`& $GP -m Gepetto.persistence release-identity` ends `production=True`. Any other code that
+`& $GP -m os_organism.persistence release-identity` ends `production=True`. Any other code that
 opens this DB — a dev lane, a rehearsal or a materialized but inactive release, via instance
 config or an explicit path — is refused `NOT_PRODUCTION_ROOT` before the SQLite open
 (*Opening a store*, §Write surfaces); the marker `<StateRoot>\gepetto-productive-state-root.json` is what makes
 the root productive.
 
-**Dev store** (a lane's own `<lane root>\Gepetto\var\data\registry\registry.db`, no
+**Dev store** (a lane's own `<LaneRoot>\os_organism\var\data\registry\registry.db`, no
 `data_dir` set): from the lane root, the lane's interpreter:
 
 ```powershell
-cd <lane root>; $env:PYTHONPATH = "<lane root>"
-.\.venv\Scripts\python.exe -m Gepetto.EC.registry.cli <subcommand>
+cd <LaneRoot>; $env:PYTHONPATH = "<LaneRoot>"
+.\.venv\Scripts\python.exe -m os_organism.EC.registry.cli <subcommand>
 ```
 
-A lane's store exists only after `python -m Gepetto.persistence migrate up --db registry` in that
+A lane's store exists only after `python -m os_organism.persistence migrate up --db registry` in that
 lane; until then every open is `REGISTRY_MISSING` (nothing is created).
 
 Top-level options (before the subcommand): `--db <path>` (default: the state root's Registry),
@@ -797,7 +796,7 @@ command ends with the exception (exit 1).
 
 ### `intake` — validated profile intake
 
-`python -m Gepetto.EC.registry.cli intake <file> --created-via {assessment|admin_bootstrap} [--no-reconcile] [--allow-dev-root]`
+`python -m os_organism.EC.registry.cli intake <file> --created-via {assessment|admin_bootstrap} [--no-reconcile] [--allow-dev-root]`
 
 One JSON or YAML file holding **one object** whose keys are `runtime_instances`
 column names. Structural columns (`cli_flags`, `quirks`,
@@ -845,7 +844,7 @@ Rules that are easy to get wrong:
 
 ### `intake-update` — governed update
 
-`python -m Gepetto.EC.registry.cli intake-update <file> [--no-reconcile] [--allow-dev-root]`
+`python -m os_organism.EC.registry.cli intake-update <file> [--no-reconcile] [--allow-dev-root]`
 
 The file names `runtime_profile_id` and states the columns it changes: a value
 replaces, an explicit `null` clears, an omitted key keeps. `intake.plan_update`
@@ -939,10 +938,12 @@ Before each destructive operation `tooling._auto_export` writes a timestamped JS
 The sequence that takes a machine with no live state to a host that can
 generate a release and converge it onto a device.
 
-Prerequisite: a materialized and activated release (`tools/release/README.md`)
-and the production operator shell of the Runbook (*Golden Path: Production
-operator shell* — release interpreter, `PYTHONPATH`/`GEPETTO_ROOT` on
-`<ProdRoot>\current`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`).
+This section covers the Registry's part of a host's provisioning only; it does not describe a
+complete first installation of a host.
+
+Prerequisite: a materialized and activated release and the production operator shell
+(`tools/release/README.md`, Golden Path entries — release interpreter `<ProdRoot>\current\.venv`,
+`OS_ORGANISM_INSTANCE_DIR=<ProdRoot>\instance`, cwd outside every worktree).
 From a dev checkout the same commands run against a scratch state root, but
 every reconcile refuses (`NOT_PRODUCTION_ROOT`) before it reads a binding, and
 nothing overrides that (`--allow-dev-root` is accepted and has **no effect**).
@@ -956,7 +957,7 @@ resolve_state_root()   -> <StateRoot>
 is_production_root()   -> True   (from the sealed, non-rehearsal release `current` names only)
 ```
 
-Contract and the full truth table: `Gepetto/config/FACT_SHEET.md` § *State root*.
+Contract and the full truth table: `os_organism/config/FACT_SHEET.md` § *State root*.
 A productive state root also carries the marker `gepetto-productive-state-root.json`
 (`persistence.state_root.productive_marker`; operator-created, never by code). It classifies
 the root as productive so that no code other than the active CURRENT can open its stores; it
@@ -967,19 +968,19 @@ ways; neither is `migrate up` on a productive root:
 
 | Case | How |
 |---|---|
-| **A new production** (no productive state yet) | **INITIAL BOOTSTRAP**, once, on the **unmarked** state root: steps 3–5 below build and fill the store; the productive marker is created **last**, after every store exists. Procedure: `Core/Runbook.md`, the initial bootstrap Golden Path |
-| **A lost store in a running production** | only by **recovery** (`python -m Gepetto.persistence recover --db registry`, the qualified recovery of the persistence FACT_SHEET) |
+| **A new production** (no productive state yet) | **INITIAL BOOTSTRAP**, once, on the **unmarked** state root: steps 3–5 below build and fill the store; the productive marker is created **last**, after every store exists |
+| **A lost store in a running production** | only by **recovery** (`python -m os_organism.persistence recover --db registry`, the qualified recovery of the persistence FACT_SHEET) |
 
-`python -m Gepetto.persistence status` names the gap; there is no auto-create and no
+`python -m os_organism.persistence status` names the gap; there is no auto-create and no
 auto-migrate at boot. On an unmarked root a missing store's recovery line is `migrate up --db
 registry` (the bootstrap step below); under the marker it is the productive instruction:
-`recover --db registry` for a missing store, `gepetto.cmd release <tag>` for an outdated one.
+`recover --db registry` for a missing store, `os.cmd release <tag>` for an outdated one.
 
 **3 — Create the schema** (INITIAL BOOTSTRAP, unmarked root only).
-`python -m Gepetto.persistence migrate up --db registry` → `registry: applied 001, 002, …, 013`.
+`python -m os_organism.persistence migrate up --db registry` → `registry: applied 001, 002, …, 013`.
 The parent directory is created; the state root does not have to exist beforehand.
 
-**4 — Stamp identity** (INITIAL BOOTSTRAP, unmarked root only). `python -m Gepetto.persistence stamp --db registry`.
+**4 — Stamp identity** (INITIAL BOOTSTRAP, unmarked root only). `python -m os_organism.persistence stamp --db registry`.
 Without it the next step refuses:
 
 ```
@@ -991,7 +992,7 @@ governance, access; `assessment` only when named) — idempotent for an identica
 identity, but it is not this host's registry provisioning talking.
 
 **5 — Restore the curated baseline.**
-`python -m Gepetto.EC.registry.cli import-baseline --no-reconcile` → `Baseline
+`python -m os_organism.EC.registry.cli import-baseline --no-reconcile` → `Baseline
 restored: <n> instances` (the seed carries 6 rows), with a pre-restore
 auto-backup written beside the new database. `--no-reconcile` because there is
 no binding yet and nothing to converge onto.
@@ -1005,7 +1006,7 @@ supplies them, and the release generator refuses a row without `port` or
 (`SCRIPT_NAME_NULL`):
 
 ```
-python -m Gepetto.EC.registry.cli update-instance <profile_id> \
+python -m os_organism.EC.registry.cli update-instance <profile_id> \
     --container-name <name> --port <port> \
     --start-script <name>_start.sh --stop-script <family>_stop.sh --no-reconcile
 ```
@@ -1021,7 +1022,7 @@ seeded one. The expected script names are printed in the refusal
 (`ProfileRefusal.expected`).
 
 **7 — Ingest the frozen launch manifest**, if this host owns one:
-`python -m Gepetto.EC.registry.cli ingest-manifest <manifest.yaml> [--addendum <overlay.yaml>] --no-reconcile`.
+`python -m os_organism.EC.registry.cli ingest-manifest <manifest.yaml> [--addendum <overlay.yaml>] --no-reconcile`.
 This is what fills `cli_flags` (mounts, env, launch args); a baseline-only host
 generates valid artefacts without it, but not the ones a real device was
 observed running. The ingest deliberately does not refresh
@@ -1030,7 +1031,7 @@ observed running. The ingest deliberately does not refresh
 **8 — Place the deployment binding.** `deployment_targets.yaml` on the **state
 root** (`deployment_binding_path()`), not beside the device-agent code — it is
 operator state. Template:
-`Gepetto/EC/device_agents/deploy/deployment_targets.yaml.template`.
+`os_organism/EC/device_agents/deploy/deployment_targets.yaml.template`.
 Mandatory keys: `target_type`, `host`, `ssh_user`, `client_id`, `agent_id`,
 `device_id`, `device_name`, `uv_bin`. `device_id` is a provisioned value, never
 derived from the hostname.
@@ -1047,17 +1048,17 @@ operator sees what the device *would* receive before there is a device:
 **9 — First deploy.** Generate, build, push:
 
 ```powershell
-python -m Gepetto.EC.registry.cli generate --client <client_id> --out <release_dir>
-python -m Gepetto.EC.device_agents.deploy build --kind full `
+python -m os_organism.EC.registry.cli generate --client <client_id> --out <release_dir>
+python -m os_organism.EC.device_agents.deploy build --kind full `
     --profiles-dir <release_dir> --client-id <client_id> --target-type <type>
-python -m Gepetto.EC.device_agents.deploy deploy --target <binding_name> --bundle <tar.gz>
+python -m os_organism.EC.device_agents.deploy deploy --target <binding_name> --bundle <tar.gz>
 ```
 
 `deploy bootstrap --target … --bundle …` replaces the last line for a device
 that has never been provisioned (one-time, interactive: it writes
 `identity.json` from the binding's identity inputs).
 
-**10 — Prove convergence.** `python -m Gepetto.EC.profiles reconcile --all --json`
+**10 — Prove convergence.** `python -m os_organism.EC.profiles reconcile --all --json`
 must answer `UNCHANGED` for the client with the same `profile_bundle_id` the
 build carried. Anything else after a successful deploy is bundle-id drift, not a
 provisioning step that was missed.
@@ -1096,7 +1097,7 @@ External imports of registry classes:
 | Item | What |
 |------|------|
 | `RegistryTooling` adoption | `cli.py` and `manifest_ingest.py` write through Tooling, and the write-surface guard resolves the RECEIVER rather than the method name, so a facade call is distinguishable from a raw one. Other write-needing consumers either don't exist or bypass validation (`RegistryStore` writes are raw; store privatisation is not done). Worth a watch. |
-| Seed baseline vs ingested state | The manifest ingest deliberately does NOT refresh `seeds/registry_baseline.json` — a curated write never auto-refreshes the git baseline (pinned by the write-surface guard). After an ingest the seed is behind the DB until an operator runs `python -m Gepetto.persistence export-baseline --db registry`. |
+| Seed baseline vs ingested state | The manifest ingest deliberately does NOT refresh `seeds/registry_baseline.json` — a curated write never auto-refreshes the git baseline (pinned by the write-surface guard). After an ingest the seed is behind the DB until an operator runs `python -m os_organism.persistence export-baseline --db registry`. |
 | `port` is not in the baseline | `port`/`endpoint`/`health_url` are `seedable-local`, so they are absent from `seeds/registry_baseline.json` and an `import-baseline` neither carries nor restores them; the ingest does not write them either. They are operator-local state, set once per host through `update-instance`. Moving `port` from per-row to client/binding level is an open design candidate. |
 | Host / mounted chat templates | Refused (`CHAT_TEMPLATE_MOUNTED`, in-image path of a digest-pinned image only); open: BL-167. |
 
@@ -1104,7 +1105,7 @@ External imports of registry classes:
 
 ## Migrations
 
-Test-prep helper: `test_support.apply_registry_migrations(db_path)` runs all migrations idempotently via `MigrationRunner`. Migrations live in `Gepetto/EC/registry/migrations/` as numbered SQL files. Head is **013**; a live registry at 13 has 54 columns on `runtime_instances`.
+Test-prep helper: `test_support.apply_registry_migrations(db_path)` runs all migrations idempotently via `MigrationRunner`. Migrations live in `os_organism/EC/registry/migrations/` as numbered SQL files. Head is **013**; a live registry at 13 has 54 columns on `runtime_instances`.
 
 Version drift is refused by the boot gate, not by the services:
 - code ahead of the DB → `persistence status`/`preflight` classify `needs_migration` → `schema_drift`; `preflight` exits 1 and changes nothing, so the launcher refuses to start services. The recovery line names `migrate up --db registry` for an unmarked (lane) store and the release instruction for a productive one;
@@ -1154,16 +1155,16 @@ DB one version behind).
 
 ## Tests
 
-Test path: `Gepetto/EC/registry/tests/`. Run from the lane root:
+Test path: `os_organism/EC/registry/tests/`. Run from the lane root:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest Gepetto/EC/registry -v --basetemp=D:\Temp\pytest-manual
+.\.venv\Scripts\python.exe -m pytest os_organism/EC/registry -v --basetemp=<scratch-dir>
 ```
-Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
+`<scratch-dir>` is a basetemp private to the lane, so two lanes never share one.
 
 Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3
 full run; T1/T2 plans deselect them. A manual run like the one above includes them.
 
 The source-scan guards (`test_generator_registration.py`, `test_registry_write_surface_guard.py`,
 `test_import_guard.py`) read the working tree as it is on disk, including local untracked `.venv`
-trees under `Gepetto/`; their run time grows with those trees.
+trees under `os_organism/`; their run time grows with those trees.

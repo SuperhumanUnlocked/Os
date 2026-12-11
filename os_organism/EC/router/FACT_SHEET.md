@@ -1,10 +1,7 @@
 # Router vNext - Fact Sheet
 
-**Component:** Gepetto.EC.Router  
+**Component:** os_organism.EC.router  
 **Fact Sheet Version:** v2.8.0
-**Describes Code Version:** `faab39ce`
-**Last Updated:** 2026-10-17
-**Maintainer:** Mirko Kubin
 **Status:** Stable
 
 ---
@@ -557,8 +554,8 @@ and a body — `BundleRefusal.BINDING_FILE_UNREADABLE` → **503**
 
 Binding resolution and a deploy transport's vocabulary do not belong in an HTTP
 layer. Structural tests pin both halves — the route calls the entry and nothing
-lower, imports nothing from `Gepetto.EC.device_agents`, and imports exactly
-`Gepetto.EC.profiles` (the package, never a module inside it); the entry still
+lower, imports nothing from `os_organism.EC.device_agents`, and imports exactly
+`os_organism.EC.profiles` (the package, never a module inside it); the entry still
 enters through `reconcile_all`.
 
 **Off the active production release nothing is read or deployed.**
@@ -619,7 +616,7 @@ cannot reach a client.
 
 They are `Literal`s rather than the imported enums **on purpose**: importing
 `EC.profiles.contracts` here would make a Router config module a foreign
-consumer of the `Gepetto/EC/profiles/` capability root, which is a
+consumer of the `os_organism/EC/profiles/` capability root, which is a
 cross-capability production edge needing a reviewed disposition in DevInfra's
 consumer-containment check (a gate property, so it has no product proof id). `test_client_deploy.py::`
 `TestTheDeployStatusVocabularyIsClosed` welds each `Literal` to its enum — a
@@ -635,7 +632,7 @@ are answers, not faults. Only a malformed `deployment_targets.yaml` is a 503.
 `config/runtimes_schema.py` with the other non-UI operator models, not under
 `dtos/ui`. The Workbench runtime panel calls the route (its client-bundle
 redeploy control, `runtime-client.js`), but the route is not in the
-`UI_STABLE_ENDPOINTS` allowlist (`Gepetto/tests/test_dto_discipline.py`) and is
+`UI_STABLE_ENDPOINTS` allowlist (`os_organism/tests/test_dto_discipline.py`) and is
 not a Class-A UI endpoint: moving the models under `dtos/ui` to register them
 would make every future edit to them a `cross.ui_dto_discipline` trigger.
 
@@ -644,19 +641,19 @@ would make every future edit to them a `cross.ui_dto_discipline` trigger.
 Router process's own ambient ssh identity. It is safe only because the
 Router's control surface is loopback-bound: `services.router.host` and
 `services.caddy.host` must be exactly `127.0.0.1` — the typed MainHost model
-(`Gepetto/config/models.py`, `RouterEndpoint`/`CaddyEndpoint`) rejects any
+(`os_organism/config/models.py`, `RouterEndpoint`/`CaddyEndpoint`) rejects any
 other effective value (also `localhost`, `::1`) after
-`runtime.json → runtime.local.json → GEPETTO_ROUTER_HOST/GEPETTO_CADDY_HOST`
+`runtime.json → runtime.local.json → OS_ORGANISM_ROUTER_HOST/OS_ORGANISM_CADDY_HOST`
 precedence with a `ConfigValidationError` whose `ConfigIssue` names
 `services.router.host` / `services.caddy.host`, so neither the managed
-lifecycle nor the direct `python -m Gepetto.EC.router.service` entry can bind
+lifecycle nor the direct `python -m os_organism.EC.router.service` entry can bind
 wider. No tunnel or external ingress reaches `/api/*`, and M2 forwards only two
 fixed chat paths (`/api/heavy/chat`, `/api/ollama/chat`,
 `M2/flow/execution_router.py`). This is the current exposure-safety contract,
 not a permanent network rule: authenticated non-local control is BL-107 (open).
 Nothing in the Router stands in front of this route — there is no authn or
 authz anywhere in it. The one layer in front of every Router route is the
-local Host guard `Gepetto.EC.contracts.local_host.LocalHostGuard` (BL-194 B0-2), the outermost layer: a request whose `Host` host part is not exactly `127.0.0.1`, `localhost` or `[::1]` (case-insensitive, any port) gets 421 `host_not_allowed` (400 `host_invalid` for a missing, repeated or malformed `Host`) before any route runs; no test host is admitted; `create_app()` adds it after `CORSMiddleware`, so a
+local Host guard `os_organism.EC.contracts.local_host.LocalHostGuard` (BL-194 B0-2), the outermost layer: a request whose `Host` host part is not exactly `127.0.0.1`, `localhost` or `[::1]` (case-insensitive, any port) gets 421 `host_not_allowed` (400 `host_invalid` for a missing, repeated or malformed `Host`) before any route runs; no test host is admitted; `create_app()` adds it after `CORSMiddleware`, so a
 foreign Host is refused before CORS answers (`EC/bootstrap/tests/test_facts.py`
 binds this). It stops DNS rebinding only; it is not authentication.
 
@@ -672,7 +669,7 @@ services, never the device (`EC/device_agents` FACT_SHEET, shared device).
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|
-| `GEPETTO_SPARK_ENDPOINT` | Transitional runtime-target supplier | Full Agent URL and MainHost-routable address |
+| `OS_ORGANISM_SPARK_ENDPOINT` (`spark.endpoint`, `config/env_registry.py`) | Transitional runtime-target supplier | Full Agent URL and MainHost-routable address |
 
 Router bind host and port are projected exclusively from typed
 `services.router.*`; the Access origin is derived from typed
@@ -691,11 +688,11 @@ context; Registry Heavy port/path/health facts remain unchanged.
 | Dependency | Purpose | Failure Mode |
 |------------|---------|--------------|
 | S0 Registry DB (local SQLite) | Profile data, status write-back | Unreadable, missing (`REGISTRY_MISSING`) or refused (`NOT_PRODUCTION_ROOT`) DB: FATAL at startup. One unprojectable row: that row only, recorded as a `ProfileProjectionIssue` |
-| Agent2 (spark:8000) | `/resolve`, `/runtime/*`, `/profiles`, `/report-failure` | Heavy load aborted, Ollama lifecycle 503 |
-| Ollama (spark:11434) | Always-on LLM inference | Legacy engines degraded |
+| Agent2 (`<model-host>:8000`) | `/resolve`, `/runtime/*`, `/profiles`, `/report-failure` | Heavy load aborted, Ollama lifecycle 503 |
+| Ollama (`<model-host>:11434`) | Always-on LLM inference | Legacy engines degraded |
 | Caddy (localhost: production 8080, Lane 1 18080, Lane 2 28080) | Reverse proxy | UI cannot reach Router |
 
-**Used By:** Gepetto Workbench UI (via Caddy `/router/*`), M² (messages passthrough for tools:false profiles)
+**Used By:** Workbench UI (via Caddy `/router/*`), M² (messages passthrough for tools:false profiles)
 
 ---
 
@@ -758,7 +755,7 @@ context; Registry Heavy port/path/health facts remain unchanged.
 ## Directory Structure
 
 ```
-Gepetto/EC/router/
+os_organism/EC/router/
 ├── service.py                          # FastAPI app, lifespan, Registry open, observer injection
 ├── bootstrap.py                        # startup reconciliation entry
 ├── api/
@@ -790,8 +787,8 @@ Gepetto/EC/router/
 ## Test/Smoke
 
 ```powershell
-cd <lane root>
-.\.venv\Scripts\python.exe -m pytest Gepetto\EC\router\tests\ -v
+cd <LaneRoot>
+.\.venv\Scripts\python.exe -m pytest os_organism\EC\router\tests\ -v
 
 # port = services.router.port of the instance: production 8000, Lane 1 18000, Lane 2 28000
 curl http://127.0.0.1:8000/api/health
@@ -809,19 +806,20 @@ full run; T1/T2 plans deselect them. A manual run like the one above includes th
 | Instance | Entry | Code · config · state | Router port |
 |---|---|---|---|
 | **Production** | `<ProdRoot>\os.cmd start` (forwarder → `current\bin\os.cmd`; a release without `bin\os.cmd`: `<ProdRoot>\gepetto.cmd`) | release `<ProdRoot>\current` · `<ProdRoot>\instance\runtime.local.json` · `<StateRoot>` | 8000 |
-| **Dev lane** | `<lane root>\bin\os.cmd start` | the worktree · `<lane root>\Gepetto\config\runtime.local.json` · `<lane root>\Gepetto\var\data` | Lane 1 18000, Lane 2 28000 |
+| **Dev lane** | `<LaneRoot>\bin\os.cmd start` | the worktree · `<LaneRoot>\os_organism\config\runtime.local.json` · `<LaneRoot>\os_organism\var\data` | Lane 1 18000, Lane 2 28000 |
 
 Production is never started from a worktree: a lane's wrapper starts that lane's stack on its
 own ports and stores. Audit triad (production start): code origin = the release (pane title
 `PROD Router Service :8000`; the pane runs `<ProdRoot>\current\.venv\Scripts\python.exe -m uvicorn
-Gepetto.EC.router.service:app`, `<data_dir>\log\bootstrap\panes\pane-router.ps1`) · mutation
-destination = `<StateRoot>` · binding verified = health 5/5 and `release-identity`
-`production=True` (`Core/Runbook.md`, Golden Path: Health Checks / Release switch).
+os_organism.EC.router.service:app`, `<data_dir>\log\bootstrap\panes\pane-router.ps1`) · mutation
+destination = `<StateRoot>` · binding verified = every service health check of the start passes
+(`EC/bootstrap` FACT_SHEET) and `release-identity` ends `production=True` (`tools/release/README.md`,
+Golden Path entries).
 
 Standalone (a dev lane only, for debugging; same port rules):
 
 ```powershell
-cd <lane root>\Gepetto
-$env:PYTHONPATH = "<lane root>"
-<lane root>\.venv\Scripts\python.exe -m Gepetto.EC.router.service
+cd <LaneRoot>\os_organism
+$env:PYTHONPATH = "<LaneRoot>"
+<LaneRoot>\.venv\Scripts\python.exe -m os_organism.EC.router.service
 ```

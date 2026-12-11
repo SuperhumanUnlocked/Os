@@ -1,97 +1,68 @@
-# BL-062 AP-6 — External Anchor Cutover Runbook
+# MK Governance — External client anchor runbook
 
-> **HISTORICAL (BL-168 AP-5a, 2026-10-16).** This is the executed BL-062 cutover record, kept for
-> its evidence; it is **not** a current Golden Path. Its commands ran from the checkout
-> `D:\Gepetto_Os` against the then-live stores; today that checkout is a dev lane whose stores are
-> `<LaneRoot>\Gepetto\var\data\<role>`, and none of its steps reach production. Current truth:
->
-> | Topic | Current source |
-> |---|---|
-> | Productive governance writes (`apply-topology`, snapshot, recover) | the production operator shell (`tools/release/README.md`, Golden Path entries; release interpreter `<ProdRoot>\current\.venv`, `GEPETTO_INSTANCE_DIR=<ProdRoot>\instance`; store `<StateRoot>\governance\governance.db`; direct interpreter calls, no `uv run`) |
-> | Topology file | productive `<ProdRoot>\instance\client_topology.local.json`; a dev lane `<lane root>\Gepetto\MK\governance\config\client_topology.local.json` (`MK/governance/FACT_SHEET.md` § Provisioning: `apply-topology`) |
-> | MCP client binding (Claude Desktop, ChatGPT) | command `<ProdRoot>\os.cmd`, args `["mcp"]` (a release without `bin\os.cmd`: `<ProdRoot>\gepetto.cmd`) — the adapter runs from the active release, not from `<LaneRoot>` (`EC/file_service/config/claude_desktop_mcp.json.template`) |
-> | Client IDs, anchors, bindings | `MK/governance/FACT_SHEET.md`; the live `governance.db` |
-> | Former step 5 oracle | retired; replaced under BL-106 |
+How an external MCP client (for example Claude Desktop or ChatGPT Desktop) is bound to its
+governance client slot by a **process anchor**, and how to recover if the binding is wrong.
+Client schema, CLI and `apply-topology` rules: `MK/governance/FACT_SHEET.md` (Operator CLI;
+Provisioning: `apply-topology`). Production entries and the production operator shell:
+`tools/release/README.md` (Golden Path entries).
 
-**Operator:** Mirko, on the ProArt P16 (owns `governance.db` + the Claude Desktop config).
-**What this does:** migrates `external_1` (Claude Desktop) and `external_2` (ChatGPT) from
-the transitional `ip_allowlist ::1` binding to `process_anchor`, so the AP-4 resolver
-authenticates external MCP clients by a per-client anchor. `internal_0` (Workbench/loopback)
-and `internal_2` (Spark worker) are **never migrated** and stay reachable throughout — the
-recovery path.
+## How the binding works
 
-**Pre-verified by Claude Code:** the rehearsal (former step 2) was GREEN on a temp copy of the live
-DB, and the AP-4 resolver already resolves external-by-anchor + denies a wrong anchor on that
-copy. Nothing below writes the live DB until step 3.
+- Every client has bindings in `governance.db` (`client_bindings`). Binding kinds:
+  `ip_allowlist` and `process_anchor` (`MK/governance/identity.py`, `BindingKind`).
+- Internal clients are resolved by the request IP against their active `ip_allowlist` bindings.
+  External clients are resolved by the client id they claim (`ACCESS_CLIENT_ID`) plus the anchor
+  their MCP adapter process presents (`ACCESS_ADAPTER_ANCHOR`), compared for equality with the
+  client's active `process_anchor` binding value (`EC/file_service/identity_resolver.py`).
+- The anchor is an instance binding, not a secret or proof of authentication. It is still
+  deployment-local: keep real anchor values in the machine-local topology file and the client's
+  config, never in a tracked file.
+- Reject order: `INVALID_CLIENT_ID_FORMAT` → `UNKNOWN_CLIENT` → `INACTIVE_CLIENT` →
+  `KIND_MISMATCH` / `MISSING_BINDING` → `BINDING_MISMATCH`. Unresolved means deny.
+- The resolver reads `governance.db` on every call without a cache, so an applied topology takes
+  effect without a service restart. Only the MCP client must restart to pick up changed env.
+- Internal clients (`internal_0` for the Workbench on loopback, `internal_2` for the worker on
+  `<model-host-ip>`) are bound by `ip_allowlist` and are not touched by an anchor change. They
+  stay usable while an external client is being fixed.
 
-## Anchor values (deployment-local — never commit)
-| client | anchor (`process_anchor` binding_value == `ACCESS_ADAPTER_ANCHOR`) |
-|--------|--------|
-| `external_1` (Claude Desktop) | `claude-desktop-01` |
-| `external_2` (ChatGPT Desktop) | `chatgpt-01` — reaches the MCP adapter through the OpenAI tunnel; the adapter runs from `D:\Gepetto_Os` (BL-119 D31). The former "DB-only, no adapter configured" note described the BL-062 state and was corrected 2026-08-06 |
+## Procedure
 
-## Steps — run from `D:\Gepetto_Os` in PowerShell (single-line; `;` chains)
+Run in the shell that owns the target store: for production, the production operator shell
+(release interpreter `<ProdRoot>\current\.venv\Scripts\python.exe`, `OS_ORGANISM_INSTANCE_DIR`
+= `<ProdRoot>\instance`, cwd outside every worktree); for a dev lane, the lane's interpreter in
+`<LaneRoot>`. `python` below stands for that interpreter.
 
-**0. Set env once**
-```powershell
-$env:PYTHONPATH = "D:\Gepetto_Os"
-```
+1. **Declare the binding** in the machine-local topology file (gitignored):
+   productive `<ProdRoot>\instance\client_topology.local.json`, dev lane
+   `<LaneRoot>\os_organism\MK\governance\config\client_topology.local.json`. The external client
+   entry carries one binding `{"binding_kind": "process_anchor", "binding_value": "<anchor>",
+   "status": "active"}`. Format of the file: the tracked
+   `MK/governance/config/client_topology.local.template.json`.
+2. **Preview** (read-only): `python -m os_organism.MK.governance apply-topology --check`.
+3. **Snapshot** the governance store as the restore point:
+   `python -m os_organism.persistence snapshot --db governance`. It prints
+   `governance: snapshot -> <path> (v<n>, restore-eligible)`; keep `<path>`. It refuses (exit 1)
+   unless the store classifies OK.
+4. **Apply**: `python -m os_organism.MK.governance apply-topology`. It replaces the bindings of
+   each declared client and then applies `authz_manifest.json`; operator grants of occupied slots
+   are kept (FACT_SHEET, Provisioning).
+5. **Configure the MCP client.** In the client's `os-access` server entry set
+   `ACCESS_CLIENT_ID` to the slot id (for Claude Desktop `external_1`) and
+   `ACCESS_ADAPTER_ANCHOR` to the same `<anchor>`. Reference block and the location of the file
+   Claude Desktop actually reads: `EC/file_service/config/claude_desktop_mcp.json.template`
+   (the command is `<ProdRoot>\os.cmd` with the single argument `mcp`).
+6. **Restart the MCP client** and run one file-read tool from it.
 
-**1. Confirm the authored topology file exists** (gitignored; Claude Code generated it from the live roster)
-```powershell
-Test-Path .\Gepetto\MK\governance\config\client_topology.local.json
-```
+## Recovery
 
-**2. Snapshot the live DB (restore point before the live write)**
-```powershell
-uv run --locked python -m Gepetto.persistence snapshot --db governance
-```
-
-**3. Apply live** (delete+insert per client; externals -> process_anchor; internals unchanged; authz manifest applied)
-```powershell
-uv run --locked python -m Gepetto.MK.governance apply-topology
-```
-
-> Rehearsal/verify (former steps 2 and 5) replaced under BL-106.
-
-**4. Update Claude Desktop's REAL config** — the load-bearing edit. Open
-`%APPDATA%\Claude\claude_desktop_config.json` and, in the `os-access` server's `env`,
-set **both** (reference: `Gepetto/EC/file_service/config/claude_desktop_mcp.json`):
-```json
-"ACCESS_CLIENT_ID": "external_1",
-"ACCESS_ADAPTER_ANCHOR": "claude-desktop-01"
-```
-> The live config previously had `ACCESS_CLIENT_ID: "claude_desktop"` — a legacy id that is
-> invalid under the AP-1 format rule and resolves as `UNKNOWN_CLIENT`. It **must** become
-> `external_1`, or Claude Desktop stays denied regardless of the anchor.
-
-**5. Restart Claude Desktop** — the single manual act. Then exercise a file-read tool from
-Claude Desktop; it should succeed (resolves via `claude-desktop-01`).
-
-## Recovery path (if `external_1` is locked out after restart)
-The cutover **cannot** lock out the operator: `internal_0` (Workbench UI, loopback
-`ip_allowlist`) and `internal_2` (Spark) are untouched and keep working.
-
-1. **Workbench still works** — use it to inspect; you are not locked out of governance.
-2. **Re-check the anchor match** — the Desktop `ACCESS_ADAPTER_ANCHOR` must equal the DB
-   `process_anchor` value. Read it directly from the live DB rather than from the
-   historical oracle (former step 5) — its `external_1` line is still accurate, its overall
-   verdict is not. Compare against `ACCESS_ADAPTER_ANCHOR` in
-   `%APPDATA%\Claude\claude_desktop_config.json`. They must be **identical**
-   (`claude-desktop-01`). Also confirm `ACCESS_CLIENT_ID` is `external_1`, not `claude_desktop`.
-3. **Fix + re-apply** — if the DB value is wrong, edit
-   `Gepetto/MK/governance/config/client_topology.local.json` and re-run step 3
-   (`apply-topology` is idempotent — delete+insert, no drift). If the Desktop env is wrong,
-   fix it and restart (step 4-5).
-4. **Full restore (last resort)** — roll back to the step-2 snapshot:
-   ```powershell
-   uv run --locked python -m Gepetto.persistence recover --db governance
-   ```
-
-## Expected post-cutover state (what the former step 5 confirmed)
-- `external_1` -> `process_anchor claude-desktop-01`; `external_2` -> `process_anchor chatgpt-01`.
-- `internal_0` -> `ip_allowlist 127.0.0.1` + `::1` (loopback recovery intact).
-- `internal_2` -> `ip_allowlist 127.0.0.1` + `192.168.50.197` (Spark worker intact).
-- authz: `internal_0` worker stripped to 0 (gov/reg kept — bootstrap-protected, intended §4
-  manifest correction); `internal_2` keeps worker=1. Unbound placeholders
-  (`internal_1`/`internal_3`/`external_3`) untouched.
+1. Use the Workbench (`internal_0`) to inspect; it is not affected.
+2. Compare the client's `ACCESS_ADAPTER_ANCHOR` with the `process_anchor` value in the topology
+   file last applied (the store holds the bindings `apply-topology` wrote); they must be
+   identical. `python -m os_organism.MK.governance client show <slot>` confirms that the slot
+   named by `ACCESS_CLIENT_ID` exists, is `active` and has `client_kind: external`.
+3. A wrong store value: correct the topology file and repeat step 4 (`apply-topology` replaces
+   bindings, so a rerun is idempotent). A wrong client value: fix the client config and restart it.
+4. Last resort, back to the step-3 snapshot (close the MCP client first: its adapter writes
+   `access.db` and is not ended by `os stop`):
+   `python -m os_organism.persistence restore --db governance --snapshot <path>`
+   (`--dry-run` validates without writing).
