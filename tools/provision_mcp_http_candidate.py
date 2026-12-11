@@ -12,12 +12,11 @@ Creates, under an absent or empty ``<root>``:
 * ``workspace/`` -- the slot's workspace root.
 
 Start the origin on it with the lane's release-level MCP entry,
-``bin/os-mcp.cmd --http --candidate-state-root <root>`` (the pass-through
-``Gepetto/bin/gepetto-mcp.cmd`` reaches the same entry), and
+``bin/os-mcp.cmd --http --candidate-state-root <root>``, and
 ``ACCESS_ADAPTER_ANCHOR=<the dummy anchor>``.
 
 The dotted adapter module path is deliberately not spelled here: the consumer
-map reads any ``Gepetto.<...>`` string as an import, and this script would
+map reads any dotted ``<package>.<...>`` string as an import, and this script would
 then count as an importer of the MCP adapter that no Family bounds.
 
 Refuses outside a development checkout, a non-dummy anchor, a non-empty or
@@ -36,15 +35,15 @@ _REPO = Path(__file__).resolve().parent.parent
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
-from Gepetto.EC.file_service.test_support import (  # noqa: E402
+from os_organism.EC.file_service.test_support import (  # noqa: E402
     prepare_access_data_dir,
     seed_anchor_binding,
 )
-from Gepetto.MK.governance.testing import (  # noqa: E402
+from os_organism.MK.governance.testing import (  # noqa: E402
     SlotActivation,
     provision_test_governance_db,
 )
-from Gepetto.persistence.state_root import (  # noqa: E402
+from os_organism.persistence.state_root import (  # noqa: E402
     admit_state_path,
     dev_checkout_refusal,
 )

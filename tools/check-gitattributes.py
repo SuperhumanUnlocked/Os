@@ -6,14 +6,14 @@ Exit: 0 all classifications correct, 1 a violation, 2 git unusable.
 
 WHY THIS IS A SCRIPT AND NOT A PYTEST NODE
 ------------------------------------------
-It began as `Gepetto/tests/test_gitattributes.py` and the ownership ratchet
+It began as `os_organism/tests/test_gitattributes.py` and the ownership ratchet
 refused it: five collected nodes owned by no Family and absent from
 `ownership_inventory.json`, which is shrink-only and "may not be added without
 a catalog reason". No existing Family covers repository file-handling hygiene
 -- `dev.master_guard_hooks` is about hook bytes, not attributes -- and minting
 one is an ownership decision, not an executor's. BL-050 AP-X WO-X-1 M3 allows
 "test OR script"; this is the script, and the gap is reported as a Finding.
-`tools/` is outside `_FULL_PYTEST_SCOPE` ("Gepetto"), so nothing collects it.
+`tools/` is outside `_FULL_PYTEST_SCOPE` ("os_organism"), so nothing collects it.
 
 WHAT IT GUARDS
 --------------
@@ -45,25 +45,24 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 MUST_BE_BINARY = [
-    "Gepetto/Gepetto.ico",
-    "Gepetto/EC/ui/Gepetto.ico",
+    "os_organism/EC/ui/assets/os.ico",
     # The three .db.bak suffix styles this repository has actually produced.
-    "Gepetto/MK/governance/data/governance.db.bak.2026-05-11",
-    "Gepetto/EC/file_service/data/access.db.bak-bl05w-c4",
-    "Gepetto/EC/file_service/data/access.db.bak_20260604_082757",
-    "Gepetto/var/data/registry/registry.db.bak-pre-schemameta-drop",
+    "os_organism/MK/governance/data/governance.db.bak.2026-05-11",
+    "os_organism/EC/file_service/data/access.db.bak-bl05w-c4",
+    "os_organism/EC/file_service/data/access.db.bak_20260604_082757",
+    "os_organism/var/data/registry/registry.db.bak-pre-schemameta-drop",
     # Already covered before this guard existed; kept so a future edit that
     # reorders the file cannot quietly drop them.
-    "Gepetto/var/data/registry/registry.db",
-    "Gepetto/EC/ui/assets/logo.png",
+    "os_organism/var/data/registry/registry.db",
+    "os_organism/EC/ui/assets/logo.png",
 ]
 
 # The inverse half. Without it a blanket `* binary` would satisfy every
 # assertion above while destroying every diff in the repository.
 MUST_BE_TEXT = [
-    "Gepetto/EC/registry/store.py",
-    "Gepetto/EC/registry/FACT_SHEET.md",
-    "Gepetto/EC/registry/seeds/registry_baseline.json",
+    "os_organism/EC/registry/store.py",
+    "os_organism/EC/registry/FACT_SHEET.md",
+    "os_organism/EC/registry/seeds/registry_baseline.json",
 ]
 
 

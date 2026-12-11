@@ -1,0 +1,63 @@
+{
+  "schema": "gepetto-test-justification-disposition-v1",
+  "about": "Optional diagnostic risk observations per test module; test admission is decided by the project's test strategy, outside this file. severity and likelihood are H, M, L or null; real_catch lists observed fault/test pairs. The reporter reads this file as data and neither requires entries nor decides test admission.",
+  "modules": {
+    "os_organism/Epoptis/dependency_reporting/tests/test_test_justification.py": {
+      "severity": null,
+      "likelihood": null,
+      "real_catch": [
+        {"fault": "test_justification/lines.py: every line classified as code", "test": "TestColumns::test_umfang_counts_cases_and_classified_lines"},
+        {"fault": "test_justification/report.py fact(): the unknown reason dropped", "test": "TestColumns::test_every_fact_carries_a_tag_and_unknown_carries_a_reason"},
+        {"fault": "test_justification/history.py compare(): delta a - b swapped", "test": "TestHistory::test_the_comparison_states_before_after_and_delta"},
+        {"fault": "test_justification/report.py: look_first key renamed", "test": "test_the_report_schema_is_the_contract"},
+        {"fault": "test_justification/report.py check_reports_dir(): release-root check disabled", "test": "test_reports_dir_inside_a_release_is_refused"}
+      ]
+    },
+    "os_organism/Epoptis/dependency_reporting/tests/test_adapters.py": {
+      "severity": null,
+      "likelihood": null,
+      "real_catch": [
+        {"fault": "dependency_reporting/report.py: watchlist key renamed", "test": "test_the_dependency_report_schema_is_the_contract"},
+        {"fault": "dependency_reporting/report.py _enforce_one(): unexplained-unknown check disabled", "test": "test_output_invariant[invariant_rejects_an_unexplained_unknown]"},
+        {"fault": "dependency_reporting/adapters.py lookup(): exceptions no longer degraded", "test": "test_any_adapter_exception_degrades_to_unknown"}
+      ]
+    },
+    "os_organism/Epoptis/dependency_reporting/tests/test_observation.py": {
+      "severity": null,
+      "likelihood": null,
+      "real_catch": [
+        {"fault": "dependency_reporting/observe.py compare_upstream(): behind/ahead swapped", "test": "test_row_verdicts[semver_behind_with_distance]"}
+      ]
+    },
+    "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py": {
+      "severity": null,
+      "likelihood": null,
+      "real_catch": [
+        {"fault": "dependency_reporting/worlds.py: uv sync allowed", "test": "test_every_reconciling_verb_is_refused[sync]"},
+        {"fault": "dependency_reporting/worlds.py compare_populations(): mismatches dropped", "test": "test_the_four_sets_partition_the_union"},
+        {"fault": "dependency_reporting/worlds.py: release projection without --no-dev", "test": "TestOriginClassification::test_a_manifest_v1_naming_this_lock_is_a_release_projected_without_dev"}
+      ]
+    },
+    "os_organism/Epoptis/dependency_reporting/tests/test_liveness_and_output.py": {
+      "severity": null,
+      "likelihood": null,
+      "real_catch": [
+        {"fault": "dependency_reporting/report.py _replace_atomically(): writes the target directly", "test": "test_a_partially_written_view_is_never_observable"}
+      ]
+    },
+    "os_organism/Epoptis/dependency_reporting/tests/test_probes.py": {
+      "severity": null,
+      "likelihood": null,
+      "real_catch": [
+        {"fault": "dependency_reporting/probes.py: envelope removes no variable", "test": "TestChildEnvelope::test_a_real_child_sees_the_envelope_and_a_host_child_does_not"}
+      ]
+    },
+    "os_organism/Epoptis/dependency_reporting/tests/test_runtime_context.py": {
+      "severity": null,
+      "likelihood": null,
+      "real_catch": [
+        {"fault": "dependency_reporting/capabilities.py conformity(): every floor conforms", "test": "test_conformity_verdicts[3.34.9-3.35.0-violates]"}
+      ]
+    }
+  }
+}

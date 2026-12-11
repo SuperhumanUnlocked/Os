@@ -146,12 +146,21 @@ try:
         if not source or not sha: raise ValueError("ACTIVATION_UNCONFIGURED")
     if not isinstance(source,str) or not pathlib.Path(source).is_absolute(): raise ValueError("SOURCE_ROOT_REQUIRED")
     if not isinstance(sha,str) or not re.fullmatch(r"[0-9a-f]{40}",sha): raise ValueError("RUN_BINDING_INVALID")
-    verifier=common/"gepetto-devinfra"/sha/"gepetto_devinfra/revisions.py"
+    # D-16 (BL-205): the DevInfra package is the bound revision's own -- exactly one
+    # of os_devinfra/ and gepetto_devinfra/ with __init__.py; anything else refuses.
+    listed=git(source,"ls-tree","-z","--name-only",sha,"--","os_devinfra/__init__.py","gepetto_devinfra/__init__.py")
+    if listed.returncode: raise ValueError("RUN_BINDING_INVALID: bound revision unreadable")
+    found=sorted(name.decode("utf-8").split("/")[0] for name in listed.stdout.split(b"\0") if name)
+    # Same refusal as revisions.package_layout; restated here because this probe runs
+    # before the export's own revisions.py is verified and so cannot import it.
+    if len(found)!=1: raise ValueError("EXPORT_LAYOUT_INVALID: exactly one of os_devinfra/__init__.py and gepetto_devinfra/__init__.py required, found "+(" and ".join(name for name in ("os_devinfra","gepetto_devinfra") if name in found) or "neither"))
+    namespace=found[0]
+    verifier=common/"gepetto-devinfra"/sha/namespace/"revisions.py"
     for path in (verifier,*verifier.parents):
         if path==common.parent: break
         if path.is_symlink() or path.is_junction(): raise ValueError("EXPORT_CONTENT_MISMATCH: linked verifier path")
     if not verifier.is_file() or not stat.S_ISREG(verifier.lstat().st_mode): raise ValueError("EXPORT_MISSING: verifier")
-    raw=git(source,"show",sha+":gepetto_devinfra/revisions.py")
+    raw=git(source,"show",sha+":"+namespace+"/revisions.py")
     if raw.returncode or verifier.read_bytes()!=raw.stdout: raise ValueError("EXPORT_CONTENT_MISMATCH: verifier differs from Git")
     child=subprocess.run([sys.executable,"-I","-B",str(verifier),"resolve","--repo-root",str(product)],env=env,capture_output=True,text=True,timeout=240)
     sys.stdout.write(child.stdout); sys.stderr.write(child.stderr)

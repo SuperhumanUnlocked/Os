@@ -1,4 +1,4 @@
-# CLAUDE.md — Bootstrap (Gepetto OS engineering repo)
+# CLAUDE.md — Bootstrap (Os engineering repo)
 
 This file is a **pointer, not a contract**. It binds you to this worktree and
 tells you where the real rules live. It carries no policy of its own — never
@@ -8,7 +8,7 @@ copy contract content into it.
 
 - **Worktree root:** the directory containing this file. All engineering work
   happens here; do not read or write another lane's worktree.
-- **Package root** = this root; imports are `Gepetto.<subpackage>`.
+- **Package root** = this root; imports are `os_organism.<subpackage>`.
 
 ## Canonical executor contract — READ IT FIRST
 
@@ -24,7 +24,7 @@ GEPETTO_PM_HOME is machine-local and not recorded in this repo. The current WO
 names it, and so does the untracked workspace pointer in the parent folder of
 this worktree (`..\CLAUDE.md`).
 
-Governing documents (master.md, BacklogMaster.md, concepts, architecture,
+Governing documents (master.md, the backlog, concepts, architecture,
 contracts) live there and are **not** tracked in this repo. Never derive a PM
 path as `<engineering-root>\workspace`.
 

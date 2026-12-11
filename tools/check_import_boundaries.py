@@ -1,12 +1,12 @@
 r"""Domain import-boundary PERIODIC-CHECK. OBSERVATION, NOT ENFORCEMENT.
 
-Observes the cross-domain import graph of ``Gepetto/**``; fails only when a pinned boundary moves.
-Tests and ``Gepetto.EC.device_agents`` are excluded (grimp has no package-exclude option, so it is
+Observes the cross-domain import graph of ``os_organism/**``; fails only when a pinned boundary moves.
+Tests and ``os_organism.EC.device_agents`` are excluded (grimp has no package-exclude option, so it is
 filtered post-build). No PYTHONPATH needed -- the script inserts its own repo root.
 Run:  .venv\Scripts\python.exe tools\check_import_boundaries.py [--json PATH]
 EXIT 0 = baseline held; EXIT 1 = a pinned cell moved either way, a new FORBIDDEN edge appeared, or
 the cross-domain total rose above baseline. Gate evidence through
-``Gepetto/E3/devtools/tests/test_import_boundaries.py`` (e3_devtools.repository_hygiene).
+``os_organism/E3/devtools/tests/test_import_boundaries.py`` (e3_devtools.repository_hygiene).
 ``cache_dir=None`` is load-bearing: grimp otherwise writes a self-ignoring ``.grimp_cache/`` into the
 CWD that ``git status --porcelain`` cannot see; it costs nothing at this repository size.
 The Target_Architecture 11.2 direction convention is unresolved: this reports boundary movement, it
@@ -41,7 +41,7 @@ import grimp  # noqa: E402
 #   check (2 SHARED->MK with tooling), EC registry store and registry tooling (2 SHARED->EC); every
 #   other MK/EC rule it applies comes through lane_reference.
 #   One more in the unpinned M2->EC cell (PL-certified 2026-11-28, BL-194 B0-2):
-#   Gepetto.M2.service -> Gepetto.EC.contracts.local_host, the one local Host guard every
+#   os_organism.M2.service -> os_organism.EC.contracts.local_host, the one local Host guard every
 #   HTTP service applies; Access, Router and Workerbee import it inside EC.
 #   One more EC->SHARED, among the 93 (BL-202 D3, PL-certified 2026-11-29):
 #   EC.router.api.routes imports persistence.state_root to project the executing Router's
@@ -49,12 +49,12 @@ import grimp  # noqa: E402
 #   These two edges take total 150->152 (each certified as 150->151 on its own branch);
 #   pinned cells/forbidden edges/cycles stay.
 # * cycles -- cross-domain cycles, printed against the baseline; never a failure.
-# `Gepetto/Epoptis` has no __init__.py, so grimp never scans it. Epoptis imports config nowhere;
+# `os_organism/Epoptis` has no __init__.py, so grimp never scans it. Epoptis imports config nowhere;
 # only `Epoptis/database_reporting` imports persistence (PL ruling 2026-11-29), held by its own fence test.
 BASELINE = {"total": 152, "forbidden": 9, "cycles": 6,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 0, ("E3", "M2"): 1,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}
-FORBIDDEN, DEV_AGENTS = (("MK", "EC"), ("EC", "MK")), "Gepetto.EC.device_agents"
+FORBIDDEN, DEV_AGENTS = (("MK", "EC"), ("EC", "MK")), "os_organism.EC.device_agents"
 ROOTS = {"MK": "MK", "M2": "M2", "EC": "EC", "Epoptis": "Epoptis", "E3": "E3",
          "CORDIS": "CORDIS", "Kalliope": "Kalliope", "persistence": "SHARED", "config": "SHARED"}
 DOMAINS = list(dict.fromkeys(ROOTS.values())) + ["OTHER"]
@@ -67,7 +67,7 @@ def _skip(module):
         p in ("tests", "conftest") or p.startswith("test_") for p in module.split("."))
 
 def _scan():
-    graph = grimp.build_graph("Gepetto", exclude_type_checking_imports=True, cache_dir=None)
+    graph = grimp.build_graph("os_organism", exclude_type_checking_imports=True, cache_dir=None)
     cells, edges = collections.Counter(), collections.defaultdict(list)
     for mod in (m for m in graph.modules if not _skip(m)):
         for tgt in (t for t in graph.find_modules_directly_imported_by(mod) if not _skip(t)):

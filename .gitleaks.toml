@@ -1,8 +1,8 @@
 # BL-120 AP-4 -- gitleaks allowlist. Keep minimal; every entry cites its finding id.
-# With these allowlists the repository reports 0 findings, exit 0, on both axes:
-# `gitleaks git` (history) and `gitleaks dir` (working tree), verified with gitleaks
-# v8.30.1. Raw hit counts are not recorded here -- they move with history depth and
-# ruleset version.
+# Scope each entry to the rule and the paths of the false positives it was written for,
+# so a real secret elsewhere is still reported. The scan result is evidence of a run,
+# not a property of this file: it is recorded in the run's report, with gitleaks version
+# and commit, never here.
 title = "Gepetto"
 
 [extend]
@@ -11,9 +11,17 @@ useDefault = true
 # F120-33: covers the two shapes `generic-api-key` mistakes for a credential -- the
 # identifier `profile_key`, which names runtime profiles (vllm-gptoss120b,
 # trt-qwen30b-moe-fp4, ...), and `assert key ==` comparisons in tests. Both regexes
-# are load-bearing: dropping either re-opens a history finding.
+# are load-bearing: dropping either re-opens a history finding. Every condition must
+# hold: that rule, one of the two files the history findings sit in (under any of
+# their historical names), and one of the two line shapes.
 [[allowlists]]
-description = "profile_key / model-id identifiers and assert-key comparisons are not credentials (F120-33)"
+description = "profile_key identifiers and assert-key comparisons in two history files are not credentials (F120-33)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = [
+  '''(^|/)(Gepetto|os_organism)/M2/tests/test_execution_router\.py$''',
+  '''(^|/)workspace/(Finished/)?WP_3\.1_Worker_Execution_Contract\.md$''',
+]
 regexTarget = "line"
 regexes = ['''profile_key''', '''assert\s+key\s*==''']
 
@@ -33,11 +41,12 @@ paths = ['''\.venv/''', '''tools/bin/''']
 # F168-12: the D0 preservation fixture pins a SHA-256 digest of a governance database
 # under the key `access_db_sha256`, which `generic-api-key` reads as a key. Every
 # condition must hold: that one file, that key with a 64-hex value, that one rule.
-# Any other secret-like value in the same file is still reported.
+# Any other secret-like value in the same file is still reported. The path matches
+# the fixture's name before and after the BL-205 rename, because history keeps both.
 [[allowlists]]
 description = "access_db_sha256 digest in the D0 preservation fixture is not a credential (F168-12)"
 condition = "AND"
 targetRules = ["generic-api-key"]
-paths = ['''(^|/)Gepetto/MK/governance/tests/fixtures/d0_preservation\.json$''']
+paths = ['''(^|/)(Gepetto|os_organism)/MK/governance/tests/fixtures/d0_preservation\.json$''']
 regexTarget = "line"
 regexes = ['''^\s*"access_db_sha256":\s*"[0-9a-f]{64}",?\s*$''']

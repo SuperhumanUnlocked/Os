@@ -1,0 +1,278 @@
+"""
+Preflight (AC6b) — reject everything before any spawn.
+
+Two-layer prerequisite handling: the entry wrapper owns the mechanical check
+that this interpreter exists at all (AC6a) -- a Python preflight cannot report
+its own missing interpreter. Everything else is here, and it is pure: the
+impure edge collects an `EnvironmentObservation`, this module turns it into a
+verdict.
+
+**L3 ENV mapping.** The bootstrap may write process ENV for the campaign but
+invents no key or value semantics. Every required `OS_ORGANISM_*` key is looked up
+in the loader's own `ENV_OVERRIDES` table to find the config path it overrides,
+and the value is read from loader output at that path. There is no defaulting
+and no precedence rule here: a required key whose config path is absent is not
+derivable, and preflight FAILS.
+
+Runtime-target connectivity is not an ENV campaign requirement. Each child
+hydrates the same fingerprinted typed static config, and consumers obtain
+MainHost-routable capability endpoints from that contract.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Any
+
+from os_organism.config.env_registry import CONFIG_FINGERPRINT_ENV
+from os_organism.config.loader import ENV_OVERRIDES
+from os_organism.config.models import RuntimeConfig
+
+from .facts import (
+    INSTALLATION_KEY,
+    SERVICE_FACTS,
+    ServiceFact,
+    placeholder_paths,
+    with_derived_keys,
+)
+from .observations import EnvironmentObservation, PersistenceDryRun
+
+
+class CheckStatus(StrEnum):
+    PASSED = "PASSED"
+    FAILED = "FAILED"
+
+
+@dataclass(frozen=True, slots=True)
+class PreflightCheck:
+    """One named prerequisite verdict, always reportable."""
+
+    name: str
+    status: CheckStatus
+    detail: str
+
+    @property
+    def ok(self) -> bool:
+        return self.status is CheckStatus.PASSED
+
+
+@dataclass(frozen=True, slots=True)
+class PreflightResult:
+    """The complete preflight verdict.
+
+    `env_map` is populated only on a passing run: a partial ENV map is exactly
+    the kind of half-truth that would let apply export some keys and discover
+    the rest missing mid-campaign.
+    """
+
+    checks: tuple[PreflightCheck, ...]
+    env_map: Mapping[str, str] = field(default_factory=dict)
+    context: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "env_map", MappingProxyType(dict(self.env_map)))
+        object.__setattr__(self, "context", MappingProxyType(dict(self.context)))
+
+    @property
+    def ok(self) -> bool:
+        return all(check.ok for check in self.checks)
+
+    @property
+    def failures(self) -> tuple[PreflightCheck, ...]:
+        return tuple(check for check in self.checks if not check.ok)
+
+
+def caddyfile_env_keys(facts: Sequence[ServiceFact] | None = None) -> tuple[str, ...]:
+    """Every `OS_ORGANISM_*` key the managed services declare as required.
+
+    Declared by the facts slice, not scanned out of the Caddyfile: the scan
+    would be a second authority for the same requirement, and a Caddyfile that
+    silently gained a key would silently gain a preflight requirement.
+    """
+    source = SERVICE_FACTS if facts is None else facts
+    keys: set[str] = set()
+    for item in source:
+        keys.update(item.env_requirements)
+    return tuple(sorted(keys))
+
+
+def required_env_keys(facts: Sequence[ServiceFact] | None = None) -> tuple[str, ...]:
+    """Alias kept explicit: the required ENV set is the declared set (L3)."""
+    return caddyfile_env_keys(facts)
+
+
+def _derive_env(
+    config: RuntimeConfig, keys: Iterable[str]
+) -> tuple[dict[str, str], list[str]]:
+    """Map each required key to its loader value. Returns (mapping, undeliverable).
+
+    Undeliverable covers both halves of L3: a key the loader does not know how
+    to override at all, and a key whose config path carries no value.
+    """
+    mapping: dict[str, str] = {}
+    missing: list[str] = []
+    context = config.as_context()
+    for key in keys:
+        override = ENV_OVERRIDES.get(key)
+        if override is None:
+            missing.append(f"{key} (no ENV_OVERRIDES entry in os_organism.config.loader)")
+            continue
+        dotted, _cast = override
+        value = _lookup(context, dotted)
+        if value is None:
+            missing.append(f"{key} (config path {dotted!r} absent from loader output)")
+            continue
+        mapping[key] = str(value)
+    return mapping, missing
+
+
+def _lookup(config: Mapping[str, Any], dotted: str) -> Any:
+    current: Any = config
+    for part in dotted.split("."):
+        if not isinstance(current, Mapping) or part not in current:
+            return None
+        current = current[part]
+    return current
+
+
+def _fact_placeholders(facts: Sequence[ServiceFact]) -> tuple[str, ...]:
+    """Every config path the facts slice dereferences, deduplicated."""
+    paths: set[str] = set()
+    for item in facts:
+        paths.add(item.port)
+        paths.update(placeholder_paths(item.launch.target))
+        paths.update(placeholder_paths(item.launch.owner_signature))
+        for arg in item.launch.args:
+            paths.update(placeholder_paths(arg))
+        for arg in item.lifecycle.stop_command:
+            paths.update(placeholder_paths(arg))
+        paths.update(placeholder_paths(item.startup_evidence.target))
+    return tuple(sorted(paths))
+
+
+def run_preflight(
+    *,
+    environment: EnvironmentObservation,
+    config: RuntimeConfig | None,
+    persistence: PersistenceDryRun,
+    config_error: str = "",
+    facts: Sequence[ServiceFact] | None = None,
+    spark_warning: str | None = None,
+) -> PreflightResult:
+    """Produce the complete preflight verdict. Pure; never spawns, never exits."""
+    slice_ = tuple(SERVICE_FACTS if facts is None else facts)
+    checks: list[PreflightCheck] = []
+
+    def record(name: str, ok: bool, detail: str) -> None:
+        checks.append(
+            PreflightCheck(name, CheckStatus.PASSED if ok else CheckStatus.FAILED, detail)
+        )
+
+    record(
+        "bundle_marker",
+        environment.bundle_marker_present,
+        f"config/runtime.json under {environment.bundle_root or '<unknown bundle root>'}",
+    )
+    record(
+        "interpreter",
+        environment.interpreter_present,
+        f"{environment.interpreter_path or '<unknown>'}"
+        + (f" ({environment.interpreter_version})" if environment.interpreter_version else ""),
+    )
+    record("caddy_binary", environment.caddy_bin_present, "paths.caddy_bin")
+    record("caddyfile", environment.caddyfile_present, "paths.caddyfile")
+    # Stage fence, not an assumption: the pane entry model requires Windows
+    # Terminal, so its absence is a prerequisite failure rather than a silent
+    # fall back to a different spawn engine (the legacy launcher's implicit
+    # engine choice is the genesis defect this replaces).
+    record(
+        "windows_terminal",
+        environment.windows_terminal_present,
+        "wt.exe on PATH (pane entry model, P2)",
+    )
+
+    config_ok = config is not None and not config_error
+    record(
+        "config_loadable",
+        config_ok,
+        config_error or "loaded via os_organism.config.loader.load_config()",
+    )
+
+    record(
+        "persistence_dry_run",
+        persistence.bootable,
+        _persistence_detail(persistence),
+    )
+
+    env_map: dict[str, str] = {}
+    context: dict[str, Any] = {}
+    if config_ok:
+        assert config is not None
+        keys = required_env_keys(slice_)
+        env_map, missing = _derive_env(config, keys)
+        env_map[CONFIG_FINGERPRINT_ENV] = config.fingerprint
+        record(
+            "env_derivable",
+            not missing,
+            f"{len(keys) - len(missing)}/{len(keys)} required OS_ORGANISM_* keys derived from typed config"
+            + (f"; not derivable: {', '.join(missing)}" if missing else ""),
+        )
+
+        # Derived keys first (the Observer's port and lane command, BL-192
+        # AP-8): they always resolve, so the optional sixth service can never
+        # fail `facts_resolvable` for the five it must not block.
+        context = with_derived_keys(config.as_context())
+        context["_repo_root"] = environment.repo_root
+        context["_bundle_root"] = environment.bundle_root or str(config.bundle_root)
+        context["_interpreter"] = environment.interpreter_path
+        # Not a placeholder: the installation ownership is judged against
+        # (BL-205 E-18, `ports.installation_from`).
+        context[INSTALLATION_KEY] = environment.installation
+
+        unresolved = [
+            path for path in _fact_placeholders(slice_) if _lookup(context, path) is None
+        ]
+        record(
+            "facts_resolvable",
+            not unresolved,
+            "every service-fact placeholder resolves against loader output"
+            if not unresolved
+            else f"unresolved config paths: {', '.join(unresolved)}",
+        )
+    else:
+        # Without config there is nothing to derive from; reporting these as
+        # separate failures would blame the ENV mapping for a config fault.
+        record("env_derivable", False, "skipped: config not loadable")
+        record("facts_resolvable", False, "skipped: config not loadable")
+
+    if spark_warning:
+        # Degraded, not fatal: the worker LLM path is unreachable but the
+        # Workbench starts. Recorded as a passing check carrying the warning so
+        # it reaches the final report instead of scrolling past on the console.
+        record("spark_provisioning", True, spark_warning)
+
+    result = PreflightResult(tuple(checks), env_map=env_map, context=context)
+    if not result.ok:
+        # A failed preflight hands back no ENV map and no resolution context:
+        # nothing downstream may act on half-derived launch facts.
+        return PreflightResult(tuple(checks))
+    return result
+
+
+def _persistence_detail(persistence: PersistenceDryRun) -> str:
+    if not persistence.executed:
+        return "persistence preflight --dry-run was not executed"
+    if persistence.exit_code == 0:
+        return "all managed DBs bootable (dry-run, nothing mutated)"
+    if persistence.exit_code == 3:
+        return (
+            "resilience policy fallback active - a live run would refuse (exit 3); "
+            + " | ".join(persistence.report[-3:])
+        )
+    return (
+        f"persistence dry-run exit={persistence.exit_code}; "
+        + " | ".join(persistence.report[-3:])
+    )

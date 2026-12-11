@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import pytest
+
+from os_organism.MK.governance.bl062_ap2.capture_delta import apply_delta
+from os_organism.MK.governance.identity import BindingKind, BindingSpec
+from os_organism.MK.governance.store import MKStore
+from os_organism.MK.governance.tooling import GovernanceTooling
+
+
+def _binding(cid, kind, value):
+    return {
+        "client_id": cid, "binding_kind": kind,
+        "binding_value": value, "status": "active",
+    }
+
+
+def _values(store, cid):
+    return {b.binding_value for b in store.list_bindings(cid, active_only=True)}
+
+
+@pytest.fixture
+def db(tmp_path, governance_template):
+    # bootstrap-only base + internal_2 / external_1 via
+    # create_client so apply_delta's replace_active_client_bindings route has
+    # existing clients to rebind (delete+insert supersedes the dummy binding).
+    return governance_template(
+        tmp_path, clients=["internal_2", "external_1"]
+    )
+
+
+def test_apply_delta_writes_bindings_and_workspace_root(db):
+    delta = {
+        "workspace_root": {"internal_2": "D:\\Lab"},
+        "client_bindings": [
+            _binding("internal_2", "ip_allowlist", "127.0.0.1"),
+            _binding("internal_2", "ip_allowlist", "192.168.50.197"),
+        ],
+    }
+    apply_delta(db, delta)
+    store = MKStore(db)
+    assert _values(store, "internal_2") == {"127.0.0.1", "192.168.50.197"}
+    assert store.get_client("internal_2").workspace_root == "D:\\Lab"
+
+
+@pytest.mark.tier_b
+def test_apply_delta_carries_external_ip_allowlist(db):
+    """The transitional case: an EXTERNAL client bound by ip_allowlist. This is
+    exactly what the kind-check bug would have rejected on this route
+    while staying pytest-green -- the regression guard Find 2 exists for."""
+    delta = {
+        "workspace_root": {},
+        "client_bindings": [_binding("external_1", "ip_allowlist", "::1")],
+    }
+    apply_delta(db, delta)  # must NOT raise (writer is kind-agnostic)
+    assert _values(MKStore(db), "external_1") == {"::1"}
+
+
+def test_apply_delta_is_delete_plus_insert(db):
+    """Proves the route goes through replace_active_client_bindings (delete+
+    insert), not an additive raw INSERT: a pre-existing binding is superseded."""
+    GovernanceTooling(db).replace_active_client_bindings(
+        "internal_2", [BindingSpec(BindingKind.IP_ALLOWLIST, "10.9.9.9")],
+        actor="pre",
+    )
+    delta = {
+        "workspace_root": {},
+        "client_bindings": [_binding("internal_2", "ip_allowlist", "127.0.0.1")],
+    }
+    apply_delta(db, delta)
+    # 10.9.9.9 is gone (replaced), only the delta's binding remains.
+    assert _values(MKStore(db), "internal_2") == {"127.0.0.1"}
+
+
+@pytest.mark.tier_b
+def test_apply_delta_idempotent(db):
+    delta = {
+        "workspace_root": {"internal_2": "D:\\Lab"},
+        "client_bindings": [
+            _binding("internal_2", "ip_allowlist", "127.0.0.1"),
+            _binding("external_1", "ip_allowlist", "::1"),
+        ],
+    }
+    apply_delta(db, delta)
+    apply_delta(db, delta)  # second run: no drift
+    store = MKStore(db)
+    assert _values(store, "internal_2") == {"127.0.0.1"}
+    assert _values(store, "external_1") == {"::1"}
+
+
+def test_apply_delta_rejects_unknown_binding_kind(db):
+    delta = {
+        "workspace_root": {},
+        "client_bindings": [_binding("internal_2", "signed_token", "x")],
+    }
+    with pytest.raises(ValueError, match="unknown binding_kind"):
+        apply_delta(db, delta)

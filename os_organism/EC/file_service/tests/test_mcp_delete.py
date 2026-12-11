@@ -1,0 +1,130 @@
+from unittest.mock import Mock, patch
+
+import pytest
+
+# target_pre_hash is bare 64 lowercase hex since BL-084 AP-1 M0 unified the
+# two hash spellings; the validator is the contract-bound one, not a re-typed
+# format check here.
+from os_organism.EC.file_service.file_ops import is_sha256_hex
+
+pytestmark = [
+    pytest.mark.os_organism_proof("s1.mcp_projection.oracle"),
+    pytest.mark.os_organism_proof("m2.result_wire_contracts.wiring.file_service"),
+]
+
+
+class TestMCPDelete:
+    """Delete tool: pending vs approved vs rejected flows, denied edges, hash capture."""
+
+    @patch('time.sleep')  # prevent real fast-path delay
+    def test_delete_existing_file_pending(self, mock_sleep, mcp_adapter, temp_workspace):
+        """Existing file: pending_confirmation; file stays untouched until an operator decision, response carries the poll contract."""
+        target = temp_workspace['workspace'] / "to_delete.txt"
+        target.write_text("doomed content", encoding='utf-8')
+
+        result = mcp_adapter.handle_delete("to_delete.txt")
+
+        # Wire status (functional). The approval axis (approval_mode/
+        # approval_outcome) and resolved_path are audit diagnostics, suppressed
+        # on the default body.
+        assert result['status'] == 'pending_confirmation'
+        assert 'approval_mode' not in result
+        assert 'approval_outcome' not in result
+        assert 'resolved_path' not in result
+
+        assert 'meta' in result
+        assert result['meta']['request_id'].startswith('req_')
+
+        meta = result['meta']
+        assert meta['request_kind'] == 'write_operation'
+        assert meta['retry_after_seconds'] > 0
+        assert meta['poll_tool'] == 'access_poll'
+
+        # Pending companion fields (expires_in_minutes for all pending
+        # kinds; target_pre_hash only for delete).
+        assert meta['expires_in_minutes'] > 0
+        assert is_sha256_hex(meta['target_pre_hash'])
+
+        # File still exists (not yet approved).
+        assert target.exists()
+
+    def test_delete_nonexistent_file_denied(self, mcp_adapter):
+        """Non-existent file: denied at check_access gate (file_not_found)."""
+        result = mcp_adapter.handle_delete("does_not_exist.txt")
+
+        assert result['status'] == 'denied'
+        assert 'file_not_found' in result['reason'].lower()
+
+    def test_delete_directory_denied(self, mcp_adapter, temp_workspace):
+        """Directory target: denied at check_access gate (not_a_file)."""
+        subdir = temp_workspace['workspace'] / "mydir"
+        subdir.mkdir(exist_ok=True)
+
+        result = mcp_adapter.handle_delete("mydir")
+
+        assert result['status'] == 'denied'
+        assert 'not_a_file' in result['reason'].lower()
+
+    def test_delete_path_traversal_denied(self, mcp_adapter):
+        """Path traversal: denied with boundary/outside reason."""
+        result = mcp_adapter.handle_delete("../etc/passwd")
+
+        assert result['status'] == 'denied'
+        assert ('boundary' in result['reason'].lower()
+                or 'outside' in result['reason'].lower())
+
+    @pytest.mark.tier_b
+    @patch('time.sleep')  # prevent real fast-path delay
+    def test_delete_rejected_keeps_file(self, mock_sleep, mcp_adapter, temp_workspace):
+        """Fast-path poll resolves to rejected: handler returns rejected and
+        the target file survives on disk (no hub-side execution).
+
+        Rejected outcome carries reason verbatim from the
+        Hub's OperationResult. details[client_id] satisfies the router's
+        anti-IDOR owner check.
+        """
+        from os_organism.M2.flow.operation_result import OperationResult
+
+        target = temp_workspace['workspace'] / "keep_me.txt"
+        target.write_text("I should survive", encoding='utf-8')
+
+        mcp_adapter.confirmation_hub.get_request = Mock(
+            return_value=OperationResult(
+                operation="get",
+                outcome="rejected",
+                request_id="req_mock_rejected",
+                current_status="rejected",
+                reason="Operator rejected",
+                details={"client_id": "external_1"},
+            )
+        )
+
+        result = mcp_adapter.handle_delete("keep_me.txt")
+
+        assert result['status'] == 'rejected'
+        assert result['reason'] == 'Operator rejected'
+        assert target.exists(), "File should still exist after rejection"
+
+    @patch('time.sleep')  # prevent real polling delay
+    def test_delete_target_pre_hash_and_content_none(self, mock_sleep, mcp_adapter, temp_workspace):
+        """Delete request carries target_pre_hash and content=None into create_request."""
+        target = temp_workspace['workspace'] / "hash_test.txt"
+        target.write_text("hash me", encoding='utf-8')
+
+        requests_captured = []
+        original_create = mcp_adapter.confirmation_hub.create_request
+
+        def capture_request(*args, **kwargs):
+            requests_captured.append(kwargs)
+            return original_create(*args, **kwargs)
+
+        mcp_adapter.confirmation_hub.create_request = capture_request
+
+        mcp_adapter.handle_delete("hash_test.txt")
+
+        assert len(requests_captured) == 1
+        captured = requests_captured[0]
+        assert captured['action'] == 'delete'
+        assert captured['content'] is None
+        assert captured['target_pre_hash'] is not None
+        assert is_sha256_hex(captured['target_pre_hash'])

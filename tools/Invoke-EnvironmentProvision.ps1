@@ -7,8 +7,8 @@
     uv.lock, .python-version and .venv:
 
         Root        <RepoRoot>
-        Device      <RepoRoot>\Gepetto\EC\device_agents
-        Assessment  <RepoRoot>\Gepetto\E3\assessment
+        Device      <RepoRoot>\os_organism\EC\device_agents
+        Assessment  <RepoRoot>\os_organism\E3\assessment
 
     The lane is named by -RepoRoot, never by this script's location, so one
     checkout of the tool serves every lane. Verify writes nothing into
@@ -65,8 +65,8 @@ $ErrorActionPreference = 'Stop'
 $WORLD_ORDER = @('Root', 'Device', 'Assessment')
 $WORLD_RELATIVE = @{
     Root       = ''
-    Device     = 'Gepetto\EC\device_agents'
-    Assessment = 'Gepetto\E3\assessment'
+    Device     = 'os_organism\EC\device_agents'
+    Assessment = 'os_organism\E3\assessment'
 }
 $CONTRACT_FILES = @('pyproject.toml', 'uv.lock', '.python-version')
 # The variables that can redirect a uv sync away from the world it is run in,
@@ -76,19 +76,19 @@ $PYTHON_IMAGE = '^python\w*\.exe$'
 $REASK_ROUNDS = 3
 
 # The world's own interpreter describes itself. Isolated: no PYTHON* variable,
-# no cwd and no user site on sys.path, so a `Gepetto` it finds is installed.
+# no cwd and no user site on sys.path, so an `os_organism` it finds is installed.
 $INTERPRETER_PY = @'
 import importlib.util, json, sys
-spec = importlib.util.find_spec('Gepetto')
+spec = importlib.util.find_spec('os_organism')
 found = []
 if spec is not None:
     found = [str(p) for p in (spec.submodule_search_locations or [])]
     if spec.origin and spec.origin not in ('namespace', 'built-in'):
         found.append(str(spec.origin))
-print(json.dumps({'version': '{}.{}.{}'.format(*sys.version_info[:3]), 'prefix': sys.prefix, 'gepetto': found}))
+print(json.dumps({'version': '{}.{}.{}'.format(*sys.version_info[:3]), 'prefix': sys.prefix, 'os_organism': found}))
 '@
 
-# >>> OBSERVER (Gepetto/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py executes this block)
+# >>> OBSERVER (os_organism/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py executes this block)
 $OBSERVER_PY = @'
 import json
 import sys
@@ -97,7 +97,7 @@ from pathlib import Path
 
 def observe_world(repo_root, world_id, world_root, cache_dir):
     """One UvWorldObserver.observe call, reduced to what the provisioner judges."""
-    from Gepetto.Epoptis.dependency_reporting import probes, worlds
+    from os_organism.Epoptis.dependency_reporting import probes, worlds
 
     root = Path(repo_root).resolve()
     source = Path(worlds.__file__).resolve()
@@ -183,7 +183,7 @@ function Invoke-JsonPython([string]$What, [string]$Python, [string]$Snippet, [st
 }
 
 function New-NeutralDirectory([string]$Root) {
-    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ('gepetto-provision-' + [guid]::NewGuid().ToString('N'))
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ('os-organism-provision-' + [guid]::NewGuid().ToString('N'))
     if (Test-PathInside $dir $Root) { Stop-Refused "the temporary directory $dir lies inside $Root" }
     New-Item -ItemType Directory -Path $dir | Out-Null
     return $dir
@@ -285,8 +285,8 @@ function Invoke-WorldVerify($Layout, [string]$Root, $Row) {
         if (-not (Get-CanonicalPath "$($facts.prefix)").Equals($Layout.Venv, [System.StringComparison]::OrdinalIgnoreCase)) {
             Stop-Refused "sys.prefix $($facts.prefix) is not the world's .venv $($Layout.Venv)"
         }
-        foreach ($location in @($facts.gepetto)) {
-            if (-not (Test-PathInside "$location" $Root)) { Stop-Refused "an installed Gepetto package resolves outside ${Root}: $location" }
+        foreach ($location in @($facts.os_organism)) {
+            if (-not (Test-PathInside "$location" $Root)) { Stop-Refused "an installed os_organism package resolves outside ${Root}: $location" }
         }
 
         $observerPython = Join-Path $Root '.venv\Scripts\python.exe'

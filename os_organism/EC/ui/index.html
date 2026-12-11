@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Os</title>
+  <!-- The Os symbol as the tab icon (X-3b): 16/24/32/48/256 from the approved glow set. -->
+  <link rel="icon" type="image/x-icon" href="assets/os.ico?v=2026-12-09.1">
+
+  <!-- Tokens first: every later sheet may read them (BL-185 AP-5b).
+       ?v= is config.js's uiBuild (F185-73, X-1): a release changes every URL,
+       so no browser serves a sheet or an image from before it. The literal is
+       written here (no build step) and a test holds it equal to config.js. -->
+  <link rel="stylesheet" href="css/tokens.css?v=2026-12-09.1">
+  <link rel="stylesheet" href="css/base.css?v=2026-12-09.1">
+  <link rel="stylesheet" href="css/components.css?v=2026-12-09.1">
+  <link rel="stylesheet" href="css/shell.css?v=2026-12-09.1">
+  <link rel="stylesheet" href="css/chat.css?v=2026-12-09.1">
+  <link rel="stylesheet" href="css/runtime-launch.css?v=2026-12-09.1">
+  <link rel="stylesheet" href="css/governance.css?v=2026-12-09.1">
+  <link rel="stylesheet" href="css/home.css?v=2026-12-09.1">
+  <link rel="stylesheet" href="css/guards.css?v=2026-12-09.1">
+</head>
+<body>
+  <!-- Os V1 shell: header, collapsible rail, width-filling workspace (three
+       regions, no right dashboard). app/shell.js drives the rail and the two
+       popovers from the status summary; app/entry.js fills the rail with one
+       button per view and the workspace with one wrapper per view. -->
+  <div class="os-shell" id="os-shell" data-rail="open">
+    <header class="global-header os-header">
+      <!-- The Os wordmark (X-2b-0b, PL ruling E24: the approved glow set; PNG, E23).
+           It carries the name, so no "Os" text stands beside it. It is the Home
+           button (X-3a, E25): shell.js navigates to Home on its click (Enter and
+           Space are a native button's click). -->
+      <div class="os-brand">
+        <button type="button" class="os-logo-slot" id="home-logo" aria-label="Os: open Home" title="Home">
+          <img src="assets/os-wordmark@1x.png?v=2026-12-09.1"
+               srcset="assets/os-wordmark@1x.png?v=2026-12-09.1 1x, assets/os-wordmark@2x.png?v=2026-12-09.1 2x, assets/os-wordmark@3x.png?v=2026-12-09.1 3x"
+               alt="Os" height="36">
+        </button>
+        <span id="os-release-identity" class="os-release-identity" tabindex="0"
+              aria-label="Os release identity: Unknown" aria-live="polite" aria-atomic="true" title="Unknown">Unknown</span>
+      </div>
+      <!-- Decoration only (X-2b-1): a CSS light wave in the band between the
+           brand and the actions, so it never lies over the logo, the pill or
+           the icons; no pointer events, no motion. -->
+      <span class="os-header-wave" aria-hidden="true"></span>
+      <div class="os-header-actions">
+        <button type="button" class="os-btn os-btn-secondary os-header-back" id="back-to-organism"
+                aria-label="Back to Organism" title="Back to Organism" tabindex="-1" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m10 5-7 7 7 7M3 12h18"/></svg>
+          <span>Back to Organism</span>
+        </button>
+        <!-- The status pill: the System aggregate; it opens the System popover. -->
+        <button type="button" class="os-btn os-status-pill" id="system-trigger" data-status="unknown"
+                aria-haspopup="dialog" aria-controls="system-popover" aria-expanded="false">
+          <span class="os-status-icon" aria-hidden="true"></span>
+          <span class="os-trigger-label" id="system-label">Unknown</span>
+        </button>
+        <!-- The bell: the Actions trigger; the pending count is its dot. -->
+        <button type="button" class="os-btn os-btn-icon os-header-icon" id="actions-trigger" data-icon="bell"
+                aria-label="Actions" title="Actions"
+                aria-haspopup="dialog" aria-controls="actions-popover" aria-expanded="false">
+          <span class="pending-badge os-count" id="pending-badge" style="display:none">0</span>
+        </button>
+        <!-- Reserved (E19): visible, not features yet; not focusable, no handler. -->
+        <button type="button" class="os-btn os-btn-icon os-header-icon" data-icon="settings"
+                aria-label="Settings (planned)" title="Planned" aria-disabled="true" tabindex="-1"></button>
+        <button type="button" class="os-btn os-btn-icon os-header-icon" data-icon="help"
+                aria-label="Help (planned)" title="Planned" aria-disabled="true" tabindex="-1"></button>
+        <button type="button" class="os-btn os-btn-icon os-header-icon" data-icon="profile"
+                aria-label="Profile (planned)" title="Planned" aria-disabled="true" tabindex="-1"></button>
+      </div>
+
+      <!-- System detail: the status summary paints the two dots; shell.js the
+           labels and reasons. Non-modal: no backdrop, no focus trap. -->
+      <section class="os-popover" id="system-popover" role="dialog" aria-label="System" hidden>
+        <h2 class="os-popover-title">System</h2>
+        <div class="os-source-row" id="system-router" data-status="unknown">
+          <span class="status-dot loading" id="router-status" aria-hidden="true"></span>
+          <span class="os-source-name" id="router-text">Router</span>
+          <span class="os-source-state" id="router-state">Unknown</span>
+          <span class="os-source-reason" id="router-reason"></span>
+        </div>
+        <div class="os-source-row" id="system-access" data-status="unknown">
+          <span class="status-dot loading" id="access-status" aria-hidden="true"></span>
+          <span class="os-source-name">Access</span>
+          <span class="os-source-state" id="access-state">Unknown</span>
+          <span class="os-source-reason" id="access-reason"></span>
+        </div>
+        <div class="os-source-row" id="system-runtime" data-status="unknown">
+          <span class="os-status-icon" aria-hidden="true"></span>
+          <span class="os-source-name">Runtime</span>
+          <span class="os-source-state" id="runtime-state">Unknown</span>
+          <span class="os-source-reason" id="runtime-reason"></span>
+        </div>
+      </section>
+
+      <!-- Actions: the pending summary only; Governance is the full workflow. -->
+      <section class="os-popover" id="actions-popover" role="dialog" aria-label="Actions" hidden>
+        <h2 class="os-popover-title">Actions</h2>
+        <p class="os-popover-text" id="actions-summary">Pending requests could not be read (?).</p>
+        <button type="button" class="os-btn os-btn-primary" id="actions-open-governance">Open Governance</button>
+      </section>
+    </header>
+
+    <nav class="os-rail" id="os-rail" aria-label="Views">
+      <button type="button" class="os-rail-toggle os-btn os-btn-secondary" id="rail-toggle"
+              aria-controls="os-rail" aria-expanded="true" aria-label="Collapse navigation">Navigation</button>
+      <div id="service-tabs"></div>
+    </nav>
+
+    <main class="os-workspace os-window" id="service-content"></main>
+  </div>
+
+  <!-- Scripts -->
+
+  <!-- 1. Config: a classic script that defines window.OS_ORGANISM_CONFIG and the
+       uiBuild marker. It MUST come first; js/app/entry.js reads it once. -->
+  <script src="config.js"></script>
+
+  <!-- 2. The application: ONE ES module graph (BL-185 AP-4c-2). Its imports
+       are the dependency order; module scripts run after parsing. -->
+  <script type="module" src="js/app/entry.js"></script>
+</body>
+</html>

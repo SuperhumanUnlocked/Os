@@ -1,0 +1,102 @@
+# ------------------------------------------------------------------
+# DocType:   Caddyfile
+# Component: os_organism.Caddy
+# Phase:     2.10.4
+# Purpose:   Reverse proxy + static file server for Gepetto Workbench
+# Contract:  All values from ENV variables (no hardcoded paths/ports/IPs)
+# Supplier:  Bootstrap campaign (os_organism.EC.bootstrap, via bin\os.cmd)
+#            exports ENV from the typed runtime config (facts._CADDY_ENV).
+# Notes:     OS_ORGANISM_UI_ROOT must be an absolute path.
+#            Router/Caddy hosts are fixed to loopback by the typed config.
+#            Running caddy.exe by hand with self-exported ENV is an unmanaged
+#            debug path, outside the managed lifecycle guarantee (README.md).
+# ------------------------------------------------------------------
+#
+# URL Schema:
+#   /access/*   → Access Service (Filesystem Governance)
+#   /router/*   → Router Service (LLM Routing)
+#   /m2/*       → M2 Service (Execution Routing + Governance)
+#   /*          → UI Static Files
+#
+# CRITICAL: Handler order matters! API handlers MUST come before file_server.
+
+# ------------------------------------------------------------------
+# Global options. MUST be the first block in a Caddyfile.
+#
+# admin off — Caddy's admin API is ON BY DEFAULT. With no global block Caddy
+# binds localhost:2019 and serves an unauthenticated endpoint with full
+# config-reload authority (POST /load replaces the running config outright).
+#
+# Nothing in Gepetto uses it. Verified before removal, not assumed: every caddy
+# invocation in this repository is `caddy run --config <Caddyfile>` from
+# the bootstrap campaign (os_organism.EC.bootstrap), plus `caddy version` in
+# setup.ps1 and the Epoptis version probe. Shutdown is taskkill, never
+# `caddy stop` — which WOULD have needed this endpoint. No health check, test
+# or script addresses port 2019.
+#
+# Least capability: a config-reload surface that nothing calls should not be
+# listening on a workstation that also browses the web. CVE-2026-27589 is the
+# precedent for why that combination matters — a page in the operator's browser
+# reaching the local admin API — and it is cited as precedent, not as a live
+# vulnerability: it was fixed in 2.11.1 and this deployment runs 2.11.7.
+# ------------------------------------------------------------------
+{
+	admin off
+}
+
+:{$OS_ORGANISM_CADDY_PORT} {
+	# Listener scope must match the configured host (services.caddy.host).
+	# Without this, the site address ':PORT' binds every interface
+	# (0.0.0.0 + [::]) while the contract says 127.0.0.1.
+	bind {$OS_ORGANISM_CADDY_HOST}
+
+	log {
+		output stdout
+		format console
+	}
+
+	# Host guard (BL-194 B0-2b): only the local names reach any handler.
+	# A page that rebinds its own name to 127.0.0.1 sends that name as Host;
+	# it is refused here, before reverse_proxy and before file_server. The
+	# `host` matcher compares the host part (any port) case-insensitively;
+	# `::1` is how it spells [::1]. This `handle` is the first of the
+	# mutually exclusive handle group (`caddy adapt` lists it first). Access,
+	# Router, Workerbee and M2 each check the same three names themselves
+	# (the shared LocalHostGuard), so their direct ports are covered too.
+	@foreign_host not host 127.0.0.1 localhost ::1
+	handle @foreign_host {
+		respond "host {http.request.host} is not allowed; allowed: 127.0.0.1, localhost, [::1]" 421
+	}
+
+	# Access Service (Filesystem Governance)
+	# Example: /access/fs/list → ACCESS_HOST:ACCESS_PORT/fs/list
+	handle_path /access/* {
+		reverse_proxy {$OS_ORGANISM_ACCESS_HOST}:{$OS_ORGANISM_ACCESS_PORT}
+	}
+
+	# Router Service (LLM Routing)
+	# Example: /router/api/models → ROUTER_HOST:ROUTER_PORT/api/models
+	handle_path /router/* {
+		reverse_proxy {$OS_ORGANISM_ROUTER_HOST}:{$OS_ORGANISM_ROUTER_PORT}
+	}
+
+	# M2 Service (Execution Routing + Governance)
+	# Example: /m2/execute → M2_HOST:M2_PORT/execute
+	# S5 Worker is NOT exposed — M2 is sole entry point (AD-3.2)
+	handle_path /m2/* {
+		reverse_proxy {$OS_ORGANISM_M2_HOST}:{$OS_ORGANISM_M2_PORT}
+	}
+
+	# UI Static Files (Fallback Handler - MUST BE LAST!)
+	handle {
+		root * "{$OS_ORGANISM_UI_ROOT}"
+		# Always revalidate. Without this the browser applies heuristic freshness
+		# and can keep running retired UI code indefinitely: a cached pre-AP-6
+		# panel kept sending the retired `max_context` override, which the Agent
+		# refuses, so every start failed before execution while the server was
+		# serving the correct bytes all along. ETag/Last-Modified still make the
+		# revalidation a cheap 304 when nothing changed.
+		header Cache-Control "no-cache"
+		file_server
+	}
+}

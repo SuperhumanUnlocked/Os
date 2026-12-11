@@ -65,7 +65,7 @@ $EXIT_REFUSED = 2
 $PINS_RELATIVE = 'tools\rust\tool-pins.toml'
 # Key of the pairs before the first [table]; a header can never produce it.
 $ROOT_TABLE = ' root'
-$USER_AGENT = 'gepetto-rust-provisioner/1'
+$USER_AGENT = 'os-organism-rust-provisioner/1'
 $NETWORK_PAUSE_SECONDS = 1
 $CRATES_IO_SOURCES = @('registry+https://github.com/rust-lang/crates.io-index', 'sparse+https://index.crates.io/')
 $VC_TOOLS_COMPONENT = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
@@ -743,7 +743,7 @@ function Invoke-Provision($Pins, $Steps) {
        runs the full Verify either way. A cargo step runs only after its three
        source checks passed. #>
     $problems = $script:Problems
-    $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ('gepetto-rust-provision-' + [guid]::NewGuid().ToString('N'))
+    $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ('os-organism-rust-provision-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $scratch | Out-Null
     try {
         $number = 0

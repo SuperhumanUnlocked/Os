@@ -1,4 +1,4 @@
-# AGENTS.md — Bootstrap (Gepetto OS engineering repo)
+# AGENTS.md — Bootstrap (Os engineering repo)
 
 This file is a **pointer, not a contract**. It carries no policy of its own.
 
