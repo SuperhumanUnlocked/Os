@@ -1,7 +1,7 @@
 # EC Contracts — Fact Sheet
 
 **Component:** EC contracts (declaration authority)
-**Path:** `Gepetto/EC/contracts/`
+**Path:** `os_organism/EC/contracts/`
 
 ---
 
@@ -26,10 +26,10 @@ Consumers (file service adapters, Worker, M2) import these values; they do not r
 
 ## Tests and the property each protects
 
-`Gepetto/EC/contracts/tests/`, run with the repo interpreter:
+`os_organism/EC/contracts/tests/`, run with the repo interpreter:
 
 ```
-.\.venv\Scripts\python.exe -m pytest Gepetto/EC/contracts -q
+.\.venv\Scripts\python.exe -m pytest os_organism/EC/contracts -q
 ```
 
 About 600 cases, about 14 s; most of that is `test_module_admission.py`.

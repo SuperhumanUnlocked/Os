@@ -9,7 +9,7 @@ unless they start with `os_organism/`. The classic page (`main.js`,
 `service-hub.js`, the `js/panels/*-panel.js` / renderer / mixin files) does
 not exist. A comment that still names one of them
 carries a `(retired AP-4c-2)` or `(retired AP-9a)` prefix and is history,
-not loaded code (for example `js/views/runtime/runtime-view.js:34-36`).
+not loaded code (for example `js/views/runtime/runtime-view.js:41-43`).
 
 ---
 
@@ -18,16 +18,16 @@ not loaded code (for example `js/views/runtime/runtime-view.js:34-36`).
 | Step | What | Source |
 |---|---|---|
 | 1 | `config.js`, a **classic** script, defines `window.OS_ORGANISM_CONFIG` (client id, `uiBuild`, service base URLs) | `index.html:118-120`, `config.js:3-50` |
-| 2 | `js/app/entry.js`, the **one ES module** entry; its imports are the dependency order | `index.html:114-116` |
-| 3 | The module boots itself when a real `window.document` exists; a test that imports it does not | `js/app/entry.js:275-278` |
+| 2 | `js/app/entry.js`, the **one ES module** entry; its imports are the dependency order | `index.html:122-124` |
+| 3 | The module boots itself when a real `window.document` exists; a test that imports it does not | `js/app/entry.js:401-404` |
 
 - `entry.js` is the **only** module that touches the host. It reads
   `host.OS_ORGANISM_CONFIG` once and passes it down (`js/app/entry.js:1-6`,
-  `:134`), and it owns the shell, the boot-failure line and the build-marker
-  check (`:151-184`, `:36-51`, `:61-83`).
+  `:205`), and it owns the shell, the boot-failure line and the build-marker
+  check (`:225-267`, `:107-122`, `:132-154`).
 - The shell is one tab button and one `.panel-wrapper` per view inside
   `#service-tabs` / `#service-content`. Only the active wrapper shows
-  (`js/app/entry.js:151-184`, `index.html:35-36`).
+  (`js/app/entry.js:225-267`, `index.html:110-113`).
 - The view ids are `chat`, `governance`, `runtime-launch` and `guards`, in
   tab order (`js/app/factories.js` `VIEW_IDS`); Home is registered by
   `entry.js` and comes first in the rail.
@@ -53,10 +53,10 @@ Actual spacing, text/badge containment and visual acceptance require browser rev
 
 ### Organic Continuity shared foundation (BL-202 AP-7A1)
 
-`css/tokens.css:153-185` owns task, group, decision, workspace and Focus
+`css/tokens.css:153-187` owns task, group, decision, workspace and Focus
 materials, task geometry/type and the strengthened field boundary. The original
 root palette/type/geometry/motion and Home material values remain unchanged.
-`css/components.css:1135-1182` binds these through the existing component tokens:
+`css/components.css:1157-1204` binds these through the existing component tokens:
 non-Home wrappers receive moderate radial task planes, soft depth, 18px cards
 and 15px/1.55 body text with 24px view titles; nested groups lose repeated
 illumination/drop shadows. Chat and decision surfaces are quiet/opaque. Input
@@ -65,7 +65,7 @@ decision contexts (`css/components.css` `.os-input, .os-select`). Existing state
 focus, disabled/busy, semantic glyph and native scroll rules remain authoritative.
 No theme picker, new controller or mock logic is shipped.
 
-`css/shell.css:58`, `:222-225`, `:346-354` apply the restrained header wash,
+`css/shell.css:60`, `:245-248`, `:369-377` apply the restrained header wash,
 radial rail selection and workspace/Chat canvas materials. The existing active
 rail class is read by CSS `:has()`; Entry remains the sole active-view owner.
 Home receives neither the wrapper context nor the new workspace canvas. Its
@@ -75,8 +75,8 @@ shell bounds, rail widths/collapse, original header glyph masks and PNGs are
 unchanged. CSS relational-selector rendering, actual contrast and geometry need
 running-browser qualification; Node/source checks do not measure them.
 
-`config.js:33` carries uiBuild `2026-12-01.11`; the fourteen existing index asset
-queries match it. Existing UI behavior/D5a/token/asset oracles remain applicable;
+`config.js:33` carries the `uiBuild` marker; the fourteen index asset
+queries carry the same value. Existing UI behavior/D5a/token/asset oracles remain applicable;
 no permanent cosmetic-only test is introduced. Governance Master-Detail is described
 below; Runtime slot selection remains separate from this shared foundation.
 
@@ -120,18 +120,18 @@ entry.js  bootWorkbench (js/app/entry.js:123)
 
 | Owner | Module | Ports it receives |
 |---|---|---|
-| Chat view | `js/views/chat/chat-view.js:157` | chatSession, runtimeStore, completionContract, navigate, config, platform (`js/app/factories.js:139-150`) |
-| Governance view | `js/views/governance/governance-view.js:196` | accessClient, routerClient, runtimeStore, pendingReconcile, navigate, config, platform (`js/app/factories.js:151-163`) |
+| Chat view | `js/views/chat/chat-view.js:244` | chatSession, runtimeStore, completionContract, navigate, config, platform (`js/app/factories.js:148-159`) |
+| Governance view | `js/views/governance/governance-view.js:188` | accessClient, routerClient, runtimeStore, pendingReconcile, navigate, config, platform (`js/app/factories.js:160-172`) |
 | Epoptis Observer view (BL-192 AP-7) | `js/views/guards/guards-view.js` `createGuardsView` | observerClient (built by `entry.js` over `host.location` and `host.fetch`), accessClient (the two governed actions, WO-7-D/7-G), platform (`js/app/factories.js` `createViewFactories`) |
-| Runtime view | `js/views/runtime/runtime-view.js:631` | runtimeStore, heavyClient, accessClient, runtimeClient, controlGating, loadSpecs, navigate, config, platform (`js/app/factories.js:164-178`) |
-| Chat session | `js/views/chat/chat-session.js:67` | m2Client, storage, slotId, makeCid, canSend (`js/app/bootstrap.js:74-77`, `js/app/entry.js:195-197`) |
-| Status summary | `js/app/status-summary.js:161` | runtimeStore, accessClient, platform, config, onOpenPending (`js/app/entry.js:220-232`) |
+| Runtime view | `js/views/runtime/runtime-view.js:635` | runtimeStore, heavyClient, accessClient, runtimeClient, controlGating, loadSpecs, navigate, config, platform (`js/app/factories.js:173-187`) |
+| Chat session | `js/views/chat/chat-session.js:67` | m2Client, storage, slotId, makeCid, canSend (`js/app/bootstrap.js:74-77`, `js/app/entry.js:286-288`) |
+| Status summary | `js/app/status-summary.js:249` | runtimeStore, accessClient, platform, config, onOpenPending (`js/app/entry.js:307-336`) |
 | Navigation | `js/app/navigation.js:47` | storage, initialId (`js/app/bootstrap.js:79-82`) |
 
 The three pure helpers are ES modules passed in as ports:
-- `RuntimeControlGating` (`js/panels/runtime-control-gating.js:35`, passed at `js/app/factories.js:172`);
-- `buildCompletionContractView` (`js/panels/completion-contract-view.js:100`, `js/app/factories.js:145`);
-- the `reconcile-pending.js` named exports (`js/panels/reconcile-pending.js:10-104`, `js/app/factories.js:19`, `:158`).
+- `RuntimeControlGating` (`js/panels/runtime-control-gating.js:35`, passed at `js/app/factories.js:181`);
+- `buildCompletionContractView` (`js/panels/completion-contract-view.js:100`, `js/app/factories.js:154`);
+- the `reconcile-pending.js` named exports (`js/panels/reconcile-pending.js:10-104`, `js/app/factories.js:19`, `:167`).
 
 ## 3. Ports, no globals
 
@@ -146,12 +146,11 @@ The three pure helpers are ES modules passed in as ports:
   constructor options (`js/services/runtime-status-store.js:16-19`).
 - Governance reads the Access status through `platform.accessStatus`. The
   app wires it to the status summary's live value
-  (`js/app/entry.js:146-149`, `js/app/factories.js:96`,
-  `js/app/status-summary.js:348`).
-- **Known residue (F185-35):** the Governance view's *default* platform,
-  used only when no platform is passed, still reads `host.lastAccessStatus`
-  (`js/views/governance/governance-view.js:66-79`). Nothing sets it since
-  the old `main.js` was retired.
+  (`js/app/entry.js:217-223`, `js/app/factories.js:100`,
+  `js/app/status-summary.js:485`).
+- The Governance view's *default* platform, used only when no platform is
+  passed, answers `accessStatus: () => null` ("not known") and reads no
+  global (`js/views/governance/governance-view.js:102-116`).
 
 ## 4. Storage keys and owners
 
@@ -166,46 +165,46 @@ The three pure helpers are ES modules passed in as ports:
   last 50 messages, then reduced toward 100k characters while more than one
   message remains (`js/views/chat/chat-session.js:32-33`, `:196-206`).
 - The session is the one truncation owner; the Chat view renders what it
-  holds (F185-13; `js/panels/ui-behavior.test.js:1973`).
+  holds (F185-13; `js/panels/ui-behavior.test.js:2096`).
 - Host storage reads degrade to `null` when `localStorage` is missing or
   throws. Writes throw through, so the quota fallback sees them
-  (`js/app/entry.js:101-113`).
+  (`js/app/entry.js:172-184`).
 
 ## 5. Timers and polls
 
 | Cadence | What | Condition | Source |
 |---|---|---|---|
-| 2 s | store poll: heavy/status + ollama/status + `GET /api/profiles/token` | document visible, independent of the active view | `js/app/factories.js:28`, `:191-208`; `js/services/runtime-status-store.js:618-625`, `:656` |
-| 4 s | store hydrate timeout at boot (the poll starts whatever hydrate answered) | once | `js/app/factories.js:27`, `:197-200` |
-| 30 s | Access health → Access dot | tab visible (a hidden tick skips the read; becoming visible reads at once) | `js/app/status-summary.js:29`, `:255-256`, `:311`, `:315` |
-| 10 s | pending badge: write list at `PENDING_WRITE_LIMIT` + session requests | tab visible, as above | `js/app/status-summary.js:30`, `:271-272`, `:312` |
+| 2 s | store poll: heavy/status + ollama/status + `GET /api/profiles/token` | document visible, independent of the active view | `js/app/factories.js:29`, `:205-222`; `js/services/runtime-status-store.js:618-625`, `:656` |
+| 4 s | store hydrate timeout at boot (the poll starts whatever hydrate answered) | once | `js/app/factories.js:28`, `:211-214` |
+| 30 s | Access health → Access dot | tab visible (a hidden tick skips the read; becoming visible reads at once) | `js/app/status-summary.js:74`, `:358-359`, `:447`, `:451` |
+| 10 s | pending badge: write list at `PENDING_WRITE_LIMIT` + session requests | tab visible, as above | `js/app/status-summary.js:75`, `:392-393`, `:448` |
 | 2 s | Governance pending list | Governance active, Access not offline, tab visible | `js/views/governance/governance-view.js` `GOVERNANCE_PENDING_POLL_MS`, `_goOnline` |
 | 30 s | Governance sessions | Governance active, Access not offline | `js/views/governance/governance-view.js` `GOVERNANCE_SESSIONS_POLL_MS`, `_goOnline` |
 | 5 s / 2 s | Epoptis Observer view (both levels, one loop): Observer `/health` handshake + `/batch`; 2 s while a batch is active, queued or waiting; `/current` and `/schedule` when the generation or the Observer process changed, `/schedule` also every 60 s; `/databases` on every accepted tick after them (BL-194 B1-7; not asked again after a 404 until another Observer process answers) | The view active, tab visible (a hidden tick asks nothing and ends the chain; becoming visible ticks at once); released in `deactivate`. After a QUEUED or RECOVERED action the next tick moves to 2 s at once (`hurry`); after SCHEDULED a tick reads `/schedule` at once (`refreshSchedule`) | `js/views/guards/guards-poller.js` `HEALTH_IDLE_MS`, `HEALTH_BUSY_MS`, `SCHEDULE_REFRESH_MS` |
-| 2 s | Chat recovery read (`resumePending`) | Chat active, a send pending and not in flight; a pending entry older than 5 min resolves as expired | `js/views/chat/chat-view.js:22`, `:778-780`; `js/views/chat/chat-session.js:30` |
+| 2 s | Chat recovery read (`resumePending`) | Chat active, a send pending and not in flight; a pending entry older than 5 min resolves as expired | `js/views/chat/chat-view.js:57`, `:990-992`; `js/views/chat/chat-session.js:30` |
 
 - `GET /api/profiles` is on **no** timer. It is fetched at hydrate,
   lazily through `ensureProfiles`, on Refresh / Redeploy through
   `reloadProfiles`, and once per observed token change
   (`js/services/runtime-status-store.js:537`, `:768`, `:799`, `:722-748`).
-- Pinned by `js/panels/runtime-launch-contract.test.js:624` ("nothing in
-  the UI puts the LISTING on a timer") and `:2309` (the token "arms no
+- Pinned by `js/panels/runtime-launch-contract.test.js:625` ("nothing in
+  the UI puts the LISTING on a timer") and `:2428` (the token "arms no
   timer of its own").
 - The first token is a baseline; the same token does nothing; a failure is
   silent (`js/services/runtime-status-store.js:722-727`;
-  `js/panels/runtime-launch-contract.test.js:2212`, `:2267`).
+  `js/panels/runtime-launch-contract.test.js:2331`, `:2386`).
 - A failed reload keeps the old token, so the next cycle retries
-  (`js/panels/runtime-launch-contract.test.js:2284`).
+  (`js/panels/runtime-launch-contract.test.js:2403`).
 - Becoming visible re-polls the store immediately while the Runtime view is
-  current (`js/views/runtime/runtime-view.js:1986-1987`).
+  current (`js/views/runtime/runtime-view.js:2125-2126`).
 
 ## 6. Header status (status summary)
 
 | Item | Rule | Source |
 |---|---|---|
 | Router dot | from the store's `statusQuality`: `INIT` → loading, `UNKNOWN_STATUS_STALE` → offline, otherwise online | `js/app/status-summary.js:100-105` |
-| Runtime state | published as `data-runtime-state` / `data-runtime-reason` on the header root (there is no dot in the markup) | `js/app/status-summary.js:114-124`, `:319-320`; `index.html:91-96` |
-| Access dot | online **only** on the Access body (`status: 'healthy'` and `service: 'Os Access Service'`); any other 200, or an error, is offline with a reason | `js/app/status-summary.js:85`, `:136-147`; `os_organism/EC/file_service/adapters/http_adapter.py:172-196` |
+| Runtime state | published as `data-runtime-state` / `data-runtime-reason` on the header root, and painted into the System list's Runtime row (`#system-runtime`, state and reason, by `js/app/shell.js` `runtimeRow`) | `js/app/status-summary.js:114-124`, `:319-320`; `index.html:91-96`; `js/app/shell.js:100`, `:391` |
+| Access dot | online **only** on the Access body (`status: 'healthy'` and `service: 'Os Access Service'`); any other 200, or an error, is offline with a reason | `js/app/status-summary.js:85`, `:136-147`; `os_organism/EC/file_service/adapters/http_adapter.py:183-201` |
 | Pending badge | the shared wording `formatPendingBadge` (`N` / `N+` / `?`); hidden only when both sources are complete and the total is 0 (`isPendingBadgeHidden`). It sits inside the bell (`#actions-trigger`), whose click opens Actions | `js/shared/pending-contract.js:81-103`; `js/app/status-summary.js:159-171` |
 
 Governance shows the same count wording, a complete empty list included
@@ -344,65 +343,65 @@ all live in `js/views/runtime/runtime-view.js`. Its pure exports carry the
 closed maps.
 
 - **Deploy axis.**
-  - `DEPLOY_REASON_ACTIONS` (`:67-121`) is a closed map of the ten
+  - `DEPLOY_REASON_ACTIONS` (`:73-127`) is a closed map of the ten
     `DeployReason` codes. Each entry carries its next action and its `bundle`
-    class (`needed` / `blocked` / `unhelped` / `settled`, `:72-119`).
+    class (`needed` / `blocked` / `unhelped` / `settled`, `:78-125`).
   - The action is keyed on the **reason code**, never the state; an
     unrecognised code renders raw.
   - A DTO with no `deploy_state` key (an older Router) renders nothing and
-    refuses nothing (`_fillDeployAxis` `:1087-1091`; `_isDeployRefused`
-    `:1122`).
+    refuses nothing (`_fillDeployAxis` `:1149-1153`; `_isDeployRefused`
+    `:1187`).
 - **Start = `can_start` AND deployed.**
   - The deploy refusal is passed into the gating as `opts.deployRefused`,
-    like `stale` and `busy` (`:1061-1069`;
+    like `stale` and `busy` (`:1116-1124`;
     `js/panels/runtime-control-gating.js:56`).
   - It refuses Start only.
   - No refusal can turn a `false` backend flag into an enabled button
     (`js/panels/runtime-control-gating.js:15-21`).
 - **Bundle redeploy.**
   - There is one client-scoped control.
-  - `classifyBundleSignal` (`:371`) answers blocked / needed / unknown /
+  - `classifyBundleSignal` (`:377`) answers blocked / needed / unknown /
     neutral, worst first. Only `neutral` and `blocked` refuse
     (`js/panels/runtime-control-gating.js:135`).
-  - An explicit `confirm` names the whole bundle (`:50-53`, `:1807`).
+  - An explicit `confirm` names the whole bundle (`:56-59`, `:1942`).
   - Outcomes come from the closed `DEPLOY_OUTCOMES` map over `ClientSyncStatus`
-    (`:124-159`, `redeployOutcome` `:535`).
+    (`:130-165`, `redeployOutcome` `:539`).
   - A request that produced no outcome is told apart by status
-    (`redeployErrorOutcome` `:560`). A 404/405 marks `.unsupported`
+    (`redeployErrorOutcome` `:564`). A 404/405 marks `.unsupported`
     (`js/services/runtime-client.js:134-146`).
   - The transport is `RuntimeClient.deployClientBundle`
     (`js/services/runtime-client.js:138`).
 - **Listing reload.**
   - Every completed Refresh and Redeploy reloads the listing once
-    (`handleRefresh` `:1763`, `handleRedeploy` `:1793`, reload at `:1819`).
+    (`handleRefresh` `:1898`, `handleRedeploy` `:1928`, reload at `:1954`).
   - A failed reload is said in the same message and escalates the level,
-    never lowers it (`withListingReload` `:587`,
-    `LISTING_RELOAD_FAILED_TEXT` `:55-56`).
+    never lowers it (`withListingReload` `:591`,
+    `LISTING_RELOAD_FAILED_TEXT` `:61-62`).
 - **Change announcement.**
-  - `profileChangeMessages` (`:449`) groups by client.
-  - The notice is sticky (`showFeedback(..., {sticky: true})` `:990-1011`,
-    `:1043`).
-  - It is cleared only after `RUNTIME_FEEDBACK_MS` (8 s, `:45`) **and** once
-    the client is balanced (`_profileImbalance` `:1019`,
-    `_updateStickyNotices` `:1024-1035`).
+  - `profileChangeMessages` (`:454`) groups by client.
+  - The notice is sticky (`showFeedback(..., {sticky: true})` `:1061-1075`,
+    `:1098`).
+  - It is cleared only after `RUNTIME_FEEDBACK_MS` (8 s, `:51`) **and** once
+    the client is balanced (`_profileImbalance` `:1081`,
+    `_updateStickyNotices` `:1086-1090`).
 - **Dropdown.**
   - Rebuilt from the current lane under a signature guard
-    (`_updateProfileDropdowns` `:1389-1424`).
+    (`_updateProfileDropdowns` `:1515-1552`).
   - An empty listing stays disabled after the button repaint (F185-31,
-    `_updateButtonStates` `:1426-1452`).
+    `_updateButtonStates` `:1554-1582`).
 - **Readiness prose.**
-  - `CONTROL_READINESS_TEXT` (`:162-203`) is a closed map over the
+  - `CONTROL_READINESS_TEXT` (`:168-209`) is a closed map over the
     `ControlState` × `ReadinessState` pair. An unrecognised pair renders raw
-    (`controlReadinessText` `:355`).
+    (`controlReadinessText` `:361`).
 - **Active profile line.**
-  - `activeProfileLabel` / `activeProfileTitle` (`:283`, `:298`) give display
+  - `activeProfileLabel` / `activeProfileTitle` (`:292`, `:306`) give display
     name · `runtime_release`.
   - A missing segment is dropped, never printed as `null`.
 - **KV budget.**
   - The only editable Heavy parameter, a ceiling-derived discrete select
-    (`buildKvCacheBudgetChoices` `:307`; `config/runtime_specs.v0.json`).
+    (`buildKvCacheBudgetChoices` `:314`; `config/runtime_specs.v0.json`).
   - Start and preview send what `getApiOverrides` projects, and only that
-    (`os_organism/EC/router/tests/test_runtime_launch_contract.py:42-48`).
+    (`os_organism/EC/router/tests/test_runtime_launch_contract.py:45-51`).
 
 ## 8. Build marker
 
@@ -411,28 +410,28 @@ closed maps.
   - bump it in the same commit as any served change (`*.md`-only needs none);
   - the value is opaque and compared for equality;
   - it must change, not merely grow.
-- `createBuildMarkerCheck` (`js/app/entry.js:61-83`) re-fetches `config.js`
-  uncached (`:238-243`) and reads the marker from the **text**; it never
+- `createBuildMarkerCheck` (`js/app/entry.js:132-154`) re-fetches `config.js`
+  uncached (`:357-362`) and reads the marker from the **text**; it never
   re-executes it.
   - It is silent on every failure and latched once stale.
   - It runs when the tab becomes visible and on each new profile-change
-    sequence (`:246-256`).
+    sequence (`:365-375`).
   - It shows the non-dismissable `.rtl-build-notice` (`BUILD_STALE_TEXT`
-    `:22-24`, `showBuildNotice` `:85-99`).
-- Pinned by `js/panels/runtime-launch-contract.test.js:645`, `:657`.
+    `:41-43`, `showBuildNotice` `:156-170`).
+- Pinned by `js/panels/runtime-launch-contract.test.js:646`, `:658`.
 - **Cache policy and the `?v=` convention (F185-73, F185-83).** The server
   makes every UI file revalidate; the URL version makes a release unmissable.
   - Caddy sets `Cache-Control: no-cache` on the UI handler only, before
     `file_server`; the `/access`, `/router` and `/m2` proxies carry none
-    (`os_organism/EC/caddy/Caddyfile:77-88`). The browser may keep a copy but
+    (`os_organism/EC/caddy/Caddyfile:91-101`). The browser may keep a copy but
     must ask on every use. `file_server`'s ETag and Last-Modified make an
     unchanged file a 304. This covers `config.js`, `entry.js` and every module
     of the import graph, which carry no version. Pinned by
-    `js/panels/runtime-launch-contract.test.js:196-210`.
+    `js/panels/runtime-launch-contract.test.js:197-211`.
   - Stylesheets and the wordmark carry `?v=<uiBuild>` in `index.html`; the
     avatar symbol gets it at runtime (`osSymbolSources`,
-    `js/views/chat/chat-view.js:72`). A test holds the literal equal to
-    `config.js` (`js/panels/ui-behavior.test.js:3439`, `:3464`). A bump changes
+    `js/views/chat/chat-view.js:100`). A test holds the literal equal to
+    `config.js` (`js/panels/ui-behavior.test.js:3713`, `:3738`). A bump changes
     those URLs, so no copy cached under an old URL is used again.
   - Scripts stay unversioned: the Router contract test pins both script tags
     literally and nothing rewrites module imports (no build step).
@@ -441,14 +440,14 @@ closed maps.
 
 - Each of these puts one visible `.boot-error` alert line (`BOOT_FAILED_TEXT`)
   at the top of `#service-content` and logs to the console
-  (`js/app/entry.js:36-51`, `:127-132`):
-  - a missing `OS_ORGANISM_CONFIG` (`:134-138`);
-  - a missing shell element (`:139-142`);
-  - a factory refusal in `createOsApp` (`:186-204`, `js/app/bootstrap.js:22-24`);
-  - a failed first mount (`js/app/bootstrap.js:91-101`, `js/app/entry.js:258`).
+  (`js/app/entry.js:107-122`, `:198-203`):
+  - a missing `OS_ORGANISM_CONFIG` (`:205-209`);
+  - a missing shell element (`:210-213`);
+  - a factory refusal in `createOsApp` (`:269-295`, `js/app/bootstrap.js:22-24`);
+  - a failed first mount (`js/app/bootstrap.js:91-101`, `js/app/entry.js:378-381`).
 - In each case `bootWorkbench` returns `null` before the app exists (the
   first three cases), or it keeps the line up after mount rejects
-  (`js/app/entry.js:258`).
+  (`js/app/entry.js:382`).
 
 ## 10. Service clients
 
@@ -461,7 +460,7 @@ offset below.
 |---|---|---|---|
 | M2Client | `/m2` | the sole execution path: `execute`, `getExecuteResult` | `js/services/m2-client.js:29`, `:51`, `:121` |
 | HeavyClient | `/router` | Heavy load / stop / refresh / resolve-preview, Ollama lane; `_errorFromResponse` keeps an object `detail` as `.refusal` | `js/services/heavy-client.js:13`, `:44`, `:121`, `:141`, `:160` |
-| RuntimeClient | `/router` | profiles, profile token, heavy status, client status, `deployClientBundle`; no profile write transport | `js/services/runtime-client.js:24`, `:61`, `:101`, `:138`, `:199`; `os_organism/EC/router/tests/test_runtime_launch_contract.py:66-69` |
+| RuntimeClient | `/router` | profiles, profile token, heavy status, client status, `deployClientBundle`; no profile write transport | `js/services/runtime-client.js:24`, `:61`, `:101`, `:138`, `:199`; `os_organism/EC/router/tests/test_runtime_launch_contract.py:69-72` |
 | RouterClient | `/router` | models, health and explicit own-release read | `js/services/router-client.js` |
 | AccessClient | `/access` | pending, sessions, client settings, workspace, `/health`; the two Observer actions `observerRequestScan` / `observerConfigureSchedule` (`POST /ops/observer/request-scan`, `/configure-schedule`), which answer `{httpStatus, body}` on 200, 403, 409, 503 and 500 alike and reject only on another status or no answer | `js/services/access-client.js` |
 | ObserverClient | `http://127.0.0.1:<page port + 820>` | the paired Observer's `/health` (handshake), `/current`, `/batch`, `/schedule`; GET only | `js/services/observer-client.js` |
@@ -503,47 +502,35 @@ separately from DOM tests.
 | Suite | Loads | Source |
 |---|---|---|
 | `js/panels/ui-behavior.test.js` (node) | app/{navigation, bootstrap, factories, entry, status-summary}, views/chat/{chat-session, chat-result, chat-view}, views/runtime/runtime-view, views/home/{home-view,domain-map}, shared/pending-contract, the services (m2, access, api, service-registry, runtime-status-store); reads `index.html` and `views/chat/chat-view.js` as text | `:11`, `:14`, `:36`, `:237-238`, `:549`, `:719-721`, `:1198-1237`, `:1265-1266`, `:1340`, `:1504`, `:1519`, `:1536`, `:1833`, `:1903`, `:1998`; the system policy in the summary and the bell's system warning (WO-UI-F: states, clearing rule, cadence, no overlap, isolation, one entry, not counted, the boot path); the closed bell's system warning marker (WO-UI-G: shown and cleared with the entry, none for unknown or available, beside an unchanged count, `?` and rail count, name and title, the same status as the row badge, the CSS token) |
-| `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:15`, `:215` |
-| `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:12`, `:149-150`, `:276-277`, `:625` |
+| `js/panels/completion-contract-view.test.js` (node) | `completion-contract-view.js` | `:16`, `:216` |
+| `js/panels/reconcile-pending.test.js` (node) | `reconcile-pending.js`, shared/pending-contract, views/governance/{action-outcomes, governance-view}, app/navigation | `:13`, `:150-151`, `:277-278`, `:638` |
 | `js/panels/guards-view.test.js` (node) | services/{observer-client, access-client}, views/guards/{guards-model, guards-actions, guards-poller, guards-view, database-model, database-environments, database-view} (on a minimal fake DOM), the served `/databases` answers in `js/panels/fixtures/databases/`, and `os_organism/Epoptis/observer/src/{state/model.rs, relay.rs}` as text, views/governance/governance-view; reads `os_organism/Epoptis/observer/src/port_contract.rs` as text | the handshake, five-area, counting (NOT_APPLICABLE, Spark agent, No data yet), row (`?`, host rows once), rowless-subject, environment-line (per-environment Updated, No deviations, N updates available per environment incl. a PC tool in several, zero hidden, never an issue), time (no seconds), filter (Issues/All, Newer available alone and combined, never an issue), request-body, outcome (the system-policy refusal), AccessClient, Governance-mode (no auto-only rule), database-guard exclusion (WO-UI-A), the tiles' shared structure and reused tokens (WO-UI-E), read-loop and port-contract tables; the Database Guard (WO-UI-C: model columns, status, line, schedule callout, detail sections, guard bodies; the page, its detail and Back to results, the selection across refreshes and a removed database, Scan/schedule/Recover bodies and outcomes, the pause, no own environment, the one read loop); the entry level (one tile with the page's line states, the level surviving a poll, back, re-entry, the unavailable tile), re-entry through the existing Observer Guards navigation lifecycle, the fixed compact Dependency Guard page entered through the tile (upper box without filters or counts, the header's filter row aligned to the columns, one keyboard-reachable scroll body holding the sticky-header table, first render All with data, the empty-result line), the figure buttons (aria-labels, the filters each click sets, No deviations not a button), the uniform time badges (`No scan scheduled`, `Not updated yet`), the cascade guard (every element toggled with `hidden` carries one `HIDE_HOOKS` class; no `display` rule of `components.css`/`guards.css` that can match it outranks the hidden rule), Scan all with three targets, the in-flight lock, Busy, a line's scan and schedule, the system-policy refusal, PAUSED -> Recover, the unavailable page |
-| `js/panels/runtime-launch-contract.test.js` (node) | views/runtime/runtime-view (import and source text), app/{navigation, factories, entry (text)}, `runtime-control-gating.js`, the services (store, heavy, api, router, runtime); reads `config.js` and `os_organism/EC/caddy/Caddyfile` as text | `:18`, `:34`, `:201`, `:282-283`, `:357-434`, `:610-662`, `:711-716`, `:1480-1595`, `:1696` |
-| `tests/test_ui_external_consumer_ledger.py` (pytest) | `git grep`s `os_organism/` and `tools/` for UI-byte readers outside this folder; each must be ledgered with a disposition and reason | `:23-24`, `:28-67`, `:70-85` |
-| `os_organism/EC/router/tests/test_runtime_launch_contract.py` (pytest, `tier_b`) | reads 11 served files as text: `index.html`, `config/runtime_specs.v0.json`, `css/{runtime-launch,chat}.css`, `js/app/factories.js`, `js/views/{runtime/runtime-view,chat/chat-view}.js`, `js/services/{runtime-status-store,runtime-client,heavy-client}.js`, `js/panels/runtime-control-gating.js` | `:12`, `:15-19`, `:26-27`, `:82-87`, `:228-230` |
+| `js/panels/runtime-launch-contract.test.js` (node) | views/runtime/runtime-view (import and source text), app/{navigation, factories, entry (text)}, `runtime-control-gating.js`, the services (store, heavy, api, router, runtime); reads `config.js` and `os_organism/EC/caddy/Caddyfile` as text | `:19`, `:35`, `:202`, `:283-284`, `:358-435`, `:611-663`, `:712-717`, `:1599-1714`, `:1815` |
+| `tests/test_ui_external_consumer_ledger.py` (pytest) | `git grep`s `os_organism/` and `tools/` for UI-byte readers outside this folder; each must be ledgered with a disposition and reason | `:30-31`, `:35-73`, `:76-101` |
+| `os_organism/EC/router/tests/test_runtime_launch_contract.py` (pytest, `tier_b`) | reads 11 served files as text: `index.html`, `config/runtime_specs.v0.json`, `css/{runtime-launch,chat}.css`, `js/app/factories.js`, `js/views/{runtime/runtime-view,chat/chat-view}.js`, `js/services/{runtime-status-store,runtime-client,heavy-client}.js`, `js/panels/runtime-control-gating.js` | `:12`, `:18-22`, `:29-30`, `:85-90`, `:231-233` |
 
 Run a node suite with `node --test <file>` from `js/panels/`. Run the two
 pytest files with `python -m pytest os_organism/EC/router/tests/test_runtime_launch_contract.py os_organism/EC/ui/tests/test_ui_external_consumer_ledger.py`.
 
 ## 12. DevInfra ownership
 
-These facts are from the activated DevInfra revision `24e33c14`,
-`gepetto_devinfra/quality/catalog.py`. **Since BL-182 AP-3 (export
-`f5391bbe`, `catalog.py:510-515`) the exact path partition below
-(`UI_PATHS`, `UI_SUITES`, `UI_PROOF`, `UI_CONSUMER`) is retired:** the
-Families are cohort C1 (`proof_slots.py` `C1`), triggered by `os_organism/EC/ui/**`,
-and every untagged `*.test.js` under the root (e.g.
-`js/panels/guards-view.test.js`) belongs to the owner residual. The list
-below is kept as history.
+From the active DevInfra export (`<gepetto.devinfraRoot>/os_devinfra/quality/`).
+A product lane reads it; catalog rows change only in the DevInfra repository
+(Lane 9).
 
-- **Exact partition.**
-  - `UI_PATHS` names every tracked file under `os_organism/EC/ui/`: 37 = 1
-    documentation + 1 static asset + 30 product source + 5 tests
-    (`catalog.py:510-511`, `:532-570`).
-  - Adding a product file requires a reviewed disposition (`:511`).
-  - The BL-185 AP-9b-2 audit found `git ls-files os_organism/EC/ui` equal to
-    `UI_PATHS`, with no file missing on either side.
-- **Families.**
-  - `ec_ui.completion`, `ec_ui.pending`, `ec_ui.runtime` and
-    `ec_ui.behavior` (owner `EC.UI`) each have one node ORACLE, the suite in
-    `UI_SUITES` (`:523-528`, `:597-598`), and fall back to the owner
-    (`fallback="OWNER:EC.UI"`, `:603`).
-  - The ledger is a WIRING member of every Family (`:517`, `:599`). The
-    Router test is a WIRING member of `runtime` and `behavior` only, as a
-    `tier_b` selector (`:518-522`, `:600-601`).
-  - The Caddyfile is an external trigger of `runtime` (`:571-576`).
-- **Residual.** The folder's pytest files belong to `ec_ui.residual_tests`,
-  the EC.UI owner sweep (DevInfra `os_devinfra/quality/repository_policy.py`).
-- **Who edits the catalog.** DevInfra is Lane 9's: catalog rows change in
-  the DevInfra repository, never from a product lane.
+- **Families.** `ec_ui.behavior`, `ec_ui.completion`, `ec_ui.pending` and
+  `ec_ui.runtime` (owner `EC.UI`, fallback `OWNER:EC.UI`) are cohort C1's
+  (`proof_slots.py` `C1`, `catalog.py` `_ui_families`). Any change under
+  `os_organism/EC/ui/**` triggers all four; `ec_ui.runtime` is also triggered
+  by `os_organism/EC/caddy/Caddyfile`. There is no per-file list.
+- **Members** are the tagged tests resolved from C1's proof slots
+  (`proof_slots.py` `C1_SLOTS`): one node ORACLE per Family under this folder;
+  the ledger (`tests/`) is a WIRING member of all four; the Router test
+  (`os_organism/EC/router/tests`) is a WIRING member of `behavior` and
+  `runtime` only.
+- **Residual.** Every untagged test under the folder (for example
+  `js/panels/guards-view.test.js`) belongs to `ec_ui.residual_tests`, the
+  EC.UI owner residual, triggered by the same prefix.
 
 ## 13. Gotchas
 

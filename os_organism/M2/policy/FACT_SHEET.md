@@ -1,10 +1,7 @@
 # M² Policy — Fact Sheet
 
-**Component:** Gepetto.M2.Policy
+**Component:** os_organism.M2.policy
 **Fact Sheet Version:** v1.1.0
-**Describes Code Version:** `faab39ce`
-**Last Updated:** 2026-10-17
-**Maintainer:** Mirko Kubin
 **Status:** Production-Ready
 
 ---
@@ -140,10 +137,10 @@ Each adapter composes one router: MCP `channel="mcp"`, HTTP `channel="http"`.
 ## Verification
 
 ```powershell
-cd <lane root>
-.venv\Scripts\python.exe -m pytest Gepetto\M2\policy\tests Gepetto\M2\flow\tests -q
-.venv\Scripts\python.exe -m pytest Gepetto\EC\contracts\tests\test_module_admission.py Gepetto\EC\contracts\tests\test_transport_pins.py -q
-.venv\Scripts\python.exe -m pytest Gepetto\MK\governance\tests\test_d0_preservation.py -q
+cd <LaneRoot>
+.venv\Scripts\python.exe -m pytest os_organism\M2\policy\tests os_organism\M2\flow\tests -q
+.venv\Scripts\python.exe -m pytest os_organism\EC\contracts\tests\test_module_admission.py os_organism\EC\contracts\tests\test_transport_pins.py -q
+.venv\Scripts\python.exe -m pytest os_organism\MK\governance\tests\test_d0_preservation.py -q
 ```
 
 - **Gate units:** `M2/policy/tests/test_capability_gate.py`, covering each status and reason, TOCTOU and projection.

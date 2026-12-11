@@ -1,10 +1,7 @@
 # S5 Worker Bee - Fact Sheet
 
-**Component:** Gepetto.EC.WorkerBee  
+**Component:** os_organism.EC.workerbee  
 **Fact Sheet Version:** v2.2.0
-**Describes Code Version:** `faab39ce`  
-**Last Updated:** 2026-10-17
-**Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
 ---
@@ -49,13 +46,13 @@
     "system_prompt": "You are a Gepetto Worker Bee.",
     "pre_task_context": null
   },
-  "llm_endpoint": "http://192.168.50.151:8001/v1"
+  "llm_endpoint": "http://<model-host>:8001/v1"
 }
 ```
 
-Further optional request fields: `governance_bundle.loop_policy` (`reason_map`, `failure_class_actions`, `turn_degeneration.{max_identical_signature, max_empty_turns}`, defaults 3 / 2; M² sends it from `MK/policies/worker_policy.yaml`) and `debug_think_blocks` (default `false`; M² never sets it — an operator diagnosis switch that returns think-block content). `context_limit` has no default: a bundle without it is rejected at the boundary (`http_adapter.ProfileInfoModel`).
+Further optional request fields: `governance_bundle.loop_policy` (`reason_map`, `failure_class_actions`, `turn_degeneration.{max_identical_signature, max_empty_turns}`, defaults 3 / 2; M² sends it from `MK/policies/worker_policy.yaml`, loaded by `M2/service.py`) and `debug_think_blocks` (default `false`; M² never sets it — an operator diagnosis switch that returns think-block content). `context_limit` has no default: a bundle without it is rejected at the boundary (`http_adapter.ProfileInfoModel`).
 
-`llm_endpoint` from M² overrides default `vllm_base_url` (dynamic from Registry). `client_id` is NOT a request field — it is injected by S5 at S1 tool calls (governance, never exposed to LLM). Tool exposure is allowlist-only — `permissions.allowed_tools` fully determines the worker's tool surface (no deny axis); M² fills it per task with the Worker client's capability projection from MK grants, and S1's gate still decides every call.
+The `bootstrap` slots come from `MK/policies/worker_instructions.yaml` (M² maps its `system_prompt` into `bootstrap.system_prompt`; the example above is shortened). `llm_endpoint` from M² overrides default `vllm_base_url` (dynamic from Registry). `client_id` is NOT a request field — it is injected by S5 at S1 tool calls (governance, never exposed to LLM). Tool exposure is allowlist-only — `permissions.allowed_tools` fully determines the worker's tool surface (no deny axis); M² fills it per task with the Worker client's capability projection from MK grants, and S1's gate still decides every call.
 
 `limits.max_write_ops_per_task` is accepted by the request model but M² does not send it: the per-task write cap is a Worker-local default of 10 (`http_adapter.LimitsModel`, `result_envelope.Limits`), enforced by the loop. An S1 error body's `failure_class` decides the decoded class whatever the HTTP status; the status only appears in the message prefix (`HTTP 409: …`). The one exception is a bare HTTP 422 without a `failure_class` (a request-model validation error): it decodes as `invalid_tool_args` and its message is the projected validation detail, not the `HTTP <code>:` prefix (`tool_decode.decode_tool_failure`).
 
@@ -151,7 +148,7 @@ After a Worker cut the returned count is never presented as visible:
 
 | Source | Purpose |
 |--------|---------|
-| Typed `Gepetto.config` projection | S1 URL, Worker bind, and neutral Heavy capability projection for the startup-only fallback; invalid static config fails rather than becoming local defaults |
+| Typed `os_organism.config` projection | S1 URL, Worker bind, and neutral Heavy capability projection for the startup-only fallback; invalid static config fails rather than becoming local defaults |
 | Governance bundle (from M²) | Profile, permissions, limits (per-request, inline AD-3.6) |
 
 `llm_endpoint` from M² remains the explicit per-request vLLM transport and
@@ -189,7 +186,7 @@ no launch-time `--max-model-len` copy.
 - All termination paths MUST produce a WorkerResult (never raise)
 - `client_id` MUST be injected at S1 tool calls, not in LLM messages
 - Write operations MUST poll for approval (AD-3.17), never auto-execute
-- HTTP MUST answer only the local host names: `Gepetto.EC.contracts.local_host.LocalHostGuard` (BL-194 B0-2), the outermost layer: a request whose `Host` host part is not exactly `127.0.0.1`, `localhost` or `[::1]` (case-insensitive, any port) gets 421 `host_not_allowed` (400 `host_invalid` for a missing, repeated or malformed `Host`) before any route runs; no test host is admitted (`EC/bootstrap/tests/test_facts.py` binds this). In-process tests address the app as `http://127.0.0.1`
+- HTTP MUST answer only the local host names: `os_organism.EC.contracts.local_host.LocalHostGuard` (BL-194 B0-2), the outermost layer: a request whose `Host` host part is not exactly `127.0.0.1`, `localhost` or `[::1]` (case-insensitive, any port) gets 421 `host_not_allowed` (400 `host_invalid` for a missing, repeated or malformed `Host`) before any route runs; no test host is admitted (`EC/bootstrap/tests/test_facts.py` binds this). In-process tests address the app as `http://127.0.0.1`
 - A non-loopback bind (`services.workerbee.host`, e.g. `0.0.0.0` or a LAN address) is accepted by the configuration but serves nothing: a request sent to that address carries it as `Host` and gets 421 `host_not_allowed` from the Host guard. Keep `services.workerbee.host` on loopback (`127.0.0.1`, the default); a client on another machine reaches it through a forwarded local port (for example an SSH tunnel to `127.0.0.1`), so its requests arrive with a local `Host`.
 
 ---
@@ -208,7 +205,7 @@ no launch-time `--max-model-len` copy.
 ## Directory Structure
 
 ```
-Gepetto/EC/workerbee/
+os_organism/EC/workerbee/
 ├── http_adapter.py           # FastAPI (services.workerbee.port)
 ├── worker_loop.py            # Orchestration (turn loop + state)
 ├── llm_client.py             # LLM HTTP call
@@ -230,22 +227,22 @@ Gepetto/EC/workerbee/
 ## Start
 
 Production: `<ProdRoot>\os.cmd start` starts it with the stack (pane
-`PROD S5 Worker Bee :8300`, `<ProdRoot>\current\.venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter`,
+`PROD S5 Worker Bee :8300`, `<ProdRoot>\current\.venv\Scripts\python.exe -m os_organism.EC.workerbee.http_adapter`,
 config `<ProdRoot>\instance`, state `<StateRoot>`). A dev lane starts it with
-`<lane root>\bin\os.cmd start`, or standalone for debugging (lane ports):
+`<LaneRoot>\bin\os.cmd start`, or standalone for debugging (lane ports):
 
 ```powershell
-cd <lane root>
-$env:PYTHONPATH = "<lane root>"
-.\.venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter
+cd <LaneRoot>
+$env:PYTHONPATH = "<LaneRoot>"
+.\.venv\Scripts\python.exe -m os_organism.EC.workerbee.http_adapter
 ```
 
 ## Test/Smoke
 
 ```powershell
-cd <lane root>
-$env:PYTHONPATH = "<lane root>"
-.\.venv\Scripts\python.exe -m pytest Gepetto\EC\workerbee\tests -q
+cd <LaneRoot>
+$env:PYTHONPATH = "<LaneRoot>"
+.\.venv\Scripts\python.exe -m pytest os_organism\EC\workerbee\tests -q
 
 curl http://127.0.0.1:8300/health    # production; Lane 1 :18300, Lane 2 :28300
 ```

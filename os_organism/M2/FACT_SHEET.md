@@ -1,10 +1,7 @@
 # M² Governance - Fact Sheet
 
-**Component:** Gepetto.M2  
+**Component:** os_organism.M2  
 **Fact Sheet Version:** v1.3.0
-**Describes Code Version:** `fa212594`
-**Last Updated:** 2026-11-19
-**Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
 ---
@@ -25,7 +22,7 @@
 
 Both endpoints run in this order, before any store access:
 
-1. **Caller gate** (`caller_gate.resolve`), fail-closed 403 `ExecuteErrorDTO` with a typed `error`: `CALLER_GATE_NO_TRANSPORT`, `CALLER_GATE_STORE_UNAVAILABLE`, `SLOT_UNKNOWN`, `CALLER_BINDING_MISMATCH`. The claimed `client_slot` must be an active MK client with an active `ip_allowlist` binding containing the effective origin. The origin is the last `X-Forwarded-For` entry only when the immediate peer is the trusted Caddy host (`GEPETTO_CADDY_HOST`, default `127.0.0.1`), else the peer address. Externals (process-anchor bindings, no IP binding) never resolve on this rail.
+1. **Caller gate** (`caller_gate.resolve`), fail-closed 403 `ExecuteErrorDTO` with a typed `error`: `CALLER_GATE_NO_TRANSPORT`, `CALLER_GATE_STORE_UNAVAILABLE`, `SLOT_UNKNOWN`, `CALLER_BINDING_MISMATCH`. The claimed `client_slot` must be an active MK client with an active `ip_allowlist` binding containing the effective origin. The origin is the last `X-Forwarded-For` entry only when the immediate peer is the trusted Caddy host (`OS_ORGANISM_CADDY_HOST`, default `127.0.0.1`), else the peer address. Externals (process-anchor bindings, no IP binding) never resolve on this rail.
 2. **Correlation contract**, 400 `ExecuteErrorDTO`: `/execute` requires a body `correlation_id` (`CORRELATION_REQUIRED`) that is a canonical lowercase UUIDv4 (`CORRELATION_INVALID`); a stray `X-Correlation-Id` header must equal it (`CORRELATION_MISMATCH`). M² never mints or repairs an id; the id is echoed in `X-Correlation-Id`.
 
 **Result capture** (`flow/stores/sqlite_result_store.py`, table `execution_results` in the access DB, `DEFAULT_DB_REGISTRY["access"].db_path`): `/execute` arms a pending row on receipt and captures the render subset of the outcome on completion. Capture is fail-open — it never blocks or alters a response — and is a no-op while the access DB is absent or lacks the `execution_results` table. In the result endpoint a foreign-slot claim and an absent row both answer `unknown`, byte-identical by design.
@@ -122,12 +119,12 @@ is retained for backup round-trip and is not read by M²;
 `UnifiedProfileDTO.max_seq_len` keeps its wire name but carries the
 `context_ui_max` value.
 
-### Runtime Service URLs (`Gepetto/config/runtime.json`)
+### Runtime Service URLs (`os_organism/config/runtime.json`)
 
-M² consumes immutable typed projections from `Gepetto.config.loader.load_config()`.
+M² consumes immutable typed projections from `os_organism.config.loader.load_config()`.
 Missing/invalid source or typed data fails explicitly; M² never converts a
 config failure to `{}` or to local loopback service defaults. A Bootstrap child
-also verifies `GEPETTO_CONFIG_FINGERPRINT` during hydration.
+also verifies `OS_ORGANISM_CONFIG_FINGERPRINT` during hydration.
 
 | Key | Used For |
 |-----|----------|
@@ -173,7 +170,7 @@ configuration failure.
 - Dynamic `llm_endpoint` MUST be resolved from Registry per-request (fresh `RegistryStore` for WAL cross-process freshness)
 - Messages passthrough (S2 path): M² forwards `messages` as received; it neither filters keys nor truncates. The `{role, content}` sanitization and the 50 msgs / 100k chars truncation are the Workbench UI's (`EC/ui` ChatView `truncateHistory`), so they hold only for UI callers
 - Ollama is never a worker target — runtime `"ollama"` routes exclusively to S2 chat
-- HTTP MUST answer only the local host names: `Gepetto.EC.contracts.local_host.LocalHostGuard` (BL-194 B0-2), the outermost layer: a request whose `Host` host part is not exactly `127.0.0.1`, `localhost` or `[::1]` (case-insensitive, any port) gets 421 `host_not_allowed` (400 `host_invalid` for a missing, repeated or malformed `Host`) before any route runs; no test host is admitted. A middleware added later must be added before it, or the guard is no longer outermost (`EC/bootstrap/tests/test_facts.py` binds this). In-process tests address the app as `http://127.0.0.1`
+- HTTP MUST answer only the local host names: `os_organism.EC.contracts.local_host.LocalHostGuard` (BL-194 B0-2), the outermost layer: a request whose `Host` host part is not exactly `127.0.0.1`, `localhost` or `[::1]` (case-insensitive, any port) gets 421 `host_not_allowed` (400 `host_invalid` for a missing, repeated or malformed `Host`) before any route runs; no test host is admitted. A middleware added later must be added before it, or the guard is no longer outermost (`EC/bootstrap/tests/test_facts.py` binds this). In-process tests address the app as `http://127.0.0.1`
 - A non-loopback bind (`services.m2.host`, e.g. `0.0.0.0` or a LAN address) is accepted by the configuration but serves nothing: a request sent to that address carries it as `Host` and gets 421 `host_not_allowed` from the Host guard. Keep `services.m2.host` on loopback (`127.0.0.1`, the default); a client on another machine reaches it through a forwarded local port (for example an SSH tunnel to `127.0.0.1`), so its requests arrive with a local `Host`.
 
 ---
@@ -199,7 +196,7 @@ configuration failure.
 ## Directory Structure
 
 ```
-Gepetto/M2/
+os_organism/M2/
 ├── service.py                  # FastAPI app (`services.m2.port`), /execute, /ui/execute/result, /api/profiles, /api/worker/models, /health
 ├── caller_gate.py              # UI-rail caller gate; access/governance DB locations
 ├── correlation_contract.py     # correlation-id validation
@@ -242,33 +239,33 @@ Gepetto/M2/
 ## Start
 
 Production: `<ProdRoot>\os.cmd start` starts it with the stack (pane
-`PROD M2 Service :8200`, `<ProdRoot>\current\.venv\Scripts\python.exe -m Gepetto.M2.service`,
+`PROD M2 Service :8200`, `<ProdRoot>\current\.venv\Scripts\python.exe -m os_organism.M2.service`,
 config `<ProdRoot>\instance`, Registry/governance under `<StateRoot>`). A dev lane
-starts it with `<lane root>\bin\os.cmd start`, or standalone for debugging on the
+starts it with `<LaneRoot>\bin\os.cmd start`, or standalone for debugging on the
 lane interpreter — the direct call, never `uv run` (`--locked` silently resyncs the `.venv`):
 
 ```powershell
-cd <lane root>\Gepetto
-$env:PYTHONPATH = "<lane root>"
-<lane root>\.venv\Scripts\python.exe -m Gepetto.M2.service
+cd <LaneRoot>\os_organism
+$env:PYTHONPATH = "<LaneRoot>"
+<LaneRoot>\.venv\Scripts\python.exe -m os_organism.M2.service
 ```
 
 A lane M2 opens the lane's dev Registry; pointed at the productive state root (instance config
-or `GEPETTO_INSTANCE_DIR`) every Registry open is refused `NOT_PRODUCTION_ROOT` — fatal at
+or `OS_ORGANISM_INSTANCE_DIR`) every Registry open is refused `NOT_PRODUCTION_ROOT` — fatal at
 startup, and at runtime `/health` answers 503 `unhealthy` with `registry_error`.
 
 ## Test / Smoke
 
 ```powershell
-cd <lane root>
-.\.venv\Scripts\python.exe -m pytest Gepetto\M2 -v --basetemp=D:\Temp\pytest-manual
+cd <LaneRoot>
+.\.venv\Scripts\python.exe -m pytest os_organism\M2 -v --basetemp=<scratch-dir>
 
 # port = services.m2.port: production 8200, Lane 1 18200, Lane 2 28200
 curl http://127.0.0.1:8200/health
 curl http://127.0.0.1:8200/api/profiles
 curl http://127.0.0.1:8200/api/worker/models
 ```
-Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
+`<scratch-dir>` is a basetemp private to the lane.
 
 Tests marked `tier_b` (shape or format only, no consequential fault) run only in the T3
 full run; T1/T2 plans deselect them. A manual run like the one above includes them.

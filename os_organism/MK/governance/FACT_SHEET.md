@@ -1,10 +1,7 @@
 # MK Governance — Fact Sheet
 
-**Component:** Gepetto.MK.Governance
+**Component:** os_organism.MK.governance
 **Fact Sheet Version:** v1.3.0
-**Describes Code Version:** `fa212594`
-**Last Updated:** 2026-11-19
-**Maintainer:** Mirko Kubin
 **Status:** Stable
 
 ---
@@ -19,7 +16,7 @@ External consumers:
 |----------|--------|
 | S1 Access Service `/ops/clients` | Write via `GovernanceTooling` |
 | Other readers | Read via `MKStore` |
-| Operator | Direct via CLI `python -m Gepetto.MK.governance` |
+| Operator | Direct via CLI `python -m os_organism.MK.governance` |
 
 ---
 
@@ -68,7 +65,7 @@ Housekeeping columns `created_at`, `updated_at`, `updated_by` exist in the DB bu
 ## Read Surface (`MKStore`)
 
 ```python
-from Gepetto.MK.governance.store import MKStore
+from os_organism.MK.governance.store import MKStore
 store = MKStore(db_path)
 client = store.get_client("external_1")          # → Client | None
 all_clients = store.list_clients()                # → list[Client], sorted by client_id
@@ -87,7 +84,7 @@ Single-SELECT per lookup. No caching. Returned dataclasses are immutable snapsho
 Sole writer for `governance.db` (single-writer invariant): no other code path writes SQL to it.
 
 ```python
-from Gepetto.MK.governance.tooling import GovernanceTooling
+from os_organism.MK.governance.tooling import GovernanceTooling
 t = GovernanceTooling(db_path)
 
 t.set_display_name(slot, name_or_None, actor="op")
@@ -118,7 +115,7 @@ Constraints:
 - Every setter that writes records `updated_at = datetime('now')` and `updated_by = actor` atomically.
 
 Opens and transactions: every governance.db open in MK (`MKStore`, `GovernanceTooling`, CLI `inspect-schema`) goes through the one guarded opener `store.open_governance`, the persistence framework open plus a schema check.
-- Admission runs on every open, uncached. A path under a marked productive state root that `state_root.admit_state_path` refuses raises `NOT_PRODUCTION_ROOT`, and an absent productive store is `STORE_MISSING` (never created, not even by a migration; the hint is `recover it: python -m Gepetto.persistence recover --db governance`).
+- Admission runs on every open, uncached. A path under a marked productive state root that `state_root.admit_state_path` refuses raises `NOT_PRODUCTION_ROOT`, and an absent productive store is `STORE_MISSING` (never created, not even by a migration; the hint is `recover it: python -m os_organism.persistence recover --db governance`).
 - The applied schema version is compared with this code's highest governance migration as the first statement of every connection; older, unversioned or newer is `SCHEMA_VERSION_MISMATCH` (`GovernanceSchemaMismatch`).
 - Every write, single UPDATEs included, runs under `BEGIN IMMEDIATE` and re-checks the schema as its first statement inside that transaction, so no migration lands between check and write.
 - The CLI prints a refusal as `<group> [<command>] | REFUSED | <code> | <path> <detail>`, exit `1`.
@@ -141,19 +138,19 @@ A client created by `create_new_client` with a matching topology entry and role 
 ## Operator CLI
 
 ```powershell
-python -m Gepetto.MK.governance client list [--visible-only] [--status active|inactive]
-python -m Gepetto.MK.governance client show <slot>
-python -m Gepetto.MK.governance client create-client <id> --kind internal|external --bind KIND:VALUE [--bind …] [--display-name NAME]  [--actor NAME]
-python -m Gepetto.MK.governance client deactivate   <id>  [--actor NAME]
-python -m Gepetto.MK.governance client set-name     <slot> (<n>|--clear)  [--actor NAME]
-python -m Gepetto.MK.governance client set-grant    <slot> --cluster ID --kind KIND --mode auto|session|confirmation  [--actor NAME]
-python -m Gepetto.MK.governance client revoke-grant <slot> --cluster ID --kind KIND  [--actor NAME]
-python -m Gepetto.MK.governance client set-visible  <slot> on|off  [--actor NAME]
-python -m Gepetto.MK.governance client set-limits   <slot> [--max-lines N] [--max-bytes N]  [--actor NAME]
-python -m Gepetto.MK.governance client set-authz    <slot> <flag> <on|off>  [--actor NAME]
-python -m Gepetto.MK.governance client clear        <slot>  [--actor NAME]
-python -m Gepetto.MK.governance inspect-schema      [--table NAME]
-python -m Gepetto.MK.governance apply-topology      [--check] [--reset-grants] [--topology-path P] [--manifest-path P]  [--actor NAME]
+python -m os_organism.MK.governance client list [--visible-only] [--status active|inactive]
+python -m os_organism.MK.governance client show <slot>
+python -m os_organism.MK.governance client create-client <id> --kind internal|external --bind KIND:VALUE [--bind …] [--display-name NAME]  [--actor NAME]
+python -m os_organism.MK.governance client deactivate   <id>  [--actor NAME]
+python -m os_organism.MK.governance client set-name     <slot> (<n>|--clear)  [--actor NAME]
+python -m os_organism.MK.governance client set-grant    <slot> --cluster ID --kind KIND --mode auto|session|confirmation  [--actor NAME]
+python -m os_organism.MK.governance client revoke-grant <slot> --cluster ID --kind KIND  [--actor NAME]
+python -m os_organism.MK.governance client set-visible  <slot> on|off  [--actor NAME]
+python -m os_organism.MK.governance client set-limits   <slot> [--max-lines N] [--max-bytes N]  [--actor NAME]
+python -m os_organism.MK.governance client set-authz    <slot> <flag> <on|off>  [--actor NAME]
+python -m os_organism.MK.governance client clear        <slot>  [--actor NAME]
+python -m os_organism.MK.governance inspect-schema      [--table NAME]
+python -m os_organism.MK.governance apply-topology      [--check] [--reset-grants] [--topology-path P] [--manifest-path P]  [--actor NAME]
 ```
 
 `set-authz` accepts short flag names: `worker`, `governance`, `registry`. Mapped to DB column names internally. `--actor` defaults to `operator`.
@@ -166,7 +163,7 @@ Exit codes: `0` success, `1` operational failure (`FileNotFoundError`, `ValueErr
 
 | Input | Path |
 |---|---|
-| Topology | `client_topology.local.json` in the instance dir when `GEPETTO_INSTANCE_DIR` is set (productive: `<ProdRoot>\instance\client_topology.local.json`), else `MK/governance/config/` (dev lane; `topology_local.resolve_topology_path()`). An absent live file falls back to the tracked `config/client_topology.local.template.json` and prints `LOCAL_TOPOLOGY_TEMPLATE_ONLY`. `--topology-path` overrides. |
+| Topology | `client_topology.local.json` in the instance dir when `OS_ORGANISM_INSTANCE_DIR` is set (productive: `<ProdRoot>\instance\client_topology.local.json`), else `MK/governance/config/` (dev lane; `topology_local.resolve_topology_path()`). An absent live file falls back to the tracked `config/client_topology.local.template.json` and prints `LOCAL_TOPOLOGY_TEMPLATE_ONLY`. `--topology-path` overrides. |
 | Manifest | `MK/governance/authz_manifest.json` of the executing code (never the instance dir); `--manifest-path` overrides. |
 
 It applies the topology first (create missing clients, replace bindings, set `workspace_root`, display name, description and visibility — `internal_0`'s seed-owned visibility is skipped), then `authz_manifest.json` — the only grant step. `authz_manifest.json` is provisioning intent; `governance.db` is the runtime truth and the manifest is never read at runtime. It needs an existing, migrated DB and runs neither the seed (stage 1) nor the registry baseline import (stage 4); it warns when `internal_2` is absent afterwards, because the registry import would then fail its client foreign key.
@@ -197,9 +194,9 @@ Grant targets are classified **before any write** (`topology_apply.apply_topolog
 | `006_bl062_client_topology_and_bindings.sql` | `clients` rebuild (drop `ollama_authorized` + `allow_full_file`, add `client_kind` and `status`, 0/1 checks on the authz flags) and the new `client_bindings` table |
 | `007_client_grants.sql` | add `clients.grants` (JSON `{cluster: {kind: mode}}`), backfill it from the two auto-approve flags (`read`: auto/session, `write`: auto/confirmation), drop the flags |
 
-Expected governance version: 7. A store at an older version is `needs_migration` until it is migrated: a lane store by `python -m Gepetto.persistence migrate up --db governance` (snapshot first), a productive one only by a release (`GovernanceSchemaMismatch` then names the release instruction instead of `migrate up`).
+Expected governance version: 7. A store at an older version is `needs_migration` until it is migrated: a lane store by `python -m os_organism.persistence migrate up --db governance` (snapshot first), a productive one only by a release (`GovernanceSchemaMismatch` then names the release instruction instead of `migrate up`).
 
-Migrations are linear, no down-migrations. Runner is `Gepetto.persistence.runner.MigrationRunner` (see Persistence FS). A productive store is migrated only by a release: its `release-build`, before the cut-over, in the release's own store generation (persistence FACT_SHEET, *Release migration*).
+Migrations are linear, no down-migrations. Runner is `os_organism.persistence.runner.MigrationRunner` (see Persistence FS). A productive store is migrated only by a release: its `release-build`, before the cut-over, in the release's own store generation (persistence FACT_SHEET, *Release migration*).
 
 **Every new migration needs its owner declaration.** Beside the SQL files, `migrations/rehearsal_declarations.py` defines `DECLARATIONS = {<version>: DeclaredChange | (DeclaredChange, …)}` (persistence `store_compare.DeclaredChange`). An entry declares:
 - the **objects** the migration may change: tables, and every index or trigger it creates, drops or alters;
@@ -226,7 +223,7 @@ Further `testing` exports:
 `SlotActivation` dataclass packs the activation kwargs:
 
 ```python
-from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from os_organism.MK.governance.testing import make_test_governance_db, SlotActivation
 
 db = make_test_governance_db(
     tmp_path,
@@ -249,13 +246,13 @@ db = make_test_governance_db(
 
 ## Dependencies
 
-**Requires:** `Gepetto.persistence` (MigrationRunner, apply_seeds; `connect_read`/`connect_write`, `applied_schema_version`, `db_registry.expected_version`, `state_root` admission; the store and tooling reach the last four only through `store.open_governance`), `Gepetto.config.loader` (instance-dir resolution for the topology).
+**Requires:** `os_organism.persistence` (MigrationRunner, apply_seeds; `connect_read`/`connect_write`, `applied_schema_version`, `db_registry.expected_version`, `state_root` admission; the store and tooling reach the last four only through `store.open_governance`), `os_organism.config.loader` (instance-dir resolution for the topology).
 **Used By:**
-- `Gepetto/EC/file_service/` — S1 `/ops/clients` HTTP handler uses `GovernanceTooling`
-- `Gepetto/EC/router/` — Router consumers use `MKStore` for read paths
-- `Gepetto/M2/` — M² Governance Service composes MK reads/writes; the capability gate (`M2/policy/capability_gate.py`, see `M2/policy/FACT_SHEET.md`) decides every governed call from `Client.grants`; `M2/caller_gate.py`
-- `Gepetto/EC/registry/`, `Gepetto/EC/workerbee/preflight.py`, `Gepetto/persistence/`, `Gepetto/config/loader.py`, `Gepetto/E3/assessment/`, `Gepetto/E3/comms_harness/` — reads and checks against the store
-- `Gepetto/E3/assessment/inspect_adapter.py` — production module importing `testing`
+- `os_organism/EC/file_service/` — S1 `/ops/clients` HTTP handler uses `GovernanceTooling`
+- `os_organism/EC/router/` — Router consumers use `MKStore` for read paths
+- `os_organism/M2/` — M² Governance Service composes MK reads/writes; the capability gate (`M2/policy/capability_gate.py`, see `M2/policy/FACT_SHEET.md`) decides every governed call from `Client.grants`; `M2/caller_gate.py`
+- `os_organism/EC/registry/`, `os_organism/EC/workerbee/preflight.py`, `os_organism/persistence/`, `os_organism/config/loader.py`, `os_organism/E3/assessment/`, `os_organism/E3/comms_harness/` — reads and checks against the store
+- `os_organism/E3/assessment/inspect_adapter.py` — production module importing `testing`
 - Test fixtures across the repo use the `testing` exports
 
 ---
@@ -272,8 +269,8 @@ db = make_test_governance_db(
 ## Test
 
 ```powershell
-cd <lane root>
-.\.venv\Scripts\python.exe -m pytest Gepetto\MK\governance\tests -v
+cd <LaneRoot>
+.\.venv\Scripts\python.exe -m pytest os_organism\MK\governance\tests -v
 ```
 
 Tests marked `tier_b` run only at T3; T1/T2 plans deselect them.

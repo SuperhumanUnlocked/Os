@@ -1,8 +1,7 @@
 # EC Profiles — Fact Sheet
 
-**Component:** `Gepetto.EC.Profiles`
-**Path:** `Gepetto/EC/profiles/`
-**Describes Code Version:** `9dbfc405` · **Last Updated:** 2026-10-17
+**Component:** `os_organism.EC.profiles`
+**Path:** `os_organism/EC/profiles/`
 
 ---
 
@@ -15,7 +14,7 @@ desired profile releases onto the devices that serve them. Four files.
 |------|------|
 | `contracts.py` | The vocabulary the seam speaks. Dependency-free by design: no Registry import, no `persistence` import, no I/O |
 | `reconcile.py` | The one reconciler, the `make_reconcile_hook` factory and the service entry `reconcile_client_bundle` |
-| `__main__.py` | `python -m Gepetto.EC.profiles [--db <path>] reconcile --all\|--client <id>` |
+| `__main__.py` | `python -m os_organism.EC.profiles [--db <path>] reconcile --all\|--client <id>` |
 | `tests/` | The ORACLE of the `ec_profiles.desired_release_convergence` Family |
 
 The Registry is the authority for what a profile *is* and must be able to
@@ -112,7 +111,7 @@ of it.
 two-step write path. Nothing is generated, nothing is deployed, and no device
 can diverge while it stands — which is also why **redeploy stays blocked**
 until the row is finished. As a precondition failure, one such row would make
-the next `gepetto start` exit 3 and spawn nothing.
+the next `os start` exit 3 and spawn nothing.
 
 All five provisionable fields are per-**host** operator decisions, not facts
 about a model: the port is deployment convention that no manifest owns, the KV
@@ -270,11 +269,11 @@ implies, so neither belongs there.
 
 **Service entry — `reconcile_client_bundle`.** The one thing a caller outside
 this package needs (the Router's profile route uses it), re-exported from
-`Gepetto.EC.profiles` so a consumer imports the PACKAGE and never a module
+`os_organism.EC.profiles` so a consumer imports the PACKAGE and never a module
 inside it.
 
 ```python
-from Gepetto.EC.profiles import reconcile_client_bundle, BundleRefusal
+from os_organism.EC.profiles import reconcile_client_bundle, BundleRefusal
 
 outcome = reconcile_client_bundle(
     db_path=<path>, client_id="internal_2", deploy=<port or None>,
@@ -316,7 +315,7 @@ never do is make a successful write look failed.
 composition that built it, so a long-running writer must see a binding file the
 operator edited since startup.
 
-**Operator / campaign.** `python -m Gepetto.EC.profiles reconcile --all` is a
+**Operator / campaign.** `python -m os_organism.EC.profiles reconcile --all` is a
 module entry point rather than a function the campaign imports, because the
 bootstrap campaign must hold no `RegistryStore`, no binding and no deploy code
 — and a subprocess boundary is the only way to guarantee that. The exit classes
@@ -331,8 +330,8 @@ package owes it is the exit classes above and a `--json` document that stays
 parseable.
 
 ```
-python -m Gepetto.EC.profiles [--db <path>] reconcile --all [--json]   # --allow-dev-root: accepted, no effect
-python -m Gepetto.EC.profiles [--db <path>] reconcile --client internal_2
+python -m os_organism.EC.profiles [--db <path>] reconcile --all [--json]   # --allow-dev-root: accepted, no effect
+python -m os_organism.EC.profiles [--db <path>] reconcile --client internal_2
 ```
 
 `--db` (default: the state root's Registry) is a top-level option and comes
@@ -353,13 +352,13 @@ write still commits; converge later with `reconcile --all`.
 ## Catalog registration
 
 `ec_profiles.desired_release_convergence`, owner `EC.Profiles`, prefix trigger
-`Gepetto/EC/profiles/**`, module-root ORACLE `pytest:Gepetto/EC/profiles`; the
+`os_organism/EC/profiles/**`, module-root ORACLE `pytest:os_organism/EC/profiles`; the
 owner boundary is **`complete=True`**, with the two-directional partition
 measured by DevInfra's owner-completeness check (a gate property, so it has no
 product proof id).
 
 WIRING members (outside the prefix, as a WIRING member must be), declared in
-`<gepetto.devinfraRoot>/gepetto_devinfra/quality/catalog_capabilities.py`:
+`<gepetto.devinfraRoot>/os_devinfra/quality/catalog_capabilities.py`:
 
 - `EC/bootstrap/tests/test_campaign_reconcile.py::TestIsolation` — the campaign
   holds no Registry, binding or deploy code;
@@ -405,7 +404,7 @@ Tests of this package are in turn WIRING members of three other Families:
 ## Tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest Gepetto/EC/profiles -v --basetemp=D:\Temp\pytest-manual
+.\.venv\Scripts\python.exe -m pytest os_organism/EC/profiles -v --basetemp=<scratch-dir>
 ```
 
 The deploy port and the root predicate are **injected**, so every branch of the
