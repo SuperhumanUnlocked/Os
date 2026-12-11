@@ -141,7 +141,7 @@ proves nothing about the Epoptis Observer, which has its own lock and its own pr
 
 | File | Role |
 |---|---|
-| `Cargo.toml` | Package `gepetto-rust-seed` 0.0.0, edition 2024, `rust-version = "1.100"`, `publish = false`; exactly the 27 direct crates. Features: each crate's defaults; the 14 crates shared with the Observer additionally carry the Observer's declared features; `rusqlite` additionally `bundled`. No `full`. |
+| `Cargo.toml` | Package `os-rust-seed` 0.0.0, edition 2024, `rust-version = "1.100"`, `publish = false`; exactly the 27 direct crates. Features: each crate's defaults; the 14 crates shared with the Observer additionally carry the Observer's declared features; `rusqlite` additionally `bundled`. No `full`. |
 | `Cargo.lock` | The seed's own complete lock (lockfile version 4), all platforms. Not shared with the Observer or any other project. |
 | `rust-toolchain.toml` | Byte-identical to the Observer's: toolchain 1.100.0, equal to `tool-pins.toml` `[toolchain]`. |
 | `src/lib.rs` | One doc comment stating the purpose; no code. |
