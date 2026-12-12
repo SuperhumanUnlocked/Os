@@ -20,10 +20,10 @@ proves the wrapper contract: resolve, check, exec, return the child exit.
 The MCP adapter supplies a real, non-productive exec target for passthrough.
 
 **One address per entry (BL-205).** The start logic lives in the
-release-level entries `bin/os.cmd` and `bin/os-mcp.cmd`. A release that
-predates the entries is reached through `<ProdRoot>\\gepetto.cmd`
-(tools/release), not through this tree. A synthetic
-root carries both entries (`_install_entries`).
+release-level entries `bin/os.cmd` and `bin/os-mcp.cmd`. The legacy
+forwarder `<ProdRoot>\\gepetto.cmd`, which reached a release that predates
+the entries, is retired (BL-205 WO-R-1): the release tools serve no such
+release. A synthetic root carries both entries (`_install_entries`).
 """
 
 from __future__ import annotations

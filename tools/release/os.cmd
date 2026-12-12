@@ -8,8 +8,8 @@ rem Installed by tools\release\materialize.ps1 beside releases\ and current\
 rem when absent (-ForceForwarder refreshes it), and checked by the release
 rem flow against its own pin instance\os.cmd.sha256. It names no release and
 rem no package: it calls only the release-level entries of the release
-rem `current` names. <ProdRoot>\gepetto.cmd stays installed and pinned beside
-rem it, the way back to a release that carries no release-level entries.
+rem `current` names. The legacy forwarder <ProdRoot>\gepetto.cmd is retired
+rem (BL-205 WO-R-1): the release tools serve no release without these entries.
 rem
 rem It decides exactly three things and nothing else:
 rem   * the instance directory: <ProdRoot>\instance, from this file's own
@@ -32,7 +32,7 @@ rem nothing on it, on any path. Exit codes are the callee's, unchanged.
 rem A target that does not exist -- `current` missing, dangling or without
 rem the file -- is refused before anything runs: exit 2, one line on stderr
 rem naming the target and the ProdRoot. There is no fallback to another
-rem entry: a release without bin\os.cmd is reached through gepetto.cmd.
+rem entry: a release without bin\os.cmd is not reached at all.
 rem No path continues after a launch.
 rem ---------------------------------------------------------------------------
 
