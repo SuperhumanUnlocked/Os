@@ -212,8 +212,10 @@ class WorldState:
     lock_currency: WorldCheck
     environment: WorldCheck
     interpreter_conformity: WorldCheck
-    # How the environment was made, as evidenced on disk. None
-    # when no origin was classified: an absent world root, or the null observer.
+    # How the environment was made, as evidenced on disk. An absent world
+    # root is an origin of kind `unknown` saying so (F205-30: the Observer's
+    # collector requires the object). None only from the null observer, which
+    # runs in the offline suite and never feeds a collector.
     environment_origin: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -1117,11 +1119,12 @@ class UvWorldObserver:
         python = venv_python(venv_dir)
 
         if not world_root.is_dir():
+            reason = f"project root does not exist: {world_root}"
             absent = lambda check: WorldCheck(  # noqa: E731 - three identical degradations, one shape
                 check,
                 UNKNOWN,
                 STATUS_SOURCE_UNAVAILABLE,
-                f"project root does not exist: {world_root}",
+                reason,
             )
             return WorldState(
                 world_id=world_id,
@@ -1134,6 +1137,8 @@ class UvWorldObserver:
                 lock_currency=absent(CHECK_LOCK_CURRENCY),
                 environment=absent(CHECK_ENVIRONMENT),
                 interpreter_conformity=absent(CHECK_INTERPRETER),
+                # Nothing on disk to classify: unknown, and why (F205-30).
+                environment_origin=EnvironmentOrigin(ORIGIN_UNKNOWN, (), reason).to_dict(),
             )
 
         origin = classify_origin(self.origin_root if self.origin_root is not None else world_root, world_root)

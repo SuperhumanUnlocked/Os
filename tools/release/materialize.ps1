@@ -57,9 +57,11 @@
     to the tag.
 
 .PARAMETER ForceForwarder
-    Replaces an existing <ProdRoot>\gepetto.cmd and <ProdRoot>\os.cmd with
-    this materializer's templates. Without it an existing forwarder is never
-    touched; an absent one is installed.
+    Replaces an existing <ProdRoot>\os.cmd with this materializer's template.
+    Without it an existing forwarder is never touched; an absent one is
+    installed. A legacy <ProdRoot>\gepetto.cmd is neither installed nor
+    touched (BL-205 WO-R-1: retired; the release flow checks it against its
+    pin while it is there).
 
 .PARAMETER NoSeal
     Skips step 8. For tests only, and refused outside -Rehearsal: a release
@@ -321,12 +323,11 @@ function Unprotect-ReleaseRoot([string]$ReleaseDir) {
 # --------------------------------------------------------------------------- #
 
 function Install-Forwarder([string]$ProdRootDir, [string]$Name, [bool]$Force) {
-    <# <ProdRoot>\<Name>, a stable production entry, byte for byte from
-       tools\release\<Name>: gepetto.cmd (the way back to a release without
-       release-level entries) and os.cmd (BL-205: only the release-level
-       entries of `current`). Neither names a release, so an existing one is
-       kept unless -ForceForwarder asks for this template; the write is atomic
-       either way. Each is checked against its own pin by the release flow. #>
+    <# <ProdRoot>\<Name>, the stable production entry, byte for byte from
+       tools\release\<Name>: $PROD_FORWARDER (BL-205: only the release-level
+       entries of `current`). It names no release, so an existing one is kept
+       unless -ForceForwarder asks for this template; the write is atomic
+       either way. The release flow checks it against its own pin. #>
     $template = Join-Path $PSScriptRoot $Name
     if (-not (Test-Path -LiteralPath $template -PathType Leaf)) { throw "the forwarder template is missing: $template" }
     $target = Join-Path $ProdRootDir $Name
@@ -574,7 +575,10 @@ try {
 
     # -- step 9 ----------------------------------------------------------------
     $script:CurrentStep = '9 (forwarder)'
-    foreach ($forwarderName in $FORWARDER_NAMES) { Install-Forwarder $prodFull $forwarderName ([bool]$ForceForwarder) }
+    # The install set: only the forwarder this release is reached through
+    # (this tree ships $RELEASE_ENTRY at its root); the retired gepetto.cmd is never
+    # installed, and one already there is left as found.
+    Install-Forwarder $prodFull $PROD_FORWARDER ([bool]$ForceForwarder)
 
     $script:CurrentStep = '9 (report)'
     $kind = if ($Rehearsal) { 'rehearsal release' } else { 'release' }

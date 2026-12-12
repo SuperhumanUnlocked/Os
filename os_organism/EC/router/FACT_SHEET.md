@@ -805,7 +805,7 @@ full run; T1/T2 plans deselect them. A manual run like the one above includes th
 
 | Instance | Entry | Code · config · state | Router port |
 |---|---|---|---|
-| **Production** | `<ProdRoot>\os.cmd start` (forwarder → `current\bin\os.cmd`; a release without `bin\os.cmd`: `<ProdRoot>\gepetto.cmd`) | release `<ProdRoot>\current` · `<ProdRoot>\instance\runtime.local.json` · `<StateRoot>` | 8000 |
+| **Production** | `<ProdRoot>\os.cmd start` (forwarder → `current\bin\os.cmd`) | release `<ProdRoot>\current` · `<ProdRoot>\instance\runtime.local.json` · `<StateRoot>` | 8000 |
 | **Dev lane** | `<LaneRoot>\bin\os.cmd start` | the worktree · `<LaneRoot>\os_organism\config\runtime.local.json` · `<LaneRoot>\os_organism\var\data` | Lane 1 18000, Lane 2 28000 |
 
 Production is never started from a worktree: a lane's wrapper starts that lane's stack on its

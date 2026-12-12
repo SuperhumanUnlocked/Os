@@ -136,7 +136,7 @@ Caddy is started, stopped and supervised as part of the MainHost lifecycle — n
 <LaneRoot>\bin\os.cmd start      # a dev lane, on its own ports
 ```
 
-`os.cmd` forwards to `python -m os_organism.EC.bootstrap` (a release without `bin\os.cmd`: `<ProdRoot>\gepetto.cmd start`). The Bootstrap campaign loads the typed runtime configuration (`runtime.json` → `runtime.local.json` → registered `OS_ORGANISM_*` ENV), exports exactly the `facts._CADDY_ENV` set from it, and spawns `paths.caddy_bin` with `paths.caddyfile`. Only this path carries the lifecycle guarantees (single owner, port checks, health probes, clean stop).
+`os.cmd` forwards to `python -m os_organism.EC.bootstrap`. The Bootstrap campaign loads the typed runtime configuration (`runtime.json` → `runtime.local.json` → registered `OS_ORGANISM_*` ENV), exports exactly the `facts._CADDY_ENV` set from it, and spawns `paths.caddy_bin` with `paths.caddyfile`. Only this path carries the lifecycle guarantees (single owner, port checks, health probes, clean stop).
 
 ### Loopback only — why
 

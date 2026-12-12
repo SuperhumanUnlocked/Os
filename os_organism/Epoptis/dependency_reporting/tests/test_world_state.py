@@ -315,6 +315,22 @@ def fake_uv(monkeypatch):
     return calls
 
 
+def test_an_absent_world_root_states_an_unknown_origin_the_collector_can_read(tmp_path):
+    """F205-30: the Observer's collector reads `world_state.environment_origin`
+    as a required object (kind dev-checkout | materialized-release | unknown,
+    projection_flags, reason, evidence; `report.rs` EnvironmentOrigin). A null
+    there for one absent world root rejected the environment's whole report.
+    The absent root is an origin of kind `unknown` that says why, with no
+    projection flags; its three checks stay unknown."""
+    missing = tmp_path / "not-there"
+    state = w.UvWorldObserver(origin_root=tmp_path).observe("fixture", missing).to_dict()
+    origin = state["environment_origin"]
+    assert origin == {"kind": w.ORIGIN_UNKNOWN, "projection_flags": [],
+                      "reason": f"project root does not exist: {missing}", "evidence": {}}
+    assert state["world_root_exists"] is False
+    assert {state[c]["verdict"] for c in ("lock_currency", "environment", "interpreter_conformity")} == {w.UNKNOWN}
+
+
 class TestOriginClassification:
     """Which evidence selects which projection — and what evidence cannot."""
 

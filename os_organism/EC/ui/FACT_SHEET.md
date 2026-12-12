@@ -655,9 +655,9 @@ installer; the operator makes it once by hand. EX does not create shortcuts.
 - **Taskbar pin.** Windows does not pin a `.cmd` target. To pin, use
   `%SystemRoot%\System32\cmd.exe /c ""<ProdRoot>\os.cmd" start"` as
   the Target, with the same icon.
-- **Back on a release without `bin\os.cmd`.** After a way back to such a
-  release, `<ProdRoot>\os.cmd` refuses (exit 2); point the Target at
-  `<ProdRoot>\gepetto.cmd` until a release with `bin\os.cmd` is current again.
+- **A release without `bin\os.cmd`.** `<ProdRoot>\os.cmd` refuses one
+  (exit 2); the release tooling serves no such release since the retirement
+  of `<ProdRoot>\gepetto.cmd` (BL-205 WO-R-1), so there is no other Target.
 
 ## 16. Epoptis Observer view (BL-192 AP-7)
 

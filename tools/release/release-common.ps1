@@ -73,20 +73,31 @@ $OBSERVER_NOT_RUNNING = 4
 # (generation-frozen\), cut-over (cutover-*.json) and thaw (thaw-*.json) records.
 $RECEIPT_DIR = 'release-ops'
 $SIDECARS = @('-wal', '-shm', '-journal')
-# The production forwarders beside releases\ (materialize step 9), each with
-# its own pin instance\<name>.sha256 (BL-205): gepetto.cmd reaches a release's
-# Gepetto\bin wrappers, os.cmd only its release-level entries. A release is
-# reached through os.cmd exactly when its verified listing names
-# $RELEASE_ENTRY (Get-ForwarderName).
+# The production forwarder beside releases\ (BL-205): $PROD_FORWARDER reaches only
+# the release-level entries of `current`, and these tools serve exactly the
+# releases whose verified listing names $RELEASE_ENTRY (Get-ForwarderName).
+# It is the one forwarder materialize step 9 installs and the one the release
+# flow requires. $FORWARDER_NAMES is the integrity set: every forwarder name
+# a ProdRoot can hold, the retired gepetto.cmd (which reached a release's
+# Gepetto\bin wrappers) included. Each one installed must match its own pin
+# instance\<name>.sha256; one without its pin, or a pin without its
+# forwarder, is a refusal. A legacy gepetto.cmd is never installed again.
+$PROD_FORWARDER = 'os.cmd'
 $FORWARDER_NAMES = @('gepetto.cmd', 'os.cmd')
 $RELEASE_ENTRY = 'bin/os.cmd'
 # Real command lines: start_tunnel.cmd runs `tunnel-client.exe run --mcp.command
 # "command=<ProdRoot>/tools/OpenAITunnelclient/start_chatgpt_mcp.cmd"`; MCP
-# clients run `<ProdRoot>\gepetto.cmd mcp` (ends in gepetto-mcp.cmd) or
-# `<ProdRoot>\os.cmd mcp` (ends in bin\os-mcp.cmd), then
+# clients run `<ProdRoot>\os.cmd mcp` (ends in bin\os-mcp.cmd; before BL-205
+# `<ProdRoot>\gepetto.cmd mcp`, ending in gepetto-mcp.cmd), then
 # `python -m ...file_service.adapters.mcp_adapter` on <ProdRoot>\current\.venv.
 # The os names are anchored: a path separator, a quote, a blank or the start
 # of the line before them, so `chaos-mcp.cmd` or `pos.cmd mcp` is no adapter.
+# The legacy shapes `gepetto-mcp` and `gepetto.cmd mcp` stay on purpose after
+# the forwarder's retirement (BL-205 WO-R-1): real processes still carry them
+# -- a v1-layout release (v1.12.0, the way back until a later release retires
+# it), a dev worktree not yet converted, an MCP client whose configuration
+# still names <ProdRoot>\gepetto.cmd. Dropping one would let such an adapter
+# pass the writer fence unseen.
 $TUNNEL_PATTERN = 'tunnel-client|start_chatgpt_mcp'
 $ADAPTER_PATTERN = 'adapters\.mcp_adapter|gepetto-mcp|gepetto\.cmd"?\s+"?mcp\b|(?<![^\\/"\s])os-mcp\.cmd\b|(?<![^\\/"\s])os\.cmd"?\s+"?mcp\b'
 # A uv venv's python.exe launches the base interpreter, so the image path says
@@ -98,6 +109,9 @@ $TUNNEL_IMAGE = '^tunnel-client\.exe$'
 # <root>\tools\OpenAITunnelclient\, <root>\gepetto[-mcp].cmd, a release's
 # <root>\bin\os[-mcp].cmd and the forwarder <root>\os.cmd (slashes folded).
 # The root is the shortest prefix, so ...\current\bin\os.cmd names ...\current.
+# The legacy shapes (Gepetto\bin\, gepetto[-mcp].cmd) stay on purpose: they
+# only prove a process to belong to another root; without them a foreign
+# v1-layout process could not be cleared and would block as a writer.
 $ROOT_PATTERN = '(?i)(?<![A-Za-z0-9])(?<root>[A-Za-z]:\\(?:[^"\\:*?<>|\r\n]+\\)*?)(?:\.venv\\|Gepetto\\bin\\|tools\\OpenAITunnelclient\\|gepetto(?:-mcp)?\.cmd\b|bin\\os(?:-mcp)?\.cmd\b|os\.cmd\b)'
 $ANCESTRY_DEPTH = 32
 # Win32 codes in an IOException's HResult (0x8007xxxx): sharing / lock violation.
@@ -278,12 +292,14 @@ function Get-ReleaseIntegrityProblem(
 
 function Get-ForwarderName([string]$ReleaseDir, $Manifest = $null) {
     <# The production forwarder that reaches the release $ReleaseDir (BL-205):
-       'os.cmd' when its verified listing -- release.files.sha256, whose
-       sha256 is the manifest's tree_digest -- names $RELEASE_ENTRY, else
-       'gepetto.cmd'. Decided from the listing, never by trying a forwarder.
-       $Manifest is the release's manifest when the caller already read it
-       (Read-ReleaseManifest); a listing that is missing or does not match
-       tree_digest is a refusal. #>
+       $PROD_FORWARDER when its verified listing -- release.files.sha256, whose
+       sha256 is the manifest's tree_digest -- names $RELEASE_ENTRY. A
+       release without it was reached only through the retired gepetto.cmd
+       (WO-R-1): no forwarder these tools serve reaches it, and that is a
+       refusal, never a fallback. Decided from the listing, never by trying a
+       forwarder. $Manifest is the release's manifest when the caller already
+       read it (Read-ReleaseManifest); a listing that is missing or does not
+       match tree_digest is a refusal. #>
     if ($null -eq $Manifest) { $Manifest = Read-ReleaseManifest $ReleaseDir }
     $filesPath = Join-Path $ReleaseDir $FILES_NAME
     if (-not (Test-Path -LiteralPath $filesPath -PathType Leaf)) {
@@ -293,8 +309,9 @@ function Get-ForwarderName([string]$ReleaseDir, $Manifest = $null) {
         Stop-Refused "${ReleaseDir}\${FILES_NAME}: does not match tree_digest; the forwarder of that release cannot be chosen"
     }
     $listing = [System.IO.File]::ReadAllText($filesPath, $script:UTF8)
-    if ($listing -cmatch "(?m)^[0-9a-f]{64}  $([regex]::Escape($RELEASE_ENTRY))$") { return 'os.cmd' }
-    return 'gepetto.cmd'
+    if ($listing -cmatch "(?m)^[0-9a-f]{64}  $([regex]::Escape($RELEASE_ENTRY))$") { return $PROD_FORWARDER }
+    Stop-Refused ("${ReleaseDir}: its verified listing names no $RELEASE_ENTRY; such a release was reached only " +
+        "through the retired forwarder gepetto.cmd, and no forwarder these release tools serve reaches it")
 }
 
 function Write-DurableFile([string]$Path, [string]$Text, [switch]$Replace) {
@@ -1369,7 +1386,7 @@ function Get-RunningWriters([string]$ProdRootFull) {
 }
 
 # The process kinds that can reach a root: interpreter (python*), shell
-# (pwsh, powershell, cmd: the gepetto.cmd forwarders), Caddy, the Epoptis
+# (pwsh, powershell, cmd: the forwarders), Caddy, the Epoptis
 # Observer, the tunnel client, MCP clients (Claude, and node, which runs the
 # Claude Desktop MCP servers setup.ps1 installs Node.js for) and ssh (the
 # device deploy). Matched on the image name, case ignored.
@@ -3642,28 +3659,29 @@ function Assert-CutoverPreconditions([string]$ProdRootFull, [string]$Id, [switch
 }
 
 function Write-StartHint([string]$ProdRootFull) {
-    <# Both ways, never a bare `start`: a v1.0.x start executes a planned
-       snapshot/seed restore unattended, and only `start --release` refuses
-       one. Which kind `current` is stays the operator's reading. The module
-       is the layout package of the release `current` names (BL-205); one
-       that cannot be read is named as such, never guessed. The entry is the
-       forwarder valid for that release (Get-ForwarderName) when it is
-       installed, else that release's own entry behind `current`. #>
+    <# `start --release`, never a bare `start`: only `start --release`
+       refuses a planned snapshot/seed restore instead of running it
+       unattended. The entry is $PROD_FORWARDER when the release `current` names
+       carries $RELEASE_ENTRY (Get-ForwarderName) and the forwarder is
+       installed, else that release's own entry behind `current`. A release
+       without it (one that predates BL-205, reached only through the retired
+       gepetto.cmd) gets no start line: these tools name no entry for it,
+       and neither does a `current` that cannot be read. #>
     $currentDir = $null
-    $package = try {
+    $entry = $null
+    $why = 'current cannot be read'
+    try {
         $currentDir = Join-Path (Join-Path $ProdRootFull 'releases') (Get-ReleaseJunction $ProdRootFull 'current')
-        (Get-ReleaseLayout $currentDir).package
-    } catch { '<package of current>' }
-    $name = try { if ($currentDir) { Get-ForwarderName $currentDir } else { 'gepetto.cmd' } } catch { 'gepetto.cmd' }
-    $forwarder = Join-Path $ProdRootFull $name
-    $entry = if (Test-Path -LiteralPath $forwarder -PathType Leaf) { $forwarder } elseif ($name -ceq 'os.cmd') {
-        Join-Path $ProdRootFull 'current\bin\os.cmd'
-    } else {
-        Join-Path $ProdRootFull 'current\Gepetto\bin\gepetto.cmd'
+        $forwarder = Join-Path $ProdRootFull (Get-ForwarderName $currentDir)
+        $entry = if (Test-Path -LiteralPath $forwarder -PathType Leaf) { $forwarder } else { Join-Path $ProdRootFull 'current\bin\os.cmd' }
+    } catch { $why = $_.Exception.Message }
+    $wayBack = "  way back: switch-back.ps1 of the newest release on disk with -ProdRoot `"$ProdRootFull`", then a start as above (tools\release\README.md, activate, switch-back, resume)"
+    if (-not $entry) {
+        Write-Host "next (services are NOT started by this tool): no start is named ($why)"
+        Write-Host $wayBack
+        return
     }
     Write-Host 'next (services are NOT started by this tool), from a directory outside every worktree:'
-    Write-Host "  a release that ships start --release:  `"$entry`" start --release"
-    Write-Host "  a v1.0.x release (no --release):       first & `$GP -m $package.persistence preflight --dry-run (that release's operator shell);"
-    Write-Host "                                         a planned restore -> attended & `$GP -m $package.persistence recover --db <db>; then `"$entry`" start"
-    Write-Host "  way back: switch-back.ps1 of the newest release on disk with -ProdRoot `"$ProdRootFull`", then a start as above (tools\release\README.md, activate, switch-back, resume)"
+    Write-Host "  `"$entry`" start --release"
+    Write-Host $wayBack
 }
