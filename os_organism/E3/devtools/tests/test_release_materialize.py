@@ -174,33 +174,37 @@ class TestHappyPath:
     # -- step 9: the forwarder (WO-3-C2) -----------------------------------------
 
     @pytest.mark.tier_b
-    @pytest.mark.parametrize("name", ["gepetto.cmd", "os.cmd"])
-    def test_the_forwarder_is_installed_beside_releases(self, released, name):
-        assert (released.prod / name).read_bytes() == (TOOLS / name).read_bytes()
-        assert f"[9] forwarder installed: {released.prod / name}" in released.result.stdout
+    def test_the_forwarder_is_installed_beside_releases(self, released):
+        """The install set is os.cmd alone (BL-205 WO-R-1): the retired
+        gepetto.cmd is never installed, not even into an empty ProdRoot."""
+        assert (released.prod / "os.cmd").read_bytes() == (TOOLS / "os.cmd").read_bytes()
+        assert f"[9] forwarder installed: {released.prod / 'os.cmd'}" in released.result.stdout
+        assert not (released.prod / "gepetto.cmd").exists()
 
     @pytest.mark.tier_b
-    @pytest.mark.parametrize("kept_name,absent_name", [("gepetto.cmd", "os.cmd"), ("os.cmd", "gepetto.cmd")])
-    def test_an_existing_forwarder_is_kept_unless_forced(self, tmp_path, kept_name, absent_name):
-        """Each forwarder on its own (BL-205): an existing one is kept while the
-        absent one is installed in the same run; -ForceForwarder replaces both."""
+    def test_an_existing_forwarder_is_kept_unless_forced(self, tmp_path):
+        """An existing os.cmd is kept; -ForceForwarder replaces it. A legacy
+        gepetto.cmd a ProdRoot still holds is left exactly as found either
+        way (BL-205 WO-R-1): neither installed, replaced nor removed."""
         repo = build_repo(tmp_path)
         prod = tmp_path / "prod"
-        forwarder = prod / kept_name
-        _write(forwarder, b"@echo off\r\nrem the operator's own\r\n")
+        forwarder, legacy = prod / "os.cmd", prod / "gepetto.cmd"
+        own, legacy_bytes = b"@echo off\r\nrem the operator's own\r\n", b"@echo off\r\nrem the retired forwarder\r\n"
+        _write(forwarder, own)
+        _write(legacy, legacy_bytes)
         kept = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod),
                            "-Rehearsal", "-ReleaseId", "r-keep", "-NoSeal")
         assert kept.returncode == EXIT_OK, kept.stdout + kept.stderr
-        assert forwarder.read_bytes() == b"@echo off\r\nrem the operator's own\r\n"
+        assert forwarder.read_bytes() == own
         assert f"[9] forwarder kept: {forwarder}" in kept.stdout and "-ForceForwarder replaces it" in kept.stdout
-        assert (prod / absent_name).read_bytes() == (TOOLS / absent_name).read_bytes()
-        assert f"[9] forwarder installed: {prod / absent_name}" in kept.stdout
         forced = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod),
                              "-Rehearsal", "-ReleaseId", "r-force", "-NoSeal", "-ForceForwarder")
         assert forced.returncode == EXIT_OK, forced.stdout + forced.stderr
-        for name in (kept_name, absent_name):
-            assert (prod / name).read_bytes() == (TOOLS / name).read_bytes()
-            assert f"[9] forwarder replaced: {prod / name}" in forced.stdout
+        assert forwarder.read_bytes() == (TOOLS / "os.cmd").read_bytes()
+        assert f"[9] forwarder replaced: {forwarder}" in forced.stdout
+        for result in (kept, forced):
+            assert "gepetto.cmd" not in result.stdout
+        assert legacy.read_bytes() == legacy_bytes
         assert not list(prod.glob("*.cmd.*.tmp"))
 
     @pytest.mark.tier_b

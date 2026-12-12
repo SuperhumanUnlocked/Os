@@ -16,8 +16,8 @@ Start the managed MainHost services **once**, deterministically, with
 every outcome classified. This package is START campaign machinery. Operator
 lifecycle verbs `start|status|stop|restart` are owned by
 `os_organism.EC.mainhost_lifecycle` and exposed through `os.cmd` (operator address
-`<ProdRoot>\os.cmd`; `<ProdRoot>\gepetto.cmd` remains as the way back
-to a release without `bin\os.cmd`).
+`<ProdRoot>\os.cmd`; the legacy `<ProdRoot>\gepetto.cmd`, which reached a
+release without `bin\os.cmd`, is retired: BL-205 WO-R-1).
 
 **Managed scope** is exactly six services: the five Workbench services
 `access`, `router`, `workerbee`, `m2`, `caddy`, and the optional Epoptis
@@ -52,7 +52,6 @@ Consequences an agent must not "improve":
 | `<repo>\bin\os.cmd` | `-m os_organism.EC.bootstrap` (lifecycle CLI) | release-level entry: holds the start logic and names the release's values literally; owned by this module; verbs owned by MainHost lifecycle |
 | `<repo>\bin\os-mcp.cmd` | `-m os_organism.EC.file_service.adapters.mcp_adapter` | release-level entry; S1 Access (adapter); shares the wrapper shape |
 | `<ProdRoot>\os.cmd` | forwarder into `<ProdRoot>\current\bin\os[-mcp].cmd` (argument contract below); a missing target is exit 2, no fallback | release tooling (`tools/release/os.cmd`). The first copy is placed and pinned by the operator (`tools/release/README.md`, *Operator pin of `os.cmd`*); after that `materialize.ps1` installs it only when absent and keeps it otherwise |
-| `<ProdRoot>\gepetto.cmd` | forwarder for a current release that has no `bin\os.cmd` (the way back to such a release); same verbs | release tooling (`tools/release/gepetto.cmd`) |
 
 There are no package-level entries under `os_organism/`; a caller may name itself in
 `OS_ENTRY_NAME` so a refusal reads as the entry the operator typed (the variable is read once
@@ -75,9 +74,9 @@ ProdRoot layout. It decides exactly two things:
   - every other first argument (including an unbalanced `"mcp`) →
     `current\bin\os.cmd` with the whole line as typed.
 
-  The release flow picks the forwarder of a release from its verified listing
-  (`bin/os.cmd` listed → `os.cmd`, else `gepetto.cmd`), never by trial
-  (`tools/release/README.md`).
+  The release flow reads from each release's verified listing whether it
+  carries `bin/os.cmd` (reached through `os.cmd`) and refuses one that does
+  not, never by trial (`tools/release/README.md`).
 
   Neither path uses `call` (it would double carets and expand percent signs
   twice); control passes to the release entry, whose exit code is the
@@ -1089,5 +1088,5 @@ preflight inside apply, pane label, the `lane-provision` forwarder) and `os_orga
 invoked as subprocesses, never imported.
 
 **Used by:** `bin/os.cmd` — the operator entry, reached in production through
-`<ProdRoot>\os.cmd` (a release without `bin\os.cmd`: `<ProdRoot>\gepetto.cmd`). The operator-facing
+`<ProdRoot>\os.cmd`. The operator-facing
 start contract is this sheet (§2) together with `tools/release/README.md` (Golden Path entries).

@@ -209,8 +209,8 @@ def entry_files() -> dict[str, str | bytes]:
 
 
 # The package-level pass-throughs of a release that predates the rename
-# (BL-205 O-1): `Gepetto\bin\gepetto[-mcp].cmd`, the targets of the way-back
-# forwarder `<ProdRoot>\gepetto.cmd` (tools/release/gepetto.cmd, E4). Their
+# (BL-205 O-1): `Gepetto\bin\gepetto[-mcp].cmd`, which the retired forwarder
+# `<ProdRoot>\gepetto.cmd` reached (WO-R-1: no longer installed). Their
 # working lines are those of the last tree that carried them (a4bafac7): each
 # hands every argument to the release-level entry `bin\os[-mcp].cmd` beside
 # the package, naming itself in OS_ENTRY_NAME.
@@ -226,13 +226,13 @@ set "OS_ENTRY_NAME={name}"
 set "GEPETTO_ENTRY=" & "%GEPETTO_ENTRY%" %*
 exit /b %ERRORLEVEL%
 """
-#: The v1-layout package directory of the way-back forwarder's targets.
+#: The v1-layout package directory of the pass-throughs.
 V1_WRAPPER_DIR = "Gepetto/bin"
 
 
 def v1_wrapper_files() -> dict[str, str | bytes]:
-    """The v1-layout pass-throughs `Gepetto/bin/gepetto[-mcp].cmd` (CRLF), for a
-    fixture release reached through the way-back forwarder `<ProdRoot>\\gepetto.cmd`."""
+    """The v1-layout pass-throughs `Gepetto/bin/gepetto[-mcp].cmd` (CRLF) of a
+    fixture release that models a tree predating the rename."""
     return {
         f"{V1_WRAPPER_DIR}/{name}.cmd":
             _V1_PASS_THROUGH.format(name=name, entry=entry).replace("\n", "\r\n").encode("ascii")
@@ -319,7 +319,7 @@ def build_repo(
 
     Carries a copy of every file in `tools/release` but `caddy.lock` (the
     materializer dot-sources `release-common.ps1` and installs the forwarder
-    template `gepetto.cmd`) and the capability file `CAPABILITY_FILE`, which
+    template `os.cmd`) and the capability file `CAPABILITY_FILE`, which
     only `capable=True` copies: its releases are then capable of store
     generations, else pre-generation. `lock` overrides fields of the fixture caddy.lock;
     `python_pin` replaces the `.python-version` copied from this repository;

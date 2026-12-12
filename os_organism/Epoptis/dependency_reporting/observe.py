@@ -542,8 +542,9 @@ def observe_row(
         # AP-4c non-interference guard is untouched by it and an offline suite
         # that stubs the adapters gets an offline answer here for free.
         # It expects what the environment axis expects: the
-        # observer's evidenced origin, or the same classification taken here
-        # when no observer classified one (the null observer, an absent root).
+        # observer's origin (for an absent root: `unknown`, F205-30), or the
+        # same classification taken here when no observer classified one (the
+        # null observer of the offline suite).
         recorded = world_state.environment_origin if world_state else None
         origin = (
             EnvironmentOrigin.from_dict(recorded)
