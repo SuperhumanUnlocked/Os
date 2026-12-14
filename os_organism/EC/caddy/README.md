@@ -1,215 +1,244 @@
 # Caddy — Os Local Edge
 
-**Component:** os_organism.EC.caddy
-**Phase:** 2.10.4
+**Component:** `os_organism.EC.caddy` — single-port reverse proxy for the Os Workbench: serves the UI
+as static files and forwards `/access/*`, `/router/*`, `/m2/*` to the backend services. Loopback only.
+
+| File | Owner |
+|---|---|
+| `Caddyfile` | repository (tracked); every value from ENV, no hardcoded path, port or IP |
+| `README.md` | repository (tracked), this document |
+| `runtime/` (`caddy.exe`, vendor `LICENSE`, vendor `README.md`) | the winget package payload, gitignored in full |
+
+The vendor payload is kept in `runtime/` because a winget portable install extracts the whole archive
+into its target directory and would overwrite tracked files sharing it. `runtime.json`
+`paths.caddy_bin` (`EC/caddy/runtime/caddy.exe`) and `paths.caddyfile` are the location contract;
+`setup.ps1` and the bootstrap derive their paths from them.
 
 ---
 
-## Overview
+## Version authority
 
-Caddy acts as a single-port reverse proxy for the Os Workbench, routing API requests to backend services and serving the UI as static files. All configuration values come from environment variables — no hardcoded paths, ports, or IPs.
+This document is **not** a version source. The pinned Caddy version and digests are owned by:
 
-## Required Environment Variables
+| Source | Holds | Used by |
+|---|---|---|
+| `os_organism/setup.ps1` `$CaddyPinnedVersion` | the version a dev checkout installs | `setup.ps1` (winget install when the binary is missing) |
+| `tools/release/caddy.lock` | `{version, url, zip_sha256, exe_sha256}` | `tools/release/materialize.ps1` step 6 (every release), `setup.ps1` byte check |
 
-All variables **must** be set before starting Caddy. The Bootstrap campaign (`os_organism.EC.bootstrap`) exports them from the typed configuration before spawning Caddy; `facts._CADDY_ENV` is the declared required set.
+The Epoptis dependency reporter reads both (`os_organism/Epoptis/dependency_reporting/dependency_manifest.yaml`,
+row `caddy`) and holds the vendor archive digest and signature provenance; it anchors no constraint
+on this README.
 
-| Variable | Example | Description |
-|----------|---------|-------------|
-| `OS_ORGANISM_CADDY_HOST` | `127.0.0.1` | Interface Caddy binds to (`bind` directive); fixed to `127.0.0.1` by the typed config |
-| `OS_ORGANISM_CADDY_PORT` | `8080` | Port Caddy listens on |
-| `OS_ORGANISM_UI_ROOT` | `<BundleRoot>\EC\ui` | **Absolute path** to UI static files (`paths.ui_root`) |
-| `OS_ORGANISM_ACCESS_HOST` | `127.0.0.1` | Access Service host |
-| `OS_ORGANISM_ACCESS_PORT` | `8100` | Access Service port |
-| `OS_ORGANISM_ROUTER_HOST` | `127.0.0.1` | Router vNext host; fixed to `127.0.0.1` by the typed config |
-| `OS_ORGANISM_ROUTER_PORT` | `8000` | Router vNext port |
-| `OS_ORGANISM_M2_HOST` | `127.0.0.1` | M2 Service host |
-| `OS_ORGANISM_M2_PORT` | `8200` | M2 Service port |
-
-**Rule:** `OS_ORGANISM_UI_ROOT` must be an absolute path. Caddy does not resolve relative paths.
-
-**Ports per instance.** The examples are the defaults of `config/runtime.json`, which production
-uses: Caddy 8080, Access 8100, Router 8000, M2 8200 (WorkerBee 8300, not behind Caddy) — set in
-`<ProdRoot>\instance\runtime.local.json`. Dev lanes override all five in
-`<LaneRoot>\os_organism\config\runtime.local.json`: Lane 1 18080/18100/18000/18200/18300, Lane 2
-28080/28100/28000/28200/28300. The campaign exports the executing instance's values; nothing in the
-Caddyfile names a port. Lane ports separate MainHost listeners only, never the shared model-host device.
-
----
-
-## Version Information
-
-- **Caddy Version:** v2.11.7
-- **Platform:** Windows amd64
-- **Acquisition:** winget, package `CaddyServer.Caddy` (portable zip)
-- **Upstream Artifact:** https://github.com/caddyserver/caddy/releases/download/v2.11.7/caddy_2.11.7_windows_amd64.zip
-- **Install Date:** 2026-10-30
-
-### Directory ownership
-
-```
-EC/caddy/
-├─ Caddyfile      repo-owned  (tracked)
-├─ README.md      repo-owned  (tracked)
-└─ runtime/       winget-owned (gitignored in full)
-   ├─ caddy.exe
-   ├─ LICENSE
-   └─ README.md   ← Caddy's own readme, not this one
-```
-
-The package payload is **not** repository content and lives entirely under `runtime/`.
-A winget portable install extracts the *whole* archive into its target directory, so
-sharing that directory with tracked files lets vendor members overwrite them — which
-is why the two are separated. `runtime.json` `paths.caddy_bin` is the location
-contract and the single source of truth; `setup.ps1` derives its paths from it.
-
-### Install / Upgrade
+Read the current pin:
 
 ```powershell
-winget install --id CaddyServer.Caddy --exact --version 2.11.7 --location <BundleRoot>\EC\caddy\runtime
-winget list    --id CaddyServer.Caddy --exact
-```
-
-`os_organism/setup.ps1` runs the same install when the binary is missing, pinned to the
-same version — **in a dev checkout** — and, whenever the binary is present, compares its SHA-256 with
-`exe_sha256` in `tools/release/caddy.lock` (and the lock's `version` with `$CaddyPinnedVersion`),
-warning on any difference or an unusable lock without repairing anything. Bumping the version means changing `$CaddyPinnedVersion` in `setup.ps1`,
-this section, and the Epoptis `caddy` row together.
-
-**A release carries its own Caddy.** `tools/release/materialize.ps1` (step 6) places the binary
-pinned by `tools/release/caddy.lock` (`version`, `zip_sha256`, `exe_sha256`; download cached under
-`<ProdRoot>\tools\cache\`) at `releases\<tag>\os_organism\EC\caddy\runtime\caddy.exe` (a release of the older layout: `Gepetto\` in place of
-`os_organism\`), verified, and records it in `release.json` `caddy {version, sha256}`. Production
-runs that copy from the sealed release (`<StateRoot>\log\bootstrap\panes\pane-caddy.ps1`:
-`releases\<tag>\os_organism\EC\caddy\runtime\caddy.exe run --config releases\<tag>\os_organism\EC\caddy\Caddyfile`);
-neither `setup.ps1` nor winget ever touches a release.
-
-### SHA256
-
-winget verifies the upstream archive hash on install:
-
-```
-0a1edc0b799512051c57071ce0e798d3f2cf67dc98171366f1d2b326072e3b06  caddy_2.11.7_windows_amd64.zip
-```
-
-Extracted binary (local observation, not vendor-published):
-
-```
-5f93a9bd555f3aac9d33af2756ba14b3519d8cca4ffd55256bdaeab444c9db2a  runtime\caddy.exe
-```
-
-```powershell
-certutil -hashfile runtime\caddy.exe SHA256
+cd <LaneRoot>
+Select-String -Path .\os_organism\setup.ps1 -Pattern '^\$CaddyPinnedVersion'
+Get-Content .\tools\release\caddy.lock -Raw | ConvertFrom-Json
 ```
 
 ---
 
-## URL Schema
+## Install / upgrade (dev checkout)
 
-| Browser URL | Backend Target | Description |
-|-------------|----------------|-------------|
-| `http://127.0.0.1:<CADDY_PORT>/` | Static Files | Workbench UI |
-| `http://127.0.0.1:<CADDY_PORT>/access/*` | `<ACCESS_HOST>:<ACCESS_PORT>` | Filesystem Governance (Access Service) |
-| `http://127.0.0.1:<CADDY_PORT>/router/*` | `<ROUTER_HOST>:<ROUTER_PORT>` | LLM Routing (Router vNext) |
-| `http://127.0.0.1:<CADDY_PORT>/m2/*` | `<M2_HOST>:<M2_PORT>` | Execution Routing + Governance (M2) |
+**Install a missing binary.** Run `setup.ps1`; when `caddy.exe` is absent it asks for approval and
+runs the winget install pinned to `$CaddyPinnedVersion`. Whenever the binary is present, it compares
+its SHA-256 with `caddy.lock` `exe_sha256` (and the lock's `version` with `$CaddyPinnedVersion`) and
+only warns on a difference or an unusable lock — it repairs nothing.
 
-### Examples (default ports)
+```powershell
+cd <LaneRoot>\os_organism
+pwsh -ExecutionPolicy Bypass -File .\setup.ps1
+```
 
-| Action | Browser Request | Backend Receives |
-|--------|-----------------|------------------|
-| Open UI | `/` | `index.html` from static files |
-| List Files | `/access/fs/list` | `/fs/list` (Access:8100) |
-| Health Check | `/access/health` | `/health` (Access:8100) |
-| List Models | `/router/api/models` | `/api/models` (Router:8000) |
+Manual equivalent (the version read from the provisioning pin, never typed from documentation):
 
-**Note:** `handle_path` strips the prefix before forwarding (e.g., `/access/health` → `/health`).
+```powershell
+cd <LaneRoot>
+$v = ((Select-String -Path .\os_organism\setup.ps1 -Pattern '^\$CaddyPinnedVersion\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value)
+winget install --id CaddyServer.Caddy --exact --version $v --location "<LaneRoot>\os_organism\EC\caddy\runtime"
+winget list --id CaddyServer.Caddy --exact
+```
+
+Verify the installed bytes against the release lock:
+
+```powershell
+cd <LaneRoot>
+$lock = Get-Content .\tools\release\caddy.lock -Raw | ConvertFrom-Json
+$exe  = ".\os_organism\EC\caddy\runtime\caddy.exe"
+& $exe version
+(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $lock.exe_sha256   # True = matches the lock
+```
+
+**Upgrade (version bump)** — change together, in one change set:
+
+1. `os_organism/setup.ps1` `$CaddyPinnedVersion`.
+2. `tools/release/caddy.lock`: all four keys (`version`, `url`, `zip_sha256`, `exe_sha256`);
+   `materialize.ps1` refuses any other key set.
+3. The Epoptis `caddy` row in `dependency_manifest.yaml` (archive digest, artifact name, provenance,
+   signature block).
+4. The version the `Caddyfile` header comment cites (admin-API note).
+
+Then reinstall in the lane with the commands above and verify the bytes. The byte check against
+`caddy.lock` (`version` and `exe_sha256` of the file at `paths.caddy_bin`) decides whether the
+upgrade took effect. `winget list` reports winget's package record, not the bytes at that path, so it
+never justifies a deletion on its own. Whether `winget install` replaces an existing portable payload
+in place is not established here.
+
+Only when the byte check still fails after the reinstall, clear the vendor payload, in this order:
+
+1. **Stop the affected dev instance** and confirm Caddy is stopped: `<LaneRoot>\bin\os.cmd stop`, then
+   `<LaneRoot>\bin\os.cmd status --service caddy` must report it STOPPED. Also confirm that no
+   hand-started Caddy runs from this payload (the path filter below; never select by image name,
+   because production and other lanes run `caddy.exe` on the same host).
+2. **Verify the exact payload directory:** it resolves to this lane's
+   `<LaneRoot>\os_organism\EC\caddy\runtime`, not a release (`releases\<tag>\…`) or another lane;
+   git ignores it; and it holds only the vendor payload (`caddy.exe`, `LICENSE`, `README.md`).
+3. Remove that directory's contents only, reinstall, and repeat the byte check.
+
+```powershell
+cd <LaneRoot>
+$payload = (Resolve-Path .\os_organism\EC\caddy\runtime).Path
+$payload                                                            # must be <LaneRoot>\os_organism\EC\caddy\runtime
+git check-ignore -v os_organism/EC/caddy/runtime/caddy.exe            # must name the .gitignore runtime/ rule
+Get-ChildItem $payload -Force | Select-Object Name                   # only caddy.exe, LICENSE, README.md
+Get-Process caddy -ErrorAction SilentlyContinue | Where-Object Path -eq (Join-Path $payload 'caddy.exe')   # must be empty
+```
+
+**Releases carry their own Caddy.** `tools/release/materialize.ps1` step 6 downloads (or reuses the
+verified cache `<ProdRoot>\tools\cache\caddy-<version>.zip`) the archive pinned by `caddy.lock`,
+verifies `zip_sha256` and `exe_sha256`, places `caddy.exe` at
+`releases\<tag>\os_organism\EC\caddy\runtime\caddy.exe` and records `caddy {version, sha256}` in
+`release.json`. Production runs that copy from the sealed release; neither `setup.ps1` nor winget
+ever touches a release. See `tools/release/README.md` (*materialize*).
 
 ---
 
-## Starting Caddy
+## Configuration (ENV)
 
-### Canonical: the managed Os lifecycle
+The bootstrap campaign exports exactly `facts._CADDY_ENV` from the typed runtime configuration
+(`runtime.json` → `runtime.local.json` → registered `OS_ORGANISM_*` ENV) before spawning
+`paths.caddy_bin run --config paths.caddyfile`.
 
-Caddy is started, stopped and supervised as part of the MainHost lifecycle — never on its own:
+| Variable | Source | Note |
+|---|---|---|
+| `OS_ORGANISM_CADDY_HOST` | `services.caddy.host` | `bind` directive; must be exactly `127.0.0.1` |
+| `OS_ORGANISM_CADDY_PORT` | `services.caddy.port` | listener port |
+| `OS_ORGANISM_UI_ROOT` | `paths.ui_root` (`EC/ui`) | **absolute** path; Caddy does not resolve relative paths |
+| `OS_ORGANISM_ACCESS_HOST` / `_PORT` | `services.access` | Access Service |
+| `OS_ORGANISM_ROUTER_HOST` / `_PORT` | `services.router` | Router; host must be exactly `127.0.0.1` |
+| `OS_ORGANISM_M2_HOST` / `_PORT` | `services.m2` | M2 Service |
+
+**Ports per instance** (Caddy / Access / Router / M2; WorkerBee is not behind Caddy):
+
+| Instance | Ports | Set in |
+|---|---|---|
+| production | 8080 / 8100 / 8000 / 8200 | `config/runtime.json` defaults (`<ProdRoot>\instance\runtime.local.json` may restate them) |
+| dev lane | lane-specific, never the production ports | `<LaneRoot>\os_organism\config\runtime.local.json` |
+
+The Caddyfile names no port. The Observer port of an instance is its Caddy port + 820.
+
+The managed start points `XDG_CONFIG_HOME` / `XDG_DATA_HOME` at `<logs_dir>\caddy`, so Caddy's
+`autosave.json`, `instance.uuid` and storage land there (a hand-started Caddy uses the operator's
+`%AppData%` instead). The admin API is off (`admin off`); shutdown is by process, never `caddy stop`.
+
+---
+
+## Routing
+
+| Browser URL | Target |
+|---|---|
+| `http://127.0.0.1:<CADDY_PORT>/` | UI static files (`OS_ORGANISM_UI_ROOT`), `Cache-Control: no-cache` |
+| `/access/*` | `<ACCESS_HOST>:<ACCESS_PORT>` (Access Service) |
+| `/router/*` | `<ROUTER_HOST>:<ROUTER_PORT>` (Router) |
+| `/m2/*` | `<M2_HOST>:<M2_PORT>` (M2; the Worker is not exposed) |
+
+`handle_path` strips the prefix: `/access/health` → Access `/health`, `/access/access_list` (POST) →
+Access `/access_list`, `/router/api/models` → Router `/api/models`.
+
+Design rules (Caddyfile):
+
+1. The `@foreign_host` handler comes first, the API `handle_path` blocks before the `file_server`
+   fallback — handler order matters.
+2. Same origin for UI and APIs: no CORS.
+3. ENV-only configuration.
+
+---
+
+## Start / stop
+
+Caddy is started, stopped and supervised only as part of the MainHost lifecycle:
 
 ```powershell
-<ProdRoot>\os.cmd start           # production (forwarder -> current\bin\os.cmd); also: status | stop | restart
+<ProdRoot>\os.cmd start          # production; also status | stop | restart
 <LaneRoot>\bin\os.cmd start      # a dev lane, on its own ports
 ```
 
-`os.cmd` forwards to `python -m os_organism.EC.bootstrap`. The Bootstrap campaign loads the typed runtime configuration (`runtime.json` → `runtime.local.json` → registered `OS_ORGANISM_*` ENV), exports exactly the `facts._CADDY_ENV` set from it, and spawns `paths.caddy_bin` with `paths.caddyfile`. Only this path carries the lifecycle guarantees (single owner, port checks, health probes, clean stop).
+Only this path carries the lifecycle guarantees (single owner, port checks, health probes, clean
+stop). Lifecycle details and pane diagnosis: `os_organism/EC/bootstrap/FACT_SHEET.md`.
 
-### Loopback only — why
+---
 
-`services.router.host` and `services.caddy.host` must be exactly `127.0.0.1`; the typed config rejects any other value (including `localhost`, `::1` or `0.0.0.0`) before anything starts. The Router control surface is **unauthenticated**, so neither the Router nor the proxy in front of it may listen beyond loopback. A different host in `runtime.local.json` or via `OS_ORGANISM_ROUTER_HOST` / `OS_ORGANISM_CADDY_HOST` is refused, not honoured. Authenticated remote exposure is a separate, future design (BL-107) — not a configuration switch.
+## Debug procedure
 
-### Unmanaged debug run (not a start path)
-
-For debugging the Caddyfile only, in a dev lane — never against production's ports. A hand-started Caddy is **outside the managed lifecycle guarantee**: Bootstrap does not own, observe or stop it, and it collides with a managed start on the same port. The ENV below is set by hand and is therefore **not** validated by the typed config — keep every host at `127.0.0.1`.
+**Validate the Caddyfile** (no listener; needs the ENV set, see below):
 
 ```powershell
-$env:OS_ORGANISM_CADDY_HOST="127.0.0.1"
-$env:OS_ORGANISM_CADDY_PORT="8080"
-$env:OS_ORGANISM_UI_ROOT="<BundleRoot>\EC\ui"
-$env:OS_ORGANISM_ACCESS_HOST="127.0.0.1"
-$env:OS_ORGANISM_ACCESS_PORT="8100"
-$env:OS_ORGANISM_ROUTER_HOST="127.0.0.1"
-$env:OS_ORGANISM_ROUTER_PORT="8000"
-$env:OS_ORGANISM_M2_HOST="127.0.0.1"
-$env:OS_ORGANISM_M2_PORT="8200"
+& <LaneRoot>\os_organism\EC\caddy\runtime\caddy.exe validate --config <LaneRoot>\os_organism\EC\caddy\Caddyfile
+```
 
-cd <BundleRoot>\EC\caddy
+**Unmanaged debug run — not a start path.** Dev lane only, never production ports. A hand-started
+Caddy is outside the lifecycle guarantee: the bootstrap neither owns, observes nor stops it, and it
+collides with a managed Caddy on the same port (check `<LaneRoot>\bin\os.cmd status` first). The ENV
+below is set by hand and **not** validated by the typed config — keep every host `127.0.0.1`. Take
+the `<…_PORT>` values from your lane's `runtime.local.json`.
+
+```powershell
+$env:OS_ORGANISM_CADDY_HOST  = "127.0.0.1"
+$env:OS_ORGANISM_CADDY_PORT  = "<CADDY_PORT>"
+$env:OS_ORGANISM_UI_ROOT     = "<LaneRoot>\os_organism\EC\ui"
+$env:OS_ORGANISM_ACCESS_HOST = "127.0.0.1"
+$env:OS_ORGANISM_ACCESS_PORT = "<ACCESS_PORT>"
+$env:OS_ORGANISM_ROUTER_HOST = "127.0.0.1"
+$env:OS_ORGANISM_ROUTER_PORT = "<ROUTER_PORT>"
+$env:OS_ORGANISM_M2_HOST     = "127.0.0.1"
+$env:OS_ORGANISM_M2_PORT     = "<M2_PORT>"
+
+cd <LaneRoot>\os_organism\EC\caddy
 .\runtime\caddy.exe validate --config .\Caddyfile
 .\runtime\caddy.exe run --config .\Caddyfile     # Ctrl+C to stop
 ```
 
-Values mirror the committed `runtime.json` defaults; apply your `runtime.local.json` port overrides if you have any. `<BundleRoot>` is the `os_organism` directory of the repository.
+**Troubleshooting**
 
----
-
-## Design Rules
-
-1. **Handler order matters:** API handlers (`handle_path`) MUST be defined BEFORE `file_server`
-2. **Same-origin architecture:** All services via single port = no CORS issues
-3. **Path stripping:** `handle_path` automatically strips the prefix
-4. **ENV-only config:** Zero hardcoded values in Caddyfile (Portability Contract rule 2)
-
----
-
-## Troubleshooting
-
-### Port Already in Use
+| Symptom | Check |
+|---|---|
+| Caddy will not start | `caddy.exe validate` (above); a missing ENV variable is named in Caddy's error. Managed start: the bootstrap reports a missing `_CADDY_ENV` before spawning. |
+| Port already in use | find the owner (below). A managed service → `os.cmd stop` / `restart` of its instance. Stop by PID only a debug Caddy you started yourself and have verified; never kill by image name (production and lanes run `caddy.exe` / `python.exe` on the same host). |
+| 502 Bad Gateway | the backend is down or on another port (below; also through Caddy: `/access/health`, `/router/api/health`) |
+| 421 `host … is not allowed` | the request's `Host` is not `127.0.0.1`, `localhost` or `[::1]` — use one of those names |
 
 ```powershell
-netstat -ano | findstr :<PORT>
-taskkill /PID <PID> /F
-```
-
-### Caddy Won't Start
-
-```powershell
-.\runtime\caddy.exe validate --config .\Caddyfile
-```
-
-Common causes: missing ENV variable (Caddy error message names the variable), or backend service not running.
-
-### 502 Bad Gateway
-
-Backend service is not running or listening on a different port. Verify:
-
-```powershell
-# production ports shown; Lane 1 18100/18000, Lane 2 28100/28000
-curl http://127.0.0.1:8100/health   # Access Service
-curl http://127.0.0.1:8000/api/health   # Router vNext
+# owner of a listening port
+Get-NetTCPConnection -LocalPort <PORT> -State Listen | ForEach-Object { Get-Process -Id $_.OwningProcess }
+# backend health (production ports shown; a lane uses its own Access/Router ports)
+Invoke-RestMethod http://127.0.0.1:8100/health        # Access
+Invoke-RestMethod http://127.0.0.1:8000/api/health    # Router
 ```
 
 ---
 
-## Security Notes
+## Security
 
-- **Loopback only** — HTTP, no TLS; Caddy and the Router bind `127.0.0.1`, enforced by the typed config
-- **Local host names only** (BL-194 B0-2b): a request whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` (any port) is refused with 421 by the first handler (`@foreign_host`), before any `reverse_proxy` or `file_server`. This closes DNS rebinding through the proxy. Access, Router, Workerbee and M2 check the same names on their own ports (`os_organism.EC.contracts.local_host.LocalHostGuard`, BL-194 B0-2)
-- **No authentication** at proxy level, and the Router control surface behind `/router/*` is itself unauthenticated — this is why nothing may listen beyond loopback
-- Remote or authenticated exposure is not a configuration option; it is future design work (BL-107)
-
----
-
+- **Loopback only, HTTP, no TLS.** `services.caddy.host` and `services.router.host` must be exactly
+  `127.0.0.1`; the typed config (`os_organism/config/models.py`, `CaddyEndpoint` / `RouterEndpoint`)
+  rejects any other value (`localhost`, `::1`, `0.0.0.0` included) from `runtime.local.json` or
+  `OS_ORGANISM_CADDY_HOST` / `OS_ORGANISM_ROUTER_HOST` before anything starts. Reason: the Router
+  control surface behind `/router/*` is unauthenticated, and the proxy adds no authentication.
+- **Local host names only.** The first handler (`@foreign_host`) answers 421 to any `Host` other than
+  `127.0.0.1`, `localhost` or `[::1]` (any port), before any `reverse_proxy` or `file_server` —
+  closing DNS rebinding through the proxy. Access, Router, Workerbee and M2 check the same names on
+  their own ports (`os_organism.EC.contracts.local_host.LocalHostGuard`).
+- **Admin API off**: no config-reload endpoint on `localhost:2019`.
+- Remote or authenticated exposure is not a configuration option; it is separate future design work
+  (BL-107).
