@@ -2,18 +2,19 @@
 
 Every segment is produced by calling the same code the running system calls.
 Nothing in this module authors model-facing text; the only literal it holds is
-the workspace-root template, which mirrors `worker_loop.py` and is pinned to
+the workspace-root template, which mirrors `worker_loop.run_worker_task` and is pinned to
 that source by a test (`test_workspace_root_line_mirrors_worker_loop`).
 
-Worker channel (static-per-run, resent every turn -- concept section 2.2):
+Worker channel (static-per-run, resent every turn -- concept section 2.2),
+each assembled in `worker_loop.run_worker_task`:
 
-  system_prompt        messages[0].content            worker_loop.py:148-150
-  tools_block          the `tools=` argument           worker_loop.py:137-138
-  workspace_root_line  prefix of messages[1].content   worker_loop.py:152-162
-  codebase_overview    prefix of messages[1].content   worker_loop.py:158-162
+  system_prompt        messages[0].content (role "system")
+  tools_block          the `tools=` argument of the LLM call
+  workspace_root_line  prefix of messages[1].content (`workspace_info`)
+  codebase_overview    prefix of messages[1].content (`pre_task_context`)
 
 The two prose worker segments reach S5 through the bootstrap key that M2 fills
-from `worker_instructions.yaml` (`execution_router.py:183-187`): system_prompt
+from `worker_instructions.yaml` (`execution_router.forward_to_s5`): system_prompt
 -> bootstrap.system_prompt, codebase_overview -> bootstrap.pre_task_context.
 
 MCP channel: an in-process FastMCP server with the production `register_tools`
@@ -38,9 +39,11 @@ never gated.
 
 Catalog channel: the shared content sources behind both wires, captured so a
 condensation diff can attribute a byte delta to the text that moved. The
-parameter-description sweep is the 34-item one INCLUDING `mcp_extra_params`;
-the 32-item parameters-only sweep is not comparable to the section 2.5 baseline
-and is deliberately not produced.
+parameter-description sweep INCLUDES `mcp_extra_params`; its population is
+`diff.PARAM_DESCRIPTIONS_REQUIRED_COUNT` (the parameters-only sweep,
+`PARAM_DESCRIPTIONS_SWEEP_COUNT`, is not comparable and is deliberately not
+produced). `mcp_docstrings` holds the docstrings of the tools the MCP channel
+serves (`mcp_adapter.channel_tools`), in catalog order.
 """
 
 from __future__ import annotations
@@ -78,7 +81,7 @@ SEGMENTS_SCHEMA_VERSION = 1
 # maximal declared Worker projection, client-independent (BL-165 AP-4, PL R1).
 DEFAULT_CLIENT_ID = "internal_2"
 
-# Mirrors worker_loop.py:155 verbatim. The only model-facing literal in this
+# Mirrors `workspace_info` in `worker_loop.run_worker_task` verbatim. The only model-facing literal in this
 # module; a test pins it to the worker_loop source, so a drift there fails the
 # gate rather than silently mis-measuring.
 _WORKSPACE_ROOT_TEMPLATE = "The workspace root is: {workspace_root}\n\n"
@@ -195,14 +198,14 @@ def worker_segments(workspace_root: str) -> list[dict[str, Any]]:
     instructions = load_worker_instructions()
 
     return [
-        # worker_loop.py:148-150 -- messages[0], role "system".
+        # run_worker_task: messages[0], role "system".
         _segment(
             CHANNEL_WORKER,
             "system_prompt",
             KIND_PROSE,
             instructions["system_prompt"],
         ),
-        # worker_loop.py:137-138 -- the `tools=` argument of the LLM call, at
+        # run_worker_task: the `tools=` argument of the LLM call, at
         # its maximum: every tool the catalog declares for the Worker channel.
         # A live task sends its client's grant projection, a subset of this
         # (BL-165 AP-4, PL R1), so the budget bounds every client at once.
@@ -212,14 +215,14 @@ def worker_segments(workspace_root: str) -> list[dict[str, Any]]:
             KIND_JSON,
             format_openai_tools(),
         ),
-        # worker_loop.py:152-156 -- injected only when preflight returned a root.
+        # run_worker_task: `workspace_info`, only when preflight returned a root.
         _segment(
             CHANNEL_WORKER,
             "workspace_root_line",
             KIND_PROSE,
             _WORKSPACE_ROOT_TEMPLATE.format(workspace_root=workspace_root),
         ),
-        # worker_loop.py:158-162 -- bootstrap.pre_task_context, prefixed to the task.
+        # run_worker_task: bootstrap.pre_task_context, prefixed to the task.
         _segment(
             CHANNEL_WORKER,
             "codebase_overview",
@@ -297,9 +300,10 @@ def mcp_segments() -> list[dict[str, Any]]:
 def _param_descriptions() -> list[str]:
     """Every parameter description on the catalog, INCLUDING `mcp_extra_params`.
 
-    Hazard (concept section 2.5): the section 2.5 baseline of 34 descriptions /
-    1 375 B counts both buckets. A parameters-only sweep yields 32 / 1 301 B and
-    is NOT comparable; `diff` refuses a measurement carrying that count.
+    Hazard (concept section 2.5): the comparable population counts both
+    buckets, `diff.PARAM_DESCRIPTIONS_REQUIRED_COUNT`; a parameters-only sweep
+    (`diff.PARAM_DESCRIPTIONS_SWEEP_COUNT`) is NOT comparable, and `diff`
+    refuses a measurement carrying that count.
     """
     out: list[str] = []
     for spec in tool_catalog._CATALOG.values():
@@ -312,8 +316,17 @@ def _param_descriptions() -> list[str]:
 
 
 def catalog_segments() -> list[dict[str, Any]]:
-    """Shared content sources, so a byte delta can be attributed to its text."""
+    """Shared content sources, so a byte delta can be attributed to its text.
+
+    `mcp_docstrings` is the MCP channel's population: the tools
+    `mcp_adapter.channel_tools` serves, in catalog order. The two
+    `observer_control` entries carry a docstring but are operator routes on
+    neither channel, so they are not in it. A measurement taken before this
+    population (19 docstrings, those two included) is not directly comparable
+    for this segment.
+    """
     catalog = tool_catalog._CATALOG
+    mcp_tools = set(channel_tools())
     return [
         _segment(
             CHANNEL_CATALOG,
@@ -325,7 +338,7 @@ def catalog_segments() -> list[dict[str, Any]]:
             CHANNEL_CATALOG,
             "mcp_docstrings",
             KIND_PROSE_LIST,
-            [s["mcp_docstring"] for s in catalog.values() if s.get("mcp_docstring")],
+            [s["mcp_docstring"] for name, s in catalog.items() if name in mcp_tools],
         ),
         _segment(
             CHANNEL_CATALOG,

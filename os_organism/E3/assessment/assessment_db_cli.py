@@ -30,7 +30,7 @@
     python -m os_organism.E3.assessment.assessment_db_cli status|migrate [--db PATH]
     python -m os_organism.E3.assessment.assessment_db_cli snapshot [--dest DIR] [--db PATH]
 
-The complete command reference (outputs, refusals, exit codes) is `FACT_SHEET.md` §8.
+The complete command reference (outputs, refusals, exit codes) is `FACT_SHEET.md` §8a.
 
 `qualify` is THE current qualification path. It runs one Method-v2
 Fast Qualification, then publishes the terminated scope into the store. The V1

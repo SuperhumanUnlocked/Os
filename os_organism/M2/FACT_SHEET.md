@@ -43,7 +43,7 @@ DTOs: `dtos/ui/execute.py` (`ExecuteResponse`, `ExecuteErrorDTO`, `ExecuteResult
 `/execute` request body (`ExecuteRequest`) is untyped beyond its fields: `message`, `runtime`,
 `model_id`, `correlation_id`, `client_slot`, `max_tokens`, `messages`.
 
-**Productive-authority refusals → 503, with one exception.** A store M² reads (Registry, MK governance,
+**Productive-authority refusals → 503.** A store M² reads (Registry, MK governance,
 access) that lies on a productive state root this code may not use, is missing there
 (`STORE_MISSING`), or is at another schema (`SCHEMA_VERSION_MISMATCH`) raises a refusal that is never
 swallowed, never a 403, never cached: the app-level handler answers 503
@@ -54,12 +54,10 @@ swallowed, never a 403, never cached: the app-level handler answers 503
 `REGISTRY_UNAVAILABLE` for any other failure (locked/damaged DB). The body carries no path (the
 endpoint is unauthenticated); the log line does.
 
-**Exception — Worker projection in `decide_route`.** `flow/execution_router.py` `decide_route` wraps
-`worker_tools()` in `except Exception`, so any refusal raised while the Worker capability projection
-reads the MK store (a productive refusal included) is logged, leaves the bundle unassembled and is
-answered **400** `execution_routing_failed` (`service.py`: 503 only when the routing reason contains
-`unavailable`, else 400). Do not read a 400 `execution_routing_failed` on a worker-capable model as
-a client error: check the M² log for the projection's refusal.
+This includes the Worker capability projection: `flow/execution_router.py` `decide_route` re-raises
+`caller_gate.PRODUCTIVE_REFUSALS` from `worker_tools()` unchanged, so a refusal of the MK store there is
+the same 503 and nothing is forwarded to S5 or chat. Any other projection failure is logged and leaves
+the bundle unassembled (400 `execution_routing_failed`, below).
 
 **`/health` is truthful** — an unreadable Registry is never 200 with count 0. Consumers read the
 status code: the boot campaign's startup evidence (`EC/bootstrap/facts.py`, 200 = ready) and
@@ -109,6 +107,7 @@ POST /execute → caller gate (403) → correlation contract (400) → arm resul
       worker_capable + S5 online + bundle assembled          → S5 /run with governance bundle + dynamic llm_endpoint
       worker_capable + S5 unreachable                         → 503 execution_routing_failed (no chat fallback)
       bundle not assembled (e.g. capability projection unreadable) → 400 execution_routing_failed
+      productive refusal while projecting                     → 503 (productive-authority handler)
   transport errors (forward_*): timeout 504, unreachable 502, upstream non-200 502
 ```
 
@@ -139,7 +138,7 @@ request time (`state_root.registry_db_path()`).
 - **Tools:** `permissions.allowed_tools` is the Worker client's projection
   `resolve_capabilities("internal_2", "worker")` from its MK grants, resolved per task (a revoked
   grant leaves the next task's tools without a restart). An unreadable projection fails the bundle
-  closed (400 above). Detail: `policy/FACT_SHEET.md`.
+  closed (400 above); a productive refusal of the MK store is 503. Detail: `policy/FACT_SHEET.md`.
 - **Temperature:** `forward_to_s2` sends none, so S2 applies the active profile's
   `default_temperature`; the Ollama forward sends `0.7`.
 - **`profile.runtime_context_ceiling`** = the Registry row's `context_ui_max`, only while that row is

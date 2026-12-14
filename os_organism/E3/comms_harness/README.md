@@ -99,7 +99,7 @@ the other `meta` values are illustrative.
 | `mcp` | `repo_projection` | the server's canonical projection (`schema_fingerprint` input) | `mcp_adapter.tools_list_projection` |
 | `mcp` | `wire` | the REAL `tools/list`, as FastMCP serializes it | `capture.wire_projection` |
 | `catalog` | `worker_descriptions` | tool-level worker strings | `tool_catalog._CATALOG` |
-| `catalog` | `mcp_docstrings` | MCP docstrings | `tool_catalog._CATALOG` |
+| `catalog` | `mcp_docstrings` | docstrings of the tools the MCP channel serves, catalog order (not the two operator-only Observer entries; a capture counting them is not comparable for this segment) | `tool_catalog._CATALOG` ∩ `mcp_adapter.channel_tools` |
 | `catalog` | `param_descriptions` | **44**, incl. `mcp_extra_params` | `tool_catalog._CATALOG` |
 | `catalog` | `remediation_strings` | model-facing remediation strings | `tool_failure_contract._REMEDIATION` |
 

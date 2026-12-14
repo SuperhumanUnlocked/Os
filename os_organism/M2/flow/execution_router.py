@@ -36,6 +36,7 @@ import httpx2
 
 from os_organism.EC.registry.models import RuntimeInstance
 
+from ..caller_gate import PRODUCTIVE_REFUSALS
 from ..correlation_contract import (
     CorrelationContractError,
     CorrelationFormat,
@@ -97,7 +98,10 @@ def decide_route(
     ``worker_tools`` resolves the Worker client's tool projection from its
     grants; it is called once, only when the route is S5, so every task sees
     the grants as they are then (BL-165 AP-4, AC2b) and a chat route reads no
-    governance. A projection that cannot be read fails the bundle closed.
+    governance. A projection that cannot be read fails the bundle closed,
+    except a productive-authority refusal (`caller_gate.PRODUCTIVE_REFUSALS`):
+    that is not a routing outcome, so it propagates unchanged to M2's 503
+    handler and nothing is forwarded.
     """
     if s0_instance is None:
         return RoutingDecision(
@@ -136,6 +140,8 @@ def decide_route(
 
     try:
         tools = worker_tools()
+    except PRODUCTIVE_REFUSALS:
+        raise
     except Exception:
         logger.exception("Worker capability projection unavailable")
         bundle = None

@@ -69,7 +69,7 @@
 	}
 
 	# Access Service (Filesystem Governance)
-	# Example: /access/fs/list → ACCESS_HOST:ACCESS_PORT/fs/list
+	# Example: /access/ops/pending → ACCESS_HOST:ACCESS_PORT/ops/pending (Workbench access-client)
 	handle_path /access/* {
 		reverse_proxy {$OS_ORGANISM_ACCESS_HOST}:{$OS_ORGANISM_ACCESS_PORT}
 	}

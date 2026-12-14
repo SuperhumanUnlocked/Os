@@ -2,6 +2,12 @@
 
 This file is a **pointer, not a contract**. It carries no policy of its own.
 
+## Executor binding
+
+- **Worktree root:** the directory containing this file. All engineering work
+  happens here; do not read or write another lane's worktree.
+- **Package root** = this root; imports are `os_organism.<subpackage>`.
+
 ## Canonical executor contract — READ IT FIRST
 
     <GEPETTO_PM_HOME>\master.md §3

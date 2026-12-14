@@ -8443,6 +8443,7 @@
   },
   "os_organism/M2/caller_gate.py": {
    "production": [
+    "os_organism/M2/flow/execution_router.py",
     "os_organism/M2/service.py"
    ],
    "providers": [],
@@ -10934,6 +10935,7 @@
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
     "os_organism/M2/tests/test_dynamic_endpoint.py",
+    "os_organism/M2/tests/test_execution_router.py",
     "os_organism/MK/governance/tests/test_baseline_export.py",
     "os_organism/MK/governance/tests/test_cli.py",
     "os_organism/MK/governance/tests/test_client_creation.py",
@@ -11591,6 +11593,7 @@
     "os_organism/EC/file_service/tests/test_persistence_bootstrap.py",
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
+    "os_organism/M2/tests/test_execution_router.py",
     "os_organism/MK/governance/tests/test_cli.py",
     "os_organism/MK/governance/tests/test_consistency_checks.py",
     "os_organism/MK/governance/tests/test_store.py",
@@ -11772,6 +11775,7 @@
     "os_organism/EC/file_service/tests/test_persistence_bootstrap.py",
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
+    "os_organism/M2/tests/test_execution_router.py",
     "os_organism/MK/governance/tests/test_cli.py",
     "os_organism/MK/governance/tests/test_consistency_checks.py",
     "os_organism/MK/governance/tests/test_store.py",

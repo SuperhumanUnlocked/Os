@@ -419,7 +419,8 @@ class TestCaptureCompleteness:
 @pytest.mark.os_organism_proof("m2.worker_policy_actions.wiring.comms_harness")
 class TestCaptureMirrorsLiveCodePaths:
     def test_workspace_root_line_mirrors_worker_loop(self) -> None:
-        """The harness literal is pinned to worker_loop.py:155.
+        """The harness literal is pinned to `workspace_info` in
+        `worker_loop.run_worker_task`.
 
         This is the one place capture holds model-facing text rather than
         calling for it, so the mirror is asserted rather than trusted.
@@ -603,6 +604,26 @@ class TestCaptureMirrorsLiveCodePaths:
             _segment(measured, "catalog", "param_descriptions")["count"]
             == diff_mod.PARAM_DESCRIPTIONS_REQUIRED_COUNT
         )
+
+    def test_mcp_docstrings_are_exactly_the_served_mcp_tools(self, captured: dict) -> None:
+        """The segment's population is the MCP channel's, by name and in
+        catalog order: the tools the production registration serves. The two
+        operator-only Observer entries also carry a docstring and were counted
+        before (19); they are on neither channel and must not be in it."""
+        catalog = capture_mod.tool_catalog._CATALOG
+        served = {tool.name for tool in capture_mod.build_mcp_server()}
+        assert len(served) == MCP_TOOL_COUNT
+        expected = [catalog[name]["mcp_docstring"] for name in catalog if name in served]
+        assert len(expected) == len(served)
+        segment = next(
+            s for s in captured["segments"]
+            if s["channel"] == "catalog" and s["segment"] == "mcp_docstrings"
+        )
+        assert segment["content"] == expected
+        operator_only = ("observer_request_scan", "observer_configure_schedule")
+        assert served.isdisjoint(operator_only)
+        assert all(catalog[name].get("mcp_docstring") for name in operator_only)
+        assert not {catalog[name]["mcp_docstring"] for name in operator_only} & set(segment["content"])
 
 
 # ============================================================================

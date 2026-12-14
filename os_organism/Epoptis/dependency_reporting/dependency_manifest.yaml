@@ -32,7 +32,7 @@
 # MANAGER ROWS AND THE SHAPE OF THE GRAPH
 #   `manager_ref` is a graph edge: it names the `id` of the row that acquires
 #   and updates this one, or null when nothing does. Three rows are manager hubs:
-#     winget         -> uv, python, powershell-7, git            (4 edges)
+#     winget         -> uv, python, powershell-7, git, caddy     (5 edges)
 #     uv             -> the three uv-world rows                  (3 edges)
 #     rust-toolchain -> the six cargo-tool and two cargo-world rows (8 edges:
 #                       `cargo install` and Cargo itself come with the
@@ -303,7 +303,7 @@ dependencies:
     latest_source: "winget:astral-sh.uv"
     version_scheme: semver
     prerequisite_notes:
-      - "Manages all three uv worlds; it is the only row that appears as a manager_ref."
+      - "Manages all three uv worlds and is their only manager_ref; the other manager hubs are winget and rust-toolchain."
       - "uvx ships in the same package directory and is not inventoried separately."
       - "INTERFACE RISK (BL-121 AP-4d): the per-world package projection depends on `uv tree --preview-features json-output --format json`, which uv itself declares experimental and whose schema may change without warning. It is the only uv interface this reporter parses structurally rather than reading an exit code from. The report carries the document's own schema.version on every run and a parse failure degrades to an unknown environment check, so a shape change surfaces as a stated fact rather than as a wrong package set — but a uv upgrade is the event that would trigger it, and this row is the one that tracks uv's version."
     aliases: ["astral-sh.uv", "uvx"]

@@ -825,13 +825,6 @@
      "note": null
     },
     {
-     "source": "os_organism/EC/caddy/README.md",
-     "field": "documented installed version",
-     "value": "- **Caddy Version:** v2.11.7",
-     "resolved": true,
-     "note": null
-    },
-    {
      "source": "os_organism/config/runtime.json",
      "field": "paths.caddy_bin (location contract, not a version constraint)",
      "value": "EC/caddy/runtime/caddy.exe",
