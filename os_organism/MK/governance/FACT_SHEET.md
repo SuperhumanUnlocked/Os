@@ -1,27 +1,14 @@
 # MK Governance — Fact Sheet
 
 **Component:** `os_organism.MK.governance`
+**Purpose:** Own runtime client policy in `governance.db` and validate roster writes. M² decides calls (`M2/policy/FACT_SHEET.md`), EC declares capabilities, contains and executes them.
+**Fact Sheet Version:** v2.0.0
+**Describes Code Version:** Lane 1 `ee633067950865b57c8111fd6d13d437620db3d2`
+**Last Updated:** 2026-12-14
+**Maintainer:** PM2 (BL-205 review stream)
+**Status:** Production-Ready
 
----
-
-## Scope
-
-MK Governance owns `governance.db` — the runtime authority for the client roster: clients, their
-bindings, grants, limits, `workspace_root`, authz flags. Schema-level invariants (client id format,
-`client_kind`, `client_type`, the authz flag set, the `status` lifecycle) live here; per-client
-policy state is mutable. MK owns policy data only: M² decides every governed call from it
-(`os_organism/M2/policy/FACT_SHEET.md`), EC executes.
-
-| Consumer | Access |
-|---|---|
-| S1 Access Service `/ops/clients` | writes via `GovernanceTooling` |
-| every other reader (M², Router, Registry, persistence, E3) | reads via `MKStore` |
-| operator | CLI `python -m os_organism.MK.governance` |
-
-Store location, migration running, snapshots, recovery and store generations are the persistence
-framework's (`os_organism/persistence/FACT_SHEET.md`); this sheet covers what MK adds.
-
----
+S1 `/ops/clients` and CLI use `GovernanceTooling`. Readers use `MKStore` (S1, M² caller gate and policy, EC Router/Registry, persistence, E3 assessment/comms harness).
 
 ## Client roster
 
@@ -38,15 +25,15 @@ exists. There is no fixed slot whitelist.
 
 **R3 default grants** (`models.DEFAULT_GRANTS`): `{"file_access":{"read":"session","write":"confirmation"}}`.
 
-`internal_0` is the Bootstrap-Admin identity, the sole governance+registry singleton, protected
-against self-lockout: `clear_slot` refuses it (`ValueError`), `deactivate_client` refuses it
-(`TopologyError`, `BOOTSTRAP_PROTECTED`), `set_visible` refuses it, `create_new_client` never creates
-it, and `replace_active_client_bindings` refuses to drop its loopback binding. Its grants are
-revocable like any other client's: its protection is `governance_authorized`/`registry_authorized`.
+Keep the shipped role assignment singular. Only `internal_0` holds governance and registry, only `internal_2` holds Worker when present. Manifest application warns and skips attempts to strip bootstrap governance/registry. Direct `set_authz_flag` / CLI `set-authz` checks flag names without enforcing these singleton rules. Preserve them explicitly to prevent lockout.
 
-Removal is soft-delete only: `deactivate_client` sets `status='inactive'`; a row is never deleted.
-
----
+| Operation | Guard |
+|---|---|
+| Bootstrap admin `internal_0` | Refuse `clear_slot`, `set_visible`, complete creation and deactivation (`BOOTSTRAP_PROTECTED`). Preserve every existing active loopback binding. Ordinary grants remain revocable. |
+| `deactivate_client` | Soft deletion only (`status='inactive'`). Check lifecycle explicitly when reading by ID. |
+| `create_client` | Insert row and bindings atomically. `identity.check_atomic_create_invariant` requires matching prefix and kind, at least one active binding and no wrong-kind active binding. Validate values with `is_valid_binding_value`. |
+| Binding values | Internal → `ip_allowlist` (IP or strict CIDR). External → `process_anchor` (nonempty printable non-space ASCII, see `ANCHOR_RUNBOOK.md`). |
+| `replace_active_client_bindings` | Existing client only. Validate values, reject empty set for active clients. Replace all rows atomically as active, identical set → no-op. Resolver enforces kind pairing here so rebuild can preserve mixed legacy bindings. |
 
 ## Client schema
 
@@ -60,80 +47,40 @@ Removal is soft-delete only: `deactivate_client` sets `status='inactive'`; a row
 | `client_kind` | str | `internal` \| `external`; must match the id prefix (CHECK) |
 | `visible_in_ui` | bool | UI projection filter |
 | `max_lines`, `max_bytes` | int \| None | output limits |
-| `grants` | `Mapping[str, Mapping[str, str]]` | read-only view of `clients.grants` JSON `{cluster: {kind: mode}}`, mode ∈ `GrantMode` (`auto`/`session`/`confirmation`); `{}` = nothing granted; unreadable → `{}` + one `mk_grants_unreadable` warning |
+| `grants` | `Mapping[str, Mapping[str, str]]` | read-only view of `clients.grants` JSON `{cluster: {kind: mode}}`, mode ∈ `GrantMode` (`auto`/`session`/`confirmation`); `{}` = no stored grants; unreadable → `{}` + one `mk_grants_unreadable` warning |
 | `worker_authorized`, `governance_authorized`, `registry_authorized` | bool | authz flags |
 | `status` | str | `active` \| `inactive` |
 | `description` | str \| None | free text |
 | `workspace_root` | str \| None | per-client filesystem boundary; NULL = no access (M² denies `no_workspace_assigned`), never "unrestricted" |
 
-Housekeeping columns `created_at`, `updated_at`, `updated_by` exist but are not mirrored (written
-only by `GovernanceTooling`). Bindings live in `client_bindings` (`ClientBinding`; kinds
+Housekeeping columns `created_at`, `updated_at`, `updated_by` exist but are not mirrored (runtime updates via `GovernanceTooling`). Bindings live in `client_bindings` (`ClientBinding`; kinds
 `ip_allowlist`, `process_anchor` — `identity.BindingKind`; the process-anchor procedure:
 `ANCHOR_RUNBOOK.md`).
 
----
+## Store access
 
-## Read surface (`MKStore`)
+`store.MKStore(db_path)` returns uncached immutable snapshots. `get_client` returns None for absent IDs without format or status filtering. `list_clients(*, visible_only=False, status=None)` returns rows in ascending `client_id` order. Omit `status` for both lifecycle states or pass `"active"` or `"inactive"`. Combine with `visible_only=True` to require `visible_in_ui=1` as well. Use `list_bindings` for bindings. `code_declared_system_permissions()` needs no DB read. Missing dev DB → `FileNotFoundError` with migration/seed advice.
 
-```python
-from os_organism.MK.governance.store import MKStore
-store = MKStore(db_path)
-client = store.get_client("external_1")              # Client | None
-all_clients = store.list_clients()                    # sorted by client_id
-visible_only = store.list_clients(visible_only=True)
-declared = store.code_declared_system_permissions()   # system_permissions.SYSTEM_PERMISSIONS
-```
+### Validated writes
 
-One SELECT per lookup, no caching; returned dataclasses are immutable snapshots.
-`code_declared_system_permissions()` returns the code declaration (deeply immutable, no DB read) so a
-holder of a store — the M² gate — gets the policy without importing MK. A missing dev DB fails fast
-(`FileNotFoundError` naming `persistence migrate up --db governance` + `seed --db governance`).
-
-## Write surface (`GovernanceTooling`) — sole writer
-
-`GovernanceTooling` is the only code path that writes `governance.db` (single-writer invariant).
-
-```python
-from os_organism.MK.governance.tooling import GovernanceTooling
-t = GovernanceTooling(db_path)
-
-t.set_display_name(slot, name_or_None, actor="op")
-t.set_description(slot, text_or_None, actor="op")
-t.set_workspace_root(slot, root_or_None, actor="op")
-t.set_visible(slot, visible, actor="op")
-t.set_grant(slot, cluster, kind, mode, actor="op")      # mode: GrantMode | "auto"/"session"/"confirmation"
-t.revoke_grant(slot, cluster, kind, actor="op")         # -> bool (False = nothing to revoke, nothing written)
-t.set_limits(slot, max_lines=int|None, max_bytes=int|None, actor="op")
-t.set_authz_flag(slot, flag_name, value, actor="op")
-t.clear_slot(slot, actor="op")
-t.create_client(client_id, client_kind, bindings, display_name=None, description=None, actor="op")  # row + bindings, atomic
-t.deactivate_client(client_id, actor="op")                                     # soft-delete
-t.replace_active_client_bindings(client_id, bindings, actor="op")
-t.create_new_client(new_client, role, actor="op")                              # one transaction: complete client
-```
-
-Constraints:
-- `actor` is mandatory on every call; empty/whitespace → `ValueError`. Every write records
-  `updated_at = datetime('now')` and `updated_by = actor` atomically.
-- `set_display_name` / `set_workspace_root` with `None` clear the value; an empty/whitespace string → `ValueError`.
+`tooling.GovernanceTooling(db_path)` owns runtime mutations. Pass keyword `actor` on every call. See `tooling.py` for signatures.
+- Blank actor → `ValueError`. Client updates record `updated_at` and `updated_by` atomically.
+- `set_display_name`, `set_description`, `set_workspace_root` accept `None` to clear. Reject blank strings.
 - `set_grant` / `revoke_grant`: `cluster`, `kind` are opaque non-empty, unpadded strings; `mode` must
-  be a `GrantMode`; a cluster left without kinds is dropped; every client's grants are revocable.
-- `create_client` and `clear_slot` write the R3 default grants explicitly; a row written any other
-  way keeps the column default `{}`.
+  be a `GrantMode` value. Drop clusters with no kinds. Absent revoke → `False`, no write.
+- `create_client` and `clear_slot` explicitly set default grants. SQL column default is `{}`.
 - `set_limits` needs at least one non-None kwarg; negative values → `ValueError`.
 - `set_authz_flag`: one of `worker_authorized`, `governance_authorized`, `registry_authorized`.
 - `clear_slot` resets occupant data (display name, grants to R3 default, limits 0/0, description,
   `workspace_root` to NULL — a re-populated slot never inherits the previous root) and keeps
   structural columns (`client_type`, `visible_in_ui`, authz flags).
 
-**Guarded open.** Every governance.db open in MK (`MKStore`, `GovernanceTooling`, CLI
-`inspect-schema`) goes through `store.open_governance` (persistence open + schema check):
-- admission on every open, uncached: a path under a marked productive state root that
-  `state_root.admit_state_path` refuses raises `NOT_PRODUCTION_ROOT` (or a generation code); an
-  absent productive store is `STORE_MISSING` — never created, not even by a migration; hint
-  `recover it: python -m os_organism.persistence recover --db governance`;
-- the applied schema version must equal this code's highest governance migration (first statement
-  of every connection); older, unversioned or newer → `SCHEMA_VERSION_MISMATCH`
+### Schema admission
+
+`store.open_governance` guards MKStore, tooling and CLI `inspect-schema` on every open. Use persistence `state_root.admit_state_path`. Normal productive access requires active code and the admitted generation. Only a rechecked `generation_build.BuildContext` admits non-active release code inside its authorized BUILDING target. Identity follows executing code (`state_root.release_identity()`). See `os_organism/persistence/FACT_SHEET.md`, *Store generations*, *Release build* and *Qualified recovery*.
+
+- Refused root → `NOT_PRODUCTION_ROOT` or generation refusal. Missing productive store → `STORE_MISSING`, never silently create. Follow qualified recovery (`python -m os_organism.persistence recover --db governance`).
+- Require the highest governance migration on open. Older, newer or unversioned → `SCHEMA_VERSION_MISMATCH`
   (`GovernanceSchemaMismatch`);
 - every write, single UPDATEs included, runs under `BEGIN IMMEDIATE` and re-checks the schema inside
   it, so no migration lands between check and write.
@@ -149,38 +96,44 @@ is the client's authz-manifest role (`roles[<client_id>]`: `required`, `worker`,
 
 | Function | Behaviour |
 |---|---|
-| `validate_new_client(new_client, role) -> ClientVerdict` | pure; `CREATE_VALID` iff no finding, else `CREATE_INVALID` with every `ClientFinding(field, reason)`. Reuses: `is_valid_binding_value` per binding (`bindings[<i>].binding_value`), `check_atomic_create_invariant`, the setters' text rule for `display_name`/`description`/`workspace_root`, bool flags, `authz_manifest.validate_role`, each flag against `authz_manifest.role_columns(role)`. `internal_0` → `BOOTSTRAP_PROTECTED` |
-| `GovernanceTooling.create_new_client(new_client, role, *, actor)` | `NewClient(client_id, client_kind, bindings, display_name, description, workspace_root, visible_in_ui=True, worker_authorized, governance_authorized, registry_authorized)`. Refuses `ClientCreationRefused` (a `TopologyError` with `.verdict`) unless `CREATE_VALID`. One `BEGIN IMMEDIATE`: schema check, id absent (else `client_id: already exists`), verdict again, one `clients` row (`client_type` = kind, `status='active'`, grants = R3 default overlaid with the role's grants) and every binding, binding count read back. Any failure rolls back everything. Snapshot hook fires after `COMMIT` |
+| `validate_new_client(client, role) -> ClientVerdict` | pure; `CREATE_VALID` iff no finding, else `CREATE_INVALID` with every `ClientFinding(field, reason)`. Reuses: `is_valid_binding_value` per binding (`bindings[<i>].binding_value`), `check_atomic_create_invariant`, the setters' text rule for `display_name`/`description`/`workspace_root`, bool flags, `authz_manifest.validate_role`, each flag against `authz_manifest.role_columns(role)`. `internal_0` → `BOOTSTRAP_PROTECTED` |
+| `GovernanceTooling.create_new_client(client, role, *, actor)` | `NewClient(client_id, client_kind, bindings, display_name, description, workspace_root, visible_in_ui=True, worker_authorized, governance_authorized, registry_authorized)`. Refuses `ClientCreationRefused` (a `TopologyError` with `.verdict`) unless `CREATE_VALID`. One `BEGIN IMMEDIATE`: schema check, id absent (else `client_id: already exists`), verdict again, one `clients` row (`client_type` = kind, `status='active'`, grants = R3 default overlaid with the role's grants) and every binding, binding count read back. Any failure rolls back everything. Snapshot hook fires after `COMMIT` |
 | `judge_client(store, client_id, role) -> ClientVerdict` | reads one client (current schema only). `COMPATIBLE` iff no finding, else `INCOMPATIBLE`: unknown client; id format / prefix ≠ kind; unknown kind or status; an invalid binding value (named by index, never by value); an active client failing the atomic-create invariant; authz flags ≠ `role_columns(role)`; malformed role; unparseable grants; a blank text field; a visible `internal_0`. Grant content is runtime state, never compared with the role |
 | `consistency_checks.client_findings(client_id, ctx, checks=None) -> list[GateFault]` | runs C2, C3, C4 on `ctx`, keeps faults whose `row_id` is `client_id` plus C4's table-level `*` fault. C3 needs `ctx.oracle`, C4 `ctx.counterparts['governance']`; a check that cannot run raises |
 
-A client created by `create_new_client` with a matching topology entry and role has no C2–C4 finding.
-
----
-
 ## Operator CLI
 
+Lane 1 read examples (PowerShell)
+
 ```powershell
-python -m os_organism.MK.governance client list [--visible-only] [--status active|inactive]
-python -m os_organism.MK.governance client show <slot>
-python -m os_organism.MK.governance client create-client <id> --kind internal|external --bind KIND:VALUE [--bind …] [--display-name NAME] [--actor NAME]
-python -m os_organism.MK.governance client deactivate   <id>  [--actor NAME]
-python -m os_organism.MK.governance client set-name     <slot> (<name>|--clear)  [--actor NAME]
-python -m os_organism.MK.governance client set-grant    <slot> --cluster ID --kind KIND --mode auto|session|confirmation  [--actor NAME]
-python -m os_organism.MK.governance client revoke-grant <slot> --cluster ID --kind KIND  [--actor NAME]
-python -m os_organism.MK.governance client set-visible  <slot> on|off  [--actor NAME]
-python -m os_organism.MK.governance client set-limits   <slot> [--max-lines N] [--max-bytes N]  [--actor NAME]
-python -m os_organism.MK.governance client set-authz    <slot> worker|governance|registry on|off  [--actor NAME]
-python -m os_organism.MK.governance client clear        <slot>  [--actor NAME]
-python -m os_organism.MK.governance inspect-schema      [--table NAME]
-python -m os_organism.MK.governance apply-topology      [--check] [--reset-grants] [--topology-path P] [--manifest-path P]  [--actor NAME]
+Set-Location D:\Os\Dev_Lane1
+.\.venv\Scripts\python.exe -m os_organism.MK.governance client list --status active
+.\.venv\Scripts\python.exe -m os_organism.MK.governance apply-topology --check
 ```
+
+Argument grammar after `python -m os_organism.MK.governance` (`cli._build_parser`)
+
+| Command | Arguments |
+|---|---|
+| `client list` | `[--visible-only] [--status active\|inactive]` |
+| `client show` | `<slot>` |
+| `client create-client` | `<id> --kind internal\|external --bind KIND:VALUE [--bind …] [--display-name NAME]` |
+| `client deactivate` | `<id>` |
+| `client set-name` | `<slot> (<name>\|--clear)` |
+| `client set-grant` | `<slot> --cluster ID --kind KIND --mode auto\|session\|confirmation` |
+| `client revoke-grant` | `<slot> --cluster ID --kind KIND` |
+| `client set-visible` | `<slot> on\|off` |
+| `client set-limits` | `<slot> [--max-lines N] [--max-bytes N]` |
+| `client set-authz` | `<slot> worker\|governance\|registry on\|off` |
+| `client clear` | `<slot>` |
+| `inspect-schema` | `[--table NAME]` |
+| `apply-topology` | `[--check] [--reset-grants] [--topology-path P] [--manifest-path P]` |
 
 - **Interpreter.** `python` = a dev lane's `<LaneRoot>\.venv\Scripts\python.exe` with cwd
   `<LaneRoot>`; productive: the production operator shell (`tools/release/README.md`, *Golden Path
   entries*). Never bare `uv run` (it re-syncs the shared `.venv`).
 - `--bind` kinds: `ip_allowlist`, `process_anchor` (reserved kinds refused), e.g. `ip_allowlist:127.0.0.1`.
-- `set-authz` short names map to the DB columns. `--actor` (write commands only) defaults to `operator`.
+- `set-authz` short names map to the DB columns. Optional `--actor NAME` on mutating commands defaults to `operator`.
 - Global `--db-path PATH`, placed **before** the group (default `DEFAULT_DB_REGISTRY["governance"].db_path`:
   dev lane `<LaneRoot>\os_organism\var\data\governance\governance.db`; productive
   `<StateRoot>\governance\governance.db`, or `<StateRoot>\generations\<id>\governance\governance.db`
@@ -199,16 +152,9 @@ python -m os_organism.MK.governance apply-topology      [--check] [--reset-grant
 | Topology | `client_topology.local.json` in the instance dir when `OS_ORGANISM_INSTANCE_DIR` is set (productive: `<ProdRoot>\instance\client_topology.local.json`), else `MK/governance/config/` (dev lane) — `topology_local.resolve_topology_path()`. An absent live file falls back to the tracked `config/client_topology.local.template.json` (bootstrap-only) and prints `LOCAL_TOPOLOGY_TEMPLATE_ONLY`; a corrupt file raises `TopologyFileError`. `--topology-path` overrides |
 | Manifest | `MK/governance/authz_manifest.json` of the executing code (never the instance dir); `--manifest-path` overrides |
 
-It applies the topology first (create missing clients through `create_client`, replace bindings, set
-`workspace_root`, display name, description, visibility — `internal_0`'s seed-owned visibility is
-skipped), then `authz_manifest.json`, the only grant step. The manifest is provisioning intent,
-never read at runtime; `governance.db` is the runtime truth. The manifest comes with the code, the
-topology with the instance: a release applies its own manifest to the instance's topology.
+Start with a migrated, seeded store. Apply instance topology first (create missing clients, replace bindings, set workspace, name, description and visibility except bootstrap visibility), then code manifest (flags and grant provisioning). Runtime reads the DB. Missing required client → `ManifestError`, absent optional client → warning and skip.
 
-It needs an existing, migrated DB and runs neither the seed (stage 1) nor the Registry baseline
-import (stage 4); it warns when `internal_2` is absent afterwards, because the Registry import would
-then fail its client foreign key. Default `--actor` here is `operator`; the library default
-(`topology_apply.apply_topology`) is `apply_topology`.
+`apply-topology` omits seed and Registry baseline import. Resolve missing `internal_2` warnings before that import (client FK). Library `topology_apply.apply_topology` defaults actor to `apply_topology`.
 
 Grant targets are classified **before any write**:
 
@@ -218,45 +164,22 @@ Grant targets are classified **before any write**:
 | reserved (`display_name IS NULL`) | manifest grants written |
 | occupied | **kept** — operator grants are never overwritten |
 
-`--reset-grants` re-provisions every manifest role, occupied ones included, with one audit line
-(old → new grants) per overwritten client. `--check` is read-only: template-only marker, declared
-roster, and the target classification with its intents.
+`--reset-grants` includes occupied roles and audits old → new per overwritten client. Manifest setters overlay declared pairs, leaving unrelated grants and inert system entries intact. `--check` reports template status, roster and target intents without writing.
 
-**Building a governance store by hand** (staged copies, rehearsals) — order matters:
+**Manual assembly** in a fresh disposable development checkout only (PowerShell, cwd checkout root). Normal lanes use persistence *Lane provision*.
 
 ```powershell
-python -m os_organism.persistence migrate up --db governance
-python -m os_organism.persistence seed --db governance
-python -m os_organism.persistence stamp --db governance
-python -m os_organism.MK.governance apply-topology --actor apply_topology
+.\.venv\Scripts\python.exe -m os_organism.persistence migrate up --db governance
+.\.venv\Scripts\python.exe -m os_organism.persistence seed --db governance
+.\.venv\Scripts\python.exe -m os_organism.persistence stamp --db governance
+.\.venv\Scripts\python.exe -m os_organism.MK.governance apply-topology --actor apply_topology
 ```
 
-`stamp` must come after `seed`: `seed` refuses a target with non-empty domain tables, and the
-identity table `_sys_metadata` counts as domain data to it (`persistence/seed.py`), so a stamped
-empty store refuses its seed. A dev lane does all of this through `persistence lane-provision`
-(persistence FACT_SHEET, *Lane provision*). Only the active production release may write a
-productive store.
-
----
+Keep `seed` before `stamp`. `_sys_metadata` counts as domain data and `persistence/seed.py` refuses nonempty targets. Import the Registry baseline only after topology and manifest.
 
 ## Schema migrations
 
-`migrations/` (linear, no down-migrations; runner `os_organism.persistence.runner.MigrationRunner`):
-
-| File | Effect |
-|---|---|
-| `001_initial_schema.sql` | `clients` table, original columns |
-| `002_add_policy_role.sql` | add `policy_role` (`internal_0='admin'`) |
-| `003_bl051_add_workspace_root.sql` | add `workspace_root` (all NULL) |
-| `004_bl051_drop_policy_role.sql` | drop `policy_role` |
-| `005_bl05w_drop_active_profile_id.sql` | drop `active_profile_id` |
-| `006_bl062_client_topology_and_bindings.sql` | `clients` rebuild (drop `ollama_authorized`, `allow_full_file`; add `client_kind`, `status`; 0/1 checks on the authz flags) + new `client_bindings` |
-| `007_client_grants.sql` | add `clients.grants`, backfilled from the two auto-approve flags (`read`: auto/session, `write`: auto/confirmation); drop the flags |
-
-Expected governance version: 7. A lane store is migrated with
-`python -m os_organism.persistence migrate up --db governance` (snapshot first); a productive store
-only by a release (`release-build`, in the release's own store generation — persistence FACT_SHEET,
-*Release migration*); `GovernanceSchemaMismatch` then names the release instruction instead.
+`persistence.runner.MigrationRunner` applies `migrations/` linearly, no down migrations. Schema 7 uses `006_bl062_client_topology_and_bindings.sql` for roster/bindings and `007_client_grants.sql` for grant JSON. Snapshot before lane `python -m os_organism.persistence migrate up --db governance`. Productive migrations require `release-build` in the release generation (*Release migration*).
 
 **Migration-declaration rule — every new governance migration needs its owner declaration** in
 `migrations/rehearsal_declarations.py`: `DECLARATIONS = {<version>: DeclaredChange | (DeclaredChange, …)}`
@@ -272,8 +195,6 @@ yet — migration 008 must bring it.** Mechanics: persistence FACT_SHEET, *Migra
 Seed: `seeds/001_all_slots.sql` (only `internal_0`). `seeds/governance_baseline.json` is the store's
 baseline export (`DbSpec.baseline_path`), not seed SQL.
 
----
-
 ## Test fabric (`testing.py`)
 
 | Export | Builds |
@@ -282,6 +203,8 @@ baseline export (`DbSpec.baseline_path`), not seed SQL.
 | `provision_test_governance_db(tmp_path, clients=[...], activate=[...])` | the same chain from a bootstrap-only base; every other slot via `create_client` with one kind-consistent dummy binding |
 | `scratch_governance_beside(anchor, clients=...)` | a scratch DB in `<anchor's directory>/governance/`, built once per directory, for code that would otherwise resolve the live governance `DbSpec` |
 | `seed_unbound_client_for_resolver_test(db_path, client_id)` | an active client with zero bindings (forbidden to public writers) — resolver `MISSING_BINDING` tests only |
+
+Fixture body with pytest `tmp_path`
 
 ```python
 from os_organism.MK.governance.testing import make_test_governance_db, SlotActivation
@@ -303,26 +226,10 @@ occupied (display name from the activation or the seed, e.g. `internal_0`) and
 
 `E3/assessment/inspect_adapter.py` is a production module that imports `testing`.
 
----
-
-## Dependencies
-
-**Requires:** `os_organism.persistence` (`MigrationRunner`, `apply_seeds`, `connect_read`/`connect_write`,
-`applied_schema_version`, `db_registry`, `state_root` admission — the store and tooling reach the
-last ones only through `store.open_governance`); `os_organism.config.loader` (instance-dir override
-for the topology).
-
-**Used by** (production code): `EC/file_service` (S1 `/ops/clients` writes via `GovernanceTooling`,
-ops authz and access reads via `MKStore`); `M2` (`caller_gate.py` roster/bindings and the capability
-gate's injected store); `EC/router`; `EC/registry`; `persistence` (lane provisioning, reference
-intake); `E3/assessment`, `E3/comms_harness`. Test fixtures across the repo use `testing`.
-
----
-
 ## Test
 
 ```powershell
-Set-Location <LaneRoot>
+Set-Location D:\Os\Dev_Lane1
 .\.venv\Scripts\python.exe -m pytest os_organism\MK\governance\tests -q
 ```
 

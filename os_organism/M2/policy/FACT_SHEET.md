@@ -1,48 +1,42 @@
 # M² Policy — Fact Sheet
 
-**Component:** `os_organism.M2.policy` — the one permission decision for every governed capability
-call, on every channel (MCP, HTTP, Worker), and the projection of what a client may see.
+**Component:** `os_organism.M2.policy`
+**Purpose:** Decide governed calls and project visible capabilities for MCP, HTTP and Worker.
+**Fact Sheet Version:** v2.0.0
+**Describes Code Version:** Lane 1 `ee633067950865b57c8111fd6d13d437620db3d2`
+**Last Updated:** 2026-12-14
+**Maintainer:** PM2 (BL-205 review stream)
+**Status:** Production-Ready
 
 | Module | Responsibility |
 |---|---|
-| `capability_gate.py` | `CapabilityGate` (`precheck` + `authorize`, the one decision site); `CapabilityProjection` (what a client may see per channel); `CapabilityDescriptor` view of the EC catalog; the action→kind map; `read_system_grants`; the startup grant-declaration check; `compose_capability_gate` |
-| `governance_bundle.py` | the Worker's per-task bundle: `permissions.allowed_tools` = the Worker client's projection, `limits` = the safety limits; `WORKER_CLIENT_ID = "internal_2"`, `WORKER_CHANNEL = "worker"` |
+| `capability_gate.py` | `CapabilityGate` decides, `CapabilityProjection` lists tools, `CapabilityDescriptor` views the injected EC catalog. |
+| `governance_bundle.py` | `WORKER_CLIENT_ID="internal_2"`, `WORKER_CHANNEL="worker"`. `assemble_governance_bundle` binds Worker limits and projected tools per task. Context and token rules → `M2/FACT_SHEET.md`, *Worker governance*. |
 | `worker_policy.py` | `evaluate_limits` (`max_turns`, `max_single_tool_result_chars`), `evaluate_loop_policy` (incl. `reason_map`) over `MK/policies/worker_policy.yaml` |
 
-**Boundaries.** MK owns policy data: grants are the JSON column `clients.grants`
-(`{cluster: {kind: mode}}`, mode `auto`/`session`/`confirmation`) in MK `governance.db`
-(`os_organism/MK/governance/FACT_SHEET.md`). EC declares what a capability is (catalog cluster,
-actions, channels, `special`; `os_organism/EC/contracts/FACT_SHEET.md`) and executes it. M² decides
-and enforces. `capability_gate.py` imports no MK and no EC module at runtime (MK only under
-`TYPE_CHECKING`): the MK store and the catalog manifest are injected, and MK's system-permission
-declaration reaches the gate through the injected store (`MKStore.code_declared_system_permissions()`),
-never by an import.
+MK owns `clients.grants` and system policy (`MK/governance/FACT_SHEET.md`). EC declares actions, channels and containment and executes (`EC/contracts/FACT_SHEET.md`). Inject catalog and `MKStore` into M². Keep `capability_gate.py` free of runtime MK/EC imports.
 
----
+## The four steps
 
-## The four steps (`M2/flow/operation_router.py`)
+| Order in `M2/flow/operation_router.py` | Boundary |
+|---|---|
+| 1. M² `precheck` | Resolve identity and grant before file I/O. |
+| 2. EC `prepare` | Return containment refusal or `PreparedExecution`. Reject unsafe paths before creating session requests or staging approvals. |
+| 3. M² `authorize` | Re-read MK after preparation so revocation, vacancy or workspace drift cannot reuse the first decision. |
+| 4. EC `execute` | Execute prepared work only with a `Permit`. |
 
-Every governed call, on every channel:
-
-```text
-1. gate.precheck(client, action, channel)   M2: identity + grant, no file I/O
-2. executor.prepare(...)                    EC: containment facts only (typed refusal or PreparedExecution)
-3. gate.authorize(precheck)                 M2: FINAL point, re-reads the client every time
-4. executor.execute(prepared)               EC: only after a Permit
-```
-
-Any exception in step 1 or 3 → `s1_unavailable` (fail-closed). Containment failures (step 2) end the
-call before any approval state exists.
+Gate exceptions at steps 1 and 3 fail closed as `s1_unavailable`.
 
 **`precheck`**, in order:
 1. two-path guard: a two-path action (move) asked with one endpoint → `move_requires_two_path_authorization`;
 2. the action resolves to its catalog cluster and its kind (action→kind map), else `unknown_action`;
 3. client viability: `unknown_client`, `unoccupied_slot` (`display_name` NULL), `no_workspace_assigned` (`workspace_root` NULL);
-4. mode = `CapabilityProjection.granted(client, cluster, channel)[kind]`; absent → `cluster_not_granted`.
+4. mode = `CapabilityProjection.granted(client, cluster, channel)[kind]`; absent or invalid → `cluster_not_granted`.
    For an ordinary cluster that is `client.grants[cluster]`; for a system cluster see below.
 
-**`authorize`** re-runs `precheck` (MK re-read): a grant revoked or a client vacated since the
-precheck is a denial; a moved `workspace_root` is `rejected_workspace_change`. Outcome by mode:
+**Lifecycle:** `MKStore.get_client` can return inactive rows. `CapabilityGate._viability` checks existence, occupancy and workspace only. Neither fresh grant checks nor tool projection enforce `status=active`. The M² UI caller gate checks active status separately (`M2/caller_gate.py`, `resolve`).
+
+**Final call decision:** repeat `precheck`, reject a changed root with `rejected_workspace_change`, then use the fresh mode.
 
 | Mode | Outcome |
 |---|---|
@@ -50,69 +44,42 @@ precheck is a denial; a moved `workspace_root` is `rejected_workspace_change`. O
 | `session` | active session → `Permit` (session refreshed); an operator denial within 60 s (`SESSION_REQUEST_DENY_GRACE_SECONDS`) → `session_request_recently_denied`; otherwise a session request is (re)created → `GatePending` (`session_required`) |
 | `confirmation` | `GatePending` (`writes_require_confirmation`); the router stages the pending record |
 
-Approvals and polls re-enter `authorize` with the originating action: `PendingRef` (operator
-approves a pending write), `SessionGrantRef` (operator grants a read session), `PollRef` (every
-`access_poll`: ownership first — `ownership_violation`, anti-IDOR — then the current grant via a
-fresh precheck). A pending request is intent, never a durable authorization.
+Pending records express intent only. Re-enter `authorize` on every approval and poll.
 
-**Reason tokens** (`GateReason`, values are the access-service wire text): `move_requires_two_path_authorization`,
-`unknown_action`, `unknown_client`, `unoccupied_slot`, `no_workspace_assigned`, `cluster_not_granted`,
-`session_request_recently_denied`, `no_active_session_pending_approval`, `write_auto_approved`,
-`writes_require_confirmation`, `rejected_workspace_change`, `ownership_violation`. The Worker
-decodes `cluster_not_granted` as failure class `capability_not_granted`
-(`EC/contracts/tool_failure_contract.py`).
+| Reference | Fresh check |
+|---|---|
+| `PendingRef` | Match requester to staged write/move, recheck its action. ConfirmationHub retains the root drift check. |
+| `SessionGrantRef` | Recheck client viability and read grant. |
+| `PollRef` | Check ownership first (foreign and unknown → `ownership_violation`, anti-IDOR), then the originating action or session-anchor read. |
+
+Preserve `GateReason` wire values including `no_active_session_pending_approval`. Worker maps `cluster_not_granted` to `capability_not_granted` (`EC/contracts/tool_failure_contract.py`).
 
 ### System permissions
 
-MK declares some clusters as immutable policy (`MK/governance/system_permissions.py`; today
-`observer_control`: holder `internal_0`, kinds `request_scan` and `configure_schedule` both `auto`,
-channel `http`). `CapabilityProjection` reads the declaration once, at construction, from the store
-it holds (`read_system_grants` → `{cluster: SystemGrant}`, or `None` plus the failed check).
+At construction, `read_system_grants` reads `MKStore.code_declared_system_permissions()` once. See `MK/governance/system_permissions.py` for the holder, channel and auto kinds of `observer_control`.
 
-- For a system cluster the mode is the declared one iff the client is the holder, the kind is
-  declared and the call's channel is the declared channel; otherwise `cluster_not_granted`. A stored
-  `clients.grants` entry of that cluster neither allows nor denies (inert).
-- It is decided after kind resolution and client viability, and grants no client-wide privilege:
-  the operator route's own identity and governance checks run first.
-- A declared mode is always `auto` (anything else invalidates the declaration), so a system
-  permission never pends and never needs a session.
-- **Fail closed:** an unreadable declaration (no accessor, the accessor raises, not a tuple, empty,
-  an id missing, an empty or non-`auto` kind map, a repeated cluster) grants nothing on ANY
-  cluster, projects nothing and offers no grant vocabulary. An empty declaration is refused too (it
-  would make a system cluster ordinary again). The gate still starts;
-  `compose_capability_gate` logs one warning naming the failed check, e.g.
-  `capability gate: the store's system-permission declaration is unreadable (the declaration declares no system permission); every capability is denied (fail closed)`.
-- `CapabilityGate.system_policy_available` / `system_policy_reason` expose that state read-only;
-  `OperationRouter.system_policy()` serves it as `{available, reason}` on GET `/ops/clients`
-  (`os_organism/EC/file_service/FACT_SHEET.md`). The system clusters themselves are not served.
-- Every gate composition holds an `MKStore`: HTTP and MCP through `OperationRouter.compose`
-  (`access_service.mk_store`), the Worker projection through `caller_gate.governance_store()`.
+- After action resolution and viability, require declared holder, kind and channel together. Otherwise deny `cluster_not_granted`. Stored system entries are inert. No pending/session path or wider privilege. Operator identity and governance checks still precede the route.
+- Missing/raising accessor, non-tuple or empty declaration, invalid cluster, holder, channel or kind IDs, duplicate cluster, empty or non-auto kinds → deny **all** clusters, empty projection and grant vocabulary. Accepting an empty tuple could expose system clusters as ordinary grants.
+- Composition starts with one warning naming the failure. `CapabilityGate.system_policy_available` and `system_policy_reason` feed `OperationRouter.system_policy()` → GET `/ops/clients` `{available, reason}` without cluster details (`EC/file_service/FACT_SHEET.md`).
 
-### `route_capability(client, action, params, channel)`
+### `route_capability(client_id, action, params, channel)`
 
-The one entry of the generated adapter routes (MCP handlers, HTTP routes) and of the S1 operator
+Generated MCP/HTTP routes use this entry, as do S1 operator
 routes `/ops/observer/*` (`EC/file_service/adapters/http_endpoints_ops_observer.py`).
 
-- **A file action** (`file_access`, every action in `flow/action_registry.REGISTRY`) takes its file
-  form: `route_read` / `route_write` (same four steps), answering `RoutedReadResult` /
+- **A file action** (`file_access`, actions in `M2/flow/action_registry.py` `REGISTRY`) takes its file
+  form: `route_read` / `route_write` (composed channel, same four steps), answering `RoutedReadResult` /
   `RoutedWriteResult`; a single-path read result always carries the requested `path`.
-- **Any other action** takes the generic route over the `Executor` protocol and answers a
+- **Any other action** takes the generic route with the supplied channel over the `Executor` protocol and answers a
   `RoutedCapabilityResult`. Only an `auto` grant executes there (`operation_router._GENERIC_MODES`);
   any other mode is refused `unsupported_action`, because an approval wait (read session, staged Hub
   record) has shape-specific state only the file routes hold. Production consumer: the
   `observer_control` actions in the S1 HTTP composition; the test-only `tests/run` executor
   (`EC/contracts/tests/fixtures/run_tests_executor.py`) proves a second shape.
 
----
-
 ## Projection — `CapabilityProjection.resolve_capabilities(client, channel)`
 
-The only projection input. It re-reads the client on each call, applies the same viability as
-`precheck`, and decides no call: a projected tool is still gated, an omitted one is still refused.
-
-Rule: a tool is projected on a channel it declares when at least one of its actions holds a grant
-for that action's kind (`granted`, so system clusters follow the declaration). A `special` tool (no
-actions; only `access_poll`) is projected when the client holds any grant in its cluster.
+Re-read the client and apply precheck viability. Project a channel-declared tool if any action kind is granted, or `special` `access_poll` for any grant in its cluster. Listing never authorizes execution.
 
 | Channel | When | Where |
 |---|---|---|
@@ -120,10 +87,7 @@ actions; only `access_poll`) is projected when the client holds any grant in its
 | Worker | every task | `M2/service.py` `_resolve_worker_tools` → `resolve_capabilities("internal_2", "worker")` → bundle `permissions.allowed_tools` |
 | HTTP | — | routes are static; every call is gated |
 
-A grant change reaches an MCP tool list only when the client reconnects (new adapter process). A
-revocation is enforced at the next call on every channel (`cluster_not_granted`), listed or not.
-
----
+Reconnect MCP to refresh its list. Each governed call rechecks the grant for the originating action. Deactivation alone does not revoke that grant.
 
 ## Action → kind map
 
@@ -150,11 +114,7 @@ composition is skipped.
 (policy, not grantable), and nothing while the declaration is unreadable. The catalog view
 (`clusters()`, `declared_kinds`, the descriptors) stays complete.
 
----
-
 ## Catalog `special` vs adapter `EXPLICIT_HANDLERS`
-
-Two unrelated sets:
 
 - **`special`** (`EC/contracts/tool_catalog.py`): a catalog fact — a meta tool without an action.
   Only `access_poll`.
@@ -163,25 +123,16 @@ Two unrelated sets:
   HTTP (`http_endpoints_fileops.py`): `access_edit`, `access_read_multi`; poll is realized by the
   Ops GET routes.
 
-Every channel tool is exactly once generated or explicit (`EC/contracts/tests/test_adapter_parity.py`),
-and every one reaches `precheck`.
-
----
+`EC/contracts/tests/test_adapter_parity.py` pins generated versus explicit coverage. Poll rechecks its originating action.
 
 ## Composition
 
-`OperationRouter.compose(access_service, channel=..., extra_action_kinds=None)` is the composition
-root's one call. It builds the gate over the AccessService's MK store and approval stores
-(`compose_capability_gate`), binds it to the ConfirmationHub (approvals re-enter it), and holds the
-AccessService's populated executor registry. Each adapter composes one router: MCP `channel="mcp"`,
-HTTP `channel="http"`.
-
----
+`OperationRouter.compose(access_service, channel=..., extra_action_kinds=None)` binds one router per adapter (`mcp` or `http`) to the AccessService executor registry, MK and approval stores. It installs the gate on ConfirmationHub for approval re-entry. Worker projection obtains MK via `caller_gate.governance_store()`.
 
 ## Verification
 
 ```powershell
-Set-Location <LaneRoot>
+Set-Location D:\Os\Dev_Lane1
 .\.venv\Scripts\python.exe -m pytest os_organism\M2\policy\tests os_organism\M2\flow\tests -q
 .\.venv\Scripts\python.exe -m pytest os_organism\EC\contracts\tests\test_module_admission.py os_organism\EC\contracts\tests\test_transport_pins.py -q
 .\.venv\Scripts\python.exe -m pytest os_organism\MK\governance\tests\test_d0_preservation.py -q
@@ -195,7 +146,4 @@ Set-Location <LaneRoot>
 | channel differences | `EC/contracts/tests/test_transport_pins.py` |
 | preservation of effective authorization | `MK/governance/tests/test_d0_preservation.py` |
 
-DevInfra binds `tests/test_capability_gate.py` to slot `m2.capability_gate.oracle` and
-`tests/test_granular_actions.py` to `m2.worker_policy_actions.oracle` and
-`m2.action_vocabulary.wiring` (`pytest.mark.os_organism_proof` marks; see `M2/FACT_SHEET.md`,
-*Test / smoke*). Tests marked `tier_b` run only in the T3 full run; T1/T2 plans deselect them.
+DevInfra proof marks and `tier_b` selection → `M2/FACT_SHEET.md`, *Test / smoke* (`test_capability_gate.py`, `test_granular_actions.py`).
