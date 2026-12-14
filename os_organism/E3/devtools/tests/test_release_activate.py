@@ -6121,6 +6121,23 @@ class TestProductionHandover:
     without moving `current`; while its record exists nothing thaws or
     releases; -Verify proves the frozen state read-only; -Revoke ends it."""
 
+    @pytest.mark.parametrize("mode", [(), ("-Verify",), ("-Revoke",)], ids=["handover", "verify", "revoke"])
+    @pytest.mark.parametrize("given", [None, ""], ids=["missing", "empty"])
+    def test_no_prod_root_is_refused_in_every_mode_without_a_prompt(self, tmp_path, mode, given):
+        """A mandatory -ProdRoot made PowerShell prompt for it (or, under
+        -NonInteractive, fail binding with exit 1) instead of refusing. Every
+        mode refuses with the release tools' one line, exit 2, before the lock:
+        nothing is created anywhere."""
+        temp = tmp_path / "temp"
+        temp.mkdir()
+        before = tree_state(tmp_path)
+        result = run_script(TOOLS / "handover.ps1", temp, *mode, *(() if given is None else ("-ProdRoot", given)))
+        assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+        assert result.stderr.strip().splitlines() == [
+            "handover: refused: -ProdRoot is required and must be an absolute path: the release tools have "
+            f"no default root (given: '{given or ''}'); nothing was changed"]
+        assert tree_state(tmp_path) == before
+
     @_on_capable_releases(current="r2")
     def test_a_handover_freezes_current_in_place_and_records_what_an_adoption_copies(self, prod, tmp_path):
         _on_r2(prod)

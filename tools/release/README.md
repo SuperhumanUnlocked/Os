@@ -136,8 +136,9 @@ without a release-source proof (`SourceRefusal`), and a run needing the QUALIFIC
 pwsh -NoProfile -File tools\release\materialize.ps1 -Tag <tag> -ProdRoot <ProdRoot> [-ForceForwarder]
 ```
 
-`-ProdRoot` is required and absolute in `materialize`, `activate` and `switch-back` (no default root): a
-call without it, or with a blank or relative one, is refused with one line, exit 2, before any read
+`-ProdRoot` is required and absolute in `materialize`, `activate`, `switch-back` and `handover` (every
+mode; no default root): a call without it, or with a blank or relative one, is refused with one line,
+exit 2, before any read or lock and without a prompt
 (`-ProdRoot is required and must be an absolute path: the release tools have no default root (given:
 '<x>'); nothing was changed`). Every printed next step names `-ProdRoot`. `-ReleaseId` and `-NoSeal` need
 `-Rehearsal` (*Rehearsal mode*).

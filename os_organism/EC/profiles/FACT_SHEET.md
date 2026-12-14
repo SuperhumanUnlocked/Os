@@ -167,9 +167,10 @@ On a productive host run it from the production operator shell (`& $GP -m os_org
 (exit 2). `--db` (default: the state root's Registry) is top-level and precedes `reconcile`. `--all`
 and `--client` are mutually exclusive and one is required. `--allow-dev-root` is accepted with **no
 effect**. A malformed binding file → `binding error: …` on stderr, exit 3 (a missing file means
-"deploys to nothing": every client `UNBOUND`). A Registry open refusal (`REGISTRY_MISSING`,
-`NOT_PRODUCTION_ROOT`, … from `RegistryStore`) is not caught: traceback, exit 1. No subcommand → help,
-exit 3.
+"deploys to nothing": every client `UNBOUND`). A Registry open refusal (`store.OPEN_REFUSALS`:
+`REGISTRY_MISSING`, `NOT_PRODUCTION_ROOT`, a store-generation code) → `reconcile | REFUSED | <code> |
+<path> <detail>` on stderr, exit 3, nothing reconciled; any other open fault is not reclassified.
+No subcommand → help, exit 3.
 
 **Exit-class contract with the boot campaign** (`EC/bootstrap/campaign.py`
 `default_profile_reconcile`, which runs `reconcile --all --json` after the mutating DB preflight and

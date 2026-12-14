@@ -44,7 +44,9 @@
     2, nothing changed).
 
 .PARAMETER ProdRoot
-    The production root to hand over. Mandatory: there is no default.
+    The production root to hand over. Required, with no default: a missing,
+    blank or relative value is refused (exit 2) before the lock or any
+    filesystem access, in every mode, and never prompted for.
 
 .PARAMETER Verify
     Verify a handover; writes nothing.
@@ -66,7 +68,9 @@
 
 [CmdletBinding(DefaultParameterSetName = 'Handover')]
 param(
-    [Parameter(Mandatory = $true)][string]$ProdRoot,
+    # Not Mandatory: a mandatory parameter makes PowerShell prompt for a
+    # missing value. The check is Assert-ProdRootArgument's, below.
+    [string]$ProdRoot = '',
     [Parameter(ParameterSetName = 'Verify', Mandatory = $true)][switch]$Verify,
     [Parameter(ParameterSetName = 'Verify')][string]$ReleaseLock = '',
     [Parameter(ParameterSetName = 'Revoke', Mandatory = $true)][switch]$Revoke
@@ -237,8 +241,9 @@ function Invoke-Revoke([string]$ProdRootFull) {
 
 $script:Lock = $null
 try {
-    if (-not [System.IO.Path]::IsPathFullyQualified($ProdRoot)) { Stop-Refused "ProdRoot '$ProdRoot' is not an absolute path" }
-    $prodFull = [System.IO.Path]::GetFullPath($ProdRoot).TrimEnd('\')
+    # No default root: a missing, blank or relative -ProdRoot is refused
+    # here, before the lock or any filesystem access.
+    $prodFull = Assert-ProdRootArgument $ProdRoot
     if (-not (Test-Path -LiteralPath $prodFull -PathType Container)) { Stop-Refused "no ProdRoot at $prodFull" }
     if ($Verify) {
         Invoke-Verify $prodFull $ReleaseLock
