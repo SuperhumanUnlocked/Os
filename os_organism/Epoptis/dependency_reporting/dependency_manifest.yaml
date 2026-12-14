@@ -138,7 +138,7 @@
 #   binaries in this manifest no such digest is published at all.
 #
 #   NO VERIFICATION CAPABILITY IS PLANNED, and `not_pinned` is therefore a
-#   standing state rather than a pending one. Gepetto verifies a published
+#   standing state rather than a pending one. Os verifies a published
 #   DIGEST; it has adopted no tooling for any richer attestation, such as the
 #   sigstore bundle the tunnel-client row describes, and no BL carries that
 #   adoption — BL-151 closed RELEASED on 2026-09-17 with no successor. Read
@@ -566,8 +566,8 @@ dependencies:
     version_scheme: semver
     prerequisite_notes:
       - "Machine-local install output, not repository content: .gitignore covers the whole os_organism/EC/caddy/runtime/ directory rather than individual vendor files, so a changed archive payload cannot leak into tracked state. The former os_organism/tools/caddy/caddy.exe entry named a path that never existed and was removed (BL-121 F03, resolved under BL-132 AP-2)."
-      - "Provisioned by os_organism/setup.ps1 when missing, via winget --version $CaddyPinnedVersion --location (Split-Path paths.caddy_bin). setup.ps1 derives both paths from runtime.json rather than restating them. Gepetto launches Caddy by absolute path and never through the winget PATH alias."
-      - "Started by the bootstrap campaign (os_organism/EC/bootstrap); requires the OS_ORGANISM_* environment variables listed in os_organism/EC/caddy/README.md, including OS_ORGANISM_CADDY_HOST, which the Caddyfile bind directive consumes."
+      - "Provisioned by os_organism/setup.ps1 when missing, via winget --version $CaddyPinnedVersion --location (Split-Path paths.caddy_bin). setup.ps1 derives both paths from runtime.json rather than restating them. Os launches Caddy by absolute path and never through the winget PATH alias."
+      - "Started by the bootstrap campaign (os_organism/EC/bootstrap); requires the OS_ORGANISM_* environment variables it exports from the typed runtime config (os_organism/EC/bootstrap/facts.py, _CADDY_ENV), including OS_ORGANISM_CADDY_HOST, which the Caddyfile bind directive consumes."
     aliases: ["CaddyServer.Caddy", "Caddy"]
     # The BL-121 F14 null-edge ruling ended here. It permitted exactly one exit:
     # "a new PM ruling that also changes how the artifact is actually acquired."
@@ -920,7 +920,7 @@ dependencies:
     version_scheme: "none"
     prerequisite_notes:
       - "The Assessment Center's own dependency world (BL-147 AP-1b). Synchronised on the host by tools/Invoke-EnvironmentProvision.ps1 (`uv sync --locked --managed-python` run in os_organism/E3/assessment), which os_organism/setup.ps1 step 11 calls. It runs no service."
-      - "Gepetto itself is never installed into this world: it comes from PYTHONPATH, exactly as in the root world."
+      - "Os itself is never installed into this world: it comes from PYTHONPATH, exactly as in the root world."
       - "Declares all eight root `[project].dependencies` with identical specifiers, so the lock-parity tripwire at os_organism/E3/devtools/tests/test_dep_surface.py can compare the two worlds mechanically."
       - "The remaining three of the nine dependency-contract files at <gepetto.devinfraRoot>/os_devinfra/devtools/dep_surface.py."
     aliases: ["os-assessment", "world-3", "assessment world"]

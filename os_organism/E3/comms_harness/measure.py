@@ -21,11 +21,11 @@ Two budgets, one wire (BL-132 AP-6, PL policy SEPARATE_CONTENT_AND_FRAMEWORK_BUD
 
   GATED     `mcp.content` and the worker segments, against SECTION_2_5_CEILING
             -- both now governed growth budgets (R3' and R6).
-            This is the Gepetto-controlled tool contract -- the only thing a
+            This is the Os-controlled tool contract -- the only thing a
             content WO can move, and the only thing BL-123 exists to guard.
   OBSERVED  framework structure (`mcp_framework_structure`) and the real
             `tools/list` total (`mcp_wire_bytes`). Reported per field, never
-            gated: no Gepetto source authors them, so their growth is a fact to
+            gated: no Os source authors them, so their growth is a fact to
             record, not a content regression to fail on.
 """
 
@@ -172,7 +172,7 @@ BASELINE_ANCHORS: dict[tuple[str, str], int] = {
 #
 # The section 2.5 wire figure (8555) is NOT a gate. It was measured against a
 # framework this tree no longer runs, and its structural component moved for
-# reasons no Gepetto source controls. It is preserved as history below.
+# reasons no Os source controls. It is preserved as history below.
 #
 # --- the two ceilings now answer two different questions (PL, 2026-09-15) ----
 #
@@ -253,7 +253,7 @@ SECTION_2_5_HISTORICAL_FASTMCP1: dict[str, int] = {
 
 # What each channel is GATED on, so totals never double-count. The MCP channel
 # is gated on `content` alone: `repo_projection` and `wire` are super-views that
-# carry framework structure no Gepetto source authors. The catalog channel is a
+# carry framework structure no Os source authors. The catalog channel is a
 # content source, not a wire: per-item figures only.
 PAYLOAD_SEGMENTS: dict[str, tuple[str, ...]] = {
     CHANNEL_WORKER: WORKER_STATIC_SEGMENTS,
@@ -327,7 +327,7 @@ def framework_structure(
     content: list[dict[str, Any]],
     wire: list[dict[str, Any]],
 ) -> dict[str, int]:
-    """What the framework adds to the Gepetto contract, by field.
+    """What the framework adds to the Os contract, by field.
 
     `total` is the whole gap between the gated content view and the real wire.
     Every other key is a marginal: the cost of removing exactly that field from

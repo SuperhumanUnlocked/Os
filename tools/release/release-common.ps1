@@ -3078,7 +3078,7 @@ function Assert-ObserverAbsent([string]$ProdRootFull, [int]$Port, [object[]]$Hol
     $answer = @($said | Where-Object { $_.StartsWith('[probe]') }) | Select-Object -Last 1
     if (-not $answer) { $answer = $said | Select-Object -Last 1 }
     $what = "the Observer of port $Port ($Origin)"
-    if ($code -eq 0) { Stop-Refused "BLOCKED: $what is running: $answer; this tool never stops it (gepetto stop ends it)" }
+    if ($code -eq 0) { Stop-Refused "BLOCKED: $what is running: $answer; this tool never stops it (os stop ends it)" }
     if ($code -eq 5) { Stop-Refused "BLOCKED: $what cannot be proven absent, the probe cannot tell: $answer" }
     if ($code -eq 2) { Stop-Refused "BLOCKED: $what cannot be proven absent, the lane command refused: $answer" }
     if ($code -ne $OBSERVER_NOT_RUNNING) { Stop-Refused "BLOCKED: $what cannot be proven absent: the probe exited $code ($answer)" }

@@ -1,4 +1,4 @@
-# Gepetto .gitignore
+# Os .gitignore
 
 # Machine-local device-agent deployment bindings (host/user/ids); use the .template
 # The binding lives on the state root (paths.data_dir); this old path stays
@@ -96,7 +96,7 @@ os_organism/EC/caddy/runtime/
 .env.local
 
 # ============================================
-# Gepetto Portability
+# Os Portability
 # ============================================
 os_organism/config/runtime.local.json
 # Machine-local MCP HTTP origin endpoint, beside runtime.local.json
@@ -169,7 +169,7 @@ os_organism/EC/file_service/data/
 os_organism/EC/file_service/config/claude_desktop_mcp.json
 
 # ============================================
-# PM truth lives in D:\Gepetto_PM
+# PM truth lives outside this repository (machine-local PM home)
 # ============================================
 workspace/
 

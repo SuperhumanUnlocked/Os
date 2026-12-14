@@ -12,7 +12,7 @@ not the same kind of number -- see TestSerializationAnchors -- plus a per-tool
 allowance that gates each NEW tool on its own (TestPerToolAllowance), and the two tools BL-084 added now that both channels serve them (TestBl084ToolsAreServed).
 
 Two budgets (BL-132 AP-6, SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET): the ceiling
-gates `mcp.content`, the Gepetto-controlled tool contract. The framework's own
+gates `mcp.content`, the Os-controlled tool contract. The framework's own
 structure -- sparse annotations, `_meta`, root `additionalProperties` -- is
 pinned field by field as an observation, so a FastMCP release that changes it
 is a visible finding rather than a failed content gate.
@@ -72,7 +72,7 @@ MCP_TOOL_COUNT = 17
 
 # The framework structure between the gated content and the real wire, by field.
 # Every figure is per-tool, so all four move with the tool count and none of
-# them is a content change -- no Gepetto source authors these bytes.
+# them is a content change -- no Os source authors these bytes.
 STRUCTURE_TOTAL = 2726
 STRUCTURE_ANNOTATIONS = 1269
 STRUCTURE_META = 544
@@ -171,7 +171,7 @@ class TestSerializationAnchors:
 
     def test_the_ceiling_gates_content_and_never_the_wire(self) -> None:
         # BL-132 AP-6 policy SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET. The wire and
-        # the canonical projection carry framework structure no Gepetto source
+        # the canonical projection carry framework structure no Os source
         # authors; putting either under the ceiling would fail a content gate on
         # a framework release.
         gated = {segment for _channel, segment in measure_mod.SECTION_2_5_CEILING}
@@ -238,7 +238,7 @@ class TestPerToolAllowance:
         The measured quantity is the tool's own wire cost -- its schema
         structure (parameter names, types, declared bounds, the required list)
         plus its descriptions. FastMCP's per-tool framework keys are NOT
-        counted: no Gepetto source authors them, so they are observed as
+        counted: no Os source authors them, so they are observed as
         structure elsewhere and cannot be condensed by an author here.
 
         This asserted the OVERRUN until the allowance was corrected from 600 B
@@ -342,7 +342,7 @@ class TestFrameworkStructure:
         self, measured: dict
     ) -> None:
         # One '"additionalProperties":false,' per tool. KEPT on the wire by PL
-        # ruling; excluded from content because no Gepetto source authors it.
+        # ruling; excluded from content because no Os source authors it.
         assert measured["mcp_framework_structure"][
             "additionalProperties"
         ] == MCP_TOOL_COUNT * len('"additionalProperties":false,')
@@ -718,7 +718,7 @@ class TestDiffHazardRules:
 
     def test_hazard_rules_are_named_in_the_output(self) -> None:
         rules = diff_mod.diff(_measurement(), _measurement())["meta"]["hazard_rules"]
-        assert rules["H1_mcp_gated_figure"] == "mcp.content (Gepetto-controlled content)"
+        assert rules["H1_mcp_gated_figure"] == "mcp.content (Os-controlled content)"
         assert rules["H1b_mcp_wire_evidence"] == "mcp.wire (real tools/list payload)"
         assert str(diff_mod.PARAM_DESCRIPTIONS_REQUIRED_COUNT) in rules["H2_param_descriptions"]
 
@@ -777,7 +777,7 @@ class TestDiffVerdict:
 
     def test_framework_only_growth_is_not_a_content_regression(self) -> None:
         # The case the whole policy exists for: a FastMCP release adds a
-        # protocol field, the wire grows, no Gepetto text moved. This must be
+        # protocol field, the wire grows, no Os text moved. This must be
         # visible and must NOT breach the ceiling.
         # Derived from the FIXTURE's own baseline, not from the live anchor.
         # It was written against ANCHOR_MCP_WIRE, which silently coupled a

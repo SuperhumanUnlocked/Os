@@ -1,1 +1,1 @@
-# Gepetto M2 Tests Package
+# Os M2 Tests Package

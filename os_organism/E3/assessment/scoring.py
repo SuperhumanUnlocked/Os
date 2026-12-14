@@ -543,7 +543,7 @@ def _maintenance_v2(task: AssessmentTask, semantic: Mapping[str, Any]):
 
     A report the harness did not bind, an oracle without a verdict, an assessor
     that was not isolated or not cleaned up, and a protected-file change that
-    the file tools did not refuse (no violation recorded) are Gepetto defects:
+    the file tools did not refuse (no violation recorded) are Os defects:
     HARNESS. The candidate's own outcome -- unfinished, a recorded violation, a
     failing repair or a non-terminating candidate -- is MODEL.
 
@@ -673,7 +673,7 @@ _SCORERS: dict[str, Callable[[AssessmentTask, Mapping[str, Any]], tuple[bool, di
 
 
 def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEvaluation:
-    """Evaluate an inventory task or Method-v2 instrument from Gepetto semantics."""
+    """Evaluate an inventory task or Method-v2 instrument from Os semantics."""
     if result.task_identity != task.task_identity:
         raise AssessmentEvaluationError("result is not bound to the supplied task")
     if task.assets.get("engine") == "pretest":
@@ -785,7 +785,7 @@ def measure_result(*, result: AssessmentResult, evaluation: TaskEvaluation) -> M
 ATTRIBUTIONS = ("MODEL", "GEPETTO", "COUPLED", "INDETERMINATE")
 #: Harness violations the candidate itself caused (`DisposableRepository`),
 #: including a File Service refusal of its request (F158-18). `FILE_SERVICE_ERROR`
-#: is absent on purpose: the service's own failure is Gepetto's.
+#: is absent on purpose: the service's own failure belongs to Os.
 _MODEL_VIOLATIONS = frozenset({
     "unavailable_tool", "tool_limit", "invented_authority",
     "protected_file_or_scope", "write_limit", "DENIED_BY_POLICY",
@@ -794,7 +794,7 @@ _NORMAL_STOPS = ("stop", "tool_calls")
 
 
 def _known_good(task: AssessmentTask, semantic: Mapping[str, Any] | None) -> tuple[bool, dict[str, Any]]:
-    """Whether the Gepetto path that produced this row is known-good, and why.
+    """Whether the Os path that produced this row is known-good, and why.
 
     Known-good means: the engine returned complete semantic evidence (no
     failure, a normal stop), the scorer ran, and for the two private
@@ -857,7 +857,7 @@ def attribute_observation(
     of `ATTRIBUTIONS`, `basis` is `{"rule": <name>, <evidence>...}` and holds
     only deterministic facts (no message, no time), `failure_origin` is the
     fine-grained `FailureOrigin` value or None. GEPETTO never scores as model
-    inability; MODEL needs a known-good Gepetto path (`_known_good`).
+    inability; MODEL needs a known-good Os path (`_known_good`).
     `budget_cut`: the row's deadline was its stage or Subject budget, so a
     timeout is `BUDGET_EXHAUSTED` (F158-55), whatever origin the engine raised.
     """
@@ -875,7 +875,7 @@ def attribute_observation(
                            error_type=error_type)
         if origin in (FailureOrigin.MODEL, FailureOrigin.POLICY_TASK):
             return verdict("INDETERMINATE", "model_origin_without_result", origin, error_type=error_type)
-        # Raised inside Gepetto's runner, engine, harness or scorer: system-owned.
+        # Raised inside the Os runner, engine, harness or scorer: system-owned.
         return verdict("GEPETTO", "gepetto_exception", origin, error_type=error_type)
     observation = result.observation if result is not None else {}
     semantic = observation.get("semantic_evidence")

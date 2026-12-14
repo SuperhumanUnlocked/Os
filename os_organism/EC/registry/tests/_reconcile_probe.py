@@ -198,7 +198,7 @@ def make_authoritative(monkeypatch, db_path: Path) -> None:
     The authority check reads `registry_db_path()` through the `store`
     module, deliberately ignoring the `_DEFAULT_DB_PATH` test slot, so this
     is the seam a test uses to exercise the ENABLED branch without going
-    anywhere near `D:\\Gepetto_State`.
+    anywhere near the productive state root.
     """
     resolved = Path(db_path).resolve()
     monkeypatch.setattr(

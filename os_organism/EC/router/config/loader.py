@@ -1,5 +1,5 @@
 """Router-owned YAML loader; bind topology and CORS origin come from the typed
-Gepetto config, and retired ROUTER_* sources are rejected, not merged.
+Os config, and retired ROUTER_* sources are rejected, not merged.
 """
 
 import logging
@@ -74,7 +74,7 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
 
 def _apply_os_organism_config(config_dict: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Project Router bind topology and the Access origin from typed Gepetto config.
+    Project Router bind topology and the Access origin from typed Os config.
 
     router.yaml may carry additive CORS origins but cannot declare MainHost bind
     truth. A config without a ``runtime`` section is left for schema validation.

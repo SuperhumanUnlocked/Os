@@ -144,7 +144,7 @@ def tool_use_run(task, path="NATIVE", *, final=None):
 
     The registry is the value oracle, so the texts returned here are what a
     Subject would see. A faulted tool is called again after its injected error;
-    the MIRROR side names the Gepetto twin of each file operation.
+    the MIRROR side names the Os twin of each file operation.
     """
     from os_organism.E3.assessment.instruments.tool_use.registry import FAULT_REPLY, OPERATIONS, World, result_text
     from os_organism.E3.assessment.instruments.tool_use.verdict import plain

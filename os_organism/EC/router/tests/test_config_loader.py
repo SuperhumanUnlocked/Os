@@ -38,7 +38,7 @@ def clean_env(monkeypatch, tmp_path):
         if key.startswith("ROUTER_") or key.startswith("OS_ORGANISM_"):
             monkeypatch.delenv(key, raising=False)
     # The loader now sources runtime.port / the Access CORS origin from the
-    # Gepetto config layer; pin it to a bundle carrying the committed defaults
+    # Os config layer; pin it to a bundle carrying the committed defaults
     # so these tests never depend on the machine's runtime.local.json.
     monkeypatch.setenv("OS_ORGANISM_ROOT", str(_os_organism_bundle(tmp_path)))
 

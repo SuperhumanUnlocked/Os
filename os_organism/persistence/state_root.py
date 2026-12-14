@@ -479,7 +479,7 @@ def dev_checkout_refusal(*, root: Optional[Path] = None) -> Optional[str]:
 # ==========================================================================
 
 # A file the operator places at the root of a productive state root (e.g.
-# ``D:\Gepetto_State\gepetto-productive-state-root.json``). It classifies the
+# ``<state root>\gepetto-productive-state-root.json``). It classifies the
 # directory tree below it as productive state and grants nothing: release
 # authority stays with ``production_identity``. Nothing in the code creates it.
 PRODUCTIVE_MARKER_NAME = "gepetto-productive-state-root.json"

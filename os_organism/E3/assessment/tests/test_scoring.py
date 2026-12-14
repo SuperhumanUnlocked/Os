@@ -11,8 +11,8 @@ Every case carries the verdict the PRE-WO-5-D scorer gave it, in the `before`
 column, so a case that changed is visibly a corrected defect or a newly honoured
 oracle rather than a moved bar. Those values are not asserted from memory: they
 were measured by running each case against `scoring.py` as committed at HEAD --
-`D:\\Gepetto_Local\\BL-134\\wo5d_before_after.py`, report
-`wo5d-before-after.json`. Measured result: two cases changed from pass to fail
+a scratch script `wo5d_before_after.py` and its report `wo5d-before-after.json`,
+neither part of this repository. Measured result: two cases changed from pass to fail
 (both genuine fabrications, so corrected defects), one changed from fail to pass
 (routing, which the oracle always admitted), and nothing else moved.
 

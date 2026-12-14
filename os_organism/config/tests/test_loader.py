@@ -1,5 +1,5 @@
 """
-Purpose: Unit tests for Gepetto config loader.
+Purpose: Unit tests for Os config loader.
 Run: cd D:\\Lab && .\\os_organism\\venv\\Scripts\\python.exe -m pytest os_organism\\config\\tests -v
 Dependencies: pytest
 """

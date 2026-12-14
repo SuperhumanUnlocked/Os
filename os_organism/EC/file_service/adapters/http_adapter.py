@@ -41,7 +41,7 @@ from .http_endpoints_ops_sessions import router as ops_sessions_router
 
 
 def _access_bind() -> tuple[str, int]:
-    """Access host/port from the canonical Gepetto config loader.
+    """Access host/port from the canonical Os config loader.
 
     runtime.json ``services.access`` is the sole network-topology truth; the
     loader applies runtime.local.json and the OS_ORGANISM_ACCESS_HOST /

@@ -296,7 +296,7 @@ def create_http_mcp_app(
 
 
 def log_config() -> dict[str, Any]:
-    """stderr only; existing loggers (FastMCP, Gepetto) stay enabled."""
+    """stderr only; existing loggers (FastMCP, Os) stay enabled."""
     return {
         "version": 1,
         "disable_existing_loggers": False,

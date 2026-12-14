@@ -1007,7 +1007,7 @@ class TestRegistryOpenGuard:
     """X2 matrix: non-production code never opens a registry under a marked
     state root -- not via the configured default, an explicit path or a
     junction alias -- while its own and scratch registries stay open to it.
-    Every root is scratch; none depends on a marker under D:\\Gepetto_State.
+    Every root is scratch; none depends on the marker of the productive state root.
 
     "Which code runs" is the real D1 predicate pointed at a scratch release
     (`state_root.is_production_root`, rebound per case), so the

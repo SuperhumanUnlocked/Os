@@ -1,13 +1,13 @@
 """Which Python is the system's Python.
 
 BL-132 AP-4 settled the question and this module makes the report say it: the
-uv-managed interpreter of each world is the authoritative Gepetto runtime, and
+uv-managed interpreter of each world is the authoritative Os runtime, and
 the Winget/system interpreter is at most bootstrap inventory — the thing that
 existed before uv could create anything, not the thing the code runs under.
 
 The report used to blur that. It carried one ``python`` row, probed with a bare
 ``python`` on PATH, and nothing anywhere said that the number in it is not the
-number Gepetto runs. The difference is not academic: a host interpreter can
+number Os runs. The difference is not academic: a host interpreter can
 report the same Python version as the governed ones and still bundle a
 *different* SQLite build — which is the state of this machine — so a reader
 comparing a capability floor against the host row would compare against the wrong
@@ -194,7 +194,7 @@ def observe_governed_runtimes(
             "row_id": row["id"],
             "runtime_kind": GOVERNED_RUNTIME_KIND,
             "authority": (
-                "authoritative Gepetto runtime for this environment (BL-132 AP-4): what code in this environment actually "
+                "authoritative Os runtime for this environment (BL-132 AP-4): what code in this environment actually "
                 "runs under, and the only context a runtime-bundled capability is read from"
             ),
             "world_root": str(world_root) if world_root else None,
@@ -317,7 +317,7 @@ def observe_host_inventory(
                 "probe_binary_resolution": resolution,
                 "governed_interpreter_paths": sorted(str(p) for p in governed_paths),
                 "why": (
-                    "Bootstrap inventory, not the Gepetto runtime. BL-132 AP-4 made the uv-managed project "
+                    "Bootstrap inventory, not the Os runtime. BL-132 AP-4 made the uv-managed project "
                     "interpreters authoritative; a host interpreter is what existed before uv could create one. "
                     "Runtime-bundled capabilities are never read from this row — on this host it can report the "
                     "same Python version as a governed runtime while bundling a different SQLite."

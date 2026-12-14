@@ -212,7 +212,7 @@ def _provenance_value(entry: dict[str, Any]) -> str:
 
 
 def _runtime_context_section(report: dict[str, Any]) -> list[str]:
-    """What Gepetto runs, what is merely installed, and what rides along inside.
+    """What Os runs, what is merely installed, and what rides along inside.
 
     The three subsections are one section because they are one argument. The
     governed interpreter is the runtime; the host interpreter is inventory; a
@@ -264,7 +264,7 @@ def _runtime_context_section(report: dict[str, Any]) -> list[str]:
 
     inventory = context.get("host_inventory") or []
     if inventory:
-        out.append("### Host inventory — installed on this machine, not the Gepetto runtime")
+        out.append("### Host inventory — installed on this machine, not the Os runtime")
         out.append("")
         out.append("| row | category | installed | probe binary resolved to | is a governed interpreter |")
         out.append("|---|---|---|---|---|")

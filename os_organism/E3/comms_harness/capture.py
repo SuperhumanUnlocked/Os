@@ -21,7 +21,7 @@ MCP channel: an in-process FastMCP server with the production `register_tools`
 the server serves). Three views are captured, and the budget they belong to is
 the difference between them (BL-132 AP-6, policy SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET):
 
-  content          the Gepetto-controlled tool contract data -- name,
+  content          the Os-controlled tool contract data -- name,
                    description, inputSchema minus framework-owned keys. This is
                    the only MCP view BL-123 gates; the frozen 6 806 B ceiling
                    applies to it and to nothing else.
@@ -97,13 +97,13 @@ def governance_db_path() -> Path:
         return _GOVERNANCE_DB
     return DEFAULT_DB_REGISTRY["governance"].db_path
 
-# The `tools/list` keys the Gepetto tool contract authors. Declared by
+# The `tools/list` keys the Os tool contract authors. Declared by
 # INCLUSION, not exclusion: any key the framework adds to the wire lands in the
 # structure figure by construction and becomes visible, instead of being
 # silently absorbed into a content budget nothing in this repo controls.
 _CONTENT_WIRE_KEYS: tuple[str, ...] = ("name", "description", "inputSchema")
 
-# Root inputSchema keys FastMCP emits that no Gepetto source authors.
+# Root inputSchema keys FastMCP emits that no Os source authors.
 # `additionalProperties: false` is KEPT on the wire (PL ruling, BL-132 AP-6) --
 # it is a true statement about this server, whose generated arg model rejects an
 # undeclared argument. It is excluded from the CONTENT view only, because it is
@@ -128,7 +128,7 @@ WORKER_STATIC_SEGMENTS: tuple[str, ...] = (
     "codebase_overview",
 )
 
-# The Gepetto-controlled contract data -- the only MCP view BL-123 gates.
+# The Os-controlled contract data -- the only MCP view BL-123 gates.
 MCP_CONTENT_SEGMENT = "content"
 
 # The server's own canonical projection (`schema_fingerprint` input). Observed.
@@ -255,7 +255,7 @@ def wire_projection(tools: Sequence[Tool]) -> list[dict[str, Any]]:
 
 
 def content_projection(tools: Sequence[Tool]) -> list[dict[str, Any]]:
-    """The Gepetto-controlled contract data inside the served wire.
+    """The Os-controlled contract data inside the served wire.
 
     Derived FROM `wire_projection`, not rebuilt beside it, so the gated figure
     is provably a sub-view of what the server actually sends. Everything the

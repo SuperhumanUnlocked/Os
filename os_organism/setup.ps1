@@ -137,7 +137,7 @@ function Invoke-WingetInstall([string]$PackageId, [string]$Location, [string]$Ve
         "--accept-package-agreements",
         "--silent"
     )
-    # Portable packages (e.g. CaddyServer.Caddy) must land on the path Gepetto already
+    # Portable packages (e.g. CaddyServer.Caddy) must land on the path Os already
     # resolves from runtime.json, not wherever winget would default to.
     if ($Location) {
         $wgArgs += @("--location", $Location)
@@ -753,7 +753,7 @@ $RuntimeConfig   = Get-Content $MarkerFile -Raw | ConvertFrom-Json
 $CaddyBin        = Join-Path $BundleRoot $RuntimeConfig.paths.caddy_bin
 $CaddyRuntimeDir = Split-Path $CaddyBin
 # Version this repo is verified against. Bump deliberately, together
-# with os_organism/EC/caddy/README.md and the Epoptis caddy row.
+# with the Epoptis caddy row and the version the Caddyfile header cites.
 $CaddyPinnedVersion = "2.11.7"
 if (Test-Path $CaddyBin) {
     Write-Host "  [OK] Caddy binary found." -ForegroundColor Green

@@ -629,7 +629,7 @@ class TestAnObservationNotMadeRefuses:
         ],
     )
     def test_the_start_entry_spawns_nothing_and_exits_one(self, monkeypatch, tmp_path, fault, reason):
-        """`gepetto start` through the bootstrap entry (`main`) and
+        """`os start` through the bootstrap entry (`main`) and
         MainHostOperations.start: the real observe -> plan -> apply chain on
         the faulted probes; only configuration, preflight and the OS spawn
         are the test's (a passing preflight, a recording spawner)."""

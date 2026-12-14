@@ -1,4 +1,4 @@
-"""The Gepetto repository/architecture slice (BL-158 AP-1b, WO-1-F3b): cases, F158-26, discipline, Judge.
+"""The Os repository/architecture slice (BL-158 AP-1b, WO-1-F3b): cases, F158-26, discipline, Judge.
 
 Offline except the last section. The tool path is the real one -- the
 in-process File Service behind `DisposableRepository` -- driven by scripted

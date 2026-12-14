@@ -1,5 +1,5 @@
 """Router configuration: router.yaml plus Registry-based runtime loading and
-validation; MainHost topology comes from the typed Gepetto config.
+validation; MainHost topology comes from the typed Os config.
 """
 
 from .loader import load_config

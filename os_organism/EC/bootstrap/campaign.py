@@ -19,7 +19,7 @@ Fixed order, and every step of it is a constraint rather than a preference:
 
 What apply deliberately does NOT do: stop anything, tear anything down, retry a
 spawn, or keep running after the campaign. On a failed campaign the services it
-already started stay up; the report names them. Stop is `gepetto stop`.
+already started stay up; the report names them. Stop is `os stop`.
 
 Genericity is the Cap-B claim under test: this module reads `SERVICE_FACTS` and
 a `StartPlan` and contains no service name. Everything that would otherwise be

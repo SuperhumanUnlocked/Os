@@ -3,7 +3,7 @@
 # so a real secret elsewhere is still reported. The scan result is evidence of a run,
 # not a property of this file: it is recorded in the run's report, with gitleaks version
 # and commit, never here.
-title = "Gepetto"
+title = "Os"
 
 [extend]
 useDefault = true

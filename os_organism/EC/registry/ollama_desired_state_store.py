@@ -25,7 +25,7 @@ from os_organism.EC.registry.store import RegistryStore
 
 DesiredState = Literal["running", "stopped"]
 
-# Single logical Ollama runtime; Gepetto runs one daemon lane.
+# Single logical Ollama runtime; Os runs one daemon lane.
 OLLAMA_RUNTIME_ID = "ollama"
 
 _VALID: frozenset[str] = frozenset({"running", "stopped"})

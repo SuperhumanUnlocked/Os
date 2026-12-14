@@ -701,13 +701,17 @@ def _store_hashes(prod: Prod) -> dict[str, str]:
 
 
 # Stands in for the stage the release entry hands over to. It
-# reports how it was called and exits as told; it prints nothing.
+# reports how it was called and exits as told; it prints nothing. It
+# observes the forwarder's own variables: the instance directory under both
+# layouts' names (os.cmd sets both) and the argument scratch variable
+# OS_FORWARD_ARGS, which os.cmd clears before the launch.
 _STAGE_STUB = """\
 param([string]$Tag, [string]$Source, [string]$ProdRoot)
 $report = [ordered]@{
     entry = 'release-prepare'; tag = $Tag; source = $Source; prod_root = $ProdRoot
     rest = @($args); here = $PSScriptRoot
-    instance_dir = $env:GEPETTO_INSTANCE_DIR; forward_args = $env:GEPETTO_FORWARD_ARGS
+    instance_dir = $env:OS_ORGANISM_INSTANCE_DIR; legacy_instance_dir = $env:GEPETTO_INSTANCE_DIR
+    forward_args = $env:OS_FORWARD_ARGS
 }
 [System.IO.File]::WriteAllText($env:OS_ORGANISM_FIXTURE_REPORT, ($report | ConvertTo-Json -Compress))
 exit [int]$env:OS_ORGANISM_FIXTURE_EXIT
@@ -734,8 +738,11 @@ def _forward(prod: Prod, line: str, cwd: Path, *, timeout: int = 120, answers: s
              forwarder: str = "os.cmd", **env: str) -> subprocess.CompletedProcess:
     """`<ProdRoot>\\<forwarder> <line>` exactly as typed (see the dispatch cases);
     `answers` is the operator's typed input, end of input after it."""
+    # The forwarder's own variables are not inherited: what the child sees of
+    # them is what the forwarder set (or failed to clear).
     child = {key: value for key, value in os.environ.items()
-             if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH")}
+             if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH",
+                            "OS_ORGANISM_INSTANCE_DIR", "OS_FORWARD_ARGS")}
     return subprocess.run(f'cmd.exe /d /s /c ""{prod.root / forwarder}" {line}"',
                           cwd=cwd, env=child | env, input=answers, capture_output=True, text=True,
                           creationflags=NO_WINDOW, timeout=timeout)
@@ -1485,8 +1492,8 @@ class TestActivationCycle:
         assert (seen["entry"], seen["tag"], seen["source"], seen["prod_root"], seen["rest"]) == (
             "release-prepare", "v9.9.9", str(src), str(prod.root), [])
         assert Path(seen["here"]).resolve() == (prod.root / "releases" / "r1" / "tools" / "release").resolve()
-        assert seen["instance_dir"] == str(prod.root / "instance")
-        assert seen["forward_args"] is None
+        assert seen["instance_dir"] == seen["legacy_instance_dir"] == str(prod.root / "instance")
+        assert seen["forward_args"] is None, "os.cmd clears its argument variable before the launch"
         assert prod.junctions() == ("r1", None) and not prod.journal.exists()
 
     # Only a leading verb is the release verb: everything else keeps the
@@ -2659,7 +2666,7 @@ class TestObserverAbsenceProof:
     @pytest.mark.parametrize("tool", ["activate", "switch-back"])
     @pytest.mark.parametrize("answer,named", [
         ("running", "is running: [probe] instance=stand-in port={port} running: as the test set it; "
-                    "this tool never stops it (gepetto stop ends it)"),
+                    "this tool never stops it (os stop ends it)"),
         ("cannot-tell", "cannot be proven absent, the probe cannot tell: [probe] instance=stand-in "
                         "port={port} cannot-tell"),
         ("refused", "cannot be proven absent, the lane command refused: [BLOCKED] port {port}: "
@@ -3948,7 +3955,8 @@ class TestCutoverRefusals:
         assert f'    A1         & "{forwarder}" stop' in out
         assert [kind for kind, _ in _way_back(out)] == ["stop", "switch-back", "status", "preflight", "start"]
         assert "    back       " not in out
-        assert f"    runbook    {candidate / 'tools' / 'release' / 'README.md'}" in out
+        assert (f"    runbook    {candidate / 'tools' / 'release' / 'README.md'}"
+                "   (The way back; nothing is retried automatically)") in out.splitlines()
         assert "[reopen]" not in out and "reopen Claude Desktop" not in out and "start again" not in out
         if terminal == "FAILED_AFTER_STOP":
             assert "release: FAILED: the identity answers " in result.stderr
@@ -3992,7 +4000,8 @@ class TestCutoverRefusals:
                                              f'-ProdRoot "{prod.root}"')
         assert "    back       " not in out
         _assert_way_back_notes(out)
-        assert f"    runbook    {candidate / 'tools' / 'release' / 'README.md'}" in out
+        assert (f"    runbook    {candidate / 'tools' / 'release' / 'README.md'}"
+                "   (The way back; nothing is retried automatically)") in out.splitlines()
         assert out.count("[start] ") == 1 and "[verify] release | OK" not in out and "[verify] NOT" not in out
         assert prod.junctions() == ("v2.0.0", "r1") and len(_snapshots(prod)) == 4
         assert not prod.release_lock.exists()

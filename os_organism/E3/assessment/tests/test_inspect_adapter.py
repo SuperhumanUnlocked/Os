@@ -1298,7 +1298,7 @@ def test_a_subject_may_not_declare_an_engine_owned_parameter(
         sampling_parameters={"temperature": 0.0, "max_tokens": 64, owned_key: 600}
     )
     with pytest.raises(
-        AssessmentExecutionError, match="Gepetto-owned execution parameter"
+        AssessmentExecutionError, match="Os-owned execution parameter"
     ):
         InspectExecutionEngine().execute(
             subject=polluted,

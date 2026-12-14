@@ -310,7 +310,7 @@ def _imported_modules(path: Path) -> set[str]:
 def test_contracts_import_no_forbidden_package() -> None:
     """No contracts source imports MK, M2, the file service or the worker; the
     three execution modules import only contracts; the domain package imports
-    no Gepetto module at all, like facet_model."""
+    no Os module at all, like facet_model."""
     contract_files = {Path(m.__file__).resolve() for m in CONTRACT_MODULES}
     offenders: list[str] = []
     for src in _contracts_sources():

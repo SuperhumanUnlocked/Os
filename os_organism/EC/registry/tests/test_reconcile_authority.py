@@ -13,7 +13,7 @@ release root it therefore cannot fire for a temp database.
 During WO-1B that gap published a one-profile bundle built from a pytest
 fixture onto the production device.
 
-None of these tests touch `D:\\Gepetto_State` and none may reach a device.
+None of these tests touch the productive state root and none may reach a device.
 The authoritative branch is exercised by redirecting `registry_db_path` at
 a tmp file (`make_authoritative`), never by pointing at the real one.
 """

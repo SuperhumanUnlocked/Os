@@ -129,7 +129,7 @@ def test_unknown_or_executable_tool_mode_is_rejected_without_fallback():
     for assets, message in (
         (
             {"gepetto_tools": ["not_a_gepetto_tool"], "tool_mode": "single_call"},
-            "unknown Gepetto tool",
+            "unknown Os tool",
         ),
         (
             {"gepetto_tools": ["access_read"], "tool_mode": "execute"},

@@ -1,7 +1,7 @@
 """
-Gepetto OS - Decentralized AI Orchestration System
+Os - Decentralized AI Orchestration System
 
-Root package for the Gepetto ecosystem.
+Root package for the Os ecosystem.
 """
 
 __version__ = "0.1.0"
