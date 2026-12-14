@@ -2,9 +2,9 @@
 
 How an external MCP client (for example Claude Desktop or ChatGPT Desktop) is bound to its
 governance client slot by a **process anchor**, and how to recover if the binding is wrong.
-Client schema, CLI and `apply-topology` rules: `MK/governance/FACT_SHEET.md` (Operator CLI;
-Provisioning: `apply-topology`). Production entries and the production operator shell:
-`tools/release/README.md` (Golden Path entries).
+Client schema, CLI and `apply-topology` rules: `MK/governance/FACT_SHEET.md` (*Operator CLI*;
+*Provisioning: `apply-topology`*). Production entries and the production operator shell:
+`tools/release/README.md` (*Golden Path entries*).
 
 ## How the binding works
 
@@ -27,30 +27,34 @@ Provisioning: `apply-topology`). Production entries and the production operator 
 
 ## Procedure
 
-Run in the shell that owns the target store: for production, the production operator shell
-(release interpreter `<ProdRoot>\current\.venv\Scripts\python.exe`, `OS_ORGANISM_INSTANCE_DIR`
-= `<ProdRoot>\instance`, cwd outside every worktree); for a dev lane, the lane's interpreter in
-`<LaneRoot>`. `python` below stands for that interpreter.
+Run in the shell that owns the target store. Production: the production operator shell
+(`tools/release/README.md`, *Golden Path entries*: `$GP` = `<ProdRoot>\current\.venv\Scripts\python.exe`,
+`PYTHONPATH` = `<ProdRoot>\current`, `OS_ORGANISM_INSTANCE_DIR` = `<ProdRoot>\instance`, cwd outside
+every worktree; `& $GP -m os_organism.persistence release-identity` must end `production=True`).
+Dev lane: `<LaneRoot>\.venv\Scripts\python.exe` with cwd `<LaneRoot>`. `python` below stands for
+that interpreter.
 
 1. **Declare the binding** in the machine-local topology file (gitignored):
    productive `<ProdRoot>\instance\client_topology.local.json`, dev lane
    `<LaneRoot>\os_organism\MK\governance\config\client_topology.local.json`. The external client
    entry carries one binding `{"binding_kind": "process_anchor", "binding_value": "<anchor>",
-   "status": "active"}`. Format of the file: the tracked
+   "status": "active"}`. File format: the tracked
    `MK/governance/config/client_topology.local.template.json`.
-2. **Preview** (read-only): `python -m os_organism.MK.governance apply-topology --check`.
+2. **Preview** (read-only): `python -m os_organism.MK.governance apply-topology --check`. If it
+   reports `LOCAL_TOPOLOGY_TEMPLATE_ONLY`, the live file was not found (wrong instance dir): stop.
 3. **Snapshot** the governance store as the restore point:
    `python -m os_organism.persistence snapshot --db governance`. It prints
    `governance: snapshot -> <path> (v<n>, restore-eligible)`; keep `<path>`. It refuses (exit 1)
    unless the store classifies OK.
 4. **Apply**: `python -m os_organism.MK.governance apply-topology`. It replaces the bindings of
-   each declared client and then applies `authz_manifest.json`; operator grants of occupied slots
-   are kept (FACT_SHEET, Provisioning).
+   each declared client, then applies `authz_manifest.json`; operator grants of occupied slots are
+   kept (do not pass `--reset-grants`, which overwrites them).
 5. **Configure the MCP client.** In the client's `os-access` server entry set
    `ACCESS_CLIENT_ID` to the slot id (for Claude Desktop `external_1`) and
    `ACCESS_ADAPTER_ANCHOR` to the same `<anchor>`. Reference block and the location of the file
    Claude Desktop actually reads: `EC/file_service/config/claude_desktop_mcp.json.template`
-   (the command is `<ProdRoot>\os.cmd` with the single argument `mcp`).
+   (production command `<ProdRoot>\os.cmd` with the single argument `mcp`; a dev lane binds
+   `<LaneRoot>\bin\os-mcp.cmd` without arguments).
 6. **Restart the MCP client** and run one file-read tool from it.
 
 ## Recovery
@@ -65,4 +69,5 @@ Run in the shell that owns the target store: for production, the production oper
 4. Last resort, back to the step-3 snapshot (close the MCP client first: its adapter writes
    `access.db` and is not ended by `os stop`):
    `python -m os_organism.persistence restore --db governance --snapshot <path>`
-   (`--dry-run` validates without writing).
+   (`--dry-run` validates without writing). On production it is refused while a release holds
+   `<ProdRoot>\release.lock` (`RECOVERY_UNDER_RELEASE_LOCK`).
