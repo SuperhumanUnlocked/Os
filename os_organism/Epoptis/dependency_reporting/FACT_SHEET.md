@@ -96,6 +96,11 @@ conformance observation, not a second source used by Bootstrap or Caddy. It also
 anchors the `"version":` line of `tools/release/caddy.lock` (JSON under a `.lock`
 suffix, which the key reader would parse as TOML, so located by text).
 
+Documentation is neither anchored nor a consumer: no declared constraint cites
+a Markdown file, and the consumer scan (`consumers.SCANNED_SUFFIXES`) reads
+scripts, configs and Python only, so a document edit changes no consumer fact
+and no anchor verdict (BL-205 PL ruling 5).
+
 ---
 
 ## Observation Axes

@@ -395,7 +395,7 @@ def scan_evidence(
     invented.
 
     Deliberately a separate walk from :func:`.consumers.scan`. That one counts
-    name mentions across every text file to answer "what breaks if this is
+    name mentions across scripts, configs and Python to answer "what breaks if this is
     missing"; this one needs import edges and version comparisons in Python
     source. Sharing one grep would force each question to accept the other's
     criteria.

@@ -178,7 +178,8 @@ COVERED = (
     "(.python-version against the interpreter that actually runs the environment, with pyvenv.cfg as "
     "corroboration).",
     "Integrity: governed expected_sha digests for vendor-binary rows.",
-    "Consumer edges: repository-wide grep over scripts, configs, Python and markdown, excluding caches and vendored trees.",
+    "Consumer edges: repository-wide grep over scripts, configs and Python, excluding documentation, caches and "
+    "vendored trees.",
     "Governed runtimes, one per uv project: the interpreter that project's own environment runs, asked directly, "
     "carrying its declarations as key-addressed provenance — .python-version as a whole file, "
     "[project] requires-python and [tool.uv] required-version as TOML key paths. No line-number anchor and no "

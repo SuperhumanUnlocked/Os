@@ -479,9 +479,9 @@ dependencies:
       - source: "os_organism/setup.ps1"
         anchor: {text: "$CaddyPinnedVersion ="}
         field: "$CaddyPinnedVersion (exact version provisioning pins to)"
-      - source: "os_organism/EC/caddy/README.md"
-        anchor: {text: "**Caddy Version:**"}
-        field: "documented installed version"
+      # No documentation anchor: a document edit must not move a constraint or
+      # an anchor verdict (BL-205 PL ruling 5). The version is anchored on the
+      # provisioning pin above and the release lock below.
       - source: "os_organism/config/runtime.json"
         anchor: {key: "paths.caddy_bin"}
         field: "paths.caddy_bin (location contract, not a version constraint)"
@@ -500,7 +500,9 @@ dependencies:
       value: "0a1edc0b799512051c57071ce0e798d3f2cf67dc98171366f1d2b326072e3b06"
       artifact_kind: archive
       artifact_name: "caddy_2.11.7_windows_amd64.zip"
-      provenance: "winget manifest CaddyServer.Caddy 2.11.7 (InstallerSha256); mirrored at os_organism/EC/caddy/README.md"
+      # External, so its anchor verdict is `unanchored`; tools/release/caddy.lock
+      # carries the same value as zip_sha256 (source_annotation below).
+      provenance: "winget manifest CaddyServer.Caddy 2.11.7 (InstallerSha256)"
       # The digest now governs the upstream archive winget verifies on install,
       # not a git-tracked blob. The extracted caddy.exe has no vendor-published
       # digest, so the installed executable is not pinned against vendor truth.

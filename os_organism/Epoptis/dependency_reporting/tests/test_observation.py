@@ -116,8 +116,9 @@ def test_row_verdicts(rule, run_rule):
 def test_consumer_facts_count_repository_call_sites_and_flag_the_paths(tmp_path, package):
     """The five consumer fields of a row: edges, their count and the three path flags.
 
-    Mentions under an excluded directory, inside the reporter itself or in an
-    unscanned suffix are not edges; a row named nowhere stays ``unknown``. The
+    Mentions under an excluded directory, inside the reporter itself, in
+    documentation or in an unscanned suffix are not edges; a row named nowhere
+    stays ``unknown``. The
     path flags follow the scanned tree's package: a v1 tree (``Gepetto``) is on
     its boot and deploy paths just as a checkout is.
     """
@@ -125,7 +126,9 @@ def test_consumer_facts_count_repository_call_sites_and_flag_the_paths(tmp_path,
         f"{package}/setup.ps1": "frobctl --version\n",
         f"{package}/EC/device_agents/deploy/ops.py": "import zzfrob\n",
         f"{package}/EC/file_service/adapters/mcp_adapter.py": "PLONK = 'plonkd'\n",
-        "tools/notes.md": "ZZFROB is used here.\n",
+        "tools/use.cmd": "ZZFROB is used here.\n",
+        "tools/notes.md": "zzfrob, plonkd\n",
+        f"{package}/EC/README.MD": "zzfrob\n",
         ".venv/Lib/zzfrob.py": "zzfrob\n",
         f"{package}/Epoptis/dependency_reporting/manifest.json": '{"id": "zzfrob"}\n',
         "tools/notes.txt": "zzfrob\n",
@@ -146,7 +149,7 @@ def test_consumer_facts_count_repository_call_sites_and_flag_the_paths(tmp_path,
     assert frob.consumer_edges == [
         f"{package}/EC/device_agents/deploy/ops.py",
         f"{package}/setup.ps1",
-        "tools/notes.md",
+        "tools/use.cmd",
     ]
     assert frob.consumer_count == 3
     assert (frob.on_boot_path, frob.on_deploy_path, frob.on_pm_access_path) == (OBSERVED, OBSERVED, UNKNOWN)
