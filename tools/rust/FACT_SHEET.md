@@ -134,10 +134,10 @@ pwsh -NoProfile -File <LaneRoot>\tools\Invoke-RustProvision.ps1 -RepoRoot <LaneR
 ## Strategic seed (`tools/rust/seed`)
 
 A separate Cargo project, not part of the provisioner. It is an independent cache reserve: it locks the 27
-direct crates frozen at BL-183 AP-0 and keeps their Windows-graph sources in the shared Cargo
-registry cache. It is **never built** (no `cargo build`, `check`, `test`, `clippy` or `doc`) and
-proves nothing about the Epoptis Observer, which has its own lock and its own proofs
-(`os_organism/Epoptis/observer/FACT_SHEET.md`).
+direct crates of the concept's frozen baseline (`toml` and `notify` raised by PL ruling) and keeps
+their Windows-graph sources in the shared Cargo registry cache. It is **never built** (no
+`cargo build`, `check`, `test`, `clippy` or `doc`) and proves nothing about the Epoptis Observer,
+which owns its own crate versions, lock and proofs (`os_organism/Epoptis/observer/FACT_SHEET.md` *How versions are owned*).
 
 | File | Role |
 |---|---|
