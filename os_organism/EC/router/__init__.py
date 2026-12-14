@@ -2,5 +2,4 @@
 external providers, with no hardcoded endpoints.
 """
 
-__version__ = "1.2.0"
 __all__ = []

@@ -1,6 +1,6 @@
 # Router — Fact Sheet
 
-**Component:** `os_organism.EC.router` (S2; FastAPI app `service.py`, version `2.9.2.1-dev`)
+**Component:** `os_organism.EC.router` (S2; FastAPI app `service.py`; version = `persistence.state_root.release_label()`: exact release tag, `development` or `unknown`)
 **Purpose:** Runtime control and observation for the Workbench (through Caddy `/router/*`) and M²'s chat forwards: legacy engines from `router.yaml`, the exclusive Heavy slot and Ollama through the device Agent (Agent2), and the Registry-backed RuntimeLaunch projection. It keeps no persistent state of its own.
 **Fact Sheet Version:** v2.0.0
 **Describes Code Version:** Lane 1 `5788da1a34b46b3348c999976146178c34628912`
@@ -20,7 +20,7 @@
 | `/api/health` | GET | `{"status": "starting\|healthy\|degraded\|unhealthy\|stopped", "backends": {...}}` from the health cache |
 | `/api/release` | GET | `OsReleaseResponse`: exactly `{kind: "release"\|"development"\|"unknown", tag: str\|null, rehearsal: bool\|null}`, HTTP 200, `Cache-Control: no-store` |
 
-`/api/release` classifies the responding Router's own code (import-bound code root; no BundleRoot, env, `current`, config, state, Registry, device or network read; no cache). A validated own `release_identity()` gives `release` with exact tag/rehearsal; a missing manifest gives `development` only when `dev_checkout_refusal()` proves a checkout, else `unknown`. Manifest errors, expected `OSError`s, and blank, >128-character or control/format-character tags give `unknown` (null tag and rehearsal) without details; unexpected defects propagate. It is not production admission (`tests/test_api_release.py`).
+`/api/release` projects `persistence.state_root.own_release()`, read per request, onto `OsReleaseResponse`: the responding Router's own code (import-bound code root; no BundleRoot, env, `current`, config, state, Registry, device or network read; no cache). A validated own `release_identity()` gives `release` with exact tag/rehearsal; a missing manifest gives `development` only when `dev_checkout_refusal()` proves a checkout, else `unknown`. Manifest errors, expected `OSError`s, and blank, >128-character or control/format-character tags give `unknown` (null tag and rehearsal) without details; unexpected defects propagate. It is not production admission. The same classification's label is the OpenAPI `info.version` and the root `/` `version` string, fixed when `create_app()` runs (`tests/test_api_release.py`).
 
 ### Heavy slot (`api/heavy.py`, `/api/heavy/*`)
 

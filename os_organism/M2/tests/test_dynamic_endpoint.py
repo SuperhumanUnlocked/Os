@@ -17,7 +17,7 @@ from os_organism.config.models import RuntimeTargetConfig
 from os_organism.EC.registry.models import RuntimeInstance
 from os_organism.EC.registry.store import ProductiveRegistryRefused, RegistryStore
 from os_organism.EC.registry.test_support import apply_registry_migrations
-from os_organism.M2.service import _get_fresh_store, _resolve_llm_endpoint, health
+from os_organism.M2.service import _get_fresh_store, _resolve_llm_endpoint, app, health
 
 pytestmark = [
     pytest.mark.os_organism_proof("m2.config_dynamic_endpoint.oracle"),
@@ -380,3 +380,12 @@ class TestHealthIsTruthful:
         (default_db.parent.parent / _MARKER_NAME).write_text(_MARKER, encoding="utf-8")
         with pytest.raises(ProductiveRegistryRefused):
             _get_fresh_store()
+
+
+def test_openapi_version_is_the_own_release_label():
+    """F205-48: the M2 app's OpenAPI `info.version` (what `/openapi.json`
+    serves) is the own-release label, not a literal."""
+    from os_organism.persistence import state_root
+
+    assert app.openapi()["info"]["version"] == app.version == state_root.release_label()
+    assert app.version == "development"  # this suite runs from a proven checkout

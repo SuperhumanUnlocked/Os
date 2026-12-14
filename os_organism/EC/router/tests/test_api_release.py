@@ -2,6 +2,8 @@
 
 Only isolated temporary manifests are read. No Router lifespan or live service
 is started; the existing persistence _code_root seam supplies executing roots.
+The classification itself is `persistence.state_root.own_release` (F205-48); the
+Router's OpenAPI `info.version` and root `version` report its label.
 """
 
 import json
@@ -122,15 +124,52 @@ def test_maximum_tag_and_no_semver_inference(own_root, client):
 
 @pytest.mark.parametrize("helper", ["release_identity", "dev_checkout_refusal"])
 def test_expected_filesystem_failure_is_unknown(own_root, client, monkeypatch, helper):
-    def unreadable():
+    def unreadable(**kwargs):
         raise PermissionError("private path must not escape")
-    monkeypatch.setattr(routes, helper, unreadable)
+    monkeypatch.setattr(state_root, helper, unreadable)
     project(client, "unknown")
 
 
 def test_programming_errors_are_not_disguised(own_root, client, monkeypatch):
-    def broken():
+    def broken(**kwargs):
         raise RuntimeError("programming defect")
-    monkeypatch.setattr(routes, "release_identity", broken)
+    monkeypatch.setattr(state_root, "release_identity", broken)
     with pytest.raises(RuntimeError, match="programming defect"):
         client.get("/api/release")
+
+
+@pytest.mark.parametrize("case, kind, label", [
+    ("release", "release", " exact-tag+1 "),
+    ("checkout", "development", "development"),
+    ("plain", "unknown", "unknown"),
+    ("damaged", "unknown", "unknown"),
+    ("unsafe", "unknown", "unknown"),
+])
+def test_served_router_version_is_the_release_label(own_root, tmp_path, monkeypatch, case, kind, label):
+    """OpenAPI `info.version`, the root body and /api/release agree, on the real app."""
+    from os_organism.EC.router import service
+
+    if case == "release":
+        (own_root / "release.json").write_text(json.dumps(manifest(tag=label)), encoding="utf-8")
+    elif case == "checkout":
+        (own_root / ".git").mkdir()
+    elif case == "damaged":
+        (own_root / ".git").mkdir()
+        (own_root / "release.json").write_text("{", encoding="utf-8")
+    elif case == "unsafe":
+        (own_root / "release.json").write_text(json.dumps(manifest(tag="bad\nline")), encoding="utf-8")
+    # A foreign configured bundle carrying its own manifest must not be what is reported.
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "release.json").write_text(json.dumps(manifest(tag="foreign")), encoding="utf-8")
+    monkeypatch.setenv("OS_ORGANISM_ROOT", str(foreign))
+    empty = SimpleNamespace(runtimes=SimpleNamespace(
+        ollama=SimpleNamespace(models=[]), heavy=SimpleNamespace(profiles=[])))
+    monkeypatch.setattr(service, "get_runtimes_config", lambda: empty)
+    monkeypatch.setattr(service, "get_runtime_manager", lambda: None)
+    app = service.create_app()
+    served = TestClient(app, base_url="http://127.0.0.1")  # no lifespan: no Registry, no device
+    assert served.get("/openapi.json").json()["info"]["version"] == label
+    root = served.get("/").json()
+    assert root["version"] == label and isinstance(root["version"], str)
+    assert served.get("/api/release").json()["kind"] == kind

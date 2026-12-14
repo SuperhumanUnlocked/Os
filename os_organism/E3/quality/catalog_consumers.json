@@ -6934,7 +6934,8 @@
   },
   "os_organism/EC/router/api/routes.py": {
    "production": [
-    "os_organism/EC/router/api/__init__.py"
+    "os_organism/EC/router/api/__init__.py",
+    "os_organism/EC/router/service.py"
    ],
    "providers": [],
    "tests": [
@@ -7279,6 +7280,7 @@
    "providers": [],
    "tests": [
     "os_organism/EC/contracts/tests/test_local_host.py",
+    "os_organism/EC/router/tests/test_api_release.py",
     "os_organism/EC/router/tests/test_health.py"
    ]
   },
@@ -10846,6 +10848,7 @@
     "os_organism/EC/device_agents/deploy/build.py",
     "os_organism/EC/device_agents/deploy/single_flight.py",
     "os_organism/EC/file_service/access_service.py",
+    "os_organism/EC/file_service/adapters/http_adapter.py",
     "os_organism/EC/file_service/adapters/http_endpoints_ops_clients.py",
     "os_organism/EC/file_service/adapters/mcp_http_entry.py",
     "os_organism/EC/profiles/reconcile.py",
@@ -10854,6 +10857,7 @@
     "os_organism/EC/registry/store.py",
     "os_organism/EC/router/api/routes.py",
     "os_organism/EC/router/service.py",
+    "os_organism/EC/workerbee/http_adapter.py",
     "os_organism/Epoptis/database_reporting/backup.py",
     "os_organism/Epoptis/database_reporting/conformity.py",
     "os_organism/Epoptis/database_reporting/inventory.py",
@@ -10862,6 +10866,7 @@
     "os_organism/M2/flow/stores/sqlite_pending_store.py",
     "os_organism/M2/flow/stores/sqlite_result_store.py",
     "os_organism/M2/identity/stores/_sqlite_conn.py",
+    "os_organism/M2/service.py",
     "os_organism/MK/governance/cli.py",
     "os_organism/MK/governance/consistency_checks.py",
     "os_organism/MK/governance/reconstruction_oracle.py",
@@ -10914,6 +10919,7 @@
     "os_organism/EC/device_agents/tests/test_binding.py",
     "os_organism/EC/device_agents/tests/test_build_provenance.py",
     "os_organism/EC/device_agents/tests/test_deploy_single_flight.py",
+    "os_organism/EC/file_service/tests/test_health_workspace_root.py",
     "os_organism/EC/file_service/tests/test_mcp_http_entry.py",
     "os_organism/EC/file_service/tests/test_persistence_bootstrap.py",
     "os_organism/EC/profiles/tests/test_cli.py",
@@ -10927,6 +10933,7 @@
     "os_organism/EC/registry/tests/test_store.py",
     "os_organism/EC/router/tests/test_api_release.py",
     "os_organism/EC/router/tests/test_client_deploy.py",
+    "os_organism/EC/workerbee/tests/test_http_adapter.py",
     "os_organism/Epoptis/database_reporting/tests/test_backup.py",
     "os_organism/Epoptis/database_reporting/tests/test_conformity.py",
     "os_organism/Epoptis/database_reporting/tests/test_inventory.py",
@@ -11481,15 +11488,18 @@
     "os_organism/EC/device_agents/deploy/build.py",
     "os_organism/EC/device_agents/deploy/single_flight.py",
     "os_organism/EC/file_service/access_service.py",
+    "os_organism/EC/file_service/adapters/http_adapter.py",
     "os_organism/EC/file_service/adapters/mcp_http_entry.py",
     "os_organism/EC/profiles/reconcile.py",
     "os_organism/EC/registry/store.py",
     "os_organism/EC/router/api/routes.py",
+    "os_organism/EC/workerbee/http_adapter.py",
     "os_organism/Epoptis/database_reporting/backup.py",
     "os_organism/Epoptis/database_reporting/conformity.py",
     "os_organism/Epoptis/database_reporting/inventory.py",
     "os_organism/M2/caller_gate.py",
     "os_organism/M2/identity/stores/_sqlite_conn.py",
+    "os_organism/M2/service.py",
     "os_organism/MK/governance/store.py",
     "os_organism/persistence/_db.py",
     "os_organism/persistence/adopt.py",
@@ -11521,6 +11531,7 @@
     "os_organism/EC/device_agents/tests/test_binding.py",
     "os_organism/EC/device_agents/tests/test_build_provenance.py",
     "os_organism/EC/device_agents/tests/test_deploy_single_flight.py",
+    "os_organism/EC/file_service/tests/test_health_workspace_root.py",
     "os_organism/EC/file_service/tests/test_mcp_http_entry.py",
     "os_organism/EC/file_service/tests/test_persistence_bootstrap.py",
     "os_organism/EC/profiles/tests/test_cli.py",
@@ -11531,6 +11542,7 @@
     "os_organism/EC/registry/tests/test_store.py",
     "os_organism/EC/router/tests/test_api_release.py",
     "os_organism/EC/router/tests/test_client_deploy.py",
+    "os_organism/EC/workerbee/tests/test_http_adapter.py",
     "os_organism/Epoptis/database_reporting/tests/test_inventory.py",
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",

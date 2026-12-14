@@ -21,5 +21,4 @@ Boundary:
   - Does NOT expose through Caddy — M2 is sole entry point (AD-3.2)
 """
 
-__version__ = "0.1.0-dev"
 __all__: list[str] = []

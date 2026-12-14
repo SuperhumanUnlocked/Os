@@ -20,6 +20,7 @@ the fix must not touch worker-loop control flow. The literal is pinned to
 gate; here it is the *value* that is under test.
 """
 
+import json
 from pathlib import Path
 from typing import Iterable
 
@@ -39,6 +40,7 @@ from os_organism.MK.governance.testing import (
     SlotActivation,
     provision_test_governance_db,
 )
+from os_organism.persistence import state_root
 
 pytestmark = [
     pytest.mark.os_organism_proof("s1.workspace_root_isolation.oracle"),
@@ -114,6 +116,46 @@ class TestHealthWorkspaceRoot:
             "status", "service", "version", "http_enabled", "ip_allowlist_count",
         }
         assert "workspace_root" not in body
+
+    @pytest.mark.parametrize("case, label", [
+        ("release", " exact-tag+1 "),
+        ("checkout", "development"),
+        ("plain", "unknown"),
+        ("damaged", "unknown"),
+        ("unsafe", "unknown"),
+    ])
+    def test_health_version_is_the_own_release_label(self, tmp_path, monkeypatch, case, label):
+        """F205-48: `version` keeps its key and string type; its value is the
+        executing code's own-release label (`state_root.release_label`), the
+        same string as OpenAPI `info.version`. Only an isolated own root is
+        read (foreign configuration: test_state_root / test_api_release)."""
+        own = tmp_path / "own"
+        own.mkdir()
+        assert not state_root._inside_vcs_tree(own.resolve())
+        doc = {
+            "schema_version": 1, "tag": label if case == "release" else "bad\nline",
+            "commit": "a" * 40, "source_digest": "sha256:" + "b" * 64,
+            "tree_digest": "sha256:" + "c" * 64, "lock_digest": "sha256:" + "d" * 64,
+            "python": "3.14.0", "uv_version": "0.9.0", "materializer_version": "1",
+            "caddy": {"version": "2.8.4", "sha256": "e" * 64},
+            "venv_digest": "sha256:" + "f" * 64, "rehearsal": False,
+            "materialized_at": "2026-11-29T00:00:00Z",
+        }
+        if case in ("release", "unsafe"):
+            (own / "release.json").write_text(json.dumps(doc), encoding="utf-8")
+        elif case == "checkout":
+            (own / ".git").mkdir()
+        elif case == "damaged":
+            (own / ".git").mkdir()
+            (own / "release.json").write_text("{", encoding="utf-8")
+        monkeypatch.setattr(state_root, "_code_root", lambda: own)
+        client = _make_client(tmp_path, [_WORKER_SELF])
+        body = client.get("/health").json()
+        assert set(body) == {
+            "status", "service", "version", "http_enabled", "ip_allowlist_count",
+        }
+        assert body["version"] == label
+        assert client.get("/openapi.json").json()["info"]["version"] == label
 
     @pytest.mark.tier_b
     def test_ip_allowlist_count_counts_only_ip_bindings(self, tmp_path):

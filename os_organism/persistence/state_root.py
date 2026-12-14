@@ -41,6 +41,7 @@ import json
 import os
 import stat
 import sys
+import unicodedata
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -472,6 +473,67 @@ def dev_checkout_refusal(*, root: Optional[Path] = None) -> Optional[str]:
     if not _inside_vcs_tree(base):
         return f"{base} has no .git at or above it (not a development checkout)"
     return None
+
+
+@dataclass(frozen=True)
+class OwnRelease:
+    """What the executing code says it is: ``release``, ``development`` or ``unknown``.
+
+    Transport-neutral; a service projects it onto its own DTOs. ``tag`` and
+    ``rehearsal`` are set only for ``release``. ``label`` is the one version
+    string every MainHost service shows: the exact tag, else the kind. No
+    SemVer is inferred and no version is invented for a checkout.
+    """
+
+    kind: str
+    tag: Optional[str]
+    rehearsal: Optional[bool]
+
+    @property
+    def label(self) -> str:
+        return self.tag if self.kind == "release" and self.tag is not None else self.kind
+
+
+_UNKNOWN_RELEASE = OwnRelease(kind="unknown", tag=None, rehearsal=None)
+_DEVELOPMENT_RELEASE = OwnRelease(kind="development", tag=None, rehearsal=None)
+_MAX_TAG_CHARS = 128
+
+
+def _display_safe_tag(tag: str) -> bool:
+    """A tag a status surface may show verbatim: non-blank, at most 128
+    characters, no control (Cc) or format (Cf) character."""
+    return bool(tag.strip()) and len(tag) <= _MAX_TAG_CHARS and not any(
+        unicodedata.category(char) in {"Cc", "Cf"} for char in tag
+    )
+
+
+def own_release() -> OwnRelease:
+    """Classify the executing code's own tree, read fresh on every call.
+
+    Reads only this code's ``release.json`` and its ``.git`` ancestry
+    (``release_identity``, ``dev_checkout_refusal``): never configuration,
+    state, ``current``, Git subprocesses or production admission.
+    ``development`` needs positive checkout proof; a missing manifest without
+    it, a damaged manifest, an expected filesystem failure (``OSError``) or a
+    tag that is not display-safe is ``unknown`` without details. Any other
+    exception is a programming defect and propagates.
+    """
+    try:
+        identity = release_identity()
+        if identity is None:
+            if dev_checkout_refusal() is None:
+                return _DEVELOPMENT_RELEASE
+            return _UNKNOWN_RELEASE
+    except (ReleaseManifestError, OSError):
+        return _UNKNOWN_RELEASE
+    if not _display_safe_tag(identity.tag):
+        return _UNKNOWN_RELEASE
+    return OwnRelease(kind="release", tag=identity.tag, rehearsal=identity.rehearsal)
+
+
+def release_label() -> str:
+    """``own_release().label``: the version string a MainHost service reports."""
+    return own_release().label
 
 
 # ==========================================================================

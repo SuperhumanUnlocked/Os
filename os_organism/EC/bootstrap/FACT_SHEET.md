@@ -1,6 +1,6 @@
 # MainHost Bootstrap — Fact Sheet
 
-**Component:** `os_organism.EC.bootstrap` (`__version__` = `0.1.0-dev`)
+**Component:** `os_organism.EC.bootstrap` (no package version constant; the own-code version is `persistence.state_root.release_label()`)
 **Purpose:** Starts the managed MainHost services once, deterministically, with every outcome classified: the START campaign, the service inventory, configuration transport to the children and the startup checks. It is also the operator CLI (`python -m os_organism.EC.bootstrap`); the lifecycle verbs, the mutation guard and STOP belong to `os_organism/EC/mainhost_lifecycle/FACT_SHEET.md`.
 **Fact Sheet Version:** v2.0.0
 **Describes Code Version:** Lane 1 `9461ac3a28ccced294ac58e45dd85837f4111a73`

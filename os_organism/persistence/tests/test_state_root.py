@@ -700,6 +700,108 @@ class TestDevCheckoutAuthority:
         assert sr.dev_checkout_refusal() is None
 
 
+class TestOwnRelease:
+    """F205-48: `own_release()` is the one own-code classification; `release_label()`
+    is the version string every MainHost app reports. Only isolated roots are read
+    (`_code_root` seam): no configuration, state, `current` or admission."""
+
+    @pytest.fixture
+    def own(self, tmp_path, monkeypatch):
+        root = tmp_path / "own"
+        root.mkdir()
+        assert not sr._inside_vcs_tree(root.resolve()), f"basetemp under a VCS tree: {root}"
+        monkeypatch.setattr(sr, "_code_root", lambda: root)
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("own_release must not read configuration, state or admission")
+
+        for name in ("resolve_state_root", "production_identity", "is_production_root",
+                     "admit_state_path", "generation_id"):
+            monkeypatch.setattr(sr, name, forbidden)
+        return root
+
+    @staticmethod
+    def _write(root: Path, doc: object) -> Path:
+        path = root / "release.json"
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        return path
+
+    @pytest.mark.parametrize("rehearsal", [False, True])
+    def test_a_release_is_its_exact_tag(self, own, rehearsal):
+        tag = " custom-release+exact "
+        self._write(own, manifest_doc(tag=tag, rehearsal=rehearsal))
+        assert sr.own_release() == sr.OwnRelease(kind="release", tag=tag, rehearsal=rehearsal)
+        assert sr.release_label() == tag  # verbatim: no strip, no SemVer inference
+
+    def test_every_call_reads_the_manifest_again(self, own):
+        path = self._write(own, manifest_doc(tag="first"))
+        assert sr.release_label() == "first"
+        path.write_text(json.dumps(manifest_doc(tag="second")), encoding="utf-8")
+        assert sr.release_label() == "second"
+
+    def test_a_proven_checkout_is_development(self, own):
+        (own / ".git").write_text("gitdir: isolated-test", encoding="utf-8")
+        assert sr.own_release() == sr.OwnRelease(kind="development", tag=None, rehearsal=None)
+        assert sr.release_label() == "development"
+
+    def test_no_manifest_without_checkout_proof_is_unknown(self, own):
+        assert sr.own_release() == sr.OwnRelease(kind="unknown", tag=None, rehearsal=None)
+        assert sr.release_label() == "unknown"
+
+    @pytest.mark.parametrize("damage", ["json", "schema", "unreadable", "encoding"])
+    def test_a_damaged_manifest_is_unknown_even_in_a_checkout(self, own, damage):
+        (own / ".git").mkdir()
+        path = own / "release.json"
+        if damage == "unreadable":
+            path.mkdir()  # a real OS read failure, without platform-dependent ACLs
+        elif damage == "encoding":
+            path.write_bytes(b"\xff")
+        else:
+            path.write_text("{" if damage == "json" else json.dumps({"tag": "incomplete"}),
+                            encoding="utf-8")
+        assert sr.release_label() == "unknown"
+
+    @pytest.mark.parametrize("tag", ["", "  ", "a" * 129, "bad\nline", "bad\x00tag",
+                                     "bad\x7f", "bad\x85", "bad\u202etag"])
+    def test_a_display_unsafe_tag_is_unknown(self, own, tag):
+        self._write(own, manifest_doc(tag=tag))
+        assert sr.own_release().kind == "unknown"
+        assert sr.release_label() == "unknown"
+
+    def test_the_longest_safe_tag_is_kept(self, own):
+        self._write(own, manifest_doc(tag="x" * 128))
+        assert sr.release_label() == "x" * 128
+
+    def test_a_foreign_configured_root_is_not_consulted(self, own, tmp_path, monkeypatch):
+        foreign = tmp_path / "foreign"
+        foreign.mkdir()
+        (foreign / "release.json").write_text(json.dumps(manifest_doc(tag="foreign")),
+                                              encoding="utf-8")
+        monkeypatch.setenv("OS_ORGANISM_ROOT", str(foreign))
+        self._write(own, manifest_doc(tag="own"))
+        assert sr.release_label() == "own"
+
+    @pytest.mark.parametrize("helper", ["release_identity", "dev_checkout_refusal"])
+    def test_an_expected_filesystem_failure_is_unknown(self, own, monkeypatch, helper):
+        def unreadable(**kwargs):
+            raise PermissionError("private path must not escape")
+
+        monkeypatch.setattr(sr, helper, unreadable)
+        assert sr.own_release() == sr.OwnRelease(kind="unknown", tag=None, rehearsal=None)
+
+    def test_a_programming_error_propagates(self, own, monkeypatch):
+        def broken(**kwargs):
+            raise RuntimeError("programming defect")
+
+        monkeypatch.setattr(sr, "release_identity", broken)
+        with pytest.raises(RuntimeError, match="programming defect"):
+            sr.release_label()
+
+    def test_this_checkout_is_development(self):
+        """The real default root: the Lane checkout the suite runs from."""
+        assert sr.release_label() == "development"
+
+
 class TestProductionPredicate:
     """`is_production_root()`: manifest ∧ no `.git` at or above ∧ the active
     release of its ProdRoot (D1) ∧ state outside.
