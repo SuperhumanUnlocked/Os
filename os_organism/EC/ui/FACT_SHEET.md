@@ -1,20 +1,14 @@
 # Os Workbench UI — Fact Sheet
 
-**Component:** os_organism.EC.ui
-**Fact Sheet Version:** v5.0.0
-**Status:** Active
+**Component:** `os_organism.EC.ui`
+**Purpose:** Serve the operator Workbench as static HTML, CSS and vanilla JavaScript through Caddy. Compose service clients and views without a framework or build step.
+**Fact Sheet Version:** v6.0.0
+**Describes Code Version:** Lane 1 `d8370d1339c13f239d7630a6d1d6443cd42f502a`
+**Last Updated:** 2026-12-14
+**Maintainer:** PM2 (BL-205 review stream)
+**Status:** Production-Ready
 
-The operator's browser workbench: static files (no build step, no framework) served by Caddy from the
-code root. Paths are relative to `os_organism/EC/ui/` unless they start with `os_organism/` or
-`tools/`. Code is cited by file and symbol; line numbers drift. A code comment prefixed
-`(retired AP-…)` names a removed classic-page file (`main.js`, `service-hub.js`, `*-panel.js`) and is
-history, not loaded code.
-
-**Change rule.** Every change to a served file under `EC/ui/**` bumps `uiBuild` in `config.js` and every
-`?v=` literal in `index.html` to the same value, in the same commit (§8). A change confined to `*.md`
-needs none.
-
----
+Paths relative to `os_organism/EC/ui/` except repository paths starting with `os_organism/`, `tools/` or `bin/`. Served changes require the same-commit marker update in §8. Markdown alone needs none.
 
 ## 1. Served entry and shell
 
@@ -24,47 +18,25 @@ needs none.
 | 2 | `js/app/entry.js`, the **one ES module** entry; its imports are the dependency order | `index.html` (exactly two `<script>` tags, pinned by the Router contract test) |
 | 3 | The module boots itself only when a real `window.document` exists; a test that imports it does not | `entry.js` (last lines) |
 
-- `entry.js` is the **only** module that touches the host: it reads `host.OS_ORGANISM_CONFIG` once and
-  passes it down, and owns the shell, the boot-failure line (§9) and the build-marker check (§8).
-- **Shell.** One rail button and one `.panel-wrapper` per view inside `#service-tabs` /
-  `#service-content`; only the active wrapper shows (`bootWorkbench`, `paintShell`).
-  `SHELL_VIEW_IDS` = `home` + `VIEW_IDS` (`js/app/factories.js`: `chat`, `governance`,
-  `runtime-launch`, `guards`), in rail order.
-- **Rail labels** (`RAIL_TITLES` / `RAIL_CAPTIONS`, `_labelTab`): Home / The Organism, Chat / Ergon
-  Cheir, Governance / Melissokómos, Runtime Launcher / Ergon Cheir, Observer Guards / Epóptis. The
-  primary title alone is the button's aria-label and tooltip; the visible two-line label is
-  `aria-hidden`. Captions are presentation only. Collapse (explicit, or the 900 px narrow rule) hides the
-  text; icons, names and tooltips stay (`css/shell.css`).
-- **Start view** (`sessionStartTarget`, sessionStorage `gepetto.ui.session`): a new tab opens Home; a
-  reload restores the last view (`gepetto.ui.activePanel`). Without a usable sessionStorage the last
-  view is restored.
-- **Back to Organism** (`#back-to-organism`, `paintShell`, `js/app/shell.js`): visible with tabindex 0 in
-  the four function views, hidden with tabindex -1 on Home; when it disappears while focused, focus
-  moves to `#home-logo`. It and the logo use the same `navigate('home')` port.
-- **Release identity** (`#os-release-identity`, `js/app/shell.js`): one nonblocking
-  `RouterClient.getOsRelease` read on first mount (4000 ms deadline, aborted on dispose), only when the
-  base is exactly `/router` (`GET /api/release`, `cache: 'no-store'`, `redirect: 'error'`). A release
-  tag (nonblank, ≤128 code points, no Cc/Cf) is shown as is, plus ` · Rehearsal` when flagged;
-  `development` → `DEV`; anything else, a failure or timeout → `Unknown`. No poll, no persistence;
-  reload reads again.
+- `js/app/entry.js` owns browser wiring. Read host config once, inject dependencies (§2), report boot failures (§9) and check freshness (§8).
+- `bootWorkbench` / `paintShell` pair one rail button in `#service-tabs` with one `.panel-wrapper` in `#service-content`. Only the active wrapper shows. `SHELL_VIEW_IDS` orders Home then `factories.js` `VIEW_IDS` (chat, governance, runtime-launch, guards).
+- `_labelTab` uses the primary title for accessible name and tooltip. Caption is decorative. Explicit collapse and the 900 px rule retain icons and accessible names (`css/shell.css`).
+- `sessionStartTarget` opens Home for a new tab. Reload or unusable session storage restores the last view (§3).
+- `#back-to-organism` and the logo share `navigate('home')`. On Home hide the back control, remove its tab stop and transfer its focus to `#home-logo`.
+
+**Release identity.** Project the Router’s own-code release (`os_organism/EC/router/api/routes.py` `get_os_release` → `persistence.state_root.own_release()`) into `#os-release-identity`. Never derive it from `uiBuild`, profile runtime or another instance.
+
+`js/app/shell.js` (`_readRelease`, `releaseLabel`) reads once on mount without blocking. `RouterClient.getOsRelease` requires base `/router`, GET `/api/release`, no-store, redirect error. Abort at 4000 ms or disposal. Require exactly `kind`, `tag`, `rehearsal`. No persistence or polling. Reload to reread.
+
+| Answer | Display |
+|---|---|
+| Release with nonblank tag ≤128 code points, no Cc/Cf, boolean `rehearsal` | Tag unchanged, append ` · Rehearsal` when flagged |
+| Development with null tag and rehearsal | `DEV` |
+| Invalid, failed or timed out | `Unknown` |
 
 ## 2. Composition and ports
 
-```
-entry.js bootWorkbench
-  ├─ createHostPlatform (factories.js)   timers, clock, confirm, clipboard, visibility, accessStatus
-  ├─ createOsApp (js/app/bootstrap.js)    composition root; each factory called exactly once
-  │    ├─ services: m2 / router / heavy / runtime / access clients (createClientFactories)
-  │    ├─ ONE RuntimeStatusStore over those clients
-  │    ├─ ONE ChatSession (slot CHAT_SLOT_ID = internal_2)
-  │    └─ navigation + the four views (createViewFactories)
-  ├─ startRuntimeStore: hydrate (4 s timeout), then poll every 2 s
-  ├─ createStatusSummary → header status (§6)
-  ├─ Home view (registered by entry.js: navigate + config only)
-  ├─ createShell (rail, System / Actions popovers, release identity)
-  ├─ createApprovalCard (§6)
-  └─ build-marker check (§8)
-```
+`js/app/bootstrap.js` `createOsApp` invokes each factory once. Share one client set, one RuntimeStatusStore and one ChatSession across activations. `entry.js` invokes `createHostPlatform` (timers, clock, visibility, confirmation, clipboard, Access status), starts the store, registers Home and wires shell, summary, approval card and freshness check.
 
 | Owner | Module | Ports it receives |
 |---|---|---|
@@ -96,7 +68,7 @@ platform (no platform passed) answers `null` ("not known").
 | `gepetto.ui.session` | session | `'1'` once this tab started (new start → Home) | `entry.js` `SESSION_FLAG_KEY` |
 | `gepetto.rtl.*` | local | Runtime preference bundle; the store is its sole owner, the Runtime view owns no key | `runtime-status-store.js` |
 
-The `gepetto.*` key names are persisted identities (kept so stored values restore); do not rename.
+Keep the `gepetto.*` keys unchanged to restore existing data.
 Host storage reads degrade to `null` when `localStorage` is missing or throws; writes throw through so the
 quota fallback sees them (`entry.js` `hostStorage`).
 
@@ -108,17 +80,12 @@ quota fallback sees them (`entry.js` `hostStorage`).
 | 4 s | store hydrate timeout at boot (the poll starts with whatever hydrate answered) | once | `STORE_HYDRATE_TIMEOUT_MS` |
 | 30 s | Access `/health` → Access dot, and the system-policy read (§6) | tab visible; becoming visible reads at once | `status-summary.js` `ACCESS_HEALTH_POLL_MS` |
 | 10 s | pending: write list at `PENDING_WRITE_LIMIT` (100) + session requests | tab visible, as above | `PENDING_BADGE_POLL_MS` |
-| 2 s | Governance pending list | Governance active, Access not offline, tab visible | `GOVERNANCE_PENDING_POLL_MS` |
-| 30 s | Governance sessions | Governance active, Access not offline | `GOVERNANCE_SESSIONS_POLL_MS` |
+| 2 s | Governance pending list | Governance online activation, tab visible | `GOVERNANCE_PENDING_POLL_MS` |
+| 30 s | Governance sessions | Governance online activation | `GOVERNANCE_SESSIONS_POLL_MS` |
 | 5 s / 2 s | Observer read loop (§11) | Observer view active, tab visible | `guards-poller.js` `HEALTH_IDLE_MS` / `HEALTH_BUSY_MS` |
 | 2 s | Chat recovery read (`resumePending`) | Chat active, a send pending and not in flight; older than 5 min → expired | `CHAT_RESUME_POLL_MS`, `CHAT_PENDING_MAX_AGE_MS` |
 
-- `GET /api/profiles` is on **no** timer: fetched at hydrate, lazily (`ensureProfiles`), on Refresh /
-  Redeploy (`reloadProfiles`) and once per observed token change. The first token is a baseline; the same
-  token does nothing; a failure is silent; a failed reload keeps the old token so the next cycle retries.
-  Pinned by `runtime-launch-contract.test.js` ("nothing in the UI puts the LISTING on a timer", "… arms
-  no timer of its own").
-- Becoming visible re-polls the store immediately while the Runtime view is current.
+`GET /api/profiles` has no listing timer. Hydrate, lazy `ensureProfiles`, explicit reloads (§7) and observed token changes own refresh. First token establishes baseline. Equal or failed reads do nothing. Advance a changed token only after successful replacement so failure retries next cycle (`_applyProfilesToken`). Visibility return with Runtime current triggers an immediate store poll.
 
 ## 5. Service clients
 
@@ -133,24 +100,14 @@ All clients but the Observer client use same-origin paths that Caddy proxies (`c
 | `AccessClient` | `/access` | pending, sessions, client settings (`GET /ops/clients`), grants, workspace root preview/apply, `/health`; Observer actions `observerRequestScan` / `observerConfigureSchedule` (`POST /ops/observer/request-scan`, `/ops/observer/configure-schedule`) answer `{httpStatus, body}` on 200, 403, 409, 503, 500 and reject on any other status or no answer |
 | `ObserverClient` (`observer-client.js`) | `http://127.0.0.1:<page port + 820>` | the paired Observer: `/health`, `/current`, `/batch`, `/schedule`, `/databases`; GET only |
 
-**Observer client rules** (shapes: Observer FACT_SHEET, "Serving"):
+**Observer pairing.** Canonical contracts in `os_organism/Epoptis/observer/FACT_SHEET.md` (*Read listener*, *Control*, *Relay of database observations*). Only Guards reads the paired Observer. Peers arrive through its relay. Failure stays local to that view.
 
-- **Port offset 820.** Base `http://127.0.0.1:${Number(location.port) + OBSERVER_PORT_OFFSET}`,
-  `OBSERVER_PORT_OFFSET = 820`, the one JS copy of `OS_PORT_OFFSET` in
-  `os_organism/Epoptis/observer/src/port_contract.rs`; `js/panels/guards-view.test.js` fails when they
-  differ. Never `location.hostname`: a page opened under another host name (e.g. `localhost`) is
-  UNAVAILABLE with cause `localhost` and asks nothing. Open the workbench as `http://127.0.0.1:<port>/`.
-- **Requests.** GET only, to the own Observer only (it relays the other environments);
-  `credentials: 'omit'`, `cache: 'no-store'`, cache buster `_`; the only header is `X-Epoptis-Nonce` on
-  `/health`; each request gives up after 4 s (`OBSERVER_TIMEOUT_MS`).
-- **Nonce/origin handshake.** Every `/health` carries a fresh nonce; the Observer is accepted only when
-  the answer echoes it and its `origin` equals `location.origin`. Liveness: `UNKNOWN` before the first
-  answer, then `READY` / `PAUSED` / `NOT_LOADED` from `readiness`, or `UNAVAILABLE` with a cause:
-  `no_answer`, `wrong_pairing` (other origin, stale nonce, 403, 421), `localhost`, `no_port`,
-  `bad_answer`.
-- **UNAVAILABLE semantics.** Every verdict carries its check time; an unavailable Observer keeps no data
-  of the last one, so nothing is shown as current from a cached READY.
-- **Isolation.** Only the Epoptis Observer view reads the Observer; its absence changes nothing else.
+| `js/services/observer-client.js` | Contract |
+|---|---|
+| `observerBase` | Require page hostname `127.0.0.1` and positive integer port with sum ≤65535. Add `OBSERVER_PORT_OFFSET = 820`, pinned to `os_organism/Epoptis/observer/src/port_contract.rs` `OS_PORT_OFFSET`. Other hosts including localhost or invalid ports → no request (`localhost` / `no_port`). |
+| Transport | Own loopback GET only, credentials omitted, no-store, cache buster `_`, 4 s timeout (`OBSERVER_TIMEOUT_MS`). Only health adds `X-Epoptis-Nonce`, fresh each time. |
+| `classifyHealth` | Require echoed nonce and exact page `location.origin`. Mismatch, 403 or 421 → `wrong_pairing`. Transport failure → `no_answer`. Invalid status/body/readiness → `bad_answer`. |
+| Liveness | `UNKNOWN` before first verdict, then `READY`, `PAUSED`, `NOT_LOADED` or `UNAVAILABLE` with cause. Keep check time. Discard prior process data on loss of pairing or process change (§11). |
 
 ## 6. Header status (status summary) and Governance
 
@@ -165,122 +122,55 @@ RuntimeStatusStore.
 | Access dot | online **only** on the Access body `status: 'healthy'` and `service: 'Os Access Service'`; any other 200 or an error is offline with a reason | `status-summary.js` `ACCESS_SERVICE_NAME`; `os_organism/EC/file_service/adapters/http_adapter.py` (health handler) |
 | Pending count | shared wording `formatPendingBadge` (`N` / `N+` / `?`), hidden only when both sources are complete and the total is 0 (`isPendingBadgeHidden`); `#pending-badge` sits inside the bell `#actions-trigger` | `js/shared/pending-contract.js` |
 
-Governance shows the same count wording, including a complete empty list (`0`) (`_summaryText`,
-`getPendingSummary`).
+**Actions bell.** `#actions-trigger` opens the non-modal popover, with a separate link to Governance. `js/shared/pending-contract.js` owns shared counts. Unknown write list → `?`. At the write limit or with unavailable sessions show a lower bound `N+`. Only complete reads give `N`. Hide the bell count at complete zero, keep Governance’s zero visible.
 
-**Actions bell** (`#actions-trigger`, `shell.js`). Clicking opens the non-modal Actions popover: the
-pending-state line (`actionsSummaryText`), the system warning row (`systemWarningRow`), the request rows
-(`actionsListRows`) and "Open Governance", which navigates to Governance. The bell has no
-pending-specific click of its own.
+**System policy.** `status-summary.js` `readPolicy` calls `AccessClient.getClientSettings` beside Access health at mount, on visibility return and every 30 s while visible. Independent promise, single flight, no separate timer or timeout. Failure affects only `systemPolicy`. Keep Governance, Runtime and store settings reads independent.
 
-- **System-policy source and cadence.** `readPolicy` reads `GET /ops/clients`
-  (`AccessClient.getClientSettings`) beside `/health`: at mount, on the 30 s Access timer and on becoming
-  visible; never while hidden or while its own previous read is in flight (`policyInFlight`); no timer of
-  its own and no timeout of its own. It is a separate promise, so a failed, slow or malformed answer
-  changes only `systemPolicy`. Without `getClientSettings` (a test double) the state stays unknown.
-  Governance, Runtime and the store keep their own `/ops/clients` reads.
-- **Three system-policy states** (`systemPolicyFromSettings`, `nextSystemPolicy`, `SYSTEM_POLICY_START`;
-  snapshot `systemPolicy {state, reason, warning}`). Only `system_policy.available` and `.reason`
-  decide (`available: true` with `reason: null`; `available: false` with a non-empty reason):
-  `available`; `unavailable` (with the served reason); `unknown` for a failed read, a missing field or
-  any other shape — unknown is never available. Start is `unknown` without warning.
-- **Clearing rule.** `warning` is raised by a confirmed `available: false` and cleared only by a confirmed
-  `available: true`; an unknown read keeps a shown warning (and its last reason) and raises none. It
-  reflects the **running** capability gate: a repaired declaration clears it only once the running
-  Access service has loaded it and reports the policy available.
-- **Warning entry.** While `warning` is raised the Actions list starts with exactly one
-  `li.os-actions-item.os-actions-warning[data-key="system:policy"][data-kind="system-warning"]`: text
-  "System policy unavailable: <reason>. Every capability grant is refused until the running Access
-  service reports the system policy available again." and badge
-  `span.os-actions-state.os-badge[data-status="offline"]` "Warning". No action, dismissal or focus
-  stop. It is not a pending request: count and pending line are unchanged.
-- **Bell marker.** While a system warning entry exists, the closed bell shows
-  `span#actions-warning-marker.os-bell-marker[aria-hidden="true"]` "!" with `data-status` = the entry's
-  status (`offline`), toggled with `hidden` (never for unknown/available). CSS: `.os-header-icon >
-  .os-bell-marker`, glyph upper left (count upper right), `--os-status-offline` text and 1 px inset
-  ring, no fill, no motion, no `display` rule. Name while shown: aria-label
-  `Actions, system warning[, N pending]. Show actions`, title `Actions, system warning`; otherwise
-  `Actions[, N pending]. Show actions` / `Actions`.
+| `systemPolicyFromSettings` input under `system_policy` | State | `nextSystemPolicy` effect |
+|---|---|---|
+| `available: true`, `reason: null` | available | Clear warning and reason |
+| `available: false`, nonblank string reason | unavailable | Raise warning with served reason. Running gate refuses all capabilities. |
+| Missing, malformed or failed read | unknown | Start without warning. Preserve any existing warning and its last reason. |
 
-**Approval card** (`js/app/approval-card.js`). Non-modal, at most one visible; reads only the summary's
-`requests` (the 10 s pending read) and decides through the same AccessClient methods and typed outcomes
-as Governance (`views/governance/action-outcomes.js`). The first readable read of each kind is a
-baseline (never opens a card); a request without client/type/target offers Details → Governance only;
-Approve/Reject call Access once, close the card at once and report the typed outcome as a toast; a
-request leaves only when a complete read no longer lists it. Presentation memory only; Governance is the
-authoritative workflow.
+Only confirmed availability from the running Access service clears the warning. `shell.js` `systemWarningRow` leads the list with one non-actionable warning. `#actions-warning-marker` and accessible bell name follow the warning latch. Never count it as a request.
 
-**Governance view** (`governance-view.js`).
+**Approval card.** `js/app/approval-card.js` uses summary requests only. First readable list per kind is a baseline. Open at most one non-modal card. Incomplete identity/type/target → Details only. Decide once via Access, close immediately and report the typed outcome. Remove absent requests only after a complete read of their kind. Memory is presentation-only. Governance owns the workflow.
 
-- **Activity.** Compact Pending Requests and Active Sessions summaries; `openActivity` moves the existing
-  detail nodes into a labelled dialog (Escape / backdrop / Close dismiss; focus trapped and restored).
-  Opening adds no reads. `renderPendingList` groups by originating `client_id` keeping each card's
-  node; `renderSessions` groups sessions by `client_id` with client-scoped revoke. Neither is filtered by
-  the selected settings client. Pending N/N+/?, sessions N/?; an unavailable read never shows an empty
-  complete count.
-- **Client settings.** One scrollable client list plus one detail (`refreshClientSettings`,
-  `renderClientSettings`). Eligible: `is_bound && visible_in_ui` (no id blacklist; `internal_0` is
-  served `visible_in_ui: false`). Selection survives refresh/reorder while eligible, else falls back to
-  the first eligible client.
-- **Operations latch their target.** `handleGrantChange`, `handleRevokeSession`,
-  `showWorkspaceRootChangeModal` act on the original client, never the current selection; selection never
-  cancels, repeats or redirects work. Newer settings reads and operation revisions fence stale results.
-  Root Apply requires the current matching preview.
-- Deactivate closes view-owned dialogs without cancelling authorized operations; dispose releases timers,
-  overlays and listeners. `css/governance.css` stacks at a 48rem container width.
+| Operation | Target and success contract in `js/views/governance/action-outcomes.js` and `access-client.js` |
+|---|---|
+| Write/move | `approvePending` / `rejectPending` by request ID. `classifyWriteAction` requires `executed` / `rejected` respectively. `approved` is intermediate. Preserve `PendingOperationError` detail including 409/422. |
+| Session request | `approveSessionRequest` / `denySessionRequest` with `target_client_id`. `classifySessionAction` requires `status: "ok"` plus `approved: true` / `denied: true`. HTTP 200 alone cannot settle either workflow. |
+| Active session | `getSessionsList`, `revokeSession({client_id})` on the original client. Unavailable list → `?`, never complete zero. |
 
-**System clusters.** `GET /ops/clients` serves `system_policy {available, reason}` (read only by the
-Actions bell, above); system clusters themselves are not served. Governance shows nothing about system
-permissions in any case — no block, no notice, also when the policy is unavailable (then every grant is
-refused and the grant editor is empty). Governance does not read `system_policy`: `renderGrantGroups`
-draws groups from `grant_vocabulary` alone, which the gate serves without any system cluster
-(`os_organism/M2/policy/capability_gate.py` `grantable_clusters`), and `grantModeOptions` offers
-`Not granted` plus every vocabulary mode. So `observer_control` (system-managed) and any inert stored
-grant of it are never rendered. Pinned by `js/panels/reconcile-pending.test.js` ("WO-UI-E …").
+**Governance view.** `js/views/governance/governance-view.js`
+
+- Activating offline waits for Access online without starting timers. `_goOnline` starts both timers before awaiting reads (§4). `openActivity` reuses existing nodes without extra reads, traps and restores focus. Group pending and sessions by originating client independently of settings selection.
+
+- `renderClientSettings` selects bound, visible clients. Preserve selection by ID through reorder or fall back to first eligible. Bootstrap admin is hidden by served visibility.
+
+- `handleGrantChange`, `handleRevokeSession`, `showWorkspaceRootChangeModal` latch the original client. Fence late replies with activation tokens, read sequences and `settingsRevision`. Input changes invalidate root preview. Require the current matching preview before Apply. Check affected sessions, requests and pending writes.
+
+- Deactivation closes owned dialogs without cancelling operations. Dispose releases timers, overlays and listeners.
+
+**System clusters.** Only the bell interprets policy availability. `renderGrantGroups` uses `grant_vocabulary` alone, with Not granted plus vocabulary modes. Unreadable policy empties the vocabulary. Never offer `observer_control`, even if present in raw stored grants (`os_organism/M2/policy/capability_gate.py`, `grantable_clusters`). See `js/panels/reconcile-pending.test.js`.
 
 ## 7. Runtime view rules
 
-All in `js/views/runtime/runtime-view.js`; its pure exports carry the closed maps.
+`js/views/runtime/runtime-view.js` owns selection and presentation. `js/panels/runtime-control-gating.js` applies backend flags and local refusals. RuntimeStatusStore owns profile listing and preferences (§§3–4).
 
-- **Deploy axis.** `DEPLOY_REASON_ACTIONS` is a closed map of the ten `DeployReason` codes, each with its
-  next action and `bundle` class (`needed` / `blocked` / `unhelped` / `settled`). The action is keyed on
-  the **reason code**, never the state; an unrecognised code renders raw. A DTO without `deploy_state`
-  (an older Router) renders nothing and refuses nothing (`_fillDeployAxis`, `_isDeployRefused`).
-- **Selectable text.** The deploy axis separator "·" is a text node so a copied selection keeps it:
-  no `user-select: none` on the deploy axis or other status text. `user-select: none` is allowed only on
-  click-to-toggle `<summary>` elements (`css/components.css` `.os-disclosure > summary`,
-  `css/runtime-launch.css` `summary.runtime-header`).
-- **Start = `can_start` AND deployed.** The deploy refusal is passed to the gating as
-  `opts.deployRefused` (like `stale` and `busy`) and refuses Start only. No refusal can turn a `false`
-  backend flag into an enabled button (`runtime-control-gating.js`).
-- **Bundle redeploy.** One client-scoped control. `classifyBundleSignal` answers blocked / needed /
-  unknown / neutral, worst first; only `neutral` and `blocked` refuse. An explicit `confirm` names the
-  whole bundle. Outcomes come from the closed `DEPLOY_OUTCOMES` map over `ClientSyncStatus`
-  (`redeployOutcome`); a request without outcome is classified by status (`redeployErrorOutcome`).
-  Transport `RuntimeClient.deployClientBundle`.
-- **Listing reload.** Every completed Refresh and Redeploy (`handleRefresh`, `handleRedeploy`) reloads
-  the listing once; a failed reload is said in the same message and only escalates the level
-  (`withListingReload`, `LISTING_RELOAD_FAILED_TEXT`).
-- **Change announcement.** `profileChangeMessages` groups by client; the notice is sticky and cleared
-  only after `RUNTIME_FEEDBACK_MS` (8 s) **and** once the client is balanced (`_profileImbalance`,
-  `_updateStickyNotices`).
-- **Profile dropdown.** Rebuilt from the current lane under a signature guard
-  (`_updateProfileDropdowns`); an empty listing stays disabled after the button repaint
-  (`_updateButtonStates`).
-- **Readiness prose.** `CONTROL_READINESS_TEXT` is a closed map over `ControlState` × `ReadinessState`;
-  an unrecognised pair renders raw (`controlReadinessText`).
-- **Active profile line.** `activeProfileLabel` / `activeProfileTitle`: display name ·
-  `runtime_release`; a missing segment is dropped, never printed as `null`.
-- **KV budget.** The only editable Heavy parameter, a ceiling-derived discrete select
-  (`buildKvCacheBudgetChoices`; `config/runtime_specs.v0.json`). Start and preview send exactly what
-  `getApiOverrides` projects (pinned by `os_organism/EC/router/tests/test_runtime_launch_contract.py`).
-- **Client selection.** One native client selector plus one selected detail; eligible = bound, visible
-  internal slots; options show display name and slot id; selection is stable by slot id
-  (`_stabilizeSlotSelection`); `_refreshClients` refreshes metadata without another poller. Profile,
-  override, deploy and readiness processing run for all eligible slots regardless of selection.
-  Selection only repaints cached state; it never starts/stops/redeploys or writes preferences. Outcomes
-  are kept per originating slot across selection and re-entry (`feedbackState`, `_paintCachedFeedback`);
-  non-sticky feedback lives 8 s.
+| Decision | Contract |
+|---|---|
+| Client slots | `_loadClientSlots` requires bound, visible, `internal_` IDs. Distinguish unavailable from empty. `_stabilizeSlotSelection` preserves slot ID. `_refreshClients` fences activation and sequence, adds no timer. |
+| Selection | Repaint cached detail only. Never write preferences or trigger commands by switching clients. Maintain profiles, overrides, deploy and readiness for every eligible slot. `_updateProfileDropdowns` guards rebuilds by signature. Empty listing stays disabled through button repaint. |
+| Heavy controls | Require explicit `can_start`, `can_stop`, `can_refresh` for respective controls. Stale/busy gates can only restrict. `_isDeployRefused` additionally blocks Start only for a present, non-null state other than `DEPLOYED`. No deploy veto for Ollama or older DTOs without state. |
+| Deploy evidence | `DEPLOY_REASON_ACTIONS` keys next action and bundle class on reason code. `CONTROL_READINESS_TEXT` keys on control/readiness pair. Show unknown codes raw. Keep status text selectable including the separator. `activeProfileLabel` / `activeProfileTitle` omit absent name or runtime release. |
+| Bundle | `classifyBundleSignal` ranks blocked, needed, unknown, neutral. Blocked and neutral refuse. Unknown retains the remedy, subject to stale/busy gates. Confirm the entire client bundle before `deployClientBundle`. Map `ClientSyncStatus` via `redeployOutcome`, failures via `redeployErrorOutcome`. |
+
+**Parameter authority.** Only `kv_cache_budget` is editable for Heavy. `buildKvCacheBudgetChoices` steps down by 0.10 from the profile’s `kv_cache_budget_ui_max` toward the minimum Agent option in `config/runtime_specs.v0.json`. Missing valid ceiling or options → no choices. Start and resolve preview share `getApiOverrides` (canonical non-null values only). Ignore preview replies after reactivation, profile change or a newer request.
+
+**Refresh authority.** `handleRefresh` renews previews and reloads once for a refreshed outcome. `handleRedeploy` reloads once after any completed deployment attempt, including failure. `withListingReload` reports a failed reload alongside the outcome without reducing severity.
+
+**Feedback.** Keep results on the originating slot through switches and re-entry (`feedbackState`, `_paintCachedFeedback`). Ordinary feedback lasts 8 s. Group profile changes per client and clear sticky notices only after 8 s and balance (`_profileImbalance`, `_updateStickyNotices`).
 
 ## 8. Build marker and cache policy
 
@@ -294,22 +184,18 @@ All in `js/views/runtime/runtime-view.js`; its pure exports carry the closed map
   `cache: 'no-store'` and reads the marker from the **text** (never re-executes it). Runs when the tab
   becomes visible and on each new profile-change sequence; silent on every failure (a missing marker or
   unfetchable file says nothing); latched once stale; shows the non-dismissable `.rtl-build-notice`
-  (`BUILD_STALE_TEXT`, "The workbench was updated on the server — this page is still running the
-  previous version. Reload the page.").
+  (`BUILD_STALE_TEXT`). Reload the page to replace the running graph.
 - **Cache policy.** Caddy sets `Cache-Control: no-cache` on the UI handler only, before `file_server`;
-  the `/access`, `/router`, `/m2` proxies carry none (`os_organism/EC/caddy/Caddyfile`, final `handle`).
+  this rule excludes the `/access`, `/router`, `/m2` proxies (`os_organism/EC/caddy/Caddyfile`, final `handle`).
   Browsers revalidate every use; ETag / Last-Modified make an unchanged file a 304. This covers
-  `config.js`, `entry.js` and every module, which carry no version. Pinned by
+  `config.js`, `entry.js` and module imports without URL versioning. Pinned by
   `runtime-launch-contract.test.js` (Caddyfile read as text). Versioned URLs (`?v=`) make a release
   unmissable for stylesheets and images. Scripts stay unversioned: the Router contract test pins both
   script tags literally and nothing rewrites module imports.
 
 ## 9. Boot-failure path
 
-Each of these puts one visible `.boot-error` alert line (`role="alert"`, text
-`The workbench could not start: <why>. Reload the page; if this persists, check config.js and the
-browser console.`) at the top of `#service-content` and logs `[Os UI] boot failed:` to the console
-(`entry.js` `renderBootError`, `bootWorkbench`):
+`entry.js` `bootWorkbench` logs `[Os UI] boot failed:` and calls `renderBootError`. Prepend a visible `.boot-error` with `role="alert"` to `#service-content` or fall back to `document.body`. Reload, then check `config.js` and console if the failure persists.
 
 | Cause | Result |
 |---|---|
@@ -320,194 +206,93 @@ browser console.`) at the top of `#service-content` and logs `[Os UI] boot faile
 
 ## 10. Chat view
 
-- One `ChatSession` for slot `internal_2` (`CHAT_SLOT_ID`), owned by the app, not the view: navigation,
-  New Chat and dispose never cancel an execute; leaving and re-entering Chat re-reads state and never
-  re-executes. Send is allowed only when `isChatReady(store snapshot)`.
+**Ownership.** App-scoped `js/views/chat/chat-session.js` owns history, pending state and reconciliation for `CHAT_SLOT_ID = internal_2`. Navigation, New Chat and disposal never cancel execution. New Chat clears history but leaves an in-flight recovery key. Re-entry reads state without replay.
+
+| Phase | Contract |
+|---|---|
+| Admission | `beginSend` requires nonblank text, no stored pending send, `isChatReady` and a model. A present Heavy state outside STOPPED/OFF/UNKNOWN must be READY. Otherwise require active Ollama (`factories.js`). |
+| Correlation | `entry.js` injects `makeCid` → `M2Client._generateCorrelationId` (canonical lowercase UUIDv4). Reject absent or already executed IDs. Save the slot key before POST (§3, best effort). Pass the same body `correlation_id` and `client_slot`. Only M² chooses the route. |
+| Send | One execute per ID in the session. Failed request retains pending state because M² may still capture a result. Never retry POST for recovery. |
+| Resume | `chat-view.js` resumes on activation and every 2 s while active, pending and outside sending. `resumePending` shares one GET `/ui/execute/result/{correlation_id}?client_slot=…` via `getExecuteResult`. Pending → wait. First failed read → retry GET. Second consecutive failure → unknown. |
+| Expiry | Local pending age over 5 min expires before GET. M² store TTL is independently 3600 s (`os_organism/M2/flow/stores/sqlite_result_store.py`). Expired/unknown ends recovery and clears pending. |
+| Completion | `reconcileResult` deduplicates live/recovered results by correlation. Clear only matching slot/ID. Full arrivals are acknowledged in memory, reload restores stored text. |
+
 - **Response length** select (`MAX_TOKEN_OPTIONS`, label "Response length"): **"Profile default" sends
   no `max_tokens`** (the model profile's qualified length applies); 2k / 4k / 8k / 16k send
   `max_tokens` 2048 / 4096 / 8192 / 16384 (`M2Client.execute`: `max_tokens` only when set).
 - **History sent with `/execute`**: `{role, content}` only, at most the last 50 messages, then reduced
   toward 100 000 characters while more than one message remains. The session is the one truncation
   owner; the view renders what it holds.
-- **Recovery** after reload goes through `getExecuteResult` only (correlation id from
-  `gepetto.chat.pending`); a correlation id is executed at most once.
+
 - Assistant messages render a telemetry footer (`formatTelemetry`) and the completion contract
   (`buildCompletionContractView`: requested vs effective `max_tokens`).
 
 ## 11. Epoptis Observer view
 
-One registered view, `guards`, reached from the rail (Observer Guards) and from Home's Epóptis details.
-It reads the paired Observer (GET only, §5) and offers two governed actions through Access (cluster
-`observer_control`). Modules: `js/views/guards/` — `guards-model.js` (pure rows/counting/words),
-`guards-actions.js` (bodies, outcomes), `guards-poller.js` (the one read loop), `guards-view.js`
-(entry + Dependency Guard page), `database-model.js`, `database-environments.js` (pure, clock-free),
-`database-view.js` (Database Guard page, built with the view's helpers; no request or poll of its own).
+`guards` opens from the rail or Home’s Epóptis details. One `js/views/guards/guards-view.js` activation starts at `entry`. Dependency and Database are internal levels. Polls never navigate. `database-view.js` uses the same helpers, no independent reads.
 
-**Read loop** (`guards-poller.js`, one loop for every level): `/health` handshake + `/batch` every 5 s,
-2 s while a batch is active, queued or waiting; `/current` and `/schedule` when the generation or the
-Observer process changed, `/schedule` also every 60 s (`SCHEDULE_REFRESH_MS`); `/databases` on every
-accepted tick after them — after a 404 not asked again until another Observer process answers. Runs only
-while the view is active and the tab visible (a hidden tick asks nothing and ends the chain; becoming
-visible ticks at once); released in `deactivate`. After QUEUED / RECOVERED `hurry()` moves to 2 s at
-once; after SCHEDULED `refreshSchedule()` reads `/schedule` on an immediate tick.
+**One read loop** (`guards-poller.js`). Tick while active and visible, immediately on visibility return. Release on deactivation. Ignore late results from obsolete ticks.
 
-**Levels** (states inside the one view, no navigation; `refresh` dispatches): `entry`, `dependency`,
-`database`. Entering shows `entry`; a poll never changes the level.
+| Read | Authority and cadence |
+|---|---|
+| `/health` | Handshake (§5) every 5 s, 2 s for active, queued or waiting collector. Reset on changed `start_id` or lost process. |
+| `/batch` | Every accepted tick. |
+| `/current` | New generation or process. Advance seen generation only on successful read. |
+| `/schedule` | Generation or process change, explicit refresh or 60 s since last successful read. |
+| `/databases` | Last on every accepted tick. Suppress after 404 for that Observer process. |
 
-- **Entry.** Title `Epoptis Observer` with the Observer badge (`Observer Ready` / `Paused` /
-  `Not loaded` / `Checking`; unavailable = `offline`, cause once as a page callout, `CAUSE_TEXT`). One
-  tile per `GUARDS` entry (Dependency Guard, Database Guard), each one
-  `button.os-card.os-card-button` (`Open <Guard>`), nothing inside is a control. Per environment one
-  block: name, then the deviations state (`No deviations` / `N deviations` / `No data yet`),
-  `N updates available` when > 0, `Scanning`, `Updated <time>` / `Not updated yet`. Unavailable: the tile
-  shows `Unavailable`, no lines. Tiles share one subgrid (`.guards-tiles`, `data-rows`) so an
-  environment's block aligns across tiles.
-- **Dependency Guard page** (`os-compact`, fixed height like Chat; at ≤900 px the page scrolls as a
-  whole). Back path `Epoptis Observer`; title line `Dependency Guard`, Observer badge, last outcome badge,
-  `Scan all` — replaced by `Recover` while PAUSED ("The Observer is paused. Recover clears the pause and
-  collects every environment once."; line scans disabled).
-  - **Upper box**: one line per environment (`environmentLines`; Production, Development Lane 1,
-    Development Lane 2) with badges `No deviations` | `N deviations` | `No data yet`;
-    `N updates available` (rows with `comparison_upstream` `behind`, a PC tool counted per environment);
-    `N not verifiable`, `Not current`, `Scanning` when they apply; `Updated <time>` (that environment's
-    latest `last_success_at`); `Next scan <earliest next_due>` / `No scan scheduled`; the schedule select
-    `Off | Daily | Weekly | Monthly` (`Mixed` disabled when entries differ; `Not read yet` before
-    `/schedule`) and `Scan`. The figures `N deviations`, `N updates available`, `N not verifiable` are
-    `button.os-badge.os-badge-button` that set the list filters (deviations / not verifiable: Status
-    `Issues`, Latest `All`; updates: Latest `Newer available`, Status `All`) and clear area and search.
-  - **Lower box**: `div.os-scroll-body` (role region "Dependency rows", tabindex 0) holding
-    `table.os-table.os-compact.os-table-sticky`: Environment | Area | Dependency | Installed | Declared |
-    Latest | Status, with a filter row: Environment (`SHOW_LABELS`: All environments | Production |
-    Development (both lanes) | Development Lane 1 | Development Lane 2, only what the roots hold), Area,
-    Dependency search, Latest (`All | Newer available`), Status (`Issues | All`, default Issues). Host
-    rows appear once per selection with their environments named; a missing latest on a package / crate /
-    tool row is `?`, else `–`. Empty: "No rows match the filters." (+ "Choose All under Status to see every
-    dependency." under Issues).
-- **Rowless subjects**: a subject without rows and checks is one row from its own facts (Dependency
-  `SUBJECT_NAMES`, else the area name; facts longer than 32 characters cut with `…`, full text in
-  `title`; Status from `conformity`). NOT_APPLICABLE → one `Not applicable` row.
-- **Areas** (`AREA_NAMES`): `uv-world-root` Os (Python), `uv-world-assessment` Assessment Center
-  (Python), `uv-world-device-agents` Spark agent (Python), `cargo-world-observer` / `cargo-world-seed`
-  Rust, `caddy` / `tunnel-client` / host Tools; unmapped ids as served.
-- **Counting** (`countRows`, `isIssue`, one rule for lines, filters, badges): deviation = DRIFT row or
-  violated check; not verifiable = UNKNOWN row or check; outdated = `historical` or not FRESH. Never
-  counted, never an issue: NOT_APPLICABLE subjects, NOT_DECLARED, OBSERVED, Deployed, No data yet, a
-  missing latest, `Newer available`.
-- **Spark agent in production** (`SPARK_AGENT`, only `uv-world-device-agents` @ `production`): PACKAGE
-  rows with `installed` null show Installed `deployed`, Declared `declared.value`, status `Deployed`;
-  its `environment` / `interpreter_conformity` checks with verdict `unknown` are `Deployed`. None counts.
-- **Database Guard exclusion.** The Dependency view skips the guard `database` (`DATABASE_GUARD`): its
-  subject `database@<own>`, its `/schedule` and `/batch` entries change no Dependency row, figure,
-  `Updated`, `Scanning` or cadence (worlds on one cadence beside a database entry read that cadence, not
-  `Mixed`).
+**Dependency Guard.** `guards-model.js` owns `environmentLines`, `listRows`, `countRows`, `isIssue`, `STATUS` and `LIVENESS_WORDS`. Use configured `/health.roots` in Production, Lane 1, Lane 2 order. Separate Observer readiness, collection time, conformity and upstream currency.
 
-**Actions** (`guards-actions.js`): `Scan all` → `request-scan {scope: 'all', mode: 'normal'}`; a line's
-`Scan` → `{scope: <env>, mode: 'normal'}`; `Recover` → `{scope: 'all', mode: 'recovery'}`; a line's
-schedule → `configure-schedule {scope: <env>, cadence}` (Off = `No`). Database Guard bodies add
-`guard: 'database'`. One request at a time, never retried; while in flight every action control is
-disabled with `aria-busy="true"`; all are unavailable unless the Observer is READY or PAUSED and an
-AccessClient is present. **Outcome** (`actionOutcome`; the body decides, not the HTTP code), shown as a
-title-line badge and an `.os-toast` naming the Observer's targets (Observer FACT_SHEET, "Control"):
+| Evidence | Interpretation |
+|---|---|
+| DRIFT or violated check | Deviation. UNKNOWN or unknown check → not verifiable. Both are issues. |
+| Historical or freshness other than FRESH | Stale issue even if previously conforming. Never show as current/healthy. |
+| NOT_APPLICABLE | Keep one informational row, excluded from counts. Rowless subjects without checks otherwise use subject facts and conformity. |
+| NOT_DECLARED, OBSERVED, deployed, no data or missing latest | No deviation from these values alone. `comparison_upstream=behind` counts updates separately per environment. Shared host rows appear once per selection. |
+| Production `uv-world-device-agents` only | PACKAGE without installed value and unknown environment/interpreter conformity checks mean deployed on Spark, outside local measurement. |
+| `DATABASE_GUARD` | Exclude database subjects, schedules and batches from dependency rows, counts, freshness, scan activity and mixed-cadence decisions. |
 
-| Answer | Word | Text | Badge |
-|---|---|---|---|
-| `success` QUEUED / RECOVERED / SCHEDULED | Queued / Recovered / Scheduled | word + targets (`next due` after SCHEDULED) | `healthy` |
-| refused `observer_busy` | Busy | nothing was queued | `pending` |
-| refused `observer_refused` | Refused | the Observer's reason and detail | `degraded` |
-| refused `observer_unavailable` / `observer_wrong_instance` | Unavailable | the detail | `offline` |
-| denied `cluster_not_granted` | Refused by system policy | "Refused by system policy: the Observer controls are system-managed, not granted in Governance." | `offline` |
-| other denials (incl. the operator check's two-key 403) | Denied | the reason | `offline` |
-| anything else (incl. `unsupported_action` 409) | Not executed | the failure class, else `HTTP <status>` | `offline` |
+Default filter Issues. Deviation/unverifiable shortcuts select Issues with all latest values. Updates select newer with all statuses. Clear area/search on shortcut. See `guards-view.js` for drill-down, `AREA_NAMES` and `SUBJECT_NAMES` in the model for fallback labels. Use latest successful collection and earliest next due. Mixed schedules have no selectable Mixed cadence.
 
-`observer_control` is system-managed (MK `system_permissions`: holder `internal_0`, kinds `request_scan`
-and `configure_schedule`, mode `auto`, channel `http`); the gate decides from that declaration alone, so
-no text advises a Governance grant and Governance shows nothing of it (§6 "System clusters"). While the
-system policy is unavailable the Actions bell lists one warning (§6 "Actions bell").
+**Governed actions.** Only Access POSTs (§5). `observer_control` comes from `os_organism/MK/governance/system_permissions.py` (holder `internal_0`, HTTP, `request_scan` and `configure_schedule` auto). No Governance grant can enable it. Require AccessClient and READY or PAUSED. Single flight across both guards, disable controls while busy, never retry.
 
-**Status badges** (`guards-model.js` `STATUS`, `LIVENESS_WORDS`; never green for unknown or outdated):
+| `guards-actions.js` | Request |
+|---|---|
+| `scanBody` | Normal mode, scope environment or `all` for Dependency. Database scan uses own environment with `guard: 'database'`. No peer controls. |
+| `recoverBody` | While PAUSED disable normal scans and offer Recover. Both pages send `{scope: 'all', mode: 'recovery'}` without guard. Clear pause and collect all environments once. |
+| `scheduleBody` | Environment scope, cadence `No` (Off), `Daily`, `Weekly` or `Monthly`. Database uses own environment with `guard: 'database'`. |
 
-| Status | Word | `data-status` |
-|---|---|---|
-| DRIFT / check `violates` | Deviation (`N deviations` on a line) | `degraded` |
-| CONFORMS / `conforms` | As declared (`No deviations` on a line) | `healthy` |
-| UNKNOWN / `unknown` | Not verifiable | `unknown` |
-| not current (historical or not FRESH; last collected facts shown) | Not current | `stale` |
-| NOT_DECLARED, NOT_APPLICABLE, OBSERVED, Deployed, Scanning, No data yet | as written | `info` |
-| Observer Ready / Paused / Unavailable / Not loaded, Checking | Observer … | `healthy` / `degraded` / `offline` / `unknown` |
+`actionOutcome` interprets the body before HTTP fallback. Show the outcome and Observer-reported targets, including next due when supplied.
 
-Times use one helper (`shortTime`): locale date + hour:minute, no seconds.
+| Result | Effect |
+|---|---|
+| Success QUEUED / RECOVERED | `hurry()` to busy cadence |
+| Success SCHEDULED | `refreshSchedule()` on immediate tick |
+| `observer_busy` / `observer_refused` | Nothing queued / show reason and detail |
+| `observer_unavailable` / `observer_wrong_instance` | Unavailable with detail, even on HTTP 200 |
+| Denial or 403 | `cluster_not_granted` → system policy refusal (§6). Otherwise show operator denial. |
+| Other refusal / error | Preserve refusal detail or report not executed with failure class/status, including unsupported action. |
 
-**Database Guard** (`database-environments.js`, `database-model.js`, `database-view.js`):
+**Database Guard.** `database-environments.js` owns relay selection and counted rows. `database-model.js` owns evidence interpretation. `database-view.js` owns filters, detail and own-line actions.
 
-- **Sources.** The own Observer's `GET /databases` (Observer FACT_SHEET, "Relay of database
-  observations"): `{instance, published_at, environments[]}` with per environment `source`
-  (`own`|`peer`), `instance`, `state`, `reason`, `conformity`, `schema_version`, `generation`,
-  `committed_at`, `received_at`, `checked_at`, `subject` (OBSERVED, NOT_CURRENT, PAUSED only). With
-  `/databases` served, every environment comes from it. Without it (404) the own environment comes from
-  `/current` (subject `database@<own>`, `database_rows[]`; own environment = the subject's
-  `physical_id`, else the `database` schedule entry's environment) with the `info` callout
-  `NOT_REPORTED_TEXT`; before the first read, from `/current` without the callout.
-- **Lines.** One per configured environment (`/health.roots`), Dependency order: name; OBSERVED shows the
-  counted figures, any other state its word as one badge; `Updated <last_success_at>`. Only the own line
-  has `Next scan`, the schedule select and `Scan`; another line is observation only ("Observed by the
-  <instance> Observer" + the state sentence). `Recover` stays in the title line.
-- **Environment states** (`ENVIRONMENT_STATES`, pinned against
-  `os_organism/Epoptis/observer/src/relay.rs` `EnvironmentState`); `<who>` = "this Observer" or "the
-  <instance> Observer":
-
-  | State | Badge | Sentence |
-  |---|---|---|
-  | OBSERVED | the figures | none |
-  | NOT_CURRENT | Not current (`stale`) | "Not current: <who> has not answered since <received>. Its last observation, committed <committed>, is shown and not counted." |
-  | UNREACHABLE | No answer (`unknown`) | "No answer from <who> since this page's Observer started. It may not be running, or it did not answer in time." |
-  | PAUSED | Paused (`degraded`) | "<Who> is paused (<reason>): what it last committed is frozen and not counted." |
-  | NOT_SUPPORTED | Not supported (`info`) | "<Who> is an older version (state schema <n>) without the Database Guard." |
-  | NOT_OBSERVED_YET | No data yet (`info`) | "No database observation of this environment yet." |
-  | OBSERVATION_FAILED | Observation failed (`offline`) | "The database collection of this environment failed: <reason>." |
-  | NOT_VERIFIABLE | Not verifiable (`unknown`) | "The answer for this environment could not be verified as <who>'s own observation: <reason>." |
-  | NOT_CONFIGURED | Not configured (`info`) | "No Observer instance of this machine observes this environment." |
-  | other | "<value> (unrecognised)" (`unknown`) | "State <value> is not known to this page." |
-
-- **Counting.** Availability is not conformity: only rows of OBSERVED environments count. Rows of a
-  NOT_CURRENT or PAUSED environment read `Not current` and show under Status `All` only.
-- **Own-line controls.** `Scan` posts `{scope: <own> | 'all', mode: 'normal', guard: 'database'}`;
-  the schedule `{scope: <own>, cadence, guard: 'database'}`. Schedule callout: UNLOADABLE (`degraded`):
-  "… The operator repairs it with the Observer verb repair-database-schedule."; findings under "Schedule
-  entries that are never due:"; ABSENT has none. Messages: no own environment ("… Nothing is shown and
-  nothing can be scanned."), never collected, observation without rows.
-- **Results table**: Environment | Area | Database | Observed | Declared | Backup | Status; filters
-  Environment and Status (`Issues | All`). Area: registry / governance / access → `Os`; assessment →
-  `Assessment Center`. Backup = the `DATABASE_SNAPSHOT` location: `count · newest · age`, `None`,
-  `Unreadable` / `Foreign`, `Optional evidence` while policy `NOT_DECLARED`. Backup evidence and
-  reference differences outside the binding subset never decide the status.
-- **Served values** (`database-model.js` `SERVED`): every inner value in the Observer's serde
-  `SCREAMING_SNAKE_CASE` spelling (`os_organism/Epoptis/observer/src/state/model.rs`); a node test pins
-  each set to its Rust enum. A value outside the sets shows as "<value> (unrecognised)" and is never read
-  as none, absent or conforming (unknown verdict → Not verifiable, unknown freshness → Not current).
-- **Detail** (`#guards-db-detail`): beside the results, or alone at ≤60rem container width; heading takes
-  focus; `Back to results` keeps selection, filters, scroll and returns focus. Sections: Provenance,
-  Schema, Reference, Backup and recovery, Health. Selection key `<env>|<role>` survives refreshes; a
-  database no longer reported shows only its name and "This database is no longer reported by the
-  Observer. Its evidence is not shown." u64 values beyond 2^53 are marked as rounded.
-- **Fixtures** `js/panels/fixtures/databases/*.json`: served `/databases` answers (one live Lane 1
-  capture; the rest captured from the Observer's multi-instance tests `tests/cli.rs`).
+- `databasesStatus` prefers a valid `/databases` document for all environments. A failed same-process subread can retain the previous document alongside an error (`guards-poller.js` `_read`). Without a valid document use only own `database@<own>` from `/current`. Identify own by subject physical ID or database schedule environment. Show `NOT_REPORTED_TEXT` for `not_served` (404), never for `unread`. No own target → no own scan.
+- Preserve source, instance, generation, schema and committed/received/checked times. `ENVIRONMENT_STATES` mirrors `os_organism/Epoptis/observer/src/relay.rs` `EnvironmentState`. Only OBSERVED contributes counts and Issues. NOT_CURRENT and PAUSED can retain prior observations under All only, marked stale.
+- Distinguish UNREACHABLE, NOT_SUPPORTED, NOT_OBSERVED_YET, OBSERVATION_FAILED, NOT_VERIFIABLE and NOT_CONFIGURED from zero deviations. Unknown state stays unknown. `SERVED` follows `os_organism/Epoptis/observer/src/state/model.rs` SCREAMING_SNAKE_CASE. Preserve unrecognised values. Unknown verdict → not verifiable, unknown freshness → not current.
+- Only own line has schedule, next due and scan. UNLOADABLE → operator `repair-database-schedule` (Observer sheet CLI). Surface never-due findings separately from absent schedule.
+- Backup uses `DATABASE_SNAPSHOT` count, newest and age. Distinguish absent, unreadable, foreign and optional evidence (NOT_DECLARED). Backup evidence and nonbinding reference differences never determine conformity.
+- Detail key is environment plus role. Keep selection, filters, scroll and return focus across refresh/back. Hide obsolete evidence when a database disappears. Flag rounded u64 beyond 2^53. Served fixtures in `js/panels/fixtures/databases/` include Observer multi-instance cases (`os_organism/Epoptis/observer/tests/cli.rs`).
 
 **Hidden stays hidden.** Every element the view toggles with `hidden` carries one `HIDE_HOOKS` class; a
 layout rule setting `display` on such an element is written `:not([hidden])` so
 `.guards-view [hidden] { display: none; }` wins. The "cascade guard" test parses `components.css` and
 `guards.css` and fails on any `display` rule that could outrank it.
 
-**Look.** `css/guards.css` is layout only. Shared rules in `css/components.css` (tokens only):
-`.os-scroll-body`, `.os-table.os-table-sticky > thead`, `.os-compact` (one spacing step lower,
-28 px controls), `.os-badge.os-badge-button`, `.os-card.os-card-button`, `.os-card-band`,
-`.os-card-divided`.
-
 ## 12. Home Organism Map
 
-- `views/home/home-view.js` owns identity (wordmark 144 × 108 px, never upscaled), map, details, footer
+- `js/views/home/home-view.js` owns identity (wordmark 144 × 108 px, never upscaled), map, details, footer
   and navigation lifecycle. **Home has no status consumer**: no status parameter, snapshot read,
   subscription or status markup; status stays with the shell.
-- `views/home/domain-map.js` owns `DOMAINS` (seven canonical identities: CORDIS, MK, Kalliopē, Epóptis,
+- `js/views/home/domain-map.js` owns `DOMAINS` (seven canonical identities: CORDIS, MK, Kalliopē, Epóptis,
   M², E³, EC) and `RELATIONSHIPS` (sixteen directed relations with payload and boundary). Registered
   destinations: MK → `governance`; EC → `chat`, `runtime-launch`; Epóptis → `guards`. Other domains are
   informational, never described as absent or unhealthy.
@@ -537,31 +322,24 @@ arithmetic), not rendered geometry, contrast or fit; those need running-browser 
 | `tests/test_ui_external_consumer_ledger.py` | pytest (`ec_ui.ledger.wiring`) | `git grep`s the tree for UI-byte readers outside this folder; each must be ledgered with disposition and reason (two-way) |
 | `os_organism/EC/router/tests/test_runtime_launch_contract.py` | pytest, `tier_b` | reads served UI files as text (script tags, specs, CSS, Runtime/Chat view, clients, gating) |
 
-Run:
+PowerShell from Lane 1
 
 ```powershell
-cd <LaneRoot>\os_organism\EC\ui\js\panels
+Set-Location D:\Os\Dev_Lane1\os_organism\EC\ui\js\panels
 node --test ui-behavior.test.js
 node --test completion-contract-view.test.js reconcile-pending.test.js runtime-launch-contract.test.js guards-view.test.js
-cd <LaneRoot>
+Set-Location D:\Os\Dev_Lane1
 .\.venv\Scripts\python.exe -m pytest os_organism/EC/router/tests/test_runtime_launch_contract.py os_organism/EC/ui/tests/test_ui_external_consumer_ledger.py
 ```
 
-`tier_b` tests are deselected by dev plans; prove them by a direct run.
+`tier_b` is deselected by T1/T2. Direct pytest includes it, as does full T3. `tests/test_ui_external_consumer_ledger.py` owns `UI_REFERENCE` and `CONSUMERS`. Reconcile external Product byte readers both ways with disposition and reason. Markdown is excluded. A ledger entry does not itself add a trigger.
 
 ## 14. DevInfra ownership
 
-Source: the active DevInfra export (`<gepetto.devinfraRoot>/os_devinfra/quality/proof_slots.py` `C1`,
-`C1_SLOTS`; `catalog.py`). Product lanes read it; catalog rows change only in the DevInfra repository.
+Use the activated export under the Product Git common directory (`gepetto-devinfra/<gepetto.devinfraRevision>/os_devinfra/quality/`). See `proof_slots.py` (`C1`, `C1_SLOTS`), `catalog.py` and `planner.py` documentation classification. Only DevInfra owns catalog changes.
 
-- **Families** `ec_ui.behavior`, `ec_ui.completion`, `ec_ui.pending`, `ec_ui.runtime` (owner `EC.UI`,
-  cohort C1). Any change under `os_organism/EC/ui/**` triggers all four; `ec_ui.runtime` is also
-  triggered by `os_organism/EC/caddy/Caddyfile`. No per-file list.
-- **Members**: one node ORACLE per Family (the `// @os-organism-proof ec_ui.<key>.oracle` header line);
-  the ledger test is a WIRING member of all four; the Router test is a WIRING member of `behavior` and
-  `runtime` only.
-- **Residual**: every untagged test under the folder (e.g. `guards-view.test.js`) belongs to
-  `ec_ui.residual_tests`, triggered by the same prefix.
+- Functional changes under `os_organism/EC/ui/` select C1 owner `EC.UI` Families `ec_ui.behavior`, `ec_ui.completion`, `ec_ui.pending`, `ec_ui.runtime` plus `ec_ui.residual_tests`. Caddyfile also triggers runtime. The prefix operates after documentation filtering. This sheet alone selects no UI Family.
+- §13 maps Node ORACLE headers (`// @os-organism-proof`) to Families. `ec_ui.ledger.wiring` spans all four. Router `ec_ui.router_launch.wiring` covers behavior and runtime. Keep untagged tests such as `guards-view.test.js` in residual coverage.
 
 ## 15. Invariants and gotchas
 
@@ -571,13 +349,13 @@ Source: the active DevInfra export (`<gepetto.devinfraRoot>/os_devinfra/quality/
   (`<ProdRoot>\current\os_organism\EC\ui`). The Router is long-running, so a lane UI must tolerate an
   older backend: deploy fields are optional (`runtime-client.js`), and the build marker (§8) catches
   stale tabs.
-- **Host guard.** Caddy answers 421 to any Host other than `127.0.0.1`, `localhost`, `[::1]`. Only
+- **Host guard.** Keep Caddy bound to the configured loopback host separately from header validation. Caddy answers 421 to any Host other than `127.0.0.1`, `localhost`, `[::1]`. Only
   `127.0.0.1` also reaches the Observer (§5).
 - **Colours are tokens (D5a).** Every colour, gradient and shadow is a custom property in
   `css/tokens.css`; every other sheet uses `var(--os-…)` (or `color-mix()` over them) with no hex,
   colour function or gradient of its own. Pinned for every sheet by the D5a tests in
   `ui-behavior.test.js`.
-- **Navigation never cancels work.** A view switch neither cancels nor replays an in-flight command
+- **Navigation never cancels work.** Mount once. `navigation.js` fences activation by view ID, generation and disposal. A view switch neither cancels nor replays an in-flight command
   (`navigation.js` header); an execute is never cancelled by navigation, New Chat or dispose
   (`chat-session.js` header). Work begun in `activate()` checks `ctx.isCurrent()` after each await.
   Governance and Runtime selection likewise never cancel, repeat or redirect operations (§6, §7).
@@ -599,8 +377,7 @@ Source: the active DevInfra export (`<gepetto.devinfraRoot>/os_devinfra/quality/
 
 ## 17. Windows shortcut (operator instruction)
 
-A desktop shortcut that starts the stack with the Os icon. There is no installer; the operator makes it
-once by hand. Agents do not create shortcuts.
+Operator only. Substitute `<ProdRoot>` = `D:\Os\Prod` and `<LaneRoot>` = `D:\Os\Dev_Lane1` for Lane 1. Create the shortcut manually, never via an agent.
 
 | Field | Production | A dev lane |
 |---|---|---|
@@ -624,13 +401,13 @@ once by hand. Agents do not create shortcuts.
 ## 18. Smoke test (dev lane)
 
 ```powershell
-cd <LaneRoot>
-bin\os.cmd start
+Set-Location D:\Os\Dev_Lane1
+.\bin\os.cmd start
 ```
 
 A successful start opens `http://{services.caddy.host}:{services.caddy.port}/` in the default browser
 unless config `ui.open_browser` is false (`os_organism/EC/bootstrap/__main__.py`
-`open_workbench_ui`). Use `http://127.0.0.1:<port>/` for step 8.
+`open_workbench_ui`). Use `http://127.0.0.1:18080/` on Lane 1 for step 8 (`os_organism/config/FACT_SHEET.md`).
 
 | # | Test | Expected |
 |---|------|----------|
@@ -641,6 +418,6 @@ unless config `ui.open_browser` is false (`os_organism/EC/bootstrap/__main__.py`
 | 5 | Start / Stop | lamp transitions; Start is refused for an undeployed profile |
 | 6 | Governance | Pending Requests and Active Sessions summaries (dialogs open); client settings list and detail |
 | 7 | Actions bell | count `N` / `N+` / `?` (hidden at a complete 0); click opens the Actions popover; "Open Governance" navigates to Governance |
-| 8 | Observer Guards | with the lane's Observer running (`os start` starts it as the optional sixth service when the lane has its Observer instance entry and binary; otherwise it is skipped): `Observer Ready` (or Paused / Not loaded) and two tiles; without it: `Unavailable` with its cause and no effect elsewhere (the browser console may then log failed requests to the Observer port) |
+| 8 | Observer Guards | with the lane's Observer running (`.\bin\os.cmd start` starts it as the optional sixth service when the lane has its Observer instance entry and binary; otherwise it is skipped): `Observer Ready` (or Paused / Not loaded) and two tiles; without it: `Unavailable` with its cause and no effect elsewhere (the browser console may then log failed requests to the Observer port) |
 
-Stop afterwards with `bin\os.cmd stop`.
+Stop afterwards with `.\bin\os.cmd stop`.
