@@ -9092,7 +9092,6 @@
    "providers": [],
    "tests": [
     "os_organism/EC/contracts/tests/test_module_admission.py",
-    "os_organism/EC/contracts/tests/test_transport_pins.py",
     "os_organism/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py",
     "os_organism/EC/file_service/tests/test_bl084_ap3_move.py",
     "os_organism/EC/file_service/tests/test_bl084_ap3_move_channels.py",

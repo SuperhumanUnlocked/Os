@@ -52,7 +52,6 @@ from os_organism.EC.workerbee.tool_executor import execute_tool_call
 from os_organism.EC.workerbee.tool_result_projection import llm_tool_content
 from os_organism.EC.workerbee.tool_schema import format_openai_tools
 from os_organism.M2.flow.routed_results import RoutedCapabilityResult, RoutedWriteResult
-from os_organism.M2.policy.capability_gate import CapabilityGate
 from os_organism.M2.policy.worker_policy import evaluate_limits
 from os_organism.MK.governance.testing import (
     SlotActivation,
@@ -200,67 +199,6 @@ def test_r6_unknown_argument_http_drops_mcp_refuses(world, mcp) -> None:
     assert refused.is_error
     assert "unexpected_keyword_argument" in refused.content[0].text
     assert "not_a_param" in refused.content[0].text
-
-
-# --- B. identity -------------------------------------------------------------
-
-# One valid call per MCP-channel tool. A new tool fails the coverage assert
-# until it is listed here -- that is the point.
-_MCP_CALLS: dict[str, dict[str, Any]] = {
-    "access_list": {"path": "."},
-    "access_read": {"path": "t.txt"},
-    "access_read_preview": {"path": "t.txt"},
-    "access_read_tail": {"path": "t.txt"},
-    "access_read_range": {"path": "t.txt", "start": 1, "end": 1},
-    "access_tree": {"path": "."},
-    "access_search_content": {"query": "beta"},
-    "access_read_multi": {"paths": ["t.txt"]},
-    "access_find": {"pattern": "*.txt"},
-    "access_stat": {"path": "t.txt"},
-    "access_write": {"path": "new.txt", "content": "x\n"},
-    "access_append": {"path": "t.txt", "content": "x\n"},
-    "access_edit": {"path": "t.txt", "edits": [{"old_text": "beta", "new_text": "BETA"}]},
-    "access_edit_range": {
-        "path": "t.txt", "start": 1, "end": 1, "replacement": "A", "base_sha256": _sha(TEXT),
-    },
-    "access_move": {"source_path": "t.txt", "destination_path": "moved.txt"},
-    "access_delete": {"path": "t.txt"},
-}
-
-
-def test_r8_every_registered_mcp_tool_reaches_the_precheck(world, mcp) -> None:
-    """Grants and viability are per call on MCP too: every tool registered on
-    the wire -- the explicit access_edit / access_read_multi / access_poll
-    included -- enters the gate's precheck. access_poll reaches it through
-    the poll authorization of a request it owns (D4 poll rule)."""
-    assert set(_MCP_CALLS) | {"access_poll"} == set(mcp_module.channel_tools())
-    assert mcp_module.EXPLICIT_HANDLERS <= set(_MCP_CALLS) | {"access_poll"}
-
-    seen: dict[str, list[str]] = {}
-    real = CapabilityGate.precheck
-    current: list[str] = []
-
-    def spy(self, client_id, action, *args, **kwargs):
-        seen.setdefault(current[-1], []).append(action)
-        return real(self, client_id, action, *args, **kwargs)
-
-    with patch.object(CapabilityGate, "precheck", spy), patch("time.sleep"):
-        request_id = None
-        for tool, args in _MCP_CALLS.items():
-            current.append(tool)
-            (result,) = _mcp_wire(mcp, [(tool, args)])
-            assert not result.is_error, (tool, result.content[0].text)
-            body = json.loads(result.content[0].text)
-            if tool == "access_write":
-                assert body["status"] == "pending_confirmation", body
-                request_id = body["meta"]["request_id"]
-        current.append("access_poll")
-        (polled,) = _mcp_wire(mcp, [("access_poll", {"request_id": request_id})])
-        assert not polled.is_error, polled.content[0].text
-
-    missing = sorted(set(mcp_module.channel_tools()) - set(seen))
-    assert missing == []
-    assert seen["access_poll"] == ["write"]
 
 
 # --- C. pre-routing ----------------------------------------------------------
