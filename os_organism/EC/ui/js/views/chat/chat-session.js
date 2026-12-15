@@ -25,8 +25,7 @@ export const CHAT_STORAGE_KEY = 'gepetto.chat.unified';
 export const CHAT_PENDING_KEY = 'gepetto.chat.pending';
 export const CHAT_MAX_MESSAGES = 200;
 export const CHAT_QUOTA_FALLBACK = 50;
-// (retired AP-9a) panels/chat-view.js CV_REHYDRATE_MAX_MS: a pending entry older than this is a
-// zombie and resolves as expired without asking the server.
+// The local recovery guard says nothing about retention on the server.
 export const CHAT_PENDING_MAX_AGE_MS = 5 * 60 * 1000;
 // (retired AP-9a) panels/chat-view.js truncateHistory: history sent with /execute.
 const HISTORY_MAX_MESSAGES = 50;
@@ -317,7 +316,7 @@ export function createChatSession({
     if (!pending) return 'none';
     const cid = pending.correlation_id;
     if (now() - (pending.ts || 0) > CHAT_PENDING_MAX_AGE_MS) {
-      return _resolveUnknown('expired', '⏱️ Result expired (1h TTL)');
+      return _resolveUnknown('expired', '⏱️ Local recovery stopped after 5 minutes. Result status unknown.');
     }
     let dto;
     try {

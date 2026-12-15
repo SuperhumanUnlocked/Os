@@ -2096,6 +2096,101 @@ test('database environments: the poller reads /databases once per accepted tick,
   assert.deepEqual(asked, [['http://127.0.0.1:18900/databases?_=7', 'GET']]);
 });
 
+test('database retrieval: retained relay leaves counts and Issues, keeps attribution and recovers in place', async () => {
+  const doc = servedFixture('three-observed.json');
+  const { view, page, root, client, platform } = await openRelayView({ databases: doc });
+  const status = byAria(page, 'Filter databases by status');
+  pick(status, 'all');
+  byAria(page, 'Show the evidence of governance in Development Lane 2').dispatch('click');
+  const original = dbRowsShown(root);
+  const read = client.databases;
+  client.databases = async () => { throw new Error('transport'); };
+  await platform.fire();
+  assert.equal(dbRowsShown(root).length, original.length);
+  assert.ok(dbRowsShown(root).every((r) => r[6].includes('Not current') && !r[6].includes('As declared')));
+  assert.deepEqual(badges(envLine(page, 'lane_2').children[1]), ['stale:Last known']);
+  assert.match(dbDetail(root).textContent, /lane-2 Observer/);
+  assert.match(dbDetail(root).textContent, /databases read failed/);
+  assert.match(dbDetail(root).textContent, /Last reported state was Observed/);
+  assert.doesNotMatch(dbDetail(root).textContent, /has not answered|404/);
+  pick(status, 'issues');
+  assert.deepEqual(dbRowsShown(root), []);
+  byAria(page, 'Back to Epoptis Observer').dispatch('click');
+  assert.doesNotMatch(dbTile(root).textContent, /No deviations/);
+  assert.equal(badges(dbTile(root)).filter((b) => b === 'stale:Last known').length, 3);
+  dbTile(root).dispatch('click');
+  client.databases = read;
+  await platform.fire();
+  assert.deepEqual(dbRowsShown(root).map((r) => r[0]), ['Production', 'Development Lane 1', 'Development Lane 2']);
+  assert.doesNotMatch(dbDetail(root).textContent, /read failed/);
+  assert.ok(badges(envLine(page, 'lane_2')).includes('healthy:No deviations'));
+  client.databases_ = null;
+  await platform.fire();
+  assert.match(dbDetail(root).textContent, /404/);
+  assert.deepEqual(dbRowsShown(root), []);
+  pick(status, 'all');
+  assert.equal(dbRowsShown(root).length, original.length);
+  client.answer = ready({ roots: ALL_ROOTS, start_id: '3-3' });
+  client.current = async () => { throw new Error('initial current read failed'); };
+  client.databases_ = servedFixture('lane1-live.json');
+  await platform.fire();
+  assert.ok(visibleIn(envLine(page, 'lane_1')));
+  assert.ok(badges(envLine(page, 'lane_1')).includes('healthy:No deviations'));
+  assert.doesNotMatch(dbDetail(root).textContent, /404|lane-2 Observer/);
+  view.dispose();
+});
+
+test('database retrieval: 404 latches history, own fallback needs a successful current read, reset clears peers', async () => {
+  const { view, page, client, platform, root } = await openRelayView({
+    databases: servedFixture('lane1-live.json'), current: withDb(),
+  });
+  const current = client.current;
+  client.current = async () => { throw new Error('transport'); };
+  client.answer = ready({ roots: ALL_ROOTS, generation: 8 });
+  await platform.fire();
+  assert.ok(badges(envLine(page, 'lane_1')).includes('healthy:No deviations'),
+    'successful conforming relay survives failed current refresh');
+  assert.deepEqual(dbRowsShown(root), [], 'conforming relay has no Issues');
+  client.databases_ = null;
+  await platform.fire();
+  assert.deepEqual(dbRowsShown(root), []);
+  assert.match(page.textContent, /404/);
+  assert.ok(badges(envLine(page, 'lane_1')).includes('stale:Last known'));
+  client.calls.length = 0;
+  client.current = current;
+  await platform.fire();
+  assert.ok(!client.calls.includes('databases'));
+  assert.ok(dbRowsShown(root).length > 0);
+  assert.ok(dbRowsShown(root).every((r) => r[0] === 'Development Lane 1'));
+  assert.equal(all(page, (n) => n.tagName === 'LI' && n.attributes['data-env'] === 'lane_1').length, 1);
+  client.answer = ready({ roots: ALL_ROOTS, start_id: '2-2' });
+  await platform.fire();
+  assert.ok(client.calls.includes('databases'));
+  assert.equal(envLine(page, 'production'), undefined);
+  client.current = async () => { throw new Error('offline'); };
+  client.answer = ready({ roots: ALL_ROOTS, start_id: '2-2', generation: 9 });
+  await platform.fire();
+  assert.deepEqual(dbRowsShown(root), []);
+  pick(byAria(page, 'Filter databases by status'), 'all');
+  assert.ok(dbRowsShown(root).length > 0);
+  assert.ok(dbRowsShown(root).every((r) => r[6].includes('Not current')));
+  view.dispose();
+});
+
+test('database retrieval: failed reads exclude even fresh source rows without rewriting their evidence', async () => {
+  const d = await envModule;
+  const databases = servedFixture('three-observed.json');
+  const data = { databases, health: { roots: ALL_ROOTS }, errors: { databases: new Error('offline') } };
+  const { entries, status } = d.environmentEntries(data);
+  assert.equal(status, 'unread');
+  assert.ok(entries.every((e) => e.state === 'OBSERVED' && e.conformity === null));
+  const rows = d.environmentRows(entries, Date.parse('2026-12-01T12:00:00Z'));
+  assert.ok(rows.some((r) => r.record.freshness === 'FRESH'));
+  assert.ok(rows.every((r) => !r.counted && r.stale && r.status !== 'OK'));
+  assert.deepEqual(d.countedFigures(rows), { deviations: 0, notVerifiable: 0, stale: 0 });
+  assert.ok(d.environmentLines(entries, rows).every((l) => !l.collected && l.availability));
+});
+
 test('database environments: one line per configured environment in the Dependency order; the own line alone has Scan, schedule and Recover; another names its Observer and has no control', async () => {
   const { view, page, root } = await openRelayView({ databases: servedFixture('three-observed.json') });
   assert.deepEqual(all(page, (n) => n.tagName === 'LI').map((li) => li.attributes['data-env']),

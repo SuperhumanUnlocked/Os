@@ -77,11 +77,19 @@ export function createDatabasePage(kit) {
   /** The page's one read of the state: entries, rows and lines. */
   function _model() {
     const data = k.state();
-    if (!k.showsData()) return { entries: [], rows: [], lines: [], notReported: false, own: null };
+    if (!k.showsData()) return { entries: [], rows: [], lines: [], notice: null, own: null };
     const { entries, notReported } = environmentEntries(data);
+    let notice = null;
+    if (notReported) {
+      notice = entries.some((e) => e.readFailure)
+        ? 'This Observer does not serve /databases (404). Last-known evidence is excluded from counts.'
+        : NOT_REPORTED_TEXT;
+    } else if (data.errors?.databases) {
+      notice = 'Could not refresh /databases. Only current evidence from this Observer can be counted.';
+    }
     const rows = environmentRows(entries, k.now());
     const envLines = environmentLines(entries, rows, data.batch, data.schedule, k.formatTime);
-    return { entries, rows, lines: envLines, notReported, own: ownEntry(entries) };
+    return { entries, rows, lines: envLines, notice, own: ownEntry(entries) };
   }
 
   function _roots() {
@@ -190,7 +198,8 @@ export function createDatabasePage(kit) {
     const model = _model();
     el.upper.hidden = !visible || model.lines.length === 0;
     el.body.hidden = !visible || model.rows.length === 0;
-    el.notReported.hidden = !(visible && model.notReported);
+    el.notReported.hidden = !(visible && model.notice);
+    el.notReported.textContent = model.notice || '';
     el.message.hidden = true;
     if (visible) {
       if (!model.own && model.lines.length === 0) _message(DATABASE_TEXT.NO_OWN_ENVIRONMENT);
@@ -253,9 +262,7 @@ export function createDatabasePage(kit) {
       p.meta.textContent = parts.join('. ');
       return;
     }
-    if (line.availability && line.availability.text) {
-      p.updated.setAttribute('title', line.availability.text);
-    }
+    p.updated.setAttribute('title', line.availability?.text || '');
     k.timeBadge(p.next, line.nextScan ? `Next scan ${k.formatTime(line.nextScan)}` : 'No scan scheduled');
     const options = SCHEDULE_CHOICES.map(([v, t]) => [v, t]);
     if (line.cadence === null) options.unshift(['', 'Not read yet', true]);
@@ -388,8 +395,8 @@ export function createDatabasePage(kit) {
     // From every row, not only the filtered ones: a filter never drops the selection.
     const row = findRow(model.rows, selectedKey);
     const entry = row ? model.entries.find((e) => e.env === row.env) : null;
-    const key = JSON.stringify([selectedKey, row ? row.record : null, row ? row.status : null,
-      entry ? [entry.state, entry.committedAt, entry.receivedAt, entry.checkedAt, entry.instance] : null]);
+    const source = entry ? sourceSection(entry, k.formatTime) : null;
+    const key = JSON.stringify([selectedKey, row?.record, row?.status, row?.stale, source]);
     if (key === detailKey) return;
     detailKey = key;
     k.clear(el.detail);
@@ -414,8 +421,8 @@ export function createDatabasePage(kit) {
     strip.appendChild(k.badge(row.status));
     if (row.stale && row.status !== 'STALE') strip.appendChild(k.badge('STALE'));
     el.detail.appendChild(strip);
-    const sections = entry ? [sourceSection(entry, k.formatTime), ...databaseDetail(row, k.now())]
-      : databaseDetail(row, k.now());
+    const sections = databaseDetail(row, k.now());
+    if (source) sections.unshift(source);
     for (const section of sections) el.detail.appendChild(_section(section));
   }
 

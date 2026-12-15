@@ -83,7 +83,7 @@ quota fallback sees them (`entry.js` `hostStorage`).
 | 2 s | Governance pending list | Governance online activation, tab visible | `GOVERNANCE_PENDING_POLL_MS` |
 | 30 s | Governance sessions | Governance online activation | `GOVERNANCE_SESSIONS_POLL_MS` |
 | 5 s / 2 s | Observer read loop (§11) | Observer view active, tab visible | `guards-poller.js` `HEALTH_IDLE_MS` / `HEALTH_BUSY_MS` |
-| 2 s | Chat recovery read (`resumePending`) | Chat active, a send pending and not in flight; older than 5 min → expired | `CHAT_RESUME_POLL_MS`, `CHAT_PENDING_MAX_AGE_MS` |
+| 2 s | Chat recovery read (`resumePending`) | Chat active, a send pending and not in flight; older than 5 min → stop local recovery | `CHAT_RESUME_POLL_MS`, `CHAT_PENDING_MAX_AGE_MS` |
 
 `GET /api/profiles` has no listing timer. Hydrate, lazy `ensureProfiles`, explicit reloads (§7) and observed token changes own refresh. First token establishes baseline. Equal or failed reads do nothing. Advance a changed token only after successful replacement so failure retries next cycle (`_applyProfilesToken`). Visibility return with Runtime current triggers an immediate store poll.
 
@@ -214,7 +214,7 @@ Only confirmed availability from the running Access service clears the warning. 
 | Correlation | `entry.js` injects `makeCid` → `M2Client._generateCorrelationId` (canonical lowercase UUIDv4). Reject absent or already executed IDs. Save the slot key before POST (§3, best effort). Pass the same body `correlation_id` and `client_slot`. Only M² chooses the route. |
 | Send | One execute per ID in the session. Failed request retains pending state because M² may still capture a result. Never retry POST for recovery. |
 | Resume | `chat-view.js` resumes on activation and every 2 s while active, pending and outside sending. `resumePending` shares one GET `/ui/execute/result/{correlation_id}?client_slot=…` via `getExecuteResult`. Pending → wait. First failed read → retry GET. Second consecutive failure → unknown. |
-| Expiry | Local pending age over 5 min expires before GET. M² store TTL is independently 3600 s (`os_organism/M2/flow/stores/sqlite_result_store.py`). Expired/unknown ends recovery and clears pending. |
+| Expiry | At exactly 5 min GET remains eligible. Beyond it clear local pending without GET or replay, report status unknown. Only server expiry warrants the 1h message. M² renews its independent 3600 s TTL on completion (`os_organism/M2/flow/stores/sqlite_result_store.py`). Expired/unknown ends recovery and clears pending. |
 | Completion | `reconcileResult` deduplicates live/recovered results by correlation. Clear only matching slot/ID. Full arrivals are acknowledged in memory, reload restores stored text. |
 
 - **Response length** select (`MAX_TOKEN_OPTIONS`, label "Response length"): **"Profile default" sends
@@ -275,8 +275,9 @@ Default filter Issues. Deviation/unverifiable shortcuts select Issues with all l
 
 **Database Guard.** `database-environments.js` owns relay selection and counted rows. `database-model.js` owns evidence interpretation. `database-view.js` owns filters, detail and own-line actions.
 
-- `databasesStatus` prefers a valid `/databases` document for all environments. A failed same-process subread can retain the previous document alongside an error (`guards-poller.js` `_read`). Without a valid document use only own `database@<own>` from `/current`. Identify own by subject physical ID or database schedule environment. Show `NOT_REPORTED_TEXT` for `not_served` (404), never for `unread`. No own target → no own scan.
-- Preserve source, instance, generation, schema and committed/received/checked times. `ENVIRONMENT_STATES` mirrors `os_organism/Epoptis/observer/src/relay.rs` `EnvironmentState`. Only OBSERVED contributes counts and Issues. NOT_CURRENT and PAUSED can retain prior observations under All only, marked stale.
+- A successful `/databases` document remains authoritative even when `/current` fails. Otherwise `environmentEntries` uses independent own `database@<own>` evidence from a successful `/current` read once. Own identity comes from subject physical ID or database schedule environment. No own target → no own scan.
+- `guards-poller.js` retains same-process bodies beside read errors. Keep last-known Database evidence attributed under All without current conformity, figures or Issues. Local read failure never changes served freshness or peer state. Retry transient failures, latch 404 compatibility until process reset. Suppress Dependency figures while `/current` is unreadable.
+- Preserve source, instance, generation, schema and committed/received/checked times. `ENVIRONMENT_STATES` mirrors `os_organism/Epoptis/observer/src/relay.rs` `EnvironmentState`. Only locally available OBSERVED evidence contributes counts and Issues. NOT_CURRENT and PAUSED can retain prior observations under All only, marked stale.
 - Distinguish UNREACHABLE, NOT_SUPPORTED, NOT_OBSERVED_YET, OBSERVATION_FAILED, NOT_VERIFIABLE and NOT_CONFIGURED from zero deviations. Unknown state stays unknown. `SERVED` follows `os_organism/Epoptis/observer/src/state/model.rs` SCREAMING_SNAKE_CASE. Preserve unrecognised values. Unknown verdict → not verifiable, unknown freshness → not current.
 - Only own line has schedule, next due and scan. UNLOADABLE → operator `repair-database-schedule` (Observer sheet CLI). Surface never-due findings separately from absent schedule.
 - Backup uses `DATABASE_SNAPSHOT` count, newest and age. Distinguish absent, unreadable, foreign and optional evidence (NOT_DECLARED). Backup evidence and nonbinding reference differences never determine conformity.

@@ -455,14 +455,25 @@ test('chat session: resumePending reads only, never re-executes (completed/pendi
     gone.port.readQueue.push({ status, result: null });
     const out = await gone.session.resumePending();
     assert.equal(out, status === 'expired' ? 'expired' : 'unknown');
+    if (status === 'expired') assert.equal(gone.session.getSnapshot().notices.at(-1), '⏱️ Result expired (1h TTL)');
+    assert.equal(gone.port.executes.length, 0);
     const snap = gone.session.getSnapshot();
     assert.equal(snap.status, 'unknown');
     assert.equal(snap.pending, null);
     assert.deepEqual(snap.messages, [], 'no fabricated message');
   }
 
+  const boundary = await chatFixture({ stored: pendingFor('c-edge', 1), now: 1 + 5 * 60 * 1000 });
+  boundary.port.readQueue.push({ status: 'pending' });
+  assert.equal(await boundary.session.resumePending(), 'pending');
+  assert.deepEqual(boundary.port.reads, [{ cid: 'c-edge', slot: 'internal_2' }]);
+  assert.equal(boundary.port.executes.length, 0);
+
   const zombie = await chatFixture({ stored: pendingFor('c-old', 1), now: 1 + 5 * 60 * 1000 + 1 });
   assert.equal(await zombie.session.resumePending(), 'expired');
+  assert.equal(zombie.session.getSnapshot().notices.at(-1), '⏱️ Local recovery stopped after 5 minutes. Result status unknown.');
+  assert.deepEqual(zombie.pendingMap(), {});
+  assert.equal(await zombie.session.resumePending(), 'none');
   assert.deepEqual(zombie.port.reads, [], 'a zombie entry resolves without a read');
 
   const flaky = await chatFixture({ stored: pendingFor('c-flaky', 999000) });
