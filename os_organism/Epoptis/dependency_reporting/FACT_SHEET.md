@@ -1,74 +1,66 @@
 # Dependency Reporting — Fact Sheet
 
-**Component:** `os_organism.Epoptis.dependency_reporting` (the Dependency Reporter)
+**Component:** `os_organism.Epoptis.dependency_reporting`
+**Purpose:** Report declared, installed and upstream dependency evidence independently. No recommendations, reconciliation, deletion, installation or lock changes.
+**Fact Sheet Version:** v2.0.0
+**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`
+**Last Updated:** 2026-12-14
+**Maintainer:** PM2 (BL-205 review stream)
 **Status:** Production-Ready
 
-Observation only. The reporter reports dependency state; it never installs, upgrades, resolves,
-repairs or recommends. Epoptis imports neither `persistence` nor `config` and has no cross-domain
-import edges: the few rules it shares with other domains (release manifest, strict YAML loader) are
-deliberate local copies.
-
----
+Use the launcher. Never start through bare `uv run` because reconciliation occurs before Python can guard the environment. This package imports neither persistence nor config. Keep strict YAML and release-manifest rules local.
 
 ## Interface
 
 ### Entry points
+
 | Entry point | Use |
 |---|---|
 | `Invoke-DependencyReport.ps1` | Canonical. Resolves its own lane root's `.venv\Scripts\python.exe` from the script location (never from `--repo-root`) and runs the module. Starts no uv. |
 | `python -m os_organism.Epoptis.dependency_reporting.report` | Direct call. Needs the canonical interpreter and the lane root importable (cwd at the lane root, or `PYTHONPATH=<LaneRoot>`): `os_organism` is not installed in the venv. |
 | `report.generate_report(...)` | Library call. Does **not** check that the cache directory lies outside a release; the caller must. |
 
-`Invoke-Observer.ps1` in this directory is **not** a reporter entry point: it is the Epoptis
-Observer's lane command, hosted here for its test routing (`tests/test_world_state.py`,
-`TestLaneCommand*`). Its commands are documented in `os_organism/Epoptis/observer/FACT_SHEET.md`,
-*Lane command* (lane use) and *Commands* (qualification).
+`Invoke-Observer.ps1` in this directory is **not** a reporter entry point: it is the Epoptis Observer's lane command, hosted here for its test routing (`tests/test_world_state.py`, `TestLaneCommand*`). Its commands are documented in `os_organism/Epoptis/observer/FACT_SHEET.md`, *Lane command* (lane use) and *Commands* (qualification).
 
 ### Quick example (a dev lane observing itself)
 ```powershell
-cd <LaneRoot>
+Set-Location D:\Os\Dev_Lane1
 .\os_organism\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1
 ```
-Writes `reports\latest.json` and `reports\latest.md` under the module directory; `--print-md` also
-prints the markdown view.
+Writes `reports\latest.json` and `reports\latest.md` under the module directory; `--print-md` also prints the markdown view.
 
 ### Production report
-Production is observed by the MainHost-managed **Epoptis Observer** of the active release (the
-optional service `epoptis`, port 8900). Its collector runs this reporter from the instance's
-`launcher_root` (`<ProdRoot>\current`) with that root's `.venv`, passing `--repo-root`,
-`--tools-root`, `--instance-root` and writing reports and cache only below the instance's
-`scratch_dir`. It reproduces what the launcher script does and a parity test binds it to the script
+Production is observed by the MainHost-managed **Epoptis Observer** of the active release (the optional service `epoptis`, port 8900). Its collector runs this reporter from the instance's `launcher_root` (`<ProdRoot>\current`) with that root's `.venv`, passing `--repo-root`, `--tools-root`, `--instance-root` and writing reports and cache only below the instance's `scratch_dir`. It reproduces what the launcher script does and a parity test binds it to the script
 (see *Used By*). Start/stop/refusals and the machine-file prerequisites:
 `os_organism/EC/bootstrap/FACT_SHEET.md`, §9 *Reference Tables*, `epoptis`; the collector:
 `os_organism/Epoptis/observer/FACT_SHEET.md`, *Collector (Reporter bridge)*.
 
-A one-off production report by hand, run from a lane root (`cd <LaneRoot>`): observe the release,
-the machine-local tools and the instance explicitly, and write only under the state root:
+A one-off production report by hand, run from a lane root (`Set-Location D:\Os\Dev_Lane1`): observe the release, the machine-local tools and the instance explicitly, and write only under the state root:
 ```powershell
 .\os_organism\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 `
-    --repo-root <ProdRoot>\current `
-    -ToolsRoot <ProdRoot>\tools -InstanceRoot <ProdRoot>\instance `
-    -ReportsDir <StateRoot>\epoptis\reports -CacheDir <StateRoot>\epoptis\cache
+    --repo-root D:\Os\Prod\current `
+    -ToolsRoot D:\Os\Prod\tools -InstanceRoot D:\Os\Prod\instance `
+    -ReportsDir D:\Os\Prod_State\epoptis\reports -CacheDir D:\Os\Prod_State\epoptis\cache
 ```
-The interpreter is always the launcher's own root `.venv`; `--repo-root` names only what is observed.
-A reports or cache directory inside a release is refused (exit 4).
+The interpreter is always the launcher's own root `.venv`; `--repo-root` names only what is observed. A reports or cache directory inside a release is refused (exit 4).
 
 ### CLI flags
+
 | Flag | Default | Effect |
 |---|---|---|
 | `--manifest` | module `dependency_manifest.yaml` | Manifest path |
 | `--repo-root` | derived from the module location | Observation target behind `%OS_ORGANISM_OS_ROOT%`; its `release.json` / `.git` selects each world's projection. Never switches the interpreter. Drives all fixture-based tests. No `-RepoRoot` alias |
-| `--tools-root` (`-ToolsRoot`) | none | Machine-local tools root behind `%OS_ORGANISM_TOOLS_ROOT%` (production `<ProdRoot>\tools`). Unset: rows under it stay unexpanded and `source-unavailable` |
-| `--instance-root` (`-InstanceRoot`) | none | Instance root behind `%OS_ORGANISM_INSTANCE_ROOT%` (production `<ProdRoot>\instance`). Observed by file presence only (`runtime.local.json`, `client_topology.local.json`), never by content |
+| `--tools-root` (`-ToolsRoot`) | none | Machine-local tools root behind `%OS_ORGANISM_TOOLS_ROOT%` (production `D:\Os\Prod\tools`). Unset: rows under it stay unexpanded and `source-unavailable` |
+| `--instance-root` (`-InstanceRoot`) | none | Instance root behind `%OS_ORGANISM_INSTANCE_ROOT%` (production `D:\Os\Prod\instance`). Observed by file presence only (`runtime.local.json`, `client_topology.local.json`), never by content |
 | `--reports-dir` (`-ReportsDir`) | module `reports/` | Output directory. Refused inside a release root |
 | `--cache-dir` (`-CacheDir`) | module `.upstream_cache/` | Upstream response cache and child envelope. Refused inside a release root |
 | `--print-md` | off | Also render the markdown view to stdout |
 | `--verify-anchors` | off | Prove every provenance anchor still holds, then exit. Writes nothing, no network, no subprocess |
 
-The `-ToolsRoot`/`-InstanceRoot`/`-ReportsDir`/`-CacheDir` spellings exist only in the launcher,
-which rewrites them token by token; every other argument passes through verbatim.
+The `-ToolsRoot`/`-InstanceRoot`/`-ReportsDir`/`-CacheDir` spellings exist only in the launcher, which rewrites them token by token; every other argument passes through verbatim.
 
 ### Exit codes
+
 | Code | Meaning |
 |---|---|
 | 0 | Report written (with `--verify-anchors`: every anchor held) |
@@ -80,36 +72,25 @@ which rewrites them token by token; every other argument passes through verbatim
 | 65 | (launcher) interpreter absent |
 | 66 | (launcher) module not importable (checked before the reporter runs) |
 
-Version drift is NOT an exit condition: the launcher starts, the reporter records the drift. The
-launcher is deliberately not a guard; it fails closed only on executability.
-
----
+Version drift is NOT an exit condition: the launcher starts, the reporter records the drift. The launcher is deliberately not a guard; it fails closed only on executability.
 
 ## State
 
-**Manifest:** `dependency_manifest.yaml` — 22 `dependencies` rows and 3 `watchlist` entries. Rows
-identify observation subjects and store facts only where no machine-readable authoritative source
-exists; declared values are resolved live through anchors. The file header documents every field,
-vocabulary and rule.
+**Manifest:** `dependency_manifest.yaml` — 22 `dependencies` rows and 3 `watchlist` entries. Rows identify observation subjects and store facts only where no machine-readable authoritative source exists; declared values are resolved live through anchors. The file header documents every field, vocabulary and rule.
 
-**Output:** both files are replaced atomically per run (`<name>.<pid>.tmp`, then `os.replace`; a
-failed write leaves the `.tmp`, because nothing is ever deleted). `reports/` is gitignored
-(`reports/test_justification/` belongs to `Epoptis/test_justification`, not to this reporter).
+**Output:** both files are replaced atomically per run (`<name>.<pid>.tmp`, then `os.replace`; a failed write leaves the `.tmp`, because nothing is ever deleted). `reports/` is gitignored (`reports/test_justification/` belongs to `Epoptis/test_justification`, not to this reporter).
+
 | File | Role |
 |---|---|
 | `latest.json` | Primary artifact, machine-readable, complete; the consumer surface |
 | `latest.md` | Rendered view. Lossy and self-declared as such. Carries absolute `generated_at` |
 
-**Cache:** `.upstream_cache/` (or `--cache-dir`) — one file per upstream response, TTL ≥ 24 h (a
-floor enforced in `cache.py`), gitignored. Doubles as the offline path. Also holds the child
-envelope's `child-cwd\` (kept empty) and `uv-cache\`.
+**Cache:** `.upstream_cache/` (or `--cache-dir`) — one file per upstream response, TTL ≥ 24 h (a floor enforced in `cache.py`), gitignored. A cache miss can still require network access. Also holds the child envelope's `child-cwd\` (kept empty) and `uv-cache\`.
 
-**Run block:** `run.observed_roots` names path, source (`--repo-root` / `module location` /
-`--tools-root` / `--instance-root` / `not given`) and existence behind each root token, plus the
-instance files' presence; `run.world_origins` maps each uv world to its origin;
-`run.child_envelope` states the envelope.
+**Run block:** `run.observed_roots` names path, source (`--repo-root` / `module location` / `--tools-root` / `--instance-root` / `not given`) and existence behind each root token, plus the instance files' presence; `run.world_origins` maps each uv world to its origin; `run.child_envelope` states the envelope.
 
 ### Configuration and host boundary
+
 | Input | Classification | Behavior |
 |---|---|---|
 | CLI flags above | invocation | Select catalog, subject roots and output. No environment variable supplies the tools or instance root |
@@ -120,23 +101,13 @@ instance files' presence; `run.world_origins` maps each uv world to its origin;
 | `ProgramFiles(x86)` | host root | Defines `%PROGRAMFILES_X86%`. No default: unset leaves rows under it unexpanded and `source-unavailable` |
 | `runtime.json`, TOML and other cited declarations | observed | Read live by anchors; the reporter neither supplies nor defaults them |
 
-Every environment read is registered in `os_organism/config/env_registry.py`; a new one must be added
-there.
+Every environment read is registered in `os_organism/config/env_registry.py`; a new one must be added there.
 
-The `caddy` row locates the installed artifact and independently anchors `paths.caddy_bin` in
-`os_organism/config/runtime.json` as a location contract (a conformance observation, not a second
-source for Bootstrap) and the `"version":` line of `tools/release/caddy.lock` (JSON under a `.lock`
-suffix, which the key reader would parse as TOML, so it is located by text).
+The `caddy` row locates the installed artifact and independently anchors `paths.caddy_bin` in `os_organism/config/runtime.json` as a location contract (a conformance observation, not a second source for Bootstrap) and the `"version":` line of `tools/release/caddy.lock` (JSON under a `.lock` suffix, which the key reader would parse as TOML, so it is located by text).
 
 ### Network egress
-A report run (not `--verify-anchors`) goes online for every upstream answer not in the cache: HTTP to
-PyPI (PEP 691 simple API), GitHub Releases, crates.io, `static.rust-lang.org`, and the children
-`winget upgrade --include-unknown --disable-interactivity` and `npm view <pkg> --json`, which connect
-out themselves. A first run with an empty `--cache-dir` therefore contacts all of them; a repeat run
-inside the 24 h TTL makes no request for cached keys. There is no offline switch: an egress fence
+A report run (not `--verify-anchors`) goes online for every upstream answer not in the cache: HTTP to PyPI (PEP 691 simple API), GitHub Releases, crates.io, `static.rust-lang.org`, and the children `winget upgrade --include-unknown --disable-interactivity` and `npm view <pkg> --json`, which connect out themselves. A first run with an empty `--cache-dir` therefore contacts all of them; a repeat run inside the 24 h TTL makes no request for cached keys. There is no offline switch: an egress fence
 around a reporter run sees these as hits.
-
----
 
 ## Observation axes
 
@@ -148,6 +119,7 @@ around a reporter run sees these as hits.
 | Liveness | Last release date, recent release dates, deprecation signals | yes |
 
 ### uv world checks (per world, independent verdicts)
+
 | Check | Question |
 |---|---|
 | Lock currency | Is `uv.lock` current for `pyproject.toml`? (verdict = `uv export --locked` exit code, not its prose, which may blame a registry) |
@@ -155,8 +127,7 @@ around a reporter run sees these as hits.
 | Interpreter conformity | Does `.python-version` match the interpreter the venv actually runs? `pyvenv.cfg` corroborates; a contradiction is reported |
 
 ### Environment origin (`world_state.environment_origin`, `worlds.classify_origin`)
-The environment check's expected set follows how the environment was MADE, as evidenced at the
-observed root — never what is installed. Lock currency and interpreter conformity do not depend on it.
+The environment check's expected set follows how the environment was MADE, as evidenced at the observed root — never what is installed. Lock currency and interpreter conformity do not depend on it.
 
 | Evidence at the observed root | Origin | Projection |
 |---|---|---|
@@ -165,45 +136,18 @@ observed root — never what is installed. Lock currency and interpreter conform
 | the world `<package>/E3/assessment` under such a root, `<package>` being the one the release's manifest states (v1 → `Gepetto`, v2 → its `package`; never the observing code's own); `release.files.sha256` readable, its sha256 = the manifest's `tree_digest`, listing `<package>/E3/assessment/{uv.lock,.python-version,.venv/pyvenv.cfg,.venv/Scripts/python.exe}`, all four present | `materialized-release` | `--no-dev` — materialize step 5b syncs the Assessment world with step 4's flags |
 | both markers; manifest unreadable or not accepted; `lock_digest` naming another lock; any other nested world under a release; Assessment world without the evidence above; no marker at all | `unknown` | none: environment `unknown` / `source-unavailable` with the reason |
 
-**Nested Assessment world, `unknown` reasons** (consumers branch on `kind`, never on reason text):
-- another nested world: "evidences only the root environment" (`uv-world-device-agents` is never
-  provisioned by the materializer);
-- inventory absent or not UTF-8: "release inventory … is missing or unreadable";
-- inventory sha256 ≠ `tree_digest`: "contradictory: the release inventory digest … differs from release.json tree_digest";
-- markers neither listed nor present (a release built without the Assessment world): "the Assessment venv is missing from this release";
-- markers present but not listed: "Assessment markers not listed in release.files.sha256";
-- markers listed but absent: "Assessment markers listed in release.files.sha256 but missing on disk".
+Branch on origin kind, never reason text. Nested evidence records both digests, inventory entries and Assessment markers. Distinguish a release without Assessment from missing or unlisted files and an unreadable or contradictory inventory.
 
-A nested release origin's evidence adds `tree_digest`, `observed_tree_digest`, `inventory_entries`,
-`assessment_markers`.
+**Absent world root** (no directory): origin `unknown` with "project root does not exist: <root>", no projection flags, empty evidence; all three checks `unknown` / `source-unavailable`. `environment_origin` is never `null` in a report: the Observer's collector reads it as a required object (`observer/src/collector/report.rs`, `EnvironmentOrigin`). Only the offline suite's null observer leaves it `null`, and that never feeds a collector.
 
-**Absent world root** (no directory): origin `unknown` with "project root does not exist: <root>", no
-projection flags, empty evidence; all three checks `unknown` / `source-unavailable`. `environment_origin`
-is never `null` in a report: the Observer's collector reads it as a required object
-(`observer/src/collector/report.rs`, `EnvironmentOrigin`). Only the offline suite's null observer leaves
-it `null`, and that never feeds a collector.
+**Not integrity verification, not release identity.** Beyond the root lock check, nested evidence hashes `release.files.sha256` itself without verifying individual file digests (that is the release tools' `Get-ReleaseIntegrityProblem`). `materialized-release` selects a projection from a structural manifest read and a `lock_digest` match; it does not verify `commit`, `tree_digest`/`venv_digest` of the tree, the seal or that `current` points at the root (that is `persistence release-identity` /
+`is_production_root()`). It grants no install, sync or update authority; the Assessment `pyproject.toml` is not read.
 
-**Not integrity verification, not release identity.** The only file hashed is
-`release.files.sha256` itself; no listed file is hashed (that is the release tools'
-`Get-ReleaseIntegrityProblem`). `materialized-release` selects a projection from a structural manifest
-read and a `lock_digest` match; it does not verify `commit`, `tree_digest`/`venv_digest` of the tree,
-the seal or that `current` points at the root (that is `persistence release-identity` /
-`is_production_root()`). It grants no install, sync or update authority; the Assessment
-`pyproject.toml` is not read.
-
-**The declarations axis uses the same origin.** `observe_row` passes each world's origin (the
-observer's, or `classify_origin` when no observer classified one) to `observe_declarations`. A
-declaration in a group the projection excludes (`--no-dev` → `dev`) carries `expected_installed: false`
-(status `source-unavailable`): not asked upstream, not reported missing, not a discovery error; the
-markdown lists it as "not installed by this environment's origin". Under `unknown` nothing is excluded
+**The declarations axis uses the same origin.** `observe_row` passes each world's origin (the observer's, or `classify_origin` when no observer classified one) to `observe_declarations`. A declaration in a group the projection excludes (`--no-dev` → `dev`) carries `expected_installed: false` (status `source-unavailable`): not asked upstream, not reported missing, not a discovery error; the markdown lists it as "not installed by this environment's origin". Under `unknown` nothing is excluded
 and a missing declaration names the origin reason. Every declaration carries `environment_origin`.
 
 ### Child envelope (`run.child_envelope`)
-Every child started against an observed environment — the uv calls, the world interpreter's `-c`
-probes (version, runtime identity, sqlite3), every row `version_check` — runs inside one envelope
-(`probes.ChildEnvelope`, passed to `probes.run_argv`), bound by `generate_report` to the run's cache
-directory via `probes.child_envelope(cache_dir)`. It holds for every entry point; a probe called
-outside `generate_report` falls back to `%TEMP%\epoptis-child-envelope`.
+Every child started against an observed environment — the uv calls, the world interpreter's `-c` probes (version, runtime identity, sqlite3), every row `version_check` — runs inside one envelope (`probes.ChildEnvelope`, passed to `probes.run_argv`), bound by `generate_report` to the run's cache directory via `probes.child_envelope(cache_dir)`. It holds for every entry point; a probe called outside `generate_report` falls back to `%TEMP%\epoptis-child-envelope`.
 
 | Property | Value |
 |---|---|
@@ -211,17 +155,11 @@ outside `generate_report` falls back to `%TEMP%\epoptis-child-envelope`.
 | set | `PYTHONDONTWRITEBYTECODE=1`, `UV_CACHE_DIR=<cache-dir>\uv-cache` (a pre-set value is replaced) |
 | removed (never emptied) | `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `VIRTUAL_ENV`, every `UV_PROJECT*` (case-insensitive) |
 
-An envelope that cannot be prepared is reported like a missing binary (`source-unavailable`). Only
-the two host-side adapter calls (`winget upgrade`, `npm view`) keep the parent environment and cwd.
-The launcher applies the same variable rule to the reporter process itself (removes `PYTHONPATH`,
-`PYTHONHOME`, `PYTHONSTARTUP`, `VIRTUAL_ENV`, `UV_PROJECT`, `UV_PROJECT_ENVIRONMENT` — removed, never
-set empty: uv reads an empty `UV_PROJECT` as `--project` without a value — sets
-`PYTHONDONTWRITEBYTECODE=1`) and restores the caller's values on exit; its `Push-Location` serves only
-the `-m` import and is never a child's cwd.
+An envelope that cannot be prepared is reported like a missing binary (`source-unavailable`). Only the two host-side adapter calls (`winget upgrade`, `npm view`) keep the parent environment and cwd. The launcher applies the same variable rule to the reporter process itself (removes `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `VIRTUAL_ENV`, `UV_PROJECT`, `UV_PROJECT_ENVIRONMENT` — removed, never set empty: uv reads an empty `UV_PROJECT` as `--project` without a value — sets
+`PYTHONDONTWRITEBYTECODE=1`) and restores the caller's values on exit; its `Push-Location` serves only the `-m` import and is never a child's cwd.
 
 ### Subprocesses
-Against an observed root everything else is a file read (`rglob` consumer and capability scans,
-anchors, dist-info `METADATA`, `release.json`, `pyvenv.cfg`).
+Against an observed root everything else is a file read (`rglob` consumer and capability scans, anchors, dist-info `METADATA`, `release.json`, `pyvenv.cfg`).
 
 | Subprocess | When |
 |---|---|
@@ -231,28 +169,23 @@ anchors, dist-info `METADATA`, `release.json`, `pyvenv.cfg`).
 | `<world>\.venv\Scripts\python.exe -c <identity probe>` (`runtimes.py`), `-c <sqlite3 probe>` (`capabilities.py`) | governed runtime / capability |
 | row `version_check`s under the observed roots: `<world>\.venv\Scripts\python.exe --version` ×3, `%OS_ORGANISM_PACKAGE_ROOT%\EC\caddy\runtime\caddy.exe version`, `%OS_ORGANISM_TOOLS_ROOT%\OpenAITunnelclient\tunnel-client.exe --version` | per row |
 
-Host-side `version_check`s, also inside the envelope: `uv/pwsh/git/winget --version`,
-`%PROGRAMFILES_X86%\cloudflared\cloudflared.exe --version`, the user-profile `python.exe --version`,
-`rustc`/cargo tools (see *Rust rows*), `npm ls -g --depth=0`,
-`powershell.exe -NoProfile -Command (Get-AppxPackage …)`. Outside the envelope, with the parent
-environment: `winget upgrade`, `npm view` and all HTTP (see *Network egress*). uv may itself run the
+Host-side `version_check`s, also inside the envelope: `uv/pwsh/git/winget --version`, `%PROGRAMFILES_X86%\cloudflared\cloudflared.exe --version`, the user-profile `python.exe --version`, `rustc`/cargo tools (see *Rust rows*), `npm ls -g --depth=0`, `powershell.exe -NoProfile -Command (Get-AppxPackage …)`. Outside the envelope, with the parent environment: `winget upgrade`, `npm view` and all HTTP (see *Network egress*). uv may itself run the
 `--python` interpreter to query it, under the envelope.
 
-**Non-interference guard.** `worlds.run_uv` calls `assert_noninterfering` first, with no bypass: only
-the verbs `export` and `tree` (`UV_ALLOWED_VERBS`) with mandatory `--frozen`/`--locked` and
-`--offline`; every reconciling verb and state-changing flag is refused.
+**Non-interference guard.** `worlds.run_uv` calls `assert_noninterfering` first, with no bypass: only the verbs `export` and `tree` (`UV_ALLOWED_VERBS`) with mandatory `--frozen`/`--locked` and `--offline`; every reconciling verb and state-changing flag is refused.
 
 ### Runtime context (`runtime_context` in `latest.json`)
+
 | Block | What it holds | Read from |
 |---|---|---|
 | `governed_runtimes` | one per uv world: the interpreter that world's environment actually runs, plus key-addressed declaration provenance | the interpreter itself; `.python-version`, `pyproject.toml` `project.requires-python` and `tool.uv.required-version`, `.venv/pyvenv.cfg` `version` |
 | `host_inventory` | manifest interpreter rows restated as bootstrap inventory, each verified against the governed set | the row's existing observation, no second probe |
 | `embedded_capabilities` | `runtime-bundled` capabilities, gated on positive repository evidence (SQLite is the registered case) | `sqlite3.sqlite_version` inside each governed interpreter; the floor from the consuming code's own comparison |
 
-A capability with no consumer import edge is **not probed** (`probe_performed: false`). Absence is
-`none-found`, never `unused`.
+A capability with no consumer import edge is **not probed** (`probe_performed: false`). Absence is `none-found`, never `unused`.
 
 ### Upstream scope
+
 | Population | Upstream observed |
 |---|---|
 | Every direct declaration of every uv world (counted per run in `run.direct_declaration_counts`; the device-world names are also declared at root, and the Assessment world re-declares the root runtime names and some root `dev` names) | yes, PyPI PEP 691 JSON simple API |
@@ -260,8 +193,7 @@ A capability with no consumer import edge is **not probed** (`probe_performed: f
 | Toolchain rows | yes, per row adapter (`latest_source`) |
 
 ### Rust rows
-Nine ordinary rows on the existing mechanism. Classes `cargo-world`, `cargo-tool`; acquisition kinds
-`rustup`, `cargo`.
+Nine ordinary rows on the existing mechanism. Classes `cargo-world`, `cargo-tool`; acquisition kinds `rustup`, `cargo`.
 
 | Row | Class / kind | Installed reading | Declared constraints |
 |---|---|---|---|
@@ -271,11 +203,7 @@ Nine ordinary rows on the existing mechanism. Classes `cargo-world`, `cargo-tool
 
 All seven binaries answer with `.cargo\bin` removed from `PATH`, so no probe needs the proxy.
 
-**Renewal lockstep.** The toolchain directory names the pinned version, so these move in **one
-change**: `tools/rust/tool-pins.toml`, `os_organism/Epoptis/observer/rust-toolchain.toml`,
-`tools/rust/seed/rust-toolchain.toml`, and in `dependency_manifest.yaml` the `rust-toolchain`
-`install_location` plus the three `rustc.exe` `version_check.bin` paths (`rust-toolchain`,
-`cargo-world-observer`, `cargo-world-seed`). A path left behind reads the old toolchain: the pin
+**Renewal lockstep.** The toolchain directory names the pinned version, so these move in **one change**: `tools/rust/tool-pins.toml`, `os_organism/Epoptis/observer/rust-toolchain.toml`, `tools/rust/seed/rust-toolchain.toml`, and in `dependency_manifest.yaml` the `rust-toolchain` `install_location` plus the three `rustc.exe` `version_check.bin` paths (`rust-toolchain`, `cargo-world-observer`, `cargo-world-seed`). A path left behind reads the old toolchain: the pin
 anchors report `violates`, or the probe reports `binary not found`.
 
 **Upstream sources** (client rules verified against the live services on 2026-11-21):
@@ -285,241 +213,104 @@ anchors report `violates`, or the probe reports `binary not found`.
 | `rust-dist:stable` | `RustDistAdapter` | `https://static.rust-lang.org/dist/channel-rust-stable.toml`, `[pkg.rust] version` → `<semver> (<hash> <date>)`, plus `date` | static file; cached |
 | `crates-io:<crate>` | `CratesIoAdapter` | versions and `yanked` from the **sparse index** `https://index.crates.io/<path>`; `license` of one version from `https://crates.io/api/v1/crates/<name>/<version>` (build metadata URL-encoded) | the index has no rate limit and is used first; API calls paced to ≥ 1 s across the run (`CRATES_IO_API_INTERVAL_SEC`) and need an identifying User-Agent (none → HTTP 403): `os-organism-dependency-reporter/1 (Epoptis dependency observation)`, no personal contact |
 
-- **Latest:** the highest SemVer core among versions neither prerelease nor yanked; prereleases at or
-  above it go to `prereleases_seen`. Build metadata never orders (`1.2.1+spec-1.1.0` <
-  `1.2.2+spec-1.1.0`); 0.x orders numerically (`0.10.0` > `0.9.152`).
-- **Cache keys** (24 h floor): `crates-io:index:<name>:v1` (`{vers, yanked}` list),
-  `crates-io:api:version:<name>:<version>:v1` (`{license}`), `rust-dist:channel:stable:v1`
-  (`{version, date}`).
-- **`Observation.crate_facts`** (tool rows only): `{version, license, yanked, reason}` for the
-  **installed** version; `reason` says why a fact is missing (not in the index, or the API failed).
-- **License and yanked are value-neutral:** they change no `observation_status`, comparison,
-  coverage entry or refusal. A failed license call leaves the version answer intact.
+- **Latest:** the highest SemVer core among versions neither prerelease nor yanked; prereleases at or above it go to `prereleases_seen`. Build metadata never orders (`1.2.1+spec-1.1.0` < `1.2.2+spec-1.1.0`); 0.x orders numerically (`0.10.0` > `0.9.152`).
+- **Cache keys** (24 h floor): `crates-io:index:<name>:v1` (`{vers, yanked}` list), `crates-io:api:version:<name>:<version>:v1` (`{license}`), `rust-dist:channel:stable:v1` (`{version, date}`).
+- **`Observation.crate_facts`** (tool rows only): `{version, license, yanked, reason}` for the **installed** version; `reason` says why a fact is missing (not in the index, or the API failed).
+- **License and yanked are value-neutral:** they change no `observation_status`, comparison, coverage entry or refusal. A failed license call leaves the version answer intact.
 
-A `cargo-world` row answers like a uv world: no channel, `manager-delegated`. Markdown section
-"Cargo projects and Rust rows" follows the uv section: per Cargo world a package line, then for the
-Observer a crate table (kind, requirement, locked, latest, vs upstream, license, yanked) and for the
-seed one cache line "N in cache, M not in cache" (Windows graph only, never compared upstream); then
-a table of toolchain and tool rows. Unknown license/yanked print `?`. `latest.json` stays authoritative.
-
-**`cargo_state`** (only on `cargo-world` rows; `world_state` is not reused):
+Cargo worlds are manager-delegated. Read `cargo_state` in `latest.json` for applicability, faults and state. An absent project is not applicable. A malformed project is a discovery error.
 
 | Key | Content |
 |---|---|
-| `applicability` | `not-applicable` when the project directory is absent in the observed root (an older release); else `applicable` |
-| `reason` | why not applicable, or the fault text; `None` when read |
-| `fault` | `{file, reason}` from `CargoWorldError`; the row is also a discovery error. Never an empty world |
-| `state` | `CargoWorldState.to_dict()`; origin = the observed root's own `worlds.classify_origin(root, root)` |
 | `crates` | every cargo-world row except the seed (`observe.SEED_ROWS`; `None` there — no request). One entry per direct dependency: `name`, `alias`, `kind`, `target`, `requirement`, `locked`, `locked_all`, `latest`, `comparison`, `distance`, `license`, `yanked`, `prereleases_seen`, `status`, `reason`. `status` `ok`; `not-applicable` for path/git/workspace/other-registry deps; `unknown` with reason when unlocked or lookup failed (a discovery error for that entry only). A name locked several times is represented by the **highest** version, all in `locked_all` (which one the edge selects needs Cargo's resolver) |
 | `cache_population` | seed row only: per locked crates.io package, whether `<name>-<version>.crate` exists in `%USERPROFILE%/.cargo/registry/cache/index.crates.io-*`. `observed` with `present`, `absent`, `absent_packages`, `locked_crates_io`, `not_looked_up`; `unknown` when no cache directory exists. File existence only; other platforms' packages read `absent`; `CARGO_HOME` is not consulted |
 
-**`cargo_world.observe(root, origin)`** reads `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` with
-`Path.read_bytes` + `tomllib` and returns `CargoWorldState` (package name, toolchain declaration,
-file sha256s, lock version, every direct dependency across normal/dev/build and `[target.<spec>.*]`
-tables, every `[[package]]` as a full-tuple `LockedPackage`). Values stay verbatim strings. Any
-missing/unreadable/non-UTF-8/invalid/wrong-shape file raises `CargoWorldError(file, reason)` (checked
-manifest, lock, toolchain); there is no partial state. It does **not** claim lock currency, the
-target-selected graph, feature resolution, what is fetched/built, or upstream currency; it starts no
-process, writes nothing, uses no network.
-
----
+**`cargo_world.observe(root, origin)`** reads `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` with `Path.read_bytes` + `tomllib` and returns `CargoWorldState` (package name, toolchain declaration, file sha256s, lock version, every direct dependency across normal/dev/build and `[target.<spec>.*]` tables, every `[[package]]` as a full-tuple `LockedPackage`). Values stay verbatim strings. Any missing/unreadable/non-UTF-8/invalid/wrong-shape file raises `CargoWorldError(file, reason)` (checked
+manifest, lock, toolchain); there is no partial state. It does **not** claim lock currency, the target-selected graph, feature resolution, what is fetched/built, or upstream currency; it starts no process, writes nothing, uses no network.
 
 ## Dependencies
 
-**Requires:** uv (`uv tree --frozen --format json`, `uv export --locked`) · winget · PyPI · GitHub
-Releases API (tunnel-client, cloudflared, caddy) · npm (git-mcp-server) · crates.io and
-`static.rust-lang.org` (Rust rows) · `packaging` and `PyYAML` in the lane's root `.venv`.
+**Requires:** uv (`uv tree --frozen --format json`, `uv export --locked`) · winget · PyPI · GitHub Releases API (tunnel-client, cloudflared, caddy) · npm (git-mcp-server) · crates.io and `static.rust-lang.org` (Rust rows) · `packaging` and `PyYAML` in the lane's root `.venv`.
 
 ## Used By
 
-- **Epoptis Observer collector** (`os_organism/Epoptis/observer/src/collector/`). Runs
-  `<launcher_root>\.venv\Scripts\python.exe -m os_organism.Epoptis.dependency_reporting.report`
-  directly (no PowerShell), reproducing the launcher: `collector/launcher.rs` holds the interpreter
-  path, module, removed-variable list and set variable, and its test
-  `collector::tests::the_direct_start_matches_the_launcher_script` reads `Invoke-DependencyReport.ps1`
-  and fails on any difference. Its launcher identity hashes every `*.py`/`*.yaml`/`*.ps1` directly in
-  this directory plus the `packaging`/`PyYAML` `RECORD`s. It parses `latest.json` against closed
-  types (unknown keys and unknown values of `observation_status`, `comparison_declared`,
-  `comparison_upstream`, world verdict, origin kind, cargo applicability and crate status are
-  refused), so **any new key or enum value in `latest.json` breaks the Observer** until its types
+- **Epoptis Observer collector** (`os_organism/Epoptis/observer/src/collector/`). Runs `<launcher_root>\.venv\Scripts\python.exe -m os_organism.Epoptis.dependency_reporting.report` directly (no PowerShell), reproducing the launcher: `collector/launcher.rs` holds the interpreter path, module, removed-variable list and set variable, and its test `collector::tests::the_direct_start_matches_the_launcher_script` reads `Invoke-DependencyReport.ps1`
+  and fails on any difference. Its launcher identity hashes every `*.py`/`*.yaml`/`*.ps1` directly in this directory plus the `packaging`/`PyYAML` `RECORD`s. It parses `latest.json` against closed types (unknown keys and unknown values of `observation_status`, `comparison_declared`, `comparison_upstream`, world verdict, origin kind, cargo applicability and crate status are refused), so **any new key or enum value in `latest.json` breaks the Observer** until its types
   move too. `observer/src/change/layout.rs` mirrors the release-layout rule of `worlds.py`.
-- **`tools/Invoke-EnvironmentProvision.ps1`** (contract: `tools/Invoke-EnvironmentProvision.FACT_SHEET.md`).
-  One Python block on the lane's Root interpreter (`-I -B`, repo root first on `sys.path`) consumes
-  exactly: `probes.child_envelope(cache_dir)`;
-  `worlds.UvWorldObserver(origin_root=<RepoRoot>).observe(world_id, world_root)`;
-  `WorldState.checks` and `.environment`; `WorldCheck.check`, `.verdict`, `.detail`;
-  `worlds.CONFORMS`; `environment.evidence["projection_duplicates"]`. It refuses a world when any
-  check is not `conforms`, or when that evidence key is non-empty under `conforms` (the refusal lives
-  only in the tool). `tests/test_environment_provision_coupling.py` runs the tool's block against
-  this observer, so renaming any of these parts fails a test.
+- **`tools/Invoke-EnvironmentProvision.ps1`** (contract: `tools/Invoke-EnvironmentProvision.FACT_SHEET.md`). One Python block on the lane's Root interpreter (`-I -B`, repo root first on `sys.path`) consumes exactly: `probes.child_envelope(cache_dir)`; `worlds.UvWorldObserver(origin_root=<RepoRoot>).observe(world_id, world_root)`; `WorldState.checks` and `.environment`; `WorldCheck.check`, `.verdict`, `.detail`;
+  `worlds.CONFORMS`; `environment.evidence["projection_duplicates"]`. It refuses a world when any check is not `conforms`, or when that evidence key is non-empty under `conforms` (the refusal lives only in the tool). `tests/test_environment_provision_coupling.py` runs the tool's block against this observer, so renaming any of these parts fails a test.
 - `latest.json` is the designated surface for any further consumer.
 
-Not consumers: `tools/release/materialize.ps1`, `tools/release/release-common.ps1` and
-`os_organism/EC/bootstrap/facts.py` name this directory only for `Invoke-Observer.ps1`.
+Not consumers: `tools/release/materialize.ps1`, `tools/release/release-common.ps1` and `os_organism/EC/bootstrap/facts.py` name this directory only for `Invoke-Observer.ps1`.
 
-**Documentation is neither anchored nor a consumer.** No `declared_constraints` entry in
-`dependency_manifest.yaml` cites a Markdown file; the consumer scan reads only
-`consumers.SCANNED_SUFFIXES` (`.ps1 .cmd .bat .sh .py .toml .yaml .yml .json .vbs`) and the
-capability scan only `.py`. A document edit changes no consumer fact and no anchor verdict.
-
----
+**Documentation is neither anchored nor a consumer.** No `declared_constraints` entry in `dependency_manifest.yaml` cites a Markdown file; the consumer scan reads only `consumers.SCANNED_SUFFIXES` (`.ps1 .cmd .bat .sh .py .toml .yaml .yml .json .vbs`) and the capability scan only `.py`. A document edit changes no consumer fact and no anchor verdict.
 
 ## Key concepts
 
-- **Provenance anchor:** how a `declared_constraints` entry cites where a constraint is declared.
-  Never a line number. `anchor: {key: "<dotted.path>"}` (TOML/JSON), `anchor: {text: "<verbatim>"}`
-  (must match exactly one line; snippet excludes the declared value), `anchor: {whole_file: true}`,
-  or no anchor when the fact is the file's existence. `expected_sha.provenance` is an anchor too,
-  located by `artifact_name`.
-- **Anchor verdicts:** `verified | unanchored | failed`. `unanchored` (whole-file citation or a
-  source outside the repository) is not a failure; only `failed` is red.
-- **observation_status:** `ok | source-unavailable | manager-failed | parse-failed`. Any `unknown`
-  comparison MUST carry a non-ok status.
+- **Provenance anchor:** how a `declared_constraints` entry cites where a constraint is declared. Never a line number. `anchor: {key: "<dotted.path>"}` (TOML/JSON), `anchor: {text: "<verbatim>"}` (must match exactly one line; snippet excludes the declared value), `anchor: {whole_file: true}`, or no anchor when the fact is the file's existence. `expected_sha.provenance` is an anchor too, located by `artifact_name`.
+- **Anchor verdicts:** `verified | unanchored | failed`. `unanchored` (whole-file citation or a source outside the repository) is not a failure; only `failed` is red.
+- **observation_status:** `ok | source-unavailable | manager-failed | parse-failed`. Any `unknown` comparison MUST carry a non-ok status.
 - **comparison_declared / comparison_upstream:** the two comparison axes, separate per row.
-- **Declaration-capped row:** the latest published version does not satisfy the declared
-  specifier; distinct from plain `behind`, where a lock refresh suffices.
-- **world_state:** per-uv-world container for the three world checks.
-- **upstream_liveness:** `latest_release_date`, `recent_release_dates[]`, `deprecation_signals[]`.
-- **unmanaged_reason:** required exactly when `manager_ref` is null — `os-delivered |
-  external-manager-no-row | manual-vendor-drop | unmanaged-finding`.
-- **runtime_context:** additive top-level block; `observations` holds exactly the manifest's rows.
-- **Governed runtime:** the uv-world interpreter that world's code executes under; the only context a
-  bundled capability is read from.
-- **`host-bootstrap-inventory`:** category for a manifest interpreter row that is not a governed
-  runtime; its binary is compared against every governed interpreter, a match is a contradiction.
+- **Declaration-capped row:** the latest published version does not satisfy the declared specifier; distinct from plain `behind`, where a lock refresh suffices.
+- **unmanaged_reason:** required exactly when `manager_ref` is null — `os-delivered | external-manager-no-row | manual-vendor-drop | unmanaged-finding`.
+- **`host-bootstrap-inventory`:** category for a manifest interpreter row that is not a governed runtime; its binary is compared against every governed interpreter, a match is a contradiction.
 - **`runtime-bundled`:** management class for a capability nobody acquires; no upstream axis.
-- **Declared floor:** the minimum capability version the consuming code enforces, extracted every run
-  from its comparison against `*_version_info`; strictest binds. `contract_conformity` is
-  `conforms | violates | unknown`.
-- **Coverage block:** per-run statement of what was NOT observed — `covered_surfaces`,
-  `explicitly_deferred`, `unresolved_discoveries`, `discovery_errors`, `conflicting_sources`.
+- **Declared floor:** the minimum capability version the consuming code enforces, extracted every run from its comparison against `*_version_info`; strictest binds. `contract_conformity` is `conforms | violates | unknown`.
+- **Coverage block:** per-run statement of what was NOT observed — `covered_surfaces`, `explicitly_deferred`, `unresolved_discoveries`, `discovery_errors`, `conflicting_sources`.
 
 ### Watchlist
-The manifest's second list. A `dependencies` row records what a thing IS; a `watchlist` entry
-records a condition somebody waits for that **no comparison axis can express** (a newest release
-still inside an advisory's range, an embedded component that has not moved, a transitive package
-nobody can retire by decision, a pin that needs an upstream publication, a maturity nobody may
-threshold yet).
-- Required: `id` (kebab-case, unique), `subject` (a row id or `null` — never an invented row),
-  `kind`, `condition`, `rationale`, `recorded`.
-- `kind` ∈ `meta.watchlist_kinds`: `release-threshold | component-threshold | transitive-retirement
-  | maturity`; undeclared → check `11-watchlist` refuses.
-- No verdict: check 11 rejects `status`, `verdict`, `met`, `satisfied`, `triggered`, `action`, `due`,
-  `priority`, `severity`.
-
----
+The manifest's second list. A `dependencies` row records what a thing IS; a `watchlist` entry records a condition somebody waits for that **no comparison axis can express** (a newest release still inside an advisory's range, an embedded component that has not moved, a transitive package nobody can retire by decision, a pin that needs an upstream publication, a maturity nobody may threshold yet).
+- Required: `id` (kebab-case, unique), `subject` (a row id or `null` — never an invented row), `kind`, `condition`, `rationale`, `recorded`.
+- `kind` ∈ `meta.watchlist_kinds`: `release-threshold | component-threshold | transitive-retirement | maturity`; undeclared → check `11-watchlist` refuses.
+- No verdict: check 11 rejects `status`, `verdict`, `met`, `satisfied`, `triggered`, `action`, `due`, `priority`, `severity`.
 
 ## Extension procedure
 
-Adding or changing a row, anchor or vocabulary. Read the header of `dependency_manifest.yaml` first;
-it is the field reference.
+Adding or changing a row, anchor or vocabulary. Read the header of `dependency_manifest.yaml` first; it is the field reference.
 
-1. **Row:** add it under `dependencies:` with every required field (`id`, `class`, `manager_ref`,
-   `acquisition_kind`, `install_location`, `declared_constraints`, `version_check`, `latest_source`,
-   `version_scheme`, `prerequisite_notes`, `aliases`, `source_annotation`; `unmanaged_reason` iff
-   `manager_ref` is null). Paths use the declared location tokens, never absolute paths (check
-   `5-no-absolute-paths`). Use an absolute token path in `version_check.bin` wherever the identity
-   depends on which copy answers (a bare name follows the launching shell's `PATH`). Never add
-   package rows for a uv world: packages come from the projected lock.
-2. **Anchor:** cite the declaring file with a `key`/`text`/`whole_file` anchor — never a line number
-   (check `10-anchors`), never a copied value. A `text` snippet must occur exactly once and exclude
-   the value.
-3. **Prove:** `Invoke-DependencyReport.ps1 --verify-anchors` (no network, no writes) and the
-   offline suite. **Anchors are executable:** `tests/test_manifest_loader.py::test_every_anchor_of_the_shipped_manifest_holds`
-   verifies every anchor of the shipped manifest against the repository, so editing a cited file
-   (renaming a key, rewording an anchored line, moving the file) fails that test; move the anchor in
-   the same change.
-4. **Watch kind:** add it to `meta.watchlist_kinds` **and** to `render.py` `_WATCH_KIND_LABEL` in one
-   change (the renderer silently falls back to the raw value).
-5. **Capability:** a runtime-bundled capability is a `capabilities.py` registry entry plus its
-   evidence proof, never a manifest row.
-6. **Escalate:** a new class, acquisition kind, scheme, strategy, token, origin kind, report key or
-   enum value is a schema extension — ESCALATE, never an executor decision — and the Observer's closed
-   `latest.json` types must move with it (*Used By*).
+1. **Row:** add it under `dependencies:` with every required field (`id`, `class`, `manager_ref`, `acquisition_kind`, `install_location`, `declared_constraints`, `version_check`, `latest_source`, `version_scheme`, `prerequisite_notes`, `aliases`, `source_annotation`; `unmanaged_reason` iff `manager_ref` is null). Paths use the declared location tokens, never absolute paths (check `5-no-absolute-paths`). Use an absolute token path in `version_check.bin` wherever the identity
+   depends on which copy answers (a bare name follows the launching shell's `PATH`). Never add package rows for a uv world: packages come from the projected lock.
+2. **Anchor:** cite the declaring file with a `key`/`text`/`whole_file` anchor — never a line number (check `10-anchors`), never a copied value. A `text` snippet must occur exactly once and exclude the value.
+3. **Prove:** `Invoke-DependencyReport.ps1 --verify-anchors` (no network, no writes) and the offline suite. **Anchors are executable:** `tests/test_manifest_loader.py::test_every_anchor_of_the_shipped_manifest_holds` verifies every anchor of the shipped manifest against the repository, so editing a cited file (renaming a key, rewording an anchored line, moving the file) fails that test; move the anchor in the same change.
+4. **Watch kind:** add it to `meta.watchlist_kinds` **and** to `render.py` `_WATCH_KIND_LABEL` in one change (the renderer silently falls back to the raw value).
+5. **Capability:** a runtime-bundled capability is a `capabilities.py` registry entry plus its evidence proof, never a manifest row.
+6. **Escalate:** a new class, acquisition kind, scheme, strategy, token, origin kind, report key or enum value is a schema extension — ESCALATE, never an executor decision — and the Observer's closed `latest.json` types must move with it (*Used By*).
 7. Rust toolchain renewal: *Rust rows*, *Renewal lockstep*.
-
----
 
 ## Gotchas
 
-- **A duplicate mapping key is a parse failure, not last-wins.** Check `1-yaml-parse` uses a strict
-  loader (a local copy); a key duplicated inside one row would otherwise collapse before
-  `2-unique-ids` could see it.
+- **A duplicate mapping key is a parse failure, not last-wins.** Check `1-yaml-parse` uses a strict loader (a local copy); a key duplicated inside one row would otherwise collapse before `2-unique-ids` could see it.
 - **A text anchor matching two lines fails**, never first-match.
-- **A green report is not a green system.** It holds for the named surfaces at the named time, minus
-  the coverage block's omissions.
-- **The host `python` row is not the runtime.** It can report the same Python version and bundle a
-  different SQLite. Never read a capability version, floor or world verdict off it.
-- **A capability floor is only as current as its code.** A renamed constant or rewritten comparison
-  turns `floor_status` into `version-dependent-usage-without-parsable-floor`.
-- **`uv-world-device-agents` on the MainHost says nothing about the model host:** the installed set
-  follows platform and interpreter, so a Linux target differs by construction.
-- **A device-world lock refresh without a local sync reads `environment: violates`, honestly.** The
-  device `.venv` on the build host is not the deployment. Shape: `missing: []`, `extraneous: []`, one
-  mismatch per moved package with `expected` newer than `installed`; the upstream axis then reads
-  `behind`. Non-empty `missing`/`extraneous` is a different, worse finding.
-- **In a release only the root and Assessment worlds have an evidenced environment.**
-  `uv-world-device-agents`, and `uv-world-assessment` without the inventory evidence, read
-  `environment: unknown`, not `violates`.
-- **A dev lane needs its `.git`.** A fixture without `.git` or `release.json` is an unknown origin;
-  synthetic fixtures create an empty `.git` directory.
-- **The tunnel drop is machine-local custody.** `tunnel-client` resolves through
-  `%OS_ORGANISM_TOOLS_ROOT%/OpenAITunnelclient`, outside every repository and release; nothing
-  restores it. Without `--tools-root` the row is `source-unavailable` by design. No declared
-  constraint (an in-repo anchor would say nothing about the drop); its digest provenance is the
-  vendor's `SHA256SUMS.txt`, reported `unanchored`. Only hashing the executable shows whether it is
-  still the witnessed one. The `cloudflared.exe` inside that archive is not the `cloudflared` row.
-- **`cloudflared` is a host install** (vendor MSI under `%PROGRAMFILES_X86%/cloudflared`, Windows
-  service `Cloudflared`; `manual-vendor-drop`). `vendor_attested_digests` covers the installed
-  executable; `expected_sha` names the MSI. The tunnel token and configuration are never read.
-- **Bootstrap limit / self-observation.** The reporter's own runtime lives in the observed
-  `uv-world-root`; a defect there is a crash, not a row, and a failed start is a failed observation,
-  never proof of conformity.
-- **`uv tree --preview-features json-output` is experimental.** A schema change degrades the
-  environment check to `unknown`/`parse-failed`, never to an empty expected set; a uv upgrade is the
-  trigger.
-- **`latest.md` cannot know its own age.** Use `generated_at`; regenerate before acting.
-- **Never `uv run` this module.** uv reconciles the canonical `.venv` before Python starts, deleting
-  what the lock does not hold — the reason the launcher exists and starts no uv.
+- **A green report is not a green system.** It holds for the named surfaces at the named time, minus the coverage block's omissions.
+- **The host `python` row is not the runtime.** It can report the same Python version and bundle a different SQLite. Never read a capability version, floor or world verdict off it.
+- **A capability floor is only as current as its code.** A renamed constant or rewritten comparison turns `floor_status` into `version-dependent-usage-without-parsable-floor`.
+- **`uv-world-device-agents` on the MainHost says nothing about the model host:** the installed set follows platform and interpreter, so a Linux target differs by construction.
+- **A device-world lock refresh without a local sync reads `environment: violates`, honestly.** The device `.venv` on the build host is not the deployment. Shape: `missing: []`, `extraneous: []`, one mismatch per moved package with `expected` newer than `installed`; the upstream axis then reads `behind`. Non-empty `missing`/`extraneous` is a different, worse finding.
 
----
+- **The tunnel drop is machine-local custody.** `tunnel-client` resolves through `%OS_ORGANISM_TOOLS_ROOT%/OpenAITunnelclient`, outside every repository and release; nothing restores it. Without `--tools-root` the row is `source-unavailable` by design. No declared constraint (an in-repo anchor would say nothing about the drop); its digest provenance is the vendor's `SHA256SUMS.txt`, reported `unanchored`. Only hashing the executable shows whether it is
+  still the witnessed one. The `cloudflared.exe` inside that archive is not the `cloudflared` row.
+- **`cloudflared` is a host install** (vendor MSI under `%PROGRAMFILES_X86%/cloudflared`, Windows service `Cloudflared`; `manual-vendor-drop`). `vendor_attested_digests` covers the installed executable; `expected_sha` names the MSI. The tunnel token and configuration are never read.
+- **Bootstrap limit / self-observation.** The reporter's own runtime lives in the observed `uv-world-root`; a defect there is a crash, not a row, and a failed start is a failed observation, never proof of conformity.
+- **`uv tree --preview-features json-output` is experimental.** A schema change degrades the environment check to `unknown`/`parse-failed`, never to an empty expected set; a uv upgrade is the trigger.
+- **`latest.md` cannot know its own age.** Use `generated_at`; regenerate before acting.
 
 ## Invariants
 
-- Running the reporter MUST NOT install, remove, upgrade, synchronize, rewrite locks or otherwise
-  reconcile the state it observes.
-- Every uv subprocess MUST use the read-only verb allowlist with mandatory `--frozen`/`--locked` and
-  `--offline`.
-- Reports and the manifest MUST NOT contain `update_required`, `recommended_version` or
-  `should_upgrade` (check `6-forbidden-terms`).
-- A value read from a declaration source MUST NOT be reported as that row's observed value.
-- A missing observation MUST be reported as `unknown` with a reason, never as `conforms`.
-- The reporter MUST NOT delete any file.
-- The reporter MUST NOT write inside a release root; outputs go to explicit directories outside it
-  (production `<StateRoot>\epoptis`).
-- A world's expected projection MUST be selected by evidenced origin, never by its installed
-  population; unevidenced or contradictory → `unknown`. The declarations axis uses the same origin.
-- Every child run against an observed environment MUST run inside the child envelope.
-- Manifest rows MUST NOT be hand-maintained where a machine-readable authoritative source exists.
-- Schema and enum extensions are ESCALATE, never executor decisions.
-
----
+- Missing evidence means `unknown` with a reason. Never infer observation from a declaration or origin from installed packages.
+- Keep every observed-environment child inside the envelope. All uv calls require `worlds.assert_noninterfering` (`export` or `tree`, `--offline`, `--no-python-downloads`, `--frozen` or `--locked`).
+- Keep outputs outside releases. Exclude `update_required`, `recommended_version` and `should_upgrade` from manifest and reports (`6-forbidden-terms`).
+- Use authoritative machine-readable sources where available. Escalate schema and enum changes.
 
 ## Test/Smoke
 
 ```powershell
-cd <LaneRoot>
+Set-Location D:\Os\Dev_Lane1
 .\.venv\Scripts\python.exe -m pytest os_organism\Epoptis\dependency_reporting\tests
 .\os_organism\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 --verify-anchors
 .\os_organism\Epoptis\dependency_reporting\Invoke-DependencyReport.ps1 --print-md
 ```
 
-The test suite runs offline on fixtures; it observes neither the real host's worlds nor the network.
-The smoke report run (last line) does go online (see *Network egress*). Non-interference is proven by
-the uv argv guard tests (`tests/test_world_state.py`), which refuse every reconciling verb and
-state-changing flag and show `run_uv` cannot bypass the guard. `tests/test_cargo_world.py` uses
-synthetic Cargo worlds and reads the two tracked Cargo projects (`os_organism/Epoptis/observer`,
-`tools/rust/seed`) only for facts that survive a re-lock, checking they stay byte- and
-mtime-identical.
+The test suite runs offline on fixtures; it observes neither the real host's worlds nor the network. The smoke report run (last line) does go online (see *Network egress*). Non-interference is proven by the uv argv guard tests (`tests/test_world_state.py`), which refuse every reconciling verb and state-changing flag and show `run_uv` cannot bypass the guard. `tests/test_cargo_world.py` uses synthetic Cargo worlds and reads the two tracked Cargo projects (`os_organism/Epoptis/observer`,
+`tools/rust/seed`) only for facts that survive a re-lock, checking they stay byte- and mtime-identical.
 
 Tests marked `tier_b` run only at T3; T1/T2 plans deselect them.
