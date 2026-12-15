@@ -112,6 +112,20 @@ def db_path(tmp_path, governance_template):
 
 
 class TestApplyStep:
+    @pytest.mark.parametrize("kind,value", [
+        ("ip_allowlist", "192.168.1.0/24"), ("process_anchor", "local"),
+    ])
+    def test_nonlocal_bootstrap_refused_before_any_write(self, db_path, tmp_path, kind, value):
+        admin = {"client_id": "internal_0", "client_kind": "internal", "workspace_root": None,
+                 "bindings": [{"binding_kind": kind, "binding_value": value, "status": "active"}]}
+        path = _write(tmp_path / "topo.json", _topology([_INTERNAL_2, admin]))
+        before = _bindings(db_path, "internal_2")
+        assert gov_cli.main(["--db-path", str(db_path), "apply-topology",
+                             "--topology-path", str(path), "--check"]) != 0
+        with pytest.raises(ValueError, match="loopback"):
+            load_and_apply_topology(db_path=db_path, topology_path=path)
+        assert _bindings(db_path, "internal_2") == before
+
     def test_replaces_existing_and_sets_workspace_root(self, db_path, tmp_path):
         f = _write(tmp_path / "topo.json", _topology([_INTERNAL_2]))
         report = load_and_apply_topology(db_path=db_path, topology_path=f)

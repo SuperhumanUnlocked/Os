@@ -798,6 +798,7 @@ class TestPendingProjection:
 # perturbation -> the token the call answers when it lands between the
 # precheck and the authorize (the gate's fresh re-read decides).
 _BETWEEN_PHASES = {
+    "deactivate": "unknown_client",
     "revoke": "cluster_not_granted",
     "vacate": "unoccupied_slot",
     "move_root": "rejected_workspace_change",
@@ -807,6 +808,7 @@ _BETWEEN_PHASES = {
 # between the request and the approval (the Hub's re-authorization; identity
 # loss is the drift-gate's "root unverifiable", a moved root its "changed").
 _BEFORE_APPROVAL = {
+    "deactivate": "client_root_unverifiable",
     "revoke": "cluster_not_granted",
     "vacate": "client_root_unverifiable",
     "move_root": "client_root_changed",
@@ -824,6 +826,8 @@ class TestCapabilityTOCTOU:
         tooling = GovernanceTooling(governed["governance_db"])
         if perturbation == "revoke":
             tooling.revoke_grant(CONFIRM_CLIENT, "file_access", kind, actor="test")
+        elif perturbation == "deactivate":
+            tooling.deactivate_client(CONFIRM_CLIENT, actor="test")
         elif perturbation == "vacate":
             tooling.set_display_name(CONFIRM_CLIENT, None, actor="test")
         else:
@@ -935,7 +939,7 @@ class TestCapabilityTOCTOU:
 
     # -- request -> poll -----------------------------------------------------
 
-    @pytest.mark.parametrize("perturbation", ["revoke", "vacate"])
+    @pytest.mark.parametrize("perturbation", ["revoke", "vacate", "deactivate"])
     def test_poll_of_a_pending_write_after_perturbation(self, governed, perturbation):
         (governed["workspace"] / "a.txt").write_text("v1")
         pending = governed["router"].route_write(
@@ -963,7 +967,7 @@ class TestCapabilityTOCTOU:
         assert (poll.outcome, poll.reason) == ("rejected", "rejected_workspace_change")
         assert (ws / "a.txt").read_text() == "v1"
 
-    @pytest.mark.parametrize("perturbation", ["revoke", "vacate"])
+    @pytest.mark.parametrize("perturbation", ["revoke", "vacate", "deactivate"])
     def test_poll_of_a_session_request_after_perturbation(self, governed, perturbation):
         GovernanceTooling(governed["governance_db"]).set_grant(
             CONFIRM_CLIENT, "file_access", "read", "session", actor="test",

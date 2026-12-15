@@ -131,13 +131,11 @@ _AUTHORIZED_ADMIN = SlotActivation(
 _OCCUPIED_LOCAL_AUTHORIZED = SlotActivation(
     slot="internal_2",
     display_name="Spark",
-    governance_authorized=True,
 )
 _OCCUPIED_EXTERNAL_AUTHORIZED = SlotActivation(
     slot="external_1",
     display_name="Claude",
     grants={"file_access": {"read": "auto"}},
-    governance_authorized=True,
 )
 
 
@@ -220,7 +218,6 @@ class TestStep0PerClientEnforcement:
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    governance_authorized=True,
                 ),
             ],
         )
@@ -579,7 +576,6 @@ class TestCrossClientIsolation:
                 SlotActivation(
                     slot="internal_2",
                     display_name="Spark",
-                    governance_authorized=True,
                     workspace_root=str(workspace_b),  # explicit override
                 ),
             ],
@@ -1057,7 +1053,6 @@ class TestApprovalModeOutcome:
                     slot="external_1",
                     display_name="Claude",
                     grants={"file_access": {"read": "session"}},
-                    governance_authorized=True,
                 ),
                 "read_preview", "hello.md", True,
                 "session_required", ApprovalMode.WORKFLOW, ApprovalOutcome.PENDING,
@@ -1068,7 +1063,6 @@ class TestApprovalModeOutcome:
                     slot="external_1",
                     display_name="Claude",
                     grants={"file_access": {"read": "auto", "write": "auto"}},
-                    governance_authorized=True,
                 ),
                 "write", "new_file.md", False,
                 "allow", ApprovalMode.AUTO, ApprovalOutcome.APPROVED,
@@ -1125,7 +1119,6 @@ class TestApprovalModeOutcome:
             slot="external_1",
             display_name="Claude",
             grants={"file_access": {"read": "session"}},
-            governance_authorized=True,
         )
         _, svc = _make_app(
             tmp_path,

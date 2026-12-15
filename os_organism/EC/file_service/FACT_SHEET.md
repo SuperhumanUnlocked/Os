@@ -210,7 +210,7 @@ Mounted unconditionally; authorized per request.
 | `/ops/clients/{slot_id}/workspace_root/preview` | POST | Ops | preview its side effects |
 | `/ops/observer/request-scan`, `/ops/observer/configure-schedule` | POST | Ops + gate | §7 |
 
-**Ops authz** (`extract_and_validate_ops_client`): header (missing → 400) → IP binding (403) → gate identity (`unknown_client` / `unoccupied_slot`, 403) → `governance_authorized` (403 `not_governance_authorized`). A governance-DB error propagates as 500 (fail closed, never masked as 403). **Actor non-identity:** approve/reject refuse self-approval (`check_actor_non_identity`); an operator cannot approve or reject a request their own identity created.
+**Ops authz** (`extract_and_validate_ops_client`): header (missing → 400) → IP binding (403) → gate identity (`unknown_client` / `unoccupied_slot`, 403) → only `internal_0` with `governance_authorized` (403 `not_governance_authorized`). The resolver ignores non-loopback bootstrap bindings even in older stores. Administrative targets remain inspectable when inactive. A governance-DB error propagates as 500 (fail closed, never masked as 403). **Actor non-identity:** approve/reject refuse self-approval (`check_actor_non_identity`); an operator cannot approve or reject a request their own identity created.
 
 **Grant writes:** 404 unknown slot, 409 unoccupied slot, 400 `undeclared_cluster` / `undeclared_kind` / `invalid_grant_mode` / `invalid_grant`, revoke refused 409 `grant_revoke_refused`. Writes go through `GovernanceTooling` (sole `governance.db` writer) with an auto-snapshot hook, audited with the caller as actor; they apply to new operations only. Setting a write grant to `auto` reports `pending_remaining_manual` (already-pending writes stay manual).
 

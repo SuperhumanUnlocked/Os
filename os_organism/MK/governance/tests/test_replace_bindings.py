@@ -121,15 +121,14 @@ class TestInternal0LoopbackGuard:
                 "internal_0", [_ip("192.168.1.5")], actor="op"
             )
 
-    def test_keeping_loopback_and_adding_allowed(self, tooling, store):
+    @pytest.mark.parametrize("value", ["192.168.1.5", "0.0.0.0/0", "::/0"])
+    def test_only_loopback_additions_allowed(self, tooling, store, value):
         self._seed_loopback(tooling)
-        tooling.replace_active_client_bindings(
-            "internal_0",
-            [_ip("127.0.0.1"), _ip("::1"), _ip("192.168.1.5")],
-            actor="op",
-        )
-        assert "192.168.1.5" in _values(store, "internal_0")
-        assert {"127.0.0.1", "::1"}.issubset(_values(store, "internal_0"))
+        local = [_ip("127.0.0.1"), _ip("::1"), _ip("127.0.0.0/8")]
+        tooling.replace_active_client_bindings("internal_0", local, actor="op")
+        with pytest.raises(TopologyError, match="loopback"):
+            tooling.replace_active_client_bindings("internal_0", [*local, _ip(value)], actor="op")
+        assert set(_values(store, "internal_0")) == {"127.0.0.1", "::1", "127.0.0.0/8"}
 
     def test_dropping_one_of_two_loopbacks_refused(self, tooling):
         self._seed_loopback(tooling)

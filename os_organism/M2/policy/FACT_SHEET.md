@@ -34,7 +34,7 @@ Gate exceptions at steps 1 and 3 fail closed as `s1_unavailable`.
 4. mode = `CapabilityProjection.granted(client, cluster, channel)[kind]`; absent or invalid → `cluster_not_granted`.
    For an ordinary cluster that is `client.grants[cluster]`; for a system cluster see below.
 
-**Lifecycle:** `MKStore.get_client` can return inactive rows. `CapabilityGate._viability` checks existence, occupancy and workspace only. Neither fresh grant checks nor tool projection enforce `status=active`. The M² UI caller gate checks active status separately (`M2/caller_gate.py`, `resolve`).
+**Lifecycle:** Inactive callers receive `unknown_client` and no tool projection. Only administrative target inspection uses `identity(active_only=False)`. `_check_snapshot` reads status, occupancy, root, grants and limits together on each authorization, including approval and owner-matched poll. Existing records and sessions remain stored. The UI caller gate independently requires active status (`M2/caller_gate.py`, `resolve`).
 
 **Final call decision:** repeat `precheck`, reject a changed root with `rejected_workspace_change`, then use the fresh mode.
 

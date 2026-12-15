@@ -60,7 +60,7 @@ class UpdateWorkspaceRootRequest(BaseModel):
 def _occupied_slot(request: Request, slot_id: str):
     """The slot's client snapshot through the capability gate's identity check
     (BL-165): 404 for an unknown slot, 409 for an unoccupied one."""
-    target = request.app.state.operation_router.identity(slot_id)
+    target = request.app.state.operation_router.identity(slot_id, active_only=False)
     if getattr(target, "status", None) != "denied":
         return target, None
     if target.reason.value == "unknown_client":
@@ -115,7 +115,7 @@ def _tooling(svc) -> GovernanceTooling:
 def _current_grants(request: Request, slot_id: str) -> dict:
     """The slot's grant map after a write, re-read through the gate's identity
     (the slot was occupied a moment ago; a vanished slot reports no grants)."""
-    client = request.app.state.operation_router.identity(slot_id)
+    client = request.app.state.operation_router.identity(slot_id, active_only=False)
     grants = getattr(client, "grants", None) or {}
     return {cluster: dict(kinds) for cluster, kinds in grants.items()}
 

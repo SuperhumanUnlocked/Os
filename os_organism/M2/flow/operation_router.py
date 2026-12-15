@@ -421,9 +421,9 @@ class OperationRouter:
 
     # -- gate re-entries for the adapters ----------------------------------
 
-    def identity(self, client_id: str) -> Any:
+    def identity(self, client_id: str, *, active_only: bool = True) -> Any:
         """The client snapshot of an existing, occupied slot, or a GateDenial."""
-        return self._gate.identity(client_id)
+        return self._gate.identity(client_id, active_only=active_only)
 
     def authorize_session_grant(self, client_id: str) -> Any:
         """Operator approval of a read-session request re-enters the gate."""

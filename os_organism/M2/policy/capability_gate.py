@@ -437,39 +437,50 @@ class CapabilityGate:
         ``unknown_action``, then the client). ``endpoints`` is how many paths
         the caller authorizes with; a two-path action asked over one is
         refused before anything is read."""
+        decision, _ = self._check_snapshot(client_id, action, channel=channel, endpoints=endpoints)
+        return decision
+
+    def _check_snapshot(
+        self, client_id: str, action: str, *, channel: str, endpoints: int
+    ) -> tuple[Union[Precheck, GateDenial], Any]:
+        """Keep lifecycle, workspace, grant and limits on one MK read per decision."""
         if action in TWO_PATH_ACTIONS and endpoints != 2:
-            return GateDenial(GateReason.MOVE_REQUIRES_TWO_PATH_AUTHORIZATION, client_id)
+            return GateDenial(GateReason.MOVE_REQUIRES_TWO_PATH_AUTHORIZATION, client_id), None
         desc = self._by_action.get(action)
         kind = (
             self._projection.action_kinds(desc.cluster).get(action)
             if desc is not None else None
         )
         if kind is None:
-            return GateDenial(GateReason.UNKNOWN_ACTION, client_id)
+            return GateDenial(GateReason.UNKNOWN_ACTION, client_id), None
         client = self._store.get_client(client_id)
         denial = self._viability(client_id, client)
         if denial is not None:
-            return denial
+            return denial, None
         # The one grant read: the system declaration for a system cluster,
         # else the client's stored grants (CapabilityProjection.granted).
         mode = self._projection.granted(client, desc.cluster, channel).get(kind)
         if mode not in _MODES:
-            return GateDenial(GateReason.CLUSTER_NOT_GRANTED, client_id, client.client_type)
+            return GateDenial(GateReason.CLUSTER_NOT_GRANTED, client_id, client.client_type), None
         return Precheck(
             client_id=client_id, client_type=client.client_type, action=action,
             capability_id=desc.capability_id, cluster=desc.cluster, kind=kind,
             mode=mode, workspace_root=client.workspace_root, channel=channel,
-        )
+        ), client
 
-    def identity(self, client_id: str) -> Any:
+    @staticmethod
+    def _active(client: Any) -> bool:
+        return getattr(client, "status", None) == "active"
+
+    def identity(self, client_id: str, *, active_only: bool = True) -> Any:
         """Identity only (no capability): the client row of an existing,
-        occupied slot, or a ``GateDenial`` (``unknown_client`` /
+        occupied slot (active unless inspecting an administrative target), or a ``GateDenial`` (``unknown_client`` /
         ``unoccupied_slot``). For callers whose authorization is an MK authz
         flag rather than a capability grant (ops / worker-self gates, the MCP
         process identity, root-change operations); they read the flag from
         the returned snapshot."""
         client = self._store.get_client(client_id)
-        if client is None:
+        if client is None or (active_only and not self._active(client)):
             return GateDenial(GateReason.UNKNOWN_CLIENT, client_id)
         if client.display_name is None:
             return GateDenial(GateReason.UNOCCUPIED_SLOT, client_id, client.client_type)
@@ -477,7 +488,7 @@ class CapabilityGate:
 
     @staticmethod
     def _viability(client_id: str, client: Any) -> Optional[GateDenial]:
-        if client is None:
+        if not CapabilityGate._active(client):
             return GateDenial(GateReason.UNKNOWN_CLIENT, client_id)
         if client.display_name is None:
             return GateDenial(GateReason.UNOCCUPIED_SLOT, client_id, client.client_type)
@@ -504,9 +515,7 @@ class CapabilityGate:
     ) -> tuple[Union[Precheck, GateDenial], Any]:
         """A fresh precheck plus the client row it read (for limits)."""
         endpoints = 2 if action in TWO_PATH_ACTIONS else 1
-        fresh = self.precheck(client_id, action, channel=channel, endpoints=endpoints)
-        client = self._store.get_client(client_id) if isinstance(fresh, Precheck) else None
-        return fresh, client
+        return self._check_snapshot(client_id, action, channel=channel, endpoints=endpoints)
 
     @staticmethod
     def _limits(client: Any) -> tuple[int, int]:
@@ -677,7 +686,7 @@ class CapabilityProjection:
     client on every call (no cache) and decides no call -- a tool it projects
     is still gated by ``precheck`` / ``authorize``, and one it omits is still
     refused there (``cluster_not_granted``). Viability is the gate's own
-    (``CapabilityGate._viability``): an unknown, unoccupied or rootless client
+    (``CapabilityGate._viability``): an unknown, inactive, unoccupied or rootless client
     projects nothing.
 
     Projection rule (frozen, PL 2026-10-02): a tool is projected on a channel

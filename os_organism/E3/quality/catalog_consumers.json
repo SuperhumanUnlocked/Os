@@ -9564,6 +9564,7 @@
     "os_organism/EC/file_service/adapters/http_common.py",
     "os_organism/EC/file_service/adapters/mcp_adapter.py",
     "os_organism/EC/file_service/identity_resolver.py",
+    "os_organism/MK/governance/authz_manifest.py",
     "os_organism/MK/governance/bl062_ap2/capture_delta.py",
     "os_organism/MK/governance/cli.py",
     "os_organism/MK/governance/testing.py",
@@ -9895,6 +9896,7 @@
     "os_organism/EC/file_service/tests/test_mcp_governance.py",
     "os_organism/EC/file_service/tests/test_mcp_http_auth.py",
     "os_organism/EC/file_service/tests/test_observer_control_governed.py",
+    "os_organism/EC/file_service/tests/test_ops_sessions_wire.py",
     "os_organism/M2/flow/tests/test_bl084_ap3_move_flow.py",
     "os_organism/M2/policy/tests/test_capability_gate.py",
     "os_organism/M2/tests/test_execution_router.py",
@@ -9946,6 +9948,7 @@
   },
   "os_organism/MK/governance/topology_plan.py": {
    "production": [
+    "os_organism/MK/governance/cli.py",
     "os_organism/MK/governance/topology_apply.py",
     "os_organism/persistence/lane_reference.py"
    ],

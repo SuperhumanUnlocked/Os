@@ -326,14 +326,26 @@ def test_the_holder_failing_viability_is_denied(tmp_path):
     assert world.health.calls == 0 and world.pipe.requests == []
 
 
+def test_bootstrap_cannot_use_legacy_lan_or_wide_bindings(tmp_path):
+    world = World(tmp_path)
+    world.sql("UPDATE client_bindings SET binding_value='0.0.0.0/0' WHERE client_id='internal_0'")
+    for host in ("192.168.50.197", "127.0.0.1"):
+        world.http = TestClient(world.app, client=(host, 50000))
+        reply = world.post(SCAN, {"scope": "lane_1", "mode": "normal"})
+        assert reply.status_code == 403
+        assert "BINDING_MISMATCH" in reply.json()["reason"]
+    assert world.health.calls == 0 and world.pipe.requests == []
+
+
 def test_only_the_holder_is_permitted(tmp_path):
     """(c) a stored auto entry gives no other client the permission: neither a
-    worker nor an external client, not even one that passes the operator check."""
+    worker nor an external client, even with incompatible legacy flags."""
     worker = SlotActivation(slot="internal_2", display_name="Spark", worker_authorized=True)
-    external = SlotActivation(slot="external_1", display_name="Claude", governance_authorized=True)
+    external = SlotActivation(slot="external_1", display_name="Claude")
     world = World(tmp_path, activations=[worker, external], clients=("internal_2", "external_1"))
     for client in ("internal_2", "external_1"):
         world.store_observer(client, {"request_scan": "auto", "configure_schedule": "auto"})
+    world.sql("UPDATE clients SET governance_authorized=1 WHERE client_id != 'internal_0'")
     # A non-operator never reaches route_capability.
     reply = world.post(SCAN, {"scope": "lane_1", "mode": "normal"}, client="internal_2")
     assert reply.status_code == 403
@@ -433,7 +445,7 @@ def test_a_guard_value_leaves_the_gate_decision_unchanged(tmp_path):
     the guard reaches the pipe unchanged; every other client and every other
     channel is refused exactly as without one."""
     worker = SlotActivation(slot="internal_2", display_name="Spark", worker_authorized=True)
-    external = SlotActivation(slot="external_1", display_name="Claude", governance_authorized=True)
+    external = SlotActivation(slot="external_1", display_name="Claude")
     bodies = [
         (SCAN, "request_scan", {"scope": "lane_1", "mode": "normal", "guard": "database"}),
         (SCAN, "request_scan", {"scope": "all", "mode": "recovery", "guard": "database"}),

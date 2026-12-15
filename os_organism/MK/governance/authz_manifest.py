@@ -46,6 +46,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional, cast
 
+from .identity import BOOTSTRAP_CLIENT as _BOOTSTRAP_CLIENT
+from .identity import governance_holder, protected_authority
 from .models import GrantsParseError, grants_to_json, parse_grants
 from .store import MKStore
 from .tooling import GovernanceTooling, refuse_system_cluster
@@ -70,11 +72,6 @@ _ROLE_TO_COLUMN: dict[str, str] = {
 # authz-only); re-moding is never bootstrap-protected. NOT UI data --
 # visible_in_ui stays in the topology (concept ruling B).
 _GRANTS_KEY = "grants"
-
-# internal_0's protected flags: may never be stripped by the manifest.
-_BOOTSTRAP_PROTECTED = ("governance", "registry")
-_BOOTSTRAP_CLIENT = "internal_0"
-
 
 class ManifestError(ValueError):
     """Raised on a malformed manifest or a fatal (required, missing) client."""
@@ -127,6 +124,7 @@ def validate_role(client_id: str, role: object) -> None:
             raise ManifestError(
                 f"role for {client_id!r} missing boolean {key!r}"
             )
+    _validate_holder(client_id, role)
     try:
         parse_grants(json.dumps(role.get(_GRANTS_KEY)))
     except GrantsParseError as e:
@@ -135,11 +133,18 @@ def validate_role(client_id: str, role: object) -> None:
         ) from e
 
 
+def _validate_holder(client_id: str, role: Mapping[str, object]) -> None:
+    if role.get("governance") and not governance_holder(client_id):
+        raise ManifestError(f"only internal_0 may hold governance authority, got {client_id!r}")
+
+
 def refuse_system_grants(manifest: Mapping[str, object], *, operation: str) -> None:
-    """Raise ``SystemClusterRefused`` for the first role grant of a system
+    """Preflight even unvalidated role dictionaries for Governance exclusivity.
+    Raise ``SystemClusterRefused`` for the first role grant of a system
     cluster (manifest order); reads and writes nothing. A role without
     ``grants`` (an unvalidated caller dict) grants nothing."""
-    for role in cast(Mapping[str, Mapping[str, object]], manifest["roles"]).values():
+    for client_id, role in cast(Mapping[str, Mapping[str, object]], manifest["roles"]).items():
+        _validate_holder(client_id, role)
         for cluster in cast(Mapping[str, object], role.get(_GRANTS_KEY) or {}):
             refuse_system_cluster(cluster, operation=operation)
 
@@ -152,7 +157,7 @@ def role_columns(role: Mapping[str, object]) -> dict[str, bool]:
 
 def is_bootstrap_protected(client_id: str, role_key: str) -> bool:
     """True iff the manifest may never strip this role flag of this client."""
-    return client_id == _BOOTSTRAP_CLIENT and role_key in _BOOTSTRAP_PROTECTED
+    return protected_authority(client_id, _ROLE_TO_COLUMN.get(role_key, ""))
 
 
 class SlotState(Enum):

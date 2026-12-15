@@ -34,6 +34,7 @@ from os_organism.MK.governance.testing import (
     SlotActivation,
     provision_test_governance_db,
 )
+from os_organism.MK.governance.tooling import GovernanceTooling
 
 pytestmark = [
     pytest.mark.os_organism_proof("governance.session_approval_poll.oracle"),
@@ -77,7 +78,6 @@ def app_with_session_request(tmp_path):
                 slot="internal_2",
                 display_name="Spark",
                 grants={"file_access": {"read": "auto", "write": "confirmation"}},
-                governance_authorized=True,
             ),
             SlotActivation(
                 slot="external_1",
@@ -256,6 +256,20 @@ class TestOpsSessionsRequestsApprove:
         # ActiveSessionDTO shape on nested session.
         assert data["session"]["client_id"] == "external_1"
         assert "session_id" in data["session"]
+
+    def test_deactivated_requester_cannot_receive_session(self, app_with_session_request):
+        app, client = app_with_session_request
+        svc = app.state.access_service
+        GovernanceTooling(svc.mk_db_path).deactivate_client("external_1", actor="operator")
+        response = client.post(
+            "/ops/sessions/requests/approve",
+            headers={"X-Access-Client-Id": "internal_0"},
+            json={"target_client_id": "external_1"},
+        )
+        assert response.status_code == 403
+        assert response.json() == {"status": "denied", "reason": "unknown_client"}
+        assert svc.session_store.get("external_1") is None
+        assert svc.session_request_store.get("external_1") is not None
 
     def test_approve_unknown_client_returns_404(self, app_with_session_request):
         """No pending request for target_client_id → 404."""

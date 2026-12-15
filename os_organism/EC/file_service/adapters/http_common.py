@@ -15,7 +15,7 @@ from os_organism.M2.flow.surface_projection import (
     project_status_body,
 )
 from os_organism.M2.flow.wire_renderers import poll_to_wire, read_to_wire
-from os_organism.MK.governance.identity import Outcome, ResolvedFrom
+from os_organism.MK.governance.identity import Outcome, ResolvedFrom, governance_holder
 
 if TYPE_CHECKING:
     from fastapi.responses import JSONResponse
@@ -361,7 +361,7 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
             {"status": "denied", "reason": client.reason.value},
             status_code=403
         )
-    if not client.governance_authorized:
+    if not governance_holder(client_id) or not client.governance_authorized:
         return None, JSONResponse(
             {"status": "denied", "reason": "not_governance_authorized"},
             status_code=403

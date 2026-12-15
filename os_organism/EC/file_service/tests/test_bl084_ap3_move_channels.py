@@ -138,7 +138,7 @@ def _worker_projection(grants: dict) -> set[str]:
 
     client = SimpleNamespace(
         client_id="internal_2", client_type="internal", display_name="Spark",
-        workspace_root="/ws", grants=grants,
+        workspace_root="/ws", grants=grants, status="active",
     )
     # The projection reads MK's code-declared system policy from the store
     # it holds and fails closed without it (BL-194 B0-2a).

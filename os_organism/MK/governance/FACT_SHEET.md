@@ -25,11 +25,11 @@ exists. There is no fixed slot whitelist.
 
 **R3 default grants** (`models.DEFAULT_GRANTS`): `{"file_access":{"read":"session","write":"confirmation"}}`.
 
-Keep the shipped role assignment singular. Only `internal_0` holds governance and registry, only `internal_2` holds Worker when present. Manifest application warns and skips attempts to strip bootstrap governance/registry. Direct `set_authz_flag` / CLI `set-authz` checks flag names without enforcing these singleton rules. Preserve them explicitly to prevent lockout.
+Only `internal_0` may hold Governance. `identity.governance_holder`, `protected_authority` and `permitted_binding` govern assignment and admission. The setter refuses stripping its governance or registry flag. Manifest application warns and skips protected strips. Creation, manifest and topology reject other Governance holders. Worker and Registry assignments remain independently configurable for other clients.
 
 | Operation | Guard |
 |---|---|
-| Bootstrap admin `internal_0` | Refuse `clear_slot`, `set_visible`, complete creation and deactivation (`BOOTSTRAP_PROTECTED`). Preserve every existing active loopback binding. Ordinary grants remain revocable. |
+| Bootstrap admin `internal_0` | Refuse `clear_slot`, `set_visible`, complete creation and deactivation (`BOOTSTRAP_PROTECTED`). Accept only loopback IP addresses and wholly loopback networks. Preserve every existing active loopback binding. Ordinary grants remain revocable. |
 | `deactivate_client` | Soft deletion only (`status='inactive'`). Check lifecycle explicitly when reading by ID. |
 | `create_client` | Insert row and bindings atomically. `identity.check_atomic_create_invariant` requires matching prefix and kind, at least one active binding and no wrong-kind active binding. Validate values with `is_valid_binding_value`. |
 | Binding values | Internal → `ip_allowlist` (IP or strict CIDR). External → `process_anchor` (nonempty printable non-space ASCII, see `ANCHOR_RUNBOOK.md`). |
