@@ -1,4 +1,4 @@
-"""Gepetto-owned execution seam for replaceable assessment engines."""
+"""Os-owned execution seam for replaceable assessment engines."""
 
 from __future__ import annotations
 

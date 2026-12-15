@@ -1,1 +1,1 @@
-# Gepetto M2 Identity Stores Package
+# Os M2 Identity Stores Package

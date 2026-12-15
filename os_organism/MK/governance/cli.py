@@ -61,6 +61,7 @@ from os_organism.MK.governance.topology_local import (
     DEFAULT_TOPOLOGY_PATH,
     load_client_topology,
 )
+from os_organism.MK.governance.topology_plan import build_topology_plan
 from os_organism.persistence.db_registry import (
     DEFAULT_DB_REGISTRY,
     make_auto_snapshot_hook,
@@ -432,6 +433,8 @@ def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
 
     if args.check:
         topo = load_client_topology(topology_path)
+        manifest = load_manifest(manifest_path)
+        build_topology_plan(topo, manifest)
         print(f"topology source: {topo.source_path}")
         if topo.template_only:
             print(
@@ -442,7 +445,7 @@ def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
         clients = ", ".join(c.client_id for c in topo.clients) or "(none)"
         print(f"declared clients: {clients}")
         _print_grant_check(
-            load_manifest(manifest_path), db_path, reset=args.reset_grants
+            manifest, db_path, reset=args.reset_grants
         )
         return 0
 
@@ -700,7 +703,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Set one authz flag.",
         description=(
             "Set one authz flag. Short names are mapped to "
-            "DB column names internally."
+            "DB column names internally. Only internal_0 may hold governance. "
+            "Its governance and registry flags cannot be removed."
         ),
     )
     p_set_authz.add_argument("slot", help="Slot ID.")

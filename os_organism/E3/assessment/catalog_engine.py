@@ -1,7 +1,7 @@
 """Second assessment engine: a registered upstream catalog task, fully pinned.
 
 The V1 engine (`inspect_adapter`) projects one Gepetto-authored prompt into a
-single-sample Inspect task. This engine runs the opposite shape: a task Gepetto
+single-sample Inspect task. This engine runs the opposite shape: a task Os
 did not author, resolved by name out of the installed `inspect_evals` catalog,
 multi-sample, with upstream's own solver, scorer and metrics left untouched.
 
@@ -33,13 +33,13 @@ and stamps it, with the observed upstream pins, onto the task, so it reaches the
 durable log.
 
 *No second model.* Upstream tasks are written for a world where any scorer may
-reach for a grader model. Gepetto measures exactly one subject over exactly one
+reach for a grader model. Os measures exactly one subject over exactly one
 endpoint, so a task that resolves a model of its own is refused before the eval
 starts, never diagnosed afterwards from a surprising bill. `refuse_if_model_used`
 is that gate.
 
 *Upstream metrics, unreduced.* The result carries every metric upstream computed
-plus a pointer to the primary one. Gepetto does not pick a headline, recompute,
+plus a pointer to the primary one. Os does not pick a headline, recompute,
 or drop the rest; picking is a later decision and needs the full set to remain
 available.
 """
@@ -130,7 +130,7 @@ _SPEC_SCHEMA_VERSION = 3
 _HEX_PIN_LITERAL = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _DIGEST_LITERAL = re.compile(r"^sha256:[0-9a-f]{64}$")
 
-# Connection concurrency is a Gepetto-owned execution
+# Connection concurrency is an Os-owned execution
 # parameter, like `limit` and `epochs` -- not a Subject property. It used to be
 # reachable only through `AssessmentSubject.sampling_parameters`, which is the
 # wrong owner twice over: it put run control inside `subject_identity`, so two
@@ -159,11 +159,11 @@ _DIGEST_LITERAL = re.compile(r"^sha256:[0-9a-f]{64}$")
 # wall-clock.
 QUALITY_MAX_CONNECTIONS = 8
 # The wall-clock budget one generation gets, and the second execution parameter
-# Gepetto owns. It travels the same channel as the connection
+# Os owns. It travels the same channel as the connection
 # limit for the same reason: it changes how a measurement is taken, never what is
 # measured, so it belongs on the engine and never inside `subject_identity`.
 #
-# Why it has to exist at all. Gepetto never passed Inspect a request timeout, so
+# Why it has to exist at all. Os never passed Inspect a request timeout, so
 # Inspect's own default fired instead -- a 600 s HTTP deadline on the model
 # client. A generation that ran longer came back as `openai.APITimeoutError` with
 # an empty completion, and an empty completion scores as a wrong answer. That
@@ -199,7 +199,7 @@ QUALITY_MAX_CONNECTIONS = 8
 QUALITY_GENERATION_TIMEOUT_SECONDS = 18000
 # The keys the Subject may not carry, because they now have their own channel.
 # Left as a named set rather than inline strings: these are the sampling keys
-# Gepetto owns, and a third would be added here.
+# Os owns, and a third would be added here.
 _ENGINE_OWNED_SAMPLING_KEYS = frozenset({"max_connections", "timeout"})
 # `Model` as a whole word, so `ModelOutput`, `ModelRole` and `ModelUsage` -- all
 # legitimate in a clean task -- do not read as a grader model.
@@ -1127,7 +1127,7 @@ def _walk_for_model_use(
 def refuse_if_model_used(task: Task) -> None:
     """Refuse a catalog task that would reach for a model of its own.
 
-    Gepetto measures one subject over one endpoint. An upstream task that grades
+    Os measures one subject over one endpoint. An upstream task that grades
     with a second model, or that binds a model into its own definition, produces
     numbers about two models and a bill for both. The walk is transitive because
     the usual shape is indirect: a cascade scorer holding a graded scorer holding
@@ -1168,7 +1168,7 @@ def refuse_if_model_used(task: Task) -> None:
 
 
 def _refuse_engine_owned_sampling(subject: AssessmentSubject) -> None:
-    """Refuse a Subject that carries a Gepetto-owned execution parameter.
+    """Refuse a Subject that carries an Os-owned execution parameter.
 
     `sampling_parameters` is inside `subject_identity`, so a connection limit
     declared there makes two runs of one Subject at two concurrencies look like
@@ -1188,7 +1188,7 @@ def _refuse_engine_owned_sampling(subject: AssessmentSubject) -> None:
     if owned:
         raise ContractError(
             f"subject.sampling_parameters declares {owned!r}, which is a "
-            "Gepetto-owned execution parameter and not a Subject property; pass "
+            "Os-owned execution parameter and not a Subject property; pass "
             "it to CatalogExecutionEngine(max_connections=..., "
             "generation_timeout_seconds=...) instead so it stays out of "
             "subject_identity"
@@ -1198,7 +1198,7 @@ def _refuse_engine_owned_sampling(subject: AssessmentSubject) -> None:
 def catalog_assessment_task(
     spec: CatalogTaskSpec, *, dimension: str
 ) -> AssessmentTask:
-    """The Gepetto task contract for one catalog spec, carrying its fingerprint."""
+    """The Os task contract for one catalog spec, carrying its fingerprint."""
     if not isinstance(spec, CatalogTaskSpec):
         raise ContractError("catalog_assessment_task expects a CatalogTaskSpec")
     _text(dimension, field="dimension")
@@ -1605,7 +1605,7 @@ class CatalogExecutionEngine:
         log: Any,
         log_path: Path,
     ) -> AssessmentResult:
-        """Map one persisted multi-sample catalog log into the Gepetto contract."""
+        """Map one persisted multi-sample catalog log into the Os contract."""
         eval_spec = getattr(log, "eval", None)
         stats = getattr(log, "stats", None)
         if eval_spec is None or stats is None:
@@ -1669,7 +1669,7 @@ class CatalogExecutionEngine:
             "spec_fingerprint": spec.fingerprint(),
             "log_identity": log_identity,
             "catalog_spec": spec.to_dict(),
-            # The Gepetto-owned run control, in one place, so a recovered result
+            # The Os-owned run control, in one place, so a recovered result
             # still says how the run was driven. `max_connections` is recorded but
             # not in any identity: it changes how fast the measurement was taken,
             # never what was measured.
@@ -1746,7 +1746,7 @@ def _upstream_metrics(results: Any) -> dict[str, Any]:
 def _primary_metric_pointer(results: Any) -> dict[str, Any] | None:
     """Where the primary metric lives, not what it is.
 
-    Gepetto does not choose a headline; it records the one upstream declared so
+    Os does not choose a headline; it records the one upstream declared so
     a later consumer can dereference it and still see the full set beside it.
     """
     headline = getattr(results, "headline", None)

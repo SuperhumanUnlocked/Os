@@ -70,7 +70,7 @@ class TestPaneScript:
         assert "[pane]" not in pane_script(launch())
 
     def test_the_pane_holds_open_after_the_service_exits(self):
-        # Pane stays visible for diagnosis. Lifecycle stop is gepetto stop.
+        # Pane stays visible for diagnosis. Lifecycle stop is os stop.
         script = pane_script(launch())
         assert "Start-Sleep" in script
         assert "stays open for diagnosis" in script

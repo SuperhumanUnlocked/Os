@@ -11,7 +11,7 @@ from typing import Any
 from .contracts import AssessmentTask, ContractError, canonical_json
 
 # V2 is not private-only: it admits four registered `inspect_evals` catalog
-# tasks beside the six Gepetto tasks, each frozen to a measured dataset digest,
+# tasks beside the six Os tasks, each frozen to a measured dataset digest,
 # and every entry declares the output mode its oracle reads. Both are
 # identity-bearing, so the version is a major step: no V1 record binds to a V2
 # inventory.
@@ -28,7 +28,7 @@ V1_DIMENSIONS = frozenset(
 
 
 class TaskClassification(StrEnum):
-    """Whether an admitted task is external-standardized or Gepetto-private."""
+    """Whether an admitted task is external-standardized or Os-private."""
 
     STANDARDIZED = "standardized"
     PRIVATE = "private"
@@ -153,7 +153,7 @@ class V1TaskInventory:
         """Whether any admitted task is an external catalog task.
 
         Derived, not declared. It was hard-coded `False` while every entry was
-        Gepetto-private; a hard-coded answer to a question the entries already
+        Os-private; a hard-coded answer to a question the entries already
         answer is a place for the two to disagree, and V2 is exactly the release
         where they would have.
         """
@@ -482,7 +482,7 @@ def catalog_portfolio_entries() -> tuple[TaskInventoryEntry, ...]:
 
 
 def private_task_entries() -> tuple[TaskInventoryEntry, ...]:
-    """The six immutable Gepetto-private entries. An ACCESSOR, not an inventory.
+    """The six immutable Os-private entries. An ACCESSOR, not an inventory.
 
     There is no `v1_task_inventory()`. It would return a second `V1TaskInventory`
     with its own identity and version, sitting beside `v2_task_inventory()` --
@@ -704,7 +704,7 @@ def private_task_entries() -> tuple[TaskInventoryEntry, ...]:
 
 
 def v2_task_inventory() -> V1TaskInventory:
-    """THE inventory: six Gepetto-private tasks plus the four frozen catalog ones.
+    """THE inventory: six Os-private tasks plus the four frozen catalog ones.
 
     The only inventory authority in the package. The run pipeline iterates it
     and dispatches per entry on `classification`, so the matrix does not have to

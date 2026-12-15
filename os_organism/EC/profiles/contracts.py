@@ -187,7 +187,7 @@ class ClientSyncStatus(str, Enum):
                          row is the right one. A row staged by `add-instance`
                          and not yet finished is in this state by
                          construction, and as REFUSED it made the next
-                         `gepetto start` of the whole MainHost exit 3 and
+                         MainHost start exit 3 and
                          spawn nothing. Nothing has been
                          generated and nothing was ever deployed, so no
                          device can diverge while it stands. It degrades for

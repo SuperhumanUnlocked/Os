@@ -385,12 +385,23 @@ class TestClientSetAuthz(_BootstrapCliBase):
         ],
     )
     def test_short_names_map_to_columns(self, invoke, store, short, column):
+        slot = "internal_0" if short == "governance" else "external_1"
         rc, _, _ = invoke(
-            ["client", "set-authz", "external_1", short, "on"]
+            ["client", "set-authz", slot, short, "on"]
         )
         assert rc == 0
-        client = store.get_client("external_1")
+        client = store.get_client(slot)
         assert getattr(client, column) is True
+
+    @pytest.mark.parametrize("slot,flag,value", [
+        ("internal_0", "governance", "off"), ("internal_0", "registry", "off"),
+        ("internal_2", "governance", "on"),
+    ])
+    def test_forbidden_assignment(self, invoke, store, slot, flag, value):
+        before = store.get_client(slot)
+        rc, _, _ = invoke(["client", "set-authz", slot, flag, value])
+        assert rc != 0
+        assert store.get_client(slot) == before
 
     def test_off_clears_flag(self, invoke, store, tooling):
         tooling.set_authz_flag(

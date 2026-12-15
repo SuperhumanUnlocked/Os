@@ -1,5 +1,5 @@
 """
-Gepetto Persistence Framework.
+Os Persistence Framework.
 
 Scope: system databases only (see Charter KR-18). Not used for
 knowledge databases.

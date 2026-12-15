@@ -12,6 +12,7 @@ from os_organism.EC.workerbee.result_envelope import (
     Termination,
     WorkerResult,
 )
+from os_organism.persistence.state_root import release_label
 
 
 def _run_payload(
@@ -230,3 +231,12 @@ class TestBootstrapDefaults:
         domain_req = call_args.kwargs.get("request") or call_args[0][0]
         assert domain_req.bootstrap.system_prompt == "You are a custom worker."
         assert domain_req.bootstrap.pre_task_context == "Read-only access to Gepetto repo."
+
+
+class TestServedVersion:
+    """F205-48: OpenAPI `info.version` is the own-release label, not a literal."""
+
+    def test_openapi_version_is_the_own_release_label(self, client):
+        served = client.get("/openapi.json").json()["info"]["version"]
+        assert served == app.version == release_label()
+        assert served == "development"  # this suite runs from a proven checkout

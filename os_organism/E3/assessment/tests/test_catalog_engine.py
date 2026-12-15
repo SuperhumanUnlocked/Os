@@ -70,7 +70,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 # recovery cannot find. Its execution trace (`events`) and the de-duplicated blob
 # store behind it (`attachments`) are stripped -- more than half the bytes, and
 # nothing the mapping reads. Everything else is verbatim. The unstripped original
-# is kept under D:\Gepetto_Local\BL-134.
+# is not part of this repository.
 RECORDED_LOG = FIXTURES / "2026-09-11T20-06-58-00-00_gpqa-diamond_YwkDsPeFto9YajwwTwzaYJ.json"
 
 GPQA = "inspect_evals/gpqa_diamond"
@@ -777,7 +777,7 @@ def test_construct_observes_the_installation_instead_of_refusing_it(monkeypatch)
 
 
 # --------------------------------------------------------------------------
-# the Gepetto task contract
+# the Os task contract
 # --------------------------------------------------------------------------
 
 
@@ -939,13 +939,13 @@ def test_a_v1_schema_log_is_not_recoverable_by_the_current_engine(
 
 @pytest.fixture
 def restamped(tmp_path, recorded_log, recorded_subject):
-    """The recorded upstream log under a current-schema Gepetto identity.
+    """The recorded upstream log under a current-schema Os identity.
 
     The committed fixture stays byte-verbatim on disk; this writes a working copy
     whose identity block is re-stamped for a current spec, because a V1 payload
     cannot be carried forward (see the two tests above).
 
-    Only the Gepetto identity block moves -- the task and the spec fingerprint.
+    Only the Os identity block moves -- the task and the spec fingerprint.
     The subject is the one the probe recorded, and every byte the mapping actually
     reads (`eval`, `plan`, `results`, `stats`, `samples`) is the real
     multi-sample upstream log. That is what the mapping tests prove and it is a
@@ -979,7 +979,7 @@ def recovered(tmp_path, restamped, recorded_subject):
 
 
 def test_recovery_maps_every_upstream_metric(recovered, recorded_log, restamped):
-    """All of them, unrenamed: Gepetto does not get to choose a subset."""
+    """All of them, unrenamed: Os does not get to choose a subset."""
     mapped = recovered.result.observation["metrics"]
     for score in recorded_log.results.scores:
         assert score.name in mapped
@@ -1065,7 +1065,7 @@ def test_recovery_provenance_names_the_engine_and_binds_the_log(
         "inspect_ai": importlib_metadata.version("inspect-ai"),
         "inspect_evals": importlib_metadata.version("inspect-evals"),
     }
-    # Gepetto-owned run control travels on the result, in one place, so a
+    # Os-owned run control travels on the result, in one place, so a
     # recovered run still says how it was driven.
     assert provenance["execution_parameters"] == {
         "epochs": value.epochs,
@@ -1145,7 +1145,7 @@ def test_a_runtime_that_cannot_be_a_service_token_is_still_refused(runtime):
 
 
 # --------------------------------------------------------------------------
-# the connection limit: a Gepetto-owned execution parameter with its own channel
+# the connection limit: an Os-owned execution parameter with its own channel
 #
 # It used to be reachable only through `AssessmentSubject.sampling_parameters`,
 # which put run control inside `subject_identity`. The channel is now the engine,
@@ -1242,7 +1242,7 @@ def test_a_subject_may_not_declare_the_connection_limit(
             owned_key: owned_value,
         }
     )
-    with pytest.raises(ContractError, match="Gepetto-owned execution parameter"):
+    with pytest.raises(ContractError, match="Os-owned execution parameter"):
         engine.execute(
             subject=polluted,
             task=catalog_assessment_task(value, dimension="capability_quality"),
@@ -1279,9 +1279,9 @@ def test_the_connection_limit_reaches_the_model_configuration(monkeypatch, tmp_p
 
 
 # --------------------------------------------------------------------------
-# the generation budget: the second Gepetto-owned execution parameter
+# the generation budget: the second Os-owned execution parameter
 #
-# Gepetto passed Inspect no request timeout, so Inspect's own 600 s client
+# Os passed Inspect no request timeout, so Inspect's own 600 s client
 # default fired and returned an empty completion -- which scores as a wrong
 # answer, charging a slower build quality points for being slow. The budget has
 # its own channel now, on the same terms as the connection limit.

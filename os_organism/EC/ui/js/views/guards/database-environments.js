@@ -15,7 +15,7 @@
 // is not OBSERVED shows its state in words, no figures, and is never counted
 // as conforming or as zero deviations; its rows (NOT_CURRENT, PAUSED) read
 // Not current and are not counted. An Observer that does not serve
-// /databases leaves the page on the own environment from /current.
+// /databases can still supply independent own evidence via /current.
 
 import { DATABASE_GUARD, configuredEnvironments, countRows, envLabel, isIssue } from './guards-model.js';
 import {
@@ -107,8 +107,8 @@ function servedDocument(databases) {
  * error: the own environment from /current meanwhile).
  */
 export function databasesStatus(data) {
-  if (servedDocument(data && data.databases)) return 'served';
-  const error = data && data.errors && data.errors.databases;
+  const error = data?.errors?.databases;
+  if (!error && servedDocument(data?.databases)) return 'served';
   return error && error.status === 404 ? 'not_served' : 'unread';
 }
 
@@ -172,29 +172,41 @@ function ownFromCurrent(data) {
   };
 }
 
-/**
- * One entry per configured environment (`/health.roots`, in the Dependency
- * page's order) from `/databases`; without it, the own environment from
- * /current only. `notReported`: the Observer does not serve /databases.
- */
+// A local read failure does not change the last state reported by the source.
+function retained(entry, readFailure) {
+  return { ...entry, readFailure, conformity: null };
+}
+
+function countable(entry) {
+  return !entry.readFailure && entry.state === 'OBSERVED';
+}
+
 export function environmentEntries(data) {
-  const roots = configuredEnvironments(data && data.health && data.health.roots);
+  const roots = configuredEnvironments(data?.health?.roots);
   const status = databasesStatus(data);
-  if (status === 'served') {
-    const doc = data.databases;
-    const own = (doc.environments.find((e) => e.source === 'own') || {}).environment || null;
-    const entries = roots
-      .map((env) => doc.environments.find((e) => e && e.environment === env))
-      .filter(Boolean)
-      .map((raw) => entryFromServed(raw, own));
-    return { entries, notReported: false, status };
+  const raw = servedDocument(data?.databases)?.environments || [];
+  const own = raw.find((e) => e?.source === 'own')?.environment;
+  const entries = roots
+    .map((env) => raw.find((e) => e?.environment === env))
+    .filter(Boolean)
+    .map((e) => entryFromServed(e, own));
+  if (status === 'served') return { entries, notReported: false, status };
+
+  const notReported = status === 'not_served';
+  const failure = notReported ? '/databases unavailable (404)' : '/databases read failed';
+  let history = entries.map((e) => retained(e, failure));
+  const fallback = data?.current && ownFromCurrent(data);
+  if (fallback) {
+    // Prefer independent own evidence, never two copies or two sets of controls.
+    const prior = ownEntry(history);
+    if (!prior?.subject || (!data.errors?.current && fallback.subject)) {
+      const local = data.errors?.current ? retained(fallback, '/current read failed') : fallback;
+      history = history.filter((e) => !e.own && e.env !== local.env);
+      history.push(local);
+      history.sort((a, b) => roots.indexOf(a.env) - roots.indexOf(b.env));
+    }
   }
-  const own = data && data.current ? ownFromCurrent(data) : null;
-  return {
-    entries: own ? [own] : [],
-    notReported: status === 'not_served',
-    status,
-  };
+  return { entries: history, notReported, status };
 }
 
 /** The own environment's entry, or null. */
@@ -203,15 +215,14 @@ export function ownEntry(entries) {
 }
 
 /**
- * The rows of every environment that has a subject. OBSERVED rows are
- * counted and keep their own status; rows of a NOT_CURRENT or PAUSED
- * environment read Not current (never As declared) and are not counted.
+ * Freeze retained rows just like NOT_CURRENT and PAUSED without changing
+ * source freshness. Source-stale issues in a usable OBSERVED answer still count.
  */
 export function environmentRows(entries, now) {
   const out = [];
   for (const entry of entries || []) {
     if (!entry.subject) continue;
-    const counted = entry.state === 'OBSERVED';
+    const counted = countable(entry);
     for (const row of subjectRows({ ...entry.subject, physical_id: entry.env }, now)) {
       const frozen = !counted;
       out.push({
@@ -284,13 +295,15 @@ export function environmentLines(entries, rows, batch, schedule, formatTime) {
     if (own) {
       const queued = [...((batch && batch.queued) || []), ...((batch && batch.waiting) || [])]
         .some((e) => e.guard === DATABASE_GUARD && e.physical_id === entry.env);
-      base.busy = queued || Boolean(subject && (subject.activity === 'QUEUED' || subject.activity === 'RUNNING'));
+      base.busy = queued || Boolean(!entry.readFailure && subject && (subject.activity === 'QUEUED' || subject.activity === 'RUNNING'));
       const schedEntry = schedule && Array.isArray(schedule.entries) ? databaseScheduleEntry(schedule) : undefined;
       base.nextScan = schedEntry ? (schedEntry.next_due || null) : null;
       base.cadence = schedEntry === undefined ? null : (schedEntry ? schedEntry.cadence : 'No');
     }
-    if (entry.state !== 'OBSERVED') {
-      const words = stateWords(entry, formatTime);
+    if (!countable(entry)) {
+      const words = entry.readFailure ? {
+        word: 'Last known', badge: 'stale', text: retrievalNote(entry),
+      } : stateWords(entry, formatTime);
       return { ...base, state: 'AVAILABILITY', stateText: words.word, collected: false, availability: words };
     }
     const counts = countedFigures(rows, [entry.env]);
@@ -311,19 +324,28 @@ export function environmentLines(entries, rows, batch, schedule, formatTime) {
   });
 }
 
+function retrievalNote(entry) {
+  return `${entry.readFailure}. Last reported state was ${stateWords(entry).word}. Last-known evidence is not counted.`;
+}
+
 /** The source facts of a selected row's environment, for the detail. */
 export function sourceSection(entry, formatTime) {
   const t = (iso) => (iso ? formatTime(iso) : '–');
   const facts = [
     ['Environment', entry.label],
     ['Observed by', entry.own ? `this Observer (${entry.instance || '–'})` : `the ${entry.instance || 'unknown'} Observer`],
-    ['Environment state', stateWords(entry, formatTime).word],
+    [entry.readFailure ? 'Last reported environment state' : 'Environment state', stateWords(entry, formatTime).word],
     ['Committed', t(entry.committedAt)],
   ];
   if (!entry.own) {
     facts.push(['Received', t(entry.receivedAt)], ['Checked', t(entry.checkedAt)]);
   }
-  const notes = entry.state === 'OBSERVED' ? [] : [{ status: stateWords(entry).badge === 'degraded' ? 'degraded' : 'stale',
-    text: stateWords(entry, formatTime).text }];
+  const notes = [];
+  if (entry.readFailure) {
+    notes.push({ status: 'stale', text: retrievalNote(entry) });
+  } else if (entry.state !== 'OBSERVED') {
+    const words = stateWords(entry, formatTime);
+    notes.push({ status: words.badge === 'degraded' ? 'degraded' : 'stale', text: words.text });
+  }
   return { id: 'source', title: 'Source', facts, items: [], notes };
 }

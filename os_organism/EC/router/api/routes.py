@@ -1,14 +1,12 @@
 """Router routes for engines, cached health and independent own-code identity."""
 
-import unicodedata
-
 from fastapi import APIRouter, Response
 
-from os_organism.persistence.state_root import (
-    ReleaseManifestError,
-    dev_checkout_refusal,
-    release_identity,
-)
+from os_organism.persistence.state_root import own_release, release_label
+
+# ``release_label`` is re-exported for ``service.py`` (OpenAPI ``info.version``
+# and the root body), so the Router keeps its one persistence edge (this module).
+__all__ = ["router", "release_label"]
 
 from ..dtos.ui import EngineInfo, ModelsResponse
 from .models import HealthResponse, OsReleaseResponse
@@ -24,21 +22,8 @@ def get_os_release(response: Response) -> OsReleaseResponse:
     failures are unknown, while programming defects remain visible as failures.
     """
     response.headers["Cache-Control"] = "no-store"
-    unknown = OsReleaseResponse(kind="unknown", tag=None, rehearsal=None)
-    try:
-        identity = release_identity()
-        if identity is None:
-            if dev_checkout_refusal() is None:
-                return OsReleaseResponse(kind="development", tag=None, rehearsal=None)
-            return unknown
-    except (ReleaseManifestError, OSError):
-        return unknown
-    tag = identity.tag
-    if not tag.strip() or len(tag) > 128 or any(
-        unicodedata.category(char) in {"Cc", "Cf"} for char in tag
-    ):
-        return unknown
-    return OsReleaseResponse(kind="release", tag=tag, rehearsal=identity.rehearsal)
+    own = own_release()
+    return OsReleaseResponse(kind=own.kind, tag=own.tag, rehearsal=own.rehearsal)
 
 
 @router.get("/models", response_model=ModelsResponse)

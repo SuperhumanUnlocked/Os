@@ -698,7 +698,7 @@ function Write-StateBlock {
             Write-Host '    option B   the way back to the outgoing release:'
             Write-WayBack $actions -Stop
         }
-        Write-Host "    runbook    $(Join-Path $tools 'README.md')   (release: the way back; nothing is retried automatically)"
+        Write-Host "    runbook    $(Join-Path $tools 'README.md')   (The way back; nothing is retried automatically)"
     } else {
         $resume = "pwsh -NoProfile -File `"$(Join-Path $tools 'activate.ps1')`" -Resume $root"
         Write-Host "    journal    $(if ($journal) { "$($journal.op) -> $($journal.target) at step $($journal.step)" } else { '(none)' })"

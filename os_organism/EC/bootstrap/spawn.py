@@ -1,7 +1,7 @@
 """Pane spawn (P2 preserved, AC5 satisfied).
 
 The pane is the operator's diagnosis surface. MainHost lifecycle stop is
-`gepetto stop`, not window-close. Services still start in visible Windows
+`os stop`, not window-close. Services still start in visible Windows
 Terminal panes. What changes against the legacy launcher is everything around that:
 
   * **No shell in the middle.** The legacy path built one `cmd /c wt.exe ... ;
@@ -54,7 +54,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # Window identity (F162-29): `os-organism-` + 12 hex of sha256(normalised instance
 # root). 48 bits keep two instance roots on one host apart; the prefix makes a
-# Gepetto window recognisable among the operator's own.
+# window of this organism recognisable among the operator's own.
 WINDOW_PREFIX = "os-organism-"
 WINDOW_DIGEST_CHARS = 12
 # `wt -w` targets that are positions, not names: an integer window id (0 = the

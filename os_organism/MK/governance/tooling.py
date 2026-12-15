@@ -19,7 +19,6 @@ threads.
 """
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 from collections.abc import Mapping
@@ -30,13 +29,20 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence, cast
 
 from .identity import (
+    BOOTSTRAP_CLIENT as _BOOTSTRAP_SLOT,
+)
+from .identity import (
     BindingKind,
     BindingSpec,
     ClientKind,
     IdentityFailure,
     LifecycleStatus,
     check_atomic_create_invariant,
+    governance_holder,
+    is_loopback_binding,
     is_valid_binding_value,
+    permitted_binding,
+    protected_authority,
     validate_client_id_format,
 )
 from .models import (
@@ -154,10 +160,6 @@ def refuse_system_cluster(cluster: object, *, operation: str) -> None:
     if is_system_cluster(cluster):
         raise SystemClusterRefused(cast(str, cluster), operation=operation)
 
-
-# The Bootstrap-Admin slot: never created, cleared, deactivated or made visible
-# by the tooling (``clear_slot``, ``deactivate_client``, ``set_visible``).
-_BOOTSTRAP_SLOT = "internal_0"
 
 _TEXT_FIELDS = ("display_name", "description", "workspace_root")
 
@@ -289,7 +291,8 @@ def judge_client(store: MKStore, client_id: str, role: object) -> ClientVerdict:
         except ValueError:
             findings.append(ClientFinding(f"bindings[{index}]", "unknown kind or status"))
             continue
-        if not is_valid_binding_value(spec.binding_kind, spec.binding_value):
+        if not (is_valid_binding_value(spec.binding_kind, spec.binding_value)
+                and permitted_binding(client_id, spec.binding_kind, spec.binding_value)):
             findings.append(ClientFinding(f"bindings[{index}].binding_value",
                                           f"invalid for {spec.binding_kind.value}"))
         specs.append(spec)
@@ -344,23 +347,6 @@ def _is_blank(value: Optional[str]) -> bool:
     is a value, an empty or whitespace-only string is refused (ambiguous
     between "unset" and "typo")."""
     return value is not None and not value.strip()
-
-
-def _is_loopback_binding_value(binding_value: str) -> bool:
-    """True iff ``binding_value`` is a loopback IP or a loopback network.
-
-    Guards the ``internal_0`` bootstrap slot: its loopback binding (127.0.0.1
-    / ::1) is the operator's own path into governance and must survive any
-    binding replacement (self-lockout guard, mirrors ``deactivate_client``'s
-    ``internal_0`` protection). CIDR values are matched non-strictly so a host
-    address written as ``127.0.0.1/32`` is still recognised as loopback.
-    """
-    try:
-        if "/" in binding_value:
-            return ipaddress.ip_network(binding_value, strict=False).is_loopback
-        return ipaddress.ip_address(binding_value).is_loopback
-    except ValueError:
-        return False
 
 
 class GovernanceTooling:
@@ -648,7 +634,7 @@ class GovernanceTooling:
         *,
         actor: str,
     ) -> None:
-        """Set one of the four authorisation flags on a slot.
+        """Set one of the three authorisation flags on a slot.
 
         ``flag`` must be a member of ``_AUTHZ_FLAGS``. The whitelist
         exists because sqlite3 cannot parameterise column identifiers;
@@ -662,6 +648,13 @@ class GovernanceTooling:
                 f"must be one of {sorted(_AUTHZ_FLAGS)}"
             )
         self._require_existing_client(slot)
+        if (not value and protected_authority(slot, flag)) or (
+            value and flag == "governance_authorized" and not governance_holder(slot)
+        ):
+            raise TopologyError(
+                f"bootstrap-protected authority: {slot} {flag}",
+                failure=IdentityFailure.BOOTSTRAP_PROTECTED,
+            )
         # flag is whitelisted → safe to interpolate into the SQL text.
         sql = (
             f"UPDATE clients SET {flag} = ?, "
@@ -757,6 +750,9 @@ class GovernanceTooling:
                     f"invalid binding_value {b.binding_value!r} for "
                     f"{b.binding_kind.value}"
                 )
+
+        if governance_holder(client_id):
+            raise TopologyError("internal_0 is seed-only", failure=IdentityFailure.BOOTSTRAP_PROTECTED)
 
         # Structural invariant (invariant-in-store, not the CLI).
         failure = check_atomic_create_invariant(client_id, client_kind, bindings)
@@ -924,7 +920,7 @@ class GovernanceTooling:
              client must not be left with zero bindings (it would be unreachable).
           3. every ``binding_value`` valid per the identity contract
              (``is_valid_binding_value``; CIDR ``strict=True`` inside).
-          4. ``internal_0`` loopback guard: refuse if the call would drop an
+          4. ``internal_0`` accepts only loopback IPs or networks. Never drop an
              existing active loopback binding of the bootstrap slot.
 
         NOTE (flagged for Mirko): this writer does
@@ -963,6 +959,11 @@ class GovernanceTooling:
                     f"{b.binding_kind.value}"
                 )
 
+        if any(not permitted_binding(client_id, b.binding_kind, b.binding_value) for b in bindings):
+            raise TopologyError(
+                "internal_0 requires loopback IP bindings", failure=IdentityFailure.BOOTSTRAP_PROTECTED
+            )
+
         # 4. internal_0 loopback is unremovable (self-lockout guard). Every
         #    existing active loopback binding must reappear in the new set.
         if client_id == "internal_0":
@@ -972,7 +973,7 @@ class GovernanceTooling:
             for kind, value in self._active_bindings(client_id):
                 if (
                     kind == BindingKind.IP_ALLOWLIST.value
-                    and _is_loopback_binding_value(value)
+                    and is_loopback_binding(value)
                     and (kind, value) not in new_pairs
                 ):
                     raise TopologyError(

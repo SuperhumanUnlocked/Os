@@ -1,283 +1,184 @@
-# Test Justification Report - Fact Sheet
+# Epoptis Test Justification Report — Fact Sheet
 
-**Component:** os_organism.Epoptis.test_justification
-**Status:** Pilot
+**Component:** `os_organism.Epoptis.test_justification`
+**Purpose:** Pilot diagnostic for Product test modules. Evidence and syntax signals confer no gate result, recommendation or test admission.
+**Fact Sheet Version:** v2.0.0
+**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`
+**Last Updated:** 2026-12-14
+**Maintainer:** PM2 (BL-205 review stream)
+**Status:** Draft
 
-Observation only. It states facts about each product test module and never a verdict, a recommendation or a gate result. It runs no gate and imports nothing outside the standard library and this package; the development tooling is read, if at all, as plain JSON data.
-
----
+Use the project test strategy for admission. This report and human dispositions are optional. Imports stay within stdlib and this package. Read development tooling inputs as JSON only.
 
 ## Interface
 
-| Entrypoint | Use |
-|---|---|
-| `python -m os_organism.Epoptis.test_justification.report` | Run from the lane root with the root `.venv` interpreter (`os_organism` is not installed in the venv). |
+Run from the lane root with the root `.venv` interpreter (`os_organism` is not installed in the venv):
 
 ```powershell
-cd <LaneRoot>
+Set-Location D:\Os\Dev_Lane1
 .\.venv\Scripts\python.exe -B -m os_organism.Epoptis.test_justification.report --print-md
 ```
 
-### CLI Flags
 | Flag | Default | Effect |
 |---|---|---|
-| `--product-root` | derived from module location | Observed worktree |
-| `--product-python` | `<root>\.venv\Scripts\python.exe` | Root-world interpreter for collection; the assessment world uses `<root>\os_organism\E3\assessment\.venv` |
-| `--reports-dir` | `os_organism/Epoptis/dependency_reporting/reports/test_justification/` (`latest.*` gitignored with the Dependency Report's `reports/`; `snapshots/` versioned) | Output directory. Refused inside a release root, and inside the product worktree unless `latest.json` there is git-ignored |
-| `--run-archive` | `<git common dir>\gepetto-run-archive` | Run records to read cost and frequency from |
+| `--product-root` | three levels above the module (the lane root) | Observed worktree |
+| `--product-python` | `<root>\.venv\Scripts\python.exe` | Root-world collection interpreter; the assessment world always uses `<root>\os_organism\E3\assessment\.venv\Scripts\python.exe` |
+| `--reports-dir` | `os_organism/Epoptis/dependency_reporting/reports/test_justification/` | Output directory (see write rules) |
+| `--run-archive` | `<git common dir>\gepetto-run-archive` | Run records for cost and frequency |
 | `--no-archive` | off | Cost and frequency become UNKNOWN |
-| `--no-collect` | off | No pytest child; cases become UNKNOWN; rows come from `test_*.py` in test trees |
+| `--no-collect` | off | No pytest child; cases UNKNOWN; rows from `test_*.py` in test trees |
 | `--collect-timeout` | 900 s | Per world |
 | `--cohort MODULE` | none, repeatable | Adds a `cohort` total over the named modules |
 | `--print-md` | off | Also print the markdown view |
 
-### Exit Codes
-| Code | Meaning |
+| Exit | Meaning |
 |---|---|
 | 0 | Report written |
-| 2 | A git read failed; nothing written |
-| 3 | The worktree (HEAD or `git status --porcelain`) differed after observation; nothing written |
+| 2 | A git read failed (`ObservationError`), or a usage error (argparse); nothing written |
+| 3 | The worktree (HEAD or `git status --porcelain --untracked-files=all`) differed after observation; nothing written |
 | 4 | Reports directory refused; nothing ran |
 
----
+## Write rules and invariants
+
+- **Reports directory refusal (exit 4, checked before anything runs):** refused if it or any ancestor holds `release.json` (inside a release root), or if it lies inside the product worktree and `<dir>/latest.json` is not git-ignored (`git check-ignore --no-index`).
+- **Unchanged-worktree check (exit 3):** collection imports the product test modules (run with `-B -p no:cacheprovider` from the product root); HEAD and porcelain status are compared before and after, and any difference writes nothing.
+- **Write order:** the snapshot, `latest.json` and `latest.md` are written only after that check passed, each atomically (temp file in the same directory, then `os.replace`).
+- No file under the product worktree is written except the reports directory; there `snapshots/` is the one versioned output (one new file per run). `latest.*` are ignored by `.gitignore` (`…/reports/test_justification/*`).
+- No gate, plan or development-tooling code is executed or imported.
+- A missing observation is UNKNOWN with a reason, never zero.
 
 ## Output
-
-Each file is written atomically (temp file in the same directory, then rename).
 
 | File | Role |
 |---|---|
 | `latest.json` | Complete record, schema `gepetto-test-justification-v2`; replaced per run, not versioned |
-| `latest.md` | Lossy view; carries absolute `generated_at`; replaced per run, not versioned |
+| `latest.md` | Lossy view (German headings); replaced per run, not versioned |
 | `snapshots/<YYYYMMDD-HHMM>-<product-sha12>-<devinfra-rev12>.json` | One new file per run, **versioned**; schema `gepetto-test-justification-snapshot-v1` (`history.py`) |
 
-Top-level blocks: `source` (root, HEAD, branch, dirty entries before/after, `worktree_unchanged`), `provenance` (tag legend), `inputs` (tracked file count, import map path, per-world collection argv/exit/seconds/nodes), `rows` (one per tracked test module), `look_first` (the top 20 by Hinweis), `worlds` and `owners` (summaries), `system`, `coverage` (UNKNOWN counts per column, unclassifiable files, collection and archive state, and `disposition`: the file read, its `unknown` reason when unreadable, its module count and the `unmatched` paths it names that are no test module of the tree), optional `cohort`, `run.duration_seconds`.
+Schema strings are persisted identities: do not rename.
 
-### `latest.md` layout
+Use `latest.json` for full rows, aggregates, provenance, source and collection identities, coverage gaps, `look_first`, history and optional cohort.
 
-The md shows only what stands out; the full per-module, per-world and per-owner tables and `look_first` are in `latest.json` alone, and the md header says so. Sections, in order:
-
-1. Header and **System** table (with the archive line).
-2. **Auffälligkeiten**: one short table per signal; a signal with no row is left out, and a cut table ends with "… und N weitere".
-   - Unerreichte Produktionsdateien: every file, with its code lines and owner folder.
-   - Gegenstand ≠ Produktcode: modules whose subject is anything but `Produktcode` (UNKNOWN included), by cases.
-   - Top modules by cases.
-   - Both tables also carry the disposition columns `S` (severity), `L` (likelihood) and `Real catch` (`✓ n` = n named faults shown detected); `·` = not recorded. They are columns only: no table ranks or selects by them.
-   - Top modules by execution seconds, only modules with a known cost.
-   - Comment/code above `COMMENT_RATIO_FACTOR` × the system ratio: test modules, and production per owner folder (`latest.json` has no per-file production lines).
-   - Verdachtshinweise: modules with any never-fail, duplicate or example-series hint, one column each, by cases.
-   - Test/Code per world: the highest and lowest `WORLD_ENDS`, worlds with at least `WORLD_MIN_CASES` cases.
-3. **Veränderung seit dem letzten Schnappschuss**: the System row and only the scopes with a change (a Δ other than 0, or a value known on one side only).
-4. **UNKNOWN** summary, then **Cohort** when `--cohort` was given.
-
-Sizes and thresholds are named constants at the top of `render.py`: `TOP_N` (10 rows per table), `WORLD_ENDS` (5), `WORLD_MIN_CASES` (20), `COMMENT_RATIO_FACTOR` (2). Ties sort by path.
-
-Every fact is `{"provenance": TAG, "value": ...}`. `value: null` always carries `unknown: <reason>`; the one exception is `disposition`, which is empty by design until a human records one.
-
-**Disposition file.** `os_organism/Epoptis/test_justification/disposition.json` (versioned, human-maintained, read from the observed tree), schema `gepetto-test-justification-disposition-v1`: `modules` maps a test module path to `severity` and `likelihood` (`H`, `M`, `L` or null) and `real_catch` (a list of `{fault, test}`: a named fault the module has been shown to detect, i.e. a production mutation and the test that went red; empty allowed). The reporter computes none of it. A module the file does not name gets null with `unknown: no disposition`; a missing or unreadable file gives every module null with that reason; an invalid value is null with its reason; a path that is no test module of the tree is listed in `coverage.disposition.unmatched`.
+Every fact is `{"provenance": TAG, "value": ...}`; `value: null` always carries `unknown: <reason>`, except `disposition`, which is empty by design.
 
 | Tag | Meaning |
 |---|---|
 | OBSERVED | Measured now: product bytes, collection, run archive |
 | DERIVED | Computed from other facts |
-| DECLARED | Read from a committed declaration: `os_organism/E3/quality/catalog_consumers.json` |
+| DECLARED | Read from a committed declaration: the import map `os_organism/E3/quality/catalog_consumers.json` |
 | DISPOSITION | Human ruling: `disposition` (empty), and `severity`, `likelihood`, `real_catch` from the disposition file |
 
-## History (part 3)
+### `latest.md` layout (`render.py`)
 
-A report keeps its own before/after, so the change is read off the tool rather than off a hand-kept table.
+Lossy German view only. `render.py` owns thresholds, truncation and sorting. Empty signals disappear. Severity, likelihood and real catches are display columns only and never affect selection or ranking.
 
-- **Snapshot.** Each run writes one compact file next to `latest.json`:
-  - `identity`: product HEAD, the activated DevInfra revision (`git config gepetto.devinfraRevision`, `none` when unset) and whether the worktree was clean;
-  - per world (`os_organism/<X>`), per pytest world (`root`, `assessment`: cases only) and for the system: modules, cases, test functions, test lines `.py` (code/comment/blank/files), the Hinweis distribution, runtime where known. A value that is not known is `null`, with its reason under `unknown`.
-  - Test functions are the suspicion scan's `of_functions` summed per world; node tests have none, and a module the scan could not read makes the count `null`.
-  - System runtime is the newest archived T3 span with its `runtime_run`, which may be a run on an older tree. A run that timed fewer batches than its plan has (aborted, partial) gives `null` with that reason, because its span is not a T3's; `coverage.archive.timing_run` carries `timed_batches` and `planned_batches`.
-- **Provenance.** `OBSERVED` when a report run wrote it; `DECLARED` when it was seeded from a committed baseline document (`seeded_from` names it). The comparison says which.
-- **Previous** = the newest snapshot (by file name, which starts with the UTC time) whose identity differs from this run's. A re-run at the same identity measures nothing new, so it is skipped. If there is none, the section says so.
-- **`latest.md` section "Veränderung seit dem letzten Schnappschuss"**: per scope, before → after (Δ) for cases, test functions, test lines `.py`, modules with Hinweis 1 or 2, and runtime; the md lists the System row and the changed scopes only. `latest.json` carries every scope as `history`.
-- **Seed.** `20261021-2045-bd1c5cc4ed96-4940b937b52a.json` is the BL-163 baseline (product `bd1c5cc4`, DevInfra `4940b937`), DECLARED from Baseline block B and the WO-2-C report: system and pytest-world totals only; functions and Hinweis did not exist then and are `null`.
-- **Written last.** The snapshot is written only after the unchanged-worktree check passed, so it always describes what was observed.
+### Disposition file
 
----
+`os_organism/Epoptis/test_justification/disposition.json` (versioned, human-maintained, read from the observed tree), schema `gepetto-test-justification-disposition-v1`: `modules` maps a test module path to `severity` and `likelihood` (`H` | `M` | `L` | null) and `real_catch` (list of `{fault, test}`: a production mutation the module was shown to detect and the test that went red; empty allowed). The reporter computes none of it. Unnamed module → null with
+`unknown: no disposition`; missing or unreadable file → every module that; invalid value → null with its reason; a path that is no test module of the tree → `coverage.disposition.unmatched`.
+
+## History (`history.py`)
+
+- **Snapshot** per run: `identity` (product HEAD, `git config gepetto.devinfraRevision` or `none`, worktree clean); per world (`os_organism/<X>`), per pytest world (`root`, `assessment`: cases only) and system: modules, cases, test functions, test lines `.py` (code/comment/blank/files), Hinweis distribution, runtime where known. Unknown values are `null` with the reason under `unknown`.
+- Test functions = the suspicion scan's `of_functions` summed; node tests have none; an unscannable module makes the count `null`.
+- System runtime = the newest archived T3 span (possibly an older tree). A run that timed fewer batches than planned gives `null` (`coverage.archive.timing_run` carries `timed_batches`, `planned_batches`).
+- **Provenance:** `OBSERVED` when a run wrote it; `DECLARED` when seeded from a committed baseline document (`seeded_from` names it). The oldest snapshot (`20261021-2045-bd1c5cc4ed96-4940b937b52a.json`) is such a seed: system and pytest-world totals only.
+- **Previous** = the newest snapshot (by file name, UTC-first) whose identity differs from this run's; a re-run at the same identity is skipped. None → the section says so.
+- **Comparison:** per scope, before → after (Δ) for cases, test functions, test lines `.py`, modules with Hinweis 1 or 2, runtime. `latest.json` carries every scope as `history`.
 
 ## Units
 
-- **Row:** a tracked product test module. That is every module `pytest --collect-only` collects in the root world (`os_organism --ignore=os_organism/E3/assessment`) and the assessment world (`os_organism/E3/assessment`), plus the node tests (`*.test.js|cjs|mjs`). Untracked files are left out, so two runs on the same tree agree; a tracked file deleted in the worktree is left out too, because the worktree is what is observed.
-- **World:** `os_organism/<X>`, so E3, EC, M2, MK, Epoptis, persistence, config and tests. `os_organism/<file>` counts as `os_organism`.
-- **Owner folder:** `<X>/<package>` (for example `E3/devtools`, `EC/router`, `MK/governance`, `M2/flow`). A test in a world's own `tests/` belongs to `<X>`.
+- **Row:** a tracked product test module: every module `pytest --collect-only` collects in the root world (`os_organism --ignore=os_organism/E3/assessment`) and the assessment world (`os_organism/E3/assessment`), plus node tests (`*.test.js|cjs|mjs`). Untracked files are left out (two runs on one tree agree); a tracked file deleted in the worktree is left out too.
+- **World:** `os_organism/<X>` (E3, EC, M2, MK, Epoptis, persistence, config, tests …); `os_organism/<file>` counts as `os_organism`.
+- **Owner folder:** `<X>/<package>` (e.g. `E3/devtools`, `EC/router`); a test in a world's own `tests/` belongs to `<X>`.
+
+### Counting rules
+
+- **Test code** = a tracked file under `os_organism/`, outside any venv, that is in a `tests` or `live_tests` folder, a collected module, a `conftest.py`, or a node test.
+- **Production code** = every other tracked `os_organism/**.py` outside a venv.
+- **Lines** = `lines.classify_py` for `.py` (docstrings count as comments), `classify_other` (code/blank only) otherwise. A file with a NUL byte, not UTF-8, or not tokenizable is listed in `coverage.unclassifiable_files`.
+
+World, owner and system blocks sum **files**, not rows (test code includes helpers and conftests): modules, Gegenstand distribution, cases, test lines `.py` and other, production lines, two test/code ratios (all lines, code lines), comment/code for tests and production, cost and frequency. System cost is the newest archived T3 span (first batch start to last batch end); a world's cost is the sum of its modules' costs and UNKNOWN unless every module is timed
+(`partial_seconds` says how much is known).
 
 ## Columns
 
-| Column | Fact | Tag | Rule |
-|---|---|---|---|
-| Gegenstand | `gegenstand` (+ `breakdown`, `targets`, `support_imports`) | DERIVED | see below |
-| Umfang | `cases` | OBSERVED | collected nodes of the module; node tests UNKNOWN |
-| Umfang | `lines` code/comment/blank | OBSERVED | Baseline classifier (`lines.py`) |
-| KPI production LOC | `production_loc` (+ `files`, `code`) | DERIVED | lines of the production modules the import map says the module reaches |
-| | `import_map_reach` (+ `listed`) | DECLARED | number of modules the map lists for it; 0 with `listed: false` when the map names it nowhere |
-| KPI test LOC | `test_loc` | OBSERVED | the module's physical lines |
-| KPI test/code ratio | `test_code_ratio` | DERIVED | test LOC / production LOC |
-| KPI / Kosten | `execution_cost_seconds` | OBSERVED | node seconds the newest archived T3 run recorded for a member naming the whole module; otherwise UNKNOWN |
-| KPI / Kosten | `execution_frequency` (+ `of_plans`) | OBSERVED | archived plans that select the module |
-| KPI comment/code | `comment_code_ratio` | DERIVED | comment / code lines |
-| Reichweite | `reach` (+ `files`, `from_map`, `from_references`, `production_code_lines`) | DERIVED | see below |
-| Reichweite | `empty_reach` | DERIVED | `reach` is 0 |
-| Verdacht | `never_fail_suspicion` (+ `functions`, `of_functions`) | DERIVED | test functions that can hardly fail |
-| Verdacht | `duplicate_suspicion` (+ `functions` with partners) | DERIVED | test functions that check what another one checks |
-| Verdacht | `example_series` (+ `series`, `functions`) | DERIVED | series in the module |
-| Hinweis | `hinweis` (+ `signals`, `weight`) | DERIVED | 0-3, see below |
-| — | `disposition` | DISPOSITION | empty |
-| Risiko | `severity`, `likelihood` | DISPOSITION | H/M/L from the disposition file; null + reason otherwise |
-| Risiko | `real_catch` | DISPOSITION | named faults shown detected, from the disposition file; null + reason when the module is not named |
-
-World, owner and system blocks sum **files**, not rows. Test code includes helpers and conftests; production code is every other tracked `os_organism/**.py`. They carry: modules, the Gegenstand distribution, cases, test lines `.py` and other, production lines, two test/code ratios (all lines, code lines), comment/code for tests and for production, cost and frequency. System cost is the newest archived T3 span (first batch start to last batch end); a world's cost is the sum of its modules' costs and is UNKNOWN unless every module is timed (`partial_seconds` says how much is known).
-
-### Counting rules (the Baseline's, restated)
-- **Test code** = a tracked file under `os_organism/`, outside any venv, that is any of: in a `tests` or `live_tests` folder below `os_organism/`; a collected module; a `conftest.py`; a node test. This selects the same files as the Baseline rule that went through the gate catalog's member selectors. Checked on 2026-10-22: 447 = 447.
-- **Production code** = every other tracked `os_organism/**.py` outside a venv.
-- **Lines** = `lines.classify_py` for `.py` (docstrings count as comments), `classify_other` (code/blank only) for everything else. A file with a NUL byte, that is not UTF-8, or that does not tokenize is listed in `coverage.unclassifiable_files`.
+`report.py` builds each row. `lines.py` supplies physical test LOC and code/comment/blank counts. Production LOC follows mapped production modules. Keep test LOC / production LOC and comment / code separate from broader reach. Cases count collected nodes (UNKNOWN for Node tests). See *Run archive* for execution cost and frequency.
 
 ### Gegenstand heuristic
-1. The report reads the module's AST (or, for a node test, its relative `import`/`require` specifiers).
-2. It resolves three kinds of reference to tracked files:
-   - imports, absolute and relative;
-   - `"os_organism.x.y"` dotted literals;
-   - string literals and constant path joins (`ROOT / ".githooks" / "pre-push"`, `Path(a, "b", "c")`) that name a tracked path. A literal that names no path is ignored, and so is prose (docstrings and bare string statements).
-3. Imports of test code (helpers, fixtures, `conftest`, functions borrowed from another test module) are `support_imports`. They show how a test is built, not what it is about.
-4. Every target is classed:
-   - **Engine:** gate and controller code, which is `.githooks/**`, `tools/dev-lanes*`, `tools/lane-exec.ps1`, `tools/check_import_boundaries.py`, `tools/check-gitattributes.py`, `.gitattributes` and `pytest.ini`.
-   - **Katalog:** `os_organism/E3/quality/**` (the import map) and `os_organism/E3/devtools/ownership_inventory.json`.
-   - **Testcode:** a test-code file, named by path.
-   - **Produktcode:** everything else, including docs, migrations and `tools/release`.
-5. The Gegenstand is the class with the most distinct targets. A tie is spelled `A+B`.
-6. If no reference resolves, the Gegenstand is UNKNOWN. That happens when a module reaches its subject through `git ls-files`, a tree walk or a subprocess.
+
+1. Read the module's AST (node tests: relative `import`/`require` specifiers).
+2. Resolve to tracked files: imports (absolute and relative); `"os_organism.x.y"` dotted literals; string literals and constant path joins (`ROOT / ".githooks" / "pre-push"`, `Path(a, "b", "c")`) naming a tracked path. Docstrings and bare string statements are ignored.
+3. Imports of test code (helpers, fixtures, `conftest`, functions from another test module) are `support_imports`, not subjects.
+4. Class each target: **Engine** (`.githooks/**`, `tools/dev-lanes*`, `tools/lane-exec.ps1`, `tools/check_import_boundaries.py`, `tools/check-gitattributes.py`, `.gitattributes`, `pytest.ini`); **Katalog** (`os_organism/E3/quality/**`, `os_organism/E3/devtools/ownership_inventory.json`); **Testcode**; **Produktcode** (everything else, docs, migrations and `tools/release` included).
+5. Gegenstand = the class with most distinct targets; a tie is `A+B`. No resolved reference → UNKNOWN (module reaches its subject via `git ls-files`, a tree walk or a subprocess).
 
 ### Import map absence
-The map lists a test only under the production modules it imports. A committed test module the map names nowhere therefore imports no production module: its `import_map_reach` is 0 (`listed: false`), not UNKNOWN. Only a module that `git status` shows as changed and that the map does not name is UNKNOWN, because the committed map may not cover it yet.
 
----
+`observe.load_consumer_map` inverts the schema-1 `modules` mapping. An absent or unparseable map yields UNKNOWN with a coverage reason. Apply the following distinction only with a usable map.
 
-## Reichweite (part 2)
+The map lists a test only under the production modules it imports, so a committed test module the map names nowhere imports none: `import_map_reach` 0 (`listed: false`), not UNKNOWN. Only a module `git status` shows as changed and the map does not name is UNKNOWN (the committed map may not cover it yet).
 
-Computed **per module**, not per test function, because the import map is per module and a function-level reach would be a second, unchecked import analysis.
+## Reichweite
 
-- `reach.files` = (production files the import map lists for the module) ∪ (production files the module's own references resolve to: imports, dotted literals and path literals; see the Gegenstand heuristic). For a node test, these are its relative JS imports.
-- `empty_reach` = `reach` is 0. Such a module tests no production code by these two readings. It is a candidate for a Testcode, Katalog or Engine subject; the Gegenstand column says which.
-- `unreached_production_files` (world, owner folder, system): production files with at least one code line that **no** test module's `reach.files` contains. The production file is grouped by its own world and owner folder. This is file level, not line level. A file only `__init__` or comments is left out. If any module's reach is UNKNOWN, this is UNKNOWN (`candidates` gives the count), because a file reached only by that module cannot be told apart.
-- Reach is as deep as the map's `tests` lists are; the report does not re-derive the closure.
+Per module, not per test function (the import map is per module; a function-level reach would be a second, unchecked import analysis).
 
-## Verdacht (part 2)
+- `reach.files` = production files the map lists for the module ∪ production files its own references resolve to (node tests: relative JS imports).
+- `empty_reach`: no production code by either reading; the Gegenstand says whether it is Testcode, Katalog or Engine.
+- `unreached_production_files` (world, owner folder, system): production files with ≥ 1 code line in no module's `reach.files`, grouped by the file's own world/owner. File level, not line level; `__init__`/comment-only files left out. Any UNKNOWN reach makes this UNKNOWN (`candidates` gives the count).
+- Reach is as deep as the map's `tests` lists; no closure is re-derived.
 
-The suspicion columns read each Python test module's AST (`suspicion.py`). Node tests are UNKNOWN ("the AST heuristics read Python only"). These are pointers, not verdicts. They see one module's syntax, but not fixtures, runtime values or what a helper in another file asserts.
+## Verdacht (`suspicion.py`)
 
-**Unit.** A test function is a `test*` function at module level or in a class, nested classes included.
+Python AST only; node tests UNKNOWN. Pointers, not verdicts: one module's syntax, not fixtures, runtime values or assertions in helpers of other files.
 
-**Production targets.**
-- A call whose dotted name resolves through the module's imports to a production module counts as a target (`core.parse(...)` → `os_organism/A/core.py::parse`).
-- Calls into module-local helpers and `self.`/`cls.` methods are followed, with recursion guarded.
-- A call into a `tests` package is not a target.
-- **Checked targets** are the targets that reach an assertion:
-  - calls inside an `assert` expression;
-  - calls whose result flows through local names into an `assert` or into a checking call's arguments;
-  - calls inside a `with pytest.raises/warns` block.
+- **Unit:** a `test*` function at module level or in a class (nested classes included).
+- **Production targets:** a call whose dotted name resolves through the module's imports to a production module; module-local helpers and `self.`/`cls.` methods are followed (recursion guarded); calls into a `tests` package are not targets. **Checked targets** reach an assertion: inside an `assert`, flowing through local names into an `assert` or a checking call, or inside `with pytest.raises/warns`.
+- **Checks:** `assert` (kinds `assert <Compare ops>`, `assert call <name>`, `assert not`, `assert truthy`) and `raise`; `pytest.raises/warns/fail`, `approx`, `deprecated_call`; `self.assert*`; any call whose name starts with or contains `_assert`, `_expect`, `_verify`, `_check`, `_require` or `_ensure`; a local helper or method that itself asserts, raises or checks.
 
-**Checks (assertion kinds).**
-- `assert` (kind = `assert <Compare ops>`, `assert call <name>`, `assert not` or `assert truthy`) and `raise`.
-- `pytest.raises/warns/fail`, `approx` and `deprecated_call`.
-- `self.assert*` methods.
-- Any call whose name starts with or contains `_assert`, `_expect`, `_verify`, `_check`, `_require` or `_ensure`.
-- A call to a module-local helper or method that itself asserts, raises or checks.
-
-### Never-fail suspicion
-A function is flagged with one or more reasons:
-
-| Reason | Rule |
+| Never-fail reason | Rule |
 |---|---|
-| `NO_ASSERTION` | no check of any kind (above) in the body |
-| `TAUTOLOGY` | every check is an `assert` that is always true. That covers a truthy literal; `x or True`; `a == a`, `a is a`, `a <= a` or `a >= a` with identical, **call-free** sides (`f(x) == f(x)` checks determinism and is not flagged); `isinstance(x, object)`; or a module-level name bound once to a path object (`ROOT / "x"`, `Path(...)`), which is always truthy |
-| `CONSTANT` | every check is an `assert` on literals only, or on module-level names bound once to a literal (`assert NAME`, `assert "x" == NAME`) |
-| `CATCH_ALL` | a `try` whose body asserts or calls something has a bare, `Exception` or `BaseException` handler that neither raises, asserts nor checks |
+| `NO_ASSERTION` | no check of any kind |
+| `TAUTOLOGY` | every check is an always-true `assert`: truthy literal; `x or True`; `a == a`/`is`/`<=`/`>=` with identical **call-free** sides (`f(x) == f(x)` checks determinism, not flagged); `isinstance(x, object)`; a module-level name bound once to a path object |
+| `CONSTANT` | every check asserts on literals only, or on module-level names bound once to a literal |
+| `CATCH_ALL` | a `try` whose body asserts or calls has a bare/`Exception`/`BaseException` handler that neither raises, asserts nor checks |
 
-### Duplicate suspicion
-A function is flagged when either rule holds:
-
-| Kind | Rule |
+| Duplicate kind | Rule |
 |---|---|
-| `IDENTICAL_BODY` | its body, without the docstring, has the same AST as another test function anywhere (the same module included) |
-| `SAME_TARGET_SAME_CHECK` | another function **in a different module** has the same set of checked targets (at least one), the same set of check kinds, and literal sets whose Jaccard overlap is at least **0.8** (`DUPLICATE_MIN_LITERAL_OVERLAP`). Never-fail functions are excluded |
+| `IDENTICAL_BODY` | body without docstring has the same AST as another test function anywhere |
+| `SAME_TARGET_SAME_CHECK` | another function **in a different module** has the same checked-target set (≥ 1), the same check-kind set and literal sets with Jaccard overlap ≥ `DUPLICATE_MIN_LITERAL_OVERLAP` (0.8); never-fail functions excluded |
 
-Two functions in the same module that share target and check kind are not flagged as duplicates; that is the example-series rule. The literal-overlap threshold was set on the live tree on 2026-10-22. With target and check-kind sets alone, 855 functions in 160 modules were flagged, which mostly meant "two tests use the same class". With an overlap of 0.8, 25 were flagged; 0.5 gave 82 and 1.0 gave 21.
+Shared targets and checks alone do not establish duplication. The literal threshold limits false positives across modules. Within one module check for series separately.
 
-### Example series
-In one module, **3 or more** (`SERIES_MIN_FUNCTIONS`) non-parametrized test functions qualify when they:
-- have the same non-empty set of checked targets;
-- have the same body skeleton, meaning the AST with every literal replaced by one placeholder;
-- do not all carry the same literals.
+**Example series:** in one module, ≥ `SERIES_MIN_FUNCTIONS` (3) non-parametrized test functions with the same non-empty checked-target set, the same body skeleton (AST with every literal replaced by one placeholder), and not all the same literals. Value = number of series; `functions` = their total; each series lists targets, check sequence, size and names. Parametrized functions never count (parametrize is the form a series would take).
 
-The column value is the number of series. `functions` is the total of their functions. Each series lists its shared targets, its check sequence, its size and the function names. A table-driven `parametrize` is the form the series would take, so parametrized functions are never counted. The live tree on 2026-10-22 gave 32 series. With target and check sequence alone (no skeleton) it gave 267, mostly ordinary tests of one function.
+## Hinweis
 
-## Hinweis (part 2)
+`hinweis = min(3, [never_fail_suspicion > 0] + [duplicate_suspicion > 0] + [example_series > 0] + [empty_reach])`
 
-```
-hinweis = min(3, [never_fail_suspicion > 0] + [duplicate_suspicion > 0] + [example_series > 0] + [empty_reach])
-```
+Any UNKNOWN input makes the Hinweis UNKNOWN with the reasons (always for node tests). `weight` = never-fail + duplicate + series functions; it only orders ties.
 
-Each signal is worth one point, the total is capped at 3, and nothing else enters. If any of the four inputs is UNKNOWN, the Hinweis is UNKNOWN with the reasons, which always happens for node tests. `weight` = never-fail functions + duplicate functions + functions in series. It only orders ties.
+- **`look_first`** (`latest.json`): the 20 (`LOOK_FIRST`) modules with Hinweis > 0, by Hinweis desc, weight desc, path.
+- **Aggregates** per world, owner folder, system: Hinweis distribution `{0,1,2,3,UNKNOWN}`, `hinweis_2_3_modules`, sums of the three suspicion columns plus modules with each, `empty_reach_modules`, `unreached_production_files`.
 
-- **`look_first`** (`latest.json`): the 20 modules (`LOOK_FIRST`) with Hinweis > 0, ordered by Hinweis descending, then weight descending, then path.
-- **Aggregates per world, owner folder and system:**
-  - Hinweis distribution `{0,1,2,3,UNKNOWN}`;
-  - `hinweis_2_3_modules`;
-  - sums of the three suspicion columns, plus the number of modules with each;
-  - `empty_reach_modules`;
-  - `unreached_production_files`.
+## Run archive (`archives.py`)
 
----
-
-## Writing new tests
-
-**Test admission** is decided by the project's test strategy, outside this reporter: a permanent regression test is created or retained only when a first failure calls for it; new code does not itself require one. Tests marked `tier_b` run only in the T3 full run.
-
-This reporter and `test_justification/disposition.json` provide optional diagnostic observations, **not** admission decisions, mandatory per-test entries or an additional gate.
-
----
-
-## Run Archive (optional input)
-
-This input is read as plain JSON, and only the shapes in `archives.py` are recognised:
-- a run record (`schema_version` 1);
-- an `integrate` record's `plan.path`;
-- the timing sidecars beside it, with schema `gepetto-gate-timing-sidecar-v2`.
-
-The newest integrate record with a readable plan supplies timing. If that record has no recognised sidecar, cost is UNKNOWN, and the reader never falls back to an older run. Every readable plan counts towards frequency.
-
-A plan containing a `full_pytest` batch selects the whole root world, minus any whole-module deselections. Only T3 plans are archived there, so frequency counts T3 only; T1 and T2 selections are not archived as plans.
-
----
+Read as plain JSON; only these shapes are recognised: run records `run-*.json` (`schema_version` 1); an `integrate` record's `integrate.plan.path`; timing sidecars `*.timing.json` beside the plan (schema `gepetto-gate-timing-sidecar-v2`). The newest integrate record with a readable plan supplies timing; without a recognised sidecar cost is UNKNOWN, with no fallback to an older run. Every readable plan counts toward frequency. A plan with a `full_pytest` batch selects the whole
+root world minus whole-module deselections. Only T3 plans are archived, so frequency counts T3 only.
 
 ## Gotchas
 
-- **Cost is a past run on a past tree.** The timing run's `target_tip` is in `coverage.archive.timing_run`. Compare it with `source.head` before reading cost as today's.
-- **Module cost exists only where a gate member names the whole module file.** Directory members and node-level members cannot be split per module without a node trace, which is not archived.
-- **`production_loc` uses the committed import map.** A changed module the map does not name is UNKNOWN there, never zero.
-- **Suspicions are syntax, not behaviour.** A test that asserts inside a fixture or in a helper from another file looks like `NO_ASSERTION`. A test that only expects "no exception" is `NO_ASSERTION` by design.
-- **Hinweis ranks where to look; it never decides.** `disposition` stays empty until a human records one.
-- **Gegenstand is a heuristic.** `targets` lists every resolved reference, so a reader can check the class.
-- **Collection imports the product test modules.** It runs with `-B` and `-p no:cacheprovider` from the product root. The run then compares HEAD and `git status --porcelain` before and after, and refuses to write on any difference (exit 3).
+- **Cost is a past run on a past tree.** Compare `coverage.archive.timing_run.target_tip` with `source.head` before reading cost as today's.
+- **Module cost exists only where a gate member names the whole module file**; directory and node-level members cannot be split without a node trace, which is not archived.
 
-## Invariants
+- **Suspicions are syntax.** An assertion inside a fixture or another file's helper looks like `NO_ASSERTION`; a "no exception" test is `NO_ASSERTION` by design.
+- **Hinweis ranks where to look; it never decides.** `disposition` stays empty.
+- **Gegenstand is a heuristic**; `targets` lists every resolved reference for checking.
 
-- No file under the product worktree is written, except the reports directory when its `latest.json` is git-ignored; there, `snapshots/` is the one versioned output (one new file per run).
-- No gate, plan or development-tooling code is executed or imported.
-- A missing observation is UNKNOWN with a reason, never zero.
-- Reports contain no verdict, recommendation or disposition.
-
-## Test/Smoke
+## Verification
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider os_organism\Epoptis\dependency_reporting\tests\test_test_justification.py
 ```
 
-The tests live in the Epoptis test tree that the gate catalog already runs. A new folder there would hold unowned tests.
-
-Tests marked `tier_b` run only at T3; T1/T2 plans deselect them.
+The package's only test module lives in `dependency_reporting/tests/`; the DevInfra Family `epoptis.dependency_reporting` owns this package through it (the package's modules are named one by one as that Family's extra triggers). Do not add a new test folder under `test_justification/`: it would hold unowned tests. Tests marked `tier_b` run only at T3; T1/T2 plans deselect them, so prove a `tier_b` edit with a direct run of the command above.

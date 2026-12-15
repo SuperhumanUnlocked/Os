@@ -57,7 +57,7 @@ class TestDefaultWorkspaceRoot:
             activate=[
                 SlotActivation(
                     slot="external_3",
-                    governance_authorized=True,
+                    worker_authorized=True,
                 ),
             ],
         )

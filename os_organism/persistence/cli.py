@@ -2457,8 +2457,10 @@ def _build_parser(db_registry: Mapping[str, DbSpec]) -> argparse.ArgumentParser:
         description=(
             "Print the release identity of the executing code, or a DEV line "
             "on a checkout without release.json. Exit 0 either way; exit 1 "
-            "when a release.json exists and is not a valid manifest v1 -- the "
-            "boot stops on that (R-3). Reads one file, touches no DB."
+            "when a release.json exists and is not an accepted manifest -- v1, "
+            "or v2 naming a layout-table package whose __init__.py its own "
+            "file listing carries; the boot stops on that (R-3). Reads one "
+            "file, touches no DB."
         ),
     )
 

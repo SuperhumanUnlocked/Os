@@ -105,7 +105,7 @@ MODULE_DIR = Path(__file__).resolve().parent
 # gitignored): Epoptis observes the checkout it runs from and imports neither
 # persistence nor config (BL-162 PL ruling b). A productive invocation passes
 # `--cache-dir` / `--reports-dir` explicitly (Invoke-DependencyReport.ps1
-# `-CacheDir` / `-ReportsDir`), production: `D:\Gepetto_State\epoptis`.
+# `-CacheDir` / `-ReportsDir`), production: `<productive state root>\epoptis`.
 # Neither directory may lie inside a release root — default or explicit, the
 # CLI refuses before anything is written (exit 4): a sealed release is
 # observed, never written into.
@@ -178,7 +178,8 @@ COVERED = (
     "(.python-version against the interpreter that actually runs the environment, with pyvenv.cfg as "
     "corroboration).",
     "Integrity: governed expected_sha digests for vendor-binary rows.",
-    "Consumer edges: repository-wide grep over scripts, configs, Python and markdown, excluding caches and vendored trees.",
+    "Consumer edges: repository-wide grep over scripts, configs and Python, excluding documentation, caches and "
+    "vendored trees.",
     "Governed runtimes, one per uv project: the interpreter that project's own environment runs, asked directly, "
     "carrying its declarations as key-addressed provenance — .python-version as a whole file, "
     "[project] requires-python and [tool.uv] required-version as TOML key paths. No line-number anchor and no "
@@ -411,7 +412,7 @@ def _build_report(
     # --- runtime context (BL-133 AP-1) ------------------------------------
     #
     # Three additive blocks, and the split between them is the point. The
-    # governed runtimes are the interpreters Gepetto actually runs; the host
+    # governed runtimes are the interpreters Os actually runs; the host
     # inventory is what is merely installed on the machine; the embedded
     # capabilities are read from the former and never from the latter. On this
     # host both interpreters report the same Python version while bundling
@@ -829,7 +830,7 @@ def main(argv: list[str] | None = None) -> int:
     for entry in context.get("host_inventory", []):
         print(
             f"{entry['row_id'][:14]:14}: {entry['category']} {entry['installed_version'] or '?'} "
-            f"(not the Gepetto runtime)"
+            f"(not the Os runtime)"
         )
 
     # Derived at print time from what the report already holds — no run-level

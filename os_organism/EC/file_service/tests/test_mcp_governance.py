@@ -75,6 +75,15 @@ class TestMCPAnchorResolution:
         with pytest.raises(ValueError, match="MISSING_BINDING"):
             self._build(temp_workspace, 'external_1', 'anything')
 
+    def test_deactivation_blocks_existing_and_new_stdio(self, temp_workspace):
+        adapter = self._build(temp_workspace, 'internal_2', None)
+        assert adapter.projected_tools()
+        GovernanceTooling(temp_workspace['governance_db']).deactivate_client('internal_2', actor='op')
+        assert not adapter.projected_tools()
+        assert adapter.handle_poll('session:internal_2')['status'] == 'denied'
+        with pytest.raises(ValueError, match="Unknown or unoccupied"):
+            self._build(temp_workspace, 'internal_2', None)
+
     def test_internal_client_skips_anchor_gate(self, temp_workspace):
         # internal_2 over MCP: no anchor required (spawn-trust, external-only gate).
         adapter = self._build(temp_workspace, 'internal_2', None)
@@ -124,20 +133,27 @@ class TestMCPProjectionAtSpawn:
         with pytest.raises(ValueError, match="not declared for the MCP channel"):
             register_tools(FastMCP("x"), mcp_adapter, ['access_list', 'shell_exec'])
 
+    @pytest.mark.parametrize("change, reason", [
+        ("revoke", "cluster_not_granted"),
+        ("deactivate", "unknown_client"),
+    ])
     @patch('time.sleep')
     def test_revoked_after_spawn_stays_listed_and_is_denied_at_call_time(
-        self, _sleep, mcp_adapter, temp_workspace,
+        self, _sleep, mcp_adapter, temp_workspace, change, reason,
     ):
         registered = self._spawn(mcp_adapter)
         assert 'access_write' in registered
-        GovernanceTooling(temp_workspace['governance_db']).revoke_grant(
-            'external_1', 'file_access', 'write', actor='test')
+        tooling = GovernanceTooling(temp_workspace['governance_db'])
+        if change == "deactivate":
+            tooling.deactivate_client('external_1', actor='test')
+        else:
+            tooling.revoke_grant('external_1', 'file_access', 'write', actor='test')
         # The listing is the spawn snapshot (refreshed at the next reconnect)...
         assert 'access_write' in registered
         # ...the call is decided now: denied, nothing written, no pending record.
         result = registered['access_write'].fn(path='after_revoke.txt', content='x')
         assert result['status'] == 'denied'
-        assert result['reason'] == 'cluster_not_granted'
+        assert result['reason'] == reason
         assert not (temp_workspace['workspace'] / 'after_revoke.txt').exists()
         assert mcp_adapter.confirmation_hub.get_pending_requests(client_id='external_1') == []
         # The next spawn no longer lists it.

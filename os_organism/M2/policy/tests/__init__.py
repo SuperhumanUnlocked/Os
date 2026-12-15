@@ -1,1 +1,1 @@
-# Gepetto M2 Policy Tests Package
+# Os M2 Policy Tests Package

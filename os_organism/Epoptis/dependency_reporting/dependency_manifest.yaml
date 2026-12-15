@@ -32,7 +32,7 @@
 # MANAGER ROWS AND THE SHAPE OF THE GRAPH
 #   `manager_ref` is a graph edge: it names the `id` of the row that acquires
 #   and updates this one, or null when nothing does. Three rows are manager hubs:
-#     winget         -> uv, python, powershell-7, git            (4 edges)
+#     winget         -> uv, python, powershell-7, git, caddy     (5 edges)
 #     uv             -> the three uv-world rows                  (3 edges)
 #     rust-toolchain -> the six cargo-tool and two cargo-world rows (8 edges:
 #                       `cargo install` and Cargo itself come with the
@@ -138,7 +138,7 @@
 #   binaries in this manifest no such digest is published at all.
 #
 #   NO VERIFICATION CAPABILITY IS PLANNED, and `not_pinned` is therefore a
-#   standing state rather than a pending one. Gepetto verifies a published
+#   standing state rather than a pending one. Os verifies a published
 #   DIGEST; it has adopted no tooling for any richer attestation, such as the
 #   sigstore bundle the tunnel-client row describes, and no BL carries that
 #   adoption — BL-151 closed RELEASED on 2026-09-17 with no successor. Read
@@ -303,7 +303,7 @@ dependencies:
     latest_source: "winget:astral-sh.uv"
     version_scheme: semver
     prerequisite_notes:
-      - "Manages all three uv worlds; it is the only row that appears as a manager_ref."
+      - "Manages all three uv worlds and is their only manager_ref; the other manager hubs are winget and rust-toolchain."
       - "uvx ships in the same package directory and is not inventoried separately."
       - "INTERFACE RISK (BL-121 AP-4d): the per-world package projection depends on `uv tree --preview-features json-output --format json`, which uv itself declares experimental and whose schema may change without warning. It is the only uv interface this reporter parses structurally rather than reading an exit code from. The report carries the document's own schema.version on every run and a parse failure degrades to an unknown environment check, so a shape change surfaces as a stated fact rather than as a wrong package set — but a uv upgrade is the event that would trigger it, and this row is the one that tracks uv's version."
     aliases: ["astral-sh.uv", "uvx"]
@@ -479,9 +479,9 @@ dependencies:
       - source: "os_organism/setup.ps1"
         anchor: {text: "$CaddyPinnedVersion ="}
         field: "$CaddyPinnedVersion (exact version provisioning pins to)"
-      - source: "os_organism/EC/caddy/README.md"
-        anchor: {text: "**Caddy Version:**"}
-        field: "documented installed version"
+      # No documentation anchor: a document edit must not move a constraint or
+      # an anchor verdict (BL-205 PL ruling 5). The version is anchored on the
+      # provisioning pin above and the release lock below.
       - source: "os_organism/config/runtime.json"
         anchor: {key: "paths.caddy_bin"}
         field: "paths.caddy_bin (location contract, not a version constraint)"
@@ -500,7 +500,9 @@ dependencies:
       value: "0a1edc0b799512051c57071ce0e798d3f2cf67dc98171366f1d2b326072e3b06"
       artifact_kind: archive
       artifact_name: "caddy_2.11.7_windows_amd64.zip"
-      provenance: "winget manifest CaddyServer.Caddy 2.11.7 (InstallerSha256); mirrored at os_organism/EC/caddy/README.md"
+      # External, so its anchor verdict is `unanchored`; tools/release/caddy.lock
+      # carries the same value as zip_sha256 (source_annotation below).
+      provenance: "winget manifest CaddyServer.Caddy 2.11.7 (InstallerSha256)"
       # The digest now governs the upstream archive winget verifies on install,
       # not a git-tracked blob. The extracted caddy.exe has no vendor-published
       # digest, so the installed executable is not pinned against vendor truth.
@@ -564,8 +566,8 @@ dependencies:
     version_scheme: semver
     prerequisite_notes:
       - "Machine-local install output, not repository content: .gitignore covers the whole os_organism/EC/caddy/runtime/ directory rather than individual vendor files, so a changed archive payload cannot leak into tracked state. The former os_organism/tools/caddy/caddy.exe entry named a path that never existed and was removed (BL-121 F03, resolved under BL-132 AP-2)."
-      - "Provisioned by os_organism/setup.ps1 when missing, via winget --version $CaddyPinnedVersion --location (Split-Path paths.caddy_bin). setup.ps1 derives both paths from runtime.json rather than restating them. Gepetto launches Caddy by absolute path and never through the winget PATH alias."
-      - "Started by the bootstrap campaign (os_organism/EC/bootstrap); requires the OS_ORGANISM_* environment variables listed in os_organism/EC/caddy/README.md, including OS_ORGANISM_CADDY_HOST, which the Caddyfile bind directive consumes."
+      - "Provisioned by os_organism/setup.ps1 when missing, via winget --version $CaddyPinnedVersion --location (Split-Path paths.caddy_bin). setup.ps1 derives both paths from runtime.json rather than restating them. Os launches Caddy by absolute path and never through the winget PATH alias."
+      - "Started by the bootstrap campaign (os_organism/EC/bootstrap); requires the OS_ORGANISM_* environment variables it exports from the typed runtime config (os_organism/EC/bootstrap/facts.py, _CADDY_ENV), including OS_ORGANISM_CADDY_HOST, which the Caddyfile bind directive consumes."
     aliases: ["CaddyServer.Caddy", "Caddy"]
     # The BL-121 F14 null-edge ruling ended here. It permitted exactly one exit:
     # "a new PM ruling that also changes how the artifact is actually acquired."
@@ -918,7 +920,7 @@ dependencies:
     version_scheme: "none"
     prerequisite_notes:
       - "The Assessment Center's own dependency world (BL-147 AP-1b). Synchronised on the host by tools/Invoke-EnvironmentProvision.ps1 (`uv sync --locked --managed-python` run in os_organism/E3/assessment), which os_organism/setup.ps1 step 11 calls. It runs no service."
-      - "Gepetto itself is never installed into this world: it comes from PYTHONPATH, exactly as in the root world."
+      - "Os itself is never installed into this world: it comes from PYTHONPATH, exactly as in the root world."
       - "Declares all eight root `[project].dependencies` with identical specifiers, so the lock-parity tripwire at os_organism/E3/devtools/tests/test_dep_surface.py can compare the two worlds mechanically."
       - "The remaining three of the nine dependency-contract files at <gepetto.devinfraRoot>/os_devinfra/devtools/dep_surface.py."
     aliases: ["os-assessment", "world-3", "assessment world"]

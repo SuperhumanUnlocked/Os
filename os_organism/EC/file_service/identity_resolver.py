@@ -33,6 +33,7 @@ from os_organism.MK.governance.identity import (
     LifecycleStatus,
     ResolvedFrom,
     expected_binding_kind,
+    permitted_binding,
     validate_client_id_format,
 )
 
@@ -137,6 +138,9 @@ def resolve_identity(
         )
 
     for b in of_kind:
+        # A pre-existing wide binding must never confer bootstrap access.
+        if not permitted_binding(client_id, want_kind, b.binding_value):
+            continue
         if _binding_matches(want_kind, b.binding_value, presented_value):
             return IdentityResolution.resolved(
                 client_id=client_id,

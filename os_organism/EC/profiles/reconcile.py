@@ -114,7 +114,7 @@ _DEGRADING = frozenset({
     # deployed, no device can diverge. A row staged by `add-instance` and not
     # yet completed is the NORMAL intermediate state of the two-step write
     # path, and as a precondition failure it made ONE such row exit 3 on the
-    # next `gepetto start` and spawn nothing — a boot refusing over work
+    # next MainHost start and spawn nothing — a boot refusing over work
     # nobody had started yet.
     ClientSyncStatus.PROFILE_COMPLETION_REQUIRED,
     # Degrading for exactly NOT_PRODUCTION_ROOT's reason: the guard

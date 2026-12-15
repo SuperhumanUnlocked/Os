@@ -214,7 +214,11 @@ def main(argv: list[str] | None = None) -> int:
     deploy-profiles and bootstrap run only from the active production release;
     `build` touches no device and is not gated), 4 bootstrap step failed,
     5 unreachable, 12 deployment busy, 14 invalid release rolled back,
-    15 rollback failed, 16 activation unverified.
+    15 rollback failed, 16 activation unverified, 17 deploy in progress
+    (`ops.EXIT_DEPLOY_IN_PROGRESS`: deploy, deploy-profiles or bootstrap found
+    this host's single-flight lock for the device held by another run, so
+    nothing was built or copied and the device was never addressed; retry
+    once that run ends. 12 is the device's own answer, 17 this host's).
 
     Nothing reaches the shell as a traceback: a remote leg that times out or
     cannot spawn is a classified outcome, and an unexpected fault is still

@@ -4,13 +4,13 @@
 //!
 //! ```json
 //! {
-//!   "roots": { "production": "D:\\Gepetto_Prod\\current", "lane_1": "D:\\Gepetto_Os", "lane_2": null },
-//!   "production_context": { "tools_root": "D:\\Gepetto_Prod\\tools", "instance_root": "D:\\Gepetto_Prod\\instance" },
+//!   "roots": { "production": "D:\\Os\\Prod\\current", "lane_1": "D:\\Os\\Dev_Lane1", "lane_2": null },
+//!   "production_context": { "tools_root": "D:\\Os\\Prod\\tools", "instance_root": "D:\\Os\\Prod\\instance" },
 //!   "instances": { "lane-1": {
 //!     "port": 18900,
-//!     "state_dir": "D:\\Gepetto_Os\\os_organism\\var\\data\\epoptis\\observer",
-//!     "launcher_root": "D:\\Gepetto_Os",
-//!     "scratch_dir": "D:\\Gepetto_Local\\epoptis-observer\\d580e23db668\\collector" } }
+//!     "state_dir": "D:\\Os\\Dev_Lane1\\os_organism\\var\\data\\epoptis\\observer",
+//!     "launcher_root": "D:\\Os\\Dev_Lane1",
+//!     "scratch_dir": "D:\\Os\\Local\\epoptis-observer\\d580e23db668\\collector" } }
 //! }
 //! ```
 //!

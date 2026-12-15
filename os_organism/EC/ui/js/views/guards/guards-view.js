@@ -186,9 +186,17 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     return data.current && data.current.current;
   }
 
-  function showsData() {
+  function accepted() {
     const s = data.liveness.state;
-    return (s === LIVENESS.READY || s === LIVENESS.PAUSED) && Boolean(_current());
+    return s === LIVENESS.READY || s === LIVENESS.PAUSED;
+  }
+
+  function showsData() {
+    return accepted() && Boolean(_current()) && !data.errors.current;
+  }
+
+  function showsDatabase() {
+    return accepted() && Boolean(_current() || data.databases);
   }
 
   function paused() {
@@ -518,18 +526,18 @@ export function createGuardsView({ observerClient, accessClient = null, platform
   // The tiles: per environment its deviations state, its updates figure and
   // Updated (plain badges: the tile is one control); Unavailable (no lines)
   // when the Observer cannot be read. The Dependency Guard tile has a line per
-  // configured environment, the Database Guard tile the own environment's
-  // line (none without an own environment). Rebuilt only when it changed.
+  // configured environment. Each tile depends on its own usable reads.
   function _refreshTiles(envLines, visible) {
-    const dbLines = visible ? databaseTileLines() : [];
+    const dbVisible = showsDatabase();
+    const dbLines = dbVisible ? databaseTileLines() : [];
     // One environment order for both tiles (the configured roots,
     // then any other line's environment), so the same block sits in the same
     // row of the shared grid.
     const order = [..._roots()];
     for (const l of [...envLines, ...dbLines]) if (!order.includes(l.env)) order.push(l.env);
-    const envs = visible ? order : [];
+    const envs = visible || dbVisible ? order : [];
     _refreshTile(tiles.get(DEPENDENCY_GUARD), envLines, visible, envs);
-    _refreshTile(tiles.get(DATABASE_GUARD_LEVEL), dbLines, visible, envs);
+    _refreshTile(tiles.get(DATABASE_GUARD_LEVEL), dbLines, dbVisible, envs);
   }
 
   // The Database Guard tile: one line per environment, from the same read as
@@ -706,7 +714,7 @@ export function createGuardsView({ observerClient, accessClient = null, platform
     button: (...a) => _button(...a), badge: (...a) => _badge(...a), select: (...a) => _select(...a),
     fillOptions: (...a) => _fillOptions(...a), lock: (n) => _lock(n), lineState: (...a) => _lineState(...a),
     timeBadge: (...a) => _timeBadge(...a), updatedText: (l) => _updatedText(l), formatTime,
-    act: (send, body) => _act(send, body), paused, showsData,
+    act: (send, body) => _act(send, body), paused, showsData: showsDatabase,
     state: () => data, fillNotice: (s) => _fillNotice(s), fillObserverBadge: (b) => _fillObserverBadge(b),
     lastOutcome: () => action.last, back: () => _go('entry'), accessClient, now: () => p.now(),
     recoverText: RECOVER_TEXT, backText: BACK_TEXT,

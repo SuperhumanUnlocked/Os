@@ -1,1 +1,1 @@
-# Gepetto M2 Identity Tests Package
+# Os M2 Identity Tests Package

@@ -1,4 +1,4 @@
-"""The local Host guard shared by every Gepetto HTTP service (BL-194 B0-2).
+"""The local Host guard shared by every Os HTTP service (BL-194 B0-2).
 
 Access, Router, Workerbee and M2 listen on loopback only, and a web page in the
 operator's browser can still reach them: it rebinds its own name to 127.0.0.1
@@ -15,7 +15,7 @@ import json
 import re
 from typing import Any
 
-#: The only host names a Gepetto HTTP service answers, compared
+#: The only host names an Os HTTP service answers, compared
 #: case-insensitively with the host part of ``Host`` (any port). Closed: no
 #: wildcard, no suffix or substring match, nothing configurable widens it.
 ALLOWED_HOST_NAMES: tuple[str, ...] = ("127.0.0.1", "localhost", "[::1]")
@@ -45,7 +45,7 @@ def host_name(raw: str) -> str | None:
 
 
 class LocalHostGuard:
-    """Outermost ASGI layer of a Gepetto HTTP app: an HTTP request whose
+    """Outermost ASGI layer of an Os HTTP app: an HTTP request whose
     ``Host`` is not exactly one of ``ALLOWED_HOST_NAMES`` (host part,
     case-insensitive, any port) is refused before any other layer runs -- a
     web page that rebinds its own name to 127.0.0.1 never reaches the app. A

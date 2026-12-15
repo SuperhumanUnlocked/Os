@@ -1,1 +1,1 @@
-# Gepetto M2 Flow Stores Tests Package
+# Os M2 Flow Stores Tests Package

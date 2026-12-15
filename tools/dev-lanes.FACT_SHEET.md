@@ -12,5 +12,5 @@ gepetto.devinfraRoot configuration, never this prose. An active/recoverable run 
 verified bound export; otherwise the activated revision is selected. Missing or invalid
 activation/binding refuses. No gate/controller implementation is kept in this repository.
 
-Existing command syntax is unchanged. Explicit -CanonicalPython wins; omitted uses
-<RepoRoot>/.venv/Scripts/python.exe. No activation is performed by the launcher.
+Command syntax is the DevInfra controller's. Explicit -CanonicalPython wins; omitted uses
+<RepoRoot>/.venv/Scripts/python.exe. The launcher never activates a revision.

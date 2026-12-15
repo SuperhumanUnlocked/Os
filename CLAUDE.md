@@ -30,8 +30,9 @@ path as `<engineering-root>\workspace`.
 
 ## Live git is forbidden
 
-You never run git commands that mutate state (commit, push, merge, rebase,
-branch, reset, rm). Emit ready-to-run commands; the operator executes them.
+You never run a Git command that mutates state. Whether it does is judged by
+its effect, not by a verb list: `master.md` §2.10. Emit ready-to-run commands;
+the operator executes them.
 
 Only exception: commit authority explicitly granted by the WO in a section
 `GIT AUTHORITY IN THIS WO` (`master.md` §2.10): `git add` of your own

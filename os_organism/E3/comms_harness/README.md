@@ -1,7 +1,7 @@
-# E³ Comms Harness — BL-123 Phase A
+# E³ Comms Harness
 
 Offline measurement of everything Os sends to a local LLM for tool
-calling. Zero instrumentation in production code (D2): the harness *calls* the
+calling. Zero instrumentation in production code: the harness *calls* the
 live assembly paths, it does not sit inside them.
 
 Four commands, run from a dev lane's root with that lane's canonical interpreter
@@ -47,13 +47,13 @@ tools block and the prompts. The result path `envelope_to_result →
 llm_tool_content` is proven by the WorkerBee oracle (`EC/workerbee` tests).
 
 One literal is unavoidable: the workspace-root line is an inline f-string in
-`worker_loop.py:414`, with no function to call. `capture._WORKSPACE_ROOT_TEMPLATE`
+`worker_loop.run_worker_task`, with no function to call. `capture._WORKSPACE_ROOT_TEMPLATE`
 mirrors it, and `test_workspace_root_line_mirrors_worker_loop` pins the copy to
 that source line — a drift fails the gate instead of quietly mis-measuring.
 
 **When you change worker assembly**, treat every stored measurement as void and
-re-capture. Specifically: the message construction in `worker_loop.py:397-421`,
-the bootstrap mapping in `execution_router.py:198-202`, the projection in
+re-capture. Specifically: the message construction in `worker_loop.run_worker_task`,
+the bootstrap mapping in `execution_router.forward_to_s5`, the projection in
 `tool_schema.format_openai_tools`, or the MCP registration in
 `mcp_adapter.register_tools`.
 
@@ -61,8 +61,8 @@ the bootstrap mapping in `execution_router.py:198-202`, the projection in
 
 ## Segments JSON
 
-The example `meta` is the dated BL-123 capture (2026-08-08, Lane 1); `workspace_root`
-is whatever the executing instance's governance answered (above).
+`workspace_root` is whatever the executing instance's governance answered (below);
+the other `meta` values are illustrative.
 
 ```json
 {
@@ -91,24 +91,24 @@ is whatever the executing instance's governance answered (above).
 
 | Channel | Segment | What it is | Live source |
 |---|---|---|---|
-| `worker` | `system_prompt` | `messages[0].content` | `worker_loop.py:407-409` |
-| `worker` | `tools_block` | the `tools=` argument | `worker_loop.py:397` |
-| `worker` | `workspace_root_line` | prefix of `messages[1]` | `worker_loop.py:411-415` |
-| `worker` | `codebase_overview` | prefix of `messages[1]` | `worker_loop.py:417-421` |
+| `worker` | `system_prompt` | `messages[0].content` | `worker_loop.run_worker_task` |
+| `worker` | `tools_block` | the `tools=` argument | `worker_loop.run_worker_task` |
+| `worker` | `workspace_root_line` | prefix of `messages[1]` | `worker_loop.run_worker_task` |
+| `worker` | `codebase_overview` | prefix of `messages[1]` | `worker_loop.run_worker_task` |
 | `mcp` | `content` | **gated** — Os-controlled contract data | `capture.content_projection` |
 | `mcp` | `repo_projection` | the server's canonical projection (`schema_fingerprint` input) | `mcp_adapter.tools_list_projection` |
 | `mcp` | `wire` | the REAL `tools/list`, as FastMCP serializes it | `capture.wire_projection` |
-| `catalog` | `worker_descriptions` | 16 tool-level worker strings | `tool_catalog._CATALOG` |
-| `catalog` | `mcp_docstrings` | 17 MCP docstrings | `tool_catalog._CATALOG` |
+| `catalog` | `worker_descriptions` | tool-level worker strings | `tool_catalog._CATALOG` |
+| `catalog` | `mcp_docstrings` | docstrings of the tools the MCP channel serves, catalog order (not the two operator-only Observer entries; a capture counting them is not comparable for this segment) | `tool_catalog._CATALOG` ∩ `mcp_adapter.channel_tools` |
 | `catalog` | `param_descriptions` | **44**, incl. `mcp_extra_params` | `tool_catalog._CATALOG` |
-| `catalog` | `remediation_strings` | 41 model-facing strings | `tool_failure_contract._REMEDIATION` |
+| `catalog` | `remediation_strings` | model-facing remediation strings | `tool_failure_contract._REMEDIATION` |
 
 The two prose worker segments reach S5 through the bootstrap key M2 fills from
 `worker_instructions.yaml`: `system_prompt` → `bootstrap.system_prompt`,
 `codebase_overview` → `bootstrap.pre_task_context`.
 
 `workspace_root` is the one runtime-dependent input. The live worker lifts it
-from the S1 `/health` response (`preflight.check_s1_health`), which since AP-2f
+from the S1 `/health` response (`preflight.check_s1_health`), which
 answers an authenticated worker-self caller with that client's **MK-governance
 root** (`http_adapter._worker_self_workspace_root`).
 
@@ -139,7 +139,7 @@ delta can be attributed to the text that moved. It has no payload total.
 
 ## The frozen method
 
-Concept §2.5, identical to `schema_fingerprint()` in `mcp_adapter.py`:
+The concept's §2.5 method, identical to `schema_fingerprint()` in `mcp_adapter.py`:
 
 ```python
 # structured
@@ -176,7 +176,7 @@ carry framework structure, reported beside the gate and never added to it.
 ### Two budgets, one wire
 
 The policy is `SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET` (the MCP boundary is
-standalone FastMCP 3):
+standalone FastMCP, 4.x in the root lock):
 
 | | Bytes | Status |
 |---|---|---|
@@ -190,18 +190,16 @@ figure is the marginal cost of removing exactly that field from the wire:
 | Field | Bytes | Note |
 |---|---|---|
 | `annotations` | 1 269 | sparse — FastMCP omits unset hints entirely |
-| `_meta` | 544 | `{"fastmcp":{"tags":[]}}` × 17, an empty tag list per tool |
+| `_meta` | 544 | `{"fastmcp":{"tags":[]}}` per tool (17 MCP tools), an empty tag list |
 | `additionalProperties` | 493 | `"additionalProperties":false,` × 17 |
-| `title` | 420 | framework-emitted display title per tool, accepted on the wire by D14 |
+| `title` | 420 | framework-emitted display title per tool, accepted on the wire |
 | `unattributed` | **0** | the tripwire — nonzero means FastMCP emits a field this table does not name |
 
-**The D7 null-omission dock is closed by the framework, not by BL-123.**
-FastMCP serializes `annotations` with `exclude_none`, so the all-null
-`annotations.title` keys — and every unset hint — are absent from the wire.
-The pre-AP-6 harness model materialized them anyway and measured an object no
-server ever sent. This still holds under FastMCP 4: `annotations` carries no
-`title`. Do not confuse it with the tool's own top-level `title`, a different
-field that FastMCP 4 does emit on every tool — that one is the `title` row above.
+**Null annotations never reach the wire.** FastMCP serializes `annotations`
+with `exclude_none`, so all-null `annotations.title` keys and every unset hint
+are absent; do not model them. Do not confuse `annotations.title` with the
+tool's own top-level `title`, which FastMCP 4 emits on every tool (the `title`
+row above).
 
 ---
 
@@ -236,13 +234,13 @@ caller can gate on the byte ceiling without parsing the JSON.
 
 ## Tokenization (Spark)
 
-Tier-2 metric (D1): bytes are the model-independent regression ceiling, tokens
+Tier-2 metric: bytes are the model-independent regression ceiling, tokens
 are the cost the model actually pays — a byte cut that raises the BPE count is
 visible only here.
 
 `transformers` / `tokenizers` are imported **lazily**, inside `load_tokenizer`.
 Importing the module and collecting its tests works on the Windows lane, where
-neither is installed and only `capture`/`measure` run. Per D3 the tokenizer
+neither is installed and only `capture`/`measure` run. The tokenizer
 comes from a local directory of HF tokenizer files — the same model dir vLLM
 serves — so there is no download, no network, and no new canonical dependency.
 
@@ -255,7 +253,7 @@ string and a bytes-per-token ratio means something.
 ## Tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest os_organism\E3 -q --basetemp=<scratch-dir>
+.\.venv\Scripts\python.exe -m pytest os_organism\E3\comms_harness -q --basetemp=<scratch-dir>
 ```
 
 T1 guards: the four serialization anchors reproduce exactly end-to-end, both

@@ -140,6 +140,8 @@ _INVALID: list[tuple[str, NewClient, Any, str]] = [
     ("visible_not_bool", replace(_NEW, visible_in_ui=1), _ROLE, "visible_in_ui"),
     ("flag_differs_from_role", replace(_NEW, registry_authorized=True), _ROLE,
      "registry_authorized"),
+    ("unauthorized_holder", replace(_NEW, governance_authorized=True),
+     {**_ROLE, "governance": True}, "role"),
     ("role_malformed", _NEW, {k: v for k, v in _ROLE.items() if k != "registry"}, "role"),
     ("role_grants_malformed", _NEW, {**_ROLE, "grants": {"tests": {"run": "sometimes"}}}, "role"),
 ]
@@ -197,6 +199,13 @@ def test_duplicate_id_refused(gov, tooling, client):
     assert _rows(gov) == before
 
 
+def _legacy_governance_flag(db: Path) -> None:
+    # Only an incompatible pre-existing row can carry this flag now.
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("UPDATE clients SET governance_authorized = 1 WHERE client_id = 'external_9'")
+        conn.commit()
+
+
 def _break_binding(db: Path) -> None:
     with closing(sqlite3.connect(db)) as conn:
         conn.execute("UPDATE client_bindings SET binding_value = 'not an anchor' "
@@ -206,8 +215,7 @@ def _break_binding(db: Path) -> None:
 
 _JUDGED: list[tuple[str, Any, Any, tuple[str, ...]]] = [
     ("sound", lambda db, t: None, _ROLE, ()),
-    ("flag_deviates", lambda db, t: t.set_authz_flag("external_9", "governance_authorized", True,
-                                                      actor="op"), _ROLE, ("governance_authorized",)),
+    ("flag_deviates", lambda db, t: _legacy_governance_flag(db), _ROLE, ("governance_authorized",)),
     ("role_deviates", lambda db, t: None, {**_ROLE, "worker": False}, ("worker_authorized",)),
     # Its only active binding is invalid: the value, and the create invariant.
     ("binding_invalid", lambda db, t: _break_binding(db), _ROLE,

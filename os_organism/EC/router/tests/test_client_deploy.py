@@ -6,7 +6,7 @@ TWO INDEPENDENT BARRIERS, because one is a habit and two is a guarantee:
      — which opens ssh — is never entered.
   2. `single_flight._DEFAULT_LOCKS_DIR` is redirected to `tmp_path`, so even
      if barrier 1 ever missed, the device lock cannot land in the operator's
-     live `D:\\Gepetto_State`. That is not hypothetical: it happened once,
+     live productive state root. That is not hypothetical: it happened once,
      during AP-3B-1.
 
 `TestTheDeployRouteCannotReachADevice` makes both a property of the package

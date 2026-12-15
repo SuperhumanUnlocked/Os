@@ -11,7 +11,7 @@ it replaced.
 
 **Living leftovers are not a stop path.** A failed START leaves what it
 started running. The operator report names those services and points at
-`gepetto stop`. Window-close is not the lifecycle mechanism.
+`os stop`. Window-close is not the lifecycle mechanism.
 """
 
 from __future__ import annotations

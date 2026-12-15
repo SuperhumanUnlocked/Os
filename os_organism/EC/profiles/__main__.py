@@ -18,8 +18,9 @@ three and not two:
        the release and nothing was deployed; the run should be repeated when
        the condition clears. Startup continues, degraded.
     3  precondition failure — a release refused to generate, a binding file is
-       malformed, a release did not validate on the device, or a rollback
-       failed. Retrying changes nothing until someone acts. Startup fails.
+       malformed, the Registry refused to open (its refusal code is printed),
+       a release did not validate on the device, or a rollback failed.
+       Retrying changes nothing until someone acts. Startup fails.
 
 The split matters at boot: exit 2 must not stop a MainHost from starting
 because a device is offline, and exit 3 must stop it, because the desired state
@@ -126,13 +127,19 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     is read -- no binding file, no Registry -- and the run reports
     NOT_PRODUCTION_ROOT with the refusal as its detail, exit 2, which every
     lane and rehearsal boot already tolerates as a warning.
+
+    A Registry open refusal (`store.OPEN_REFUSALS`: missing store, productive
+    root this code may not open, refused store generation) is a precondition
+    failure, exit 3, with its code and detail on stderr. Only the open is
+    guarded: the refusal is raised before any connection exists, and nothing
+    is reconciled after it. Faults inside a reconciliation keep their own path.
     """
     if production_refusal() is not None:
         print(_render(not_production_sync(), as_json=args.json))
         return exit_code_for(ProfileSyncStatus.DEGRADED)
 
     from os_organism.EC.device_agents.deploy.binding import BindingError
-    from os_organism.EC.registry.store import RegistryStore
+    from os_organism.EC.registry.store import OPEN_REFUSALS, RegistryStore
 
     try:
         bindings = load_bindings_or_empty()
@@ -141,7 +148,16 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
         return EXIT_PRECONDITION
 
     clients = None if args.all else {args.client}
-    with RegistryStore(args.db) as store:
+    try:
+        registry = RegistryStore(args.db)
+    except OPEN_REFUSALS as refusal:
+        path = getattr(refusal, "db_path", None) or getattr(refusal, "path", "")
+        print(
+            f"reconcile | REFUSED | {refusal.code} | {path} {refusal.detail}",
+            file=sys.stderr,
+        )
+        return EXIT_PRECONDITION
+    with registry as store:
         result = reconcile_all(
             store=store,
             bindings=bindings,

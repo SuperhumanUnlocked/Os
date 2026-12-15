@@ -45,6 +45,7 @@ from .api import (
     set_profiles_runtime_manager,
     set_runtime_manager,
 )
+from .api.routes import release_label
 from .config import RuntimesConfig, load_config
 from .config.runtimes_loader import load_from_registry
 from .config.runtimes_schema import ControlState
@@ -263,7 +264,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Os Router Service",
         description="Platform-independent LLM routing service with Heavy Slot support",
-        version="2.9.2.1-dev",
+        version=release_label(),
         lifespan=lifespan,
     )
 
@@ -293,7 +294,7 @@ def create_app() -> FastAPI:
         return {
             "status": "ok",
             "service": "os-router",
-            "version": "2.9.2.1-dev",
+            "version": app.version,
             "config": {
                 "backends": len(config.backends),
                 "engines": len(config.engines),

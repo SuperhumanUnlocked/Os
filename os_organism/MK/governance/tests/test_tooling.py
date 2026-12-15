@@ -520,16 +520,29 @@ class TestSetLimits:
 
 class TestSetAuthzFlag:
 
+    @pytest.mark.parametrize("slot,flag,value", [
+        ("internal_0", "governance_authorized", False),
+        ("internal_0", "registry_authorized", False),
+        ("internal_2", "governance_authorized", True),
+        ("external_1", "governance_authorized", True),
+    ])
+    def test_bootstrap_authority_is_protected(self, tooling, read_row, slot, flag, value):
+        before = dict(read_row(slot))
+        with pytest.raises(TopologyError, match="bootstrap-protected"):
+            tooling.set_authz_flag(slot, flag, value, actor="operator")
+        assert dict(read_row(slot)) == before
+
     @pytest.mark.tier_b
     @pytest.mark.parametrize("flag", sorted(_AUTHZ_FLAGS))
     def test_each_flag_can_be_set_true(self, tooling, read_row, flag):
-        tooling.set_authz_flag("external_1", flag, True, actor="operator")
-        row = read_row("external_1")
+        slot = "internal_0" if flag == "governance_authorized" else "external_1"
+        tooling.set_authz_flag(slot, flag, True, actor="operator")
+        row = read_row(slot)
         assert row[flag] == 1
         assert row["updated_by"] == "operator"
 
     @pytest.mark.tier_b
-    @pytest.mark.parametrize("flag", sorted(_AUTHZ_FLAGS))
+    @pytest.mark.parametrize("flag", sorted(_AUTHZ_FLAGS - {"governance_authorized"}))
     def test_each_flag_can_be_set_false(self, tooling, read_row, flag):
         # Start with 1 to prove toggle
         tooling.set_authz_flag("external_1", flag, True, actor="op")

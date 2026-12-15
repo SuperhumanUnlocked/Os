@@ -69,6 +69,7 @@ from os_organism.M2.flow.operation_router import catalog_descriptors
 from os_organism.M2.flow.stores.sqlite_result_store import SQLiteResultStore
 from os_organism.M2.identity.stores._sqlite_conn import access_connection
 from os_organism.M2.policy.capability_gate import CapabilityProjection
+from os_organism.persistence.state_root import release_label
 
 from .flow.execution_router import (
     check_s5_available,
@@ -538,7 +539,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Os M2 Service",
-    version="0.1.0",
+    version=release_label(),
     lifespan=lifespan,
 )
 # The outermost layer: a foreign Host is refused (421) before any route runs

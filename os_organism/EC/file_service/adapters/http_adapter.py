@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse
 from os_organism.config.loader import load_config
 from os_organism.EC.contracts.local_host import TEST_CLIENT_HOST, LocalHostGuard
 from os_organism.M2.flow.operation_router import OperationRouter
+from os_organism.persistence.state_root import release_label
 
 from ..access_service import AccessService
 from ..identity_resolver import ip_allowlisted
@@ -41,7 +42,7 @@ from .http_endpoints_ops_sessions import router as ops_sessions_router
 
 
 def _access_bind() -> tuple[str, int]:
-    """Access host/port from the canonical Gepetto config loader.
+    """Access host/port from the canonical Os config loader.
 
     runtime.json ``services.access`` is the sole network-topology truth; the
     loader applies runtime.local.json and the OS_ORGANISM_ACCESS_HOST /
@@ -83,7 +84,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Os Access Service HTTP API",
-    version="1.0.0",
+    version=release_label(),
     lifespan=lifespan
 )
 
@@ -192,7 +193,8 @@ async def health(request: Request):
     payload = {
         "status": "healthy",
         "service": "Os Access Service",
-        "version": "1.0.0",
+        # The serving app's own-release label (``state_root.release_label``).
+        "version": request.app.version,
         # Constant by construction: this handler only answers when the HTTP
         # adapter is serving. Previously read from service.yaml http.enabled,
         # whose only production value was true. Payload contract unchanged.
@@ -261,7 +263,7 @@ def create_app(
     # Create app WITHOUT lifespan (state set synchronously below)
     new_app = FastAPI(
         title="Os Access Service HTTP API",
-        version="1.0.0"
+        version=release_label(),
     )
     
     # Set state SYNCHRONOUSLY - critical for middleware access!

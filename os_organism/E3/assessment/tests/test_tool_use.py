@@ -2,7 +2,7 @@
 
 No model is called. The runs are reference run records built by the real
 registry (`test_method_v2_runner.tool_use_run`), Inspect's scripted
-`mockllm` driving the real solver, and one harness run of the Gepetto path
+`mockllm` driving the real solver, and one harness run of the Os path
 through `InspectExecutionEngine` against a local scripted OpenAI-compatible
 stub: the real provider parser, the real File Service behind
 `DisposableRepository`, the Worker's `llm_tool_content` projection.
@@ -605,7 +605,7 @@ def test_the_vector_of_a_run(tmp_path):
     assert {e["verdict"] for e in vector["tool_integration_delta"] if e["case"] in STANDARD} == {"AGREE"}
 
 
-# --- the live harness run of the Gepetto path (scripted stub, no model) -------------------------------
+# --- the live harness run of the Os path (scripted stub, no model) -------------------------------
 
 #: The stub's replies: the NATIVE run, then the MIRROR run -- one tool set since F158-52.
 STUB_SCRIPT = {
@@ -677,7 +677,7 @@ def test_live_mirror_harness_run_through_the_engine(scripted_openai, tmp_path):
     assert [c["tool"] for c in got["mirror"]["calls"]] == ["access_list", "access_read"]
     assert [e["result"] for e in got["mirror"]["harness"]["call_log"]] == ["success", "success"]
     # The MIRROR request is the Worker loop's (F158-45): system prompt, one user turn, the pinned
-    # Gepetto schemas only in the API tools field -- no envelope JSON in any turn.
+    # Os schemas only in the API tools field -- no envelope JSON in any turn.
     assert len(seen) == 6
     native_requests, mirror_requests = seen[:3], seen[3:]
     mirror_request = mirror_requests[0]
@@ -742,7 +742,7 @@ _LOST = "lost_result_without_a_model_choice_stays_the_harnesss"
 
 
 @pytest.mark.parametrize("item,rows,index,change,integration_expected,outcome,attribution,basis", [
-    # The rule never excuses the Gepetto path: a listed file the File Service then misses is GEPETTO.
+    # The rule never excuses the Os path: a listed file the File Service then misses is GEPETTO.
     pytest.param("tu-int-list-read", None, 1, {"turn": 2, "arguments": {"path": "docs/runbooks/escalation.md"}},
                  {"verdict": "GEPETTO"}, "UNAVAILABLE", "GEPETTO", None,
                  id="a_divergence_on_a_seen_relative_path_stays_the_harnesss"),

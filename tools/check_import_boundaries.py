@@ -48,10 +48,14 @@ import grimp  # noqa: E402
 #   validated own-release identity, independently of runtime/config/state/admission.
 #   These two edges take total 150->152 (each certified as 150->151 on its own branch);
 #   pinned cells/forbidden edges/cycles stay.
+#   Three more to SHARED (BL-205 F205-48, PL-certified): EC.file_service.adapters.http_adapter,
+#   EC.workerbee.http_adapter and M2.service import persistence.state_root for release_label(),
+#   the own-release label every MainHost app reports as its version (the Router reuses its
+#   routes.py edge). Total 152->155; pinned cells/forbidden edges/cycles stay.
 # * cycles -- cross-domain cycles, printed against the baseline; never a failure.
 # `os_organism/Epoptis` has no __init__.py, so grimp never scans it. Epoptis imports config nowhere;
 # only `Epoptis/database_reporting` imports persistence (PL ruling 2026-11-29), held by its own fence test.
-BASELINE = {"total": 152, "forbidden": 9, "cycles": 6,
+BASELINE = {"total": 155, "forbidden": 9, "cycles": 6,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 0, ("E3", "M2"): 1,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}
 FORBIDDEN, DEV_AGENTS = (("MK", "EC"), ("EC", "MK")), "os_organism.EC.device_agents"

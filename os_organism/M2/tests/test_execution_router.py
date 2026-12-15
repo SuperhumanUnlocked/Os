@@ -760,3 +760,42 @@ class TestWorkerProjectionPerTask:
         governance.set_grant("internal_2", "tests", "run", "auto", actor="t")
         assert "x_run" in service._resolve_worker_tools(manifest, action_kinds=kinds)
         assert "x_run" not in service._resolve_worker_tools()
+
+    def test_a_productive_refusal_at_the_projection_is_the_canonical_503(
+        self, tmp_path, monkeypatch, client
+    ):
+        """A governance store on a productive root this code may not use is
+        not a routing outcome: `decide_route` used to fold it into an `error`
+        route. Through POST /execute it now reaches M2's productive-refusal
+        handler (503, `refusal_payload`), and neither S5 nor chat runs."""
+        from os_organism.M2 import caller_gate, service
+        from os_organism.MK.governance.store import MKStore
+        from os_organism.MK.governance.testing import make_test_governance_db
+        from os_organism.persistence.tests.test_state_root import mark_state_root
+
+        root = tmp_path / "prod-state"
+        (root / "governance").mkdir(parents=True)
+        db = make_test_governance_db(root / "governance")
+        mark_state_root(root)
+        monkeypatch.setattr(caller_gate, "_get_mk_store", lambda: MKStore(db))
+
+        async def _online(_url):
+            return True
+
+        def _tripwire(name):
+            def _hit(*_a, **_k):
+                raise AssertionError(f"{name} reached after a productive refusal")
+            return _hit
+
+        monkeypatch.setattr(service, "check_s5_available", _online)
+        monkeypatch.setattr(service, "forward_to_s5", _tripwire("forward_to_s5"))
+        monkeypatch.setattr(service, "forward_to_s2", _tripwire("forward_to_s2"))
+
+        resp = client.post("/execute", json={
+            "message": "list files", "runtime": "vllm",
+            "model_id": "nvidia/Qwen3-8B-NVFP4", "correlation_id": CANON,
+        })
+        assert resp.status_code == 503, resp.text
+        body = resp.json()
+        assert body["code"] == "NOT_PRODUCTION_ROOT"
+        assert body["detail"].startswith(str(db))

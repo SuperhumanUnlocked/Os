@@ -17,7 +17,7 @@ parameter). Do not migrate them here.
 Direction of dependency (D5)
 ----------------------------
 ``bounds.py`` imports from this module; this module imports nothing from
-Gepetto at all. The declaration is the contract, the runtime consumes it --
+Os at all. The declaration is the contract, the runtime consumes it --
 never the reverse. Keeping this a stdlib-only leaf is what makes that
 mechanical rather than a matter of discipline.
 

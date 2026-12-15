@@ -455,14 +455,25 @@ test('chat session: resumePending reads only, never re-executes (completed/pendi
     gone.port.readQueue.push({ status, result: null });
     const out = await gone.session.resumePending();
     assert.equal(out, status === 'expired' ? 'expired' : 'unknown');
+    if (status === 'expired') assert.equal(gone.session.getSnapshot().notices.at(-1), '⏱️ Result expired (1h TTL)');
+    assert.equal(gone.port.executes.length, 0);
     const snap = gone.session.getSnapshot();
     assert.equal(snap.status, 'unknown');
     assert.equal(snap.pending, null);
     assert.deepEqual(snap.messages, [], 'no fabricated message');
   }
 
+  const boundary = await chatFixture({ stored: pendingFor('c-edge', 1), now: 1 + 5 * 60 * 1000 });
+  boundary.port.readQueue.push({ status: 'pending' });
+  assert.equal(await boundary.session.resumePending(), 'pending');
+  assert.deepEqual(boundary.port.reads, [{ cid: 'c-edge', slot: 'internal_2' }]);
+  assert.equal(boundary.port.executes.length, 0);
+
   const zombie = await chatFixture({ stored: pendingFor('c-old', 1), now: 1 + 5 * 60 * 1000 + 1 });
   assert.equal(await zombie.session.resumePending(), 'expired');
+  assert.equal(zombie.session.getSnapshot().notices.at(-1), '⏱️ Local recovery stopped after 5 minutes. Result status unknown.');
+  assert.deepEqual(zombie.pendingMap(), {});
+  assert.equal(await zombie.session.resumePending(), 'none');
   assert.deepEqual(zombie.port.reads, [], 'a zombie entry resolves without a read');
 
   const flaky = await chatFixture({ stored: pendingFor('c-flaky', 999000) });
@@ -4330,12 +4341,10 @@ test('AP-X-3c dismiss: every "×" icon button in the served UI wears the shared 
 
 // The literal is the retired file's historical name: a package rename must not rewrite it
 // (BL-205 F205-24). The favicon itself (assets/os.ico, the one icon link) is AP-X-3b's.
-test('AP-X-3c: Gepetto.ico is retired (no file in the UI root, no served or documented reference)', () => {
+test('AP-X-3c: Gepetto.ico is retired (no file in the UI root, no reference in the served index)', () => {
   const ui = path.join(__dirname, '..', '..');
   assert.equal(fs.existsSync(path.join(ui, 'Gepetto.ico')), false);
-  for (const rel of ['index.html', 'FACT_SHEET.md']) {
-    assert.ok(!fs.readFileSync(path.join(ui, rel), 'utf8').includes('Gepetto.ico'), `${rel} names no Gepetto.ico`);
-  }
+  assert.ok(!fs.readFileSync(path.join(ui, 'index.html'), 'utf8').includes('Gepetto.ico'), 'index.html names no Gepetto.ico');
 });
 
 // --- BL-194: the system policy warning in the Actions bell -------------------------

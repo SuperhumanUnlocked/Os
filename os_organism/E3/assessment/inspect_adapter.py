@@ -1,4 +1,4 @@
-"""Inspect AI execution behind Gepetto Assessment authority (the world locks 0.3.286)."""
+"""Inspect AI execution behind Os Assessment authority (the world locks 0.3.286)."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ V1_GENERATION_TIMEOUT_SECONDS = 18000
 
 
 def _plain(value: Any) -> Any:
-    """Return JSON data from Inspect models and frozen Gepetto contract values."""
+    """Return JSON data from Inspect models and frozen Os contract values."""
     if hasattr(value, "model_dump"):
         return value.model_dump(mode="json", exclude_none=False)
     if isinstance(value, Mapping):
@@ -186,7 +186,7 @@ def _generate_config(subject: AssessmentSubject, overrides: Mapping[str, Any] | 
 
 
 def _refuse_engine_owned_sampling(subject: AssessmentSubject) -> None:
-    """Refuse a Subject that carries a Gepetto-owned execution parameter.
+    """Refuse a Subject that carries an Os-owned execution parameter.
 
     `sampling_parameters` is inside `subject_identity`, so a generation budget
     declared there makes two runs of one Subject at two budgets look like two
@@ -211,7 +211,7 @@ def _refuse_engine_owned_sampling(subject: AssessmentSubject) -> None:
     if owned:
         raise AssessmentExecutionError(
             f"subject.sampling_parameters declares {owned!r}, which is a "
-            "Gepetto-owned execution parameter and not a Subject property; pass "
+            "Os-owned execution parameter and not a Subject property; pass "
             "it to InspectExecutionEngine(generation_timeout_seconds=...) "
             "instead so it stays out of subject_identity"
         )
@@ -415,7 +415,7 @@ def _error_evidence(log: Any, sample: Any | None) -> Any | None:
 
 
 def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
-    """Project only explicitly admitted current Gepetto tools into Inspect."""
+    """Project only explicitly admitted current Os tools into Inspect."""
     names = _plain(task.assets).get("gepetto_tools")
     mode = task.assets.get("tool_mode")
     if names is None:
@@ -441,7 +441,7 @@ def _project_tools(task: AssessmentTask, execution=None) -> list[ToolDef]:
     }
     missing = sorted(set(names) - set(projected))
     if missing:
-        raise AssessmentExecutionError(f"unknown Gepetto tool names: {missing}")
+        raise AssessmentExecutionError(f"unknown Os tool names: {missing}")
 
     def inert_tool(name: str) -> ToolDef:
         async def inert_execution(**kwargs: Any) -> str:
@@ -517,7 +517,7 @@ def _task_solver(task: AssessmentTask, deadline: ExecutionDeadline | None = None
         from inspect_ai.solver import system_message
         return [system_message(task.inputs["system"]), generate()]
     if "tool_use_item" in task.assets:
-        # WO-1-F4: the NATIVE run on the registry, then (INTEGRATION) the MIRROR run on the Gepetto path.
+        # WO-1-F4: the NATIVE run on the registry, then (INTEGRATION) the MIRROR run on the Os path.
         from .instruments.tool_use.solver import tool_use_solver
         return tool_use_solver(task, deadline)
     tools = _project_tools(task)
@@ -756,7 +756,7 @@ def _method_v2_solver(task: AssessmentTask, deadline: ExecutionDeadline | None =
 def _semantic_evidence(
     sample: Mapping[str, Any] | None, *, error: Any | None = None
 ) -> dict[str, Any]:
-    """Project cross-engine Gepetto semantics while retaining raw Inspect evidence."""
+    """Project cross-engine Os semantics while retaining raw Inspect evidence."""
     if sample is None:
         return {
             "schema_version": 1,
@@ -879,7 +879,7 @@ def _is_timeout_failure(value: Any) -> bool:
 
 
 def _classify_failure(error: Any) -> tuple[FailureOrigin, bool, str]:
-    """Return the same Gepetto failure taxonomy with or without a durable log."""
+    """Return the same Os failure taxonomy with or without a durable log."""
     plain = _plain(error)
     rendered = (
         canonical_json(plain).decode("utf-8").lower()
@@ -905,7 +905,7 @@ def _classify_failure(error: Any) -> tuple[FailureOrigin, bool, str]:
 
 
 class InspectExecutionEngine:
-    """Execute or recover one Inspect task behind the Gepetto boundary."""
+    """Execute or recover one Inspect task behind the Os boundary."""
 
     def __init__(
         self,

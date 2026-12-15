@@ -6934,7 +6934,8 @@
   },
   "os_organism/EC/router/api/routes.py": {
    "production": [
-    "os_organism/EC/router/api/__init__.py"
+    "os_organism/EC/router/api/__init__.py",
+    "os_organism/EC/router/service.py"
    ],
    "providers": [],
    "tests": [
@@ -7279,6 +7280,7 @@
    "providers": [],
    "tests": [
     "os_organism/EC/contracts/tests/test_local_host.py",
+    "os_organism/EC/router/tests/test_api_release.py",
     "os_organism/EC/router/tests/test_health.py"
    ]
   },
@@ -8443,6 +8445,7 @@
   },
   "os_organism/M2/caller_gate.py": {
    "production": [
+    "os_organism/M2/flow/execution_router.py",
     "os_organism/M2/service.py"
    ],
    "providers": [],
@@ -9089,7 +9092,6 @@
    "providers": [],
    "tests": [
     "os_organism/EC/contracts/tests/test_module_admission.py",
-    "os_organism/EC/contracts/tests/test_transport_pins.py",
     "os_organism/EC/file_service/tests/test_bl084_ap1_dispatch_and_wire.py",
     "os_organism/EC/file_service/tests/test_bl084_ap3_move.py",
     "os_organism/EC/file_service/tests/test_bl084_ap3_move_channels.py",
@@ -9561,6 +9563,7 @@
     "os_organism/EC/file_service/adapters/http_common.py",
     "os_organism/EC/file_service/adapters/mcp_adapter.py",
     "os_organism/EC/file_service/identity_resolver.py",
+    "os_organism/MK/governance/authz_manifest.py",
     "os_organism/MK/governance/bl062_ap2/capture_delta.py",
     "os_organism/MK/governance/cli.py",
     "os_organism/MK/governance/testing.py",
@@ -9892,6 +9895,7 @@
     "os_organism/EC/file_service/tests/test_mcp_governance.py",
     "os_organism/EC/file_service/tests/test_mcp_http_auth.py",
     "os_organism/EC/file_service/tests/test_observer_control_governed.py",
+    "os_organism/EC/file_service/tests/test_ops_sessions_wire.py",
     "os_organism/M2/flow/tests/test_bl084_ap3_move_flow.py",
     "os_organism/M2/policy/tests/test_capability_gate.py",
     "os_organism/M2/tests/test_execution_router.py",
@@ -9943,6 +9947,7 @@
   },
   "os_organism/MK/governance/topology_plan.py": {
    "production": [
+    "os_organism/MK/governance/cli.py",
     "os_organism/MK/governance/topology_apply.py",
     "os_organism/persistence/lane_reference.py"
    ],
@@ -10845,6 +10850,7 @@
     "os_organism/EC/device_agents/deploy/build.py",
     "os_organism/EC/device_agents/deploy/single_flight.py",
     "os_organism/EC/file_service/access_service.py",
+    "os_organism/EC/file_service/adapters/http_adapter.py",
     "os_organism/EC/file_service/adapters/http_endpoints_ops_clients.py",
     "os_organism/EC/file_service/adapters/mcp_http_entry.py",
     "os_organism/EC/profiles/reconcile.py",
@@ -10853,6 +10859,7 @@
     "os_organism/EC/registry/store.py",
     "os_organism/EC/router/api/routes.py",
     "os_organism/EC/router/service.py",
+    "os_organism/EC/workerbee/http_adapter.py",
     "os_organism/Epoptis/database_reporting/backup.py",
     "os_organism/Epoptis/database_reporting/conformity.py",
     "os_organism/Epoptis/database_reporting/inventory.py",
@@ -10861,6 +10868,7 @@
     "os_organism/M2/flow/stores/sqlite_pending_store.py",
     "os_organism/M2/flow/stores/sqlite_result_store.py",
     "os_organism/M2/identity/stores/_sqlite_conn.py",
+    "os_organism/M2/service.py",
     "os_organism/MK/governance/cli.py",
     "os_organism/MK/governance/consistency_checks.py",
     "os_organism/MK/governance/reconstruction_oracle.py",
@@ -10913,8 +10921,10 @@
     "os_organism/EC/device_agents/tests/test_binding.py",
     "os_organism/EC/device_agents/tests/test_build_provenance.py",
     "os_organism/EC/device_agents/tests/test_deploy_single_flight.py",
+    "os_organism/EC/file_service/tests/test_health_workspace_root.py",
     "os_organism/EC/file_service/tests/test_mcp_http_entry.py",
     "os_organism/EC/file_service/tests/test_persistence_bootstrap.py",
+    "os_organism/EC/profiles/tests/test_cli.py",
     "os_organism/EC/profiles/tests/test_client_bundle_entry.py",
     "os_organism/EC/profiles/tests/test_reconcile_authority.py",
     "os_organism/EC/registry/tests/test_cli.py",
@@ -10925,6 +10935,7 @@
     "os_organism/EC/registry/tests/test_store.py",
     "os_organism/EC/router/tests/test_api_release.py",
     "os_organism/EC/router/tests/test_client_deploy.py",
+    "os_organism/EC/workerbee/tests/test_http_adapter.py",
     "os_organism/Epoptis/database_reporting/tests/test_backup.py",
     "os_organism/Epoptis/database_reporting/tests/test_conformity.py",
     "os_organism/Epoptis/database_reporting/tests/test_inventory.py",
@@ -10933,6 +10944,7 @@
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
     "os_organism/M2/tests/test_dynamic_endpoint.py",
+    "os_organism/M2/tests/test_execution_router.py",
     "os_organism/MK/governance/tests/test_baseline_export.py",
     "os_organism/MK/governance/tests/test_cli.py",
     "os_organism/MK/governance/tests/test_client_creation.py",
@@ -11478,15 +11490,18 @@
     "os_organism/EC/device_agents/deploy/build.py",
     "os_organism/EC/device_agents/deploy/single_flight.py",
     "os_organism/EC/file_service/access_service.py",
+    "os_organism/EC/file_service/adapters/http_adapter.py",
     "os_organism/EC/file_service/adapters/mcp_http_entry.py",
     "os_organism/EC/profiles/reconcile.py",
     "os_organism/EC/registry/store.py",
     "os_organism/EC/router/api/routes.py",
+    "os_organism/EC/workerbee/http_adapter.py",
     "os_organism/Epoptis/database_reporting/backup.py",
     "os_organism/Epoptis/database_reporting/conformity.py",
     "os_organism/Epoptis/database_reporting/inventory.py",
     "os_organism/M2/caller_gate.py",
     "os_organism/M2/identity/stores/_sqlite_conn.py",
+    "os_organism/M2/service.py",
     "os_organism/MK/governance/store.py",
     "os_organism/persistence/_db.py",
     "os_organism/persistence/adopt.py",
@@ -11518,8 +11533,10 @@
     "os_organism/EC/device_agents/tests/test_binding.py",
     "os_organism/EC/device_agents/tests/test_build_provenance.py",
     "os_organism/EC/device_agents/tests/test_deploy_single_flight.py",
+    "os_organism/EC/file_service/tests/test_health_workspace_root.py",
     "os_organism/EC/file_service/tests/test_mcp_http_entry.py",
     "os_organism/EC/file_service/tests/test_persistence_bootstrap.py",
+    "os_organism/EC/profiles/tests/test_cli.py",
     "os_organism/EC/profiles/tests/test_client_bundle_entry.py",
     "os_organism/EC/profiles/tests/test_reconcile_authority.py",
     "os_organism/EC/registry/tests/test_cli.py",
@@ -11527,6 +11544,7 @@
     "os_organism/EC/registry/tests/test_store.py",
     "os_organism/EC/router/tests/test_api_release.py",
     "os_organism/EC/router/tests/test_client_deploy.py",
+    "os_organism/EC/workerbee/tests/test_http_adapter.py",
     "os_organism/Epoptis/database_reporting/tests/test_inventory.py",
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
@@ -11589,6 +11607,7 @@
     "os_organism/EC/file_service/tests/test_persistence_bootstrap.py",
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
+    "os_organism/M2/tests/test_execution_router.py",
     "os_organism/MK/governance/tests/test_cli.py",
     "os_organism/MK/governance/tests/test_consistency_checks.py",
     "os_organism/MK/governance/tests/test_store.py",
@@ -11770,6 +11789,7 @@
     "os_organism/EC/file_service/tests/test_persistence_bootstrap.py",
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
+    "os_organism/M2/tests/test_execution_router.py",
     "os_organism/MK/governance/tests/test_cli.py",
     "os_organism/MK/governance/tests/test_consistency_checks.py",
     "os_organism/MK/governance/tests/test_store.py",

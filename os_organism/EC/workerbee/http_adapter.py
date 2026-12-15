@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from os_organism.config.loader import load_config
 from os_organism.config.models import RuntimeCapability, RuntimeConfig
 from os_organism.EC.contracts.local_host import LocalHostGuard
+from os_organism.persistence.state_root import release_label
 
 from .result_envelope import (
     BootstrapSlots,
@@ -214,7 +215,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Os S5 Worker Bee",
-    version="0.1.0",
+    version=release_label(),
     lifespan=lifespan,
 )
 # The outermost layer: a foreign Host is refused (421) before any route runs

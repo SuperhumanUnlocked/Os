@@ -1,4 +1,4 @@
-"""Immutable Gepetto-owned evaluation, measurement, calibration, adoption-ruling and context-sweep values.
+"""Immutable Os-owned evaluation, measurement, calibration, adoption-ruling and context-sweep values.
 
 BL-157 AP-2 retired the V1 qualification record (`QualificationRecord`, tiers,
 test depth, operator input) together with its JSONL store: Method-v2 runs are
@@ -37,7 +37,7 @@ class FailureOrigin(StrEnum):
     #: A FAIL, never a model inability: D9 attributes it to GEPETTO.
     RUNTIME_CONFIG = "runtime_config"
     #: BL-158 WO-4-A (F158-55): the row was cut by its stage or Subject time budget while the
-    #: model was still working. Neither a model inability nor a Gepetto fault: D9 keeps it
+    #: model was still working. Neither a model inability nor an Os fault: D9 keeps it
     #: INDETERMINATE. A row the budget never let start is NOT_RUN, not this.
     BUDGET_EXHAUSTED = "budget_exhausted"
 

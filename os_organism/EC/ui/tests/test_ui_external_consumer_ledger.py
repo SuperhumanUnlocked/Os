@@ -39,8 +39,6 @@ CONSUMERS = {
     "os_organism/config/env_registry.py": ("KEEP", "Declares absolute-only UI-root override; does not read UI files."),
     "os_organism/config/runtime.json": ("KEEP", "Names static UI root, no behavior dependency on its bytes."),
     "tools/check-gitattributes.py": ("KEEP", "Checks attribute policy on representative icon/logo names, explicitly independent of file existence/content."),
-    **{path: ("NOT_MATERIAL", "Prose reference, not executable UI consumption.") for path in (
-        "os_organism/config/FACT_SHEET.md", "os_organism/EC/caddy/README.md", "os_organism/EC/bootstrap/FACT_SHEET.md")},
     **{path: ("NOT_MATERIAL", "Synthetic path/environment fixture; does not read owned UI bytes.") for path in (
         "os_organism/EC/bootstrap/tests/support.py", "os_organism/EC/bootstrap/tests/test_campaign.py",
         "os_organism/EC/bootstrap/tests/test_facts.py", "os_organism/EC/bootstrap/tests/test_preflight.py",
@@ -62,19 +60,22 @@ CONSUMERS = {
         "os_organism/EC/router/tests/test_client_deploy.py",
         "os_organism/EC/router/tests/test_deploy_state.py",
         )},
-    # BL-157 AP-5 (WO-5-A). Both match on the prose token `EC/ui`: the
-    # assessment sheet cites `EC/ui/js/panels/chat-view.js:582-583` as the
-    # evidence for the chat dropdown's max_tokens default, and the M2 sheet
-    # points the reader at the `EC/ui` FACT_SHEET. Neither reads UI bytes.
-    **{path: ("NOT_MATERIAL", "Prose citation of UI source as evidence; documentation, not UI consumption.") for path in (
-        "os_organism/E3/assessment/FACT_SHEET.md",
-        "os_organism/M2/FACT_SHEET.md",
-        )},
 }
 
 
+def is_documentation(path: str) -> bool:
+    """Documentation reads no UI bytes, so it is neither scanned nor ledgered.
+
+    The planner's classification (BL-205 PL ruling 2): a path ending exactly in
+    `.md`. Its other members (root `LICENSE`/`NOTICE`) lie outside the scanned
+    roots, and the system-critical list is empty; a document ruled onto it later
+    is planned like code, so the BL that lists it decides its row here.
+    """
+    return path.endswith(".md")
+
+
 def ui_readers(root: Path = ROOT) -> set[str]:
-    """Tracked and non-ignored files outside the UI tree that name UI bytes."""
+    """Tracked and non-ignored non-document files outside the UI tree that name UI bytes."""
     try:
         result = subprocess.run(
             ["git", "grep", "-l", "--untracked", "--exclude-standard", "-I", "-E", UI_REFERENCE,
@@ -86,7 +87,8 @@ def ui_readers(root: Path = ROOT) -> set[str]:
         # unrelated environment or captured matching file list.
         error.add_note(f"git grep stderr:\n{error.stderr}")
         raise
-    return {path for path in result.stdout.splitlines() if not path.startswith(UI_PREFIX)}
+    return {path for path in result.stdout.splitlines()
+            if not path.startswith(UI_PREFIX) and not is_documentation(path)}
 
 
 def test_external_consumer_ledger_is_terminal():

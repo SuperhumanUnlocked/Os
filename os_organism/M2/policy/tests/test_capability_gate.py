@@ -309,10 +309,20 @@ def test_mode_is_rederived(env):
     assert isinstance(env["gate"].authorize(pre), Permit)
 
 
-def test_limits_are_read_fresh(env):
+def test_limits_are_read_fresh(env, monkeypatch):
     _set(env, A, "read", "auto")
     pre = _pre(env)
     env["tooling"].set_limits(A, max_lines=7, max_bytes=99, actor="t")
+    # A second read would mix a later client's limits with the earlier grant.
+    store = env["gate"]._store
+    read = store.get_client
+
+    def change_after_snapshot(client_id):
+        client = read(client_id)
+        env["tooling"].set_limits(A, max_lines=1, max_bytes=2, actor="t")
+        return client
+
+    monkeypatch.setattr(store, "get_client", change_after_snapshot)
     p = env["gate"].authorize(pre)
     assert (p.max_lines, p.max_bytes) == (7, 99)
 
@@ -619,6 +629,18 @@ def test_channel_ids_are_the_catalog_channels():
     """M2 restates the catalog's Worker channel id (no EC import in M2 policy)."""
     assert WORKER_CHANNEL == tool_catalog.WORKER
     assert len(_WORKER_MAX) == 16 and len(_MCP_MAX) == 17
+
+
+def test_inactive_owner_loses_authority_but_remains_inspectable(env):
+    gate = env["gate"]
+    rid = _stage(env)
+    env["tooling"].deactivate_client(A, actor="operator")
+    assert gate.identity(A).reason is GateReason.UNKNOWN_CLIENT
+    assert gate.identity(A, active_only=False).status == "inactive"
+    assert not _ids(env, A, "worker")
+    assert not _ids(env, A, "mcp")
+    assert gate.authorize(PollRef(A, rid)).reason is GateReason.UNKNOWN_CLIENT
+    assert gate.authorize(PollRef(A, f"session:{B}")).reason is GateReason.OWNERSHIP_VIOLATION
 
 
 def test_full_grant_projects_the_whole_channel(env):

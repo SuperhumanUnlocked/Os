@@ -87,7 +87,7 @@ class TestClassification:
         — but nothing here is WRONG, so it degrades rather than refusing.
 
         Before BL-152 AP-7 this answered REFUSED, exit 3, and one such row
-        stopped the next `gepetto start` of the entire MainHost.
+        stopped the next start of the entire MainHost.
         """
         status, lines = classify_refusals([
             _Refusal("vllm-a", "REQUIRED_FIELD_NULL", "port"),

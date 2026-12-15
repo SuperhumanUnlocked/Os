@@ -260,3 +260,63 @@ class TestEndToEnd:
         assert payload["status"] == "DEGRADED" and payload["exit_code"] == 2
         assert "NOT_PRODUCTION_ROOT" in payload["message"]
         assert payload["clients"] == []
+
+    # -- Registry open refusals: classified, and nothing reconciled after ----
+
+    @staticmethod
+    def _open_refusals():
+        from pathlib import Path
+
+        from os_organism.EC.registry.store import (
+            MarkedStateReason,
+            MarkedStateRefused,
+            ProductiveRegistryRefused,
+            RegistryMissingError,
+        )
+        from os_organism.persistence.state_root import ProductiveMarker
+
+        db = Path("registry.db")
+        marker = ProductiveMarker(Path("gepetto-productive-state-root.json"), True, "ok")
+        return [
+            RegistryMissingError(db, "does not exist; run migrate"),
+            ProductiveRegistryRefused(db, "lies under a productive state root"),
+            MarkedStateRefused(db, marker, MarkedStateReason.NOT_PRODUCTION, "not active"),
+        ]
+
+    @pytest.mark.parametrize("index", [0, 1, 2], ids=["missing", "productive", "marked"])
+    def test_a_refused_registry_open_is_a_precondition_failure(
+        self, monkeypatch, capsys, index
+    ):
+        """A refused open (`store.OPEN_REFUSALS`) used to escape as a traceback,
+        which a boot step cannot tell from a crash. It is exit 3 with the
+        refusal's code and detail, and no reconciliation runs after it."""
+        refusal = self._open_refusals()[index]
+
+        def refuse(*_a, **_k):
+            raise refusal
+
+        def tripwire(**_k):
+            raise AssertionError("reconcile_all reached after a refused open")
+
+        monkeypatch.setattr(cli, "production_refusal", lambda *_: None)
+        monkeypatch.setattr(cli, "load_bindings_or_empty", dict)
+        monkeypatch.setattr(cli, "reconcile_all", tripwire)
+        monkeypatch.setattr("os_organism.EC.registry.store.RegistryStore", refuse)
+
+        assert cli.main(["reconcile", "--all", "--json"]) == cli.EXIT_PRECONDITION
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert f"reconcile | REFUSED | {refusal.code} | registry.db" in captured.err
+        assert refusal.detail in captured.err
+
+    def test_an_unrelated_open_fault_is_not_reclassified(self, monkeypatch):
+        """Only the typed refusals are a precondition answer; any other fault
+        keeps its own path rather than being folded into exit 3."""
+        def broken(*_a, **_k):
+            raise OSError("disk I/O error")
+
+        monkeypatch.setattr(cli, "production_refusal", lambda *_: None)
+        monkeypatch.setattr(cli, "load_bindings_or_empty", dict)
+        monkeypatch.setattr("os_organism.EC.registry.store.RegistryStore", broken)
+        with pytest.raises(OSError, match="disk I/O error"):
+            cli.main(["reconcile", "--all"])

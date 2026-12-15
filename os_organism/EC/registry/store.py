@@ -1,6 +1,6 @@
 """
 S0 RegistryStore — SQLite database for runtime instance data.
-Single Source of Truth for all profile rows in Gepetto OS.
+Single Source of Truth for all profile rows in Os.
 
 Key invariants:
   - Status writes are scoped to the target instance only; no cross-instance

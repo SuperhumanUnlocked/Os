@@ -1,4 +1,4 @@
-# Gepetto Rust pins: the single owner of the Rust toolchain and cargo tool versions.
+# Os Rust pins: the single owner of the Rust toolchain and cargo tool versions.
 # Read by tools/Invoke-RustProvision.ps1 (Verify, Provision); see tools/rust/FACT_SHEET.md.
 # Syntax is a closed TOML subset: [table] headers and one-line key = value pairs
 # (string, true/false, integer, array of strings). Any other line is refused.

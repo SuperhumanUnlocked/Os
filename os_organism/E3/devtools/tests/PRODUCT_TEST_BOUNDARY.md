@@ -11,6 +11,7 @@ owns every test in this folder, including one added later.
 
 DevInfra owns its engine/controller self-tests and the candidate-facing catalog,
 consumer-map, ownership and hook oracles. Canonical transfer ownership and physical
-addresses: <GEPETTO_PM_HOME>/BL-171_Development_Infrastructure_Separation_Concept.md §3.6 and docs/quality/REPOSITORY_WORLDS.md.
+addresses: <GEPETTO_PM_HOME>/Finished/BL-171_Development_Infrastructure_Separation_Concept.md §3.6 and
+<gepetto.devinfraRoot>/docs/quality/REPOSITORY_WORLDS.md.
 Comms harness code/tests remain product-owned; capture-only classes are excluded from
 product plans by the DevInfra catalog, without excluding their product assertion classes.

@@ -15,6 +15,25 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Optional, Sequence
 
+BOOTSTRAP_CLIENT = "internal_0"
+
+
+def governance_holder(client_id: str) -> bool:
+    """Governance is local to one bootstrap slot, even on legacy rosters."""
+    return client_id == BOOTSTRAP_CLIENT
+
+
+def protected_authority(client_id: str, column: str) -> bool:
+    return governance_holder(client_id) and column in ("governance_authorized", "registry_authorized")
+
+
+def is_loopback_binding(value: str) -> bool:
+    """The entire network must be loopback, including for stored legacy bindings."""
+    try:
+        return ipaddress.ip_network(value, strict=True).is_loopback
+    except ValueError:
+        return False
+
 
 class ClientKind(str, Enum):
     """Topology kind of a client. Mirrors the ``clients.client_kind`` column
@@ -216,6 +235,12 @@ def validate_prefix_matches_kind(
     if parsed is None or parsed is not client_kind:
         return IdentityFailure.INVALID_CLIENT_ID_FORMAT
     return None
+
+
+def permitted_binding(client_id: str, kind: BindingKind, value: str) -> bool:
+    return not governance_holder(client_id) or (
+        kind is BindingKind.IP_ALLOWLIST and is_loopback_binding(value)
+    )
 
 
 def is_valid_binding_value(binding_kind: BindingKind, binding_value: str) -> bool:

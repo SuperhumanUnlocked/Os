@@ -20,17 +20,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-# Reuse the applier's role->column map + bootstrap-protection constants rather
+# Reuse the applier's role->column map + bootstrap-protection rule rather
 # than restate them: one representation, so a manifest-contract change can never
 # drift the plan away from what apply actually writes.
 from .authz_manifest import (
-    _BOOTSTRAP_CLIENT,
-    _BOOTSTRAP_PROTECTED,
     _GRANTS_KEY,
     _ROLE_TO_COLUMN,
+    is_bootstrap_protected,
     refuse_system_grants,
 )
-from .identity import BindingKind, BindingSpec, LifecycleStatus
+from .identity import BindingKind, BindingSpec, LifecycleStatus, permitted_binding
 from .topology_local import ClientTopology, TopologyClient
 
 
@@ -118,11 +117,7 @@ def _grant_intents(authz_manifest: dict) -> tuple[GrantIntent, ...]:
     for client_id, role in authz_manifest["roles"].items():
         for grant_key, column in _ROLE_TO_COLUMN.items():
             value = bool(role[grant_key])
-            if (
-                client_id == _BOOTSTRAP_CLIENT
-                and grant_key in _BOOTSTRAP_PROTECTED
-                and not value
-            ):
+            if is_bootstrap_protected(client_id, grant_key) and not value:
                 continue
             grants.append(GrantIntent(client_id, column, value))
     return tuple(grants)
@@ -166,6 +161,10 @@ def build_topology_plan(
         )
         for c in topology.clients
     )
+    for client in clients:
+        for binding in client.bindings:
+            if not permitted_binding(client.client_id, binding.binding_kind, binding.binding_value):
+                raise ValueError("internal_0 requires loopback IP bindings")
     return TopologyPlan(
         clients=clients,
         grants=_grant_intents(authz_manifest),

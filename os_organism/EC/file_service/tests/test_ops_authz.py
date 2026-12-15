@@ -117,13 +117,7 @@ _AUTHORIZED_ADMIN = SlotActivation(
     slot="internal_0",
     governance_authorized=True,
 )
-# internal_2 with governance_authorized flipped on demand.
-_OCCUPIED_LOCAL_AUTHORIZED = SlotActivation(
-    slot="internal_2",
-    display_name="Spark",
-    governance_authorized=True,
-)
-_OCCUPIED_LOCAL_UNAUTHORIZED = SlotActivation(
+_OCCUPIED_LOCAL = SlotActivation(
     slot="internal_2",
     display_name="Spark",
     governance_authorized=False,
@@ -232,7 +226,7 @@ class TestOpsClientsGetAuthz:
     def test_ops_clients_get_unauthorized(self, tmp_path, route):
         """governance_authorized=False -> 403 not_governance_authorized on every
         ops router family (EC /ops/clients, M2/flow, M2/identity)."""
-        client = _make_app(tmp_path, [_OCCUPIED_LOCAL_UNAUTHORIZED])
+        client = _make_app(tmp_path, [_OCCUPIED_LOCAL])
         resp = client.get(
             route,
             headers={"X-Access-Client-Id": "internal_2"},
@@ -260,7 +254,7 @@ class TestOpsClientsGrantAuthz:
         """Authorized caller -> 200 + the grant persisted to MKStore."""
         client = _make_app(
             tmp_path,
-            [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED],
+            [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL],
         )
         resp = client.put(
             "/ops/clients/internal_2/grants",
@@ -284,7 +278,7 @@ class TestOpsClientsGrantAuthz:
 
     def test_set_grant_unauthorized(self, tmp_path):
         """governance_authorized=False caller -> 403, no write occurs."""
-        client = _make_app(tmp_path, [_OCCUPIED_LOCAL_UNAUTHORIZED])
+        client = _make_app(tmp_path, [_OCCUPIED_LOCAL])
         resp = client.put(
             "/ops/clients/internal_2/grants",
             json={"cluster": "file_access", "kind": "read", "mode": "auto"},
@@ -299,7 +293,7 @@ class TestOpsClientsGrantAuthz:
         """Revoke removes the pair; a second revoke answers revoked=false."""
         client = _make_app(
             tmp_path,
-            [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED],
+            [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL],
         )
         resp = client.delete(
             "/ops/clients/internal_2/grants/file_access/write", headers=_ADMIN,
@@ -321,7 +315,7 @@ class TestOpsClientsGrantAuthz:
 
     def test_revoke_grant_unauthorized(self, tmp_path):
         """governance_authorized=False caller -> 403, the grant stays."""
-        client = _make_app(tmp_path, [_OCCUPIED_LOCAL_UNAUTHORIZED])
+        client = _make_app(tmp_path, [_OCCUPIED_LOCAL])
         resp = client.delete(
             "/ops/clients/internal_2/grants/file_access/read",
             headers={"X-Access-Client-Id": "internal_2"},
@@ -377,7 +371,7 @@ class TestOpsClientsGrantAuthz:
     ):
         """A grant outside the declared vocabulary -> 400 with the vocabulary error."""
         client = _make_app(
-            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL]
         )
         resp = client.put(
             "/ops/clients/internal_2/grants",
@@ -422,7 +416,7 @@ class TestOpsClientsGrantAuthz:
     def test_write_to_auto_reports_pending_remaining_and_does_not_touch(self, tmp_path):
         """write -> auto surfaces N still-pending writes AND leaves them pending."""
         client = _make_app(
-            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL]
         )
         hub = client.app.state.access_service.confirmation_hub
         r1 = self._seed_pending(client, "internal_2", "a.txt")
@@ -440,7 +434,7 @@ class TestOpsClientsGrantAuthz:
     def test_write_to_auto_zero_pendings_reports_zero(self, tmp_path):
         """write -> auto with no queue reports 0 (present regardless)."""
         client = _make_app(
-            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL]
         )
         resp = self._set(client, "write", "auto")
         assert resp.status_code == 200, resp.text
@@ -450,7 +444,7 @@ class TestOpsClientsGrantAuthz:
     def test_pending_count_is_per_client(self, tmp_path):
         """The count is scoped to the changed slot, not the whole queue."""
         client = _make_app(
-            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED,
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL,
                        SlotActivation(slot="internal_3", display_name="Other")],
         )
         self._seed_pending(client, "internal_2", "a.txt")
@@ -473,7 +467,7 @@ class TestOpsClientsGrantAuthz:
         """write -> confirmation, or any read grant change: no count (None),
         even with pendings queued."""
         client = _make_app(
-            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL]
         )
         self._seed_pending(client, "internal_2", "a.txt")
         resp = self._set(client, kind, mode)

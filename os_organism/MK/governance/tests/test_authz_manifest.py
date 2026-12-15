@@ -150,12 +150,17 @@ class TestApplyManifest:
                 },
             },
         }
+        before = _authz(db_path, "internal_2")
+        with pytest.raises(ManifestError, match="only internal_0"):
+            apply_authz_manifest(manifest, store=store, tooling=tooling, grant_targets=frozenset())
+        assert _authz(db_path, "internal_2") == before
+        manifest["roles"]["internal_2"]["governance"] = False
         warnings = apply_authz_manifest(
             manifest, store=store, tooling=tooling,
             grant_targets=frozenset({"internal_2"}),
         )
         assert warnings == []
-        assert _authz(db_path, "internal_2") == (1, 1, 1)
+        assert _authz(db_path, "internal_2") == (1, 0, 1)
         # Capability grants applied entry by entry via set_grant: the named
         # kinds are re-moded, unnamed ones (write) keep their current mode.
         assert _grants(db_path, "internal_2") == {
@@ -203,7 +208,7 @@ class TestApplyManifest:
             "roles": {
                 "internal_9": {
                     "required": True, "worker": False,
-                    "governance": True, "registry": True,
+                    "governance": False, "registry": True,
                 },
             },
         }

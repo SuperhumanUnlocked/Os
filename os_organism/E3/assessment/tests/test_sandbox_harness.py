@@ -6,6 +6,7 @@ migrated case is `test_method_v2_private.py::test_isolated_oracle_matrix`.
 
 Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
+import ast
 import asyncio
 import copy
 import json
@@ -159,8 +160,39 @@ def test_the_driver_restates_the_contract():
     assert scoring._ORACLE_PROTECTED_CHANGE == contract.PROTECTED_CHANGE
     assert scoring._ORACLE_NONTERMINATION == contract.NONTERMINATION
     assert scoring._ORACLE_EXEC_TIMEOUT == contract.EXEC_TIMEOUT
-    source = contract.DRIVER_FILE.read_text(encoding="utf-8")
-    assert "import Gepetto" not in source and "from Gepetto" not in source
+    assert product_imports(contract.DRIVER_FILE.read_text(encoding="utf-8")) == []
+
+
+#: Both layouts' package names: the driver runs standalone under the Inspect
+#: sandbox launcher, so it may import neither the product nor its v1 name.
+PRODUCT_PACKAGES = ("os_organism", "Gepetto")
+
+
+def product_imports(source: str) -> list[str]:
+    """Every import in `source` that reaches a product package, read structurally.
+
+    Covers `import X`, `import X.Y as Z`, `from X.Y import Z`, a relative import
+    (which can only resolve inside the package that holds the driver) and a
+    literal `importlib.import_module` / `__import__` argument.
+    """
+
+    def product(name: str) -> bool:
+        return name.split(".", 1)[0] in PRODUCT_PACKAGES
+
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [alias.name for alias in node.names if product(alias.name)]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                found.append("." * node.level + (node.module or ""))
+            elif node.module and product(node.module):
+                found.append(node.module)
+        elif (isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
+              and isinstance(node.args[0].value, str) and product(node.args[0].value)
+              and ast.unparse(node.func) in ("importlib.import_module", "import_module", "__import__")):
+            found.append(node.args[0].value)
+    return found
 
 
 def test_the_security_profile_is_unchanged():

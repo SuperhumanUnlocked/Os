@@ -89,7 +89,7 @@ engines:
     enabled: true
 
 runtime:
-  # bind host + port and the Access CORS origin come from typed Gepetto config;
+  # bind host + port and the Access CORS origin come from typed Os config;
   # list only additive Router-owned origins here.
   log_level: "info"
 

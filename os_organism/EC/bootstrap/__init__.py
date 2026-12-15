@@ -82,8 +82,6 @@ from .spawn import (
     WindowsTerminalSpawner,
 )
 
-__version__ = "0.1.0-dev"
-
 __all__ = [
     "apply",
     "BlockReason",

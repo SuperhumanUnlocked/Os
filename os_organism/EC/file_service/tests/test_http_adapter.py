@@ -1002,12 +1002,10 @@ def _make_app_with_pending_actions(tmp_path):
     
     # Ephemeral governance.db.
     # Slot mapping for this fixture (Action endpoints):
-    #   internal_0 (admin, auto, governance_authorized=1 by seed)
+    #   internal_0 (admin, write pending, governance_authorized=0 by seed)
     #     -- Ops caller (approve/reject) and same-actor self-test source
     #   internal_2 (local_remote, write pending, governance_authorized=1)
     #     -- pending request source for both pending [write, append]
-    #     -- governance_authorized=1 enables Actor!=Actor self-tests
-    #        without colliding with admin's auto-approve zone policy.
     #   external_2 (external) -- hidden client for visibility tests
     governance_db = provision_test_governance_db(
         tmp_path,
@@ -1015,13 +1013,12 @@ def _make_app_with_pending_actions(tmp_path):
         activate=[
             SlotActivation(
                 slot="internal_0",
-                grants={"file_access": {"read": "auto", "write": "auto"}},
+                grants={"file_access": {"read": "auto", "write": "confirmation"}},
             ),
             SlotActivation(
                 slot="internal_2",
                 display_name="Spark",
                 grants={"file_access": {"read": "auto", "write": "confirmation"}},
-                governance_authorized=True,
             ),
             SlotActivation(
                 slot="external_2",
@@ -1159,26 +1156,23 @@ class TestOpsActionEndpoints:
     def test_ops_approve_same_actor_denied(self, app_with_pending, operation):
         """Client cannot approve/reject own request (Actor!=Actor invariant).
 
-        Uses internal_2 (governance_authorized=True, local_remote) as both
-        request source and Ops caller. internal_0 (admin) cannot serve as
-        self-actor because admin zone policy 'allow' would auto-execute
-        the write (200) instead of yielding pending (202).
+        The sole operator uses confirmation mode here to stage its own request.
         """
         app, client, request_ids = app_with_pending
         
-        # Create request from internal_2 (governance_authorized)
+        # Create request from internal_0 (governance_authorized)
         response_create = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "internal_2"},
+            headers={"X-Access-Client-Id": "internal_0"},
             json={"path": "self.txt", "content": "Self-created"}
         )
         assert response_create.status_code == 202
         self_request_id = response_create.json()["request_id"]
         
-        # Try to approve/reject own request as internal_2
+        # Try to approve/reject own request as internal_0
         response = client.post(
             f"/ops/pending/{self_request_id}/{operation}",
-            headers={"X-Access-Client-Id": "internal_2"}
+            headers={"X-Access-Client-Id": "internal_0"}
         )
         
         # MUST return 403 (Actor!=Actor)

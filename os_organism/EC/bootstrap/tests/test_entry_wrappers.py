@@ -302,7 +302,7 @@ class TestSingleTrackedPlace:
         Measured against git rather than the filesystem: an untracked operator
         scratch file is not a surface this invariant is about. The existing
         tracked `.ps1` dev tooling under `tools/` is a different class -- it
-        binds the interpreter to *run the test harness*, not to start Gepetto --
+        binds the interpreter to *run the test harness*, not to start Os --
         so the assertion is scoped to launcher-class files.
         """
         tracked = subprocess.run(

@@ -27,7 +27,7 @@
 # binds localhost:2019 and serves an unauthenticated endpoint with full
 # config-reload authority (POST /load replaces the running config outright).
 #
-# Nothing in Gepetto uses it. Verified before removal, not assumed: every caddy
+# Nothing in Os uses it. Verified before removal, not assumed: every caddy
 # invocation in this repository is `caddy run --config <Caddyfile>` from
 # the bootstrap campaign (os_organism.EC.bootstrap), plus `caddy version` in
 # setup.ps1 and the Epoptis version probe. Shutdown is taskkill, never
@@ -69,7 +69,7 @@
 	}
 
 	# Access Service (Filesystem Governance)
-	# Example: /access/fs/list → ACCESS_HOST:ACCESS_PORT/fs/list
+	# Example: /access/ops/pending → ACCESS_HOST:ACCESS_PORT/ops/pending (Workbench access-client)
 	handle_path /access/* {
 		reverse_proxy {$OS_ORGANISM_ACCESS_HOST}:{$OS_ORGANISM_ACCESS_PORT}
 	}

@@ -1,6 +1,6 @@
 """Measurement diff for the BL-123 byte ceiling.
 
-Acceptance (concept section "BL Acceptance"): the Gepetto-controlled content
+Acceptance (concept section "BL Acceptance"): the Os-controlled content
 must not exceed the section 2.5 baseline. This module answers that question and
 refuses to answer it from a mis-shaped measurement.
 
@@ -13,7 +13,7 @@ this repo authors, and must not be able to fail a content gate.
 Hazard rules, all enforced as hard errors -- fail closed, never compare a
 measurement whose shape makes the comparison meaningless:
 
-  H1  The MCP channel is gated on `mcp.content` -- the Gepetto-controlled
+  H1  The MCP channel is gated on `mcp.content` -- the Os-controlled
       contract data (6 806 B ceiling, 6 766 B served). Both measurements must
       carry it, as a usable integer.
 
@@ -101,7 +101,7 @@ def enforce_hazard_rules(measurement: dict[str, Any], label: str) -> None:
         MCP_CONTENT_SEGMENT,
         label,
         "H1",
-        "The MCP channel is gated on the Gepetto-controlled content view; "
+        "The MCP channel is gated on the Os-controlled content view; "
         "there is nothing to rule on without it.",
     )
 
@@ -202,7 +202,7 @@ def diff(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
             "candidate_git_sha": candidate.get("meta", {}).get("git_sha"),
             "budget_policy": "SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET (BL-132 AP-6)",
             "hazard_rules": {
-                "H1_mcp_gated_figure": f"{CHANNEL_MCP}.{MCP_CONTENT_SEGMENT} (Gepetto-controlled content)",
+                "H1_mcp_gated_figure": f"{CHANNEL_MCP}.{MCP_CONTENT_SEGMENT} (Os-controlled content)",
                 "H1b_mcp_wire_evidence": f"{CHANNEL_MCP}.{MCP_WIRE_SEGMENT} (real tools/list payload)",
                 "H2_param_descriptions": (
                     f"{PARAM_DESCRIPTIONS_REQUIRED_COUNT}-item sweep including mcp_extra_params"
@@ -233,7 +233,7 @@ def diff(baseline: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
         "ceiling": {
             "held": not breaches,
             "breached_channels": breaches,
-            "gates": "Gepetto-controlled content only; framework structure is observed",
+            "gates": "Os-controlled content only; framework structure is observed",
         },
     }
 
