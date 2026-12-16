@@ -1,4 +1,4 @@
-"""Inspect AI execution behind Os Assessment authority (the world locks 0.3.286)."""
+"""Inspect AI execution behind Os Assessment authority (the world locks 0.3.297)."""
 
 from __future__ import annotations
 

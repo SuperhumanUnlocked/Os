@@ -3,23 +3,18 @@ name = "os-assessment"
 version = "0.0.0"
 requires-python = ">=3.14,<3.15"
 dependencies = [
-    # BL-147 AP-1b. The Assessment Center's own dependency world: these seven moved
-    # verbatim from the root `assessment` group, which no longer exists.
-    # BL-158 WO-1-R: floors raised to the refreshed releases (2026-10-08), so the
-    # lock cannot silently fall back below the version the catalog is frozen on.
-    "inspect-ai>=0.3.277",
+    # Catalog and reserve floors track the accepted Assessment resolution.
+    "inspect-ai>=0.3.297",
     # BL-161 AP-2. `ifevalcode` is an extra on a declaration that already exists,
     # not a new declaration: it was present in the pinned 0.19.0 too, carrying
     # unpinned `tree-sitter` + `tree-sitter-cpp`, so the RESERVE costs no floor move.
-    "inspect-evals[bfcl,ifeval,ifevalcode,math]>=0.23.0",
-    "instruction-following-eval",
-    "openai>=2.45.0",
+    "inspect-evals[bfcl,ifeval,ifevalcode,math]>=0.30.0",
+    "instruction-following-eval>=0.1.0",
+    "openai>=3.71.0",
     # DT2 provisioning superset (PL ruling 2026-09-22: RESERVE is installed now).
-    # Deliberately unpinned: DT2 froze the direction, not the versions, and the
-    # floors these resolve to are the fresh Epoptis baseline's to record.
-    "hypothesis",
-    "z3-solver",
-    "ifbench",
+    "hypothesis>=6.177.0",
+    "z3-solver>=5.5.0.0",
+    "ifbench>=0.2.0",
     # BL-147 AP-1b, PL ruling E1/R1. `os_organism` is never installed here -- it comes
     # from PYTHONPATH exactly as it does in the root world, which is `package = false`
     # and has no build backend. What this world must carry instead is the root
@@ -55,9 +50,9 @@ package = false
 # resolve from a registry. Upstream carries this same source in its own repo, not
 # in the published wheel metadata, so a consumer has to repeat it verbatim:
 # UKGovernmentBEIS/inspect_evals pyproject.toml:433. BL-146 AP-1 WO-1b, PL 2026-09-08.
-"instruction-following-eval" = { git = "https://github.com/josejg/instruction_following_eval", rev = "0c495b2" }
+"instruction-following-eval" = { git = "https://github.com/josejg/instruction_following_eval", rev = "0c495b2f95155e8b10acb919ae283bfb4d5be6e2" }
 # BL-161 AP-2. Same class, same reason: `ifbench` is built and versioned upstream
 # (hatchling, 0.2.0) but has never been published -- pypi.org/simple/ifbench/ is 404
 # under every normalization tried in AP-A1. The repo carries no tags either, so a
 # commit SHA is the only identity available to pin to. DT2 INSTALL disposition.
-"ifbench" = { git = "https://github.com/allenai/IFBench", rev = "1c40f0c10d9b5c5c2f10a175a28007ebb64f7f4d" }
+"ifbench" = { git = "https://github.com/allenai/IFBench", rev = "36e538d6c7fd293a810c662db36f2e359f87855d" }

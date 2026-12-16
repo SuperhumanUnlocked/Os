@@ -33,7 +33,7 @@ from os_organism.E3.assessment.provenance_snapshot import (
     oracle_runtime_fact,
 )
 
-VALUE = {"interpreter": DEFAULT_ORACLE_PYTHON, "python_version": "3.12.3", "inspect_ai_version": "0.3.286"}
+VALUE = {"interpreter": DEFAULT_ORACLE_PYTHON, "python_version": "3.12.3", "inspect_ai_version": "0.3.297"}
 IMAGE = "python@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea"
 IMAGE_ID = "sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea"
 INSPECTED = f"{IMAGE_ID} [{IMAGE}]\n"
@@ -44,7 +44,7 @@ INSPECTED = f"{IMAGE_ID} [{IMAGE}]\n"
 @pytest.mark.tier_b
 def test_the_defaults_are_the_version_matched_venv_in_ubuntu():
     assert resolve_oracle_runtime({}) == OracleRuntime(
-        "/home/gepetto/.local/share/gepetto-assessment/bl180-inspect-0.3.286/bin/python", "Ubuntu-24.04")
+        "/home/gepetto/.local/share/gepetto-assessment/bl167-inspect-0.3.297/bin/python", "Ubuntu-24.04")
     assert resolve_oracle_runtime({oracle_runtime.ORACLE_PYTHON_VARIABLE: ""}).python == DEFAULT_ORACLE_PYTHON
 
 
@@ -201,9 +201,9 @@ def test_the_fact_enters_only_a_snapshot_that_is_given_one():
 
 def test_only_an_observed_foreign_inspect_is_a_mismatch():
     observed = {"value": VALUE, "source": "s", "declared": DEFAULT_ORACLE_PYTHON}
-    assert version_mismatch(observed, "0.3.286") is None
+    assert version_mismatch(observed, "0.3.297") is None
     assert version_mismatch(observed, "0.3.280") == (
-        "oracle inspect_ai 0.3.286 differs from the assessment world's 0.3.280")
+        "oracle inspect_ai 0.3.297 differs from the assessment world's 0.3.280")
     assert version_mismatch({"reason": "offline"}, "0.3.280") is None
     assert version_mismatch(None, "0.3.280") is None
 
@@ -221,7 +221,7 @@ def test_the_models_url_refuses_userinfo(endpoint):
 
 # --- readiness before a run that needs the oracle (BL-168 WO-4-B, F168-10) -------------
 
-READY = {"python_version": "3.12.3", "inspect_ai_version": "0.3.286"}
+READY = {"python_version": "3.12.3", "inspect_ai_version": "0.3.297"}
 NO_INSPECT = "ModuleNotFoundError: No module named 'inspect_ai'"
 
 
