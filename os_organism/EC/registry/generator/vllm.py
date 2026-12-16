@@ -21,6 +21,7 @@ One fact, one source:
 """
 from __future__ import annotations
 
+from shlex import quote
 from typing import Any, Optional
 
 from os_organism.EC.registry.generator.core import (
@@ -38,7 +39,9 @@ from os_organism.EC.registry.generator.scripts import (
     stop_script,
 )
 from os_organism.EC.registry.launch_schema import (
+    CliFlagsShapeError,
     chat_template_violations,
+    composition_for_row,
     profile_revision,
 )
 from os_organism.EC.registry.spec_generator import _derive_filename, _spec_to_yaml
@@ -108,6 +111,65 @@ def _runtime_flags(row: Any) -> list[str]:
         raise GenerationError(str(error)) from None
 
 
+def _composition(row: Any) -> dict | None:
+    try:
+        return composition_for_row(row)
+    except CliFlagsShapeError as error:
+        raise GenerationError(str(error)) from None
+
+
+def _composed_fixed_args(row: Any, composition: dict) -> list[str]:
+    invocation = composition["invocation"]
+    args = [] if invocation["mode"] == "image_entrypoint" else ["vllm", "serve"]
+    args.append(quote(invocation["serve_locator"] or row.model_id))
+    args.extend(["--host 127.0.0.1", f"--port {int(row.port)}", f"--dtype {quote(row.dtype)}"])
+    for flag, value in (
+        ("served-model-name", row.served_model_name),
+        ("revision", row.model_revision if invocation["revision_flag"] == "include" else None),
+        ("tool-call-parser", row.tool_parser),
+        ("reasoning-parser", row.reasoning_parser),
+        ("chat-template", row.chat_template),
+    ):
+        if value and value != _NO_PARSER:
+            args.append(f"--{flag} {quote(value)}")
+    return [*args, *_runtime_flags(row)]
+
+
+def _composed_preview(row: Any, composition: dict) -> str:
+    """Render the planned command with a hard refusal at the script entry."""
+    fixed = _composed_fixed_args(row, composition)
+    serve = [
+        *fixed, '--gpu-memory-utilization "$KV_CACHE_BUDGET"',
+        '--max-model-len "$MAX_CONTEXT"', '--kv-cache-dtype "$KV_CACHE_DTYPE"',
+    ]
+    lines = [
+        "#!/usr/bin/env bash",
+        f"# profile_revision: {profile_revision(row)}",
+        "echo 'COMPOSED_LAUNCH_NOT_ADMITTED: protected assets and Agent admission required' >&2",
+        "exit 78",
+        "# Planned command for inspection only.",
+        f"CONTAINER_NAME={quote(row.container_name)}",
+        f"PROFILE_ID={quote(row.runtime_profile_id)}",
+        f"PROFILE_REVISION={quote(profile_revision(row))}",
+        'KV_CACHE_BUDGET="${1:?kv_cache_budget is required}"',
+        'MAX_CONTEXT="${2:?max_context is required}"',
+        'KV_CACHE_DTYPE="${3:?kv_cache_dtype is required}"',
+    ]
+    memory = composition["resource_policy"]["memory"]
+    if memory is not None:
+        lines.append("# Memory cap must be supplied by verified Device admission.")
+    lines.append("docker run " + chr(92))
+    lines.extend(docker_frame(container_block(row), forward_family_secrets=False))
+    if memory is not None:
+        lines.extend(
+            f'  --{option} "$ADMITTED_MEMORY_BYTES" ' + chr(92)
+            for option in ("memory", "memory-swap")
+        )
+    lines.append(f"  {quote(row.container_image)} " + chr(92))
+    lines.append("  " + (" " + chr(92) + "\n    ").join(serve))
+    return "\n".join([*lines, ""])
+
+
 def _fixed_flags(row: Any) -> list[str]:
     """The non-argv serve flags, as a human-readable Spec record.
 
@@ -150,6 +212,10 @@ def build_spec(row: Any) -> dict[str, Any]:
     refused = chat_template_violations(row)
     if refused:
         raise GenerationError("; ".join(str(item) for item in refused))
+    composition = _composition(row)
+    metadata = {"profile_revision": profile_revision(row)}
+    if composition is not None:
+        metadata.update(composition=composition, activation="refused_pending_device_admission")
     return {
         "schema_version": SPEC_SCHEMA_VERSION,
         "profile": {
@@ -169,7 +235,7 @@ def build_spec(row: Any) -> dict[str, Any]:
             "quantization": row.quantization,
             "parser": row.tool_parser,
             "kv_cache_dtype": row.kv_cache_dtype,
-            "fixed_flags": _fixed_flags(row),
+            "fixed_flags": _fixed_flags(row) if composition is None else _composed_fixed_args(row, composition),
         },
         "overridables": ["kv_cache_budget"],
         "constraints": {
@@ -186,12 +252,15 @@ def build_spec(row: Any) -> dict[str, Any]:
             "script_name": start_script_name(row),
             "argv": ["{kv_cache_budget}", "{max_context}", "{kv_cache_dtype}"],
         },
-        "metadata": {"profile_revision": profile_revision(row)},
+        "metadata": metadata,
     }
 
 
 def build_start_script(row: Any) -> str:
     """The start script for one row. Positional argv: $1 $2 $3."""
+    composition = _composition(row)
+    if composition is not None:
+        return _composed_preview(row, composition)
     container = container_block(row)
     revision = profile_revision(row)
 

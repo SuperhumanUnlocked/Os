@@ -56,6 +56,8 @@ from os_organism.EC.registry.intake import (
 )
 from os_organism.EC.registry.launch_schema import (
     INTAKE_WRITABLE_COLUMNS,
+    CliFlagsShapeError,
+    load_launch_json,
     profile_revision,
 )
 from os_organism.EC.registry.manifest_ingest import (
@@ -812,7 +814,11 @@ def cmd_import(args: argparse.Namespace) -> int:
         print(f"Source file not found: {source}", file=sys.stderr)
         return 1
 
-    data = json.loads(source.read_text(encoding="utf-8"))
+    try:
+        data = load_launch_json(source.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, CliFlagsShapeError) as error:
+        print(f"Import refused: {error}", file=sys.stderr)
+        return 1
     instances_data = data.get("instances", [])
 
     # A key a migration RETIRED is refused by name. Checked
@@ -979,8 +985,8 @@ def restore_baseline_into(
     if not source.exists():
         return BaselineRestoreResult(False, f"Baseline source not found: {source}")
     try:
-        data = json.loads(source.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
+        data = load_launch_json(source.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, CliFlagsShapeError) as e:
         return BaselineRestoreResult(False, f"Baseline is not valid JSON: {e}")
 
     envelope_fault = _check_baseline_envelope(data, source)
@@ -1177,6 +1183,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
     try:
         result = generate_client_release(
             rows, out_dir, client_id=args.client, dry_run=args.dry_run,
+            local_composition=getattr(args, "local_composition", False),
         )
     except GenerationError as e:
         print(f"Refusing release: {e}", file=sys.stderr)
@@ -1486,6 +1493,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, required=True,
         help="Release output directory",
     )
+    gen_p.add_argument("--local-composition", action="store_true",
+                       help="Render guarded composed artifacts for local inspection only")
     gen_p.add_argument(
         "--dry-run", dest="dry_run", action="store_true",
         help="Run every check and render every byte, write nothing",

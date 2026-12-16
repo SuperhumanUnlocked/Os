@@ -35,16 +35,12 @@ from os_organism.EC.registry.store import (
     RegistryStore,
 )
 from os_organism.EC.registry.test_support import apply_registry_migrations
-
-# Fixtures are bound by their presence in this module's namespace. A plain
-# helper module rather than a conftest: `planner.py:236` broadens any
-# `/conftest.py` change to T2 GLOBAL.
-from os_organism.EC.registry.tests._reconcile_probe import (  # noqa: F401
-    deploy_seam,
-    reconcile_hook,
-)
-from os_organism.EC.registry.tests._reconcile_probe import make_authoritative
+from os_organism.EC.registry.tests import _reconcile_probe
 from os_organism.MK.governance.testing import scratch_governance_beside
+
+# Register the original pytest fixtures only in this module.
+deploy_seam = _reconcile_probe.deploy_seam
+reconcile_hook = _reconcile_probe.reconcile_hook
 
 TS = "2026-09-06T00:00:00+00:00"
 
@@ -483,7 +479,7 @@ class TestReconcileHook:
 
     @pytest.fixture(autouse=True)
     def _authoritative(self, monkeypatch, db_path):
-        make_authoritative(monkeypatch, db_path)
+        _reconcile_probe.make_authoritative(monkeypatch, db_path)
 
     def test_the_hook_fires_once_on_success(self, db_path, tmp_path, reconcile_hook):
         assert _intake(db_path, _write(tmp_path, _vllm_payload())) == 0
@@ -942,7 +938,10 @@ class TestChatTemplateIntake:
         assert "chat_template" in err and code in err
 
     def test_an_in_image_template_of_a_pinned_image_becomes_a_flag(self, db_path, tmp_path):
-        from os_organism.EC.registry.generator.vllm import build_spec, build_start_script
+        from os_organism.EC.registry.generator.vllm import (
+            build_spec,
+            build_start_script,
+        )
 
         payload = _vllm_payload(container_image=PINNED, chat_template=IN_IMAGE,
                                 cli_flags={"container": HF_MOUNT, "runtime": {"enable_auto_tool_choice": True}})
@@ -993,7 +992,10 @@ class TestChatTemplateIntake:
         """BL-157 AP-4-pre R1: `<repo>:<tag>@<digest>` is a docker reference
         (`name [":" tag] ["@" digest]`). Intake, the chat_template pin and both
         generated artefacts carry it verbatim; nothing parses it."""
-        from os_organism.EC.registry.generator.vllm import build_spec, build_start_script
+        from os_organism.EC.registry.generator.vllm import (
+            build_spec,
+            build_start_script,
+        )
 
         tagged = "nvcr.io/nvidia/vllm:26.09-py3@sha256:" + "5" * 64
         payload = _vllm_payload(container_image=tagged, chat_template=IN_IMAGE)
@@ -1002,3 +1004,29 @@ class TestChatTemplateIntake:
         assert row.container_image == tagged and row.runtime_release == "vLLM 26.09-py3"
         assert f'IMAGE="{tagged}"' in build_start_script(row)
         assert build_spec(row)["profile"]["image"] == tagged
+
+@pytest.mark.parametrize(("flags", "code"), [
+    ('{"composition":', "CLI_FLAGS_SHAPE"),
+    ('{"runtime": {"max_batch_size": 0}, "runtime": {"max_batch_size": 0}}', "CLI_FLAGS_SHAPE"),
+    ([], "WRONG_TYPE"),
+])
+def test_intake_names_one_cli_flags_shape_refusal_and_retains_independent_errors(flags, code):
+    plan = plan_intake(_vllm_payload(cli_flags=flags, port=70000), created_via="assessment", now=TS)
+    assert plan.candidate is None
+    assert [item.code for item in plan.refusals if item.field.startswith("cli_flags")] == [code]
+    assert not any(item.code in {"EMITTER_REFUSED", "CLI_FLAGS_SHAPE"} and not item.field
+                   for item in plan.refusals)
+    assert any(item.field == "port" for item in plan.refusals)
+
+
+@pytest.mark.parametrize(("text", "reason"), [
+    ("cli_flags:\n  runtime:\n    max_num_seqs: 1\n    max_num_seqs: 4\n", "duplicate key"),
+    ("cli_flags: &flags {runtime: {max_num_seqs: 4}}\nquirks: *flags\n", "anchors and aliases"),
+])
+def test_intake_loader_refuses_ambiguous_yaml(tmp_path, text, reason):
+    from os_organism.EC.registry.intake import IntakeFileError, load_intake_file
+
+    source = tmp_path / "intake.yaml"
+    source.write_text(text, encoding="utf8")
+    with pytest.raises(IntakeFileError, match=reason):
+        load_intake_file(source)

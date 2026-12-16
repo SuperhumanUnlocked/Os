@@ -1100,3 +1100,8 @@ Beside it: the run-start `oracle_runtime` snapshot fact is probed and recorded (
 | broad Tool/Agent claim from one maintenance fixture | forbidden; coverage remains capability-specific |
 | productive coding test execution assumed from assessor sandbox | forbidden; BL-156 gap remains |
 | task carries no oracle, or one of the wrong shape | refuse to evaluate; never score against an absent or coerced oracle |
+
+
+### Composed vLLM launch projection
+
+A composed Subject states composition and container together under effective_launch_parameters. Container mounts record logical destinations with :ro and composition binds each mount key to a manifest digest. Placement resolves the matching host source keys while the Subject and its identity stay frozen. Placement container payloads remain available to historical Subjects. A composed Subject refuses those replacements, as well as malformed or incomplete source bindings. Handoff uses the completed EC candidate and refuses to update a composed profile from a legacy Subject. Rendering and resource decisions are local evidence pending verified assets and Device admission.

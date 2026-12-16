@@ -4308,6 +4308,7 @@
     "os_organism/EC/registry/tests/_reconcile_probe.py"
    ],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_activate_profiles.py",
     "os_organism/EC/device_agents/tests/test_binding.py",
     "os_organism/EC/device_agents/tests/test_build.py",
@@ -4678,6 +4679,7 @@
     "os_organism/EC/registry/tests/_reconcile_probe.py"
    ],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_activate_profiles.py",
     "os_organism/EC/device_agents/tests/test_binding.py",
     "os_organism/EC/device_agents/tests/test_build.py",
@@ -4733,6 +4735,7 @@
     "os_organism/EC/device_agents/tests/_release_fixture.py"
    ],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_activate_profiles.py",
     "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_build_provenance.py",
@@ -6359,6 +6362,7 @@
    ],
    "tests": [
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/registry/tests/test_generatability.py",
     "os_organism/EC/registry/tests/test_generator_registration.py",
     "os_organism/EC/registry/tests/test_generator_vllm.py",
@@ -10109,6 +10113,7 @@
     "os_organism/EC/registry/generator/tensorrt.py",
     "os_organism/EC/registry/generator/vllm.py",
     "os_organism/EC/registry/intake.py",
+    "os_organism/EC/registry/launch_schema.py",
     "os_organism/EC/registry/manifest_ingest.py",
     "os_organism/EC/registry/ollama_desired_state_store.py",
     "os_organism/EC/registry/runtime_lifecycle_store.py",
@@ -10634,7 +10639,7 @@
     "os_organism/EC/device_agents/deploy/build.py",
     "os_organism/EC/file_service/adapters/http_adapter.py",
     "os_organism/EC/file_service/adapters/mcp_http_config.py",
-    "os_organism/EC/registry/manifest_ingest.py",
+    "os_organism/EC/registry/launch_schema.py",
     "os_organism/EC/router/config/loader.py",
     "os_organism/EC/router/config/runtimes_loader.py",
     "os_organism/EC/router/config/runtimes_schema.py",
@@ -10827,7 +10832,7 @@
    "production": [
     "os_organism/EC/device_agents/deploy/binding.py",
     "os_organism/EC/device_agents/deploy/build.py",
-    "os_organism/EC/registry/manifest_ingest.py",
+    "os_organism/EC/registry/launch_schema.py",
     "os_organism/EC/router/config/loader.py",
     "os_organism/M2/service.py",
     "os_organism/persistence/classification.py",
@@ -11942,12 +11947,14 @@
     ],
     "pyyaml": [
      "os_organism/E3/assessment/instruments/judge/rubric.py",
+     "os_organism/E3/assessment/tests/test_ec_projection.py",
      "os_organism/EC/device_agents/app/core/spec_loader.py",
      "os_organism/EC/device_agents/deploy/build.py",
      "os_organism/EC/device_agents/deploy/manifests.py",
      "os_organism/EC/registry/generator/core.py",
      "os_organism/EC/registry/generator/tensorrt.py",
      "os_organism/EC/registry/intake.py",
+     "os_organism/EC/registry/launch_schema.py",
      "os_organism/EC/registry/manifest_ingest.py",
      "os_organism/EC/registry/spec_generator.py",
      "os_organism/config/yaml_strict.py",
@@ -12957,6 +12964,7 @@
      "os_organism/EC/registry/generator/core.py",
      "os_organism/EC/registry/generator/tensorrt.py",
      "os_organism/EC/registry/intake.py",
+     "os_organism/EC/registry/launch_schema.py",
      "os_organism/EC/registry/manifest_ingest.py",
      "os_organism/EC/registry/spec_generator.py",
      "os_organism/EC/registry/tests/test_generator_tensorrt.py",

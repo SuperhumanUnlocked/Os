@@ -43,7 +43,11 @@ import yaml
 # uses and that ``FIELD_UNITS`` is keyed by. Two traversals would be two
 # chances for "cli_flags.runtime.max_batch_size" to mean something
 # slightly different depending on who asked.
-from os_organism.EC.registry.launch_schema import resolve_field
+from os_organism.EC.registry.launch_schema import (
+    CliFlagsShapeError,
+    composition_for_row,
+    resolve_field,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -290,7 +294,14 @@ def _evaluate(row: Any) -> tuple[list[ProfileRefusal], list[GeneratedFile]]:
         return mismatched, []
 
     try:
+        composition_for_row(row)
         emitted = emitter.emit(row)
+    except CliFlagsShapeError as error:
+        return [ProfileRefusal(
+            runtime_profile_id=row.runtime_profile_id,
+            code="CLI_FLAGS_SHAPE",
+            detail=str(error),
+        )], []
     except GenerationError as error:
         return [ProfileRefusal(
             runtime_profile_id=row.runtime_profile_id,
@@ -345,6 +356,7 @@ def generate_client_release(
     *,
     client_id: str = "",
     dry_run: bool = False,
+    local_composition: bool = False,
 ) -> ReleaseResult:
     """Generate Specs and lifecycle scripts for ``rows`` into ``out_dir``.
 
@@ -366,6 +378,7 @@ def generate_client_release(
     files: list[GeneratedFile] = []
     generated: list[str] = []
     families: set[str] = set()
+    composed_preview = False
 
     for row in sorted(rows, key=lambda r: r.runtime_profile_id):
         refusals, emitted = _evaluate(row)
@@ -373,6 +386,15 @@ def generate_client_release(
             result.refusals.extend(refusals)
             continue
 
+        composition = composition_for_row(row)
+        if composition is not None and not local_composition:
+            result.refusals.append(ProfileRefusal(
+                runtime_profile_id=row.runtime_profile_id,
+                code="COMPOSITION_REQUIRES_DEVICE_ADMISSION",
+                detail="composed artifacts are available only for local inspection",
+            ))
+            continue
+        composed_preview |= composition is not None
         files.extend(emitted)
         generated.append(row.runtime_profile_id)
         families.add(row.runtime)
@@ -383,6 +405,15 @@ def generate_client_release(
     # Family-level artefacts (one stop script per family actually generated).
     for runtime in sorted(families):
         files.extend(_EMITTERS[runtime].family_files())
+
+    if composed_preview:
+        # The existing deployment classifier refuses unknown files. Keep the
+        # complete local preview out of both agent and profiles-only bundles.
+        files.append(GeneratedFile(
+            path="COMPOSITION_PREVIEW.txt",
+            content="Local inspection only. Device admission and protected assets are pending.\n",
+            executable=False,
+        ))
 
     # Collision guard, across the complete set including family artefacts.
     seen: dict[str, str] = {}
