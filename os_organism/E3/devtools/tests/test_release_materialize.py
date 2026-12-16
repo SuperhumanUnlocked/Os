@@ -287,7 +287,8 @@ class TestHappyPath:
     def test_the_observer_is_placed_after_6b_and_listed_by_step_7(self, released):
         """Binary and receipt are ordinary tree files: written before the
         inventory, so both are listed lines of `tree_digest`, and the receipt
-        names the tag commit and the placed binary."""
+        names the tag commit and the placed binary. The [6c] line names the
+        rustc and cargo the receipt records as having built it."""
         out = released.result.stdout
         assert out.index("[6b] assessment interpreter") < out.index("[6c] observer") < out.index("[7] ")
         listing = (released.release / "release.files.sha256").read_text(encoding="utf-8")
@@ -299,8 +300,10 @@ class TestHappyPath:
         receipt = json.loads((released.release / receipt_file).read_text(encoding="utf-8"))
         assert receipt["commit"] == released.manifest["commit"]
         assert receipt["binary_sha256"] == listed[exe] and receipt["dirty"] is False
-        shown = exe.replace("/", "\\")
-        assert f"[6c] observer {shown} sha256 {listed[exe]}" in out
+        shown, shown_receipt = (path.replace("/", "\\") for path in OBSERVER_FILES)
+        toolchain = receipt["toolchain"]
+        assert (f"[6c] observer {shown} sha256 {listed[exe]} ({receipt['version']}); "
+                f"built by {toolchain['rustc']} | {toolchain['cargo']}; receipt {shown_receipt}") in out
 
     def test_the_assessment_venv_is_listed_tree_content(self, released):
         listing = (released.release / "release.files.sha256").read_text(encoding="utf-8")
