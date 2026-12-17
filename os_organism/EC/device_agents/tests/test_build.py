@@ -2,6 +2,9 @@ import datetime
 import hashlib
 import json
 import os
+import shutil
+import subprocess
+import sys
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -13,6 +16,7 @@ import pytest
 import yaml
 
 from os_organism.EC.device_agents.app import __version__
+from os_organism.EC.device_agents.app.core import profile_inventory, spec_loader
 from os_organism.EC.device_agents.deploy import build, ops
 from os_organism.EC.device_agents.deploy.__main__ import main as deploy_main
 from os_organism.EC.device_agents.deploy.manifests import (
@@ -794,3 +798,239 @@ def test_local_assets_shape_and_interrupted_set(local_assets, monkeypatch):
                 pytest.fail("incomplete set admitted")
     assert prior[1].path.read_bytes() == b"# example"
     assert _provision(**args)[1].path.read_bytes() == b"# updated"
+
+
+@pytest.fixture
+def trial(tmp_path, local_assets):
+    root = tmp_path / "slot"
+    source = tmp_path / "candidate"
+    root.mkdir()
+    source.mkdir()
+    slot = profile_inventory.TrialSlot("scratch", root, agent_root=local_assets["agent_root"],
+                                profiles_root=local_assets["profiles_root"])
+    asset = local_assets["assets"][0]
+    spec = {
+        "profile": {"id": "canonical", "aliases": ["alias"], "runtime": "vllm",
+                    "image": "fixture/image@sha256:" + "a" * 64},
+        "metadata": {"profile_revision": "b" * 64, "activation": "refused_pending_device_admission",
+                     "composition": {"version": 1, "assets": [asset],
+                                     "invocation": {"mode": "image_entrypoint", "serve_locator": "/model",
+                                                    "revision_flag": "omit"},
+                                     "resource_policy": {"version": 1, "memory": None}}},
+        "defaults": {"kv_cache_budget": 0.7}, "overridables": ["kv_cache_budget"],
+        "qualified": {"max_context": 512, "container_name": "vllm_one", "dtype": "auto",
+                      "quantization": None, "parser": "none", "kv_cache_dtype": "auto"},
+        "exec_template": {"script_name": "vllm_one_start.sh",
+                          "argv": ["{kv_cache_budget}", "{max_context}", "{kv_cache_dtype}"]},
+    }
+    files = {"one.yaml": yaml.safe_dump(spec).encode(),
+             "vllm_one_start.sh": b"#!/bin/sh\necho COMPOSED_LAUNCH_NOT_ADMITTED\nexit 78\n",
+             "vllm_stop.sh": b"#!/bin/sh\nexit 0\n",
+             "COMPOSITION_PREVIEW.txt": b"preview",
+             f'asset-{asset["manifest_sha256"][7:]}.json': local_assets["inputs"]["model"].manifest}
+    for name, raw in files.items():
+        (source / name).write_bytes(raw)
+    return slot, source, files
+
+
+def _package(source, files):
+    return build.build_trial_bundle(source, expected_launch=build.content_id(files.items()))
+
+
+def _permit(monkeypatch):
+    monkeypatch.setattr(profile_inventory, "_authorize_trial", lambda request: request)
+    monkeypatch.setattr(profile_inventory, "_trial_occupancy", lambda request: (request, True, True))
+
+
+def test_trial_reassign_clear_exact_lookup_and_restart(trial, monkeypatch):
+    slot, source, files = trial
+    raw = _package(source, files)
+    bundle = hashlib.sha256(raw).hexdigest()
+    with pytest.raises(FileNotFoundError):
+        slot.summary()
+    with pytest.raises(PermissionError):
+        slot.initialize()
+    _permit(monkeypatch)
+    empty = slot.initialize()
+    assert empty.state == "EMPTY"
+    first = slot.assign(empty, raw, bundle=bundle)
+    assert first.expected_identity == build.content_id(files.items())
+    assert first.observed_status == "UNOBSERVED" and first.state == "ASSIGNED"
+    query = dict(session=first.session, bundle=bundle, profile_id="canonical")
+    assert slot.lookup(**query) == files["one.yaml"]
+    assert slot.lookup(**query, script="vllm_one_start.sh") == files["vllm_one_start.sh"]
+    for bad in (dict(profile_id="alias"), dict(profile_id="one"), dict(script="../vllm_stop.sh"),
+                dict(script="one.yaml"), dict(bundle="0" * 64)):
+        with pytest.raises(ValueError):
+            slot.lookup(**(query | bad))
+
+    # A separate interpreter has only staged app/ and the slot. A competing
+    # authorized writer must fail while the parent holds exclusion.
+    agent = slot.root.parent / "agent_root"
+    shutil.copytree(DEVICE_AGENT_ROOT / "app", agent / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    probe = """
+from pathlib import Path
+from app.core import profile_inventory as s
+base = Path.cwd().parent
+slot = s.TrialSlot("scratch", base / "slot", agent_root=Path.cwd(), profiles_root=base / "profiles_root")
+current = slot.summary()
+assert slot.lookup(session=current.session, bundle=current.bundle, profile_id="canonical",
+                   script="vllm_stop.sh") == b"#!/bin/sh\\nexit 0\\n"
+s._authorize_trial = lambda req: req
+s._trial_occupancy = lambda req: (req, True, True)
+try:
+    slot.clear(current)
+except FileExistsError:
+    print("busy")
+else:
+    raise AssertionError("concurrent clear")
+"""
+
+    def contend(request):
+        result = subprocess.run([sys.executable, "-c", probe], cwd=agent, capture_output=True,
+                                env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+                                text=True, timeout=30)
+        assert result.returncode == 0 and result.stdout.strip() == "busy", result.stderr
+        return request
+
+    with monkeypatch.context() as patch:
+        patch.setattr(profile_inventory, "_authorize_trial", contend)
+        second = slot.assign(first, raw, bundle=bundle)
+    assert second.bundle == first.bundle and second.session != first.session
+    assert second.generation != first.generation
+    with pytest.raises(ValueError):
+        slot.lookup(**query)
+    with pytest.raises(ValueError):
+        slot.clear(first)
+    with pytest.raises(ValueError):
+        slot.assign(first, raw, bundle=bundle)
+    cleared = slot.clear(second)
+    assert cleared == slot.summary() and cleared.state == "EMPTY" and cleared != empty
+    assert (slot.root / bundle).read_bytes() == raw
+    (slot.root / "candidate_current").unlink()
+    with pytest.raises(FileNotFoundError):
+        slot.summary()
+    with pytest.raises(ValueError):
+        slot.initialize()
+
+
+@pytest.mark.parametrize("fault", ["running", "attached", "unknown", "stale", "authority", "interrupted"])
+def test_trial_refusal_preserves_previous(trial, monkeypatch, fault):
+    slot, source, files = trial
+    raw = _package(source, files)
+    _permit(monkeypatch)
+    prior = slot.assign(slot.initialize(), raw, bundle=hashlib.sha256(raw).hexdigest())
+    evidence = {"running": (False, True), "attached": (True, False), "unknown": (None, None)}
+    if fault in evidence:
+        monkeypatch.setattr(profile_inventory, "_trial_occupancy", lambda req: (req, *evidence[fault]))
+    elif fault == "stale":
+        monkeypatch.setattr(profile_inventory, "_trial_occupancy", lambda req: (replace(req, challenge="old"), True, True))
+    elif fault == "authority":
+        monkeypatch.setattr(profile_inventory, "_authorize_trial", lambda req: None)
+    else:
+        def interrupt(*args):
+            raise InterruptedError
+
+        monkeypatch.setattr(os, "replace", interrupt)
+    with pytest.raises(InterruptedError if fault == "interrupted" else PermissionError):
+        slot.clear(prior)
+    assert slot.summary() == prior
+
+
+@pytest.mark.parametrize("fault", ["extra", "missing", "changed", "linked", "asset", "duplicate"])
+def test_trial_closed_inputs(trial, fault):
+    slot, source, files = trial
+    start = source / "vllm_one_start.sh"
+    if fault == "extra":
+        files["weights.bin"] = b"data"
+        (source / "weights.bin").write_bytes(b"data")
+    elif fault == "missing":
+        start.unlink()
+    elif fault == "changed":
+        start.write_bytes(b"#!/bin/sh\nexit 0\n")
+    elif fault == "linked":
+        (slot.root / "alias").hardlink_to(start)
+    elif fault == "asset":
+        name = next(n for n in files if n.startswith("asset-"))
+        files[name] += b"\n"
+        (source / name).write_bytes(files[name])
+    else:
+        files["one.yaml"] += b"profile: {}\n"
+        (source / "one.yaml").write_bytes(files["one.yaml"])
+    with pytest.raises((ValueError, yaml.YAMLError)):
+        _package(source, files)
+
+
+def test_trial_tamper_and_productive_isolation(trial, monkeypatch):
+    slot, source, files = trial
+    _permit(monkeypatch)
+    prod = slot.root.parent / "profiles_root"
+    (prod / "canonical.yaml").write_bytes(files["one.yaml"])
+    monkeypatch.setattr(spec_loader, "SPECS_DIR", prod)
+    with pytest.raises(ValueError):
+        profile_inventory.TrialSlot("scratch", prod, agent_root=slot.root.parent / "agent_root", profiles_root=prod)
+    raw = _package(source, files)
+    empty = slot.initialize()
+    bundle = hashlib.sha256(raw).hexdigest()
+    with pytest.raises(ValueError):
+        slot.assign(empty, raw + b" ", bundle=bundle)
+    current = slot.assign(empty, raw, bundle=bundle)
+    (slot.root / bundle).write_bytes(raw.replace(b"canonical", b"malformed"))
+    with pytest.raises(ValueError):
+        slot.lookup(session=current.session, bundle=bundle, profile_id="canonical")
+    assert spec_loader.list_available_specs() == ["canonical"]
+    assert [p.profile_id for p in profile_inventory.collect_profile_inventory().profiles] == ["canonical"]
+    assert (prod / "canonical.yaml").read_bytes() == files["one.yaml"]
+
+
+def test_trial_config_replacement_and_interrupted_staging(trial, monkeypatch):
+    slot, source, files = trial
+    _permit(monkeypatch)
+    old = _package(source, files)
+    current = slot.assign(slot.initialize(), old, bundle=hashlib.sha256(old).hexdigest())
+    spec = yaml.safe_load(files["one.yaml"])
+    spec["profile"].update(runtime="tensorrt", id="replacement")
+    spec["metadata"] = {"profile_revision": "c" * 64}
+    spec["qualified"].update(container_name="trt_one", batch_size=1)
+    del spec["qualified"]["kv_cache_dtype"]
+    spec["exec_template"] = {"script_name": "trt_one_start.sh",
+                             "argv": ["{kv_cache_budget}", "{max_context}", "{batch_size}"]}
+    source = source.parent / "other"
+    source.mkdir()
+    files = {"two.yaml": yaml.safe_dump(spec).encode(),
+             "trt_one_start.sh": b"#!/bin/sh\ncat trt_one.llmargs.yaml\n",
+             "trt_stop.sh": b"#!/bin/sh\nexit 0\n", "trt_one.llmargs.yaml": b"backend: pytorch\n"}
+    for name, raw in files.items():
+        (source / name).write_bytes(raw)
+    raw = _package(source, files)
+    bundle = hashlib.sha256(raw).hexdigest()
+    (source / "trt_one.llmargs.yaml").write_bytes(b"backend: changed\n")
+    with pytest.raises(ValueError):
+        _package(source, files)
+
+    def fail(*args):
+        raise InterruptedError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", fail)
+        with pytest.raises(InterruptedError):
+            slot.assign(current, raw, bundle=bundle)
+    assert slot.summary() == current
+    new = slot.assign(current, raw, bundle=bundle)
+    assert new.revision == "c" * 64 and new.expected_identity != current.expected_identity
+    with pytest.raises(ValueError):
+        slot.lookup(session=new.session, bundle=bundle, profile_id="replacement", script="vllm_stop.sh")
+    assert (slot.root / current.bundle).read_bytes() == old
+
+
+def test_trial_floor_and_corrupt_record_are_not_empty(trial, monkeypatch):
+    slot, source, files = trial
+    _permit(monkeypatch)
+    empty = slot.initialize()
+    raw = _package(source, files)
+    future = raw.replace(f'"floor":"{__version__}"'.encode(), b'"floor":"999.0.0"')
+    with pytest.raises(ValueError, match="floor"):
+        slot.assign(empty, future, bundle=hashlib.sha256(future).hexdigest())
+    (slot.root / empty.generation).write_bytes(b"{}")
+    with pytest.raises(ValueError, match="record mismatch"):
+        slot.summary()

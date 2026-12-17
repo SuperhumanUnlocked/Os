@@ -196,7 +196,7 @@ File transfers use the 60 s transfer budget. The target's `agent.port` (8000) mu
 
 ## Versioning and compatibility
 
-Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.13**); **bump on any agent-code change**. What a device runs is read live from `/info` (`agent_version`, `release_id`, `profile_bundle_id`). Feature floors: 1.0.8 `/info.profile_bundle_id` · 1.0.9 `artifact_id` · 1.0.10 `GET /profiles` · 1.0.11 unusable `docker` as a result · 1.0.12 `host_facts` · 1.0.13 level-aware classifier, start-up store purge, no container removal on failure report, typed exec-script timeout.
+Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.14**); **bump on any agent-code change**. What a device runs is read live from `/info` (`agent_version`, `release_id`, `profile_bundle_id`). Feature floors: 1.0.8 `/info.profile_bundle_id` · 1.0.9 `artifact_id` · 1.0.10 `GET /profiles` · 1.0.11 unusable `docker` as a result · 1.0.12 `host_facts` · 1.0.13 level-aware classifier, start-up store purge, no container removal on failure report, typed exec-script timeout · 1.0.14 internal Trial slot.
 
 | Id | Over | Where |
 |---|---|---|
@@ -254,6 +254,14 @@ Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.13**); **bump on 
 ```
 
 From `<LaneRoot>`. `tier_b` tests run only in T3. Device scripts run **on Linux under WSL** (`tests/device_sim/`, driven by `test_activate_profiles.py`; Git Bash has no `flock` and copies `ln -s`); the module skips without WSL. One win32 skip: `test_runtime.py::test_exec_script_executes_a_real_script_posix`; all other exec-script cases are platform-neutral through `SCRIPT_RUNNER`. Smoke: `curl http://<device-host>:8000/info`.
+
+### Local Trial slot
+
+`deploy.build.build_trial_bundle` packages one approved flat candidate. Supply the full `content_id` of independently approved filename and byte pairs as expected_launch. Up to 128 portable files and 4 MiB of UTF-8 material are admitted. The canonical JSON envelope carries the exact Spec, lifecycle scripts, TensorRT config when applicable, AP-4 manifests and preview guard when composed, image digest, revision and Agent floor. Its SHA256 is the immutable bundle identity. External model bytes remain outside. Preview scripts stay guarded.
+
+`app.core.profile_inventory.TrialSlot` uses one dedicated trusted local directory per device, separate from both release roots. Only explicit initialization of a pristine directory establishes EMPTY. A writer reserves .writer exclusively and compares the full previous summary, including generation. Independent approval must bind the transition and approved deploy digest. Replacement and clear also require current stopped and detached evidence for the former session. Both providers refuse by default. Only atomic replacement of candidate_current commits a verified record. Every transition has a fresh generation and each assignment has a fresh session. No pruning. A stranded reservation after hard termination blocks further writes pending recovery.
+
+Use summary() for the internal snapshot and lookup() with exact session, bundle, canonical profile ID and optional lifecycle script name for verified bytes. Missing or corrupt state raises. Neither operation scans production or resolves aliases. ASSIGNED is unobserved and grants no execution, READY or qualification. Expected launch identity is distinct from a measured AssessmentSubject. Device protection, shared Heavy admission and the combined Agent release remain pending.
 
 ## External asset expectations v1
 

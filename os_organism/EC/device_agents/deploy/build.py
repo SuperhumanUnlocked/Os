@@ -3,7 +3,9 @@
 import datetime
 import hashlib
 import json
+import ntpath
 import os
+import re
 import shutil
 import stat
 import tarfile
@@ -694,3 +696,100 @@ def provision_local_assets(assets: list[dict], inputs: dict[str, LocalAsset], *,
             yield mounts
         finally:
             validate()
+
+
+def build_trial_bundle(source: Path, *, expected_launch: str) -> bytes:
+    """Package one flat candidate. The independent pin is content_id of approved
+    exact (filename, bytes) pairs, never a digest inferred from this directory.
+    """
+    anchor = _anchor(source)
+    names = [p.name for p in source.iterdir()]
+    if not names or len(names) > 128 or len(set(n.lower() for n in names)) != len(names):
+        raise ValueError("ambiguous Trial members")
+    for name in names:
+        if (not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or ntpath.isreserved(name)
+                or name.endswith(".")):
+            raise ValueError("unsafe Trial member")
+    before = _snapshot(source, names)
+    files = {}
+    remaining = 4 * 1024 * 1024
+    for name in names:
+        path = source / name
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(path, flags | getattr(os, "O_NONBLOCK", 0)), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if _identity(info) != before[Path(name)][0] or info.st_size > remaining:
+                raise ValueError("changed or oversized Trial member")
+            raw = stream.read(remaining + 1)
+        remaining -= len(raw)
+        if remaining < 0 or not raw.strip() or b"\0" in raw:
+            raise ValueError("invalid Trial payload")
+        files[name] = raw.decode("utf-8")
+    if (_anchor(source) != anchor or _snapshot(source, names) != before
+            or content_id((n, text.encode()) for n, text in files.items()) != expected_launch):
+        raise ValueError("Trial launch identity mismatch")
+
+    specs = [n for n in names if n.endswith(".yaml") and not n.endswith(_LLMARGS_SUFFIX)]
+    if len(specs) != 1:
+        raise ValueError("expected one Trial Spec")
+    spec = strict_safe_load(files[specs[0]])
+    profile, meta = spec["profile"], spec["metadata"]
+    family = {"vllm": "vllm", "tensorrt": "trt"}[profile["runtime"]]
+    qualified = spec["qualified"]
+    container = qualified["container_name"]
+    last = "kv_cache_dtype" if family == "vllm" else "batch_size"
+    if (not {"max_context", "dtype", "quantization", "parser", last} <= qualified.keys()
+            or type(qualified["max_context"]) is not int or qualified["max_context"] < 1
+            or set(spec["defaults"]) != {"kv_cache_budget"} or spec["overridables"] != ["kv_cache_budget"]
+            or set(spec["exec_template"]) != {"script_name", "argv"}
+            or spec["exec_template"]["argv"] != ["{kv_cache_budget}", "{max_context}", "{" + last + "}"]):
+        raise ValueError("incomplete Trial launch")
+    entry = ProfileEntry(profile_id=profile["id"], spec=specs[0],
+                         start_script=spec["exec_template"]["script_name"],
+                         stop_script=family + "_stop.sh",
+                         config=container + _LLMARGS_SUFFIX if family == "trt" else None)
+    if (not entry.profile_id.strip() or entry.start_script != container + _START_SUFFIX
+            or not re.fullmatch(r"[^@\s]+@sha256:[a-f0-9]{64}", profile["image"])
+            or not re.fullmatch("[a-f0-9]{64}", meta["profile_revision"])):
+        raise ValueError("incomplete Trial identity")
+    required = {entry.spec, entry.start_script, entry.stop_script}
+    if entry.config:
+        required.add(entry.config)
+        if not isinstance(strict_safe_load(files[entry.config]), dict):
+            raise ValueError("invalid Trial config")
+    if "composition" in meta:
+        composition = meta["composition"]
+        if (family != "vllm" or type(composition["version"]) is not int or composition["version"] != 1
+                or composition.keys() != {"version", "invocation", "assets", "resource_policy"}
+                or meta.get("activation") != "refused_pending_device_admission"
+                or "COMPOSED_LAUNCH_NOT_ADMITTED" not in files[entry.start_script]):
+            raise ValueError("invalid Trial preview")
+        invocation, policy = composition["invocation"], composition["resource_policy"]
+        locator = invocation["serve_locator"]
+        if (invocation.keys() != {"mode", "serve_locator", "revision_flag"}
+                or invocation["mode"] not in ("image_entrypoint", "explicit_serve")
+                or invocation["revision_flag"] != ("include" if locator is None else "omit")
+                or (locator is not None and (not locator.startswith("/") or ".." in locator.split("/")))
+                or policy.keys() != {"version", "memory"} or type(policy["version"]) is not int
+                or policy["version"] != 1 or not composition["assets"]):
+            raise ValueError("incomplete Trial composition")
+        required.add("COMPOSITION_PREVIEW.txt")
+        seen = set()
+        for asset in composition["assets"]:
+            name = f'asset-{asset["manifest_sha256"][7:]}.json'
+            value = json.loads(files[name])
+            digest, canonical = canonical_asset_manifest(value)
+            key = value["mount_key"]
+            if (canonical != files[name] or key.lower() in seen or asset != {
+                    "mount_key": key, "kind": value["kind"], "manifest_sha256": digest}):
+                raise ValueError("Trial asset mismatch")
+            seen.add(key.lower())
+            required.add(name)
+        if sum(a["kind"] == "model_view" for a in composition["assets"]) != int(locator is not None):
+            raise ValueError("Trial model view does not match locator")
+    if set(files) != required or not all(files[n].startswith("#!") for n in (entry.start_script, entry.stop_script)):
+        raise ValueError("invalid Trial membership")
+    return json.dumps({
+        "entry": entry.model_dump(), "files": files, "expected_launch": expected_launch,
+        "image": profile["image"], "revision": meta["profile_revision"], "floor": AGENT_VERSION,
+    }, sort_keys=True, separators=(",", ":")).encode()
