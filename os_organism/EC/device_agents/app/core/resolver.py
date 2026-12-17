@@ -29,7 +29,10 @@ Phase: "2.9.6.4"
 
 import logging
 import math
-from typing import List
+import secrets
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List, Literal
 
 from ..platform.linux.container_inspector import DockerInspector
 from .capability_store import CapabilityStore
@@ -102,8 +105,6 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     Returns:
         ResolveResponse with validated, warnings, errors, effective_launch
     """
-    warnings: List[Warning] = []
-    
     # === Step 1: Load spec ===
     try:
         spec = load_spec(request.profile_id)
@@ -118,6 +119,12 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
             errors=[Error(code="SPEC_INVALID", message=str(e))]
         )
     
+    return _resolve_spec(request, spec, inspect_runtime=True)
+
+
+def _resolve_spec(request: ResolveRequest, spec: dict, *, inspect_runtime: bool) -> ResolveResponse:
+    """Share deterministic derivation without probing Docker for an internal intent."""
+    warnings: List[Warning] = []
     profile = spec["profile"]
     defaults = spec["defaults"]
     qualified = spec["qualified"]
@@ -366,7 +373,7 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     _digest = None
     _store = None
     image_tag = profile.get("image")
-    if image_tag:
+    if inspect_runtime and image_tag:
         try:
             _inspector = DockerInspector()
             _digest = _inspector.image_identity(image_tag)
@@ -459,3 +466,91 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
         effective_launch=effective_launch,
         ui_schema=ui_schema
     )
+
+
+@dataclass(frozen=True)
+class Intent:
+    namespace: Literal["productive", "trial"]
+    profile: str
+    revision: str
+    bundle: str
+    script: str
+    argv: tuple[str, ...]
+    session: str | None = None
+    budget: float | None = None
+
+
+@dataclass(frozen=True)
+class Launch:
+    device: str
+    root: Path
+    intent: Intent
+    image: str
+    script_bytes: bytes
+    config_bytes: bytes | None
+    challenge: str
+
+
+@dataclass(frozen=True)
+class Protection:
+    launch: Launch
+    verified_image: str
+    assets: Literal["verified", "inapplicable"]
+    resources: Literal["verified", "inapplicable"]
+
+
+def _authorize(launch: Launch) -> Launch | None:
+    """Independent exact approval, including Device, roots and launch identity."""
+    return None
+
+
+def _protect(launch: Launch):
+    """Must hold image, applicable asset and resource guarantees through use."""
+    raise PermissionError("no physical protection provider")
+
+
+def _run(launch: Launch):
+    raise PermissionError("no Heavy runner")
+
+
+def _derive(slot, intent, challenge):
+    spec, image, script, body, config = slot._launch_material(intent)
+    if _numeric_value_error("kv_cache_budget", intent.budget if intent.budget is not None
+                            else spec["defaults"]["kv_cache_budget"]):
+        raise ValueError("invalid Heavy budget")
+    overrides = {} if intent.budget is None else {"kv_cache_budget": intent.budget}
+    request = ResolveRequest(profile_id=intent.profile, overrides=overrides)
+    result = _resolve_spec(request, spec, inspect_runtime=False)
+    if not result.validated:
+        raise ValueError("invalid Heavy launch")
+    command = result.effective_launch.exec
+    if command.script_name != script or intent.script != script or tuple(command.argv) != intent.argv:
+        raise ValueError("stale Heavy command")
+    return Launch(slot.device, slot.root, intent, image, body, config, challenge)
+
+
+def start_heavy(slot, intent: Intent):
+    """Reserve before dispatch. Even success cannot prove the Device is free."""
+    with slot._exclusive() as check:
+        try:
+            (slot.root / ".writer").lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise PermissionError("stranded Trial writer")
+        launch = _derive(slot, intent, secrets.token_hex(32))
+        approval = _authorize(launch)
+        if type(approval) is not Launch or approval != launch:
+            raise PermissionError("Heavy authority refused")
+        with _protect(launch) as proof:
+            if (type(proof) is not Protection or proof.launch != launch
+                    or proof.verified_image != launch.image
+                    or proof.assets not in ("verified", "inapplicable")
+                    or proof.resources not in ("verified", "inapplicable")):
+                raise PermissionError("unverified Heavy launch")
+            slot._require_free(check)
+            if _derive(slot, intent, launch.challenge) != launch:
+                raise PermissionError("Heavy launch changed during observation")
+            check()
+            slot._reserve_start(launch.challenge, check)
+            return _run(launch)

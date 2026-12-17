@@ -35,6 +35,7 @@ import os
 import re
 import secrets
 import stat
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -349,14 +350,18 @@ def _trial_package(raw, bundle):
     if required != files.keys() or len({n.lower() for n in files}) != len(files):
         raise ValueError("unexpected Trial members")
     # Same path/payload framing as deploy.manifests.content_id in the isolated app.
-    digest = hashlib.sha256()
-    for name in sorted(files):
-        for part in (name.encode(), files[name].encode()):
-            digest.update(len(part).to_bytes(8, "big"))
-            digest.update(part)
-    if digest.hexdigest() != data["expected_launch"]:
+    if _launch_digest({name: text.encode() for name, text in files.items()}) != data["expected_launch"]:
         raise ValueError("Trial launch mismatch")
     return data
+
+
+def _launch_digest(files):
+    digest = hashlib.sha256()
+    for name in sorted(files):
+        for part in (name.encode(), files[name]):
+            digest.update(len(part).to_bytes(8, "big"))
+            digest.update(part)
+    return digest.hexdigest()
 
 
 def _directory(path):
@@ -370,6 +375,29 @@ def _directory(path):
     if path.resolve(strict=True).parts != path.parts:
         raise ValueError("aliased Trial root")
     return info
+
+
+@dataclass(frozen=True)
+class _Survey:
+    device: str
+    root: Path
+    pending: str | None
+    challenge: str
+
+
+@dataclass(frozen=True)
+class _Occupancy:
+    survey: _Survey
+    complete: bool
+    active: bool
+    conflicting: bool
+    restartable: bool
+    settled: str | None
+
+
+def _observe_device(survey: _Survey) -> _Occupancy | None:
+    """Independent, fresh, Device-wide observation including outstanding effects."""
+    return None
 
 
 class TrialSlot:
@@ -437,6 +465,79 @@ class TrialSlot:
             raise ValueError("unknown Trial script")
         return data["files"][entry["spec"] if script is None else script].encode()
 
+    def _productive(self, intent):
+        profiles = self._roots[2]
+        current = profiles / "current"
+        root = current.resolve(strict=True)
+        if (not root.is_relative_to(profiles) or spec_loader.SPECS_DIR != current / "specs"
+                or agent_info.profile_bundle_id() != intent.bundle):
+            raise ValueError("wrong productive layout")
+        manifest = json.loads(_regular(root / "profile-manifest.json", 1024 * 1024))
+        if manifest["profile_bundle_id"] != intent.bundle:
+            raise ValueError("stale productive manifest")
+        (entry,) = (e for e in manifest["entries"] if e["profile_id"] == intent.profile)
+        if any(not re.fullmatch(r"[A-Za-z0-9_.-]+", entry[key]) for key in ("spec", "start_script")):
+            raise ValueError("unsafe productive entry")
+        # Only small generated launch material. Never traverse model or mount trees.
+        files = {}
+        remaining = 4 * 1024 * 1024
+        for kind in ("specs", "scripts"):
+            directory = root / kind
+            _directory(directory)
+            for path in directory.iterdir():
+                if (path.name in files or not path.name.endswith(".yaml" if kind == "specs" else (".sh", ".llmargs.yaml"))
+                        or len(files) >= 128):
+                    raise ValueError("unexpected productive member")
+                files[path.name] = _regular(path, remaining)
+                remaining -= len(files[path.name])
+        if (_launch_digest(files) != intent.bundle or current.resolve(strict=True) != root
+                or not (root / "specs" / entry["spec"]).is_file()
+                or not (root / "scripts" / entry["start_script"]).is_file()):
+            raise ValueError("productive launch changed")
+        return entry, files
+
+    def _launch_material(self, intent):
+        summary, data = self._snapshot()
+        if intent.namespace == "trial" and data is not None and intent.session == summary.session:
+            if intent.bundle != summary.bundle or intent.profile != summary.display_name:
+                raise ValueError("foreign Trial")
+            entry = data["entry"]
+            files = {name: text.encode() for name, text in data["files"].items()}
+        elif intent.namespace == "productive" and intent.session is None:
+            entry, files = self._productive(intent)
+        else:
+            raise ValueError("unknown or stale namespace")
+
+        spec = spec_loader._validate_spec(yaml.safe_load(files[entry["spec"]]), intent.profile)
+        meta = spec["metadata"]
+        script = entry["start_script"]
+        body = files[script]
+        image = spec["profile"]["image"]
+        if ("composition" in meta or "activation" in meta or "COMPOSITION_PREVIEW.txt" in files
+                or b"COMPOSED_LAUNCH_NOT_ADMITTED" in body):
+            raise PermissionError("preview refused")
+        if (_canonical_id(spec) != intent.profile or _hex(meta["profile_revision"]) != intent.revision
+                or not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", image)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+_start\.sh", script)
+                or script != spec["qualified"]["container_name"] + "_start.sh" or not body.strip()):
+            raise ValueError("wrong Heavy identity")
+        runtime = spec["profile"]["runtime"]
+        config = entry["config"]
+        expected = spec["qualified"]["container_name"] + ".llmargs.yaml" if runtime == "tensorrt" else None
+        if runtime not in ("vllm", "tensorrt") or config != expected:
+            raise ValueError("wrong Heavy runtime configuration")
+        return spec, image, script, body, files[config] if config else None
+
+    def _reserve_start(self, challenge, check):
+        pending = self.root / ".pending"
+        with pending.open("xb") as handle:
+            handle.write(challenge.encode())
+            handle.flush()
+            os.fsync(handle.fileno())
+        if _regular(pending, 64) != challenge.encode():
+            raise ValueError("failed to reserve Heavy start")
+        check()
+
     def _retain(self, raw):
         name = _sha(raw)
         path = self.root / name
@@ -464,7 +565,66 @@ class TrialSlot:
             raise ValueError("no assigned Trial")
         return self._transition(previous, None, None)
 
+    @contextmanager
+    def _exclusive(self):
+        """One stable local inode per Device. Death releases only the OS lock."""
+        self._check_layout()
+        path = self.root / ".guard"
+        with path.open("a+b") as handle:
+            if os.fstat(handle.fileno()).st_size:
+                raise ValueError("invalid Device lock")
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise FileExistsError("Device writer unavailable") from exc
+
+            def check():
+                self._check_layout()
+                info = path.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or not os.path.samestat(info, os.fstat(handle.fileno()))):
+                    raise ValueError("Device exclusion lost")
+
+            check()
+            yield check
+            check()
+
+    def _require_free(self, check, *, transition=False):
+        pending = self.root / ".pending"
+        try:
+            pending.lstat()
+        except FileNotFoundError:
+            if transition:
+                return
+            token = None
+        else:
+            token = _hex(_regular(pending, 64).decode("ascii"))
+        survey = _Survey(self.device, self.root, token, secrets.token_hex(32))
+        proof = _observe_device(survey)
+        if (type(proof) is not _Occupancy or proof.survey != survey or proof.complete is not True
+                or proof.active is not False or proof.conflicting is not False
+                or proof.restartable is not False or proof.settled != token):
+            raise PermissionError("Heavy work occupied or unresolved")
+        check()
+        if token is not None:
+            if _regular(pending, 64) != token.encode():
+                raise ValueError("Heavy ownership changed")
+            pending.unlink()
+
     def _transition(self, previous, raw, bundle):
+        with self._exclusive() as check:
+            self._require_free(check, transition=True)
+            return self._publish_transition(previous, raw, bundle, check)
+
+    def _publish_transition(self, previous, raw, bundle, check):
         if previous is not None and type(previous) is not TrialSummary:
             raise ValueError("invalid prior Trial summary")
         self._check_layout()
@@ -473,13 +633,13 @@ class TrialSlot:
         owner = _directory(reservation)
 
         def check_writer():
-            self._check_layout()
+            check()
             if not os.path.samestat(owner, _directory(reservation)):
                 raise ValueError("Trial exclusion lost")
 
         try:
             if previous is None:
-                if raw is not None or set(self.root.iterdir()) != {reservation}:
+                if raw is not None or set(self.root.iterdir()) != {reservation, self.root / ".guard"}:
                     raise ValueError("Trial initialization requires a pristine slot")
             elif self.summary() != previous:
                 raise ValueError("stale Trial generation")

@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import hashlib
 import json
@@ -17,6 +18,7 @@ import yaml
 
 from os_organism.EC.device_agents.app import __version__
 from os_organism.EC.device_agents.app.core import profile_inventory, spec_loader
+from os_organism.EC.device_agents.app.core import resolver as hs
 from os_organism.EC.device_agents.deploy import build, ops
 from os_organism.EC.device_agents.deploy.__main__ import main as deploy_main
 from os_organism.EC.device_agents.deploy.manifests import (
@@ -1103,3 +1105,215 @@ def test_trial_floor_and_corrupt_record_are_not_empty(trial, monkeypatch):
     (slot.root / empty.generation).write_bytes(b"{}")
     with pytest.raises(ValueError, match="record mismatch"):
         slot.summary()
+
+
+@pytest.fixture
+def heavy(trial, monkeypatch):
+    slot, source, files = trial
+    _permit(monkeypatch)
+    spec = yaml.safe_load(files["one.yaml"])
+    spec["metadata"] = {"profile_revision": "b" * 64}
+    files = {"one.yaml": yaml.safe_dump(spec).encode(), "vllm_stop.sh": files["vllm_stop.sh"],
+             "vllm_one_start.sh": b"#!/bin/sh\n# trial\n"}
+    plain = source.parent / "plain"
+    plain.mkdir()
+    for name, raw in files.items():
+        (plain / name).write_bytes(raw)
+    raw = _package(plain, files)
+    current = slot.assign(slot.initialize(), raw, bundle=hashlib.sha256(raw).hexdigest())
+    candidate = hs.Intent("trial", "canonical", current.revision, current.bundle, "vllm_one_start.sh",
+                          ("0.80", "512", "auto"), current.session, 0.8)
+    prod = source.parent / "profiles_root" / "current"
+    files["vllm_one_start.sh"] = b"#!/bin/sh\n# productive\n"
+    (plain / candidate.script).write_bytes(files[candidate.script])
+    specs, scripts = build._stage_release(plain, prod)
+    productive = replace(candidate, namespace="productive", session=None, bundle=build.content_id(files.items()))
+    manifest = dict(profile_bundle_id=productive.bundle, entries=[json.loads(raw)["entry"]])
+    (prod / "profile-manifest.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(spec_loader, "SPECS_DIR", specs)
+    monkeypatch.setenv("OS_ORGANISM_SPECS_DIR", str(specs))
+    monkeypatch.setenv("OS_ORGANISM_SCRIPTS_DIR", str(scripts))
+    return slot, candidate, productive
+
+
+def _free(survey):
+    return profile_inventory._Occupancy(survey, True, False, False, False, survey.pending)
+
+
+@contextmanager
+def _protected(launch):
+    yield hs.Protection(launch, launch.image, "verified", "verified")
+
+
+def test_heavy_exact_authority_and_resolution(heavy, monkeypatch):
+    slot, candidate, productive = heavy
+    effects = []
+    monkeypatch.setattr(hs, "_run", effects.append)
+    with pytest.raises(PermissionError, match="authority"):
+        hs.start_heavy(slot, candidate)
+    monkeypatch.setattr(hs, "_authorize", lambda launch: launch)
+    with pytest.raises(PermissionError, match="protection"):
+        hs.start_heavy(slot, productive)
+    monkeypatch.setattr(hs, "_protect", _protected)
+    with pytest.raises(PermissionError, match="occupied"):
+        hs.start_heavy(slot, candidate)
+    monkeypatch.setattr(profile_inventory, "_observe_device", _free)
+    for intent in (candidate, productive):
+        for bad in (dict(namespace="other"), dict(profile="alias"), dict(bundle="0" * 64),
+                    dict(revision="0" * 64), dict(session="old"), dict(script="vllm_stop.sh"),
+                    dict(argv=("0.70", "512", "auto"))):
+            with pytest.raises(ValueError):
+                hs.start_heavy(slot, replace(intent, **bad))
+    assert not effects
+    script = spec_loader.SPECS_DIR.parent / "scripts" / productive.script
+    script.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="changed"):
+        hs.start_heavy(slot, productive)
+    assert not effects
+
+
+def test_heavy_preview_refused(trial, monkeypatch):
+    slot, source, files = trial
+    _permit(monkeypatch)
+    raw = _package(source, files)
+    state = slot.assign(slot.initialize(), raw, bundle=hashlib.sha256(raw).hexdigest())
+    intent = hs.Intent("trial", "canonical", state.revision, state.bundle, "vllm_one_start.sh",
+                       ("0.70", "512", "auto"), state.session)
+    with pytest.raises(PermissionError, match="preview"):
+        hs.start_heavy(slot, intent)
+
+
+def test_heavy_protection_and_device_evidence(heavy, monkeypatch):
+    slot, candidate, productive = heavy
+    monkeypatch.setattr(hs, "_authorize", lambda launch: launch)
+    monkeypatch.setattr(hs, "_run", lambda launch: pytest.fail("unsafe dispatch"))
+    monkeypatch.setattr(hs, "_protect", _protected)
+    for fault in (dict(complete=False), dict(active=True), dict(conflicting=True),
+                  dict(restartable=True), dict(active=None), dict(survey=None)):
+        monkeypatch.setattr(profile_inventory, "_observe_device", lambda survey: replace(_free(survey), **fault))
+        with pytest.raises(PermissionError, match="occupied"):
+            hs.start_heavy(slot, productive)
+    monkeypatch.setattr(profile_inventory, "_observe_device", _free)
+    for fault in (dict(verified_image="other"), dict(assets=None), dict(resources=None), dict(launch=None)):
+        @contextmanager
+        def invalid(launch):
+            with _protected(launch) as proof:
+                yield replace(proof, **fault)
+
+        monkeypatch.setattr(hs, "_protect", invalid)
+        with pytest.raises(PermissionError, match="unverified"):
+            hs.start_heavy(slot, candidate)
+
+
+# Run only the staged app in an independent interpreter, with the same trusted
+# Device root. A forced exit after recording bypasses all Python cleanup.
+_HEAVY_PROCESS = """
+import json, os, sys
+from pathlib import Path
+from contextlib import nullcontext
+from app.core import resolver as h, profile_inventory as s
+base = Path.cwd().parent
+slot = s.TrialSlot("scratch", base / "slot", agent_root=Path.cwd(), profiles_root=base / "profiles_root")
+values = json.loads(sys.argv[1])
+values["argv"] = tuple(values["argv"])
+intent = h.Intent(**values)
+mode = sys.argv[2]
+s._authorize_trial = lambda q: q
+s._trial_occupancy = lambda q: (q, True, True)
+h._authorize = lambda q: q
+h._protect = lambda q: nullcontext(h.Protection(q, q.image, "verified", "verified"))
+s._observe_device = lambda q: s._Occupancy(q, True, False, False, False, None if mode == "unknown" else q.pending)
+def record(q):
+    assert q.intent == intent and q.intent.namespace.encode() in q.script_bytes
+    with (base / "effects").open("a") as out:
+        print(q.challenge, file=out)
+    if mode == "crash":
+        os._exit(19)
+h._run = record
+if mode == "busy":
+    current = slot.summary()
+    for operation in (lambda: h.start_heavy(slot, intent), lambda: slot.clear(current),
+                      lambda: slot.assign(current, (slot.root / current.bundle).read_bytes(), bundle=current.bundle)):
+        try:
+            operation()
+        except FileExistsError:
+            continue
+        raise AssertionError("concurrent Device mutation")
+elif mode == "unknown":
+    try:
+        h.start_heavy(slot, intent)
+    except PermissionError as exc:
+        assert "unresolved" in str(exc)
+    else:
+        raise AssertionError("unsettled retry")
+else:
+    h.start_heavy(slot, intent)
+"""
+
+
+def test_heavy_process_exclusion_and_recovery(heavy, monkeypatch):
+    slot, candidate, productive = heavy
+    agent = slot.root.parent / "agent_root"
+    shutil.copytree(DEVICE_AGENT_ROOT / "app", agent / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    effects = agent.parent / "effects"
+
+    def child(intent, mode):
+        result = subprocess.run([sys.executable, "-c", _HEAVY_PROCESS, json.dumps(vars(intent)), mode],
+                                cwd=agent, capture_output=True, text=True, timeout=30,
+                                env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+        assert result.returncode == (19 if mode == "crash" else 0), result.stderr
+
+    def approve(launch):
+        child(productive, "busy")
+        return launch
+
+    def timeout(launch):
+        child(productive, "busy")
+        assert launch.intent == candidate and b"trial" in launch.script_bytes
+        effects.write_text(launch.challenge + "\n")
+        raise subprocess.TimeoutExpired(launch.intent.script, 1)
+
+    monkeypatch.setattr(hs, "_authorize", approve)
+    monkeypatch.setattr(hs, "_protect", _protected)
+    monkeypatch.setattr(profile_inventory, "_observe_device", _free)
+    monkeypatch.setattr(hs, "_run", timeout)
+    with pytest.raises(subprocess.TimeoutExpired):
+        hs.start_heavy(slot, candidate)
+    child(productive, "unknown")
+    assert effects.read_text().splitlines() == [(slot.root / ".pending").read_text()]
+    child(productive, "crash")
+    child(candidate, "unknown")
+    recorded = effects.read_text().splitlines()
+    assert len(recorded) == 2 and recorded[-1] == (slot.root / ".pending").read_text()
+    child(candidate, "settled")
+    assert len(set(effects.read_text().splitlines())) == 3
+
+
+def test_heavy_cancellation_blocks_slot_change_but_not_another_device(heavy, monkeypatch):
+    slot, candidate, productive = heavy
+    other = slot.root.parent / "other"
+    other.mkdir()
+    device = profile_inventory.TrialSlot("other", other, agent_root=slot.root.parent / "agent_root",
+                                         profiles_root=slot.root.parent / "profiles_root")
+    device.initialize()
+    recorded = []
+
+    def dispatch(launch):
+        recorded.append(launch.device)
+        if launch.device == slot.device:
+            hs.start_heavy(device, productive)
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(hs, "_authorize", lambda launch: launch)
+    monkeypatch.setattr(hs, "_protect", _protected)
+    monkeypatch.setattr(profile_inventory, "_observe_device", _free)
+    monkeypatch.setattr(hs, "_run", dispatch)
+    with pytest.raises(asyncio.CancelledError):
+        hs.start_heavy(slot, candidate)
+    assert recorded == ["scratch", "other"]
+    current = slot.summary()
+    with monkeypatch.context() as patch:
+        patch.setattr(profile_inventory, "_observe_device", lambda survey: replace(_free(survey), settled=None))
+        with pytest.raises(PermissionError, match="unresolved"):
+            slot.clear(current)
+    assert slot.clear(current).state == "EMPTY"
