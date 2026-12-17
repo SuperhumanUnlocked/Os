@@ -501,6 +501,7 @@ def _disposition(args) -> int:
                                                 rationale=args.rationale, decided_at=_now())
     except ContractError as error:
         raise _UsageError(str(error)) from error
+    _refresh_candidates(args)
     print(json.dumps({"run_identity": args.run, "disposition": args.set, "outcome": outcome.value}, indent=2))
     return EXIT_OK
 
@@ -593,7 +594,9 @@ def _judge_sanity(args) -> int:
 
 
 def _publish(args) -> int:
-    _print_publication(publish_method_v2_run(evidence_scope=args.scope, db_path=args.db))
+    published = publish_method_v2_run(evidence_scope=args.scope, db_path=args.db)
+    _refresh_candidates(args)
+    _print_publication(published)
     return EXIT_OK
 
 
@@ -732,8 +735,11 @@ def _qualify(args) -> int:
         # run -> judge -> publish: a judged row must be judged before its row is immutable.
         print(json.dumps({"judge_pass": _run_judge_pass(args, judge)}, indent=2, sort_keys=True))
     published = publish_method_v2_run(evidence_scope=args.scope, db_path=args.db)
-    _print_publication(published, summary, _record_outcome(args, summary, baseline))
-    _dispose(args, published.run_identity)
+    try:
+        _print_publication(published, summary, _record_outcome(args, summary, baseline))
+        _dispose(args, published.run_identity)
+    finally:
+        _refresh_candidates(args)
     return EXIT_OK
 
 
@@ -751,6 +757,7 @@ def build_parser() -> argparse.ArgumentParser:
     def add(name: str, **kwargs) -> argparse.ArgumentParser:
         return commands.add_parser(name, parents=[store], **kwargs)
 
+    commands.add_parser("refresh-candidates", help="publish the local display-only Trial list")
     qualify = add("qualify", help="run one Method-v2 Fast Qualification and publish it")
     qualify.add_argument("--subject", type=Path, required=True, help="Subject input file (JSON, no secrets)")
     qualify.add_argument("--endpoint", required=True, help="the Subject's OpenAI-compatible endpoint")
@@ -906,13 +913,36 @@ def source_targets(args) -> list[Path]:
     its `-wal`), the evidence scope, the output and snapshot directories, the Registry and
     governance databases a handoff hands to EC."""
     targets = [] if args.command in _STORELESS_COMMANDS else [args.db]
+    if args.command == "refresh-candidates" and args.db != canonical_db_path():
+        raise _UsageError("refresh-candidates requires the canonical Assessment store")
+    if args.command in {"refresh-candidates", "qualify", "publish", "disposition"} and args.db == canonical_db_path():
+        targets.extend(candidate_paths(args.db))
     return targets + [value for value in (getattr(args, name, None) for name in (
         "scope", "out", "dest", "registry", "governance")) if value is not None]
 
 
+def candidate_paths(store: Path) -> tuple[Path, Path]:
+    return store.parent / "candidates", store.parent / "trial-candidates.v1.json"
+
+
+def _refresh_candidates(args) -> int:
+    try:
+        if args.db != canonical_db_path():
+            return EXIT_OK
+        from .candidates import refresh
+
+        refresh(args.db)
+    except Exception as error:
+        # Never echo descriptor contents, validation values or local mount paths.
+        print(f"candidate display unavailable ({type(error).__name__})", file=sys.stderr)
+        return EXIT_REFUSED
+    return EXIT_OK
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    handler = {"qualify": _qualify, "judge": _judge, "judge-sanity": _judge_sanity, "publish": _publish, "rule": _rule, "handoff": _handoff,
+    handler = {"refresh-candidates": _refresh_candidates,
+               "qualify": _qualify, "judge": _judge, "judge-sanity": _judge_sanity, "publish": _publish, "rule": _rule, "handoff": _handoff,
                "ledger": _ledger, "context-sweep": _context_sweep, "status": _status, "migrate": _migrate, "snapshot": _snapshot,
                "derive": _derive, "benchmark": _benchmark, "disposition": _disposition, "retire": _retire}[args.command]
     try:

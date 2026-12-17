@@ -423,6 +423,16 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
     `role_suitability_class` is checked, never projected (see
     `QUALIFICATION_COLUMNS`).
     """
+    if not isinstance(subject, AssessmentSubject):
+        raise ContractError("project_ec_intake requires an AssessmentSubject")
+    return project_launch(subject, subject.container_identity, placement,
+                          role_qualification=role_qualification, role_suitability_class=role_suitability_class)
+
+
+def project_launch(value: AssessmentSubject | dict, image: str, placement: Mapping[str, Any], *,
+                   role_qualification: str | None = None,
+                   role_suitability_class: str | None = None) -> dict[str, Any]:
+    """Shared mapping. An intended image is never written into a Subject."""
     from os_organism.EC.registry.launch_schema import (
         CANONICAL_QUANTIZATIONS,
         PARSER_TOKENS,
@@ -432,15 +442,18 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
 
     from .assessment_db import ROLE_QUALIFICATION, ROLE_SUITABILITY_CLASSES
 
-    if not isinstance(subject, AssessmentSubject):
-        raise ContractError("project_ec_intake requires an AssessmentSubject")
-    value = _plain(subject.to_dict())
+    if isinstance(value, AssessmentSubject):
+        if image != value.container_identity:
+            raise ContractError("a Subject fixes its own image")
+        value = _plain(value.to_dict())
+    elif role_qualification is not None or role_suitability_class is not None:
+        raise ContractError("an intention cannot carry a qualification")
     refusals: list[ProjectionRefusal] = []
     columns: dict[str, Any] = {
         "runtime_profile_id": value["runtime_profile_id"], "device": value["device"],
         "model_id": value["model_artifact"], "model_revision": value["model_revision"],
         "runtime": value["runtime"], "runtime_version": value["runtime_version"],
-        "container_image": value["container_identity"],
+        "container_image": image,
     }
     quantization = value["quantization"]
     if quantization is not None and quantization not in CANONICAL_QUANTIZATIONS:
@@ -468,7 +481,7 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
     image_tag = placement.get(PLACEMENT_IMAGE_TAG) if isinstance(placement, Mapping) else None
     if image_tag is not None:
         try:
-            columns["container_image"] = compose_tagged_image(value["container_identity"], image_tag)
+            columns["container_image"] = compose_tagged_image(image, image_tag)
         except ContractError as error:
             refusals.append(ProjectionRefusal(f"placement.{PLACEMENT_IMAGE_TAG}",
                                               RefusalCause.IMAGE_TAG_NOT_COMPOSABLE, str(error)))

@@ -52,6 +52,50 @@ Material change → new `subject_identity`. Method/run time budgets do **not** c
 
 ---
 
+### Local Trial display before PRETEST
+
+Save one UTF-8 JSON file per profile under `store_dir("assessment")/candidates/`, beside the canonical Assessment DB. From the configured instance's bundle root, run this after every completed add, edit or removal, including removal of the last file. Use the active release and its normal productive environment for marked state.
+
+```powershell
+.\os_organism\E3\assessment\.venv\Scripts\python.exe -B -m os_organism.E3.assessment.assessment_db_cli refresh-candidates
+```
+
+Example input with illustrative pins (replace with verified values before use)
+
+```json
+{
+  "expected_image": "nvcr.io/nvidia/vllm:26.09-py3@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "descriptor": {
+    "runtime_profile_id": "vllm-qwen38-k0", "device": "spark",
+    "hardware_provenance": {"device_id": "spark-509a-d001"},
+    "model_artifact": "Qwen/Qwen3.8-35B-NVFP4",
+    "model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+    "quantization": "modelopt_nvfp4", "runtime": "vllm", "runtime_version": "26.09",
+    "tool_parser": {"name": "qwen3_coder"}, "reasoning_parser": {"name": "qwen3"},
+    "effective_launch_parameters": {
+      "max_model_len": 262144, "gpu_memory_utilization": 0.85,
+      "kv_cache_dtype": "auto", "dtype": "bfloat16", "served_model_name": "qwen38",
+      "max_num_seqs": 4, "max_num_batched_tokens": 8192, "enable_chunked_prefill": true,
+      "enable_auto_tool_choice": true, "language_model_only": true,
+      "tool_call_parser": "qwen3_coder", "reasoning_parser": "qwen3",
+      "container_name": "vllm_assessment", "port": 8001, "host": "0.0.0.0"
+    },
+    "sampling_parameters": {"temperature": 0.0, "max_tokens": 4096}
+  },
+  "placement": {
+    "client_id": "internal_2", "container_name": "vllm_qwen38", "port": 8199,
+    "start_script": "vllm_qwen38_start.sh", "stop_script": "vllm_stop.sh"
+  }
+}
+```
+
+- `descriptor` carries the Subject inputs above except observed container identity. No Subject, readiness or result belongs in the file. `expected_image` pins a repository digest. When the Agent reports Docker's separate content ID, supply its independently known `expected_image_id` (`sha256:` and 64 lowercase hex) alongside `expected_image`. Never infer one digest from the other.
+- Use a pinned publisher/model and 40 or 64 lowercase hex revision, a numeric dotted runtime build and a hardware device ID. The shared projection and EC `plan_intake` validate the launch. For composed launches include `composition` with manifest references and `container` with read-only destinations in effective launch parameters, plus matching absolute `placement.mount_sources`. No asset reads, provisioning or proof of installed bytes. Placement excludes URLs and a replacement container.
+- Only non-secret descriptors, no credentials or commands. At most 64 regular unlinked `.json` files, 65,536 bytes each, nesting through depth 16. Duplicate JSON keys, ambiguous case-insensitive profile IDs or display names within a Device/runtime, path escapes, invalid entries and changed inputs during validation refuse the set. Use `placement.display_name_suffix` to distinguish variants.
+- Exit 0 atomically replaces `store_dir("assessment")/trial-candidates.v1.json`. Missing/empty input yields an empty array. No output override, alternate DB, creation of a DB or migration. Canonical `publish`, `qualify` and `disposition` refresh after recording. A display error warns without rolling back a run. Explicit refresh errors exit nonzero. Revision and path guards precede effects. Failed validation or replacement removes the prior display where permitted. A guard refusal, crash or filesystem failure can leave old bytes. Serialize edits and refresh, and treat any unconfirmed refresh as unavailable.
+- **AP-7a** reads only the last successfully refreshed snapshot for the current instance. Require `schema_version` 1 and `instance` equal to `instance_window_name(logs_dir())`. Each row in `candidates`, sorted by folded profile ID, contains `device`, `runtime`, `runtime_profile_id`, derived `display_name`, build `runtime_version`, EC `profile_revision` and `status`. Match by identity and revision, never label. Display grants no assignment, launch, Worker or adoption rights.
+- **Status** defaults to `unqualified`. Only the unique latest recorded run for that profile can supply a verdict. Require current method plan and revision, NORMAL NEW or REQUALIFY, no override or DELETE, an exact verified Subject including hardware and sampling, and matching observed image and runtime in its bound snapshot. To bind placement, the genuine run's readiness references must also include `profile_revision:<EC revision>` for the profile checked. This reference alone proves no readiness. Legacy evidence lacking the binding stays unqualified. The store's complete qualifying outcome displays `qualified`. A NOT_QUALIFIED completion, workload failure or PRETEST failure displays `failed`. Inconclusive evidence never restores an earlier success.
+
 ## 3. Method-v2 lifecycle
 
 ### New candidate

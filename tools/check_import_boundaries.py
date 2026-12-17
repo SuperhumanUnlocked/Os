@@ -26,8 +26,8 @@ import grimp  # noqa: E402
 #   (M2->EC, E3->MK, E3->EC) are not pinned.
 # * forbidden -- edges in the two FORBIDDEN directions (MK<->EC, Target_Architecture 11.2 last
 #   row); only a rise fails.
-# * total -- every cross-domain production edge: 27 in the pinned cells, 32 in the unpinned
-#   non-SHARED cells and 93 to or from SHARED (persistence/config, which 11.2 has not placed, so
+# * total -- every cross-domain production edge: 27 in the pinned cells, 35 in the unpinned
+#   non-SHARED cells and 97 to or from SHARED (persistence/config, which 11.2 has not placed, so
 #   no SHARED cell is pinned). Only a rise fails: every new cross-domain import, SHARED included,
 #   needs a deliberate raise of this number. 19 of the SHARED edges are the lane modules':
 #   persistence.lane_reference composes the lane roster from MK and EC sources through their
@@ -52,10 +52,14 @@ import grimp  # noqa: E402
 #   EC.workerbee.http_adapter and M2.service import persistence.state_root for release_label(),
 #   the own-release label every MainHost app reports as its version (the Router reuses its
 #   routes.py edge). Total 152->155; pinned cells/forbidden edges/cycles stay.
+#   Four from E3.assessment.candidates (BL-167 AP-6c, PL-approved, 155->159):
+#   EC.registry.intake validates intended launches without writing to the Registry.
+#   EC.registry.launch_schema supplies strict JSON parsing, credential checks and profile revision.
+#   EC.bootstrap.spawn derives the instance name from persistence.state_root's logs directory.
 # * cycles -- cross-domain cycles, printed against the baseline; never a failure.
 # `os_organism/Epoptis` has no __init__.py, so grimp never scans it. Epoptis imports config nowhere;
 # only `Epoptis/database_reporting` imports persistence (PL ruling 2026-11-29), held by its own fence test.
-BASELINE = {"total": 155, "forbidden": 9, "cycles": 6,
+BASELINE = {"total": 159, "forbidden": 9, "cycles": 6,
             "cells": {("EC", "MK"): 9, ("MK", "EC"): 0, ("E3", "M2"): 1,
                       ("EC", "M2"): 16, ("M2", "MK"): 1}}
 FORBIDDEN, DEV_AGENTS = (("MK", "EC"), ("EC", "MK")), "os_organism.EC.device_agents"
