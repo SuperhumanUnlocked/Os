@@ -491,14 +491,14 @@ def _snapshot(root, files):
     return snapshot
 
 
-def _stream(path, member, stamp, output=None):
+def _stream(path, member, stamp, output=None, *, installed=False):
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     flags |= getattr(os, "O_NONBLOCK", 0)
     digest = hashlib.sha256()
     length = 0
     with os.fdopen(os.open(path, flags), "rb") as reader:
         info = os.fstat(reader.fileno())
-        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+        if (not stat.S_ISREG(info.st_mode) or (not installed and info.st_nlink != 1)
                 or (_identity(info), info.st_size, info.st_mtime_ns) != stamp or info.st_size != member["length"]):
             raise ValueError(f"changed asset {path}")
         while chunk := reader.read(1024 * 1024):
@@ -635,6 +635,113 @@ def _expected(item, local, upstream, serving):
             kind not in ("overlay", "config") or set(members) != {local.source.name})):
         raise ValueError("single file must match its sole declared member")
     return VerifiedMount(key, kind, digest, canonical.encode(), local.source), local.directory, members
+
+
+@dataclass(frozen=True)
+class InstalledEvidence:
+    """Trusted caller's coverage of one approved component at one location."""
+    mount: VerifiedMount
+    directory: bool
+    roots: tuple[Path, ...]
+    covered: frozenset[str]
+
+
+@dataclass(frozen=True)
+class InstalledLaunch:
+    evidence: tuple[InstalledEvidence, ...]
+    settings: bytes
+    launch_id: str
+
+
+def _settings(upstream, image, configuration, composition, container):
+    if (not isinstance(upstream, tuple) or len(upstream) != 2
+            or not all(isinstance(v, str) and v for v in upstream)
+            or not isinstance(image, str) or not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", image)
+            or container.get("image", image) != image
+            or not isinstance(configuration, bytes) or not configuration):
+        raise ValueError("missing installed launch binding")
+    header = json.dumps([upstream, image, composition, container], sort_keys=True,
+                        allow_nan=False, separators=(",", ":")).encode()
+    return header + b"\0" + configuration
+
+
+def _installed_target(path, roots, directory):
+    try:
+        target = path.resolve(strict=True)
+        _local_path(target)
+        info = target.stat()
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"unavailable installed asset {path}") from exc
+    if (not any(target.is_relative_to(root) for root in roots)
+            or not (stat.S_ISDIR if directory else stat.S_ISREG)(info.st_mode)):
+        raise ValueError(f"invalid installed target {path}")
+    return target, info
+
+
+def _installed_root(mount, directory, roots, container):
+    # Represent local drive paths as /D/... for portable local binding checks.
+    path = mount.path
+    host = path.as_posix()
+    if path.drive:
+        host = "/" + path.drive.rstrip(":") + host[len(path.drive):]
+    if (container["mounts"][mount.mount_key].split(":")[0] != host
+            or not any(path.is_relative_to(root) for root in roots)):
+        raise ValueError("installed mount source mismatch")
+    _installed_target(path, roots, directory)
+
+
+def intake_installed_assets(composition, inputs, *, container, upstream, image, configuration,
+                            approved_roots, trusted=None):
+    """Explicit local reuse. Pins, recipe and manifest expectations must be
+    independently approved. Pass only still-valid trusted coverage, omitting
+    affected members on declared change. No publication or fallback.
+    """
+    settings = _settings(upstream, image, configuration, composition, container)
+    serving = _serving_mount(composition, container, inputs)
+    if approved_roots.keys() != inputs.keys():
+        raise ValueError("expected approved roots for every mount")
+    expected = [_expected(item, inputs[item["mount_key"]], upstream, serving)
+                for item in composition["assets"]]
+    result = []
+    for mount, directory, members in expected:
+        key = mount.mount_key
+        roots = tuple(approved_roots[key])
+        for root in roots:
+            _anchor(root)
+        _installed_root(mount, directory, roots, container)
+        prior = trusted.get(key) if trusted else None
+        covered = frozenset()
+        if (isinstance(prior, InstalledEvidence) and prior.mount == mount
+                and prior.directory is directory and prior.roots == roots
+                and isinstance(prior.covered, frozenset) and prior.covered <= members.keys()):
+            covered = prior.covered
+        for name, member in members.items():
+            if name in covered:
+                continue
+            path = mount.path / name if directory else mount.path
+            target, info = _installed_target(path, roots, False)
+            stamp = _identity(info), info.st_size, info.st_mtime_ns
+            _stream(target, member, stamp, installed=True)
+        result.append(InstalledEvidence(mount, directory, roots, frozenset(members)))
+    return InstalledLaunch(tuple(result), settings, content_id([("launch", settings)]))
+
+
+def check_installed_start(approved: InstalledLaunch, *, upstream, image, configuration,
+                          composition, container):
+    """Compare to the independently qualified launch. Only probe mount roots."""
+    if approved.settings != _settings(upstream, image, configuration, composition, container):
+        raise ValueError("installed launch requires requalification")
+    mounts = {entry.mount.mount_key: entry for entry in approved.evidence}
+    _serving_mount(composition, container, mounts)
+    if len(mounts) != len(approved.evidence):
+        raise ValueError("duplicate installed binding")
+    for item in composition["assets"]:
+        entry = mounts[item["mount_key"]]
+        mount = entry.mount
+        if (mount.kind != item["kind"] or mount.manifest_sha256 != item["manifest_sha256"]):
+            raise ValueError("conflicting installed binding")
+        _installed_root(mount, entry.directory, entry.roots, container)
+    return tuple(entry.mount for entry in approved.evidence)
 
 
 def _materialize(store, final, mount, files, members, directory, source_state, check_source):

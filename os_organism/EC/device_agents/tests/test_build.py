@@ -872,6 +872,129 @@ def test_local_assets_shape_and_interrupted_set(local_assets, monkeypatch):
 
 
 @pytest.fixture
+def installed(local_assets):
+    args = local_assets
+    roots = {}
+    for key, asset in args["inputs"].items():
+        roots[key] = (asset.source if asset.directory else asset.source.parent,)
+        host = asset.source.as_posix().replace(":", "")
+        args["container"]["mounts"][key] = f"/{host.lstrip('/')}:/{key}:ro"
+    return dict(inputs=args["inputs"], approved_roots=roots), dict(
+        upstream=args["upstream"], composition=args["composition"], container=args["container"],
+        image="fixture@" + _digest(b"runtime"), configuration=b"approved flags",
+    )
+
+
+def test_installed_io_and_start(installed, monkeypatch):
+    intake, launch = installed
+    inputs = intake["inputs"]
+    part = inputs["model"].source / "weights/part"
+    (part.parents[2] / "alias").hardlink_to(part)
+    with _payload_io(monkeypatch) as counts:
+        approved = build.intake_installed_assets(**intake, **launch)
+    assert counts == {"model": [3, 0], "patch": [9, 0], "packed": [1048579, 0]}
+    records = {e.mount.mount_key: e for e in approved.evidence}
+    intake["trusted"] = records
+    with _payload_io(monkeypatch) as counts, monkeypatch.context() as scoped:
+        original = Path.stat
+
+        def roots_only(path, *args, **kwargs):
+            assert path not in {part, part.parent, inputs["packed"].source / "table.json",
+                                inputs["packed"].source / "table.packed_u8"}
+            return original(path, *args, **kwargs)
+
+        scoped.setattr(Path, "stat", roots_only)
+        scoped.setattr(Path, "iterdir", lambda *_: pytest.fail("start walked members"))
+        scoped.setattr(hashlib, "sha256", lambda *_: pytest.fail("start hashed assets"))
+        mounts = build.check_installed_start(approved, **launch)
+        assert {m.mount_key: m.path for m in mounts} == {k: v.source for k, v in inputs.items()}
+    assert counts == dict.fromkeys(inputs, [0, 0])
+
+    for key, changed in [("upstream", ("fixture", "b" * 40)), ("upstream", ("other", "a" * 40)),
+                         ("configuration", b"other"), ("image", "fixture@" + _digest(b"upgrade"))]:
+        with pytest.raises(ValueError):
+            build.check_installed_start(approved, **dict(launch, **{key: changed}))
+    launch["image"] = "fixture@" + _digest(b"upgrade")
+    with _payload_io(monkeypatch) as counts:
+        upgraded = build.intake_installed_assets(**intake, **launch)
+    assert upgraded.launch_id != approved.launch_id and upgraded.evidence == approved.evidence
+    assert counts == dict.fromkeys(inputs, [0, 0])
+
+    _change_overlay(dict(intake, **launch))
+    with _payload_io(monkeypatch) as counts:
+        updated = build.intake_installed_assets(**intake, **launch)
+    assert counts == {"model": [0, 0], "patch": [9, 0], "packed": [0, 0]}
+    records["patch"] = updated.evidence[1]
+    records["packed"] = replace(records["packed"], covered=frozenset({"table.packed_u8"}))
+    with _payload_io(monkeypatch) as counts:
+        assert build.intake_installed_assets(**intake, **launch) == updated
+    assert counts == {"model": [0, 0], "patch": [0, 0], "packed": [2, 0]}
+    with pytest.raises(ValueError, match="source evidence"):
+        bad = dict(inputs, packed=replace(inputs["packed"], recipe=b"unapproved"))
+        build.intake_installed_assets(**dict(intake, inputs=bad), **launch)
+    records["model"] = replace(records["model"], roots=())
+    part.write_bytes(b"bad")
+    with _payload_io(monkeypatch) as counts, pytest.raises(ValueError, match="bytes mismatch"):
+        build.intake_installed_assets(**intake, **launch)
+    assert counts["model"] == [3, 0]
+
+
+def test_installed_cache_links(installed, tmp_path):
+    intake, launch = installed
+    model = intake["inputs"]["model"]
+    value = dict(json.loads(model.manifest), kind="cache")
+    digest, raw = canonical_asset_manifest(value)
+    intake["inputs"]["model"] = replace(model, manifest=raw.encode())
+    composition = launch["composition"]
+    composition["assets"][0].update(kind="cache", manifest_sha256=digest)
+    composition["invocation"].update(serve_locator=None, revision_flag="include")
+    launch["container"]["env"] = {"HF_HOME": "/model"}
+    (model.source / "unrelated").write_bytes(b"unused")
+    weights = model.source / "weights"
+    blobs = tmp_path / "blobs"
+    weights.rename(blobs)
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(blobs), str(weights))
+    else:
+        weights.mkdir()
+        (weights / "part").symlink_to(blobs / "part")
+    with pytest.raises(ValueError, match="target"):
+        build.intake_installed_assets(**intake, **launch)
+    intake["approved_roots"]["model"] += (blobs,)
+    assert build.intake_installed_assets(**intake, **launch).evidence[0].mount.path == model.source
+    (blobs / "part").unlink()
+    with pytest.raises(ValueError):
+        build.intake_installed_assets(**intake, **launch)
+
+
+def test_installed_refuses_binding_drift(installed):
+    intake, launch = installed
+    approved = build.intake_installed_assets(**intake, **launch)
+    with pytest.raises(ValueError):
+        build.check_installed_start(replace(approved, evidence=approved.evidence[:-1]), **launch)
+    mounts = launch["container"]["mounts"]
+    original = mounts.pop("patch")
+    for binding in (None, original[:-2] + "rw", "/other:/patch:ro", original.split(":")[0] + ":/model:ro"):
+        if binding:
+            mounts["patch"] = binding
+        with pytest.raises(ValueError):
+            build.check_installed_start(approved, **launch)
+        with pytest.raises(ValueError):
+            build.intake_installed_assets(**intake, **launch)
+    mounts["patch"] = original
+    patch = intake["inputs"]["patch"].source
+    patch.unlink()
+    with pytest.raises(ValueError):
+        build.check_installed_start(approved, **launch)
+    patch.mkdir()
+    with pytest.raises(ValueError):
+        build.check_installed_start(approved, **launch)
+
+
+
+@pytest.fixture
 def trial(tmp_path, local_assets):
     root = tmp_path / "slot"
     source = tmp_path / "candidate"
