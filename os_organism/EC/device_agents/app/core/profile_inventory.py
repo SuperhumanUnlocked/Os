@@ -36,7 +36,7 @@ import re
 import secrets
 import stat
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal, Optional
 
@@ -44,7 +44,12 @@ import yaml
 
 from .. import __version__
 from . import agent_info, spec_loader
-from .installed_assets import InstalledLaunch, check_installed_start
+from .installed_assets import (
+    InstalledBinding,
+    VerifiedMount,
+    _settings,
+    check_installed_mounts,
+)
 from .models import (
     InstalledProfile,
     ProfileInventoryIssue,
@@ -252,45 +257,60 @@ class TrialSummary:
     observed_status: Literal["UNOBSERVED"] = "UNOBSERVED"
 
 
-@dataclass(frozen=True)
-class _TrialDeployment:
-    assignment: TrialSummary
-    root: Path
-    upstream: tuple[str, str]
-    container: dict
-    argv: tuple[str, ...]
-    launch_id: str
-    installed: InstalledLaunch
+# Deploy publishes one private snapshot under the Device guard. Only the
+# compact approval is decoded at start. The member index is deploy-only.
+_ASSET_LIMIT = 32 * 1024 * 1024
 
 
-def _trial_deployment(device: str, root: Path) -> _TrialDeployment | None:
-    """Current independent EC deployment approval. No local provider installed."""
-    return None
+def _asset_record(device, root):
+    path = root / ".installed"
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None, b"{}"
+    checksum, body = _regular(path, _ASSET_LIMIT).split(b"\n", 1)
+    if checksum != _sha(body).encode():
+        raise ValueError("corrupt installed evidence")
+    header, index = body.split(b"\n", 1)
+    record = _document(header, {"device", "root", "approval", "version"})
+    if (record["device"] != device or record["root"] != str(root)
+            or type(record["version"]) is not int or record["version"] != 1 or not index):
+        raise ValueError("foreign installed evidence")
+    return record["approval"], index
+
+
+def _trial_deployment(device: str, root: Path):
+    return _asset_record(device, root)[0]
 
 
 def _check_trial_assets(summary, root, intent, spec, files, data):
-    proof = _trial_deployment(summary.device, root)
-    if (type(proof) is not _TrialDeployment or proof.assignment != summary
-            or proof.root != root or proof.argv != intent.argv
-            or not isinstance(proof.upstream, tuple) or len(proof.upstream) != 2
-            or proof.upstream[0] != spec["profile"].get("model")
-            or not isinstance(proof.container, dict)
-            or type(proof.installed) is not InstalledLaunch
-            or _hex(proof.launch_id) != proof.installed.launch_id):
-        raise PermissionError("Trial asset evidence refused")
-    # The Spec does not carry the original container map or a separate
-    # upstream revision. Only deploy can attest these for this exact bundle.
-    profile = spec["profile"]
-    mounts = check_installed_start(
-        proof.installed, upstream=proof.upstream,
-        image=profile["image"], configuration=files[data["entry"]["spec"]],
-        composition=spec["metadata"]["composition"], container=proof.container,
-    )
-    for mount, evidence in zip(mounts, proof.installed.evidence, strict=True):
-        name = f"asset-{mount.manifest_sha256[7:]}.json"
-        if (files[name] != mount.manifest or not isinstance(evidence.covered, frozenset)
-                or len(evidence.covered) != data["asset_counts"][name]):
-            raise ValueError("conflicting Trial asset evidence")
+    try:
+        proof = _trial_deployment(summary.device, root)
+        if (not isinstance(proof, dict) or proof.keys() != {
+                "assignment", "upstream", "container", "argv", "launch_id", "bindings"}
+                or proof["assignment"] != asdict(summary) or proof["argv"] != list(intent.argv)):
+            raise PermissionError("Trial asset evidence refused")
+        upstream = tuple(proof["upstream"])
+        container = proof["container"]
+        composition = spec["metadata"]["composition"]
+        profile = spec["profile"]
+        settings = _settings(upstream, profile["image"], files[data["entry"]["spec"]], composition, container)
+        if (upstream[0] != profile.get("model")
+                or _launch_digest({"launch": settings}) != _hex(proof["launch_id"])):
+            raise ValueError("installed launch requires requalification")
+        bindings = []
+        for key, kind, digest, path, directory, roots, count in proof["bindings"]:
+            name = f"asset-{_hex(digest[7:])}.json"
+            if (type(directory) is not bool or type(count) is not int or count <= 0
+                    or data["asset_counts"][name] != count):
+                raise ValueError("conflicting Trial asset evidence")
+            # The assignment pins the whole envelope. Its manifest bytes
+            # have already been checked against this exact digest.
+            mount = VerifiedMount(key, kind, digest, files[name], Path(path))
+            bindings.append(InstalledBinding(mount, directory, tuple(map(Path, roots))))
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError) as exc:
+        raise PermissionError("Trial asset evidence refused") from exc
+    check_installed_mounts(bindings, composition, container)
 
 
 @dataclass(frozen=True)
@@ -467,6 +487,9 @@ class TrialSlot:
         for path, info in zip(self._roots, self._layout, strict=True):
             if not os.path.samestat(info, _directory(path)):
                 raise ValueError("Trial root changed")
+
+    def _installed_index(self):
+        return json.loads(_asset_record(self.device, self.root)[1])
 
     def _load(self, generation):
         record = _regular(self.root / _hex(generation), 4096)

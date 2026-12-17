@@ -1306,6 +1306,90 @@ def test_heavy_preview_refused(trial, monkeypatch):
         hs.start_heavy(slot, intent)
 
 
+def test_trial_durable_alias_withdrawal(trial, local_assets, monkeypatch):
+    slot, source, files = trial
+    _permit(monkeypatch)
+    monkeypatch.setattr(profile_inventory, "_observe_device", _free)
+    spec = yaml.safe_load(files["one.yaml"])
+    spec["profile"]["model"] = "fixture"
+    files["one.yaml"] = yaml.safe_dump(spec).encode()
+    (source / "one.yaml").write_bytes(files["one.yaml"])
+    raw = _package(source, files)
+    bundle = hashlib.sha256(raw).hexdigest()
+    state = slot.assign(slot.initialize(), raw, bundle=bundle)
+    original = local_assets["inputs"]["model"]
+    part = original.source / "weights/part"
+    other = part.parents[2] / "other"
+    (other / "weights").mkdir(parents=True)
+    alias = other / "weights/part"
+    alias.hardlink_to(part)
+    argv = ("0.70", "512", "auto")
+
+    def approve(path, *, approved_argv=argv, **kwargs):
+        host = "/" + path.as_posix().replace(":", "").lstrip("/")
+        container = {"mounts": {"model": host + ":/model:ro"}}
+        composition = spec["metadata"]["composition"]
+        image = spec["profile"]["image"]
+        upstream = local_assets["upstream"]
+        settings = build._settings(upstream, image, files["one.yaml"], composition, container)
+        return build.approve_trial_assets(
+            slot, state, argv=approved_argv, upstream=upstream, image=image, configuration=files["one.yaml"],
+            composition=composition, container=container, inputs={"model": replace(original, source=path)},
+            approved_roots={"model": (path,)}, qualified_launch=build.content_id([("launch", settings)]), **kwargs,
+        )
+
+    def refused(reason):
+        request = hs.Intent("trial", "canonical", state.revision, state.bundle, "vllm_one_start.sh",
+                            argv, state.session)
+        with pytest.raises(PermissionError, match=reason):
+            hs.start_heavy(slot, request)
+
+    record = slot.root / ".installed"
+    approve(original.source, approved_argv=("0.71", "512", "auto"))
+    refused("asset evidence refused")
+    approve(original.source)
+    refused("preview refused")
+    old = record.read_bytes()
+    state = slot.assign(state, raw, bundle=bundle)
+    refused("asset evidence refused")
+    approve(other)
+    current = record.read_bytes()
+    for invalid in (old, current[:-1], b"bad"):
+        record.write_bytes(invalid)
+        refused("asset evidence refused")
+    record.write_bytes(current)
+    # Mutation through a different name affects both saved components.
+    alias.write_bytes(b"bad")
+    with pytest.raises(ValueError, match="bytes mismatch"):
+        approve(other, changed=(alias,))
+    refused("asset evidence refused")
+    with pytest.raises(ValueError, match="bytes mismatch"):
+        approve(original.source)
+    alias.write_bytes(b"abc")
+    with _payload_io(monkeypatch) as counts:
+        approve(original.source)
+        approve(other)
+        approve(original.source)
+    assert counts["model"] == [6, 0]
+    # Process loss after withdrawal and before final atomic publication.
+    with monkeypatch.context() as patch:
+        publish = os.replace
+
+        def interrupt(stage, target):
+            if target == record and record.exists():
+                raise InterruptedError
+            publish(stage, target)
+
+        patch.setattr(os, "replace", interrupt)
+        with pytest.raises(InterruptedError):
+            approve(other, changed=(part,))
+    refused("asset evidence refused")
+    with _payload_io(monkeypatch) as counts:
+        approve(other)
+        approve(original.source)
+    assert counts["model"] == [6, 0]
+
+
 def test_heavy_protection_and_device_evidence(heavy, monkeypatch):
     slot, candidate, productive = heavy
     monkeypatch.setattr(hs, "_authorize", lambda launch: launch)

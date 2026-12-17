@@ -79,11 +79,15 @@ def _serving_mount(composition, container, inputs):
 
 
 @dataclass(frozen=True)
-class InstalledEvidence:
+class InstalledBinding:
     """Trusted caller's coverage of one approved component at one location."""
     mount: VerifiedMount
     directory: bool
     roots: tuple[Path, ...]
+
+
+@dataclass(frozen=True)
+class InstalledEvidence(InstalledBinding):
     covered: frozenset[str]
 
 
@@ -136,9 +140,13 @@ def check_installed_start(approved: InstalledLaunch, *, upstream, image, configu
     """Compare to the independently qualified launch. Only probe mount roots."""
     if approved.settings != _settings(upstream, image, configuration, composition, container):
         raise ValueError("installed launch requires requalification")
-    mounts = {entry.mount.mount_key: entry for entry in approved.evidence}
+    return check_installed_mounts(approved.evidence, composition, container)
+
+
+def check_installed_mounts(evidence, composition, container):
+    mounts = {entry.mount.mount_key: entry for entry in evidence}
     _serving_mount(composition, container, mounts)
-    if len(mounts) != len(approved.evidence):
+    if len(mounts) != len(evidence):
         raise ValueError("duplicate installed binding")
     for item in composition["assets"]:
         entry = mounts[item["mount_key"]]
@@ -146,4 +154,4 @@ def check_installed_start(approved: InstalledLaunch, *, upstream, image, configu
         if (mount.kind != item["kind"] or mount.manifest_sha256 != item["manifest_sha256"]):
             raise ValueError("conflicting installed binding")
         _installed_root(mount, entry.directory, entry.roots, container)
-    return tuple(entry.mount for entry in approved.evidence)
+    return tuple(entry.mount for entry in evidence)

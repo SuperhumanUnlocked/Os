@@ -11,7 +11,7 @@ import stat
 import tarfile
 import tempfile
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -584,6 +584,10 @@ def intake_installed_assets(composition, inputs, *, container, upstream, image, 
     independently approved. Pass only still-valid trusted coverage, omitting
     affected members on declared change. No publication or fallback.
     """
+    return _intake(composition, inputs, container, upstream, image, configuration, approved_roots, trusted, None)
+
+
+def _intake(composition, inputs, container, upstream, image, configuration, approved_roots, trusted, index):
     settings = _settings(upstream, image, configuration, composition, container)
     serving = _serving_mount(composition, container, inputs)
     if approved_roots.keys() != inputs.keys():
@@ -603,6 +607,12 @@ def intake_installed_assets(composition, inputs, *, container, upstream, image, 
                 and prior.directory is directory and prior.roots == roots
                 and isinstance(prior.covered, frozenset) and prior.covered <= members.keys()):
             covered = prior.covered
+        if index is not None:
+            component = hashlib.sha256(_encoded([
+                mount.manifest_sha256, str(mount.path), directory, list(map(str, roots)),
+            ])).hexdigest()
+            saved = index.setdefault(component, {})
+            covered = saved.keys()
         for name, member in members.items():
             if name in covered:
                 continue
@@ -610,8 +620,104 @@ def intake_installed_assets(composition, inputs, *, container, upstream, image, 
             target, info = _installed_target(path, roots, False)
             stamp = _identity(info), info.st_size, info.st_mtime_ns
             _stream(target, member, stamp, installed=True)
+            if index is not None:
+                saved[name] = [str(path), str(target), *_identity(info)]
         result.append(InstalledEvidence(mount, directory, roots, frozenset(members)))
     return InstalledLaunch(tuple(result), settings, content_id([("launch", settings)]))
+
+
+def _encoded(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _save_installed(slot, index, approval, check):
+    header = dict(version=1, device=slot.device, root=str(slot.root), approval=approval)
+    body = _encoded(header) + b"\n" + _encoded(index)
+    raw = hashlib.sha256(body).hexdigest().encode() + b"\n" + body
+    if len(raw) > 32 * 1024 * 1024:
+        raise ValueError("installed evidence exceeds private record limit")
+    handle = tempfile.NamedTemporaryFile(dir=slot.root, delete=False)
+    stage = Path(handle.name)
+    try:
+        with handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        check()
+        os.replace(stage, slot.root / ".installed")
+    finally:
+        stage.unlink(missing_ok=True)
+
+
+def _withdraw(index, changed):
+    # Keep both names and the identity observed at verification. A replaced
+    # symlink or hardlink can no longer tell us its previous destination.
+    paths, identities = set(), set()
+    for path in changed:
+        _local_path(path)
+        paths.update((path, path.resolve()))
+        try:
+            identities.add(_identity(path.stat()))
+        except FileNotFoundError:
+            pass
+    for saved in index.values():
+        for source, target, dev, ino in saved.values():
+            if any(parent in paths for name in (source, target)
+                   for parent in (Path(name), *Path(name).parents)):
+                identities.add((dev, ino))
+    for saved in index.values():
+        for name, (_, _, dev, ino) in list(saved.items()):
+            if (dev, ino) in identities:
+                del saved[name]
+
+
+def approve_trial_assets(slot, assignment, *, argv, upstream, image, configuration, composition,
+                         container, inputs, approved_roots, qualified_launch, changed=()):
+    """Deploy-only. All expectations and qualification come from independent
+    administration for this assignment. Never forward request or preview data
+    as authority. Declare changed local paths before allowing further use.
+    """
+    with slot._exclusive() as check:
+        slot._require_free(check)
+        if (slot.root / ".writer").exists():
+            raise ValueError("unresolved Trial transition")
+        index = slot._installed_index()
+        if changed:
+            # A bad declaration or process loss while resolving aliases must
+            # cost reuse, never leave the prior snapshot selectable.
+            check()
+            (slot.root / ".installed").unlink(missing_ok=True)
+            _withdraw(index, changed)
+        _save_installed(slot, index, None, check)
+        current, data = slot._snapshot()
+        if (data is None or current != assignment or current.image != image
+                or type(argv) is not tuple or not all(isinstance(arg, str) for arg in argv)
+                or data["files"][data["entry"]["spec"]].encode() != configuration):
+            raise ValueError("wrong Trial assignment")
+        spec = yaml.safe_load(configuration)
+        if (composition != spec["metadata"].get("composition") or upstream[0] != spec["profile"]["model"]
+                or qualified_launch != content_id([
+                    ("launch", _settings(upstream, image, configuration, composition, container))])):
+            raise ValueError("installed launch requires requalification")
+        for local in inputs.values():
+            _local_path(local.source)
+            for path in (local.source, local.source.resolve()):
+                if path.is_relative_to(slot.root) or slot.root.is_relative_to(path):
+                    raise ValueError("installed asset overlaps private Trial layout")
+        installed = _intake(composition, inputs, container, upstream, image, configuration,
+                            approved_roots, None, index)
+        bindings = []
+        for entry in installed.evidence:
+            mount = entry.mount
+            name = f"asset-{mount.manifest_sha256[7:]}.json"
+            if data["files"][name].encode() != mount.manifest:
+                raise ValueError("wrong Trial manifest")
+            bindings.append([mount.mount_key, mount.kind, mount.manifest_sha256, str(mount.path),
+                             entry.directory, list(map(str, entry.roots)), len(entry.covered)])
+        approval = dict(assignment=asdict(current), upstream=upstream, container=container,
+                        argv=argv, launch_id=installed.launch_id, bindings=bindings)
+        _save_installed(slot, index, approval, check)
+        return installed
 
 
 def _materialize(store, final, mount, files, members, directory, source_state, check_source):
