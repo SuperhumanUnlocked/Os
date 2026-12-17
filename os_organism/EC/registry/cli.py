@@ -1184,8 +1184,9 @@ def cmd_generate(args: argparse.Namespace) -> int:
         result = generate_client_release(
             rows, out_dir, client_id=args.client, dry_run=args.dry_run,
             local_composition=getattr(args, "local_composition", False),
+            asset_manifests=tuple(Path(p).read_text(encoding="utf8") for p in getattr(args, "asset_manifest", ())),
         )
-    except GenerationError as e:
+    except (GenerationError, OSError, UnicodeError) as e:
         print(f"Refusing release: {e}", file=sys.stderr)
         return 1
 
@@ -1493,6 +1494,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, required=True,
         help="Release output directory",
     )
+    gen_p.add_argument("--asset-manifest", action="append", default=[],
+                       help="Expected JSON manifest for local composition (repeat per binding)")
     gen_p.add_argument("--local-composition", action="store_true",
                        help="Render guarded composed artifacts for local inspection only")
     gen_p.add_argument(

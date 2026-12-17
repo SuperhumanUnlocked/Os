@@ -404,3 +404,17 @@ def test_build_refuses_a_duplicate_key_in_the_target_manifest(tmp_path, monkeypa
             profiles_dir=tmp_path / "rel", client_id=CLIENT_ID, today=FIXED_DAY,
         )
     assert not out.exists()  # refused before any archive is written
+
+
+@pytest.mark.parametrize("metadata", ["composition: null", "composition: {}", "composition: 0",
+                                      "composition: []", "composition: false", "composition: 1\n  composition: null"])
+def test_both_builders_refuse_markerless_composition(tmp_path, release_dir, metadata):
+    spec = release_dir / "vllm-beta.yaml"
+    with spec.open("a", encoding="utf8") as stream:
+        stream.write("metadata:\n  " + metadata + "\n")
+    out = tmp_path / "refused.tar.gz"
+    with pytest.raises(build.BuildError, match="composition"):
+        build.build_profiles_bundle(release_dir, CLIENT_ID, out)
+    with pytest.raises(build.BuildError, match="composition"):
+        build.build_bundle("dgx_spark", out, profiles_dir=release_dir, client_id=CLIENT_ID)
+    assert not out.exists()

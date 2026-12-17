@@ -461,8 +461,17 @@ def test_compressed_tensors_nvfp4_is_generated_without_a_quantization_flag(tmp_p
     assert "--quantization" not in start[start.index("vllm serve"):]
 
 # Content hashes here describe isolated fixture bytes, never Device assets.
+def _asset_input(key, kind, length=1):
+    from os_organism.EC.device_agents.deploy.manifests import canonical_asset_manifest
+
+    return canonical_asset_manifest({
+        "version": 1, "mount_key": key, "kind": kind, "sources": {"fixture": "a" * 40},
+        "recipe_sha256": "sha256:" + "b" * 64,
+        "members": [{"path": "data/file", "length": length, "sha256": "sha256:" + "c" * 64}],
+    })
+
+
 def _composed_case(mia):
-    from hashlib import sha256
 
     image = "vllm/vllm-openai:qwen38-flash-next@sha256:fc120ece0a388cc0aa1caad4a9f1cd92113484ab7ec2fd0efadd62585be05bf8"
     memory = None
@@ -502,7 +511,7 @@ def _composed_case(mia):
         "invocation": {"mode": "image_entrypoint", "serve_locator": None if mia else "/model",
                        "revision_flag": "include" if mia else "omit"},
         "assets": [
-            {"mount_key": key, "kind": kind, "manifest_sha256": "sha256:" + sha256(key.encode()).hexdigest()}
+            {"mount_key": key, "kind": kind, "manifest_sha256": _asset_input(key, kind)[0]}
             for key, (_, kind) in mounts.items()
         ],
         "resource_policy": {"version": 1, "memory": memory},
@@ -526,6 +535,7 @@ def _composed_case(mia):
 
 @pytest.mark.parametrize("mia", [False, True], ids=["primitive", "mia"])
 def test_composed_launch_projection_and_local_generation(mia, tmp_path):
+    from copy import deepcopy
     from shlex import split
 
     import yaml
@@ -536,8 +546,38 @@ def test_composed_launch_projection_and_local_generation(mia, tmp_path):
     assert plan.ok, plan.refusals
     candidate = plan.candidate
     assert generate_client_release([candidate], tmp_path, dry_run=True).refusals
-    dry = generate_client_release([candidate], tmp_path, dry_run=True, local_composition=True)
-    written = generate_client_release([candidate], tmp_path, local_composition=True)
+    from os_organism.EC.device_agents.deploy.manifests import compute_profile_bundle_id
+    from os_organism.EC.registry.generator.core import GenerationError
+    from os_organism.EC.registry.intake import plan_update
+
+    assets = payload["cli_flags"]["composition"]["assets"]
+    inputs = tuple(_asset_input(a["mount_key"], a["kind"])[1] for a in assets)
+    first = assets[0]
+    digest, changed = _asset_input(first["mount_key"], first["kind"], 2)
+    modified = (changed, *inputs[1:])
+    duplicate = inputs[0].replace("{", '{"version":1,', 1)
+    invalid = [
+        duplicate, inputs[0].replace('"version":1', '"version":true'),
+        inputs[0].replace("a" * 40, "main"), inputs[0].replace("c" * 64, "unknown"),
+        inputs[0].replace('"length":1', '"length":false'), inputs[0].replace("b" * 64, "latest"),
+        inputs[0].replace("{", '{"digest":null,', 1),
+        _asset_input("other", first["kind"])[1], _asset_input(first["mount_key"], "config")[1],
+    ]
+    for bad in (modified, inputs[1:], inputs + inputs[:1], *((raw, *inputs[1:]) for raw in invalid)):
+        with pytest.raises(GenerationError, match="asset manifest"):
+            generate_client_release([candidate], tmp_path, local_composition=True, asset_manifests=bad)
+        assert not list(tmp_path.iterdir())
+    dry = generate_client_release([candidate], tmp_path, dry_run=True, local_composition=True,
+                                  asset_manifests=inputs)
+    flags = deepcopy(payload["cli_flags"])
+    flags["composition"]["assets"][0]["manifest_sha256"] = digest
+    updated = plan_update(candidate, {"cli_flags": flags}, now=NOW)
+    assert updated.ok
+    moved = generate_client_release([updated.candidate], tmp_path, dry_run=True, local_composition=True,
+                                    asset_manifests=modified)
+    assert moved.profile_bundle_id != dry.profile_bundle_id
+    written = generate_client_release([candidate], tmp_path, local_composition=True, asset_manifests=inputs)
+    assert written.profile_bundle_id == compute_profile_bundle_id(tmp_path)
     from os_organism.EC.device_agents.deploy.build import BuildError, classify_release
 
     assert not dry.refusals and not written.refusals

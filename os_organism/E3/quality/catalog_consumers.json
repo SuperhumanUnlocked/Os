@@ -4760,6 +4760,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_build_provenance.py",
     "os_organism/EC/device_agents/tests/test_deploy_profiles.py",
@@ -6293,6 +6294,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/registry/tests/test_cli.py",
     "os_organism/EC/registry/tests/test_generatability.py",
     "os_organism/EC/registry/tests/test_generator_vllm.py",

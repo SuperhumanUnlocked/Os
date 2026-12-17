@@ -96,6 +96,30 @@ def source_provenance(runner=None, *, now: datetime.datetime | None = None) -> S
     )
 
 
+def _check_release_yaml(path: Path) -> None:
+    doc = strict_safe_load(path.read_text(encoding="utf8"))
+    if not isinstance(doc, dict) or not doc:
+        raise ValueError("expected a mapping")
+    metadata = doc.get("metadata", {})
+    if not isinstance(metadata, dict):
+        raise ValueError("invalid metadata")
+    if "composition" in doc or "composition" in metadata or "activation" in metadata:
+        raise ValueError("composition is not admitted")
+    if path.name.endswith(_LLMARGS_SUFFIX):
+        if "profile" in doc or "exec_template" in doc:
+            raise ValueError("Spec disguised as config")
+        return
+    profile, template = doc.get("profile"), doc.get("exec_template")
+    if not isinstance(profile, dict) or not isinstance(template, dict):
+        raise ValueError("missing profile or exec_template")
+    start = template.get("script_name")
+    if not isinstance(profile.get("id"), str) or not profile["id"].strip():
+        raise ValueError("invalid profile id")
+    if (not isinstance(start, str) or not start.endswith(_START_SUFFIX)
+            or "/" in start or "\\" in start or ":" in start):
+        raise ValueError("invalid exec_template.script_name")
+
+
 def classify_release(profiles_dir: Path | str) -> tuple[list[Path], list[Path]]:
     """Split a flat generated release into (spec files, script files).
 
@@ -111,15 +135,22 @@ def classify_release(profiles_dir: Path | str) -> tuple[list[Path], list[Path]]:
     scripts: list[Path] = []
     unknown: list[str] = []
     for path in sorted(profiles_dir.iterdir()):
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             unknown.append(f"not a file: {path.name}")
             continue
-        if path.name.endswith(_LLMARGS_SUFFIX) or path.name.endswith(".sh"):
-            scripts.append(path)
-        elif path.name.endswith(".yaml"):
-            specs.append(path)
-        else:
-            unknown.append(f"unrecognised release artefact: {path.name}")
+        try:
+            if path.name.endswith(".yaml"):
+                _check_release_yaml(path)
+                (scripts if path.name.endswith(_LLMARGS_SUFFIX) else specs).append(path)
+            elif path.name.endswith((_START_SUFFIX, "_stop.sh")):
+                script = path.read_text(encoding="utf8")
+                if not script.startswith("#!") or "COMPOSED_LAUNCH_NOT_ADMITTED" in script:
+                    raise ValueError("invalid or guarded composition script")
+                scripts.append(path)
+            else:
+                unknown.append(f"unrecognised release artefact: {path.name}")
+        except (OSError, ValueError, TypeError, yaml.YAMLError, RecursionError) as exc:
+            unknown.append(f"{path.name}: {exc}")
     if unknown:
         raise BuildError(sorted(unknown))
     return specs, scripts
@@ -214,10 +245,15 @@ def _build_profile_manifest(
     errors = validate_pairing(specs_dir, scripts_dir)
     if errors:
         raise BuildError(errors)
+    entries = _profile_entries(specs_dir, scripts_dir)
+    allowed = {name for e in entries for name in (e.start_script, e.stop_script, e.config)}
+    extra = sorted(p.name for p in scripts_dir.iterdir() if p.name not in allowed)
+    if extra:
+        raise BuildError([f"unreferenced release artefacts: {extra}"])
     return ProfileManifest(
         bundle_version=bundle_version,
         min_agent_version=min_agent_version,
-        entries=_profile_entries(specs_dir, scripts_dir),
+        entries=entries,
         files=compute_hashes(profiles_root),
         profile_bundle_id=compute_profile_bundle_id(source_release),
         client_id=client_id,

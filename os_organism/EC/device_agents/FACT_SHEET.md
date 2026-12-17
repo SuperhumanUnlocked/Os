@@ -254,3 +254,7 @@ Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.13**); **bump on 
 ```
 
 From `<LaneRoot>`. `tier_b` tests run only in T3. Device scripts run **on Linux under WSL** (`tests/device_sim/`, driven by `test_activate_profiles.py`; Git Bash has no `flock` and copies `ln -s`); the module skips without WSL. One win32 skip: `test_runtime.py::test_exec_script_executes_a_real_script_posix`; all other exec-script cases are platform-neutral through `SCRIPT_RUNNER`. Smoke: `curl http://<device-host>:8000/info`.
+
+## External asset expectations v1
+
+deploy/manifests.py owns the closed JSON format. The SHA256 covers compact key-sorted UTF-8 JSON without trailing newline or self digest. Use version 1, mount_key, kind, sources (source identifier to full lowercase Git commit), recipe_sha256 (null only for direct single-source material, otherwise a pinned derivation including parameters), and members sorted strictly by relative path. Each member has path, length in bytes and sha256. Digests include the sha256: prefix. Portable paths use ASCII letters, digits, dot, underscore, hyphen and slash separators. These declarations cannot prove lineage or physical bytes. Both builders exclude local compositions independently of the preview marker.

@@ -350,6 +350,28 @@ def check_generatable(row: Any) -> list[ProfileRefusal]:
     return refusals
 
 
+def _asset_files(expected: set[tuple[str, str, str]], inputs: tuple[str, ...]) -> list[GeneratedFile]:
+    from os_organism.EC.device_agents.deploy.manifests import canonical_asset_manifest
+    from os_organism.EC.registry.launch_schema import load_launch_json
+
+    pending = expected.copy()
+    files = []
+    for raw in inputs:
+        try:
+            manifest = load_launch_json(raw)
+            digest, content = canonical_asset_manifest(manifest)
+        except (ValueError, RecursionError) as exc:
+            raise GenerationError(f"invalid asset manifest: {exc}") from exc
+        binding = manifest["mount_key"], manifest["kind"], digest
+        if binding not in pending:
+            raise GenerationError(f"unexpected or changed asset manifest: {binding}")
+        pending.remove(binding)
+        files.append(GeneratedFile(path=f"asset-{digest[7:]}.json", content=content, executable=False))
+    if pending:
+        raise GenerationError(f"missing asset manifests: {sorted(pending)}")
+    return files
+
+
 def generate_client_release(
     rows: list[Any],
     out_dir: Path,
@@ -357,6 +379,7 @@ def generate_client_release(
     client_id: str = "",
     dry_run: bool = False,
     local_composition: bool = False,
+    asset_manifests: tuple[str, ...] = (),
 ) -> ReleaseResult:
     """Generate Specs and lifecycle scripts for ``rows`` into ``out_dir``.
 
@@ -378,7 +401,7 @@ def generate_client_release(
     files: list[GeneratedFile] = []
     generated: list[str] = []
     families: set[str] = set()
-    composed_preview = False
+    expected = set()
 
     for row in sorted(rows, key=lambda r: r.runtime_profile_id):
         refusals, emitted = _evaluate(row)
@@ -394,7 +417,8 @@ def generate_client_release(
                 detail="composed artifacts are available only for local inspection",
             ))
             continue
-        composed_preview |= composition is not None
+        if composition is not None:
+            expected.update((a["mount_key"], a["kind"], a["manifest_sha256"]) for a in composition["assets"])
         files.extend(emitted)
         generated.append(row.runtime_profile_id)
         families.add(row.runtime)
@@ -406,7 +430,24 @@ def generate_client_release(
     for runtime in sorted(families):
         files.extend(_EMITTERS[runtime].family_files())
 
-    if composed_preview:
+    files.extend(_asset_files(expected, asset_manifests))
+    if expected:
+        from os_organism.EC.device_agents.app.core.spec_loader import (
+            SpecParseError,
+            _validate_spec,
+        )
+
+        for item in files:
+            if item.path.endswith(".yaml") and not item.path.endswith(NON_SPEC_YAML_SUFFIXES):
+                spec = yaml.safe_load(item.content)
+                try:
+                    _validate_spec(spec, spec["profile"]["id"])
+                except SpecParseError as exc:
+                    raise GenerationError(str(exc)) from exc
+        if result.refusals:
+            raise GenerationError("cannot preview a partially refused release")
+        if out_dir.exists() and (not out_dir.is_dir() or any(out_dir.iterdir())):
+            raise GenerationError("composed preview requires an empty output directory")
         # The existing deployment classifier refuses unknown files. Keep the
         # complete local preview out of both agent and profiles-only bundles.
         files.append(GeneratedFile(
