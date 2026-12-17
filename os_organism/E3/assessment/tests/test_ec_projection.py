@@ -622,6 +622,7 @@ def test_composed_provision_and_trial_use_same_launch(mia, tmp_path):
     from os_organism.EC.device_agents.deploy.build import (
         LocalAsset,
         build_trial_bundle,
+        intake_installed_assets,
         provision_local_assets,
     )
     from os_organism.EC.device_agents.deploy.manifests import canonical_asset_manifest
@@ -653,6 +654,7 @@ def test_composed_provision_and_trial_use_same_launch(mia, tmp_path):
         })
         asset["manifest_sha256"] = digest
         inputs[key] = LocalAsset(canonical.encode(), source, pins.copy(), recipe, directory)
+        sources[key] = "/" + source.as_posix().replace(":", "").lstrip("/")
 
     payload = projection.project_ec_intake(AssessmentSubject.create(**values), PLACEMENT | {"mount_sources": sources})
     plan = plan_intake(payload, created_via="assessment", now=NOW)
@@ -672,10 +674,128 @@ def test_composed_provision_and_trial_use_same_launch(mia, tmp_path):
         assert (by_key[serving].path / "file").read_bytes() == b"tiny " + serving.encode()
         written = generate_client_release([plan.candidate], preview, **options)
         assert not written.refusals
-        bundle = json.loads(build_trial_bundle(preview, expected_launch=dry.profile_bundle_id))
+        raw = build_trial_bundle(preview, expected_launch=dry.profile_bundle_id)
+        bundle = json.loads(raw)
         assert bundle["expected_launch"] == written.profile_bundle_id
         for mount in verified:
             assert bundle["files"][f"asset-{mount.manifest_sha256[7:]}.json"].encode() == mount.manifest
+
+    installed = intake_installed_assets(
+        flags["composition"], inputs, container=flags["container"], upstream=model, image=subject.container_identity,
+        configuration=bundle["files"][bundle["entry"]["spec"]].encode(),
+        approved_roots={key: (tmp_path,) for key in inputs},
+    )
+    _staged_trial(tmp_path, raw, installed, model, flags["container"])
+
+
+def _staged_trial(tmp_path, raw, installed, model, container):
+    """Pass actual intake results across the package boundary as fixture data."""
+    import shutil
+    import subprocess
+    import sys
+    from dataclasses import asdict
+
+    from os_organism.EC.device_agents import app
+
+    stage = tmp_path / "stage"
+    shutil.copytree(Path(app.__file__).parent, stage / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    evidence = asdict(installed)
+    evidence["settings"] = installed.settings.hex()
+    for entry in evidence["evidence"]:
+        entry["mount"]["manifest"] = entry["mount"]["manifest"].decode()
+        entry["covered"] = sorted(entry["covered"])
+    fixture = json.dumps([raw.hex(), evidence, model, container], default=str)
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", _STAGED_TRIAL], cwd=stage, input=fixture,
+        text=True, capture_output=True, timeout=45,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "TRIAL_OK" in result.stdout
+
+
+_STAGED_TRIAL = r"""
+import hashlib
+import json
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+sys.path.insert(0, str(Path.cwd()))
+from app.core import installed_assets as assets, profile_inventory as pi, resolver
+
+raw, evidence, upstream, container = json.load(sys.stdin)
+raw = bytes.fromhex(raw)
+entries = []
+for item in evidence["evidence"]:
+    m = item["mount"]
+    m.update(path=Path(m["path"]), manifest=m["manifest"].encode())
+    entries.append(assets.InstalledEvidence(assets.VerifiedMount(**m), item["directory"],
+                   tuple(map(Path, item["roots"])), frozenset(item["covered"])))
+installed = assets.InstalledLaunch(tuple(entries), bytes.fromhex(evidence["settings"]), evidence["launch_id"])
+base = Path.cwd().parent
+root = base / "trial"
+root.mkdir()
+slot = pi.TrialSlot("fixture", root, agent_root=base / "agent_root", profiles_root=base / "profiles_root")
+pi._authorize_trial = lambda transition: transition
+state = slot.assign(slot.initialize(), raw, bundle=hashlib.sha256(raw).hexdigest())
+entry = json.loads(raw)["entry"]
+argv = ("0.80" if upstream[0].startswith("Mia") else "0.85", "262144", "fp8" if upstream[0].startswith("Mia") else "auto")
+intent = resolver.Intent("trial", state.display_name, state.revision, state.bundle, entry["start_script"], argv, state.session)
+proof = pi._TrialDeployment(state, root, tuple(upstream), container, argv, installed.launch_id, installed)
+observed = []
+def audit(event, args):
+    if event in ("open", "os.listdir", "os.scandir") and isinstance(args[0], str):
+        if any(Path(args[0]).is_relative_to(e.mount.path) for e in entries):
+            observed.append(args[0])
+    if event == "subprocess.Popen":
+        raise AssertionError("unexpected process")
+sys.addaudithook(audit)
+
+def refuse(expected, request=intent):
+    try:
+        resolver.start_heavy(slot, request)
+    except (PermissionError, ValueError) as exc:
+        assert expected in str(exc), (expected, str(exc))
+    else:
+        raise AssertionError("preview admitted")
+    assert not (root / ".pending").exists() and not observed, observed
+
+refuse("asset evidence refused")
+pi._trial_deployment = lambda device, path: current
+current = proof
+refuse("stale namespace", replace(intent, session="stale"))
+refuse("foreign Trial", replace(intent, bundle="0"*64))
+refuse("wrong Heavy identity", replace(intent, revision="0"*64))
+refuse("stale Heavy command", replace(intent, argv=()))
+for current in (replace(proof, assignment=replace(state, device="foreign")),
+                replace(proof, assignment=replace(state, session="stale")),
+                replace(proof, launch_id="0"*64), replace(proof, argv=())):
+    refuse("asset evidence refused")
+current = replace(proof, upstream=(upstream[0], "0"*40))
+refuse("requires requalification")
+current = replace(proof, installed=replace(installed, settings=installed.settings + b"changed"))
+refuse("requires requalification")
+current = replace(proof, container=dict(container, mounts={}))
+refuse("requires requalification")
+current = replace(proof, installed=replace(installed, evidence=installed.evidence[1:]))
+refuse("exact composition mount set")
+foreign = replace(entries[0], roots=(root,))
+current = replace(proof, installed=replace(installed, evidence=(foreign, *entries[1:])))
+refuse("installed mount source mismatch")
+partial = replace(entries[0], covered=frozenset())
+current = replace(proof, installed=replace(installed, evidence=(partial, *entries[1:])))
+refuse("conflicting Trial asset evidence")
+wrong = replace(entries[0], mount=replace(entries[0].mount, manifest=b"{}"))
+current = replace(proof, installed=replace(installed, evidence=(wrong, *entries[1:])))
+refuse("conflicting Trial asset evidence")
+current = proof
+refuse("preview refused")
+# Only a real root check can distinguish this from the matching preview.
+entries[-1].mount.path.rename(base / "offline")
+refuse("unavailable installed asset")
+assert not any(n == "os_organism" or n.startswith("os_organism.") for n in sys.modules)
+print("TRIAL_OK")
+"""
 
 
 def test_composed_memory_distinguishes_explicit_warning_from_admission_refusal():

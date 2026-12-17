@@ -44,6 +44,7 @@ import yaml
 
 from .. import __version__
 from . import agent_info, spec_loader
+from .installed_assets import InstalledLaunch, check_installed_start
 from .models import (
     InstalledProfile,
     ProfileInventoryIssue,
@@ -252,6 +253,47 @@ class TrialSummary:
 
 
 @dataclass(frozen=True)
+class _TrialDeployment:
+    assignment: TrialSummary
+    root: Path
+    upstream: tuple[str, str]
+    container: dict
+    argv: tuple[str, ...]
+    launch_id: str
+    installed: InstalledLaunch
+
+
+def _trial_deployment(device: str, root: Path) -> _TrialDeployment | None:
+    """Current independent EC deployment approval. No local provider installed."""
+    return None
+
+
+def _check_trial_assets(summary, root, intent, spec, files, data):
+    proof = _trial_deployment(summary.device, root)
+    if (type(proof) is not _TrialDeployment or proof.assignment != summary
+            or proof.root != root or proof.argv != intent.argv
+            or not isinstance(proof.upstream, tuple) or len(proof.upstream) != 2
+            or proof.upstream[0] != spec["profile"].get("model")
+            or not isinstance(proof.container, dict)
+            or type(proof.installed) is not InstalledLaunch
+            or _hex(proof.launch_id) != proof.installed.launch_id):
+        raise PermissionError("Trial asset evidence refused")
+    # The Spec does not carry the original container map or a separate
+    # upstream revision. Only deploy can attest these for this exact bundle.
+    profile = spec["profile"]
+    mounts = check_installed_start(
+        proof.installed, upstream=proof.upstream,
+        image=profile["image"], configuration=files[data["entry"]["spec"]],
+        composition=spec["metadata"]["composition"], container=proof.container,
+    )
+    for mount, evidence in zip(mounts, proof.installed.evidence, strict=True):
+        name = f"asset-{mount.manifest_sha256[7:]}.json"
+        if (files[name] != mount.manifest or not isinstance(evidence.covered, frozenset)
+                or len(evidence.covered) != data["asset_counts"][name]):
+            raise ValueError("conflicting Trial asset evidence")
+
+
+@dataclass(frozen=True)
 class _Transition:
     device: str
     root: Path
@@ -339,6 +381,9 @@ def _trial_package(raw, bundle):
                 or not meta["composition"]["assets"]):
             raise ValueError("unguarded Trial composition")
         required.add("COMPOSITION_PREVIEW.txt")
+        # Retain counts from the existing envelope decode, never enumerate
+        # payload members at start. This field is local to the decoded copy.
+        data["asset_counts"] = {}
         for asset in meta["composition"]["assets"]:
             digest = asset["manifest_sha256"]
             name = f"asset-{_hex(digest[7:])}.json"
@@ -346,6 +391,7 @@ def _trial_package(raw, bundle):
             if ("sha256:" + _sha(files[name].encode()) != digest
                     or doc["mount_key"] != asset["mount_key"] or doc["kind"] != asset["kind"]):
                 raise ValueError("Trial asset mismatch")
+            data["asset_counts"][name] = len(doc["members"])
             required.add(name)
     if required != files.keys() or len({n.lower() for n in files}) != len(files):
         raise ValueError("unexpected Trial members")
@@ -496,7 +542,7 @@ class TrialSlot:
             raise ValueError("productive launch changed")
         return entry, files
 
-    def _launch_material(self, intent):
+    def _launch_material(self, intent, check_command):
         summary, data = self._snapshot()
         if intent.namespace == "trial" and data is not None and intent.session == summary.session:
             if intent.bundle != summary.bundle or intent.profile != summary.display_name:
@@ -513,8 +559,9 @@ class TrialSlot:
         script = entry["start_script"]
         body = files[script]
         image = spec["profile"]["image"]
-        if ("composition" in meta or "activation" in meta or "COMPOSITION_PREVIEW.txt" in files
-                or b"COMPOSED_LAUNCH_NOT_ADMITTED" in body):
+        composed_trial = intent.namespace == "trial" and "composition" in meta
+        if not composed_trial and ("composition" in meta or "activation" in meta
+                                   or "COMPOSITION_PREVIEW.txt" in files or b"COMPOSED_LAUNCH_NOT_ADMITTED" in body):
             raise PermissionError("preview refused")
         if (_canonical_id(spec) != intent.profile or _hex(meta["profile_revision"]) != intent.revision
                 or not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", image)
@@ -526,6 +573,10 @@ class TrialSlot:
         expected = spec["qualified"]["container_name"] + ".llmargs.yaml" if runtime == "tensorrt" else None
         if runtime not in ("vllm", "tensorrt") or config != expected:
             raise ValueError("wrong Heavy runtime configuration")
+        check_command(intent, spec, script)
+        if composed_trial:
+            _check_trial_assets(summary, self.root, intent, spec, files, data)
+            raise PermissionError("preview refused")
         return spec, image, script, body, files[config] if config else None
 
     def _reserve_start(self, challenge, check):

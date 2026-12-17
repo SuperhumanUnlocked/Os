@@ -513,8 +513,7 @@ def _run(launch: Launch):
     raise PermissionError("no Heavy runner")
 
 
-def _derive(slot, intent, challenge):
-    spec, image, script, body, config = slot._launch_material(intent)
+def _check_command(intent, spec, script):
     if _numeric_value_error("kv_cache_budget", intent.budget if intent.budget is not None
                             else spec["defaults"]["kv_cache_budget"]):
         raise ValueError("invalid Heavy budget")
@@ -526,6 +525,10 @@ def _derive(slot, intent, challenge):
     command = result.effective_launch.exec
     if command.script_name != script or intent.script != script or tuple(command.argv) != intent.argv:
         raise ValueError("stale Heavy command")
+
+
+def _derive(slot, intent, challenge):
+    spec, image, script, body, config = slot._launch_material(intent, _check_command)
     return Launch(slot.device, slot.root, intent, image, body, config, challenge)
 
 

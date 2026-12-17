@@ -1302,7 +1302,7 @@ def test_heavy_preview_refused(trial, monkeypatch):
     state = slot.assign(slot.initialize(), raw, bundle=hashlib.sha256(raw).hexdigest())
     intent = hs.Intent("trial", "canonical", state.revision, state.bundle, "vllm_one_start.sh",
                        ("0.70", "512", "auto"), state.session)
-    with pytest.raises(PermissionError, match="preview"):
+    with pytest.raises(PermissionError, match="Trial asset evidence refused"):
         hs.start_heavy(slot, intent)
 
 
