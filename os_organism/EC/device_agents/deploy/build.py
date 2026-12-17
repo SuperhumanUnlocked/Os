@@ -8,7 +8,8 @@ import shutil
 import stat
 import tarfile
 import tempfile
-from dataclasses import dataclass
+from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -424,6 +425,7 @@ class LocalAsset:
     source: Path
     sources: dict[str, str]
     recipe: bytes | None
+    directory: bool
 
 
 @dataclass(frozen=True)
@@ -515,6 +517,7 @@ def _verify_generation(root, files):
         _stream(root / name, member, before[Path(name)])
     if before != _snapshot(root, files):
         raise ValueError("generation changed during verification")
+    return before
 
 
 def _publish(stage, final):
@@ -533,102 +536,161 @@ def _publish(stage, final):
             raise OSError(error, os.strerror(error), final)
 
 
+@dataclass(frozen=True)
+class _ProtectionBinding:
+    # The canonical manifest commits to every byte, source pin and recipe.
+    mount: VerifiedMount
+    directory: bool
+    root: str
+    ancestry: tuple
+    snapshot: dict
+
+
+def _protection(path):
+    """Deploy-only boundary. A provider must exclude mutation and rebinding
+    through context exit and supply a live reader of independent evidence.
+    No Device or cache authority is installed.
+    """
+    return nullcontext(None)
+
+
+def _expected(item, local, upstream):
+    key = item["mount_key"]
+    value = json.loads(local.manifest.decode("utf-8"))
+    digest, canonical = canonical_asset_manifest(value)
+    kind = value["kind"]
+    if (canonical.encode() != local.manifest or item != {
+            "mount_key": value["mount_key"], "kind": kind, "manifest_sha256": digest}):
+        raise ValueError(f"manifest binding mismatch for {key}")
+    recipe = local.recipe
+    if (local.sources != value["sources"]
+            or (kind == "model_view" and upstream not in value["sources"].items())
+            or (recipe is not None and not recipe)
+            or ("sha256:" + hashlib.sha256(recipe).hexdigest() if recipe else None)
+            != value["recipe_sha256"]):
+        raise ValueError(f"missing or inconsistent source evidence for {key}")
+
+    members = {m["path"]: m for m in value["members"]}
+    _local_path(local.source)
+    if type(local.directory) is not bool or (not local.directory and (
+            kind not in ("overlay", "config") or set(members) != {local.source.name})):
+        raise ValueError("single file must match its sole declared member")
+    return VerifiedMount(key, kind, digest, canonical.encode(), local.source), local.directory, members
+
+
+def _materialize(store, final, mount, files, members, directory, source_state, check_source):
+    stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=store))
+    owner = _anchor(stage)
+    try:
+        with (stage / "manifest.json").open("xb") as writer:
+            writer.write(mount.manifest)
+        for relative, member in members.items():
+            path = mount.path / relative if directory else mount.path
+            target = stage / "payload" / relative if directory else stage / "payload"
+            stamp = source_state[Path(relative)] if directory else source_state
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as writer:
+                _stream(path, member, stamp, writer)
+        verified = _verify_generation(stage, files)
+        check_source()
+        if _anchor(stage) != owner:
+            raise ValueError("asset staging path changed")
+        try:
+            _publish(stage, final)
+        except FileExistsError:
+            return _verify_generation(final, files)
+        stage = None
+        return verified
+    finally:
+        if stage is not None and os.path.lexists(stage) and _anchor(stage) == owner:
+            shutil.rmtree(stage)
+
+
+def _state(root, directory, files):
+    return _snapshot(root, files) if directory else _stamp(root)
+
+
+def _guard(checks, mount, directory, root, files, tree, before, evidence):
+    ancestry = tuple(_anchor(root, tree))
+    binding = _ProtectionBinding(mount, directory, str(root), ancestry, before)
+
+    def check():
+        if (tuple(_anchor(root, tree)) != ancestry or _state(root, tree, files) != before):
+            raise ValueError(f"changed asset binding {root}")
+        if evidence is not None and binding != evidence():
+            raise ValueError(f"stale or mismatched protection for {root}")
+
+    check()
+    checks.append(check)
+
+
+def _acquire(mount, directory, members, store, roots, leases, checks):
+    shape = "directory" if directory else "file"
+    final = store / content_id([(shape, mount.manifest_sha256.encode())])
+    stored = replace(mount, path=final / "payload")
+    files = {f"payload/{name}" if directory else "payload": member for name, member in members.items()}
+    files["manifest.json"] = {"length": len(mount.manifest), "sha256": mount.manifest_sha256}
+
+    if os.path.lexists(final):
+        _anchor(final)
+        evidence = leases.enter_context(_protection(stored.path))
+        before = _verify_generation(final, files) if evidence is None else _snapshot(final, files)
+        _guard(checks, stored, directory, final, files, True, before, evidence)
+        return stored
+
+    source = mount.path
+    chain = _anchor(source, directory)
+    if any(other[-1] in chain or chain[-1] in other for other in roots):
+        raise ValueError("asset source overlaps store or release layout")
+    evidence = leases.enter_context(_protection(source))
+    if _anchor(source, directory) != chain:
+        raise ValueError("source changed during protection acquisition")
+    before = _state(source, directory, members)
+    if evidence is not None:
+        _guard(checks, mount, directory, source, members, directory, before, evidence)
+        return mount
+
+    # A private copy only needs the original through publication.
+    def check_source():
+        if _anchor(source, directory) != chain or _state(source, directory, members) != before:
+            raise ValueError(f"asset source changed {source}")
+
+    verified = _materialize(store, final, mount, files, members, directory, before, check_source)
+    _guard(checks, stored, directory, final, files, True, verified, None)
+    return stored
+
+
+@contextmanager
 def provision_local_assets(assets: list[dict], inputs: dict[str, LocalAsset], *,
                            upstream: tuple[str, str], store: Path,
-                           agent_root: Path, profiles_root: Path) -> tuple[VerifiedMount, ...]:
-    """Provision one validated composition's assets into an operator-trusted private store.
+                           agent_root: Path, profiles_root: Path):
+    """Yield only a complete set. Protected references expire at context exit.
 
-    All roots must exist. Sources may change, but the store and its ancestors
-    must be controlled by the publisher. No writer may edit a published tree.
+    The store and ancestors are publisher-controlled. Independent immutable
+    objects may survive a failed set, but no directory constitutes admission.
     """
-    anchor = _anchor(store)
-    for release in (agent_root, profiles_root):
-        other = _anchor(release)
-        if anchor[-1] in other or other[-1] in anchor:
-            raise ValueError("asset store overlaps release layout")
+    paths = store, agent_root, profiles_root
+    roots = [_anchor(path) for path in paths]
+    if any(roots[0][-1] in other or other[-1] in roots[0] for other in roots[1:]):
+        raise ValueError("asset store overlaps release layout")
 
     keys = [item["mount_key"] for item in assets]
     if (not keys or len({key.lower() for key in keys}) != len(keys)
             or set(keys) != inputs.keys() or sum(a["kind"] == "model_view" for a in assets) != 1):
         raise ValueError("expected exact composition mount set")
+    expected = [_expected(item, inputs[item["mount_key"]], upstream) for item in assets]
+    with ExitStack() as leases:
+        checks = []
+        mounts = tuple(_acquire(*spec, store, roots, leases, checks) for spec in expected)
 
-    files, manifests, sources, mounts = {}, {}, [], []
-    for item in assets:
-        key = item["mount_key"]
-        local = inputs[key]
-        value = json.loads(local.manifest.decode("utf-8"))
-        digest, canonical = canonical_asset_manifest(value)
-        kind = value["kind"]
-        if (canonical.encode() != local.manifest or item != {
-                "mount_key": value["mount_key"], "kind": kind, "manifest_sha256": digest}):
-            raise ValueError(f"manifest binding mismatch for {key}")
-        recipe = local.recipe
-        if (local.sources != value["sources"]
-                or (kind == "model_view" and upstream not in value["sources"].items())
-                or (recipe is not None and not recipe)
-                or ("sha256:" + hashlib.sha256(recipe).hexdigest() if recipe else None)
-                != value["recipe_sha256"]):
-            raise ValueError(f"missing or inconsistent source evidence for {key}")
+        def validate():
+            if [_anchor(path) for path in paths] != roots:
+                raise ValueError("asset layout changed")
+            for check in checks:
+                check()
 
-        raw = canonical.encode()
-        name = f"asset-{digest[7:]}.json"
-        manifests[name] = raw
-        files[name] = {"length": len(raw), "sha256": digest}
-        source = local.source
-        _local_path(source)
-        directory = stat.S_ISDIR(source.lstat().st_mode)
-        chain = _anchor(source, directory)
-        if anchor[-1] in chain or chain[-1] in anchor:
-            raise ValueError("asset source overlaps store")
-        members = {m["path"]: m for m in value["members"]}
-        if not directory and (kind not in ("overlay", "config") or set(members) != {source.name}):
-            raise ValueError("single file must match its sole declared member")
-        mount = f"mounts/{key}"
-        mounts.append((key, kind, digest, raw, mount))
-        for relative, member in members.items():
-            files[f"{mount}/{relative}" if directory else mount] = member
-        before = _snapshot(source, members) if directory else _stamp(source)
-        sources.append((source, directory, chain, members, mount, before))
-
-    # Bind file vs directory shape as well as all full manifest identities.
-    final = store / content_id((name, m["sha256"].encode()) for name, m in files.items())
-    reuse = os.path.lexists(final)
-    stage = None if reuse else Path(tempfile.mkdtemp(prefix=".stage-", dir=store))
-    owner = _anchor(stage) if stage else None
-    try:
-        if stage:
-            for name, raw in manifests.items():
-                with (stage / name).open("xb") as writer:
-                    writer.write(raw)
-        for source, directory, chain, members, mount, before in sources:
-            for relative, member in members.items():
-                path = source / relative if directory else source
-                stamp = before[Path(relative)] if directory else before
-                if stage:
-                    target = stage / mount / relative if directory else stage / mount
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with target.open("xb") as writer:
-                        _stream(path, member, stamp, writer)
-                else:
-                    _stream(path, member, stamp)
-
-        _verify_generation(stage or final, files)
-        for source, directory, chain, members, _, before in sources:
-            if (_anchor(source, directory) != chain
-                    or before != (_snapshot(source, members) if directory else _stamp(source))):
-                raise ValueError(f"asset source changed {source}")
-        if _anchor(store) != anchor:
-            raise ValueError("asset store changed")
-        if stage:
-            if _anchor(stage) != owner:
-                raise ValueError("asset staging path changed")
-            try:
-                _publish(stage, final)
-            except FileExistsError:
-                _verify_generation(final, files)
-            else:
-                stage = None
-        return tuple(VerifiedMount(*binding, final / mount) for *binding, mount in mounts)
-    finally:
-        if stage is not None and _anchor(stage) == owner:
-            shutil.rmtree(stage)
+        validate()
+        try:
+            yield mounts
+        finally:
+            validate()

@@ -4,6 +4,7 @@ import json
 import os
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
@@ -452,7 +453,7 @@ def local_assets(tmp_path):
             "recipe_sha256": _digest(recipe) if recipe else None, "members": members,
         })
         assets.append({"mount_key": key, "kind": kind, "manifest_sha256": digest})
-        inputs[key] = build.LocalAsset(raw.encode(), source, pins, recipe)
+        inputs[key] = build.LocalAsset(raw.encode(), source, pins, recipe, kind != "overlay")
 
     add("model", "model_view", {"weights/part": b"abc"})
     add("patch", "overlay", {"worker.py": b"# example"})
@@ -462,6 +463,11 @@ def local_assets(tmp_path):
 
 def _digest(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def _provision(**args):
+    with build.provision_local_assets(**args) as mounts:
+        return mounts
 
 
 def test_local_assets_publish_once_and_retain_verified_bytes(local_assets, monkeypatch):
@@ -476,29 +482,30 @@ def test_local_assets_publish_once_and_retain_verified_bytes(local_assets, monke
 
     with monkeypatch.context() as patch, ThreadPoolExecutor(2) as pool:
         patch.setattr(build, "_publish", race)
-        a, b = [f.result() for f in [pool.submit(build.provision_local_assets, **args) for _ in range(2)]]
-    assert a == b == build.provision_local_assets(**args)
+        a, b = [f.result() for f in [pool.submit(_provision, **args) for _ in range(2)]]
+    assert a == b == _provision(**args)
     model, overlay, packed = a
-    assert len(list(store.iterdir())) == 1
+    assert len(list(store.iterdir())) == 3
     assert (model.path / "weights/part").read_bytes() == b"abc"
     assert (packed.path / "table.packed_u8").read_bytes() == bytes(1048577)
     for result, expected in zip(a, args["assets"], strict=True):
         assert (result.mount_key, result.kind, result.manifest_sha256) == tuple(
             expected[k] for k in ("mount_key", "kind", "manifest_sha256"))
         assert result.manifest == args["inputs"][result.mount_key].manifest
-        assert (result.path.parents[1] / f"asset-{_digest(result.manifest)[7:]}.json").read_bytes() == result.manifest
+        assert (result.path.parent / "manifest.json").read_bytes() == result.manifest
 
     args["inputs"]["patch"].source.write_bytes(b"changed!!")
     args["assets"].pop(1)
     del args["inputs"]["patch"]
-    newer = build.provision_local_assets(**args)
+    newer = _provision(**args)
     assert overlay.path.read_bytes() == b"# example"
-    assert len(list(store.iterdir())) == 2
+    assert newer == (model, packed)
+    assert len(list(store.iterdir())) == 3
     (newer[0].path / "weights/part").write_bytes(b"bad")
     with pytest.raises(ValueError, match="bytes mismatch"):
-        build.provision_local_assets(**args)
+        _provision(**args)
     assert (newer[0].path / "weights/part").read_bytes() == b"bad"
-    assert (model.path / "weights/part").read_bytes() == b"abc"
+    assert (packed.path / "table.json").read_bytes() == b"{}"
 
 
 @pytest.mark.parametrize("fault", [
@@ -541,7 +548,7 @@ def test_local_assets_fail_closed(local_assets, fault):
     else:
         args["store"] = args[fault]
     with pytest.raises(ValueError):
-        build.provision_local_assets(**args)
+        _provision(**args)
     assert not list(args["store"].iterdir())
 
 
@@ -558,12 +565,12 @@ def test_local_assets_never_publish_partial_or_substituted_bytes(local_assets, m
             part.write_bytes(b"abc")
             part.with_name("old").unlink()
         else:
-            (root / "mounts/patch").write_bytes(b"corrupt!!")
-        verify(root, files)
+            (root / "payload/weights/part").write_bytes(b"bad")
+        return verify(root, files)
 
     monkeypatch.setattr(build, "_verify_generation", inject)
     with pytest.raises(InterruptedError if fault == "interrupt" else ValueError):
-        build.provision_local_assets(**local_assets)
+        _provision(**local_assets)
     assert not list(local_assets["store"].iterdir())
     assert part.read_bytes() == b"abc"
 
@@ -579,7 +586,7 @@ def test_local_assets_reject_directory_link_and_preserve_target(local_assets):
     else:
         weights.symlink_to(outside, target_is_directory=True)
     with pytest.raises(ValueError, match="unsafe asset node"):
-        build.provision_local_assets(**local_assets)
+        _provision(**local_assets)
     assert (outside / "part").read_bytes() == b"abc"
     assert not list(local_assets["store"].iterdir())
 
@@ -593,6 +600,197 @@ def test_local_assets_cannot_replace_empty_competing_generation(local_assets, mo
 
     monkeypatch.setattr(build, "_publish", compete)
     with pytest.raises(ValueError, match="membership mismatch"):
-        build.provision_local_assets(**local_assets)
+        _provision(**local_assets)
     winner, = local_assets["store"].iterdir()
     assert not list(winner.iterdir())
+
+
+def _change_overlay(args):
+    patch = args["inputs"]["patch"]
+    patch.source.write_bytes(b"# updated")
+    value = json.loads(patch.manifest)
+    value["members"][0]["sha256"] = _digest(b"# updated")
+    digest, raw = canonical_asset_manifest(value)
+    args["assets"][1]["manifest_sha256"] = digest
+    args["inputs"]["patch"] = replace(patch, manifest=raw.encode())
+
+
+@pytest.fixture
+def protection(monkeypatch):
+    # Model an independent authority with provisioned fixture facts, an
+    # exclusive lifetime and revocation. Never derive expected bytes by scan.
+    records, active = {}, set()
+
+    @contextmanager
+    def hold(path):
+        if path not in records:
+            yield None
+            return
+        active.add(path)
+        try:
+            yield lambda: records.get(path) if path in active else None
+        finally:
+            active.remove(path)
+
+    monkeypatch.setattr(build, "_protection", hold)
+    return records, active
+
+
+def _certify_model(args, path, records):
+    expected = args["inputs"]["model"].manifest
+    digest = args["assets"][0]["manifest_sha256"]
+    assert _digest(expected) == digest
+    assert (path / "weights/part").read_bytes() == b"abc"
+    assert json.loads(expected)["members"] == [{"path": "weights/part", "length": 3, "sha256": _digest(b"abc")}]
+    assert json.loads(expected)["sources"] == {"fixture": "a" * 40}
+    direct = path == args["inputs"]["model"].source
+    root = path if direct else path.parent
+    names = ["weights/part"] if direct else ["payload/weights/part", "manifest.json"]
+    if not direct:
+        assert (root / "manifest.json").read_bytes() == expected
+    mount = build.VerifiedMount("model", "model_view", digest, expected, path)
+    records[path] = build._ProtectionBinding(
+        mount, True, str(root), tuple(build._anchor(root)), build._snapshot(root, names),
+    )
+
+
+@contextmanager
+def _payload_io(monkeypatch):
+    # Count returned read bytes and accepted writes at the actual file handles.
+    counts = {key: [0, 0] for key in ("model", "patch", "packed")}
+    keys = {"part": "model", "worker.py": "patch", "payload": "patch",
+            "table.packed_u8": "packed", "table.json": "packed"}
+    paths = {}
+    raw_open, fdopen, path_open = os.open, os.fdopen, Path.open
+
+    def opened(path, *args, **kwargs):
+        fd = raw_open(path, *args, **kwargs)
+        paths[fd] = Path(path)
+        return fd
+
+    def counted(handle, path):
+        key = keys.get(path.name)
+        if key:
+            read, write = handle.read, handle.write
+
+            def read_bytes(*args):
+                data = read(*args)
+                counts[key][0] += len(data)
+                return data
+
+            def write_bytes(data):
+                size = write(data)
+                counts[key][1] += size
+                return size
+
+            handle.read = read_bytes
+            handle.write = write_bytes
+        return handle
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", opened)
+        patch.setattr(os, "fdopen", lambda fd, mode: counted(fdopen(fd, mode), paths[fd]))
+        patch.setattr(Path, "open", lambda path, *a, **kw: counted(path_open(path, *a, **kw), path))
+        yield counts
+
+
+def test_local_assets_io_by_mount(local_assets, protection, monkeypatch):
+    args = local_assets
+    records, active = protection
+    with _payload_io(monkeypatch) as counts:
+        model, overlay, packed = _provision(**args)
+    assert counts == {"model": [6, 3], "patch": [18, 9], "packed": [2097158, 1048579]}
+    assert model.path != args["inputs"]["model"].source
+
+    # A normal hit must prove the stored bytes even with the unused input offline.
+    (args["inputs"]["model"].source / "weights/part").unlink()
+    with _payload_io(monkeypatch) as counts:
+        assert _provision(**args) == (model, overlay, packed)
+    assert counts == {"model": [3, 0], "patch": [9, 0], "packed": [1048579, 0]}
+
+    _certify_model(args, model.path, records)
+    composition = {"assets": args["assets"], "resource_policy": {"memory": 1}}
+    for scenario in ("repeat", "overlay", "parameters"):
+        if scenario == "overlay":
+            _change_overlay(args)
+        if scenario == "parameters":
+            composition["resource_policy"]["memory"] = 2
+        with _payload_io(monkeypatch) as counts:
+            with build.provision_local_assets(**{**args, "assets": composition["assets"]}) as mounts:
+                assert active == {model.path}
+                assert mounts[0] == model and mounts[2] == packed
+        assert not active
+        assert counts == {"model": [0, 0], "patch": [18, 9] if scenario == "overlay" else [9, 0],
+                          "packed": [1048579, 0]}
+        if scenario == "overlay":
+            assert mounts[1].path != overlay.path
+            assert overlay.path.read_bytes() == b"# example"
+            overlay = mounts[1]
+        else:
+            assert mounts[1] == overlay
+
+
+@pytest.mark.parametrize("fault", ["none", "root", "shape", "manifest", "swap", "lost", "revoked"])
+def test_local_assets_direct_reference_requires_live_protection(local_assets, protection, monkeypatch, fault):
+    records, active = protection
+    source = local_assets["inputs"]["model"].source
+    _certify_model(local_assets, source, records)
+    proof = records[source]
+    if fault == "root":
+        records[source] = replace(proof, root=str(source.parent))
+    elif fault == "shape":
+        records[source] = replace(proof, directory=False)
+    elif fault == "manifest":
+        records[source] = replace(proof, mount=replace(proof.mount, manifest=b"other"))
+    elif fault == "swap":
+        part = source / "weights/part"
+        part.rename(source.parent / "original")
+        part.write_bytes(b"abc")
+    elif fault == "lost":
+        publish = build._publish
+
+        def revoke(stage, final):
+            publish(stage, final)
+            records.clear()
+
+        monkeypatch.setattr(build, "_publish", revoke)
+    if fault == "none":
+        with _payload_io(monkeypatch) as counts:
+            with build.provision_local_assets(**local_assets) as mounts:
+                assert mounts[0].path == source and active == {source}
+        assert counts["model"] == [0, 0]
+        assert len(list(local_assets["store"].iterdir())) == 2
+    else:
+        with pytest.raises(ValueError, match="protection"):
+            with build.provision_local_assets(**local_assets):
+                assert fault == "revoked"
+                records.clear()
+    assert not active
+
+
+def test_local_assets_shape_and_interrupted_set(local_assets, monkeypatch):
+    args = local_assets
+    prior = _provision(**args)
+    patch = args["inputs"]["patch"]
+    directory = patch.source.parent / "scripts"
+    directory.mkdir()
+    (directory / patch.source.name).write_bytes(b"# example")
+    args["inputs"]["patch"] = replace(patch, directory=True, source=directory)
+    changed = _provision(**args)
+    assert changed[1].path != prior[1].path and changed[1].path.is_dir()
+    assert (changed[1].path / patch.source.name).read_bytes() == b"# example"
+    args["inputs"]["patch"] = patch
+    _change_overlay(args)
+    publish = build._publish
+
+    def interrupt(stage, final):
+        publish(stage, final)
+        raise InterruptedError
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(build, "_publish", interrupt)
+        with pytest.raises(InterruptedError):
+            with build.provision_local_assets(**args):
+                pytest.fail("incomplete set admitted")
+    assert prior[1].path.read_bytes() == b"# example"
+    assert _provision(**args)[1].path.read_bytes() == b"# updated"
