@@ -556,7 +556,63 @@ def _protection(path):
     return nullcontext(None)
 
 
-def _expected(item, local, upstream):
+def _bind_path(path):
+    return (isinstance(path, str) and re.fullmatch(r"/[A-Za-z0-9._+/-]+", path)
+            and all(part not in ("", ".", "..") for part in path[1:].split("/")))
+
+
+def _serve_locator(composition):
+    invocation = composition["invocation"]
+    locator = invocation["serve_locator"]
+    if (type(composition["version"]) is not int or composition["version"] != 1
+            or invocation.keys() != {"mode", "serve_locator", "revision_flag"}
+            or invocation["mode"] not in ("image_entrypoint", "explicit_serve")
+            or invocation["revision_flag"] != ("include" if locator is None else "omit")
+            or (locator is not None and not _bind_path(locator))):
+        raise ValueError("invalid composed invocation")
+    return locator
+
+
+def _serving_mount(composition, container, inputs):
+    """Resolve the validated launch's container destination, never a key convention."""
+    locator = _serve_locator(composition)
+    assets = composition["assets"]
+    mounts = container.get("mounts", {})
+    kinds = {item["mount_key"]: item["kind"] for item in assets}
+    if (not kinds or len({key.lower() for key in kinds}) != len(assets)
+            or kinds.keys() != inputs.keys() or kinds.keys() != mounts.keys()):
+        raise ValueError("expected exact composition mount set")
+
+    targets = {}
+    for key, binding in mounts.items():
+        parts = binding.split(":")
+        if len(parts) != 3 or parts[2] != "ro" or not all(_bind_path(p) for p in parts[:2]):
+            raise ValueError("invalid read-only mount")
+        target = parts[1]
+        if any(target == old or target.startswith(old + "/") or old.startswith(target + "/")
+               for old in targets):
+            raise ValueError("ambiguous mount destinations")
+        targets[target] = key
+
+    views = [key for key, kind in kinds.items() if kind == "model_view"]
+    if locator is not None:
+        if views != [targets.get(locator)]:
+            raise ValueError("model view must match serve locator")
+        return views[0]
+
+    # The upstream launch must explicitly select its cache. Never infer a
+    # default from an image or accept a competing/inherited cache redirect.
+    env = container.get("env", {})
+    redirects = {"HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE",
+                 "PYTORCH_TRANSFORMERS_CACHE", "PYTORCH_PRETRAINED_BERT_CACHE"}
+    key = targets.get(env.get("HF_HOME"))
+    if (views or kinds.get(key) != "cache" or redirects.intersection(env)
+            or (redirects | {"HF_HOME"}).intersection(container.get("env_names", []))):
+        raise ValueError("upstream invocation requires an unambiguous HF_HOME cache mount")
+    return key
+
+
+def _expected(item, local, upstream, serving):
     key = item["mount_key"]
     value = json.loads(local.manifest.decode("utf-8"))
     digest, canonical = canonical_asset_manifest(value)
@@ -566,7 +622,8 @@ def _expected(item, local, upstream):
         raise ValueError(f"manifest binding mismatch for {key}")
     recipe = local.recipe
     if (local.sources != value["sources"]
-            or (kind == "model_view" and upstream not in value["sources"].items())
+            or (key == serving and upstream not in value["sources"].items())
+            or (upstream[0] in value["sources"] and value["sources"][upstream[0]] != upstream[1])
             or (recipe is not None and not recipe)
             or ("sha256:" + hashlib.sha256(recipe).hexdigest() if recipe else None)
             != value["recipe_sha256"]):
@@ -663,7 +720,7 @@ def _acquire(mount, directory, members, store, roots, leases, checks):
 
 
 @contextmanager
-def provision_local_assets(assets: list[dict], inputs: dict[str, LocalAsset], *,
+def provision_local_assets(composition: dict, inputs: dict[str, LocalAsset], *, container: dict,
                            upstream: tuple[str, str], store: Path,
                            agent_root: Path, profiles_root: Path):
     """Yield only a complete set. Protected references expire at context exit.
@@ -676,11 +733,11 @@ def provision_local_assets(assets: list[dict], inputs: dict[str, LocalAsset], *,
     if any(roots[0][-1] in other or other[-1] in roots[0] for other in roots[1:]):
         raise ValueError("asset store overlaps release layout")
 
-    keys = [item["mount_key"] for item in assets]
-    if (not keys or len({key.lower() for key in keys}) != len(keys)
-            or set(keys) != inputs.keys() or sum(a["kind"] == "model_view" for a in assets) != 1):
-        raise ValueError("expected exact composition mount set")
-    expected = [_expected(item, inputs[item["mount_key"]], upstream) for item in assets]
+    if not isinstance(upstream, tuple) or len(upstream) != 2 or not all(isinstance(v, str) for v in upstream):
+        raise ValueError("expected independent model ID and revision")
+    serving = _serving_mount(composition, container, inputs)
+    expected = [_expected(item, inputs[item["mount_key"]], upstream, serving)
+                for item in composition["assets"]]
     with ExitStack() as leases:
         checks = []
         mounts = tuple(_acquire(*spec, store, roots, leases, checks) for spec in expected)
@@ -759,18 +816,14 @@ def build_trial_bundle(source: Path, *, expected_launch: str) -> bytes:
             raise ValueError("invalid Trial config")
     if "composition" in meta:
         composition = meta["composition"]
-        if (family != "vllm" or type(composition["version"]) is not int or composition["version"] != 1
+        if (family != "vllm"
                 or composition.keys() != {"version", "invocation", "assets", "resource_policy"}
                 or meta.get("activation") != "refused_pending_device_admission"
                 or "COMPOSED_LAUNCH_NOT_ADMITTED" not in files[entry.start_script]):
             raise ValueError("invalid Trial preview")
-        invocation, policy = composition["invocation"], composition["resource_policy"]
-        locator = invocation["serve_locator"]
-        if (invocation.keys() != {"mode", "serve_locator", "revision_flag"}
-                or invocation["mode"] not in ("image_entrypoint", "explicit_serve")
-                or invocation["revision_flag"] != ("include" if locator is None else "omit")
-                or (locator is not None and (not locator.startswith("/") or ".." in locator.split("/")))
-                or policy.keys() != {"version", "memory"} or type(policy["version"]) is not int
+        locator = _serve_locator(composition)
+        policy = composition["resource_policy"]
+        if (policy.keys() != {"version", "memory"} or type(policy["version"]) is not int
                 or policy["version"] != 1 or not composition["assets"]):
             raise ValueError("incomplete Trial composition")
         required.add("COMPOSITION_PREVIEW.txt")

@@ -462,7 +462,12 @@ def local_assets(tmp_path):
     add("model", "model_view", {"weights/part": b"abc"})
     add("patch", "overlay", {"worker.py": b"# example"})
     add("packed", "ple", {"table.packed_u8": bytes(1048577), "table.json": b"{}"}, b"pack v1")
-    return dict(assets=assets, inputs=inputs, upstream=revision, **layout)
+    composition = {
+        "version": 1, "assets": assets, "resource_policy": {"version": 1, "memory": None},
+        "invocation": {"mode": "image_entrypoint", "serve_locator": "/model", "revision_flag": "omit"},
+    }
+    container = {"mounts": {key: f"/source/{key}:/{key}:ro" for key in inputs}}
+    return dict(composition=composition, container=container, inputs=inputs, upstream=revision, **layout)
 
 
 def _digest(data):
@@ -472,6 +477,69 @@ def _digest(data):
 def _provision(**args):
     with build.provision_local_assets(**args) as mounts:
         return mounts
+
+
+@pytest.mark.parametrize("fault", [
+    "wrong_model", "wrong_revision", "missing_home", "unrelated_cache", "ambiguous", "redirect",
+    "local_wrong_model", "other_cache_pin",
+    "inherited", "revision_flag", "local_mismatch", "upstream_view", "missing_mount", "conflict",
+])
+def test_local_assets_refuse_wrong_serving_mount(local_assets, fault):
+    args = local_assets
+    composition, container = args["composition"], args["container"]
+    invocation = composition["invocation"]
+    mounts = container["mounts"]
+    if fault == "local_wrong_model":
+        args["upstream"] = ("wrong", "a" * 40)
+    elif fault == "local_mismatch":
+        invocation["serve_locator"] = "/packed"
+    else:
+        invocation.update(serve_locator=None, revision_flag="include")
+        container["env"] = {"HF_HOME": "/model"}
+        assets = composition["assets"]
+        local = args["inputs"]["model"]
+        value = json.loads(local.manifest)
+        if fault != "upstream_view":
+            value["kind"] = "cache"
+        if fault in ("wrong_model", "other_cache_pin"):
+            if fault == "other_cache_pin":
+                other = dict(value, mount_key="mirror")
+                digest, raw = canonical_asset_manifest(other)
+                assets.append(dict(mount_key="mirror", kind="cache", manifest_sha256=digest))
+                args["inputs"]["mirror"] = replace(local, manifest=raw.encode())
+                mounts["mirror"] = "/source/mirror:/mirror:ro"
+            value["sources"] = {"another": "a" * 40}
+        elif fault == "wrong_revision":
+            value["sources"] = {"fixture": "b" * 40}
+        elif fault == "missing_home":
+            container["env"].clear()
+        elif fault == "unrelated_cache":
+            container["env"]["HF_HOME"] = "/packed"
+        elif fault == "ambiguous":
+            mounts["packed"] = "/other:/model:ro"
+        elif fault == "redirect":
+            container["env"]["HF_HUB_CACHE"] = "/packed"
+        elif fault == "inherited":
+            container["env_names"] = ["HF_HOME"]
+        elif fault == "revision_flag":
+            invocation["revision_flag"] = "omit"
+        elif fault == "missing_mount":
+            del mounts["model"]
+        elif fault == "conflict":
+            other = args["inputs"]["packed"]
+            packed = json.loads(other.manifest)
+            packed["sources"]["fixture"] = "b" * 40
+            digest, raw = canonical_asset_manifest(packed)
+            assets[2]["manifest_sha256"] = digest
+            args["inputs"]["packed"] = replace(other, manifest=raw.encode(), sources=packed["sources"])
+        digest, raw = canonical_asset_manifest(value)
+        assets[0].update(kind=value["kind"], manifest_sha256=digest)
+        args["inputs"]["model"] = replace(local, manifest=raw.encode(), sources=value["sources"])
+        # PLE has the requested pin, and comes first. It cannot authorize a cache.
+        assets.reverse()
+    with pytest.raises(ValueError):
+        _provision(**args)
+    assert not list(args["store"].iterdir())
 
 
 def test_local_assets_publish_once_and_retain_verified_bytes(local_assets, monkeypatch):
@@ -492,15 +560,16 @@ def test_local_assets_publish_once_and_retain_verified_bytes(local_assets, monke
     assert len(list(store.iterdir())) == 3
     assert (model.path / "weights/part").read_bytes() == b"abc"
     assert (packed.path / "table.packed_u8").read_bytes() == bytes(1048577)
-    for result, expected in zip(a, args["assets"], strict=True):
+    for result, expected in zip(a, args["composition"]["assets"], strict=True):
         assert (result.mount_key, result.kind, result.manifest_sha256) == tuple(
             expected[k] for k in ("mount_key", "kind", "manifest_sha256"))
         assert result.manifest == args["inputs"][result.mount_key].manifest
         assert (result.path.parent / "manifest.json").read_bytes() == result.manifest
 
     args["inputs"]["patch"].source.write_bytes(b"changed!!")
-    args["assets"].pop(1)
+    args["composition"]["assets"].pop(1)
     del args["inputs"]["patch"]
+    del args["container"]["mounts"]["patch"]
     newer = _provision(**args)
     assert overlay.path.read_bytes() == b"# example"
     assert newer == (model, packed)
@@ -518,7 +587,7 @@ def test_local_assets_publish_once_and_retain_verified_bytes(local_assets, monke
 ])
 def test_local_assets_fail_closed(local_assets, fault):
     args = local_assets
-    assets, inputs = args["assets"], args["inputs"]
+    assets, inputs = args["composition"]["assets"], args["inputs"]
     packed = inputs["packed"]
     part = inputs["model"].source / "weights/part"
     if fault == "missing":
@@ -615,7 +684,7 @@ def _change_overlay(args):
     value = json.loads(patch.manifest)
     value["members"][0]["sha256"] = _digest(b"# updated")
     digest, raw = canonical_asset_manifest(value)
-    args["assets"][1]["manifest_sha256"] = digest
+    args["composition"]["assets"][1]["manifest_sha256"] = digest
     args["inputs"]["patch"] = replace(patch, manifest=raw.encode())
 
 
@@ -642,7 +711,7 @@ def protection(monkeypatch):
 
 def _certify_model(args, path, records):
     expected = args["inputs"]["model"].manifest
-    digest = args["assets"][0]["manifest_sha256"]
+    digest = args["composition"]["assets"][0]["manifest_sha256"]
     assert _digest(expected) == digest
     assert (path / "weights/part").read_bytes() == b"abc"
     assert json.loads(expected)["members"] == [{"path": "weights/part", "length": 3, "sha256": _digest(b"abc")}]
@@ -713,14 +782,14 @@ def test_local_assets_io_by_mount(local_assets, protection, monkeypatch):
     assert counts == {"model": [3, 0], "patch": [9, 0], "packed": [1048579, 0]}
 
     _certify_model(args, model.path, records)
-    composition = {"assets": args["assets"], "resource_policy": {"memory": 1}}
+    composition = args["composition"]
     for scenario in ("repeat", "overlay", "parameters"):
         if scenario == "overlay":
             _change_overlay(args)
         if scenario == "parameters":
             composition["resource_policy"]["memory"] = 2
         with _payload_io(monkeypatch) as counts:
-            with build.provision_local_assets(**{**args, "assets": composition["assets"]}) as mounts:
+            with build.provision_local_assets(**args) as mounts:
                 assert active == {model.path}
                 assert mounts[0] == model and mounts[2] == packed
         assert not active
@@ -808,7 +877,7 @@ def trial(tmp_path, local_assets):
     source.mkdir()
     slot = profile_inventory.TrialSlot("scratch", root, agent_root=local_assets["agent_root"],
                                 profiles_root=local_assets["profiles_root"])
-    asset = local_assets["assets"][0]
+    asset = local_assets["composition"]["assets"][0]
     spec = {
         "profile": {"id": "canonical", "aliases": ["alias"], "runtime": "vllm",
                     "image": "fixture/image@sha256:" + "a" * 64},

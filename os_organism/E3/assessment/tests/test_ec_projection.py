@@ -615,6 +615,69 @@ def test_composed_launch_projection_and_local_generation(mia, tmp_path):
     assert set(refused(item, PLACEMENT | {"mount_sources": sources, "container": MOUNT}))
 
 
+@pytest.mark.parametrize("mia", [False, True], ids=["primitive", "mia"])
+def test_composed_provision_and_trial_use_same_launch(mia, tmp_path):
+    import hashlib
+
+    from os_organism.EC.device_agents.deploy.build import (
+        LocalAsset,
+        build_trial_bundle,
+        provision_local_assets,
+    )
+    from os_organism.EC.device_agents.deploy.manifests import canonical_asset_manifest
+
+    subject, sources = _composed_case(mia)
+    model = subject.model_artifact, subject.model_revision
+    values = subject.to_dict()
+    for derived in ("schema_version", "subject_identity"):
+        values.pop(derived)
+    assets = values["effective_launch_parameters"]["composition"]["assets"]
+    inputs = {}
+    serving = "cache" if mia else "model"
+    for asset in assets:
+        key, kind = asset["mount_key"], asset["kind"]
+        pins = dict([model]) if key == serving else {"fixture/" + key: "a" * 40}
+        recipe = b"fixture recipe " + key.encode()
+        data = b"tiny " + key.encode()
+        directory = kind != "overlay"
+        name = "file" if directory else key + ".py"
+        source = tmp_path / (key if directory else name)
+        if directory:
+            source.mkdir()
+        (source / name if directory else source).write_bytes(data)
+        digest, canonical = canonical_asset_manifest({
+            "version": 1, "mount_key": key, "kind": kind, "sources": pins,
+            "recipe_sha256": "sha256:" + hashlib.sha256(recipe).hexdigest(),
+            "members": [{"path": name, "length": len(data),
+                         "sha256": "sha256:" + hashlib.sha256(data).hexdigest()}],
+        })
+        asset["manifest_sha256"] = digest
+        inputs[key] = LocalAsset(canonical.encode(), source, pins.copy(), recipe, directory)
+
+    payload = projection.project_ec_intake(AssessmentSubject.create(**values), PLACEMENT | {"mount_sources": sources})
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals
+    flags = payload["cli_flags"]
+    layout = {key: tmp_path / key for key in ("store", "agent_root", "profiles_root")}
+    for root in layout.values():
+        root.mkdir()
+    preview = tmp_path / "preview"
+    options = dict(local_composition=True, asset_manifests=tuple(a.manifest.decode() for a in inputs.values()))
+    dry = generate_client_release([plan.candidate], preview, dry_run=True, **options)
+    assert not dry.refusals and dry.profile_bundle_id
+    with provision_local_assets(flags["composition"], inputs, container=flags["container"],
+                                upstream=model, **layout) as verified:
+        by_key = {mount.mount_key: mount for mount in verified}
+        assert by_key.keys() == inputs.keys()
+        assert (by_key[serving].path / "file").read_bytes() == b"tiny " + serving.encode()
+        written = generate_client_release([plan.candidate], preview, **options)
+        assert not written.refusals
+        bundle = json.loads(build_trial_bundle(preview, expected_launch=dry.profile_bundle_id))
+        assert bundle["expected_launch"] == written.profile_bundle_id
+        for mount in verified:
+            assert bundle["files"][f"asset-{mount.manifest_sha256[7:]}.json"].encode() == mount.manifest
+
+
 def test_composed_memory_distinguishes_explicit_warning_from_admission_refusal():
     from os_organism.EC.registry.launch_schema import (
         CliFlagsShapeError,
