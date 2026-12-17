@@ -1,11 +1,14 @@
-"""Assembles the full and the profiles-only device-agent bundles from a
-generated profile release, deterministically and without remote I/O.
-"""
+"""Build device-agent bundles and provision separate local asset generations."""
 
 import datetime
+import hashlib
+import json
+import os
 import shutil
+import stat
 import tarfile
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -21,9 +24,11 @@ from .manifests import (
     ProfileManifest,
     ReleaseManifest,
     SourceProvenance,
+    canonical_asset_manifest,
     compute_agent_payload_id,
     compute_hashes,
     compute_profile_bundle_id,
+    content_id,
     make_release_id,
     validate_pairing,
 )
@@ -411,3 +416,219 @@ def build_bundle(
                 "profiles": len(profile_manifest.files),
             },
         }
+
+
+@dataclass(frozen=True)
+class LocalAsset:
+    manifest: bytes
+    source: Path
+    sources: dict[str, str]
+    recipe: bytes | None
+
+
+@dataclass(frozen=True)
+class VerifiedMount:
+    mount_key: str
+    kind: str
+    manifest_sha256: str
+    manifest: bytes
+    path: Path
+
+
+def _node(path, directory):
+    info = path.lstat()
+    check = stat.S_ISDIR if directory else stat.S_ISREG
+    if (not check(info.st_mode) or not info.st_ino
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or (not directory and info.st_nlink != 1)):
+        raise ValueError(f"unsafe asset node {path}")
+    return info
+
+
+def _identity(info):
+    return info.st_dev, info.st_ino
+
+
+def _local_path(path):
+    if (not path.is_absolute() or ".." in path.parts or path.drive.startswith("\\")
+            or any(":" in part or part.endswith((" ", ".")) for part in path.parts[1:])):
+        raise ValueError(f"expected absolute local path {path}")
+
+
+def _anchor(path, directory=True):
+    _local_path(path)
+    chain = [_identity(_node(p, True)) for p in reversed(path.parents)]
+    chain.append(_identity(_node(path, directory)))
+    if path.resolve(strict=True).parts != path.parts:
+        raise ValueError(f"aliased asset root {path}")
+    return chain
+
+
+def _stamp(path):
+    info = _node(path, False)
+    return _identity(info), info.st_size, info.st_mtime_ns
+
+
+def _snapshot(root, files):
+    """Walk only declared directories. Include empty/unexpected directories in equality."""
+    children = {}
+    for name in files:
+        path = Path(name)
+        for parent in path.parents:
+            children.setdefault(parent, set()).add(path.relative_to(parent).parts[0])
+    snapshot = {}
+    for directory in sorted(children, key=lambda p: len(p.parts)):
+        here = root / directory
+        snapshot[directory] = _identity(_node(here, True))
+        if {p.name for p in here.iterdir()} != children[directory]:
+            raise ValueError(f"asset membership mismatch at {here}")
+    for name in files:
+        snapshot[Path(name)] = _stamp(root / name)
+    return snapshot
+
+
+def _stream(path, member, stamp, output=None):
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    digest = hashlib.sha256()
+    length = 0
+    with os.fdopen(os.open(path, flags), "rb") as reader:
+        info = os.fstat(reader.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or (_identity(info), info.st_size, info.st_mtime_ns) != stamp or info.st_size != member["length"]):
+            raise ValueError(f"changed asset {path}")
+        while chunk := reader.read(1024 * 1024):
+            length += len(chunk)
+            if length > member["length"]:
+                raise ValueError(f"oversized asset {path}")
+            if output is not None:
+                output.write(chunk)
+            digest.update(chunk)
+    if length != member["length"] or "sha256:" + digest.hexdigest() != member["sha256"]:
+        raise ValueError(f"asset bytes mismatch {path}")
+
+
+def _verify_generation(root, files):
+    _anchor(root)
+    before = _snapshot(root, files)
+    for name, member in files.items():
+        _stream(root / name, member, before[Path(name)])
+    if before != _snapshot(root, files):
+        raise ValueError("generation changed during verification")
+
+
+def _publish(stage, final):
+    # POSIX rename can silently replace an empty directory. Fail closed on
+    # platforms/filesystems without a no-replace directory operation.
+    if os.name == "nt":
+        stage.rename(final)
+    else:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        if not hasattr(libc, "renameat2"):
+            raise OSError("atomic no-replace publication unavailable")
+        if libc.renameat2(-100, os.fsencode(stage), -100, os.fsencode(final), 1):
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), final)
+
+
+def provision_local_assets(assets: list[dict], inputs: dict[str, LocalAsset], *,
+                           upstream: tuple[str, str], store: Path,
+                           agent_root: Path, profiles_root: Path) -> tuple[VerifiedMount, ...]:
+    """Provision one validated composition's assets into an operator-trusted private store.
+
+    All roots must exist. Sources may change, but the store and its ancestors
+    must be controlled by the publisher. No writer may edit a published tree.
+    """
+    anchor = _anchor(store)
+    for release in (agent_root, profiles_root):
+        other = _anchor(release)
+        if anchor[-1] in other or other[-1] in anchor:
+            raise ValueError("asset store overlaps release layout")
+
+    keys = [item["mount_key"] for item in assets]
+    if (not keys or len({key.lower() for key in keys}) != len(keys)
+            or set(keys) != inputs.keys() or sum(a["kind"] == "model_view" for a in assets) != 1):
+        raise ValueError("expected exact composition mount set")
+
+    files, manifests, sources, mounts = {}, {}, [], []
+    for item in assets:
+        key = item["mount_key"]
+        local = inputs[key]
+        value = json.loads(local.manifest.decode("utf-8"))
+        digest, canonical = canonical_asset_manifest(value)
+        kind = value["kind"]
+        if (canonical.encode() != local.manifest or item != {
+                "mount_key": value["mount_key"], "kind": kind, "manifest_sha256": digest}):
+            raise ValueError(f"manifest binding mismatch for {key}")
+        recipe = local.recipe
+        if (local.sources != value["sources"]
+                or (kind == "model_view" and upstream not in value["sources"].items())
+                or (recipe is not None and not recipe)
+                or ("sha256:" + hashlib.sha256(recipe).hexdigest() if recipe else None)
+                != value["recipe_sha256"]):
+            raise ValueError(f"missing or inconsistent source evidence for {key}")
+
+        raw = canonical.encode()
+        name = f"asset-{digest[7:]}.json"
+        manifests[name] = raw
+        files[name] = {"length": len(raw), "sha256": digest}
+        source = local.source
+        _local_path(source)
+        directory = stat.S_ISDIR(source.lstat().st_mode)
+        chain = _anchor(source, directory)
+        if anchor[-1] in chain or chain[-1] in anchor:
+            raise ValueError("asset source overlaps store")
+        members = {m["path"]: m for m in value["members"]}
+        if not directory and (kind not in ("overlay", "config") or set(members) != {source.name}):
+            raise ValueError("single file must match its sole declared member")
+        mount = f"mounts/{key}"
+        mounts.append((key, kind, digest, raw, mount))
+        for relative, member in members.items():
+            files[f"{mount}/{relative}" if directory else mount] = member
+        before = _snapshot(source, members) if directory else _stamp(source)
+        sources.append((source, directory, chain, members, mount, before))
+
+    # Bind file vs directory shape as well as all full manifest identities.
+    final = store / content_id((name, m["sha256"].encode()) for name, m in files.items())
+    reuse = os.path.lexists(final)
+    stage = None if reuse else Path(tempfile.mkdtemp(prefix=".stage-", dir=store))
+    owner = _anchor(stage) if stage else None
+    try:
+        if stage:
+            for name, raw in manifests.items():
+                with (stage / name).open("xb") as writer:
+                    writer.write(raw)
+        for source, directory, chain, members, mount, before in sources:
+            for relative, member in members.items():
+                path = source / relative if directory else source
+                stamp = before[Path(relative)] if directory else before
+                if stage:
+                    target = stage / mount / relative if directory else stage / mount
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with target.open("xb") as writer:
+                        _stream(path, member, stamp, writer)
+                else:
+                    _stream(path, member, stamp)
+
+        _verify_generation(stage or final, files)
+        for source, directory, chain, members, _, before in sources:
+            if (_anchor(source, directory) != chain
+                    or before != (_snapshot(source, members) if directory else _stamp(source))):
+                raise ValueError(f"asset source changed {source}")
+        if _anchor(store) != anchor:
+            raise ValueError("asset store changed")
+        if stage:
+            if _anchor(stage) != owner:
+                raise ValueError("asset staging path changed")
+            try:
+                _publish(stage, final)
+            except FileExistsError:
+                _verify_generation(final, files)
+            else:
+                stage = None
+        return tuple(VerifiedMount(*binding, final / mount) for *binding, mount in mounts)
+    finally:
+        if stage is not None and _anchor(stage) == owner:
+            shutil.rmtree(stage)

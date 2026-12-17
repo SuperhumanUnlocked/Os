@@ -1,7 +1,12 @@
 import datetime
+import hashlib
 import json
+import os
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 import yaml
@@ -13,6 +18,7 @@ from os_organism.EC.device_agents.deploy.manifests import (
     DEFAULT_MIN_AGENT_VERSION,
     ProfileManifest,
     ReleaseManifest,
+    canonical_asset_manifest,
     verify_hashes,
 )
 
@@ -418,3 +424,175 @@ def test_both_builders_refuse_markerless_composition(tmp_path, release_dir, meta
     with pytest.raises(build.BuildError, match="composition"):
         build.build_bundle("dgx_spark", out, profiles_dir=release_dir, client_id=CLIENT_ID)
     assert not out.exists()
+
+
+@pytest.fixture
+def local_assets(tmp_path):
+    layout = {k: tmp_path / k for k in ("agent_root", "profiles_root", "store")}
+    for root in layout.values():
+        root.mkdir()
+    revision = "fixture", "a" * 40
+    assets, inputs = [], {}
+
+    def add(key, kind, payloads, recipe=None):
+        source = tmp_path / key
+        if kind == "overlay":
+            source = tmp_path / "worker.py"
+        pins = dict([revision])
+        if recipe:
+            pins["builder"] = "b" * 40
+        members = []
+        for name, data in sorted(payloads.items()):
+            path = source if kind == "overlay" else source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            members.append({"path": name, "length": len(data), "sha256": _digest(data)})
+        digest, raw = canonical_asset_manifest({
+            "version": 1, "mount_key": key, "kind": kind, "sources": pins,
+            "recipe_sha256": _digest(recipe) if recipe else None, "members": members,
+        })
+        assets.append({"mount_key": key, "kind": kind, "manifest_sha256": digest})
+        inputs[key] = build.LocalAsset(raw.encode(), source, pins, recipe)
+
+    add("model", "model_view", {"weights/part": b"abc"})
+    add("patch", "overlay", {"worker.py": b"# example"})
+    add("packed", "ple", {"table.packed_u8": bytes(1048577), "table.json": b"{}"}, b"pack v1")
+    return dict(assets=assets, inputs=inputs, upstream=revision, **layout)
+
+
+def _digest(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def test_local_assets_publish_once_and_retain_verified_bytes(local_assets, monkeypatch):
+    args = local_assets
+    store = args["store"]
+    publish = build._publish
+    barrier = Barrier(2, timeout=15)
+
+    def race(stage, final):
+        barrier.wait()
+        publish(stage, final)
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(2) as pool:
+        patch.setattr(build, "_publish", race)
+        a, b = [f.result() for f in [pool.submit(build.provision_local_assets, **args) for _ in range(2)]]
+    assert a == b == build.provision_local_assets(**args)
+    model, overlay, packed = a
+    assert len(list(store.iterdir())) == 1
+    assert (model.path / "weights/part").read_bytes() == b"abc"
+    assert (packed.path / "table.packed_u8").read_bytes() == bytes(1048577)
+    for result, expected in zip(a, args["assets"], strict=True):
+        assert (result.mount_key, result.kind, result.manifest_sha256) == tuple(
+            expected[k] for k in ("mount_key", "kind", "manifest_sha256"))
+        assert result.manifest == args["inputs"][result.mount_key].manifest
+        assert (result.path.parents[1] / f"asset-{_digest(result.manifest)[7:]}.json").read_bytes() == result.manifest
+
+    args["inputs"]["patch"].source.write_bytes(b"changed!!")
+    args["assets"].pop(1)
+    del args["inputs"]["patch"]
+    newer = build.provision_local_assets(**args)
+    assert overlay.path.read_bytes() == b"# example"
+    assert len(list(store.iterdir())) == 2
+    (newer[0].path / "weights/part").write_bytes(b"bad")
+    with pytest.raises(ValueError, match="bytes mismatch"):
+        build.provision_local_assets(**args)
+    assert (newer[0].path / "weights/part").read_bytes() == b"bad"
+    assert (model.path / "weights/part").read_bytes() == b"abc"
+
+
+@pytest.mark.parametrize("fault", [
+    "missing", "extra", "duplicate", "digest", "kind", "canonical", "pins", "recipe",
+    "upstream", "absent", "surplus", "length", "hash", "hardlink", "agent_root", "profiles_root",
+])
+def test_local_assets_fail_closed(local_assets, fault):
+    args = local_assets
+    assets, inputs = args["assets"], args["inputs"]
+    packed = inputs["packed"]
+    part = inputs["model"].source / "weights/part"
+    if fault == "missing":
+        del inputs["patch"]
+    elif fault == "extra":
+        inputs["other"] = packed
+    elif fault == "duplicate":
+        assets.append(assets[0])
+    elif fault == "digest":
+        assets[0]["manifest_sha256"] = assets[1]["manifest_sha256"]
+    elif fault == "kind":
+        assets[1]["kind"] = "config"
+    elif fault == "canonical":
+        inputs["packed"] = replace(packed, manifest=packed.manifest + b"\n")
+    elif fault == "pins":
+        packed.sources.clear()
+    elif fault == "recipe":
+        inputs["packed"] = replace(packed, recipe=None)
+    elif fault == "upstream":
+        args["upstream"] = ("fixture", "c" * 40)
+    elif fault == "absent":
+        part.unlink()
+    elif fault == "surplus":
+        part.with_name("extra").touch()
+    elif fault == "length":
+        part.write_bytes(b"ab")
+    elif fault == "hash":
+        part.write_bytes(b"xyz")
+    elif fault == "hardlink":
+        (args["agent_root"] / "alias").hardlink_to(part)
+    else:
+        args["store"] = args[fault]
+    with pytest.raises(ValueError):
+        build.provision_local_assets(**args)
+    assert not list(args["store"].iterdir())
+
+
+@pytest.mark.parametrize("fault", ["interrupt", "staged", "swap"])
+def test_local_assets_never_publish_partial_or_substituted_bytes(local_assets, monkeypatch, fault):
+    part = local_assets["inputs"]["model"].source / "weights/part"
+    verify = build._verify_generation
+
+    def inject(root, files):
+        if fault == "interrupt":
+            raise InterruptedError
+        if fault == "swap":
+            part.rename(part.with_name("old"))
+            part.write_bytes(b"abc")
+            part.with_name("old").unlink()
+        else:
+            (root / "mounts/patch").write_bytes(b"corrupt!!")
+        verify(root, files)
+
+    monkeypatch.setattr(build, "_verify_generation", inject)
+    with pytest.raises(InterruptedError if fault == "interrupt" else ValueError):
+        build.provision_local_assets(**local_assets)
+    assert not list(local_assets["store"].iterdir())
+    assert part.read_bytes() == b"abc"
+
+
+def test_local_assets_reject_directory_link_and_preserve_target(local_assets):
+    weights = local_assets["inputs"]["model"].source / "weights"
+    outside = local_assets["profiles_root"] / "outside"
+    weights.rename(outside)
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(weights))
+    else:
+        weights.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="unsafe asset node"):
+        build.provision_local_assets(**local_assets)
+    assert (outside / "part").read_bytes() == b"abc"
+    assert not list(local_assets["store"].iterdir())
+
+
+def test_local_assets_cannot_replace_empty_competing_generation(local_assets, monkeypatch):
+    publish = build._publish
+
+    def compete(stage, final):
+        final.mkdir()
+        publish(stage, final)
+
+    monkeypatch.setattr(build, "_publish", compete)
+    with pytest.raises(ValueError, match="membership mismatch"):
+        build.provision_local_assets(**local_assets)
+    winner, = local_assets["store"].iterdir()
+    assert not list(winner.iterdir())
