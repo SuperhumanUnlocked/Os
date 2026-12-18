@@ -7,6 +7,7 @@ from os_organism.EC.device_agents.app.platform.linux import service_manager
 from os_organism.EC.device_agents.app.platform.linux.container_inspector import (
     DockerInspector,
     container_running,
+    observe_heavy,
 )
 
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
@@ -64,6 +65,51 @@ def _runner_for(mapping):
     def _run(cmd, **kwargs):
         return mapping["image" if cmd[1] == "image" else "inspect"]
     return _run
+
+
+def test_heavy_local_vacancy_and_refusals():
+    identity = b"a" * 64
+    other = b"b" * 64
+    unit = b"LoadState=not-found\nActiveState=inactive\nSubState=dead\n"
+    exited = identity + b"|exited\n"
+    stopped = identity + b"|exited|false|false|false|no|runc|false|exposed|labels++\n"
+
+    def survey(*answers):
+        commands = []
+
+        def respond(argv, *, timeout):
+            commands.append(argv)
+            answer = answers[len(commands) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            if isinstance(answer, subprocess.CompletedProcess):
+                return answer
+            return _cp(stdout=answer, stderr=b"")
+
+        result = observe_heavy(runner=respond)
+        return result, len(commands)
+
+    assert survey(b"", unit, b"pid\n", b"") == ((False, False, False), 4)
+    assert survey(exited, stopped, unit, b"pid\n", exited) == ((False, False, False), 5)
+    restartable = stopped.replace(b"|no|", b"|unless-stopped|")
+    assert survey(exited, restartable, unit, b"pid\n", exited) == ((False, False, True), 5)
+    for row in (b"paused|true|true|false", b"restarting|true|false|true"):
+        listed = identity + b"|" + row.split(b"|")[0] + b"\n"
+        busy = restartable.replace(b"exited|false|false|false", row)
+        assert survey(listed, busy, unit, b"pid\n", listed) == ((True, False, True), 5)
+    for state in (b"paused", b"restarting"):
+        assert survey(identity + b"|" + state + b"\n", stopped.replace(b"exited", state)) == (None, 2)
+    too_many = b"".join(f"{index:064x}|running\n".encode() for index in range(129))
+    for invalid in (exited + exited, too_many, b"a" * 32769, b"short|running\n", TimeoutError(),
+                    _cp(1, b"", b""), _cp(0, b"", b"partial listing")):
+        assert survey(invalid) == (None, 1)
+    for incomplete in (b"", stopped + stopped, stopped.replace(identity, other), stopped[:-1]):
+        assert survey(exited, incomplete) == (None, 2)
+    assert survey(exited + other + b"|running\n", stopped) == (None, 2)
+    assert survey(b"", unit, b"pid\n", identity + b"|running\n") == (None, 4)
+    assert survey(b"", unit.replace(b"inactive", b"active")) == (None, 2)
+    assert survey(b"", unit, b"pid\n4312\n") == (None, 3)
+    assert survey(b"", unit, b"") == (None, 3)
 
 
 def test_inspect_running_container():

@@ -19,6 +19,7 @@ import yaml
 from os_organism.EC.device_agents.app import __version__
 from os_organism.EC.device_agents.app.core import profile_inventory, spec_loader
 from os_organism.EC.device_agents.app.core import resolver as hs
+from os_organism.EC.device_agents.app.platform.linux import container_inspector
 from os_organism.EC.device_agents.deploy import build, ops
 from os_organism.EC.device_agents.deploy.__main__ import main as deploy_main
 from os_organism.EC.device_agents.deploy.manifests import (
@@ -1268,6 +1269,78 @@ def _protected(launch):
     yield hs.Protection(launch, launch.image, "verified", "verified")
 
 
+@pytest.mark.parametrize("namespace", ["productive", "trial"])
+def test_heavy_fresh_local_survey(heavy, monkeypatch, namespace):
+    slot, trial_start, productive = heavy
+    start = trial_start if namespace == "trial" else productive
+    dispatched = []
+    calls = []
+    pending = slot.root / ".pending"
+    identity = "3" * 64
+    listing = f"{identity}|running\n"
+    service = f"{identity}|running|true|false|false|always|runc|false|isolated|labels\n"
+    inactive = "LoadState=loaded\nActiveState=inactive\nSubState=dead\n"
+
+    def probe(argv, *, timeout):
+        calls.append(argv)
+        assert 0 < timeout <= 8
+        if argv[0] == "docker":
+            assert argv[1:3] == ["--host", "unix:///var/run/docker.sock"]
+            if argv[3] == "ps":
+                assert "--all" in argv and "--no-trunc" in argv
+                text = listing
+            else:
+                assert argv[3] == "inspect" and argv[-1] == identity
+                template = argv[argv.index("--format") + 1]
+                assert "DeviceRequests" in template and "RestartPolicy" in template
+                assert "gepetto.profile_id" in template and ".Env" not in template
+                text = inspected
+        elif argv[0] == "systemctl":
+            text = inactive
+        else:
+            assert argv[0] == "nvidia-smi"
+            text = "pid\n"
+        return subprocess.CompletedProcess(argv, 0, text.encode(), b"")
+
+    monkeypatch.setattr(container_inspector, "_survey_run", probe)
+    monkeypatch.setattr(hs, "_authorize", lambda launch: launch)
+    monkeypatch.setattr(hs, "_protect", _protected)
+    monkeypatch.setattr(hs, "_run", dispatched.append)
+
+    # A productive or Trial label, an unowned GPU request, or a missing
+    # inspection must each prevent reservation as well as dispatch.
+    for inspected, count in ((service.replace("labels", "labels++"), 5),
+                             (service.replace("isolated", "exposed"), 5), ("", 2)):
+        calls.clear()
+        with pytest.raises(PermissionError, match="occupied"):
+            hs.start_heavy(slot, start)
+        assert not dispatched and not pending.exists() and len(calls) == count
+
+    listing = f"{identity}|exited\n"
+    inspected = service.replace("running|true", "exited|false").replace("isolated", "exposed")
+    calls.clear()
+    with pytest.raises(PermissionError, match="occupied"):
+        hs.start_heavy(slot, start)
+    assert len(calls) == 5 and not dispatched and not pending.exists()
+
+    listing = f"{identity}|running\n" if namespace == "productive" else ""
+    inspected = service
+    calls.clear()
+    hs.start_heavy(slot, start)
+    assert len(calls) == (5 if listing else 4) and len(dispatched) == 1
+    token = pending.read_text()
+    assert dispatched[0].challenge == token and dispatched[0].device == slot.device
+    listing = ""
+    calls.clear()
+    with pytest.raises(PermissionError, match="unresolved"):
+        hs.start_heavy(slot, productive if namespace == "trial" else trial_start)
+    assert len(calls) == 4 and len(dispatched) == 1 and pending.read_text() == token
+    calls.clear()
+    with pytest.raises(PermissionError, match="unresolved"):
+        slot.clear(slot.summary())
+    assert len(calls) == 4 and pending.read_text() == token
+
+
 def test_heavy_exact_authority_and_resolution(heavy, monkeypatch):
     slot, candidate, productive = heavy
     effects = []
@@ -1278,6 +1351,7 @@ def test_heavy_exact_authority_and_resolution(heavy, monkeypatch):
     with pytest.raises(PermissionError, match="protection"):
         hs.start_heavy(slot, productive)
     monkeypatch.setattr(hs, "_protect", _protected)
+    monkeypatch.setattr(container_inspector, "_survey_run", lambda *args, **kwargs: None)
     with pytest.raises(PermissionError, match="occupied"):
         hs.start_heavy(slot, candidate)
     monkeypatch.setattr(profile_inventory, "_observe_device", _free)

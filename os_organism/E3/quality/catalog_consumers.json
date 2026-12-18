@@ -4651,11 +4651,13 @@
     "os_organism/EC/device_agents/app/api/failure.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
+    "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/core/resolver.py",
     "os_organism/EC/device_agents/app/main.py"
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_classifier.py",
     "os_organism/EC/device_agents/tests/test_platform_linux.py",
     "os_organism/EC/device_agents/tests/test_report_failure_route.py",
@@ -4669,11 +4671,13 @@
     "os_organism/EC/device_agents/app/api/failure.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
+    "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/core/resolver.py",
     "os_organism/EC/device_agents/app/main.py"
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_classifier.py",
     "os_organism/EC/device_agents/tests/test_platform_linux.py",
     "os_organism/EC/device_agents/tests/test_report_failure_route.py",
@@ -4687,10 +4691,12 @@
     "os_organism/EC/device_agents/app/api/failure.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
+    "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/core/resolver.py"
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_classifier.py",
     "os_organism/EC/device_agents/tests/test_platform_linux.py",
     "os_organism/EC/device_agents/tests/test_report_failure_route.py",

@@ -462,8 +462,14 @@ class _Occupancy:
 
 
 def _observe_device(survey: _Survey) -> _Occupancy | None:
-    """Independent, fresh, Device-wide observation including outstanding effects."""
-    return None
+    """The approved local Device and lock own this one synchronous reading."""
+    from ..platform.linux.container_inspector import observe_heavy
+
+    flags = observe_heavy()
+    if flags is None:
+        return None
+    # Physical absence says nothing about a dispatch still in flight.
+    return _Occupancy(survey, True, *flags, settled=None)
 
 
 class TrialSlot:
