@@ -10655,6 +10655,7 @@
     "os_organism/EC/bootstrap/tests/support.py"
    ],
    "tests": [
+    "os_organism/E3/devtools/tests/test_release_activate.py",
     "os_organism/EC/bootstrap/tests/test_config_snapshot.py",
     "os_organism/EC/bootstrap/tests/test_preflight.py",
     "os_organism/EC/file_service/tests/test_mcp_http_config.py",
@@ -10692,6 +10693,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/E3/devtools/tests/test_release_activate.py",
     "os_organism/EC/bootstrap/tests/test_config_snapshot.py",
     "os_organism/EC/bootstrap/tests/test_preflight.py",
     "os_organism/EC/file_service/tests/test_mcp_http_config.py",

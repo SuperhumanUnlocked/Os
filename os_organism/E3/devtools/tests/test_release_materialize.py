@@ -36,7 +36,7 @@ from pathlib import Path
 
 import pytest
 
-from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixture
+from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixtures
     ASSESSMENT,
     CADDY_VERSION,
     EXE_SHA,
@@ -59,6 +59,7 @@ from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - aut
     expected_assessment_venv_paths,
     expected_tree_listing,
     expected_venv_listing,
+    isolated_instance_roots,
     materialize,
     observer_stand_in,
     operator_sid,

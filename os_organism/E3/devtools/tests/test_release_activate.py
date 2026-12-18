@@ -41,13 +41,15 @@ from pathlib import Path
 
 import pytest
 
-from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixture
+from os_organism.config.env_registry import DIRECT_ENV_REGISTRY, EnvReason
+from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixtures
     ASSESSMENT,
     CAPABILITY_FILE,
     EXIT_FAILED,
     EXIT_OK,
     EXIT_REFUSED,
     GIT,
+    INSTANCE_ROOT_VARIABLES,
     NO_WINDOW,
     OBSERVER_LANE_COMMAND,
     OBSERVER_PROBE_ANSWER,
@@ -69,6 +71,7 @@ from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - aut
     expected_tree_listing,
     expected_venv_listing,
     git,
+    isolated_instance_roots,
     materialize,
     operator_sid,
     production_target_root,
@@ -80,6 +83,7 @@ from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - aut
     unseal_scratch_releases,
     v1_wrapper_files,
     venv_home,
+    without_instance_roots,
     write,
 )
 from os_organism.persistence import state_root as sr
@@ -272,7 +276,7 @@ def quiet_state(store, tmp_path_factory) -> Path:
     base = tmp_path_factory.mktemp("quiet-state")
     state = base / "state"
     write(base / "instance" / "runtime.local.json", json.dumps({"paths": {"data_dir": state.as_posix()}}))
-    env = {key: value for key, value in os.environ.items() if key != "OS_ORGANISM_ROOT"}
+    env = without_instance_roots(os.environ)
     env["OS_ORGANISM_INSTANCE_DIR"] = str(base / "instance")
     for name in _DB_NAMES:
         subprocess.run([sys.executable, "-I", "-B", "-c", _PERSISTENCE_CLI, str(store / "r1"), "migrate", "up", "--db", name],
@@ -654,7 +658,7 @@ def _identity_line(prod: Prod, code_root: Path, cwd: Path) -> str:
     instance. The interpreter is this suite's: the fixture's uv project is
     dependency-free and offline, and `config` needs PyYAML and pydantic --
     what runs is the release's code, never this worktree's."""
-    env = {key: value for key, value in os.environ.items()
+    env = {key: value for key, value in without_instance_roots(os.environ).items()
            if not key.startswith("OS_ORGANISM_") and key not in ("PYTHONPATH", "VIRTUAL_ENV", "PYTHONHOME")}
     env |= {"PYTHONPATH": str(code_root), "OS_ORGANISM_ROOT": str(code_root / "os_organism"),
             "OS_ORGANISM_INSTANCE_DIR": str(prod.root / "instance"), "PYTHONDONTWRITEBYTECODE": "1"}
@@ -740,9 +744,8 @@ def _forward(prod: Prod, line: str, cwd: Path, *, timeout: int = 120, answers: s
     `answers` is the operator's typed input, end of input after it."""
     # The forwarder's own variables are not inherited: what the child sees of
     # them is what the forwarder set (or failed to clear).
-    child = {key: value for key, value in os.environ.items()
-             if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH",
-                            "OS_ORGANISM_INSTANCE_DIR", "OS_FORWARD_ARGS")}
+    child = {key: value for key, value in without_instance_roots(os.environ).items()
+             if key not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPATH", "OS_FORWARD_ARGS")}
     return subprocess.run(f'cmd.exe /d /s /c ""{prod.root / forwarder}" {line}"',
                           cwd=cwd, env=child | env, input=answers, capture_output=True, text=True,
                           creationflags=NO_WINDOW, timeout=timeout)
@@ -1355,9 +1358,8 @@ class TestActivationCycle:
         prod.link("current", "r1")
         shutil.copyfile(store.parent / forwarder, prod.root / forwarder)
         report = tmp_path / "report.json"
-        env = {key: value for key, value in os.environ.items()
-               if key not in ("PYTHONDONTWRITEBYTECODE", "GEPETTO_INSTANCE_DIR", "PYTHONPATH",
-                              "OS_ORGANISM_INSTANCE_DIR", "OS_ENTRY_NAME")}
+        env = {key: value for key, value in without_instance_roots(os.environ).items()
+               if key not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPATH", "OS_ENTRY_NAME")}
         env |= {"OS_ORGANISM_FIXTURE_REPORT": str(report), "OS_ORGANISM_FIXTURE_EXIT": str(code)}
         # /s: cmd strips exactly the outer pair of quotes, whatever the line holds.
         result = subprocess.run(f'cmd.exe /d /s /c ""{prod.root / forwarder}" {line}"',
@@ -1389,8 +1391,8 @@ class TestActivationCycle:
         prod.link("current", "r1")
         shutil.copyfile(store.parent / forwarder, prod.root / forwarder)
         payload = '{"jsonrpc": "2.0", "id": 1, "result": {}}\n'
-        env = os.environ | {"OS_ORGANISM_FIXTURE_REPORT": str(tmp_path / "r.json"),
-                            "OS_ORGANISM_FIXTURE_STDOUT": payload}
+        env = without_instance_roots(os.environ) | {"OS_ORGANISM_FIXTURE_REPORT": str(tmp_path / "r.json"),
+                                                    "OS_ORGANISM_FIXTURE_STDOUT": payload}
         result = subprocess.run(["cmd.exe", "/c", str(prod.root / forwarder), "mcp"],
                                 cwd=tmp_path, env=env, capture_output=True, creationflags=NO_WINDOW)
         assert result.returncode == 0
@@ -5284,7 +5286,7 @@ class TestGenerationRulesContract:
         ps = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
                             text=True, timeout=120, creationflags=NO_WINDOW)
         assert ps.returncode == 0, ps.stderr
-        env = {key: value for key, value in os.environ.items() if key != "OS_ORGANISM_ROOT"}
+        env = without_instance_roots(os.environ)
         env["OS_ORGANISM_INSTANCE_DIR"] = str(prod / "instance")
         py = subprocess.run([sys.executable, "-I", "-B", "-c", _PYTHON_GENERATION_RULES, str(REPO_ROOT), str(prod),
                              ",".join(ids)], env=env, capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
@@ -7124,3 +7126,144 @@ class TestProductionAdoption:
         record.write_bytes(kept)
         result = _handover_tool(prod, tmp_path / "kept", "", "-Verify")
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
+
+
+# A release test module of its own, run in a child pytest whose environment
+# carries the decoys: a module-scoped builder (set-up and teardown) and a test,
+# each recording what this process, an implicitly inheriting child, a
+# `child_env` child and a release tool started by `run_script` see of the
+# instance/root variables, and what reaches them when a caller sets them.
+_ISOLATION_PROBE = r'''
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - autouse fixture
+    NO_WINDOW, child_env, isolated_instance_roots, run_script,
+)
+
+NAMES = json.loads(os.environ["OS_ORGANISM_FIXTURE_NAMES"])
+MARKER = os.environ["OS_ORGANISM_FIXTURE_MARKER"][::-1]  # reversed: its own variable never matches
+# Each name's value, plus every variable whose value holds the decoy marker.
+DUMP = ("import json, os, sys; names, marker = json.loads(sys.argv[1]), sys.argv[2]; "
+        "print(json.dumps({'names': {n: os.environ.get(n) for n in names}, "
+        "'marked': sorted(k for k, v in os.environ.items() if marker in v)}))")
+TOOL = ("$names = $args[0] | ConvertFrom-Json; $marker = $args[1]; $o = [ordered]@{}; "
+        "foreach ($n in $names) { $o[$n] = [Environment]::GetEnvironmentVariable($n) }; "
+        "$m = @(Get-ChildItem Env: | Where-Object { $_.Value.Contains($marker) } | ForEach-Object Name | Sort-Object); "
+        "[ordered]@{ names = $o; marked = $m } | ConvertTo-Json -Compress")
+
+
+def _python(env=None):
+    out = subprocess.run([sys.executable, "-c", DUMP, json.dumps(NAMES), MARKER], env=env,
+                         capture_output=True, text=True, check=True, creationflags=NO_WINDOW)
+    return json.loads(out.stdout)
+
+
+def _tool(temp, **env):
+    script = temp / "seen.ps1"
+    script.write_text(TOOL, encoding="utf-8")
+    result = run_script(script, temp, json.dumps(NAMES), MARKER, **env)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def _here():
+    return {"names": {n: os.environ.get(n) for n in NAMES},
+            "marked": sorted(k for k, v in os.environ.items() if MARKER in v)}
+
+
+def observe(stage, temp):
+    temp.mkdir(parents=True, exist_ok=True)
+    explicit = {name: "explicit:" + name for name in NAMES}
+    seen = {
+        "in_process": _here(),
+        "implicit": _python(),
+        "child_env": _python(child_env(temp)),
+        "release_tool": _tool(temp),
+        "child_env_explicit": _python(child_env(temp, **explicit)),
+        "release_tool_explicit": _tool(temp, **explicit),
+    }
+    with open(os.environ["OS_ORGANISM_FIXTURE_REPORT"], "a", encoding="utf-8") as report:
+        report.write(json.dumps({"stage": stage, "seen": seen}) + "\n")
+
+
+@pytest.fixture(scope="module")
+def builder(tmp_path_factory):
+    observe("builder_setup", tmp_path_factory.mktemp("setup"))
+    yield
+    observe("builder_teardown", tmp_path_factory.mktemp("teardown"))
+
+
+def test_case(builder, tmp_path):
+    observe("test", tmp_path)
+'''
+
+
+@pytest.mark.os_organism_proof("dev.release_tooling.oracle.integrity")
+class TestAmbientInstanceIsolation:
+    """AC8 (BL-206 AP-A5): a release test started from a shell whose
+    instance/root variables point at an installation never hands them to the
+    code it runs. Inherited, they bind every child -- the release tools, the
+    migrations of a builder, the release's own Python -- to that
+    installation's configuration and state instead of the scratch ProdRoot."""
+
+    def test_the_name_list_holds_every_loader_location_and_its_legacy_spelling(self):
+        """The literal list (PL ruling E43) is what the isolation removes: a
+        location the loader resolves but the list lacks would reach every child."""
+        loader = {name for (_path, name), reason in DIRECT_ENV_REGISTRY.items()
+                  if reason is EnvReason.SOURCE_OVERRIDE}
+        assert loader, "the registry names the loader's location variables"
+        assert loader <= set(INSTANCE_ROOT_VARIABLES), sorted(loader - set(INSTANCE_ROOT_VARIABLES))
+        assert "GEPETTO_ROOT" in INSTANCE_ROOT_VARIABLES
+        assert "GEPETTO_INSTANCE_DIR" in INSTANCE_ROOT_VARIABLES
+
+    #: The oracle's own spelling of the four, independent of the list under test.
+    AMBIENT = ("OS_ORGANISM_ROOT", "OS_ORGANISM_INSTANCE_DIR", "GEPETTO_ROOT", "GEPETTO_INSTANCE_DIR")
+
+    def test_a_release_test_started_with_ambient_roots_hands_none_of_them_on(self, tmp_path):
+        marker = "decoy-installation-bl206-a5"
+        decoy = tmp_path / marker
+        write(decoy / "config" / "runtime.json", json.dumps({"decoy": "BL-206 AP-A5"}))
+        write(decoy / "instance" / "runtime.local.json", json.dumps({"decoy": "BL-206 AP-A5"}))
+        before = tree_state(decoy)
+        decoys = {name: str(decoy / ("instance" if name.endswith("INSTANCE_DIR") else "") / name.lower())
+                  for name in self.AMBIENT}
+        probe = tmp_path / "probe" / "test_isolation_probe.py"
+        write(probe, _ISOLATION_PROBE)
+        write(tmp_path / "probe" / "pytest.ini", "[pytest]\n")
+        report = tmp_path / "seen.jsonl"
+        # The decoys exist only in this child's environment, as in a shell
+        # that sets them; no pytest option or plugin of this run is inherited.
+        env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PYTEST_")}
+        env |= decoys | {"PYTHONPATH": str(REPO_ROOT), "PYTHONDONTWRITEBYTECODE": "1",
+                         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "OS_ORGANISM_FIXTURE_REPORT": str(report),
+                         "OS_ORGANISM_FIXTURE_NAMES": json.dumps(self.AMBIENT), "OS_ORGANISM_FIXTURE_MARKER": marker[::-1]}
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "pytest", str(probe), "-q", "-p", "no:cacheprovider",
+             "-c", str(tmp_path / "probe" / "pytest.ini"), "--rootdir", str(tmp_path / "probe"),
+             "--basetemp", str(tmp_path / "probe-temp")],
+            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        rows = [json.loads(line) for line in report.read_text(encoding="utf-8").splitlines()]
+        assert [row["stage"] for row in rows] == ["builder_setup", "test", "builder_teardown"]
+        assert all(len(row["seen"]) == 6 for row in rows)
+        leaked, lost = {}, {}
+        for row in rows:
+            for context, seen in row["seen"].items():
+                where = f"{row['stage']}/{context}"
+                if seen["marked"]:
+                    leaked[where + "/<marker>"] = seen["marked"]
+                for name in self.AMBIENT:
+                    if context.endswith("_explicit"):
+                        if seen["names"][name] != "explicit:" + name:
+                            lost[f"{where}/{name}"] = seen["names"][name]
+                    elif seen["names"][name] is not None:
+                        leaked[f"{where}/{name}"] = "decoy" if seen["names"][name] == decoys[name] else "other"
+        assert leaked == {}, f"inherited instance/root values reached the release test or its children: {leaked}"
+        assert lost == {}, f"values the caller set explicitly did not arrive: {lost}"
+        assert tree_state(decoy) == before
