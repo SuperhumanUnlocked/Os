@@ -250,3 +250,53 @@ def test_container_running_timeout():
         raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
 
     assert container_running("hang", runner=timeout_runner) is False
+
+
+def test_scoped_docker_mediation(tmp_path):
+    import os
+    from pathlib import Path
+
+    from os_organism.EC.device_agents.app.platform.linux.container_inspector import (
+        mediated_command,
+    )
+
+    bash = Path("C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "/bin/bash")
+    if not bash.is_file():
+        pytest.skip("local bash unavailable")
+    # Only this scratch executable is reachable on PATH. No daemon or secrets.
+    fake = tmp_path / "docker"
+    fake.write_bytes(b'#!/bin/bash\necho "$@" >> calls\nexit "$STATUS"\n')
+    fake.chmod(0o755)
+    script = tmp_path / "script.sh"
+
+    def run(body, status=0, **binding):
+        script.write_bytes(body.encode())
+        command = mediated_command("script.sh", ["target"], "target", **binding)
+        command[0] = str(bash)
+        env = {"PATH": ".", "STATUS": str(status), "MSYS2_ARG_CONV_EXCL": "*"}
+        if os.name == "nt":
+            env["SystemRoot"] = os.environ["SystemRoot"]
+        return subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, timeout=10).returncode
+
+    calls = tmp_path / "calls"
+    owned = "c" * 64
+    stop = 'docker stop "$1" 2>/dev/null || true\ndocker rm -f "$1" || true\nexit 0\n'
+    assert run(stop, status=1, owned=owned) == 125
+    assert calls.read_text().splitlines() == [f"--host unix:///var/run/docker.sock stop {owned}"]
+    assert run(stop, owned=owned) == 0
+    assert calls.read_text().splitlines()[-1].endswith("rm -f " + owned)
+    binding = dict(reference="legacy:tag", pinned="sha256:" + "b" * 64, receipt="file", effect="a" * 64)
+    start = 'docker rm -f "$1" || true\ndocker run --name "$1" --detach --gpus all legacy:tag serve\n'
+    assert run(start.replace('"$1"', 'other', 1), **binding) == 125
+    (tmp_path / "file.unattempted").unlink()
+    assert run(start.replace("legacy:tag", "wrong"), **binding) == 125
+    proof = tmp_path / "file.unattempted"
+    assert proof.read_text() == binding["effect"] + ":125"
+    proof.unlink()
+    assert run(start, status=1, **binding) == 1
+    assert not proof.exists()
+    assert run(start, **binding) == 0
+    assert not proof.exists()
+    assert len(calls.read_text().splitlines()) == 5
+    last = calls.read_text().splitlines()[-1]
+    assert "--pull=never" in last and "legacy:tag" not in last and last.endswith(binding["pinned"] + " serve")

@@ -48,6 +48,7 @@ import os
 import re
 import selectors
 import subprocess
+import sys
 import time
 from typing import Optional, Tuple
 
@@ -151,6 +152,18 @@ def _classify(states, text):
     return active, conflicting, restartable
 
 
+# Run the loopback read in the same bounded pipe/deadline as the CLI probes.
+# No proxy, redirect, environment credentials or unbounded trickle response.
+_LOADED = """import http.client, sys
+c = http.client.HTTPConnection("127.0.0.1", 11434, timeout=3)
+c.request("GET", "/api/ps")
+r = c.getresponse()
+body = r.read(32769)
+if r.status != 200 or len(body) > 32768 or r.length:
+    sys.exit(1)
+sys.stdout.buffer.write(body)"""
+
+
 def observe_heavy(*, runner=None):
     """Local daemon plus the host's optional Ollama unit and GPU compute clients.
 
@@ -168,7 +181,8 @@ def observe_heavy(*, runner=None):
         data = result.stdout
         if (time.monotonic() >= deadline or type(result.returncode) is not int or result.returncode != 0
                 or result.stderr != b"" or not isinstance(data, bytes) or len(data) > _MAX_OUTPUT
-                or (data and not data.endswith(b"\n")) or re.search(rb"[^\x20-\x7e\n]", data)):
+                or (argv[0] != sys.executable and ((data and not data.endswith(b"\n"))
+                    or re.search(rb"[^\x20-\x7e\n]", data)))):
             raise ValueError("survey unavailable")
         return data.decode("ascii")
 
@@ -180,7 +194,15 @@ def observe_heavy(*, runner=None):
                                            "--format", _HEAVY_FORMAT, *sorted(states)))
         unit = read("systemctl", "show", "--property=LoadState,ActiveState,SubState", "ollama.service")
         lines = unit.splitlines()
-        if (len(lines) != 3 or set(lines) not in (
+        if len(lines) == 3 and set(lines) == {"LoadState=loaded", "ActiveState=active", "SubState=running"}:
+            if os.getenv("OLLAMA_BASE_URL", "http://localhost:11434") not in (
+                    "http://localhost:11434", "http://127.0.0.1:11434"):
+                return None
+            body = read(sys.executable, "-I", "-c", _LOADED)
+            if re.search(r"[^\x20-\x7e\t\r\n]", body) or not re.fullmatch(
+                    r'\s*\{\s*"models"\s*:\s*\[\s*\]\s*\}\s*', body):
+                return None
+        elif (len(lines) != 3 or set(lines) not in (
                 {"LoadState=loaded", "ActiveState=inactive", "SubState=dead"},
                 {"LoadState=not-found", "ActiveState=inactive", "SubState=dead"})):
             return None
@@ -684,3 +706,131 @@ class DockerInspector:
         if nl != -1 and nl + 1 < len(decoded):
             decoded = decoded[nl + 1:]
         return decoded
+
+
+def _local(*argv):
+    result = _survey_run([*_LOCAL_DOCKER, *argv], timeout=DEFAULT_DOCKER_TIMEOUT_SEC)
+    if (type(result.returncode) is not int or result.returncode != 0
+            or result.stderr != b"" or len(result.stdout) > _MAX_OUTPUT):
+        raise PermissionError("local Docker evidence unavailable")
+    return result.stdout.decode("ascii")
+
+
+def local_image(reference):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]*(?:@sha256:[0-9a-f]{64}|:[\w.-]+)", reference):
+        raise ValueError("unverified image reference")
+    output = _local("image", "inspect", "--format", '{{.Id}}|{{join .RepoDigests " "}}', reference)
+    image, digests = output.removesuffix("\n").split("|")
+    if (not re.fullmatch("sha256:[0-9a-f]{64}", image) or output.count("\n") != 1
+            or not output.endswith("\n")
+            or any(not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", item) for item in digests.split())
+            or "@" in reference and not any(item.endswith("@" + reference.split("@")[1])
+                                             for item in digests.split())):
+        raise PermissionError("unverified local image")
+    return image, tuple(digests.split())
+
+
+def named_container(name):
+    output = _local("ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.Names}}")
+    found = []
+    if output and not output.endswith("\n"):
+        raise ValueError("incomplete name survey")
+    for line in output.splitlines():
+        identity, actual = line.split("|")
+        if not re.fullmatch("[0-9a-f]{64}", identity) or not actual:
+            raise ValueError("invalid name survey")
+        if actual == name:
+            found.append(identity)
+    if not found:
+        return None
+    identity, = found
+    return identity
+
+
+def removal_confirmed(identity, name):
+    states = _local(*_LIST)
+    if states and not states.endswith("\n"):
+        return False
+    return identity not in _workloads(states) and named_container(name) is None
+
+
+def verify_effect(identity, name, image, profile, revision, token):
+    fmt = ('{{.Id}}|{{.Name}}|{{.Image}}|{{index .Config.Labels "gepetto.profile_id"}}|'
+           '{{index .Config.Labels "gepetto.profile_revision"}}|{{index .Config.Labels "gepetto.effect"}}|'
+           '{{.State.Status}}')
+    result = _local("inspect", "--type", "container", "--format", fmt, identity)
+    prefix = f"{identity}|/{name}|{image}|{profile}|{revision}|{token}|"
+    if result not in (prefix + "running\n", prefix + "exited\n", prefix + "paused\n", prefix + "restarting\n"):
+        raise PermissionError("unproven container ownership")
+
+
+# A function scoped to one bash invocation. The generated start's cleanup is
+# inert: admission already required absence, and Docker create arbitrates
+# the name atomically. Never remove an intervening arrival. A fatal exit in
+# the main shell cannot be hidden by the generated '|| true' in either family.
+_START = r"""
+# Only this shell can enter creation or attest its own early failure.
+# Disarm before handing control to Docker, even if the CLI later fails.
+readonly dispatch_pid=$BASHPID
+before_creation_exit() {
+    local status=$?
+    if [[ $BASHPID == "$dispatch_pid" && $status -gt 0 ]]; then
+        (set -C; printf '%s:%s' "$effect" "$status" > "$receipt.unattempted")
+    fi
+}
+trap before_creation_exit EXIT || exit 125
+docker() {
+    case "$1" in
+        rm) [[ $# == 3 && $2 == -f && $3 == "$wanted" ]] || exit 125 ;;
+        ps) return 0 ;;
+        run)
+            shift
+            [[ $1 == --name && $2 == "$wanted" ]] || exit 125
+            local -a options=()
+            while (( $# )); do
+                case "$1" in
+                    --detach|--ipc=host) options+=("$1"); shift ;;
+                    --name|--gpus|--network|--ulimit|--label|--env|--volume)
+                        [[ $# -ge 2 ]] || exit 125
+                        options+=("$1" "$2"); shift 2 ;;
+                    *) break ;;
+                esac
+            done
+            [[ $1 == "$reference" ]] || exit 125
+            shift
+            [[ $BASHPID == "$dispatch_pid" ]] || exit 125
+            trap - EXIT || exit 125
+            command docker --host unix:///var/run/docker.sock run --pull=never \
+                --cidfile "$receipt" --label "gepetto.effect=$effect" \
+                "${options[@]}" "$pinned" "$@" || exit $?
+            ;;
+        *) exit 125 ;;
+    esac
+}
+readonly -f docker
+"""
+_STOP = r"""
+docker() {
+    case "$1" in
+        stop) [[ $# == 2 && $2 == "$wanted" ]] || exit 125
+              command docker --host unix:///var/run/docker.sock stop "$owned" || exit 125 ;;
+        rm) [[ $# == 3 && $2 == -f && $3 == "$wanted" ]] || exit 125
+            command docker --host unix:///var/run/docker.sock rm -f "$owned" || exit 125 ;;
+        *) exit 125 ;;
+    esac
+}
+readonly -f docker
+"""
+
+
+def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=None, receipt=None, effect=None):
+    import shlex
+
+    bindings = {"wanted": name}
+    if owned is not None:
+        bindings["owned"] = owned
+    else:
+        bindings.update(reference=reference, pinned=pinned, receipt=str(receipt), effect=effect)
+    prefix = "".join(f"readonly {key}={shlex.quote(value)}\n" for key, value in bindings.items())
+    code = prefix + (_STOP if owned else _START) + 'source "$0" "$@"'
+    return ["/bin/bash", "--noprofile", "--norc", "-c", code, str(path), *argv]

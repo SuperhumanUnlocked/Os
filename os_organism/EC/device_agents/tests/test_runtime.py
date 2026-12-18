@@ -21,14 +21,6 @@ client = TestClient(app)
 
 # === exec-script ===
 #
-# The route's ONE OS touchpoint is `runtime.SCRIPT_RUNNER`. Displacing it (the
-# same seam idiom as the docker probe) leaves script resolution, argv
-# construction, the thread offload and the response mapping running for real, so
-# these cases are route-level evidence on every platform rather than a POSIX
-# rehearsal. The real-execution case at the end keeps UNMOCKED execution covered
-# where a `#!` script is actually executable.
-
-
 class _RecordingRunner:
     """Stands in for `subprocess.run` at the route's process boundary.
 
@@ -88,7 +80,8 @@ def _install(bundle, name):
 def test_exec_script_production_runner_is_subprocess_run():
     """The seam's default is the real thing — injection is a test affordance,
     not a production indirection."""
-    assert runtime_api.SCRIPT_RUNNER is subprocess.run
+    assert runtime_api.SCRIPT_RUNNER is runtime_api.resolver.execute_installed
+    assert runtime_api.resolver._PROCESS is subprocess.run
 
 
 def test_exec_script_success(scripts_dir, monkeypatch):
@@ -251,7 +244,9 @@ def test_exec_script_executes_a_real_script_posix(scripts_dir):
     script.write_text('#!/bin/sh\necho "ran $1"\nprintf noise >&2\n')
     script.chmod(0o755)
 
-    resp = client.post("/runtime/exec-script", json={"script": "echo.sh", "argv": ["once"]})
+    assert client.post("/runtime/exec-script", json={"script": "echo.sh", "argv": ["once"]}).status_code == 409
+    with patch.object(runtime_api, "SCRIPT_RUNNER", subprocess.run):
+        resp = client.post("/runtime/exec-script", json={"script": "echo.sh", "argv": ["once"]})
 
     assert resp.status_code == 200
     data = resp.json()

@@ -1598,3 +1598,320 @@ def test_heavy_cancellation_blocks_slot_change_but_not_another_device(heavy, mon
         with pytest.raises(PermissionError, match="unresolved"):
             slot.clear(current)
     assert slot.clear(current).state == "EMPTY"
+
+
+@pytest.fixture
+def productive_install(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from os_organism.EC.device_agents.app.api import runtime
+    from os_organism.EC.device_agents.app.main import app
+
+    from ._release_fixture import generate_baseline_release
+
+    flat = tmp_path / "flat"
+    generate_baseline_release(flat, tmp_path / "stage")
+    tar = tmp_path / "full.tar.gz"
+    build.build_bundle("dgx_spark", tar, profiles_dir=flat, client_id=CLIENT_ID, today=FIXED_DAY)
+    unpacked = _extract(tar, tmp_path / "productive_install")
+    release, manifest = _load_manifests(unpacked)
+    agent, profiles = tmp_path / "agent", tmp_path / "profiles"
+    for base, identity in ((agent, release.release_id), (profiles, manifest.profile_bundle_id)):
+        target = base / "releases" / identity
+        target.parent.mkdir(parents=True)
+        (unpacked / base.name).rename(target)
+        if os.name == "nt":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(base / "current"))
+        else:
+            (base / "current").symlink_to(target, target_is_directory=True)
+    (agent / ".deploy.lock").touch()
+    (agent / "config").mkdir()
+    monkeypatch.setattr(profile_inventory, "_AGENT", agent)
+    monkeypatch.setattr(profile_inventory, "_PROFILES", profiles)
+    monkeypatch.setattr(profile_inventory.agent_info, "_RELEASE_MANIFEST",
+                        (agent / "current").resolve() / "release-manifest.json")
+    monkeypatch.setattr(spec_loader, "SPECS_DIR", profiles / "current" / "specs")
+    scripts = profiles / "current" / "scripts"
+    monkeypatch.setattr(runtime, "SCRIPTS_DIR", str(scripts))
+    monkeypatch.setenv("OS_ORGANISM_SPECS_DIR", str(spec_loader.SPECS_DIR))
+    monkeypatch.setenv("OS_ORGANISM_SCRIPTS_DIR", str(scripts))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    state = agent / "config" / "heavy"
+    image = "sha256:" + "c" * 64
+    cid = "d" * 64
+    calls = []
+    external = dict(cid="", models='{"models":[]}', timeout=False)
+
+    def probe(cmd, *, timeout):
+        if cmd[0] == "systemctl":
+            text = "LoadState=loaded\nActiveState=active\nSubState=running\n"
+        elif cmd[0] == sys.executable:
+            assert "/api/ps" in cmd[-1]
+            text = external["models"]
+        elif cmd[0] == "nvidia-smi":
+            text = "pid\n"
+        elif cmd[3] == "image":
+            ref = cmd[-1]
+            text = external.get("image", image) + "|" + external.get("repo", ref if "@" in ref else "") + "\n"
+        elif cmd[3] == "ps":
+            value = external.get("name", "") if ".Names" in cmd[-1] else "running"
+            text = external["cid"] + "|" + value + "\n" if external["cid"] else ""
+        else:
+            assert cmd[3] == "inspect" and cmd[-1] == cid
+            text = external["proof"]
+        return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
+
+    def process(cmd, **kwargs):
+        calls.append(cmd)
+        assert kwargs == dict(timeout=120, text=True, capture_output=True)
+        code, script = cmd[4], Path(cmd[5])
+        assert script.parent == scripts.resolve()
+        if script.name.endswith("_stop.sh"):
+            assert f"readonly owned={cid}\n" in code and 'stop "$owned" || exit' in code
+            external["cid"] = ""
+        else:
+            assert "--pull=never" in code and f"readonly pinned={image}\n" in code
+            assert cmd[6:] == external["argv"]
+            if external["timeout"]:
+                raise subprocess.TimeoutExpired(cmd, 120)
+            token = (state / ".pending").read_text()
+            assert f"readonly effect={token}\n" in code
+            (state / ".cid").write_text(cid)
+            external["cid"] = cid
+            external["proof"] = (f"{cid}|/{external['name']}|{image}|{external['profile']}|"
+                                 f"{external['revision']}|{token}|running\n")
+        return subprocess.CompletedProcess(cmd, 0, "ok", "")
+
+    monkeypatch.setattr(container_inspector, "_survey_run", probe)
+    monkeypatch.setattr(hs, "_PROCESS", process)
+    client = TestClient(app)
+
+    def post(script, argv):
+        return client.post("/runtime/exec-script", json=dict(script=script, argv=argv))
+
+    def select(entry):
+        spec = spec_loader.load_spec(entry.profile_id)
+        budget = spec["constraints"]["kv_cache_budget"]["base_range"]["min"]
+        result = hs._resolve_spec(hs.ResolveRequest(profile_id=entry.profile_id, overrides={"kv_cache_budget": budget}),
+                                  spec, inspect_runtime=False)
+        argv = result.effective_launch.exec.argv
+        name = spec["qualified"]["container_name"]
+        external.update(name=name, profile=entry.profile_id, revision=spec["metadata"]["profile_revision"], argv=argv)
+        return (entry.start_script, argv), (entry.stop_script, [name])
+
+    return manifest.entries, select, post, state, external, calls
+
+
+def test_installed_productive_lifecycle(productive_install, monkeypatch):
+    entries, select, post, state, external, calls = productive_install
+    assert len(entries) == 6
+    for index, entry in enumerate(entries):
+        start, stop = select(entry)
+        assert post(*start).json() == dict(returncode=0, stdout="ok", stderr="", timed_out=False)
+        assert post(*start).status_code == 409
+        assert post(*stop).json()["returncode"] == 0
+        assert not (state / ".pending").exists()
+        if index == 0:
+            _permit(monkeypatch)
+            slot = profile_inventory.TrialSlot("local", state, agent_root=profile_inventory._AGENT / "releases",
+                                               profiles_root=profile_inventory._PROFILES)
+            assert slot.initialize().state == "EMPTY"
+        assert post(*start).json()["returncode"] == 0
+        assert post(*stop).json()["returncode"] == 0
+    assert len(calls) == 24
+
+
+def test_installed_precreation_retry(productive_install, monkeypatch, tmp_path):
+    entries, select, post, state, external, calls = productive_install
+    start, stop = select(next(e for e in entries if e.config is None))
+    bash = Path("C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "/bin/bash")
+    if not bash.is_file():
+        pytest.skip("local bash unavailable")
+    runner = hs._PROCESS
+    fake = tmp_path / "docker"
+    fake.write_bytes(b'#!/bin/bash\nprintf "%s\\n" "$3" >> operations\n')
+    fake.chmod(0o755)
+    env = {"HOME": tmp_path.as_posix(), "PATH": ".", "MSYS2_ARG_CONV_EXCL": "*"}
+    if os.name == "nt":
+        env["SystemRoot"] = os.environ["SystemRoot"]
+
+    def process(cmd, **kwargs):
+        # Redirect only the generated /tmp provenance write to scratch.
+        # Keep PATH confined to the fake Docker for both attempts and stop.
+        script = Path(cmd[5])
+        copy = tmp_path / script.name
+        copy.write_bytes(script.read_bytes().replace(b'MANIFEST_PATH="/tmp/', b'MANIFEST_PATH="./'))
+        helpers = "cat() { /usr/bin/cat; }\ngrep() { /usr/bin/grep \"$@\"; }\n"
+        result = subprocess.run([str(bash), *cmd[1:4], helpers + cmd[4], copy.name, *cmd[6:]],
+                                env=env, cwd=tmp_path, **kwargs)
+        if result.returncode == 0:
+            runner(cmd, **kwargs)  # supply simulated daemon state for inspection
+        return result
+
+    monkeypatch.setattr(hs, "_PROCESS", process)
+    result = post(*start).json()
+    assert result["returncode"] == 1 and "secrets file" in result["stderr"]
+    assert {p.name for p in state.iterdir()} == {".guard"} and not calls
+    operations = tmp_path / "operations"
+    assert not operations.exists()
+    env["HF_TOKEN"] = "fixture"
+    assert post(*start).json()["returncode"] == 0
+    assert post(*stop).json()["returncode"] == 0
+    assert operations.read_text().splitlines() == ["run", "stop", "rm"]
+    assert len(calls) == 2 and not (state / ".pending").exists()
+
+
+@pytest.mark.parametrize("proof", ["missing", "foreign", "contradictory", "timeout"])
+def test_installed_uncertain_failure(productive_install, monkeypatch, proof):
+    entries, select, post, state, external, calls = productive_install
+    start, stop = select(entries[0])
+
+    def uncertain(cmd, **kwargs):
+        calls.append(cmd)
+        token = (state / ".pending").read_text()
+        if proof != "missing":
+            value = "0" * 64 if proof == "foreign" else token
+            (state / ".cid.unattempted").write_text(value + ":1")
+        if proof == "contradictory":
+            (state / ".cid").write_text("d" * 64)
+        if proof == "timeout":
+            raise subprocess.TimeoutExpired(cmd, 120)
+        return subprocess.CompletedProcess(cmd, 1, "", "secrets file missing")
+
+    monkeypatch.setattr(hs, "_PROCESS", uncertain)
+    result = post(*start)
+    if proof in ("foreign", "contradictory"):
+        assert result.status_code == 409
+    else:
+        assert result.json()["timed_out"] == (proof == "timeout")
+    assert post(*start).status_code == post(*stop).status_code == 409
+    assert len(calls) == 1 and (state / ".pending").exists()
+
+
+def test_installed_direct_start(productive_install):
+    entries, select, post, state, external, calls = productive_install
+    start, stop = select(entries[0])
+    with profile_inventory._deployment() as (slot, release, _):
+        intent = hs.Intent("productive", external["profile"], external["revision"], release[0].name,
+                           start[0], tuple(start[1]), budget=float(start[1][0]))
+    with pytest.raises(PermissionError):
+        hs.start_heavy(slot, replace(intent, revision="f" * 64))
+    with pytest.raises(ValueError):
+        hs.start_heavy(slot, replace(intent, argv=("wrong",)))
+    assert not calls
+    assert hs.start_heavy(slot, intent).returncode == 0
+    assert post(*stop).json()["returncode"] == 0
+
+
+def test_installed_refusals(productive_install):
+    entries, select, post, state, external, calls = productive_install
+    start, stop = select(entries[0])
+    script, argv = start
+    for args in ([], ["nan", *argv[1:]], ["0.00", *argv[1:]], [*argv, "extra"], [*argv[:-1], "other"]):
+        assert post(script, args).status_code == 409
+    assert post(stop[0], ["other"]).status_code == 409
+    with pytest.raises(PermissionError):
+        hs.start_heavy(None, hs.Intent("trial", "", "", "", script, tuple(argv)))
+    with profile_inventory._deployment():
+        assert post(*start).status_code == 409
+    for models in ('{"models":[{}]}', '{"models":[],"models":[]}', "{}", ""):
+        external["models"] = models
+        assert post(*start).status_code == 409
+    external.update(models='{"models":[]}', cid="e" * 64)
+    assert post(*stop).status_code == 409
+    external["cid"] = ""
+    assert not calls
+    external["timeout"] = True
+    assert post(*start).json()["timed_out"]
+    assert post(*start).status_code == post(*stop).status_code == 409
+    assert (state / ".pending").exists() and len(calls) == 1
+
+
+def test_installed_image_binding(productive_install):
+    entries, select, post, state, external, calls = productive_install
+    tagged = pinned = None
+    for entry in entries:
+        if "@" in spec_loader.load_spec(entry.profile_id)["profile"]["image"]:
+            pinned = entry
+        else:
+            tagged = entry
+    start, _ = select(pinned)
+    external["repo"] = "repo@sha256:" + "e" * 64
+    assert post(*start).status_code == 409
+    start, _ = select(tagged)
+    external.update(image="tag-only", repo="")
+    assert post(*start).status_code == 409
+    assert not calls and not (state / ".pending").exists()
+
+
+def test_installed_substitution(productive_install):
+    entries, select, post, state, external, calls = productive_install
+    start, stop = select(entries[0])
+    root = profile_inventory._PROFILES / "current"
+    for path in (root / "scripts" / start[0], root / "specs" / entries[0].spec,
+                 root / "profile-manifest.json", profile_inventory._AGENT / "current/app/__init__.py"):
+        raw = path.read_bytes()
+        path.write_bytes(raw + b"x")
+        assert post(*start).status_code == 409
+        path.write_bytes(raw)
+    assert not calls
+    assert post(*start).status_code == 200
+    external["cid"] = "e" * 64
+    assert post(*stop).status_code == 409
+    external["cid"] = "d" * 64
+    external["proof"] = external["proof"].replace(external["revision"], "a" * 64)
+    assert post(*stop).status_code == 409
+    assert (state / ".pending").exists() and len(calls) == 1
+
+
+def test_installed_competing_calls_and_recovery(productive_install, monkeypatch):
+    from threading import Event
+
+    entries, select, post, state, external, calls = productive_install
+    start, stop = select(entries[0])
+    arrived, resume = Event(), Event()
+    runner = hs._PROCESS
+
+    def interrupted(*args, **kwargs):
+        result = runner(*args, **kwargs)
+        arrived.set()
+        assert resume.wait(15)
+        raise subprocess.TimeoutExpired(result.args, 120)
+
+    monkeypatch.setattr(hs, "_PROCESS", interrupted)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(post, *start)
+        try:
+            assert arrived.wait(15)
+            assert post(*start).status_code == post(*stop).status_code == 409
+        finally:
+            resume.set()
+        assert first.result().json()["timed_out"]
+    assert len(calls) == 1 and (state / ".pending").exists()
+    monkeypatch.setattr(hs, "_PROCESS", runner)
+    assert post(*stop).json()["returncode"] == 0
+    assert not (state / ".pending").exists()
+
+
+def test_installed_refuses_alias_and_uncertain_slot(productive_install):
+    entries, select, post, state, external, calls = productive_install
+    entry = next(e for e in entries if e.config)
+    start, stop = select(entry)
+    scripts = profile_inventory._PROFILES / "current" / "scripts"
+    alias = scripts / "other_start.sh"
+    alias.write_bytes((scripts / start[0]).read_bytes())
+    assert post(alias.name, start[1]).status_code == 409
+    alias.unlink()
+    config = scripts / entry.config
+    saved = config.read_bytes()
+    config.write_bytes(saved + b"x")
+    assert post(*start).status_code == 409
+    config.write_bytes(saved)
+    state.mkdir(exist_ok=True)
+    (state / "candidate_current").write_bytes(b"broken")
+    assert post(*start).status_code == 409
+    assert not calls

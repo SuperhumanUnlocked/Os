@@ -472,6 +472,36 @@ def _observe_device(survey: _Survey) -> _Occupancy | None:
     return _Occupancy(survey, True, *flags, settled=None)
 
 
+@contextmanager
+def _locked(path, layout, mode='a+b'):
+    with path.open(mode) as handle:
+        if os.fstat(handle.fileno()).st_size:
+            raise ValueError("invalid Device lock")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise FileExistsError("Device writer unavailable") from exc
+
+        def check():
+            layout()
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or not os.path.samestat(info, os.fstat(handle.fileno()))):
+                raise ValueError("Device exclusion lost")
+
+        check()
+        yield check
+        check()
+
+
 class TrialSlot:
     """One private local root per device, outside both production trees.
 
@@ -650,32 +680,8 @@ class TrialSlot:
         """One stable local inode per Device. Death releases only the OS lock."""
         self._check_layout()
         path = self.root / ".guard"
-        with path.open("a+b") as handle:
-            if os.fstat(handle.fileno()).st_size:
-                raise ValueError("invalid Device lock")
-            try:
-                if os.name == "nt":
-                    import msvcrt
-
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as exc:
-                raise FileExistsError("Device writer unavailable") from exc
-
-            def check():
-                self._check_layout()
-                info = path.lstat()
-                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                        or not os.path.samestat(info, os.fstat(handle.fileno()))):
-                    raise ValueError("Device exclusion lost")
-
-            check()
+        with _locked(path, self._check_layout) as check:
             yield check
-            check()
 
     def _require_free(self, check, *, transition=False):
         pending = self.root / ".pending"
@@ -758,3 +764,133 @@ class TrialSlot:
             (reservation / "object").unlink(missing_ok=True)
             (reservation / "next").unlink(missing_ok=True)
             reservation.rmdir()
+
+
+# R1 deployment boundary from the dgx_spark service layout. This is a local
+# scope, never a claim about the MainHost's external Device ID.
+_AGENT = Path("/opt/os_organism/device-agent")
+_PROFILES = Path("/opt/os_organism/profiles")
+
+
+def _unique(items):
+    result = dict(items)
+    if len(items) != len(result):
+        raise ValueError("ambiguous installed manifest")
+    return result
+
+
+def _current(base):
+    link = base / "current"
+    target = link.resolve(strict=True)
+    if (not (link.is_symlink() or link.is_junction()) or target.parent != base / "releases"
+            or (link.is_symlink() and link.readlink() != target)):
+        raise ValueError("invalid activation link")
+    _directory(target)
+    return target
+
+
+def _manifest(root, filename, files):
+    raw = _regular(root / filename, 1024 * 1024)
+    manifest = json.loads(raw, object_pairs_hook=_unique)
+    hashes = {path: _sha(data) for path, data in files.items()}
+    if manifest["files"] != [{"path": path, "sha256": hashes[path]} for path in sorted(files)]:
+        raise ValueError("installed hashes changed")
+    return manifest, hashes, raw
+
+
+def _agent_release():
+    root = _current(_AGENT)
+    if agent_info._RELEASE_MANIFEST != root / "release-manifest.json":
+        raise ValueError("inactive Agent")
+    files = {name: _regular(root / name, 8 << 20) for name in ("pyproject.toml", "uv.lock", ".python-version")}
+    todo = [root / "app"]
+    while todo:
+        directory = todo.pop()
+        _directory(directory)
+        for path in directory.iterdir():
+            if path.is_dir():
+                if path.name != "__pycache__":
+                    todo.append(path)
+            else:
+                files[path.relative_to(root).as_posix()] = _regular(path, 4 << 20)
+    release, hashes, raw = _manifest(root, "release-manifest.json", files)
+    digest = _launch_digest({name: value.encode() for name, value in hashes.items()})
+    if (release["agent_payload_id"] != digest or release["release_id"] != root.name
+            or root.name != f"agent-{__version__}-{digest[:12]}"
+            or release["agent"] != dict(version=__version__, platform="linux", target_type="dgx_spark")):
+        raise ValueError("unverified Agent payload")
+    return raw
+
+
+def _installed_profiles():
+    root = _current(_PROFILES)
+    current = _PROFILES / "current"
+    if (spec_loader.SPECS_DIR != current / "specs"
+            or os.getenv("OS_ORGANISM_SPECS_DIR") != str(current / "specs")
+            or os.getenv("OS_ORGANISM_SCRIPTS_DIR") != str(current / "scripts")
+            or {p.name for p in root.iterdir()} != {"scripts", "specs", "profile-manifest.json"}):
+        raise ValueError("wrong deployed roots")
+    members, flat = {}, {}
+    remaining = 4 << 20
+    for kind in ("specs", "scripts"):
+        _directory(root / kind)
+        for path in (root / kind).iterdir():
+            if (path.name in flat or len(flat) >= 128 or not re.fullmatch(r"[A-Za-z0-9_.-]+", path.name)):
+                raise ValueError("ambiguous installed release")
+            data = _regular(path, remaining)
+            remaining -= len(data)
+            members[f"{kind}/{path.name}"] = flat[path.name] = data
+    manifest, _, raw = _manifest(root, "profile-manifest.json", members)
+    floor = manifest["min_agent_version"]
+    if (root.name != _launch_digest(flat) or manifest["profile_bundle_id"] != root.name
+            or not re.fullmatch(r"\d+\.\d+\.\d+", floor)
+            or tuple(map(int, floor.split("."))) > tuple(map(int, __version__.split(".")))):
+        raise ValueError("wrong productive bundle")
+    expected, names, scripts = [], set(), set()
+    for key, data in members.items():
+        if not key.startswith("specs/"):
+            continue
+        name = key.removeprefix("specs/")
+        profile = name.removesuffix(".yaml")
+        spec = spec_loader._validate_spec(yaml.safe_load(data), profile)
+        container = spec["qualified"]["container_name"]
+        family = {"vllm": "vllm", "tensorrt": "trt"}[spec["profile"]["runtime"]]
+        start, stop = container + "_start.sh", family + "_stop.sh"
+        config = container + ".llmargs.yaml" if family == "trt" else None
+        if (container in names or _canonical_id(spec) != profile or name != profile + ".yaml"
+                or not re.fullmatch(family + r"_[A-Za-z0-9_.-]+", container)
+                or spec["exec_template"]["script_name"] != start or "composition" in spec
+                or {"composition", "activation"}.intersection(spec["metadata"])
+                or b"COMPOSED_LAUNCH_NOT_ADMITTED" in flat[start]):
+            raise ValueError("unsafe productive entry")
+        _hex(spec["metadata"]["profile_revision"])
+        names.add(container)
+        scripts.update([start, stop])
+        if config:
+            scripts.add(config)
+        expected.append(dict(profile_id=profile, spec=name, start_script=start, stop_script=stop, config=config))
+    if (sorted(expected, key=lambda e: e["profile_id"]) != manifest["entries"]
+            or {k for k in members if k.startswith("scripts/")} != {"scripts/" + s for s in scripts}
+            or any(not flat[s].strip() for s in scripts)):
+        raise ValueError("stale productive pairing")
+    return root, expected, flat, raw
+
+
+@contextmanager
+def _deployment():
+    _directory(_AGENT)
+    with _locked(_AGENT / ".deploy.lock", lambda: _directory(_AGENT), "r+b") as active:
+        release = _agent_release(), _installed_profiles()
+        state = _AGENT / "config" / "heavy"
+        _directory(state.parent)
+        state.mkdir(mode=0o700, exist_ok=True)
+        slot = TrialSlot("local", state, agent_root=_AGENT / "releases", profiles_root=_PROFILES)
+        with slot._exclusive() as locked:
+            def check():
+                active()
+                locked()
+                if release != (_agent_release(), _installed_profiles()):
+                    raise PermissionError("activation changed")
+
+            check()
+            yield slot, release[1], check
