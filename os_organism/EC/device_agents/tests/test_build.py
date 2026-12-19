@@ -1261,7 +1261,7 @@ def heavy(trial, monkeypatch):
 
 
 def _free(survey):
-    return profile_inventory._Occupancy(survey, True, False, False, False, survey.pending)
+    return profile_inventory._Occupancy(survey, True, False, False, False)
 
 
 @contextmanager
@@ -1275,7 +1275,6 @@ def test_heavy_fresh_local_survey(heavy, monkeypatch, namespace):
     start = trial_start if namespace == "trial" else productive
     dispatched = []
     calls = []
-    pending = slot.root / ".pending"
     identity = "3" * 64
     listing = f"{identity}|running\n"
     service = f"{identity}|running|true|false|false|always|runc|false|isolated|labels\n"
@@ -1308,37 +1307,33 @@ def test_heavy_fresh_local_survey(heavy, monkeypatch, namespace):
     monkeypatch.setattr(hs, "_run", dispatched.append)
 
     # A productive or Trial label, an unowned GPU request, or a missing
-    # inspection must each prevent reservation as well as dispatch.
+    # inspection must each prevent dispatch.
     for inspected, count in ((service.replace("labels", "labels++"), 5),
                              (service.replace("isolated", "exposed"), 5), ("", 2)):
         calls.clear()
-        with pytest.raises(PermissionError, match="occupied"):
+        with pytest.raises(PermissionError, match="Heavy"):
             hs.start_heavy(slot, start)
-        assert not dispatched and not pending.exists() and len(calls) == count
+        assert not dispatched and len(calls) == count
 
     listing = f"{identity}|exited\n"
     inspected = service.replace("running|true", "exited|false").replace("isolated", "exposed")
     calls.clear()
-    with pytest.raises(PermissionError, match="occupied"):
+    with pytest.raises(PermissionError, match="Heavy"):
         hs.start_heavy(slot, start)
-    assert len(calls) == 5 and not dispatched and not pending.exists()
+    assert len(calls) == 5 and not dispatched
 
     listing = f"{identity}|running\n" if namespace == "productive" else ""
     inspected = service
     calls.clear()
     hs.start_heavy(slot, start)
     assert len(calls) == (5 if listing else 4) and len(dispatched) == 1
-    token = pending.read_text()
-    assert dispatched[0].challenge == token and dispatched[0].device == slot.device
+    assert dispatched[0].device == slot.device
     listing = ""
     calls.clear()
-    with pytest.raises(PermissionError, match="unresolved"):
-        hs.start_heavy(slot, productive if namespace == "trial" else trial_start)
-    assert len(calls) == 4 and len(dispatched) == 1 and pending.read_text() == token
-    calls.clear()
-    with pytest.raises(PermissionError, match="unresolved"):
-        slot.clear(slot.summary())
-    assert len(calls) == 4 and pending.read_text() == token
+    hs.start_heavy(slot, productive if namespace == "trial" else trial_start)
+    assert len(calls) == 4 and len(dispatched) == 2
+    assert dispatched[0].challenge != dispatched[1].challenge
+    assert slot.clear(slot.summary()).state == "EMPTY"
 
 
 def test_heavy_exact_authority_and_resolution(heavy, monkeypatch):
@@ -1352,7 +1347,7 @@ def test_heavy_exact_authority_and_resolution(heavy, monkeypatch):
         hs.start_heavy(slot, productive)
     monkeypatch.setattr(hs, "_protect", _protected)
     monkeypatch.setattr(container_inspector, "_survey_run", lambda *args, **kwargs: None)
-    with pytest.raises(PermissionError, match="occupied"):
+    with pytest.raises(PermissionError, match="Heavy"):
         hs.start_heavy(slot, candidate)
     monkeypatch.setattr(profile_inventory, "_observe_device", _free)
     for intent in (candidate, productive):
@@ -1472,7 +1467,7 @@ def test_heavy_protection_and_device_evidence(heavy, monkeypatch):
     for fault in (dict(complete=False), dict(active=True), dict(conflicting=True),
                   dict(restartable=True), dict(active=None), dict(survey=None)):
         monkeypatch.setattr(profile_inventory, "_observe_device", lambda survey: replace(_free(survey), **fault))
-        with pytest.raises(PermissionError, match="occupied"):
+        with pytest.raises(PermissionError, match="Heavy"):
             hs.start_heavy(slot, productive)
     monkeypatch.setattr(profile_inventory, "_observe_device", _free)
     for fault in (dict(verified_image="other"), dict(assets=None), dict(resources=None), dict(launch=None)):
@@ -1503,7 +1498,7 @@ s._authorize_trial = lambda q: q
 s._trial_occupancy = lambda q: (q, True, True)
 h._authorize = lambda q: q
 h._protect = lambda q: nullcontext(h.Protection(q, q.image, "verified", "verified"))
-s._observe_device = lambda q: s._Occupancy(q, True, False, False, False, None if mode == "unknown" else q.pending)
+s._observe_device = lambda q: s._Occupancy(q, mode != "unknown", False, False, False)
 def record(q):
     assert q.intent == intent and q.intent.namespace.encode() in q.script_bytes
     with (base / "effects").open("a") as out:
@@ -1526,7 +1521,7 @@ elif mode == "unknown":
     except PermissionError as exc:
         assert "unresolved" in str(exc)
     else:
-        raise AssertionError("unsettled retry")
+        raise AssertionError("unobserved retry")
 else:
     h.start_heavy(slot, intent)
 """
@@ -1561,16 +1556,16 @@ def test_heavy_process_exclusion_and_recovery(heavy, monkeypatch):
     with pytest.raises(subprocess.TimeoutExpired):
         hs.start_heavy(slot, candidate)
     child(productive, "unknown")
-    assert effects.read_text().splitlines() == [(slot.root / ".pending").read_text()]
+    assert len(effects.read_text().splitlines()) == 1
     child(productive, "crash")
     child(candidate, "unknown")
     recorded = effects.read_text().splitlines()
-    assert len(recorded) == 2 and recorded[-1] == (slot.root / ".pending").read_text()
-    child(candidate, "settled")
+    assert len(recorded) == 2
+    child(candidate, "free")
     assert len(set(effects.read_text().splitlines())) == 3
 
 
-def test_heavy_cancellation_blocks_slot_change_but_not_another_device(heavy, monkeypatch):
+def test_heavy_cancellation_releases_only_after_dispatch(heavy, monkeypatch):
     slot, candidate, productive = heavy
     other = slot.root.parent / "other"
     other.mkdir()
@@ -1582,6 +1577,8 @@ def test_heavy_cancellation_blocks_slot_change_but_not_another_device(heavy, mon
     def dispatch(launch):
         recorded.append(launch.device)
         if launch.device == slot.device:
+            with pytest.raises(FileExistsError):
+                slot.clear(slot.summary())
             hs.start_heavy(device, productive)
             raise asyncio.CancelledError
 
@@ -1593,10 +1590,6 @@ def test_heavy_cancellation_blocks_slot_change_but_not_another_device(heavy, mon
         hs.start_heavy(slot, candidate)
     assert recorded == ["scratch", "other"]
     current = slot.summary()
-    with monkeypatch.context() as patch:
-        patch.setattr(profile_inventory, "_observe_device", lambda survey: replace(_free(survey), settled=None))
-        with pytest.raises(PermissionError, match="unresolved"):
-            slot.clear(current)
     assert slot.clear(current).state == "EMPTY"
 
 
@@ -1658,15 +1651,25 @@ def productive_install(tmp_path, monkeypatch):
             ref = cmd[-1]
             text = external.get("image", image) + "|" + external.get("repo", ref if "@" in ref else "") + "\n"
         elif cmd[3] == "ps":
-            value = external.get("name", "") if ".Names" in cmd[-1] else "running"
+            value = external["name"] if ".Names" in cmd[-1] else external.get("status", "running")
             text = external["cid"] + "|" + value + "\n" if external["cid"] else ""
+        elif cmd[3] == "rm":
+            assert cmd[4:] == [cid] and external["status"] == "exited"
+            text = cid + "\n"
+            external.update(cid="", status="running")
         else:
-            assert cmd[3] == "inspect" and cmd[-1] == cid
-            text = external["proof"]
+            assert cmd[3] == "inspect"
+            status = external.get("status", "running")
+            running = "false" if status == "exited" else "true"
+            if "RestartPolicy" in cmd[-2] and "DeviceRequests" in cmd[-2]:
+                text = f"{cmd[-1]}|{status}|{running}|false|false|no|runc|false|exposed|labels++\n"
+            else:
+                text = external.get("proof", "foreign") + f"|no|{status}|{running}|false\n"
         return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
 
     def process(cmd, **kwargs):
         calls.append(cmd)
+        assert len(set(kwargs.pop("pass_fds"))) == 2
         assert kwargs == dict(timeout=120, text=True, capture_output=True)
         code, script = cmd[4], Path(cmd[5])
         assert script.parent == scripts.resolve()
@@ -1678,12 +1681,9 @@ def productive_install(tmp_path, monkeypatch):
             assert cmd[6:] == external["argv"]
             if external["timeout"]:
                 raise subprocess.TimeoutExpired(cmd, 120)
-            token = (state / ".pending").read_text()
-            assert f"readonly effect={token}\n" in code
-            (state / ".cid").write_text(cid)
             external["cid"] = cid
             external["proof"] = (f"{cid}|/{external['name']}|{image}|{external['profile']}|"
-                                 f"{external['revision']}|{token}|running\n")
+                                 f"{external['revision']}")
         return subprocess.CompletedProcess(cmd, 0, "ok", "")
 
     monkeypatch.setattr(container_inspector, "_survey_run", probe)
@@ -1714,7 +1714,6 @@ def test_installed_productive_lifecycle(productive_install, monkeypatch):
         assert post(*start).json() == dict(returncode=0, stdout="ok", stderr="", timed_out=False)
         assert post(*start).status_code == 409
         assert post(*stop).json()["returncode"] == 0
-        assert not (state / ".pending").exists()
         if index == 0:
             _permit(monkeypatch)
             slot = profile_inventory.TrialSlot("local", state, agent_root=profile_inventory._AGENT / "releases",
@@ -1733,7 +1732,8 @@ def test_installed_precreation_retry(productive_install, monkeypatch, tmp_path):
         pytest.skip("local bash unavailable")
     runner = hs._PROCESS
     fake = tmp_path / "docker"
-    fake.write_bytes(b'#!/bin/bash\nprintf "%s\\n" "$3" >> operations\n')
+    fake.write_bytes(b'#!/bin/bash\nprintf "%s\\n" "$3" >> operations\n'
+                     b'if [[ $3 == stop || $3 == rm ]]; then printf "%s\\n" "$4" >> targets; fi\n')
     fake.chmod(0o755)
     env = {"HOME": tmp_path.as_posix(), "PATH": ".", "MSYS2_ARG_CONV_EXCL": "*"}
     if os.name == "nt":
@@ -1747,7 +1747,8 @@ def test_installed_precreation_retry(productive_install, monkeypatch, tmp_path):
         copy.write_bytes(script.read_bytes().replace(b'MANIFEST_PATH="/tmp/', b'MANIFEST_PATH="./'))
         helpers = "cat() { /usr/bin/cat; }\ngrep() { /usr/bin/grep \"$@\"; }\n"
         result = subprocess.run([str(bash), *cmd[1:4], helpers + cmd[4], copy.name, *cmd[6:]],
-                                env=env, cwd=tmp_path, **kwargs)
+                                env=env, cwd=tmp_path,
+                                **{k: v for k, v in kwargs.items() if os.name != "nt" or k != "pass_fds"})
         if result.returncode == 0:
             runner(cmd, **kwargs)  # supply simulated daemon state for inspection
         return result
@@ -1755,41 +1756,54 @@ def test_installed_precreation_retry(productive_install, monkeypatch, tmp_path):
     monkeypatch.setattr(hs, "_PROCESS", process)
     result = post(*start).json()
     assert result["returncode"] == 1 and "secrets file" in result["stderr"]
-    assert {p.name for p in state.iterdir()} == {".guard"} and not calls
+    assert not calls
     operations = tmp_path / "operations"
     assert not operations.exists()
     env["HF_TOKEN"] = "fixture"
     assert post(*start).json()["returncode"] == 0
     assert post(*stop).json()["returncode"] == 0
     assert operations.read_text().splitlines() == ["run", "stop", "rm"]
-    assert len(calls) == 2 and not (state / ".pending").exists()
+    assert (tmp_path / "targets").read_text().splitlines() == ["d" * 64] * 2
+    assert len(calls) == 2
 
 
-@pytest.mark.parametrize("proof", ["missing", "foreign", "contradictory", "timeout"])
-def test_installed_uncertain_failure(productive_install, monkeypatch, proof):
+def test_installed_off_without_stop(productive_install):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
+    external["models"] = '{"models":[{"name":"local"}]}'
+    assert post(*start).json()["returncode"] == 0
+    external["status"] = "exited"
+    assert post(*start).json()["returncode"] == 0
+    external["status"] = "exited"
+    other, _ = select(entries[1])
+    external["name"] = stop[1][0]
+    assert post(*other).json()["returncode"] == 0
+    external["cid"] = ""
+    select(entries[0])
+    assert post(*start).json()["returncode"] == 0
+    assert len(calls) == 4
 
-    def uncertain(cmd, **kwargs):
-        calls.append(cmd)
-        token = (state / ".pending").read_text()
-        if proof != "missing":
-            value = "0" * 64 if proof == "foreign" else token
-            (state / ".cid.unattempted").write_text(value + ":1")
-        if proof == "contradictory":
-            (state / ".cid").write_text("d" * 64)
-        if proof == "timeout":
-            raise subprocess.TimeoutExpired(cmd, 120)
-        return subprocess.CompletedProcess(cmd, 1, "", "secrets file missing")
 
-    monkeypatch.setattr(hs, "_PROCESS", uncertain)
-    result = post(*start)
-    if proof in ("foreign", "contradictory"):
-        assert result.status_code == 409
-    else:
-        assert result.json()["timed_out"] == (proof == "timeout")
-    assert post(*start).status_code == post(*stop).status_code == 409
-    assert len(calls) == 1 and (state / ".pending").exists()
+def test_installed_reattach_replacement(productive_install, monkeypatch):
+    entries, select, post, state, external, calls = productive_install
+    start, stop = select(entries[0])
+    # A BL-143 attach need not have originated from this Agent.
+    cid = "d" * 64
+    external.update(cid=cid, proof=f"{cid}|/{external['name']}|sha256:{'c' * 64}|"
+                    f"{external['profile']}|{external['revision']}")
+    runner = hs._PROCESS
+
+    def replaced(cmd, **kwargs):
+        result = runner(cmd, **kwargs)
+        external["cid"] = "e" * 64
+        return result
+
+    monkeypatch.setattr(hs, "_PROCESS", replaced)
+    assert post(*stop).json()["detail"] == "Heavy removal unverified"
+    assert len(calls) == 1 and external["cid"] == "e" * 64
+    external["status"] = "exited"
+    assert post(*start).status_code == 409
+    assert len(calls) == 1
 
 
 def test_installed_direct_start(productive_install):
@@ -1807,7 +1821,7 @@ def test_installed_direct_start(productive_install):
     assert post(*stop).json()["returncode"] == 0
 
 
-def test_installed_refusals(productive_install):
+def test_installed_refusals(productive_install, caplog):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
     script, argv = start
@@ -1818,6 +1832,9 @@ def test_installed_refusals(productive_install):
         hs.start_heavy(None, hs.Intent("trial", "", "", "", script, tuple(argv)))
     with profile_inventory._deployment():
         assert post(*start).status_code == 409
+    external["models"] = "private-host-token"
+    assert post(*start).json() == {"detail": "Heavy occupancy unresolved"}
+    assert "Heavy occupancy unresolved" in caplog.text and "private-host-token" not in caplog.text
     for models in ('{"models":[{}]}', '{"models":[],"models":[]}', "{}", ""):
         external["models"] = models
         assert post(*start).status_code == 409
@@ -1827,8 +1844,9 @@ def test_installed_refusals(productive_install):
     assert not calls
     external["timeout"] = True
     assert post(*start).json()["timed_out"]
-    assert post(*start).status_code == post(*stop).status_code == 409
-    assert (state / ".pending").exists() and len(calls) == 1
+    external["timeout"] = False
+    assert post(*start).json()["returncode"] == 0
+    assert len(calls) == 2
 
 
 def test_installed_image_binding(productive_install):
@@ -1845,7 +1863,7 @@ def test_installed_image_binding(productive_install):
     start, _ = select(tagged)
     external.update(image="tag-only", repo="")
     assert post(*start).status_code == 409
-    assert not calls and not (state / ".pending").exists()
+    assert not calls
 
 
 def test_installed_substitution(productive_install):
@@ -1865,7 +1883,7 @@ def test_installed_substitution(productive_install):
     external["cid"] = "d" * 64
     external["proof"] = external["proof"].replace(external["revision"], "a" * 64)
     assert post(*stop).status_code == 409
-    assert (state / ".pending").exists() and len(calls) == 1
+    assert len(calls) == 1
 
 
 def test_installed_competing_calls_and_recovery(productive_install, monkeypatch):
@@ -1891,10 +1909,11 @@ def test_installed_competing_calls_and_recovery(productive_install, monkeypatch)
         finally:
             resume.set()
         assert first.result().json()["timed_out"]
-    assert len(calls) == 1 and (state / ".pending").exists()
+    assert len(calls) == 1
+    assert post(*start).json()["detail"] == "Heavy active"
     monkeypatch.setattr(hs, "_PROCESS", runner)
     assert post(*stop).json()["returncode"] == 0
-    assert not (state / ".pending").exists()
+    assert not external["cid"]
 
 
 def test_installed_refuses_alias_and_uncertain_slot(productive_install):

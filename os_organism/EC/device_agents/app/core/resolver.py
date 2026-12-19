@@ -539,16 +539,15 @@ def _derive(slot, intent, challenge):
     return Launch(slot.device, slot.root, intent, image, body, config, challenge)
 
 
-def _reserve(slot, token, check, verify):
+def _admit(slot, check, verify):
     """Both namespaces must retain exclusion and revalidate after the survey."""
     slot._require_free(check)
     verify()
     check()
-    slot._reserve_start(token, check)
 
 
 def start_heavy(slot, intent: "Intent | _Script"):
-    """Reserve before dispatch. Even success cannot prove the Device is free."""
+    """Revalidate under Device exclusion before each dispatch."""
     if slot is None:
         return _installed(intent)
     if slot.root == inventory._AGENT / "config" / "heavy":
@@ -578,7 +577,7 @@ def start_heavy(slot, intent: "Intent | _Script"):
                 if _derive(slot, intent, launch.challenge) != launch:
                     raise PermissionError("Heavy launch changed during observation")
 
-            _reserve(slot, launch.challenge, check, verify)
+            _admit(slot, check, verify)
             return _run(launch)
 
 
@@ -601,57 +600,34 @@ def execute_installed(command, *, capture_output, text, timeout):
 _PROCESS = subprocess.run
 
 
-def _dispatch(request, name, **binding):
+def _dispatch(request, name, check, **binding):
     cmd = linux.mediated_command(request.path, request.argv, name, **binding)
-    return _PROCESS(cmd, capture_output=True, text=True, timeout=request.timeout)
+    check()
+    # Linux flock follows the open file description. Close only our copies
+    # on unwind. Bash and its Docker child retain both through their last exit.
+    return _PROCESS(cmd, capture_output=True, text=True, timeout=request.timeout, pass_fds=check.pass_fds)
 
 
 def _state(slot):
     names = {p.name for p in slot.root.iterdir()}
-    if ".writer" in names or ".cid.unattempted" in names:
+    if ".writer" in names:
         raise PermissionError("unresolved Device state")
     if "candidate_current" in names:
         return slot.summary()
-    if names - {".guard", ".pending", ".effect", ".cid"}:
+    if names - {".guard"}:
         raise PermissionError("incomplete Trial state")
     return None
 
 
-def _receipt(slot, name, intent):
-    token = inventory._hex(inventory._regular(slot.root / ".pending", 64).decode())
-    cid = inventory._hex(inventory._regular(slot.root / ".cid", 65).decode().removesuffix("\n"))
-    raw = inventory._regular(slot.root / ".effect", 4096)
-    record = inventory._document(raw, {"challenge", "bundle", "profile", "image", "revision"})
-    image = record["image"]
-    if not image.startswith("sha256:"):
-        raise PermissionError("invalid receipt image")
-    inventory._hex(image[7:])
-    if (record != dict(challenge=token, bundle=intent.bundle, profile=intent.profile,
-                       image=image, revision=intent.revision)
-            or linux.named_container(name) != cid):
-        raise PermissionError("wrong productive effect")
-    linux.verify_effect(cid, name, image, intent.profile, intent.revision, token)
-    return cid, token
-
-
-def _stop(slot, request, name, intent, check):
-    if not any(p.name in {".pending", ".effect", ".cid"} for p in slot.root.iterdir()):
-        if linux.named_container(name) is not None:
-            raise PermissionError("unowned container")
+def _stop(request, name, intent, reference, check):
+    cid = linux.named_container(name)
+    if cid is None:
         return subprocess.CompletedProcess(request.argv, 0, f"Stopping {name}...\nStopped {name}\n", "")
-    cid, token = _receipt(slot, name, intent)
-    check()
-    result = _dispatch(request, name, owned=cid)
-    if result.returncode == 0:
-        # Independent absence of this ID after an exact synchronous stop/rm,
-        # never a vacancy-only survey or a script's suppressed exit code.
-        if not linux.removal_confirmed(cid, name):
-            raise PermissionError("removal unproven")
-        check()
-        if inventory._regular(slot.root / ".pending", 64) != token.encode():
-            raise PermissionError("changed reservation")
-        for member in (".cid", ".effect", ".pending"):
-            (slot.root / member).unlink()
+    image, _ = linux.local_image(reference)
+    linux.verify_owned(cid, name, image, intent.profile, intent.revision)
+    result = _dispatch(request, name, check, owned=cid)
+    if result.returncode == 0 and not linux.removal_confirmed(cid, name):
+        raise inventory.HeavyRefusal("Heavy removal unverified")
     return result
 
 
@@ -677,10 +653,10 @@ def _installed(request, *, expected=None):
                     or expected.bundle != intent.bundle or expected.script != script):
                 raise PermissionError("stale productive intent")
             _check_command(expected, spec, script)
-        if stopping:
-            return _stop(slot, request, name, intent, check)
-        effective = _check_command(intent, spec, script)
         reference = spec["profile"]["image"]
+        if stopping:
+            return _stop(request, name, intent, reference, check)
+        effective = _check_command(intent, spec, script)
         image, digests = linux.local_image(reference)
         store = CapabilityStore()
         for digest in {image, *(d.split("@")[-1] for d in digests)}:
@@ -689,34 +665,15 @@ def _installed(request, *, expected=None):
                 raise PermissionError("known runtime failure")
 
         def verify():
-            if (linux.named_container(name) is not None or _state(slot) != state
-                    or linux.local_image(reference) != (image, digests)
-                    or any(p.name in {".cid", ".effect"} for p in slot.root.iterdir())):
+            if _state(slot) != state or linux.local_image(reference) != (image, digests):
                 raise PermissionError("productive protection changed")
 
-        token = secrets.token_hex(32)
-        _reserve(slot, token, check, verify)
-        binding = inventory._canonical(dict(challenge=token, bundle=intent.bundle, profile=intent.profile,
-                                            image=image, revision=intent.revision))
-        with (slot.root / ".effect").open("xb") as handle:
-            handle.write(binding)
-        result = _dispatch(request, name, reference=reference, pinned=image,
-                           receipt=slot.root / ".cid", effect=token)
-        if result.returncode == 0:
-            _receipt(slot, name, intent)
-        elif 0 < result.returncode < 128:
-            # No recovery on timeout, cancellation, signals or missing proof.
-            # Only consume the main shell's one-use pre-create acknowledgement
-            # synchronously, while both original locks are still held.
-            proof = slot.root / ".cid.unattempted"
-            if any(p.name == proof.name for p in slot.root.iterdir()):
-                check()
-                if (inventory._regular(proof, 68) != f"{token}:{result.returncode}".encode()
-                        or inventory._regular(slot.root / ".pending", 64) != token.encode()
-                        or inventory._regular(slot.root / ".effect", 4096) != binding
-                        or any(p.name == ".cid" for p in slot.root.iterdir())):
-                    raise PermissionError("contradictory pre-create evidence")
-                proof.unlink()
-                (slot.root / ".effect").unlink()
-                (slot.root / ".pending").unlink()
+        _admit(slot, check, verify)
+        previous = linux.named_container(name)
+        if previous is not None:
+            linux.verify_owned(previous, name, image, intent.profile, intent.revision, exited_only=True)
+            check()
+            linux.remove_exited(previous, name)
+            _admit(slot, check, verify)
+        result = _dispatch(request, name, check, reference=reference, pinned=image)
         return result

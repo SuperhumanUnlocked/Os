@@ -447,7 +447,6 @@ def _directory(path):
 class _Survey:
     device: str
     root: Path
-    pending: str | None
     challenge: str
 
 
@@ -458,7 +457,6 @@ class _Occupancy:
     active: bool
     conflicting: bool
     restartable: bool
-    settled: str | None
 
 
 def _observe_device(survey: _Survey) -> _Occupancy | None:
@@ -468,8 +466,11 @@ def _observe_device(survey: _Survey) -> _Occupancy | None:
     flags = observe_heavy()
     if flags is None:
         return None
-    # Physical absence says nothing about a dispatch still in flight.
-    return _Occupancy(survey, True, *flags, settled=None)
+    return _Occupancy(survey, True, *flags)
+
+
+class HeavyRefusal(PermissionError):
+    """Only fixed admission categories may cross the HTTP boundary."""
 
 
 @contextmanager
@@ -497,6 +498,7 @@ def _locked(path, layout, mode='a+b'):
                     or not os.path.samestat(info, os.fstat(handle.fileno()))):
                 raise ValueError("Device exclusion lost")
 
+        check.fd = handle.fileno()
         check()
         yield check
         check()
@@ -638,16 +640,6 @@ class TrialSlot:
             raise PermissionError("preview refused")
         return spec, image, script, body, files[config] if config else None
 
-    def _reserve_start(self, challenge, check):
-        pending = self.root / ".pending"
-        with pending.open("xb") as handle:
-            handle.write(challenge.encode())
-            handle.flush()
-            os.fsync(handle.fileno())
-        if _regular(pending, 64) != challenge.encode():
-            raise ValueError("failed to reserve Heavy start")
-        check()
-
     def _retain(self, raw):
         name = _sha(raw)
         path = self.root / name
@@ -683,31 +675,22 @@ class TrialSlot:
         with _locked(path, self._check_layout) as check:
             yield check
 
-    def _require_free(self, check, *, transition=False):
-        pending = self.root / ".pending"
-        try:
-            pending.lstat()
-        except FileNotFoundError:
-            if transition:
-                return
-            token = None
-        else:
-            token = _hex(_regular(pending, 64).decode("ascii"))
-        survey = _Survey(self.device, self.root, token, secrets.token_hex(32))
+    def _require_free(self, check):
+        survey = _Survey(self.device, self.root, secrets.token_hex(32))
         proof = _observe_device(survey)
         if (type(proof) is not _Occupancy or proof.survey != survey or proof.complete is not True
-                or proof.active is not False or proof.conflicting is not False
-                or proof.restartable is not False or proof.settled != token):
-            raise PermissionError("Heavy work occupied or unresolved")
+                or any(type(flag) is not bool for flag in (proof.active, proof.conflicting, proof.restartable))):
+            raise HeavyRefusal("Heavy occupancy unresolved")
+        if proof.restartable:
+            raise HeavyRefusal("Heavy restart possible")
+        if proof.conflicting:
+            raise HeavyRefusal("Potential Heavy conflict")
+        if proof.active:
+            raise HeavyRefusal("Heavy active")
         check()
-        if token is not None:
-            if _regular(pending, 64) != token.encode():
-                raise ValueError("Heavy ownership changed")
-            pending.unlink()
 
     def _transition(self, previous, raw, bundle):
         with self._exclusive() as check:
-            self._require_free(check, transition=True)
             return self._publish_transition(previous, raw, bundle, check)
 
     def _publish_transition(self, previous, raw, bundle, check):
@@ -892,5 +875,6 @@ def _deployment():
                 if release != (_agent_release(), _installed_profiles()):
                     raise PermissionError("activation changed")
 
+            check.pass_fds = (active.fd, locked.fd)
             check()
             yield slot, release[1], check

@@ -43,6 +43,7 @@ Note: docker logs sends container stderr to process stderr.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -78,7 +79,7 @@ _HEAVY_FORMAT = (
     "{{.Id}}|{{.State.Status}}|{{.State.Running}}|{{.State.Paused}}|{{.State.Restarting}}|"
     "{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Runtime}}|{{.HostConfig.Privileged}}|"
     "{{if or .HostConfig.DeviceRequests .HostConfig.Devices .HostConfig.DeviceCgroupRules "
-    ".HostConfig.CapAdd .Mounts}}exposed{{else}}isolated{{end}}|"
+    ".HostConfig.CapAdd}}exposed{{else}}isolated{{end}}|"
     'labels{{range $k, $v := .Config.Labels}}{{if or (eq $k "gepetto.profile_id") '
     '(eq $k "gepetto.profile_revision")}}+{{end}}{{end}}'
 )
@@ -140,8 +141,8 @@ def _classify(states, text):
                 or labels not in {"labels", "labels+", "labels++"}):
             raise ValueError("unstable workload")
         # Generated productive and Trial launches request GPUs and bind profile
-        # labels. An unlabelled GPU consumer is just as exclusive. Only exempt
-        # ordinary runc services with positive evidence of device isolation.
+        # labels. A data mount alone says nothing about Heavy activity.
+        # Keep unclassified device access and privileged runtimes exclusive.
         if (runtime, privileged, access, labels) == ("runc", "false", "isolated", "labels"):
             continue
         active |= state != "exited"
@@ -164,11 +165,33 @@ if r.status != 200 or len(body) > 32768 or r.length:
 sys.stdout.buffer.write(body)"""
 
 
-def observe_heavy(*, runner=None):
+def _unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate field")
+    return obj
+
+
+def _known_client(pid, ollama):
+    # Match a trusted host executable, never a process title or caller label.
+    # Bracket cgroup attribution with executable identity to reject PID churn.
+    proc = f"/proc/{pid}"
+    executable = os.readlink(proc + "/exe")
+    if ollama and executable in ("/usr/local/bin/ollama", "/usr/bin/ollama"):
+        with open(proc + "/cgroup", "rb") as groups:
+            if groups.read(4097) != b"0::/system.slice/ollama.service\n":
+                return False
+    elif executable != "/usr/bin/ffmpeg":
+        return False
+    info = os.stat(executable)
+    return (info.st_uid == 0 and not info.st_mode & 0o022
+            and os.path.samestat(info, os.stat(proc + "/exe")))
+
+
+def observe_heavy(*, runner=None, client=_known_client):
     """Local daemon plus the host's optional Ollama unit and GPU compute clients.
 
-    The caller owns Device exclusion. No snapshot can settle an earlier start
-    or fence a writer outside that exclusion.
+    The caller owns Device exclusion. A snapshot cannot fence outside writers.
     """
     run = _survey_run if runner is None else runner
     deadline = time.monotonic() + DEFAULT_DOCKER_TIMEOUT_SEC
@@ -194,20 +217,28 @@ def observe_heavy(*, runner=None):
                                            "--format", _HEAVY_FORMAT, *sorted(states)))
         unit = read("systemctl", "show", "--property=LoadState,ActiveState,SubState", "ollama.service")
         lines = unit.splitlines()
-        if len(lines) == 3 and set(lines) == {"LoadState=loaded", "ActiveState=active", "SubState=running"}:
+        ollama = len(lines) == 3 and set(lines) == {"LoadState=loaded", "ActiveState=active", "SubState=running"}
+        if ollama:
             if os.getenv("OLLAMA_BASE_URL", "http://localhost:11434") not in (
                     "http://localhost:11434", "http://127.0.0.1:11434"):
                 return None
             body = read(sys.executable, "-I", "-c", _LOADED)
-            if re.search(r"[^\x20-\x7e\t\r\n]", body) or not re.fullmatch(
-                    r'\s*\{\s*"models"\s*:\s*\[\s*\]\s*\}\s*', body):
+            payload = json.loads(body, object_pairs_hook=_unique_object)
+            if (not isinstance(payload, dict) or set(payload) != {"models"}
+                    or not isinstance(payload["models"], list)
+                    or any(not isinstance(model, dict) or not isinstance(model.get("name"), str)
+                           or not model["name"].strip() for model in payload["models"])):
                 return None
         elif (len(lines) != 3 or set(lines) not in (
                 {"LoadState=loaded", "ActiveState=inactive", "SubState=dead"},
                 {"LoadState=not-found", "ActiveState=inactive", "SubState=dead"})):
             return None
-        if read("nvidia-smi", "--query-compute-apps=pid", "--format=csv,nounits") != "pid\n":
+        header, *clients = read("nvidia-smi", "--query-compute-apps=pid", "--format=csv,nounits").splitlines()
+        if header != "pid" or len(clients) > 128:
             return None
+        for pid in set(clients):
+            if not re.fullmatch("[1-9][0-9]{0,9}", pid) or client(pid, ollama) is not True:
+                return None
         if _workloads(read(*_LOCAL_DOCKER, *_LIST)) != states:
             return None
         return flags
@@ -754,31 +785,30 @@ def removal_confirmed(identity, name):
     return identity not in _workloads(states) and named_container(name) is None
 
 
-def verify_effect(identity, name, image, profile, revision, token):
+def verify_owned(identity, name, image, profile, revision, *, exited_only=False):
     fmt = ('{{.Id}}|{{.Name}}|{{.Image}}|{{index .Config.Labels "gepetto.profile_id"}}|'
-           '{{index .Config.Labels "gepetto.profile_revision"}}|{{index .Config.Labels "gepetto.effect"}}|'
-           '{{.State.Status}}')
+           '{{index .Config.Labels "gepetto.profile_revision"}}|{{.HostConfig.RestartPolicy.Name}}|'
+           '{{.State.Status}}|{{.State.Running}}|{{.State.Restarting}}')
     result = _local("inspect", "--type", "container", "--format", fmt, identity)
-    prefix = f"{identity}|/{name}|{image}|{profile}|{revision}|{token}|"
-    if result not in (prefix + "running\n", prefix + "exited\n", prefix + "paused\n", prefix + "restarting\n"):
+    prefix = f"{identity}|/{name}|{image}|{profile}|{revision}|no|"
+    allowed = ("exited|false|false",) if exited_only else (
+        "exited|false|false", "running|true|false", "paused|true|false",
+    )
+    if result not in {prefix + status + "\n" for status in allowed}:
         raise PermissionError("unproven container ownership")
 
 
+def remove_exited(identity, name):
+    # Non-forced removal also refuses if the container has become live.
+    if _local("rm", identity) != identity + "\n" or not removal_confirmed(identity, name):
+        raise PermissionError("name reuse refused")
+
+
 # A function scoped to one bash invocation. The generated start's cleanup is
-# inert: admission already required absence, and Docker create arbitrates
+# inert: only an inspected exited ID may be removed, and Docker arbitrates
 # the name atomically. Never remove an intervening arrival. A fatal exit in
 # the main shell cannot be hidden by the generated '|| true' in either family.
 _START = r"""
-# Only this shell can enter creation or attest its own early failure.
-# Disarm before handing control to Docker, even if the CLI later fails.
-readonly dispatch_pid=$BASHPID
-before_creation_exit() {
-    local status=$?
-    if [[ $BASHPID == "$dispatch_pid" && $status -gt 0 ]]; then
-        (set -C; printf '%s:%s' "$effect" "$status" > "$receipt.unattempted")
-    fi
-}
-trap before_creation_exit EXIT || exit 125
 docker() {
     case "$1" in
         rm) [[ $# == 3 && $2 == -f && $3 == "$wanted" ]] || exit 125 ;;
@@ -798,10 +828,7 @@ docker() {
             done
             [[ $1 == "$reference" ]] || exit 125
             shift
-            [[ $BASHPID == "$dispatch_pid" ]] || exit 125
-            trap - EXIT || exit 125
             command docker --host unix:///var/run/docker.sock run --pull=never \
-                --cidfile "$receipt" --label "gepetto.effect=$effect" \
                 "${options[@]}" "$pinned" "$@" || exit $?
             ;;
         *) exit 125 ;;
@@ -815,7 +842,7 @@ docker() {
         stop) [[ $# == 2 && $2 == "$wanted" ]] || exit 125
               command docker --host unix:///var/run/docker.sock stop "$owned" || exit 125 ;;
         rm) [[ $# == 3 && $2 == -f && $3 == "$wanted" ]] || exit 125
-            command docker --host unix:///var/run/docker.sock rm -f "$owned" || exit 125 ;;
+            command docker --host unix:///var/run/docker.sock rm "$owned" || exit 125 ;;
         *) exit 125 ;;
     esac
 }
@@ -823,14 +850,14 @@ readonly -f docker
 """
 
 
-def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=None, receipt=None, effect=None):
+def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=None):
     import shlex
 
     bindings = {"wanted": name}
     if owned is not None:
         bindings["owned"] = owned
     else:
-        bindings.update(reference=reference, pinned=pinned, receipt=str(receipt), effect=effect)
+        bindings.update(reference=reference, pinned=pinned)
     prefix = "".join(f"readonly {key}={shlex.quote(value)}\n" for key, value in bindings.items())
     code = prefix + (_STOP if owned else _START) + 'source "$0" "$@"'
     return ["/bin/bash", "--noprofile", "--norc", "-c", code, str(path), *argv]

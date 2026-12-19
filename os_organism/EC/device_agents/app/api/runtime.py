@@ -50,7 +50,7 @@ from pathlib import Path
 import httpx2
 from fastapi import APIRouter, HTTPException
 
-from ..core import resolver
+from ..core import profile_inventory, resolver
 from ..core.models import (
     ContainerStatusResponse,
     ExecScriptRequest,
@@ -132,8 +132,6 @@ async def exec_script(request: ExecScriptRequest) -> ExecScriptResponse:
             text=True,
             timeout=EXEC_SCRIPT_TIMEOUT_SEC,
         )
-    except (PermissionError, ValueError, FileExistsError, FileNotFoundError):
-        raise HTTPException(status_code=409, detail="Productive admission refused") from None
     except subprocess.TimeoutExpired as e:
         logger.warning("exec-script: %s killed after %ss", request.script, EXEC_SCRIPT_TIMEOUT_SEC)
         return ExecScriptResponse(
@@ -142,6 +140,15 @@ async def exec_script(request: ExecScriptRequest) -> ExecScriptResponse:
             stderr=_captured_text(e.stderr),
             timed_out=True,
         )
+    except (PermissionError, ValueError, FileExistsError, FileNotFoundError) as exc:
+        if type(exc) is profile_inventory.HeavyRefusal:
+            detail = str(exc)
+        elif isinstance(exc, FileExistsError):
+            detail = "Device busy"
+        else:
+            detail = "Productive binding refused"
+        logger.warning("exec-script refused: %s", detail)
+        raise HTTPException(status_code=409, detail=detail) from None
 
     return ExecScriptResponse(
         returncode=result.returncode,

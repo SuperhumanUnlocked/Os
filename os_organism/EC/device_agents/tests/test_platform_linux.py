@@ -74,7 +74,7 @@ def test_heavy_local_vacancy_and_refusals():
     exited = identity + b"|exited\n"
     stopped = identity + b"|exited|false|false|false|no|runc|false|exposed|labels++\n"
 
-    def survey(*answers):
+    def survey(*answers, client=lambda *_: False):
         commands = []
 
         def respond(argv, *, timeout):
@@ -86,7 +86,7 @@ def test_heavy_local_vacancy_and_refusals():
                 return answer
             return _cp(stdout=answer, stderr=b"")
 
-        result = observe_heavy(runner=respond)
+        result = observe_heavy(runner=respond, client=client)
         return result, len(commands)
 
     assert survey(b"", unit, b"pid\n", b"") == ((False, False, False), 4)
@@ -110,6 +110,38 @@ def test_heavy_local_vacancy_and_refusals():
     assert survey(b"", unit.replace(b"inactive", b"active")) == (None, 2)
     assert survey(b"", unit, b"pid\n4312\n") == (None, 3)
     assert survey(b"", unit, b"") == (None, 3)
+    loaded = b"LoadState=loaded\nActiveState=active\nSubState=running\n"
+    models = b'{"models":[{"name":"local","size_vram":1024}]}'
+    clients = b"pid\n4312\n4321\n"
+    assert survey(b"", loaded, models, clients, b"",
+                  client=lambda pid, active: active and pid in {"4312", "4321"}) == ((False, False, False), 5)
+    assert survey(b"", loaded, models, clients, client=lambda pid, _: pid == "4312") == (None, 4)
+
+
+def test_gpu_client_attribution(monkeypatch):
+    import io
+    from types import SimpleNamespace
+
+    from os_organism.EC.device_agents.app.platform.linux import (
+        container_inspector as inspector,
+    )
+
+    exe = "/usr/local/bin/ollama"
+    group = b"0::/system.slice/ollama.service\n"
+    trusted = SimpleNamespace(st_uid=0, st_mode=0o755, st_dev=1, st_ino=2)
+    monkeypatch.setattr(inspector, "os", SimpleNamespace(
+        readlink=lambda path: exe, stat=lambda path: trusted,
+        path=SimpleNamespace(samestat=lambda left, right: left is right),
+    ))
+    monkeypatch.setattr(inspector, "open", lambda *args: io.BytesIO(group), raising=False)
+    assert inspector._known_client("4312", True)
+    assert not inspector._known_client("4312", False)
+    group = b"0::/user.slice/unrelated\n"
+    assert not inspector._known_client("4312", True)
+    exe = "/usr/bin/ffmpeg"
+    assert inspector._known_client("4312", False)
+    exe = "/tmp/ffmpeg"
+    assert not inspector._known_client("4312", True)
 
 
 def test_inspect_running_container():
@@ -284,19 +316,14 @@ def test_scoped_docker_mediation(tmp_path):
     assert run(stop, status=1, owned=owned) == 125
     assert calls.read_text().splitlines() == [f"--host unix:///var/run/docker.sock stop {owned}"]
     assert run(stop, owned=owned) == 0
-    assert calls.read_text().splitlines()[-1].endswith("rm -f " + owned)
-    binding = dict(reference="legacy:tag", pinned="sha256:" + "b" * 64, receipt="file", effect="a" * 64)
+    assert calls.read_text().splitlines()[-1].endswith("rm " + owned)
+    binding = dict(reference="legacy:tag", pinned="sha256:" + "b" * 64)
     start = 'docker rm -f "$1" || true\ndocker run --name "$1" --detach --gpus all legacy:tag serve\n'
     assert run(start.replace('"$1"', 'other', 1), **binding) == 125
-    (tmp_path / "file.unattempted").unlink()
     assert run(start.replace("legacy:tag", "wrong"), **binding) == 125
-    proof = tmp_path / "file.unattempted"
-    assert proof.read_text() == binding["effect"] + ":125"
-    proof.unlink()
+    assert len(calls.read_text().splitlines()) == 3
     assert run(start, status=1, **binding) == 1
-    assert not proof.exists()
     assert run(start, **binding) == 0
-    assert not proof.exists()
     assert len(calls.read_text().splitlines()) == 5
     last = calls.read_text().splitlines()[-1]
     assert "--pull=never" in last and "legacy:tag" not in last and last.endswith(binding["pinned"] + " serve")
