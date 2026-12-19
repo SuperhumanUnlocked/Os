@@ -137,13 +137,14 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
         n.id for n in ast.walk(tree)
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and enclosing(n) is None
     )
-    for node in tree.body:
-        # B6a-05: `os` only as itself; its ENV names never imported bare.
+    for node in ast.walk(tree):
+        # B6a-05: `os` only as itself; its ENV names never imported bare -- in any scope.
         if isinstance(node, ast.Import) and any(a.name == "os" and a.asname for a in node.names):
             raise fail("alias for os", node)
         if isinstance(node, ast.ImportFrom) and node.module == "os" and node.level == 0:
             if any(a.name in ("getenv", "environ") for a in node.names):
                 raise fail("ENV name imported from os", node)
+    for node in tree.body:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
                 bound = (alias.asname or alias.name).split(".")[0]
