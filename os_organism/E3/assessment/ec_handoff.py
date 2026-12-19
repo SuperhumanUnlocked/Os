@@ -88,6 +88,7 @@ from .method_v2_summary import (
     ProjectionError,
     ec_profile_revision,
     project_recorded_run,
+    read_ec_cli_flags,
 )
 
 #: EC's operator CLI: the one entry through which a handoff validates and writes.
@@ -268,16 +269,12 @@ def _export_row(registry: Path, governance: Path, profile_id: str, *, python: st
     return row
 
 
-def _cli_flags(value: Any) -> dict[str, Any]:
-    return json.loads(value) if isinstance(value, str) else dict(value or {})
-
-
 def merged_cli_flags(existing: Any, stated: Any) -> dict[str, Any] | None:
     """`cli_flags` by ownership: the row's namespaces, `runtime` replaced by the
     Subject's (dropped when it states none), any namespace the placement states
     replaced by it. None when nothing is left."""
-    merged = {name: section for name, section in _cli_flags(existing).items() if name != SUBJECT_FLAGS}
-    merged.update(_cli_flags(stated))
+    merged = {name: section for name, section in read_ec_cli_flags(existing).items() if name != SUBJECT_FLAGS}
+    merged.update(read_ec_cli_flags(stated))
     return merged or None
 
 
@@ -289,6 +286,10 @@ def update_payload(payload: Mapping[str, Any], existing: Mapping[str, Any]) -> d
     inherited from the row.
     """
     update = {column: payload.get(column) for column in OWNED_COLUMNS}
+    if ("composition" in read_ec_cli_flags(existing.get("cli_flags"))
+            and "composition" not in read_ec_cli_flags(payload.get("cli_flags"))):
+        raise HandoffError(HandoffFailure.PROJECTION_REFUSED,
+                           "a legacy Subject cannot update a composed profile")
     update["cli_flags"] = merged_cli_flags(existing.get("cli_flags"), payload.get("cli_flags"))
     # WO-7-B: the sampling note likewise (stated only when the projection accepted server defaults).
     update.update({column: payload[column] for column in PLACEMENT_KEYS | QUALIFICATION_COLUMNS | NOTE_COLUMNS
@@ -299,7 +300,7 @@ def update_payload(payload: Mapping[str, Any], existing: Mapping[str, Any]) -> d
 def _differs(existing: Mapping[str, Any], update: Mapping[str, Any]) -> list[str]:
     def same(column: str) -> bool:
         if column == "cli_flags":
-            return _cli_flags(existing.get(column)) == _cli_flags(update.get(column))
+            return read_ec_cli_flags(existing.get(column)) == read_ec_cli_flags(update.get(column))
         return existing.get(column) == update.get(column)
     return sorted(column for column in update if not same(column))
 
@@ -376,8 +377,11 @@ def plan_projection(
                 raise _refused(done, creating=True)
             action = HandoffAction.CREATE
         else:
-            request = update_payload(payload, existing)
-            differing = tuple(_differs(existing, request))
+            try:
+                request = update_payload(payload, existing)
+                differing = tuple(_differs(existing, request))
+            except ValueError as error:
+                raise HandoffError(HandoffFailure.EC_REFUSED, str(error)) from None
             action = HandoffAction.UPDATE if differing else HandoffAction.UNCHANGED
             if differing:
                 done = _ec(registry_copy, governance_copy, "intake-update",

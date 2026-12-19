@@ -7,6 +7,7 @@ from os_organism.EC.device_agents.app.platform.linux import service_manager
 from os_organism.EC.device_agents.app.platform.linux.container_inspector import (
     DockerInspector,
     container_running,
+    observe_heavy,
 )
 
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
@@ -64,6 +65,83 @@ def _runner_for(mapping):
     def _run(cmd, **kwargs):
         return mapping["image" if cmd[1] == "image" else "inspect"]
     return _run
+
+
+def test_heavy_local_vacancy_and_refusals():
+    identity = b"a" * 64
+    other = b"b" * 64
+    unit = b"LoadState=not-found\nActiveState=inactive\nSubState=dead\n"
+    exited = identity + b"|exited\n"
+    stopped = identity + b"|exited|false|false|false|no|runc|false|exposed|labels++\n"
+
+    def survey(*answers, client=lambda *_: False):
+        commands = []
+
+        def respond(argv, *, timeout):
+            commands.append(argv)
+            answer = answers[len(commands) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            if isinstance(answer, subprocess.CompletedProcess):
+                return answer
+            return _cp(stdout=answer, stderr=b"")
+
+        result = observe_heavy(runner=respond, client=client)
+        return result, len(commands)
+
+    assert survey(b"", unit, b"pid\n", b"") == ((False, False, False), 4)
+    assert survey(exited, stopped, unit, b"pid\n", exited) == ((False, False, False), 5)
+    restartable = stopped.replace(b"|no|", b"|unless-stopped|")
+    assert survey(exited, restartable, unit, b"pid\n", exited) == ((False, False, True), 5)
+    for row in (b"paused|true|true|false", b"restarting|true|false|true"):
+        listed = identity + b"|" + row.split(b"|")[0] + b"\n"
+        busy = restartable.replace(b"exited|false|false|false", row)
+        assert survey(listed, busy, unit, b"pid\n", listed) == ((True, False, True), 5)
+    for state in (b"paused", b"restarting"):
+        assert survey(identity + b"|" + state + b"\n", stopped.replace(b"exited", state)) == (None, 2)
+    too_many = b"".join(f"{index:064x}|running\n".encode() for index in range(129))
+    for invalid in (exited + exited, too_many, b"a" * 32769, b"short|running\n", TimeoutError(),
+                    _cp(1, b"", b""), _cp(0, b"", b"partial listing")):
+        assert survey(invalid) == (None, 1)
+    for incomplete in (b"", stopped + stopped, stopped.replace(identity, other), stopped[:-1]):
+        assert survey(exited, incomplete) == (None, 2)
+    assert survey(exited + other + b"|running\n", stopped) == (None, 2)
+    assert survey(b"", unit, b"pid\n", identity + b"|running\n") == (None, 4)
+    assert survey(b"", unit.replace(b"inactive", b"active")) == (None, 2)
+    assert survey(b"", unit, b"pid\n4312\n") == (None, 3)
+    assert survey(b"", unit, b"") == (None, 3)
+    loaded = b"LoadState=loaded\nActiveState=active\nSubState=running\n"
+    models = b'{"models":[{"name":"local","size_vram":1024}]}'
+    clients = b"pid\n4312\n4321\n"
+    assert survey(b"", loaded, models, clients, b"",
+                  client=lambda pid, active: active and pid in {"4312", "4321"}) == ((False, False, False), 5)
+    assert survey(b"", loaded, models, clients, client=lambda pid, _: pid == "4312") == (None, 4)
+
+
+def test_gpu_client_attribution(monkeypatch):
+    import io
+    from types import SimpleNamespace
+
+    from os_organism.EC.device_agents.app.platform.linux import (
+        container_inspector as inspector,
+    )
+
+    exe = "/usr/local/bin/ollama"
+    group = b"0::/system.slice/ollama.service\n"
+    trusted = SimpleNamespace(st_uid=0, st_mode=0o755, st_dev=1, st_ino=2)
+    monkeypatch.setattr(inspector, "os", SimpleNamespace(
+        readlink=lambda path: exe, stat=lambda path: trusted,
+        path=SimpleNamespace(samestat=lambda left, right: left is right),
+    ))
+    monkeypatch.setattr(inspector, "open", lambda *args: io.BytesIO(group), raising=False)
+    assert inspector._known_client("4312", True)
+    assert not inspector._known_client("4312", False)
+    group = b"0::/user.slice/unrelated\n"
+    assert not inspector._known_client("4312", True)
+    exe = "/usr/bin/ffmpeg"
+    assert inspector._known_client("4312", False)
+    exe = "/tmp/ffmpeg"
+    assert not inspector._known_client("4312", True)
 
 
 def test_inspect_running_container():
@@ -204,3 +282,48 @@ def test_container_running_timeout():
         raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
 
     assert container_running("hang", runner=timeout_runner) is False
+
+
+def test_scoped_docker_mediation(tmp_path):
+    import os
+    from pathlib import Path
+
+    from os_organism.EC.device_agents.app.platform.linux.container_inspector import (
+        mediated_command,
+    )
+
+    bash = Path("C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "/bin/bash")
+    if not bash.is_file():
+        pytest.skip("local bash unavailable")
+    # Only this scratch executable is reachable on PATH. No daemon or secrets.
+    fake = tmp_path / "docker"
+    fake.write_bytes(b'#!/bin/bash\necho "$@" >> calls\nexit "$STATUS"\n')
+    fake.chmod(0o755)
+    script = tmp_path / "script.sh"
+
+    def run(body, status=0, **binding):
+        script.write_bytes(body.encode())
+        command = mediated_command("script.sh", ["target"], "target", **binding)
+        command[0] = str(bash)
+        env = {"PATH": ".", "STATUS": str(status), "MSYS2_ARG_CONV_EXCL": "*"}
+        if os.name == "nt":
+            env["SystemRoot"] = os.environ["SystemRoot"]
+        return subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, timeout=10).returncode
+
+    calls = tmp_path / "calls"
+    owned = "c" * 64
+    stop = 'docker stop "$1" 2>/dev/null || true\ndocker rm -f "$1" || true\nexit 0\n'
+    assert run(stop, status=1, owned=owned) == 125
+    assert calls.read_text().splitlines() == [f"--host unix:///var/run/docker.sock stop {owned}"]
+    assert run(stop, owned=owned) == 0
+    assert calls.read_text().splitlines()[-1].endswith("rm " + owned)
+    binding = dict(reference="legacy:tag", pinned="sha256:" + "b" * 64)
+    start = 'docker rm -f "$1" || true\ndocker run --name "$1" --detach --gpus all legacy:tag serve\n'
+    assert run(start.replace('"$1"', 'other', 1), **binding) == 125
+    assert run(start.replace("legacy:tag", "wrong"), **binding) == 125
+    assert len(calls.read_text().splitlines()) == 3
+    assert run(start, status=1, **binding) == 1
+    assert run(start, **binding) == 0
+    assert len(calls.read_text().splitlines()) == 5
+    last = calls.read_text().splitlines()[-1]
+    assert "--pull=never" in last and "legacy:tag" not in last and last.endswith(binding["pinned"] + " serve")

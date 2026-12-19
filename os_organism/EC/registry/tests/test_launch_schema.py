@@ -652,3 +652,17 @@ class TestChatTemplateRule:
         row = {"container_image": self.PINNED, "chat_template": template,
                "cli_flags": json.dumps({"container": {"mounts": mounts}})}
         assert self._codes(**row) == ["CHAT_TEMPLATE_MOUNTED"]
+
+@pytest.mark.parametrize("raw", [
+    '{"runtime":{"max_num_seqs":1,"max_num_seqs":4}}',
+    '{"container":{},"container":{"env_names":["HF_TOKEN"]}}',
+    '{"composition":null,"composition":{}}',
+])
+def test_duplicate_launch_json_is_refused_before_validation(raw):
+    from os_organism.EC.registry.launch_schema import (
+        CliFlagsShapeError,
+        validate_cli_flags,
+    )
+
+    with pytest.raises(CliFlagsShapeError, match="duplicate JSON key"):
+        validate_cli_flags(raw)

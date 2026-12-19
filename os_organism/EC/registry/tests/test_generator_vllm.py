@@ -629,3 +629,12 @@ class TestDockerCliAvailability:
         assert "bl052/vllm:26.07-xgrammar0.2.1" in not_pulled[0] + not_pulled[1]
         assert "bl052/vllm:26.08-other" in not_pulled[0] + not_pulled[1]
         assert issued, "non-vacuity: docker was really asked"
+
+def test_malformed_launch_json_refuses_before_release_rendering(tmp_path):
+    row = _row(cli_flags='{"composition":')
+    with pytest.raises(GenerationError, match="CLI_FLAGS_SHAPE_ERROR"):
+        build_start_script(row)
+    result = generate_client_release([row], tmp_path, local_composition=True)
+    assert [refusal.code for refusal in result.refusals] == ["CLI_FLAGS_SHAPE"]
+    assert not result.files
+    assert not list(tmp_path.iterdir())

@@ -117,7 +117,7 @@ def _content_moved(task_name, **fields):
     pytest.param(lambda: ("importlib.metadata.version", lambda name: "99.0.0"), None, False,
                  id="a_pure_package_bump_moves_no_identity"),
     # Upstream signals a scorer change with a task-version bump (bfcl 7-B -> 8-B, BL-180).
-    pytest.param(lambda: (_PORTFOLIO, _content_moved("inspect_evals/bfcl", task_version="9-B")),
+    pytest.param(lambda: (_PORTFOLIO, _content_moved("inspect_evals/bfcl", task_version="10-B")),
                  "inspect_evals/bfcl", True, id="a_task_version_or_scorer_change_moves_the_plan"),
     pytest.param(lambda: (_PORTFOLIO, _content_moved("inspect_evals/ifeval",
                                                      materialized_dataset_digest="sha256:" + "ab" * 32)),

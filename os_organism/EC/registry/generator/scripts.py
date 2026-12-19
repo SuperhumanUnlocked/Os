@@ -128,7 +128,7 @@ def secrets_source_lines() -> list[str]:
     ]
 
 
-def docker_frame(container: dict[str, Any]) -> list[str]:
+def docker_frame(container: dict[str, Any], *, forward_family_secrets: bool = True) -> list[str]:
     """The `docker run` option block, one continued line per token.
 
     Fixed anatomy (evidenced identically on all three freeze containers):
@@ -159,7 +159,7 @@ def docker_frame(container: dict[str, Any]) -> list[str]:
     # variable; the validator already forbids the row from doing so, and
     # this makes the projection safe even if that guard is ever relaxed.
     seen_env: set[str] = set()
-    for name in FAMILY_ENV_NAMES:
+    for name in FAMILY_ENV_NAMES if forward_family_secrets else ():
         seen_env.add(name)
         lines.append(f"  --env {name} \\")
     for name, value in sorted(container.get("env", {}).items()):

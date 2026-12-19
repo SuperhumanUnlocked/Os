@@ -459,3 +459,433 @@ def test_compressed_tensors_nvfp4_is_generated_without_a_quantization_flag(tmp_p
     release = generate_client_release([plan.candidate], tmp_path, client_id="internal_2", dry_run=True)
     start = next(item.content for item in release.files if item.path == "vllm_qwen38_start.sh")
     assert "--quantization" not in start[start.index("vllm serve"):]
+
+# Content hashes here describe isolated fixture bytes, never Device assets.
+def _asset_input(key, kind, length=1):
+    from os_organism.EC.device_agents.deploy.manifests import canonical_asset_manifest
+
+    return canonical_asset_manifest({
+        "version": 1, "mount_key": key, "kind": kind, "sources": {"fixture": "a" * 40},
+        "recipe_sha256": "sha256:" + "b" * 64,
+        "members": [{"path": "data/file", "length": length, "sha256": "sha256:" + "c" * 64}],
+    })
+
+
+def _composed_case(mia):
+
+    image = "vllm/vllm-openai:qwen38-flash-next@sha256:fc120ece0a388cc0aa1caad4a9f1cd92113484ab7ec2fd0efadd62585be05bf8"
+    memory = None
+    if mia:
+        model = "Mia-AiLab/Qwen3.8-Flash-Next-NVFP4"
+        revision = "925d7be6c14c6c9442ef83e8f05b5a3c39304f69"
+        mounts = {
+            "cache": ("/root/.cache/huggingface", "cache"),
+            "ple": ("/root/.cache/vllm/ple_cache/Mia-AiLab--Qwen3.8-Flash-Next-NVFP4", "ple"),
+        }
+        env = {"HF_HOME": "/root/.cache/huggingface"}
+        memory = {
+            "auto_reserve_gib": 26, "auto_kv_target_gib": 20, "fixed_estimate_mib": 80774,
+            "min_kv_mib": 4275, "cgroup_slack_gib": 5, "cgroup_host_reserve_gib": 16,
+            "admission_extra_gib": 4, "context_tokens": 262144, "max_sequences": 1,
+            "watchdog": {"poll_seconds": 1, "grace_seconds": 30, "consecutive_samples": 5,
+                         "available_floor_gib": 6, "free_floor_gib": 2, "free_available_ceiling_gib": 10},
+        }
+    else:
+        model = "primitive-ai/Qwen3.8-Flash-Next-mixed-NVFP4-FP8"
+        revision = "07915ee79ec217c117e8a57bf2557a4a1418c10f"
+        root = "/usr/local/lib/python3.12/dist-packages/vllm"
+        mounts = {
+            "cache": ("/root/.cache/huggingface", "cache"), "model": ("/model", "model_view"),
+            "ple": ("/ples_nvfp4", "ple"), "worker": (root + "/v1/ple_offload/worker.py", "overlay"),
+            "layer": (root + "/models/qwen3_8_flash_next/nvidia/ple_layer.py", "overlay"),
+            "connector": (root + "/v1/ple_offload/connector.py", "overlay"),
+        }
+        env = {
+            "HF_HOME": "/root/.cache/huggingface", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+            "VLLM_GDN_DECODE_KERNEL": "triton", "VLLM_PLE_CPU_OFFLOAD": "1",
+            "VLLM_PLE_OFFLOAD_READY_TIMEOUT": "3600", "VLLM_PLE_QUANT_DIR": "/ples_nvfp4",
+        }
+    container = {"env": env, "mounts": {key: target + ":ro" for key, (target, _) in mounts.items()}}
+    composition = {
+        "version": 1,
+        "invocation": {"mode": "image_entrypoint", "serve_locator": None if mia else "/model",
+                       "revision_flag": "include" if mia else "omit"},
+        "assets": [
+            {"mount_key": key, "kind": kind, "manifest_sha256": _asset_input(key, kind)[0]}
+            for key, (_, kind) in mounts.items()
+        ],
+        "resource_policy": {"version": 1, "memory": memory},
+    }
+    launch = {
+        "container": container, "composition": composition, "max_num_seqs": 1,
+        "served_model_name": "qwen3.8-flash-next" if mia else "qwen3.8-primitive",
+        "language_model_only": None, "kv_cache_dtype": "fp8" if mia else "auto",
+        "gpu_memory_utilization": 0.80 if mia else 0.85,
+        "mamba_ssm_cache_dtype": "bfloat16", "load_format": "safetensors", "safetensors_load_strategy": "lazy",
+        "speculative_config": {
+            "method": "mtp", "num_speculative_tokens": 3,
+            **({"use_local_argmax_reduction": True} if mia else {}),
+        },
+        **({"compilation_config": {"cudagraph_mode": "FULL_DECODE_ONLY", "cudagraph_capture_sizes": [4]}}
+           if mia else {"distributed_executor_backend": "mp"}),
+    }
+    sources = {key: f"/fixture/assets/{key}" for key in mounts}
+    return subject(model_artifact=model, model_revision=revision, container_identity=image, launch=launch), sources
+
+
+@pytest.mark.parametrize("mia", [False, True], ids=["primitive", "mia"])
+def test_composed_launch_projection_and_local_generation(mia, tmp_path):
+    from copy import deepcopy
+    from shlex import split
+
+    import yaml
+
+    item, sources = _composed_case(mia)
+    payload = projection.project_ec_intake(item, PLACEMENT | {"mount_sources": sources})
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals
+    candidate = plan.candidate
+    assert generate_client_release([candidate], tmp_path, dry_run=True).refusals
+    from os_organism.EC.device_agents.deploy.manifests import compute_profile_bundle_id
+    from os_organism.EC.registry.generator.core import GenerationError
+    from os_organism.EC.registry.intake import plan_update
+
+    assets = payload["cli_flags"]["composition"]["assets"]
+    inputs = tuple(_asset_input(a["mount_key"], a["kind"])[1] for a in assets)
+    first = assets[0]
+    digest, changed = _asset_input(first["mount_key"], first["kind"], 2)
+    modified = (changed, *inputs[1:])
+    duplicate = inputs[0].replace("{", '{"version":1,', 1)
+    invalid = [
+        duplicate, inputs[0].replace('"version":1', '"version":true'),
+        inputs[0].replace("a" * 40, "main"), inputs[0].replace("c" * 64, "unknown"),
+        inputs[0].replace('"length":1', '"length":false'), inputs[0].replace("b" * 64, "latest"),
+        inputs[0].replace("{", '{"digest":null,', 1),
+        _asset_input("other", first["kind"])[1], _asset_input(first["mount_key"], "config")[1],
+    ]
+    for bad in (modified, inputs[1:], inputs + inputs[:1], *((raw, *inputs[1:]) for raw in invalid)):
+        with pytest.raises(GenerationError, match="asset manifest"):
+            generate_client_release([candidate], tmp_path, local_composition=True, asset_manifests=bad)
+        assert not list(tmp_path.iterdir())
+    dry = generate_client_release([candidate], tmp_path, dry_run=True, local_composition=True,
+                                  asset_manifests=inputs)
+    flags = deepcopy(payload["cli_flags"])
+    flags["composition"]["assets"][0]["manifest_sha256"] = digest
+    updated = plan_update(candidate, {"cli_flags": flags}, now=NOW)
+    assert updated.ok
+    moved = generate_client_release([updated.candidate], tmp_path, dry_run=True, local_composition=True,
+                                    asset_manifests=modified)
+    assert moved.profile_bundle_id != dry.profile_bundle_id
+    written = generate_client_release([candidate], tmp_path, local_composition=True, asset_manifests=inputs)
+    assert written.profile_bundle_id == compute_profile_bundle_id(tmp_path)
+    from os_organism.EC.device_agents.deploy.build import BuildError, classify_release
+
+    assert not dry.refusals and not written.refusals
+    with pytest.raises(BuildError, match="COMPOSITION_PREVIEW"):
+        classify_release(tmp_path)
+    assert dry.profile_bundle_id == written.profile_bundle_id
+    assert all((tmp_path / member.path).read_bytes() == member.content.encode() for member in dry.files)
+    script = (tmp_path / "vllm_qwen38_start.sh").read_text(encoding="utf8")
+    assert script.index("exit 78") < script.index("docker run")
+    args = split(script[script.index("docker run"):].replace(" " + chr(92) + "\n", " "))
+    image_index = args.index(item.container_identity)
+    docker, serve = args[:image_index], args[image_index + 1:]
+    assert serve[0] == (item.model_artifact if mia else "/model")
+    assert serve[1] == "--host" and "serve" not in serve
+    assert serve.count("--revision") == int(mia)
+    assert serve[serve.index("--served-model-name") + 1] == (
+        "qwen3.8-flash-next" if mia else "qwen3.8-primitive"
+    )
+    assert serve[serve.index("--max-num-seqs") + 1] == "1"
+    assert serve[serve.index("--max-num-batched-tokens") + 1] == "8192"
+    assert json.loads(serve[serve.index("--speculative-config") + 1]) == {
+        "method": "mtp", "num_speculative_tokens": 3,
+        **({"use_local_argmax_reduction": True} if mia else {}),
+    }
+    assert [docker[i+1] for i, arg in enumerate(docker) if arg == "--volume"] == [
+        payload["cli_flags"]["container"]["mounts"][key] for key in sorted(sources)
+    ]
+    assert "--cap-add" not in docker and "HF_TOKEN" not in docker
+    assert ("--memory" in docker) is mia and ("--memory-swap" in docker) is mia
+    spec = yaml.safe_load(next(tmp_path.glob("*.yaml")).read_text(encoding="utf8"))
+    assert spec["profile"]["model"] == item.model_artifact
+    assert spec["qualified"]["kv_cache_dtype"] == ("fp8" if mia else "auto")
+    assert spec["defaults"]["kv_cache_budget"] == (0.80 if mia else 0.85)
+    assert spec["metadata"]["composition"] == payload["cli_flags"]["composition"]
+    assert set(refused(item, PLACEMENT | {"mount_sources": sources, "container": MOUNT}))
+
+
+def _trial_candidate(mia, tmp_path, *, upgrade=False):
+    import hashlib
+
+    from os_organism.EC.device_agents.deploy.build import (
+        LocalAsset,
+        build_trial_bundle,
+        provision_local_assets,
+    )
+    from os_organism.EC.device_agents.deploy.manifests import canonical_asset_manifest
+
+    subject, sources = _composed_case(mia)
+    model = subject.model_artifact, subject.model_revision
+    values = subject.to_dict()
+    for derived in ("schema_version", "subject_identity"):
+        values.pop(derived)
+    if upgrade:
+        values["container_identity"] = subject.container_identity.split("@")[0] + "@sha256:" + "9" * 64
+    assets = values["effective_launch_parameters"]["composition"]["assets"]
+    inputs = {}
+    serving = "cache" if mia else "model"
+    for asset in assets:
+        key, kind = asset["mount_key"], asset["kind"]
+        pins = dict([model]) if key == serving else {"fixture/" + key: "a" * 40}
+        recipe = b"fixture recipe " + key.encode()
+        data = b"tiny " + key.encode()
+        directory = kind != "overlay"
+        name = "file" if directory else key + ".py"
+        source = tmp_path / (key if directory else name)
+        if not upgrade:
+            if directory:
+                source.mkdir()
+            (source / name if directory else source).write_bytes(data)
+        digest, canonical = canonical_asset_manifest({
+            "version": 1, "mount_key": key, "kind": kind, "sources": pins,
+            "recipe_sha256": "sha256:" + hashlib.sha256(recipe).hexdigest(),
+            "members": [{"path": name, "length": len(data),
+                         "sha256": "sha256:" + hashlib.sha256(data).hexdigest()}],
+        })
+        asset["manifest_sha256"] = digest
+        inputs[key] = LocalAsset(canonical.encode(), source, pins.copy(), recipe, directory)
+        sources[key] = "/" + source.as_posix().replace(":", "").lstrip("/")
+
+    payload = projection.project_ec_intake(AssessmentSubject.create(**values), PLACEMENT | {"mount_sources": sources})
+    plan = plan_intake(payload, created_via="assessment", now=NOW)
+    assert plan.ok, plan.refusals
+    flags = payload["cli_flags"]
+    layout = {key: tmp_path / key for key in ("store", "agent_root", "profiles_root")}
+    for root in layout.values():
+        root.mkdir(exist_ok=True)
+    preview = tmp_path / ("upgrade" if upgrade else "preview")
+    options = dict(local_composition=True, asset_manifests=tuple(a.manifest.decode() for a in inputs.values()))
+    dry = generate_client_release([plan.candidate], preview, dry_run=True, **options)
+    assert not dry.refusals and dry.profile_bundle_id
+    with provision_local_assets(flags["composition"], inputs, container=flags["container"],
+                                upstream=model, **layout) as verified:
+        by_key = {mount.mount_key: mount for mount in verified}
+        assert by_key.keys() == inputs.keys()
+        assert (by_key[serving].path / "file").read_bytes() == b"tiny " + serving.encode()
+        written = generate_client_release([plan.candidate], preview, **options)
+        assert not written.refusals
+        raw = build_trial_bundle(preview, expected_launch=dry.profile_bundle_id)
+        bundle = json.loads(raw)
+        assert bundle["expected_launch"] == written.profile_bundle_id
+        for mount in verified:
+            assert bundle["files"][f"asset-{mount.manifest_sha256[7:]}.json"].encode() == mount.manifest
+
+    return raw, dict(
+        inputs=inputs, composition=flags["composition"], container=flags["container"], upstream=model,
+        image=values["container_identity"], configuration=bundle["files"][bundle["entry"]["spec"]].encode(),
+        approved_roots={key: (tmp_path,) for key in inputs},
+        argv=("0.80", "262144", "fp8") if mia else ("0.85", "262144", "auto"),
+    )
+
+
+def test_composed_provision_and_trial_use_same_launch(tmp_path, monkeypatch):
+    import hashlib
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    from os_organism.EC.device_agents import app
+    from os_organism.EC.device_agents.app.core import profile_inventory as pi
+    from os_organism.EC.device_agents.deploy import build
+
+    primitive, mia = tmp_path / "primitive", tmp_path / "mia"
+    primitive.mkdir()
+    mia.mkdir()
+    first = _trial_candidate(False, primitive)
+    second = _trial_candidate(True, mia)
+    upgrade = _trial_candidate(False, primitive, upgrade=True)
+    stage = tmp_path / "stage"
+    shutil.copytree(Path(app.__file__).parent, stage / "app", ignore=shutil.ignore_patterns("__pycache__"))
+    root = tmp_path / "trial"
+    root.mkdir()
+    monkeypatch.setattr(pi, "_authorize_trial", lambda request: request)
+    monkeypatch.setattr(pi, "_trial_occupancy", lambda request: (request, True, True))
+    monkeypatch.setattr(pi, "_observe_device", lambda q: pi._Occupancy(q, True, False, False, False))
+
+    def restart():
+        return pi.TrialSlot("fixture", root, agent_root=stage, profiles_root=primitive / "profiles_root")
+
+    previous = restart().initialize()
+    paths = {item.source if not item.directory else item.source / "file"
+             for _, case in (first, second) for item in case["inputs"].values()}
+    opened = []
+    raw_open, path_open = os.open, Path.open
+
+    def observe(path, flags, *args, **kwargs):
+        if Path(path) in paths:
+            assert not flags & (os.O_WRONLY | os.O_RDWR | os.O_TRUNC | os.O_CREAT)
+            opened.append(Path(path))
+        return raw_open(path, flags, *args, **kwargs)
+
+    def metadata_only(path, *args, **kwargs):
+        assert path not in paths
+        return path_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", observe)
+    monkeypatch.setattr(Path, "open", metadata_only)
+    prior = None
+    for step, (raw, case) in enumerate((first, second, first, upgrade)):
+        slot = restart()
+        previous = slot.assign(previous, raw, bundle=hashlib.sha256(raw).hexdigest())
+        entry = json.loads(raw)["entry"]
+        fixture = [entry["start_script"], case["argv"], [str(x.source) for x in case["inputs"].values()]]
+
+        def staged(expected):
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", _STAGED_TRIAL], cwd=stage,
+                input=json.dumps([*fixture, expected]), text=True, capture_output=True, timeout=45,
+            )
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            assert "TRIAL_OK" in result.stdout
+
+        staged("asset evidence refused")
+        settings = build._settings(case["upstream"], case["image"], case["configuration"],
+                                   case["composition"], case["container"])
+        qualified = build.content_id([("launch", settings)])
+        if step == 3:
+            with pytest.raises(ValueError, match="requalification"):
+                build.approve_trial_assets(slot, previous, **case, qualified_launch=prior)
+        build.approve_trial_assets(slot, previous, **case, qualified_launch=qualified)
+        prior = qualified
+        expected = [item.source / "file" if item.directory else item.source for item in case["inputs"].values()]
+        assert sorted(opened) == (sorted(expected) if step < 2 else [])
+        opened.clear()
+        staged("preview refused")
+        if step == 0:
+            previous = slot.clear(previous)
+    offline = case["inputs"]["model"].source
+    offline.rename(primitive / "offline")
+    staged("unavailable installed asset")
+
+
+_STAGED_TRIAL = r"""
+import json
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+sys.path.insert(0, str(Path.cwd()))
+from app.core import profile_inventory as pi, resolver
+
+script, argv, paths, expected = json.load(sys.stdin)
+base = Path.cwd().parent
+root = base / "trial"
+slot = pi.TrialSlot("fixture", root, agent_root=Path.cwd(), profiles_root=base / "primitive/profiles_root")
+state = slot.summary()
+intent = resolver.Intent("trial", state.display_name, state.revision, state.bundle, script, tuple(argv), state.session)
+observed = []
+def audit(event, args):
+    if event in ("open", "os.listdir", "os.scandir") and isinstance(args[0], str):
+        if any(Path(args[0]).is_relative_to(p) for p in paths):
+            observed.append(args[0])
+    if event == "subprocess.Popen":
+        raise AssertionError("unexpected process")
+sys.addaudithook(audit)
+
+def refuse(reason, request=intent):
+    try:
+        resolver.start_heavy(slot, request)
+    except (PermissionError, ValueError) as exc:
+        assert reason in str(exc), (reason, str(exc))
+    else:
+        raise AssertionError("preview admitted")
+    assert not observed, observed
+
+refuse(expected)
+if expected == "preview refused":
+    refuse("stale namespace", replace(intent, session="stale"))
+    refuse("foreign Trial", replace(intent, bundle="0"*64))
+    refuse("wrong Heavy identity", replace(intent, revision="0"*64))
+    refuse("stale Heavy command", replace(intent, argv=()))
+assert not any(n == "os_organism" or n.startswith("os_organism.") for n in sys.modules)
+print("TRIAL_OK")
+"""
+
+
+def test_composed_memory_distinguishes_explicit_warning_from_admission_refusal():
+    from os_organism.EC.registry.launch_schema import (
+        CliFlagsShapeError,
+        composed_memory_plan,
+    )
+
+    item, _ = _composed_case(True)
+    policy = item.to_dict()["effective_launch_parameters"]["composition"]["resource_policy"]
+    host = {"total_mib": 124610, "available_mib": 121856}
+    result = composed_memory_plan(policy, **host, explicit_gmu_millis=800)
+    assert result["explicit_reserve_warning"] is True
+    assert result["memory_bytes"] == result["memory_swap_bytes"] == 102 * (1 << 30)
+    assert composed_memory_plan(policy, **host, explicit_gmu_millis=None)["gmu_millis"] < 800
+    with pytest.raises(CliFlagsShapeError, match="cgroup cap"):
+        composed_memory_plan(policy, **host, explicit_gmu_millis=850)
+    with pytest.raises(CliFlagsShapeError, match="available memory"):
+        composed_memory_plan(policy, total_mib=124610, available_mib=105 * 1024, explicit_gmu_millis=800)
+    with pytest.raises(CliFlagsShapeError, match="KV budget"):
+        composed_memory_plan(policy, **host, explicit_gmu_millis=600)
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"invocation": {"mode": "image_entrypoint", "serve_locator": "/model", "revision_flag": "include"}},
+     "local serve locator"),
+    ({"assets": [{"mount_key": "model", "kind": "model_view", "manifest_sha256": "unknown"}]},
+     "invalid asset manifest"),
+    ({"resource_policy": {"version": 1, "memory": None, "cap_add": ["SYS_PTRACE"]}},
+     "resource_policy requires exactly"),
+])
+def test_invalid_composition_cannot_reach_intake(change, reason):
+    item, sources = _composed_case(False)
+    values = item.to_dict()
+    for field in ("schema_version", "subject_identity"):
+        values.pop(field)
+    values["effective_launch_parameters"]["composition"].update(change)
+    invalid = AssessmentSubject.create(**values)
+    with pytest.raises(projection.ProjectionError, match=reason):
+        projection.project_ec_intake(invalid, PLACEMENT | {"mount_sources": sources})
+
+def test_composition_revision_tracks_asset_and_policy_and_refuses_stale_updates():
+    from copy import deepcopy
+
+    from os_organism.EC.registry.intake import plan_update
+    from os_organism.EC.registry.launch_schema import profile_revision
+
+    item, sources = _composed_case(True)
+    payload = projection.project_ec_intake(item, PLACEMENT | {"mount_sources": sources})
+    prior = plan_intake(payload, created_via="assessment", now=NOW).candidate
+    baseline = profile_revision(prior)
+    for change in ("asset", "policy"):
+        flags = deepcopy(payload["cli_flags"])
+        composition = flags["composition"]
+        if change == "asset":
+            composition["assets"][0]["manifest_sha256"] = "sha256:" + "c" * 64
+        else:
+            composition["resource_policy"]["memory"]["watchdog"]["grace_seconds"] = 31
+        update = plan_update(prior, {"cli_flags": flags}, now=NOW)
+        assert update.ok, update.refusals
+        assert profile_revision(update.candidate) != baseline
+    stale = deepcopy(payload["cli_flags"])
+    stale["container"]["mounts"]["cache"] = "/fixture/new-cache:/root/.cache/huggingface:ro"
+    assert not plan_update(prior, {"cli_flags": stale}, now=NOW).ok
+    assert not plan_update(prior, {"cli_flags": {"runtime": {"max_num_seqs": 1}}}, now=NOW).ok
+    assert plan_update(prior, {"cli_flags": None}, now=NOW).ok
+
+@pytest.mark.parametrize("malformed", [{}, [], False, 0, "", None])
+def test_present_falsey_composition_cannot_be_projected_as_legacy(malformed):
+    item, sources = _composed_case(False)
+    values = item.to_dict()
+    for derived in ("schema_version", "subject_identity"):
+        values.pop(derived)
+    values["effective_launch_parameters"]["composition"] = malformed
+    invalid = AssessmentSubject.create(**values)
+    assert refused(invalid, PLACEMENT | {"mount_sources": sources}) == {
+        ("cli_flags", RefusalCause.EC_VALUE_REFUSED),
+    }

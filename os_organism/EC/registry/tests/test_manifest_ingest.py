@@ -1185,3 +1185,10 @@ def test_a_duplicate_key_is_refused(tmp_path, loader, text, unreadable, key):
     with pytest.raises(ManifestIngestError, match=unreadable) as excinfo:
         loader(p)
     assert f"duplicate key '{key}'" in str(excinfo.value)
+
+@pytest.mark.parametrize("loader", [load_manifest, load_addendum])
+def test_launch_ingest_loader_refuses_yaml_alias(tmp_path, loader):
+    source = tmp_path / "launch.yaml"
+    source.write_text("profiles: [&profile {profile_key: p1}, *profile]\n", encoding="utf8")
+    with pytest.raises(ManifestIngestError, match="anchors and aliases"):
+        loader(source)

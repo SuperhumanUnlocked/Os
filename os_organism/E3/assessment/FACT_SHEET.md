@@ -52,6 +52,50 @@ Material change → new `subject_identity`. Method/run time budgets do **not** c
 
 ---
 
+### Local Trial display before PRETEST
+
+Save one UTF-8 JSON file per profile under `store_dir("assessment")/candidates/`, beside the canonical Assessment DB. From the configured instance's bundle root, run this after every completed add, edit or removal, including removal of the last file. Use the active release and its normal productive environment for marked state.
+
+```powershell
+.\os_organism\E3\assessment\.venv\Scripts\python.exe -B -m os_organism.E3.assessment.assessment_db_cli refresh-candidates
+```
+
+Example input with illustrative pins (replace with verified values before use)
+
+```json
+{
+  "expected_image": "nvcr.io/nvidia/vllm:26.09-py3@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "descriptor": {
+    "runtime_profile_id": "vllm-qwen38-k0", "device": "spark",
+    "hardware_provenance": {"device_id": "spark-509a-d001"},
+    "model_artifact": "Qwen/Qwen3.8-35B-NVFP4",
+    "model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+    "quantization": "modelopt_nvfp4", "runtime": "vllm", "runtime_version": "26.09",
+    "tool_parser": {"name": "qwen3_coder"}, "reasoning_parser": {"name": "qwen3"},
+    "effective_launch_parameters": {
+      "max_model_len": 262144, "gpu_memory_utilization": 0.85,
+      "kv_cache_dtype": "auto", "dtype": "bfloat16", "served_model_name": "qwen38",
+      "max_num_seqs": 4, "max_num_batched_tokens": 8192, "enable_chunked_prefill": true,
+      "enable_auto_tool_choice": true, "language_model_only": true,
+      "tool_call_parser": "qwen3_coder", "reasoning_parser": "qwen3",
+      "container_name": "vllm_assessment", "port": 8001, "host": "0.0.0.0"
+    },
+    "sampling_parameters": {"temperature": 0.0, "max_tokens": 4096}
+  },
+  "placement": {
+    "client_id": "internal_2", "container_name": "vllm_qwen38", "port": 8199,
+    "start_script": "vllm_qwen38_start.sh", "stop_script": "vllm_stop.sh"
+  }
+}
+```
+
+- `descriptor` carries the Subject inputs above except observed container identity. No Subject, readiness or result belongs in the file. `expected_image` pins a repository digest. When the Agent reports Docker's separate content ID, supply its independently known `expected_image_id` (`sha256:` and 64 lowercase hex) alongside `expected_image`. Never infer one digest from the other.
+- Use a pinned publisher/model and 40 or 64 lowercase hex revision, a numeric dotted runtime build and a hardware device ID. The shared projection and EC `plan_intake` validate the launch. For composed launches include `composition` with manifest references and `container` with read-only destinations in effective launch parameters, plus matching absolute `placement.mount_sources`. No asset reads, provisioning or proof of installed bytes. Placement excludes URLs and a replacement container.
+- Only non-secret descriptors, no credentials or commands. At most 64 regular unlinked `.json` files, 65,536 bytes each, nesting through depth 16. Duplicate JSON keys, ambiguous case-insensitive profile IDs or display names within a Device/runtime, path escapes, invalid entries and changed inputs during validation refuse the set. Use `placement.display_name_suffix` to distinguish variants.
+- Exit 0 atomically replaces `store_dir("assessment")/trial-candidates.v1.json`. Missing/empty input yields an empty array. No output override, alternate DB, creation of a DB or migration. Canonical `publish`, `qualify` and `disposition` refresh after recording. A display error warns without rolling back a run. Explicit refresh errors exit nonzero. Revision and path guards precede effects. Failed validation or replacement removes the prior display where permitted. A guard refusal, crash or filesystem failure can leave old bytes. Serialize edits and refresh, and treat any unconfirmed refresh as unavailable.
+- **AP-7a** reads only the last successfully refreshed snapshot for the current instance. Require `schema_version` 1 and `instance` equal to `instance_window_name(logs_dir())`. Each row in `candidates`, sorted by folded profile ID, contains `device`, `runtime`, `runtime_profile_id`, derived `display_name`, build `runtime_version`, EC `profile_revision` and `status`. Match by identity and revision, never label. Display grants no assignment, launch, Worker or adoption rights.
+- **Status** defaults to `unqualified`. Only the unique latest recorded run for that profile can supply a verdict. Require current method plan and revision, NORMAL NEW or REQUALIFY, no override or DELETE, an exact verified Subject including hardware and sampling, and matching observed image and runtime in its bound snapshot. To bind placement, the genuine run's readiness references must also include `profile_revision:<EC revision>` for the profile checked. This reference alone proves no readiness. Legacy evidence lacking the binding stays unqualified. The store's complete qualifying outcome displays `qualified`. A NOT_QUALIFIED completion, workload failure or PRETEST failure displays `failed`. Inconclusive evidence never restores an earlier success.
+
 ## 3. Method-v2 lifecycle
 
 ### New candidate
@@ -351,6 +395,8 @@ A driver that exits non-zero or answers without a JSON object is still `Assessme
 V2 is not private-only: alongside the private set it admits four registered `inspect_evals` catalog tasks (`gpqa_diamond`, `truthfulqa`, `ifeval`, `bfcl`), frozen as **content**: task version, dataset revision, materialized digest, choice seed and completed parameter set (`inventory._FROZEN_CATALOG_PORTFOLIO`; spec schema 3). No package version is part of a catalog spec. Inventory identities: `v2_task_inventory()` and `private_inventory()` (`.inventory_identity`; the private one is pinned in `tests/test_inventory.py`).
 
 **Identity follows content, never the installed package.** A package bump that leaves task version, dataset, parameters and run shape alone moves no task, inventory or plan identity. A content change (a new upstream task version, which is how upstream signals a scorer change; a new digest; a parameter) moves the task's identity, the V2 inventory and, for bfcl and ifeval, the method plan. Nothing refuses a run because the installation differs from the frozen content: `construct` refuses only floating datasets, incomplete or unknown parameters, an unseedable choice order, malformed samples and a second model. What a run measured is recorded (result `provenance`: installed `engine_versions`, the log's `task_version`/`task_args`, `materialized_dataset_digest` and `upstream_dataset_revisions` in the log metadata). **Re-freezing:** run `construct()` twice on the new installation (the same digest both times) and write the observed values into `_FROZEN_CATALOG_PORTFOLIO`. The private set does not move unless a private task changes.
+
+**BL-167 AP-0D comparability.** With inspect-evals 0.30.0, GPQA Diamond 3-D and TruthfulQA 3-B retain their Os identities. IFEval 2-A → 3-A corrects fractional instruction counts under multi-epoch reduction. BFCL 8-B → 9-B changes V4 web-search fetching. Our single epoch and seven V1 categories avoid those changed paths. Two independent constructions agreed on full versions, pins, parameters, choices and dataset digests. Replaying the same first-sample response (`A`) matched the old scores on all four tasks. That limited check does not establish general score equivalence. Both changed versions produce new anchor, inventory and method plan identities. Inspect AI 0.3.297 uses native eval-set identifier v5 for its own matching. Os recovery continues to use the recorded Os identities and spec fingerprints.
 
 Frozen baseline archives retain their recorded identities (§10); never re-stamp old evidence (§9).
 
@@ -1049,16 +1095,16 @@ The Assessment Center runs in its **own uv world**, one of three: root (`.venv`,
 
 | Variable | Default | Rule |
 |---|---|---|
-| `OS_ORGANISM_ASSESSMENT_ORACLE_PYTHON` | `/home/gepetto/.local/share/gepetto-assessment/bl180-inspect-0.3.286/bin/python` | an absolute POSIX path inside the distro |
+| `OS_ORGANISM_ASSESSMENT_ORACLE_PYTHON` | `/home/gepetto/.local/share/gepetto-assessment/bl167-inspect-0.3.297/bin/python` | an absolute POSIX path inside the distro |
 | `OS_ORGANISM_ASSESSMENT_ORACLE_DISTRO` | `Ubuntu-24.04` | a WSL distribution name |
 
 An unset or empty variable takes the default; an invalid value is `OracleConfigError`, a usage error (exit 2) before anything runs. `inspect_adapter` holds no location literal. Off Windows the oracle runs on this host's interpreter. What the interpreter actually is, is the run's `oracle_runtime` snapshot fact (§8b), and a foreign `inspect_ai` makes QUALIFICATION UNAVAILABLE (GEPETTO), never FAIL.
 
-**The oracle interpreter is uv-managed CPython, never the distro's system Python.** A venv built on `/usr/bin/python3` breaks when a distro package upgrade replaces that interpreter: it keeps its site-packages but starts a Python without them, and every oracle-judged task fails (the readiness check below refuses such a run first). **Rebuild recipe**, inside the distro, at the configured path: install the uv-managed interpreter (`uv python install 3.12.3`, = `EXPECTED_PYTHON_VERSION`); create the venv from it with `-m venv --without-pip <path>`; install pip from the local `get-pip.py` (sha256 `fb24e693…ddf6`); `pip install -r bl180-requirements.txt` (the frozen set beside the venv: 81 distributions, `inspect_ai==0.3.286` and its dependencies only; the installed set is recorded in `bl180-packages.json`); `pip check` clean; confirm with the readiness test below. `pip freeze --all` then equals `bl180-requirements.txt` and the recorded `oracle_runtime` fields stay identical. Never `/usr/bin/python3*`. Older venvs and freeze files beside it are build records; the default path uses none of them.
+**The oracle interpreter is uv-managed CPython, never the distro's system Python.** A venv built on `/usr/bin/python3` breaks when a distro package upgrade replaces that interpreter: it keeps its site-packages but starts a Python without them, and every oracle-judged task fails (the readiness check below refuses such a run first). **Bootstrap and recovery (Ubuntu-24.04).** Work in `~/.local/share/gepetto-assessment`. Use a fresh sibling for each rebuild. Set `v=bl167-inspect-0.3.297` for the original build. Run `uv python install 3.12.3` if absent, then `"$(uv python find --managed-python 3.12.3)" -m venv --without-pip "$v"`. The initial install used `uv pip install --python "$v/bin/python" inspect-ai==0.3.297 pip`. For recovery use `uv pip install --python "$v/bin/python" -r bl167-requirements.txt` instead. Verify with `"$v/bin/python" -m pip check`, compare `pip freeze --all` and `pip list --format=json` from that interpreter with `bl167-requirements.txt` and `bl167-packages.json` (81 distributions), then check readiness. Route a different sibling only via the process environment. Retain `bl180-inspect-0.3.286`, `bl180-requirements.txt` and `bl180-packages.json` for rollback with the previous Product sources and Assessment lock provisioned and verified under the Observer fence. Never mix the two pairs.
 
 **Readiness before the run.** A run that needs the oracle refuses **before its run scope exists** unless the oracle is ready: no scope, no `.method-v2-run` claim, no snapshot, row or summary, no Subject probe, no engine call. This is the one place an unready oracle stops a run; the run-start probe (§8b) still never aborts. `run_method_v2` decides the need from the run's own selection: the run needs the oracle when any task it will execute is oracle-judged (`method_v2_runner.needs_oracle`: a Coding case or `tool_mode = maintenance_v2`). Those are the `coding` and `repository-maintenance` stages and the D20 Coding items in `language-sensitivity`, so every NORMAL NEW, UPDATE and REQUALIFY run and a whole-pool CALIBRATION run needs it; a CALIBRATION `--stages`/`--tasks` block needs it only when it selects such an item. No other verb asks for readiness (`judge`, `judge-sanity`, `publish`, `rule`, `derive`, `disposition`, `handoff`, `ledger`, `benchmark`, store verbs, `retire`, `context-sweep`, `opbind`; pinned by `test_oracle_runtime.py::test_only_the_run_start_asks_for_readiness`), so a missing oracle or image never blocks them.
 
-`oracle_runtime.check_oracle_readiness` makes two read-only calls: the readiness program (`READINESS_PROGRAM`: Python version, a real `import inspect_ai` and its version) and one `docker image inspect` of the profile's pinned image. Each answer is held against a fixed pin, never against anything observed: `EXPECTED_PYTHON_VERSION` 3.12.3, `EXPECTED_INSPECT_AI_VERSION` 0.3.286 (equal to this world's lock, pinned by a test), image `python@sha256:78387bc3…84ea` (`instruments/sandbox/compose.yaml`; the daemon's `RepoDigests` must carry it). It repairs nothing: no install, no sync, no pull. Every failed check is named in one `OracleNotReady` (`ORACLE_NOT_READY: <check>: <detail>; …`); `qualify` prints `run failed: OracleNotReady: …` and exits 3:
+`oracle_runtime.check_oracle_readiness` makes two read-only calls: the readiness program (`READINESS_PROGRAM`: Python version, a real `import inspect_ai` and its version) and one `docker image inspect` of the profile's pinned image. Each answer is held against a fixed pin, never against anything observed: `EXPECTED_PYTHON_VERSION` 3.12.3, `EXPECTED_INSPECT_AI_VERSION` 0.3.297 (equal to this world's lock, pinned by a test), image `python@sha256:78387bc3…84ea` (`instruments/sandbox/compose.yaml`; the daemon's `RepoDigests` must carry it). It repairs nothing: no install, no sync, no pull. Every failed check is named in one `OracleNotReady` (`ORACLE_NOT_READY: <check>: <detail>; …`); `qualify` prints `run failed: OracleNotReady: …` and exits 3:
 
 | `OracleCheck` | When |
 |---|---|
@@ -1098,3 +1144,8 @@ Beside it: the run-start `oracle_runtime` snapshot fact is probed and recorded (
 | broad Tool/Agent claim from one maintenance fixture | forbidden; coverage remains capability-specific |
 | productive coding test execution assumed from assessor sandbox | forbidden; BL-156 gap remains |
 | task carries no oracle, or one of the wrong shape | refuse to evaluate; never score against an absent or coerced oracle |
+
+
+### Composed vLLM launch projection
+
+A composed Subject states composition and container together under effective_launch_parameters. Container mounts record logical destinations with :ro and composition binds each mount key to a manifest digest. Placement resolves the matching host source keys while the Subject and its identity stay frozen. Placement container payloads remain available to historical Subjects. A composed Subject refuses those replacements, as well as malformed or incomplete source bindings. Handoff uses the completed EC candidate and refuses to update a composed profile from a legacy Subject. Rendering and resource decisions are local evidence pending verified assets and Device admission.

@@ -1,11 +1,17 @@
-"""Assembles the full and the profiles-only device-agent bundles from a
-generated profile release, deterministically and without remote I/O.
-"""
+"""Build device-agent bundles and provision separate local asset generations."""
 
 import datetime
+import hashlib
+import json
+import ntpath
+import os
+import re
 import shutil
+import stat
 import tarfile
 import tempfile
+from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -13,6 +19,18 @@ import yaml
 from os_organism.config.yaml_strict import strict_safe_load
 
 from ..app import __version__ as AGENT_VERSION
+from ..app.core.installed_assets import (
+    InstalledEvidence,
+    InstalledLaunch,
+    VerifiedMount,
+    _installed_root,
+    _installed_target,
+    _local_path,
+    _serve_locator,
+    _serving_mount,
+    _settings,
+)
+from ..app.core.installed_assets import check_installed_start as check_installed_start
 from .git_read import GitError, make_git_runner
 from .manifests import (
     DEFAULT_MIN_AGENT_VERSION,
@@ -21,9 +39,11 @@ from .manifests import (
     ProfileManifest,
     ReleaseManifest,
     SourceProvenance,
+    canonical_asset_manifest,
     compute_agent_payload_id,
     compute_hashes,
     compute_profile_bundle_id,
+    content_id,
     make_release_id,
     validate_pairing,
 )
@@ -96,6 +116,30 @@ def source_provenance(runner=None, *, now: datetime.datetime | None = None) -> S
     )
 
 
+def _check_release_yaml(path: Path) -> None:
+    doc = strict_safe_load(path.read_text(encoding="utf8"))
+    if not isinstance(doc, dict) or not doc:
+        raise ValueError("expected a mapping")
+    metadata = doc.get("metadata", {})
+    if not isinstance(metadata, dict):
+        raise ValueError("invalid metadata")
+    if "composition" in doc or "composition" in metadata or "activation" in metadata:
+        raise ValueError("composition is not admitted")
+    if path.name.endswith(_LLMARGS_SUFFIX):
+        if "profile" in doc or "exec_template" in doc:
+            raise ValueError("Spec disguised as config")
+        return
+    profile, template = doc.get("profile"), doc.get("exec_template")
+    if not isinstance(profile, dict) or not isinstance(template, dict):
+        raise ValueError("missing profile or exec_template")
+    start = template.get("script_name")
+    if not isinstance(profile.get("id"), str) or not profile["id"].strip():
+        raise ValueError("invalid profile id")
+    if (not isinstance(start, str) or not start.endswith(_START_SUFFIX)
+            or "/" in start or "\\" in start or ":" in start):
+        raise ValueError("invalid exec_template.script_name")
+
+
 def classify_release(profiles_dir: Path | str) -> tuple[list[Path], list[Path]]:
     """Split a flat generated release into (spec files, script files).
 
@@ -111,15 +155,22 @@ def classify_release(profiles_dir: Path | str) -> tuple[list[Path], list[Path]]:
     scripts: list[Path] = []
     unknown: list[str] = []
     for path in sorted(profiles_dir.iterdir()):
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             unknown.append(f"not a file: {path.name}")
             continue
-        if path.name.endswith(_LLMARGS_SUFFIX) or path.name.endswith(".sh"):
-            scripts.append(path)
-        elif path.name.endswith(".yaml"):
-            specs.append(path)
-        else:
-            unknown.append(f"unrecognised release artefact: {path.name}")
+        try:
+            if path.name.endswith(".yaml"):
+                _check_release_yaml(path)
+                (scripts if path.name.endswith(_LLMARGS_SUFFIX) else specs).append(path)
+            elif path.name.endswith((_START_SUFFIX, "_stop.sh")):
+                script = path.read_text(encoding="utf8")
+                if not script.startswith("#!") or "COMPOSED_LAUNCH_NOT_ADMITTED" in script:
+                    raise ValueError("invalid or guarded composition script")
+                scripts.append(path)
+            else:
+                unknown.append(f"unrecognised release artefact: {path.name}")
+        except (OSError, ValueError, TypeError, yaml.YAMLError, RecursionError) as exc:
+            unknown.append(f"{path.name}: {exc}")
     if unknown:
         raise BuildError(sorted(unknown))
     return specs, scripts
@@ -214,10 +265,15 @@ def _build_profile_manifest(
     errors = validate_pairing(specs_dir, scripts_dir)
     if errors:
         raise BuildError(errors)
+    entries = _profile_entries(specs_dir, scripts_dir)
+    allowed = {name for e in entries for name in (e.start_script, e.stop_script, e.config)}
+    extra = sorted(p.name for p in scripts_dir.iterdir() if p.name not in allowed)
+    if extra:
+        raise BuildError([f"unreferenced release artefacts: {extra}"])
     return ProfileManifest(
         bundle_version=bundle_version,
         min_agent_version=min_agent_version,
-        entries=_profile_entries(specs_dir, scripts_dir),
+        entries=entries,
         files=compute_hashes(profiles_root),
         profile_bundle_id=compute_profile_bundle_id(source_release),
         client_id=client_id,
@@ -375,3 +431,501 @@ def build_bundle(
                 "profiles": len(profile_manifest.files),
             },
         }
+
+
+@dataclass(frozen=True)
+class LocalAsset:
+    manifest: bytes
+    source: Path
+    sources: dict[str, str]
+    recipe: bytes | None
+    directory: bool
+
+
+def _node(path, directory):
+    info = path.lstat()
+    check = stat.S_ISDIR if directory else stat.S_ISREG
+    if (not check(info.st_mode) or not info.st_ino
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or (not directory and info.st_nlink != 1)):
+        raise ValueError(f"unsafe asset node {path}")
+    return info
+
+
+def _identity(info):
+    return info.st_dev, info.st_ino
+
+
+def _anchor(path, directory=True):
+    _local_path(path)
+    chain = [_identity(_node(p, True)) for p in reversed(path.parents)]
+    chain.append(_identity(_node(path, directory)))
+    if path.resolve(strict=True).parts != path.parts:
+        raise ValueError(f"aliased asset root {path}")
+    return chain
+
+
+def _stamp(path):
+    info = _node(path, False)
+    return _identity(info), info.st_size, info.st_mtime_ns
+
+
+def _snapshot(root, files):
+    """Walk only declared directories. Include empty/unexpected directories in equality."""
+    children = {}
+    for name in files:
+        path = Path(name)
+        for parent in path.parents:
+            children.setdefault(parent, set()).add(path.relative_to(parent).parts[0])
+    snapshot = {}
+    for directory in sorted(children, key=lambda p: len(p.parts)):
+        here = root / directory
+        snapshot[directory] = _identity(_node(here, True))
+        if {p.name for p in here.iterdir()} != children[directory]:
+            raise ValueError(f"asset membership mismatch at {here}")
+    for name in files:
+        snapshot[Path(name)] = _stamp(root / name)
+    return snapshot
+
+
+def _stream(path, member, stamp, output=None, *, installed=False):
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    digest = hashlib.sha256()
+    length = 0
+    with os.fdopen(os.open(path, flags), "rb") as reader:
+        info = os.fstat(reader.fileno())
+        if (not stat.S_ISREG(info.st_mode) or (not installed and info.st_nlink != 1)
+                or (_identity(info), info.st_size, info.st_mtime_ns) != stamp or info.st_size != member["length"]):
+            raise ValueError(f"changed asset {path}")
+        while chunk := reader.read(1024 * 1024):
+            length += len(chunk)
+            if length > member["length"]:
+                raise ValueError(f"oversized asset {path}")
+            if output is not None:
+                output.write(chunk)
+            digest.update(chunk)
+    if length != member["length"] or "sha256:" + digest.hexdigest() != member["sha256"]:
+        raise ValueError(f"asset bytes mismatch {path}")
+
+
+def _verify_generation(root, files):
+    _anchor(root)
+    before = _snapshot(root, files)
+    for name, member in files.items():
+        _stream(root / name, member, before[Path(name)])
+    if before != _snapshot(root, files):
+        raise ValueError("generation changed during verification")
+    return before
+
+
+def _publish(stage, final):
+    # POSIX rename can silently replace an empty directory. Fail closed on
+    # platforms/filesystems without a no-replace directory operation.
+    if os.name == "nt":
+        stage.rename(final)
+    else:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        if not hasattr(libc, "renameat2"):
+            raise OSError("atomic no-replace publication unavailable")
+        if libc.renameat2(-100, os.fsencode(stage), -100, os.fsencode(final), 1):
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), final)
+
+
+@dataclass(frozen=True)
+class _ProtectionBinding:
+    # The canonical manifest commits to every byte, source pin and recipe.
+    mount: VerifiedMount
+    directory: bool
+    root: str
+    ancestry: tuple
+    snapshot: dict
+
+
+def _protection(path):
+    """Deploy-only boundary. A provider must exclude mutation and rebinding
+    through context exit and supply a live reader of independent evidence.
+    No Device or cache authority is installed.
+    """
+    return nullcontext(None)
+
+
+def _expected(item, local, upstream, serving):
+    key = item["mount_key"]
+    value = json.loads(local.manifest.decode("utf-8"))
+    digest, canonical = canonical_asset_manifest(value)
+    kind = value["kind"]
+    if (canonical.encode() != local.manifest or item != {
+            "mount_key": value["mount_key"], "kind": kind, "manifest_sha256": digest}):
+        raise ValueError(f"manifest binding mismatch for {key}")
+    recipe = local.recipe
+    if (local.sources != value["sources"]
+            or (key == serving and upstream not in value["sources"].items())
+            or (upstream[0] in value["sources"] and value["sources"][upstream[0]] != upstream[1])
+            or (recipe is not None and not recipe)
+            or ("sha256:" + hashlib.sha256(recipe).hexdigest() if recipe else None)
+            != value["recipe_sha256"]):
+        raise ValueError(f"missing or inconsistent source evidence for {key}")
+
+    members = {m["path"]: m for m in value["members"]}
+    _local_path(local.source)
+    if type(local.directory) is not bool or (not local.directory and (
+            kind not in ("overlay", "config") or set(members) != {local.source.name})):
+        raise ValueError("single file must match its sole declared member")
+    return VerifiedMount(key, kind, digest, canonical.encode(), local.source), local.directory, members
+
+
+def intake_installed_assets(composition, inputs, *, container, upstream, image, configuration,
+                            approved_roots, trusted=None):
+    """Explicit local reuse. Pins, recipe and manifest expectations must be
+    independently approved. Pass only still-valid trusted coverage, omitting
+    affected members on declared change. No publication or fallback.
+    """
+    return _intake(composition, inputs, container, upstream, image, configuration, approved_roots, trusted, None)
+
+
+def _intake(composition, inputs, container, upstream, image, configuration, approved_roots, trusted, index):
+    settings = _settings(upstream, image, configuration, composition, container)
+    serving = _serving_mount(composition, container, inputs)
+    if approved_roots.keys() != inputs.keys():
+        raise ValueError("expected approved roots for every mount")
+    expected = [_expected(item, inputs[item["mount_key"]], upstream, serving)
+                for item in composition["assets"]]
+    result = []
+    for mount, directory, members in expected:
+        key = mount.mount_key
+        roots = tuple(approved_roots[key])
+        for root in roots:
+            _anchor(root)
+        _installed_root(mount, directory, roots, container)
+        prior = trusted.get(key) if trusted else None
+        covered = frozenset()
+        if (isinstance(prior, InstalledEvidence) and prior.mount == mount
+                and prior.directory is directory and prior.roots == roots
+                and isinstance(prior.covered, frozenset) and prior.covered <= members.keys()):
+            covered = prior.covered
+        if index is not None:
+            component = hashlib.sha256(_encoded([
+                mount.manifest_sha256, str(mount.path), directory, list(map(str, roots)),
+            ])).hexdigest()
+            saved = index.setdefault(component, {})
+            covered = saved.keys()
+        for name, member in members.items():
+            if name in covered:
+                continue
+            path = mount.path / name if directory else mount.path
+            target, info = _installed_target(path, roots, False)
+            stamp = _identity(info), info.st_size, info.st_mtime_ns
+            _stream(target, member, stamp, installed=True)
+            if index is not None:
+                saved[name] = [str(path), str(target), *_identity(info)]
+        result.append(InstalledEvidence(mount, directory, roots, frozenset(members)))
+    return InstalledLaunch(tuple(result), settings, content_id([("launch", settings)]))
+
+
+def _encoded(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _save_installed(slot, index, approval, check):
+    header = dict(version=1, device=slot.device, root=str(slot.root), approval=approval)
+    body = _encoded(header) + b"\n" + _encoded(index)
+    raw = hashlib.sha256(body).hexdigest().encode() + b"\n" + body
+    if len(raw) > 32 * 1024 * 1024:
+        raise ValueError("installed evidence exceeds private record limit")
+    handle = tempfile.NamedTemporaryFile(dir=slot.root, delete=False)
+    stage = Path(handle.name)
+    try:
+        with handle:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        check()
+        os.replace(stage, slot.root / ".installed")
+    finally:
+        stage.unlink(missing_ok=True)
+
+
+def _withdraw(index, changed):
+    # Keep both names and the identity observed at verification. A replaced
+    # symlink or hardlink can no longer tell us its previous destination.
+    paths, identities = set(), set()
+    for path in changed:
+        _local_path(path)
+        paths.update((path, path.resolve()))
+        try:
+            identities.add(_identity(path.stat()))
+        except FileNotFoundError:
+            pass
+    for saved in index.values():
+        for source, target, dev, ino in saved.values():
+            if any(parent in paths for name in (source, target)
+                   for parent in (Path(name), *Path(name).parents)):
+                identities.add((dev, ino))
+    for saved in index.values():
+        for name, (_, _, dev, ino) in list(saved.items()):
+            if (dev, ino) in identities:
+                del saved[name]
+
+
+def approve_trial_assets(slot, assignment, *, argv, upstream, image, configuration, composition,
+                         container, inputs, approved_roots, qualified_launch, changed=()):
+    """Deploy-only. All expectations and qualification come from independent
+    administration for this assignment. Never forward request or preview data
+    as authority. Declare changed local paths before allowing further use.
+    """
+    with slot._exclusive() as check:
+        slot._require_free(check)
+        if (slot.root / ".writer").exists():
+            raise ValueError("unresolved Trial transition")
+        index = slot._installed_index()
+        if changed:
+            # A bad declaration or process loss while resolving aliases must
+            # cost reuse, never leave the prior snapshot selectable.
+            check()
+            (slot.root / ".installed").unlink(missing_ok=True)
+            _withdraw(index, changed)
+        _save_installed(slot, index, None, check)
+        current, data = slot._snapshot()
+        if (data is None or current != assignment or current.image != image
+                or type(argv) is not tuple or not all(isinstance(arg, str) for arg in argv)
+                or data["files"][data["entry"]["spec"]].encode() != configuration):
+            raise ValueError("wrong Trial assignment")
+        spec = yaml.safe_load(configuration)
+        if (composition != spec["metadata"].get("composition") or upstream[0] != spec["profile"]["model"]
+                or qualified_launch != content_id([
+                    ("launch", _settings(upstream, image, configuration, composition, container))])):
+            raise ValueError("installed launch requires requalification")
+        for local in inputs.values():
+            _local_path(local.source)
+            for path in (local.source, local.source.resolve()):
+                if path.is_relative_to(slot.root) or slot.root.is_relative_to(path):
+                    raise ValueError("installed asset overlaps private Trial layout")
+        installed = _intake(composition, inputs, container, upstream, image, configuration,
+                            approved_roots, None, index)
+        bindings = []
+        for entry in installed.evidence:
+            mount = entry.mount
+            name = f"asset-{mount.manifest_sha256[7:]}.json"
+            if data["files"][name].encode() != mount.manifest:
+                raise ValueError("wrong Trial manifest")
+            bindings.append([mount.mount_key, mount.kind, mount.manifest_sha256, str(mount.path),
+                             entry.directory, list(map(str, entry.roots)), len(entry.covered)])
+        approval = dict(assignment=asdict(current), upstream=upstream, container=container,
+                        argv=argv, launch_id=installed.launch_id, bindings=bindings)
+        _save_installed(slot, index, approval, check)
+        return installed
+
+
+def _materialize(store, final, mount, files, members, directory, source_state, check_source):
+    stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=store))
+    owner = _anchor(stage)
+    try:
+        with (stage / "manifest.json").open("xb") as writer:
+            writer.write(mount.manifest)
+        for relative, member in members.items():
+            path = mount.path / relative if directory else mount.path
+            target = stage / "payload" / relative if directory else stage / "payload"
+            stamp = source_state[Path(relative)] if directory else source_state
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as writer:
+                _stream(path, member, stamp, writer)
+        verified = _verify_generation(stage, files)
+        check_source()
+        if _anchor(stage) != owner:
+            raise ValueError("asset staging path changed")
+        try:
+            _publish(stage, final)
+        except FileExistsError:
+            return _verify_generation(final, files)
+        stage = None
+        return verified
+    finally:
+        if stage is not None and os.path.lexists(stage) and _anchor(stage) == owner:
+            shutil.rmtree(stage)
+
+
+def _state(root, directory, files):
+    return _snapshot(root, files) if directory else _stamp(root)
+
+
+def _guard(checks, mount, directory, root, files, tree, before, evidence):
+    ancestry = tuple(_anchor(root, tree))
+    binding = _ProtectionBinding(mount, directory, str(root), ancestry, before)
+
+    def check():
+        if (tuple(_anchor(root, tree)) != ancestry or _state(root, tree, files) != before):
+            raise ValueError(f"changed asset binding {root}")
+        if evidence is not None and binding != evidence():
+            raise ValueError(f"stale or mismatched protection for {root}")
+
+    check()
+    checks.append(check)
+
+
+def _acquire(mount, directory, members, store, roots, leases, checks):
+    shape = "directory" if directory else "file"
+    final = store / content_id([(shape, mount.manifest_sha256.encode())])
+    stored = replace(mount, path=final / "payload")
+    files = {f"payload/{name}" if directory else "payload": member for name, member in members.items()}
+    files["manifest.json"] = {"length": len(mount.manifest), "sha256": mount.manifest_sha256}
+
+    if os.path.lexists(final):
+        _anchor(final)
+        evidence = leases.enter_context(_protection(stored.path))
+        before = _verify_generation(final, files) if evidence is None else _snapshot(final, files)
+        _guard(checks, stored, directory, final, files, True, before, evidence)
+        return stored
+
+    source = mount.path
+    chain = _anchor(source, directory)
+    if any(other[-1] in chain or chain[-1] in other for other in roots):
+        raise ValueError("asset source overlaps store or release layout")
+    evidence = leases.enter_context(_protection(source))
+    if _anchor(source, directory) != chain:
+        raise ValueError("source changed during protection acquisition")
+    before = _state(source, directory, members)
+    if evidence is not None:
+        _guard(checks, mount, directory, source, members, directory, before, evidence)
+        return mount
+
+    # A private copy only needs the original through publication.
+    def check_source():
+        if _anchor(source, directory) != chain or _state(source, directory, members) != before:
+            raise ValueError(f"asset source changed {source}")
+
+    verified = _materialize(store, final, mount, files, members, directory, before, check_source)
+    _guard(checks, stored, directory, final, files, True, verified, None)
+    return stored
+
+
+@contextmanager
+def provision_local_assets(composition: dict, inputs: dict[str, LocalAsset], *, container: dict,
+                           upstream: tuple[str, str], store: Path,
+                           agent_root: Path, profiles_root: Path):
+    """Yield only a complete set. Protected references expire at context exit.
+
+    The store and ancestors are publisher-controlled. Independent immutable
+    objects may survive a failed set, but no directory constitutes admission.
+    """
+    paths = store, agent_root, profiles_root
+    roots = [_anchor(path) for path in paths]
+    if any(roots[0][-1] in other or other[-1] in roots[0] for other in roots[1:]):
+        raise ValueError("asset store overlaps release layout")
+
+    if not isinstance(upstream, tuple) or len(upstream) != 2 or not all(isinstance(v, str) for v in upstream):
+        raise ValueError("expected independent model ID and revision")
+    serving = _serving_mount(composition, container, inputs)
+    expected = [_expected(item, inputs[item["mount_key"]], upstream, serving)
+                for item in composition["assets"]]
+    with ExitStack() as leases:
+        checks = []
+        mounts = tuple(_acquire(*spec, store, roots, leases, checks) for spec in expected)
+
+        def validate():
+            if [_anchor(path) for path in paths] != roots:
+                raise ValueError("asset layout changed")
+            for check in checks:
+                check()
+
+        validate()
+        try:
+            yield mounts
+        finally:
+            validate()
+
+
+def build_trial_bundle(source: Path, *, expected_launch: str) -> bytes:
+    """Package one flat candidate. The independent pin is content_id of approved
+    exact (filename, bytes) pairs, never a digest inferred from this directory.
+    """
+    anchor = _anchor(source)
+    names = [p.name for p in source.iterdir()]
+    if not names or len(names) > 128 or len(set(n.lower() for n in names)) != len(names):
+        raise ValueError("ambiguous Trial members")
+    for name in names:
+        if (not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or ntpath.isreserved(name)
+                or name.endswith(".")):
+            raise ValueError("unsafe Trial member")
+    before = _snapshot(source, names)
+    files = {}
+    remaining = 4 * 1024 * 1024
+    for name in names:
+        path = source / name
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(path, flags | getattr(os, "O_NONBLOCK", 0)), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if _identity(info) != before[Path(name)][0] or info.st_size > remaining:
+                raise ValueError("changed or oversized Trial member")
+            raw = stream.read(remaining + 1)
+        remaining -= len(raw)
+        if remaining < 0 or not raw.strip() or b"\0" in raw:
+            raise ValueError("invalid Trial payload")
+        files[name] = raw.decode("utf-8")
+    if (_anchor(source) != anchor or _snapshot(source, names) != before
+            or content_id((n, text.encode()) for n, text in files.items()) != expected_launch):
+        raise ValueError("Trial launch identity mismatch")
+
+    specs = [n for n in names if n.endswith(".yaml") and not n.endswith(_LLMARGS_SUFFIX)]
+    if len(specs) != 1:
+        raise ValueError("expected one Trial Spec")
+    spec = strict_safe_load(files[specs[0]])
+    profile, meta = spec["profile"], spec["metadata"]
+    family = {"vllm": "vllm", "tensorrt": "trt"}[profile["runtime"]]
+    qualified = spec["qualified"]
+    container = qualified["container_name"]
+    last = "kv_cache_dtype" if family == "vllm" else "batch_size"
+    if (not {"max_context", "dtype", "quantization", "parser", last} <= qualified.keys()
+            or type(qualified["max_context"]) is not int or qualified["max_context"] < 1
+            or set(spec["defaults"]) != {"kv_cache_budget"} or spec["overridables"] != ["kv_cache_budget"]
+            or set(spec["exec_template"]) != {"script_name", "argv"}
+            or spec["exec_template"]["argv"] != ["{kv_cache_budget}", "{max_context}", "{" + last + "}"]):
+        raise ValueError("incomplete Trial launch")
+    entry = ProfileEntry(profile_id=profile["id"], spec=specs[0],
+                         start_script=spec["exec_template"]["script_name"],
+                         stop_script=family + "_stop.sh",
+                         config=container + _LLMARGS_SUFFIX if family == "trt" else None)
+    if (not entry.profile_id.strip() or entry.start_script != container + _START_SUFFIX
+            or not re.fullmatch(r"[^@\s]+@sha256:[a-f0-9]{64}", profile["image"])
+            or not re.fullmatch("[a-f0-9]{64}", meta["profile_revision"])):
+        raise ValueError("incomplete Trial identity")
+    required = {entry.spec, entry.start_script, entry.stop_script}
+    if entry.config:
+        required.add(entry.config)
+        if not isinstance(strict_safe_load(files[entry.config]), dict):
+            raise ValueError("invalid Trial config")
+    if "composition" in meta:
+        composition = meta["composition"]
+        if (family != "vllm"
+                or composition.keys() != {"version", "invocation", "assets", "resource_policy"}
+                or meta.get("activation") != "refused_pending_device_admission"
+                or "COMPOSED_LAUNCH_NOT_ADMITTED" not in files[entry.start_script]):
+            raise ValueError("invalid Trial preview")
+        locator = _serve_locator(composition)
+        policy = composition["resource_policy"]
+        if (policy.keys() != {"version", "memory"} or type(policy["version"]) is not int
+                or policy["version"] != 1 or not composition["assets"]):
+            raise ValueError("incomplete Trial composition")
+        required.add("COMPOSITION_PREVIEW.txt")
+        seen = set()
+        for asset in composition["assets"]:
+            name = f'asset-{asset["manifest_sha256"][7:]}.json'
+            value = json.loads(files[name])
+            digest, canonical = canonical_asset_manifest(value)
+            key = value["mount_key"]
+            if (canonical != files[name] or key.lower() in seen or asset != {
+                    "mount_key": key, "kind": value["kind"], "manifest_sha256": digest}):
+                raise ValueError("Trial asset mismatch")
+            seen.add(key.lower())
+            required.add(name)
+        if sum(a["kind"] == "model_view" for a in composition["assets"]) != int(locator is not None):
+            raise ValueError("Trial model view does not match locator")
+    if set(files) != required or not all(files[n].startswith("#!") for n in (entry.start_script, entry.stop_script)):
+        raise ValueError("invalid Trial membership")
+    return json.dumps({
+        "entry": entry.model_dump(), "files": files, "expected_launch": expected_launch,
+        "image": profile["image"], "revision": meta["profile_revision"], "floor": AGENT_VERSION,
+    }, sort_keys=True, separators=(",", ":")).encode()

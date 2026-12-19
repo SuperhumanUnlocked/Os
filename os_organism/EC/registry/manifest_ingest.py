@@ -42,13 +42,15 @@ from typing import Any, Optional
 
 import yaml
 
-from os_organism.config.yaml_strict import strict_safe_load
 from os_organism.EC.registry.launch_schema import (
     GENERATOR_RELEVANT_PROFILE_FIELDS,
+    CliFlagsShapeError,
     LaunchVocabularyError,
     canonical_quantization,
     canonical_runtime_family,
     is_secret_name,
+    load_launch_yaml,
+    parse_cli_flags,
     profile_revision,
 )
 
@@ -250,7 +252,7 @@ def _is_evidenced(value: Any) -> bool:
 def load_manifest(manifest_path: Path) -> dict[str, Any]:
     """Parse the manifest, refusing anything that is not the expected shape."""
     try:
-        raw = strict_safe_load(Path(manifest_path).read_text(encoding="utf-8"))
+        raw = load_launch_yaml(Path(manifest_path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise ManifestIngestError(f"manifest unreadable: {error}") from None
     if not isinstance(raw, dict):
@@ -303,7 +305,7 @@ def load_addendum(addendum_path: Path) -> Addendum:
     so a target-level fact is as provenanced as a per-profile one.
     """
     try:
-        raw = strict_safe_load(Path(addendum_path).read_text(encoding="utf-8"))
+        raw = load_launch_yaml(Path(addendum_path).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise ManifestIngestError(f"addendum unreadable: {error}") from None
     if not isinstance(raw, dict):
@@ -749,7 +751,18 @@ def _build_patch(
     # a genuinely evidenced empty result cannot occur (each of the two
     # namespaces is added only when non-empty), so emptiness here always means
     # "no evidenced key contributed" and never "evidence says: nothing".
-    if cli_flags:
+    try:
+        existing_flags = parse_cli_flags(current.cli_flags if current.cli_flags is not None else "{}")
+    except CliFlagsShapeError as error:
+        raise ManifestIngestError(str(error)) from None
+    if "composition" in existing_flags:
+        prior = {key: section for key, section in existing_flags.items() if key != "composition"}
+        if (cli_flags and cli_flags != prior) or any(
+            key in patch and patch[key] != getattr(current, key)
+            for key in ("model_id", "model_revision", "container_image", "runtime", "device")
+        ):
+            raise ManifestIngestError("launch ingest cannot replace a composed launch without complete evidence")
+    elif cli_flags:
         patch["cli_flags"] = json.dumps(cli_flags, sort_keys=True)
 
     # --- derived lifecycle scripts (R7) ---------------------------------

@@ -72,7 +72,10 @@ DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     ("os_organism/EC/device_agents/app/api/runtime.py", "OLLAMA_BASE_URL"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/app/core/agent_info.py", "OS_ORGANISM_SCRIPTS_DIR"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/app/core/agent_info.py", "OS_ORGANISM_IDENTITY_FILE"): EnvReason.PROCESS_BOUNDARY,
+    ("os_organism/EC/device_agents/app/core/profile_inventory.py", "OS_ORGANISM_SPECS_DIR"): EnvReason.PROCESS_BOUNDARY,
+    ("os_organism/EC/device_agents/app/core/profile_inventory.py", "OS_ORGANISM_SCRIPTS_DIR"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/app/core/spec_loader.py", "OS_ORGANISM_SPECS_DIR"): EnvReason.PROCESS_BOUNDARY,
+    ("os_organism/EC/device_agents/app/platform/linux/container_inspector.py", "OLLAMA_BASE_URL"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/Epoptis/dependency_reporting/adapters.py", "GITHUB_TOKEN"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/Epoptis/dependency_reporting/adapters.py", "WINGET_DISABLE_INTERACTIVITY"): EnvReason.HOST_INTEGRATION,
     # The observed-environment child envelope inherits the parent environment
