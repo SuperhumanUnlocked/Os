@@ -13,6 +13,7 @@ Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so t
 
 from __future__ import annotations
 
+import json
 from typing import List
 from unittest.mock import MagicMock
 
@@ -821,3 +822,28 @@ class TestProfilesToken:
         token = self._tok([_make_instance()])
         assert len(token) == 64
         assert all(c in "0123456789abcdef" for c in token)
+
+
+def test_assessment_listing_is_instance_bound_and_reopens_each_time(tmp_path, monkeypatch):
+    from os_organism.EC.bootstrap.spawn import instance_window_name
+    from os_organism.persistence import state_root
+
+    monkeypatch.setattr(state_root, "store_dir", lambda role: tmp_path)
+    monkeypatch.setattr(state_root, "logs_dir", lambda: tmp_path)
+    path = tmp_path / "trial-candidates.v1.json"
+    row = dict(device="spark", runtime="vllm", display_name="Model", runtime_version="1.0",
+               runtime_profile_id="a", profile_revision="a" * 64, status="unqualified")
+    data = dict(schema_version=1, instance=instance_window_name(tmp_path), candidates=[row])
+
+    def read():
+        return json.loads(profiles_module.assessment_candidates().body)
+
+    assert read() is None
+    path.write_text(json.dumps(data))
+    assert read() == [row]
+    path.write_text(json.dumps(dict(data, instance="other")))
+    assert read() is None
+    path.write_text(json.dumps(dict(data, candidates=[row, dict(row, runtime_profile_id="A")])))
+    assert read() is None
+    path.write_bytes(b" " * 262145)
+    assert read() is None

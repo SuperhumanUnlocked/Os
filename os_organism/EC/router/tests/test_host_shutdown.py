@@ -103,6 +103,7 @@ def _manager(store, *, observe=None, read_inventory=None):
         registry_store=store,
         lifecycle_store=RuntimeLifecycleStore(store),
         observe=observe if observe is not None else _observer(PresenceState.ABSENT),
+        read_ollama=AsyncMock(return_value=MagicMock(spec_set=["active"], active=False)),
         # ALWAYS injected: the start path reads the device inventory, and a
         # manager without this seam would open a socket from a unit test.
         read_inventory=(

@@ -53,6 +53,8 @@ There is no per-profile write route. `RuntimeProfileDTO` carries identity, displ
 
 **LIMIT — the deploy axis is checked on demand only** (a listing, the UI's Refresh, and the start gate). There is no periodic agent poll or background device check anywhere in the Router: a value on screen is as old as the last listing, drift is found at the next listing, and the token does not close that gap.
 
+Launcher-only `GET /api/profiles/assessment` reads the current instance's v1 display file on demand (256 KiB, 64 rows). Invalid or unavailable returns JSON null. This projection supplies no binding, occupancy or dispatch authority. A failed refresh may leave an indistinguishable older generation.
+
 ### Ollama (`api/ollama.py`, `/api/ollama/*`, all via Agent2)
 
 | Endpoint | Method | Response |
@@ -65,7 +67,9 @@ There is no per-profile write route. `RuntimeProfileDTO` carries identity, displ
 
 Start/stop confirm the action, not just the status code: Agent2 answers a failed `systemctl` with 200 and `success: false`, so `_require_agent_success` reads the body — not a JSON object → 502 `{"code": "AGENT_MALFORMED_RESPONSE"}`; `success` not `true` → 502 `{"code": "AGENT_ACTION_FAILED", "message": …}`. Agent HTTP error 502, unreachable 503, timeout 504.
 
-**Persistence order:** start persists desired `running` **before** calling Agent2 (persist failure → 500 `desired_state_persist_failed`, Agent2 not called); stop persists desired `stopped` only **after** the success check (a refused stop leaves desired state untouched; a persist failure after a confirmed stop is 200 with `desired_state_warning`). These endpoints write only the Ollama desired state (`OllamaDesiredStateStore`), never Heavy runtime status.
+Both services share the Router operation slot. Start checks for inactive Ollama and observes the other projected Heavy workloads by name. The endpoint cannot enumerate unpublished Trial workloads or verify restart policy. Heavy Start never stops an attachment. Stop targets remain separate.
+
+**Persistence order:** after read-only admission, start persists desired `running` before the Agent start request (persist failure → 500 `desired_state_persist_failed`, no start request); stop persists desired `stopped` only **after** the success check (a refused stop leaves desired state untouched; a persist failure after a confirmed stop is 200 with `desired_state_warning`). These endpoints write only the Ollama desired state (`OllamaDesiredStateStore`), never Heavy runtime status.
 
 ---
 
@@ -120,7 +124,7 @@ Heavy status without active runtime/profile identifiers is never shown as an unk
 
 | | Sequence | Refusal |
 |---|---|---|
-| START `/load` | request: `start_refusal` → `can_start()` → deploy pre-flight (`deploy_refusal`) → `try_begin_load`; task `load_profile`: `_deploy_gate` → `_resolve_phase` → `_pre_start_cleanup` → `_start_observation_gate` (only on verified `ABSENT`) → `_start_phase` → `_health_phase` → `_warmup_phase` → `_capture_started_incarnation` | 400 unknown profile · 409 refusal, busy, `can_start` false, deploy refusal · a gate refusal changes no state |
+| START `/load` | request: `start_refusal` → `can_start()` → deploy pre-flight (`deploy_refusal`) → `device_start_refusal` → `try_begin_load`; task `load_profile`: `_deploy_gate` → `device_start_refusal` → `_resolve_phase` → `_pre_start_cleanup` → `_start_observation_gate` (only on verified `ABSENT`) → `_start_phase` → `_health_phase` → `_warmup_phase` → `_capture_started_incarnation` | 400 unknown profile · 409 refusal, busy, `can_start` false, deploy refusal · a gate refusal changes no state |
 | STOP `/stop` | `resolve_stop_target` (persisted facts only) → `_verify_attached_incarnation` → stop script (exit code = hint) → `_observe_target` → only `ABSENT` → reconciler writes OFF | 409 no target, replaced incarnation · non-`ABSENT` → `UNRESOLVED`, no write · never an unconditional OFF |
 | REFRESH `/refresh` | claims `_active_task` → `RECONCILING` → observe → verdict → readiness | 409 busy · no background loop |
 
@@ -273,7 +277,7 @@ Only the client-bundle redeploy is gated (through `EC/profiles`). Heavy `/load`,
 
 ## Gotchas
 
-- **Ollama VRAM:** Ollama models stay in VRAM; a Heavy start can OOM. Unload first.
+- Stop Ollama before Heavy Start. Even an idle active service blocks admission.
 - **Health cold start:** `/api/health` returns `"starting"` until the first probe.
 - **Shared Spark:** a lane Router controls the same device runtime as production (*Runtime control on the shared Spark is not production-gated*).
 

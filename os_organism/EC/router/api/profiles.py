@@ -5,7 +5,9 @@ client.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from typing import TYPE_CHECKING, List, Optional
 
 from fastapi import APIRouter, HTTPException
@@ -83,6 +85,67 @@ def _get_store() -> "RegistryStore":
 # =============================================================================
 # GET /api/profiles
 # =============================================================================
+
+def _unique_fields(items):
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError("ambiguous snapshot")
+    return result
+
+
+def _assessment_rows(path, instance):
+    """Read one display generation. Never infer assignment from its contents."""
+    limit = 256 * 1024
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+        raise ValueError("snapshot unavailable")
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("snapshot too large")
+    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+    if (not isinstance(data, dict) or set(data) != {"schema_version", "instance", "candidates"}
+            or type(data["schema_version"]) is not int or data["schema_version"] != 1
+            or data["instance"] != instance):
+        raise ValueError("wrong snapshot")
+    rows = data["candidates"]
+    if not isinstance(rows, list) or len(rows) > 64:
+        raise ValueError("invalid candidate list")
+    previous = ""
+    labels = set()
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {
+            "device", "runtime", "runtime_profile_id", "runtime_version",
+            "profile_revision", "display_name", "status",
+        } or not all(isinstance(v, str) and v.strip() and v.isprintable() for v in row.values())):
+            raise ValueError("invalid candidate")
+        key = row["runtime_profile_id"].casefold()
+        label = row["device"].casefold(), row["runtime"], row["display_name"].casefold()
+        if (key <= previous or label in labels or row["runtime"] not in {"vllm", "tensorrt"}
+                or row["status"] not in {"unqualified", "failed", "qualified"}
+                or not re.fullmatch("[a-f0-9]{64}", row["profile_revision"])
+                or not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,126}", row[k])
+                           for k in ("device", "runtime_profile_id"))
+                or not re.fullmatch(r"v?\d+(?:\.\d+)+(?:[-+._]?[A-Za-z0-9][A-Za-z0-9_.+-]*)?",
+                                    row["runtime_version"])):
+            raise ValueError("ambiguous or invalid candidate")
+        previous = key
+        labels.add(label)
+    return rows
+
+
+@router.get("/profiles/assessment", include_in_schema=False)
+def assessment_candidates():
+    """Launcher-only projection. No boot, token or productive inventory dependency."""
+    from fastapi.responses import JSONResponse
+
+    from .routes import assessment_snapshot
+
+    try:
+        rows = _assessment_rows(*assessment_snapshot())
+    except (OSError, ValueError, RuntimeError, OverflowError):
+        rows = None
+    return JSONResponse(rows, headers={"Cache-Control": "no-store"})
+
 
 @router.get("/profiles", response_model=List[RuntimeProfileDTO])
 async def get_profiles() -> List[RuntimeProfileDTO]:

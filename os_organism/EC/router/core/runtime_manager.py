@@ -157,6 +157,7 @@ class RuntimeManager:
         lifecycle_store: Optional["RuntimeLifecycleStore"] = None,
         observe=None,
         read_inventory=None,
+        read_ollama=None,
     ):
         """
         Initialize RuntimeManager.
@@ -181,6 +182,7 @@ class RuntimeManager:
         """
         self.config = config
         self._agent_url = agent_url
+        self._read_ollama = read_ollama
         self._registry_store = registry_store
         self._lifecycle_store = lifecycle_store
         self._observe = observe if observe is not None else partial(
@@ -1354,6 +1356,34 @@ class RuntimeManager:
     def is_operation_in_progress(self) -> bool:
         return self._active_task is not None and not self._active_task.done()
 
+    async def device_start_refusal(self, target_id=None):
+        """Router-visible occupancy only. The display snapshot is never evidence."""
+        if self._active_profile is not None or self._control_state is not ControlState.CONTROLLED:
+            return "Heavy scope occupied or unresolved"
+        if self._read_ollama is None:
+            return "Ollama service status unavailable"
+        try:
+            status = await self._read_ollama(self._agent_url)
+        except Exception:
+            return "Ollama service status unavailable"
+        if getattr(status, "active", None) is not False:
+            return "Ollama is active or unverified"
+        profiles = self.get_profiles()
+        if self._profile_projection_issues or not profiles:
+            return "Heavy profile scope unavailable"
+        for profile in profiles:
+            # Heavy observes its own target immediately before dispatch.
+            if profile.id != target_id:
+                observation = await self._observe_target(profile)
+                if observation.presence is not PresenceState.ABSENT:
+                    return "Heavy workload present or unverified"
+        return None
+
+    async def run_service_action(self, action, *, starting):
+        if starting and not self.can_start():
+            raise OperationInProgress("Heavy scope occupied or unresolved")
+        return await self._run_exclusive("Ollama", action)
+
     async def run_exclusive(self, label: str, work):
         """Claim the single operation slot, run `work` OFF the event loop.
 
@@ -1379,7 +1409,10 @@ class RuntimeManager:
         doing anything. Releases in a `finally`, so an exception inside `work`
         and a cancellation of the awaiting request both free the slot.
         """
-        if self.is_operation_in_progress():
+        return await self._run_exclusive(label, lambda: asyncio.to_thread(work))
+
+    async def _run_exclusive(self, label, action):
+        if self.is_operation_in_progress() or self._operation_lock.locked():
             raise OperationInProgress(
                 f"{label} refused: another operation is in progress"
             )
@@ -1389,7 +1422,7 @@ class RuntimeManager:
         try:
             async with self._operation_lock:
                 logger.info("%s: holding the operation slot", label)
-                return await asyncio.to_thread(work)
+                return await action()
         finally:
             # Only clear what we claimed; a nested owner keeps its own.
             if self._active_task is task:
@@ -1456,6 +1489,11 @@ class RuntimeManager:
             self._set_error(reason)
             return {"ok": False, "reason": reason}
 
+        if self._active_profile is not None:
+            reason = "A Heavy profile is attached. Stop it before starting a runtime."
+            self._set_refusal(reason)
+            return {"ok": False, "reason": reason}
+
         # M1: a scope we do not understand is not a scope we may start into.
         if self._control_state is not ControlState.CONTROLLED:
             reason = (
@@ -1492,6 +1530,11 @@ class RuntimeManager:
                 if refusal is not None:
                     return refusal
 
+                refusal = await self.device_start_refusal(profile_id)
+                if refusal:
+                    self._set_refusal(refusal)
+                    return {"ok": False, "reason": refusal}
+
                 exec_config = await self._resolve_phase(profile, overrides)
                 if exec_config is self._ABORT:
                     return {"ok": False, "reason": self._last_error}
@@ -1499,12 +1542,10 @@ class RuntimeManager:
                 if not await self._pre_start_cleanup(profile_id):
                     return {"ok": False, "reason": self._last_error}
 
-                # M3: the cleanup stop may have failed to verify. Starting on
-                # top of a scope we just lost track of is the exact scenario
-                # the gate exists to prevent.
+                # Resolution yielded to the event loop. Recheck the scope.
                 if self._control_state is not ControlState.CONTROLLED:
                     reason = (
-                        f"Refusing to start {profile_id}: pre-start cleanup left "
+                        f"Refusing to start {profile_id}: pre-start check found "
                         f"the scope {self._control_state.value} "
                         f"({self._control_diagnostic})"
                     )
@@ -1704,20 +1745,10 @@ class RuntimeManager:
         return exec_config
 
     async def _pre_start_cleanup(self, profile_id: str) -> bool:
-        """
-        Phase 2: Auto-cleanup from ERROR or stop different active profile.
-        Returns False if cancelled.
-        """
-        if self._host_exiting:
-            logger.info("Load abandoned before start: Router host exiting")
+        """Recheck after resolution. Only explicit Stop may displace an attachment."""
+        if self._active_profile is not None:
+            self._set_refusal(f"Cannot start {profile_id} while a Heavy profile is attached")
             return False
-        if self._active_profile:
-            if self._state == HeavyState.ERROR:
-                logger.info("Auto-cleanup from ERROR state before new load")
-                await self._stop_internal()
-            elif self._active_profile.id != profile_id:
-                logger.info("Stopping current profile %s", self._active_profile.id)
-                await self._stop_internal()
 
         if self._host_exiting:
             logger.info("Load abandoned during pre-start cleanup: Router host exiting")
@@ -2083,7 +2114,7 @@ class RuntimeManager:
         """
         Stop the canonical target and write OFF only on verified absence.
 
-        Must hold operation_lock (see stop() and _pre_start_cleanup).
+        Must hold operation_lock (see stop()).
 
         Sequence:
           1. resolve the canonical target from persisted facts;

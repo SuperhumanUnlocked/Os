@@ -115,6 +115,7 @@ def _manager(store, *, observe=None, lifecycle=None, read_inventory=None):
         else _observer(PresenceState.ABSENT),
         # ALWAYS injected: the start path reads the device inventory, and a
         # manager without this seam would open a socket from a unit test.
+        read_ollama=AsyncMock(return_value=MagicMock(active=False)),
         read_inventory=(
             read_inventory if read_inventory is not None
             else deployed_reader(store)
@@ -634,22 +635,18 @@ class TestIncarnationMismatch:
 
 class TestUnchangedBehaviour:
 
-    async def test_pre_start_cleanup_still_stops_a_different_profile(
+    async def test_pre_start_preserves_a_different_profile(
         self, tmp_path, monkeypatch
     ):
-        """_pre_start_cleanup calls _stop_internal INSIDE the held lock; the
-        reworked internal must still not acquire it (asyncio.Lock is not
-        reentrant, so a regression here would deadlock)."""
+        """An attachment found after resolution still belongs to explicit Stop."""
         _patch_script(monkeypatch)
         store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
         m = _attach(_manager(store, observe=_observer(
             PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A)))
         try:
             async with m._operation_lock:
-                await asyncio.wait_for(
-                    m._pre_start_cleanup("some-other-profile"), timeout=5.0
-                )
-            assert m.get_attached_profile_id() is None
+                assert not await m._pre_start_cleanup("some-other-profile")
+            assert m.get_attached_profile_id() == "vllm-real"
         finally:
             store.close()
 

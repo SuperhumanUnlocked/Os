@@ -192,7 +192,7 @@ export class RuntimeStatusStore {
       canStop: false,
       canRefresh: false,
     };
-    this._ollama = { active: false, models: [] };
+    this._ollama = { active: null, models: [] };
     this._statusQuality = RSS_QUALITY_INIT;
 
     // effectiveRuntime is in-memory only. Seeded from the persisted preference
@@ -220,6 +220,7 @@ export class RuntimeStatusStore {
     // inactive->active edge (daemon started after boot) — set true once fetched,
     // re-armed when the daemon leaves active. Never loops.
     this._ollamaModelsFetched = false;
+    this._ollamaEpisode = 0;
 
     // The change signal.
     //
@@ -331,7 +332,8 @@ export class RuntimeStatusStore {
 
   /** Single-active-per-client: is any runtime in the slot busy (selector locked)? */
   isSelectorLocked(slot) {
-    return RSS_RUNTIMES.some(rt => this.isRunning(slot, rt));
+    return this._heavy.canStart !== true || this._ollama.active !== false
+      || RSS_RUNTIMES.some(rt => this.isRunning(slot, rt));
   }
 
   // ==========================================================================
@@ -586,11 +588,12 @@ export class RuntimeStatusStore {
 
     // Ollama lane; fetch models only when the daemon is active (bootstrap).
     let ollamaModels = [];
-    const ollamaActive = ollamaR.ok && ollamaR.value?.active === true;
-    if (ollamaActive) {
+    const ollamaActive = ollamaR.ok ? ollamaR.value?.active : null;
+    if (ollamaActive === true) {
       const modelsR = await this._safe(() => this._heavyClient.ollamaModels(), timeoutMs);
       ollamaModels = (modelsR.ok && modelsR.value?.models) || [];
     }
+    if (!this._canApply(gen)) return;
     this._applyOllama(ollamaActive, ollamaModels);
     // Latch the models fetch as done only if we actually got a non-empty set;
     // an active-but-empty result (models call raced/failed) leaves it re-armed
@@ -634,7 +637,7 @@ export class RuntimeStatusStore {
 
   /** Force an immediate off-cycle poll (e.g. right after a start/stop click). */
   pokePoll() {
-    this._poll();
+    return this._poll();
   }
 
   /**
@@ -663,7 +666,7 @@ export class RuntimeStatusStore {
 
     this._applyHeavy(heavyR.ok ? heavyR.value : null);
     this._applyOllama(
-      ollamaR.ok && ollamaR.value?.active === true,
+      ollamaR.ok ? ollamaR.value?.active : null,
       this._ollama.models,               // status poll does not carry models
     );
     // Refetch models exactly once per active-episode (daemon started after boot
@@ -981,16 +984,20 @@ export class RuntimeStatusStore {
   }
 
   _applyOllama(active, models) {
+    if (typeof active !== 'boolean') active = null;
+    if (active !== this._ollama.active) this._ollamaEpisode += 1;
     // A model list with the daemon DOWN is unverifiable shadow state — the
     // daemon reports models only while running. Clear on inactive so nothing
     // stale survives the active->inactive edge; the re-armed latch refetches
     // on the next active edge. Models are never persisted across downtime.
     this._ollama = {
-      active: !!active,
+      active,
       models: active && Array.isArray(models) ? models : [],
     };
     for (const { slot_id: slot } of this._slots) {
-      this._runtimeStates[slot].ollama = active
+      this._runtimeStates[slot].ollama = active === null
+        ? { ...RSS_DEFAULT_RUNTIME_STATE, state: 'UNKNOWN' }
+        : active
         ? { state: 'READY', profile: 'daemon', healthChecks: null, last_error: null }
         : { ...RSS_DEFAULT_RUNTIME_STATE, state: 'OFF' };
     }
@@ -1010,7 +1017,9 @@ export class RuntimeStatusStore {
     }
     if (this._ollamaModelsFetched) return;
     this._ollamaModelsFetched = true;      // one-shot latch (set on attempt)
+    const episode = this._ollamaEpisode;
     this._safe(() => this._heavyClient.ollamaModels(), 4000).then(r => {
+      if (episode !== this._ollamaEpisode || !this._ollama.active) return;
       const models = (r.ok && r.value && r.value.models) || [];
       this._ollama = { active: this._ollama.active, models };
       this._notify();
@@ -1075,6 +1084,9 @@ export class RuntimeStatusStore {
     const runningRt = RSS_HEAVY_RUNTIMES.find(
       rt => RSS_RECONCILE_STATES.has(this.getRuntimeState(slot, rt).state)
     );
+    if (!runningRt && this._ollama.active === true && !this._heavy?.canStop) {
+      this._effectiveRuntime[slot] = 'ollama';
+    }
     if (!runningRt) return;
     if (this._effectiveRuntime[slot] !== runningRt) {
       this._effectiveRuntime[slot] = runningRt; // in-memory only — never persisted

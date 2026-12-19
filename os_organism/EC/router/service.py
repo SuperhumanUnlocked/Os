@@ -45,6 +45,7 @@ from .api import (
     set_profiles_runtime_manager,
     set_runtime_manager,
 )
+from .api.ollama import read_service_status
 from .api.routes import release_label
 from .config import RuntimesConfig, load_config
 from .config.runtimes_loader import load_from_registry
@@ -170,10 +171,12 @@ async def lifespan(app: FastAPI):
         runtimes_config, agent_url,
         registry_store=registry_store,
         lifecycle_store=lifecycle_store,
+        read_ollama=read_service_status,
     )
 
     # Store agent_url on app.state for Ollama lifecycle endpoints
     app.state.agent_url = agent_url
+    app.state.runtime_manager = _runtime_manager
 
     set_runtime_manager(_runtime_manager)
     # The Profiles API needs the manager too: POST /api/profiles/deploy holds

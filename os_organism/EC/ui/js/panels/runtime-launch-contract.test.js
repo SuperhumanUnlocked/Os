@@ -1356,14 +1356,13 @@ test('runtime view: failures carry status and reason; a 409 is a refusal with it
   await f.activate();
   await f.validate();
   const accordion = f.byId('rtl-accordion-internal_2');
-  accordion.open = false;
   f.click('btn-start-internal_2-vllm');
   f.pending.load.reject(Object.assign(new Error('Load failed'), { status: 409, detail: 'the scope is unresolved' }));
   await rtSettle();
   assert.strictEqual(f.feedback().dataset.outcome, 'refused');
   assert.strictEqual(f.feedback().textContent, 'Start refused: the scope is unresolved');
   assert.match(f.feedback().className, /feedback-warning/);
-  assert.strictEqual(accordion.open, true, 'refusal opens its originating accordion');
+  assert.ok(!f.store.calls.some(([name]) => name === 'setAccordionOpen'));
   const profile = f.byId('profile-select-internal_2-vllm').parentNode;
   assert.strictEqual(profile.nextSibling, f.feedback(), 'feedback follows profile selection in the body');
   assert.ok(rtByClass(accordion, 'runtime-card-body')[0].contains(f.feedback()));
@@ -1396,6 +1395,54 @@ test('runtime view: Refresh reads the control/readiness pair and reports a faile
   assert.strictEqual(f.feedback().title, 'CONTROLLED / readiness INDETERMINATE');
 });
 
+test('Assessment namesake stays display-only across replacement and offline reads', async () => {
+  const f = await rt2Fixture();
+  const row = { runtime: 'vllm', device: 'spark', runtime_profile_id: 'vllm-a',
+    profile_revision: 'a'.repeat(64), display_name: 'Alpha', runtime_version: '1.0', status: 'qualified' };
+  f.runtimeClient.getAssessmentCandidates = async () => [row];
+  await f.activate();
+  await f.validate();
+  const select = () => f.byId('profile-select-internal_2-vllm');
+  const option = select().childNodes.find(n => n.tagName === 'OPTGROUP').childNodes[0];
+  const before = f.heavy.requests.length;
+  const kv = () => f.byId('internal_2-vllm-kv_cache_budget');
+  const change = (el, value) => rtFire(Object.assign(el, { value }), 'change', true);
+  change(kv(), '0.65');
+  const writes = () => f.store.calls.filter(([name]) => name === 'setOverrides');
+  const productiveWrites = writes();
+  assert.equal(productiveWrites.length, 1);
+  change(select(), option.value);
+  assert.equal(kv().disabled, true);
+  assert.equal(f.byId('deploy-axis-internal_2-vllm').hidden, true);
+  assert.equal(rtByClass(f.root, 'runtime-params')[0].parentNode.hidden, true);
+  assert.ok(!f.timers.pending().includes(300));
+  change(kv(), '0.55');
+  assert.deepEqual(writes(), productiveWrites);
+  f.click('btn-start-internal_2-vllm');
+  assert.equal(f.heavy.requests.length, before);
+  assert.ok(!f.store.calls.some(([name]) => name === 'setSelectedProfile'));
+  row.profile_revision = 'b'.repeat(64);
+  f.click('runtime-refresh-clients');
+  await rtSettle();
+  assert.equal(select().value, option.value);
+  f.runtimeClient.getAssessmentCandidates = async () => { throw new Error('offline'); };
+  f.click('runtime-refresh-clients');
+  await rtSettle();
+  f.click('btn-start-internal_2-vllm');
+  assert.deepStrictEqual(f.calls, []);
+  assert.equal(f.byId('btn-stop-internal_2-vllm').disabled, false);
+  change(select(), 'vllm-b');
+  f.timers.flush(300);
+  assert.equal(f.heavy.requests.length, before + 1);
+  assert.equal(f.heavy.requests.at(-1).profileId, 'vllm-b');
+  assert.equal(f.heavy.requests.at(-1).overrides.kv_cache_budget, 0.65);
+  await f.validate();
+  assert.equal(kv().disabled, false);
+  assert.equal(f.byId('deploy-axis-internal_2-vllm').hidden, false);
+  assert.equal(rtByClass(f.root, 'runtime-params')[0].parentNode.hidden, false);
+  assert.deepEqual(rtOptionValues(kv()), ['0.75', '0.65', '0.55', '']);
+});
+
 test('runtime view: Ollama start/stop go to heavyClient once each with typed outcomes', async () => {
   const f = await rt2Fixture();
   await f.activate();
@@ -1406,6 +1453,15 @@ test('runtime view: Ollama start/stop go to heavyClient once each with typed out
   f.pending.ollamaStart.resolve({ status: 'started' });
   await rtSettle();
   assert.strictEqual(f.feedback().textContent, 'Ollama daemon starting...');
+  f.click('btn-stop-internal_2-ollama');
+  assert.deepStrictEqual(f.calls, [['ollamaStart']]);
+  f.store.ollama.active = true;
+  f.store.heavy.canStop = false;
+  const pokes = f.store.pokes;
+  f.click('btn-refresh-internal_2-ollama');
+  await rtSettle();
+  assert.equal(f.store.pokes, pokes + 1);
+  assert.equal(f.byId('btn-start-internal_2-ollama').disabled, true);
   f.click('btn-stop-internal_2-ollama');
   f.pending.ollamaStop.resolve({});
   await rtSettle();
@@ -2102,12 +2158,19 @@ test('BL152 the signal follows the profile lane, with no timer', async () => {
   assert.strictEqual(f.timers.intervals.length, before, 'the signal armed a timer');
 });
 
-test('BL152 the need is visible with the accordion collapsed', async () => {
+test('saved closure cannot hide the selectors or the client bundle signal', async () => {
   const f = await rt2Fixture();
   f.store.profiles = [Object.assign({ profile_id: 'vllm-0', client_id: 'internal_2', runtime: 'vllm' },
     withReason('NOT_DEPLOYED', 'PROFILE_ABSENT_ON_DEVICE'))];
   f.store.getAccordionOpen = () => false;
   await f.activate();
+  f.click('rtl-title-internal_2');
+  for (const id of ['runtime-select-internal_2', 'profile-select-internal_2-vllm']) {
+    const selector = f.byId(id);
+    assert.ok(selector);
+    for (let n = selector; n; n = n.parentNode) assert.notStrictEqual(n.tagName, 'DETAILS');
+  }
+  assert.ok(!f.store.calls.some(([name]) => name === 'setAccordionOpen'));
   const button = f.byId('btn-redeploy-internal_2');
   assert.match(button.className, /btn-redeploy-needed/,
     'the signal is not on the always-visible control');
@@ -2569,7 +2632,7 @@ test('AP-X-2a F185-56 runtime: the status strip (shape + words) sits in the card
   await f.activate();
   const summary = rtByClass(f.root, 'runtime-header')[0];
   const strip = rtByClass(summary, 'runtime-state-display')[0];
-  assert.ok(strip, 'the strip is in the summary: visible with the card folded');
+  assert.ok(strip, 'the strip stays in the client heading');
   assert.strictEqual(strip.className, 'runtime-state-display os-strip os-pill');
   assert.deepStrictEqual(strip.childNodes.filter((n) => n.nodeType === 1).map((n) => n.className.split(' ')[0]), ['runtime-lamp', 'state-text']);
   assert.deepStrictEqual([strip.dataset.status, rtByClass(strip, 'state-text')[0].textContent], ['info', 'Stopped']);

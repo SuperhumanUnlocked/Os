@@ -3469,7 +3469,8 @@
     "os_organism/EC/bootstrap/report.py",
     "os_organism/EC/mainhost_lifecycle/controller.py",
     "os_organism/EC/mainhost_lifecycle/operations.py",
-    "os_organism/EC/mainhost_lifecycle/win_process.py"
+    "os_organism/EC/mainhost_lifecycle/win_process.py",
+    "os_organism/EC/router/api/routes.py"
    ],
    "providers": [
     "os_organism/EC/bootstrap/tests/support.py"
@@ -3500,7 +3501,8 @@
     "os_organism/EC/mainhost_lifecycle/tests/test_operations.py",
     "os_organism/EC/mainhost_lifecycle/tests/test_win_process.py",
     "os_organism/EC/mainhost_lifecycle/tests/test_win_process_windows.py",
-    "os_organism/EC/profiles/tests/test_provisioning.py"
+    "os_organism/EC/profiles/tests/test_provisioning.py",
+    "os_organism/EC/router/tests/test_api_profiles.py"
    ]
   },
   "os_organism/EC/bootstrap/__main__.py": {
@@ -3723,7 +3725,8 @@
     "os_organism/EC/bootstrap/__init__.py",
     "os_organism/EC/bootstrap/campaign.py",
     "os_organism/EC/bootstrap/probes.py",
-    "os_organism/EC/mainhost_lifecycle/win_process.py"
+    "os_organism/EC/mainhost_lifecycle/win_process.py",
+    "os_organism/EC/router/api/routes.py"
    ],
    "providers": [],
    "tests": [
@@ -3733,7 +3736,8 @@
     "os_organism/EC/bootstrap/tests/test_preflight.py",
     "os_organism/EC/bootstrap/tests/test_real_observation.py",
     "os_organism/EC/bootstrap/tests/test_spawn.py",
-    "os_organism/EC/bootstrap/tests/test_terminal_launch.py"
+    "os_organism/EC/bootstrap/tests/test_terminal_launch.py",
+    "os_organism/EC/router/tests/test_api_profiles.py"
    ]
   },
   "os_organism/EC/bootstrap/tests/__init__.py": {
@@ -6991,11 +6995,13 @@
   },
   "os_organism/EC/router/api/ollama.py": {
    "production": [
-    "os_organism/EC/router/api/__init__.py"
+    "os_organism/EC/router/api/__init__.py",
+    "os_organism/EC/router/service.py"
    ],
    "providers": [],
    "tests": [
-    "os_organism/EC/router/tests/test_ollama_lifecycle.py"
+    "os_organism/EC/router/tests/test_ollama_lifecycle.py",
+    "os_organism/EC/router/tests/test_start_gate.py"
    ]
   },
   "os_organism/EC/router/api/profiles.py": {
@@ -7011,6 +7017,7 @@
   "os_organism/EC/router/api/routes.py": {
    "production": [
     "os_organism/EC/router/api/__init__.py",
+    "os_organism/EC/router/api/profiles.py",
     "os_organism/EC/router/service.py"
    ],
    "providers": [],
@@ -7118,6 +7125,7 @@
   "os_organism/EC/router/core/__init__.py": {
    "production": [
     "os_organism/EC/router/api/heavy.py",
+    "os_organism/EC/router/api/ollama.py",
     "os_organism/EC/router/api/profiles.py",
     "os_organism/EC/router/bootstrap.py",
     "os_organism/EC/router/core/_health.py",
@@ -7266,6 +7274,7 @@
   "os_organism/EC/router/core/runtime_manager.py": {
    "production": [
     "os_organism/EC/router/api/heavy.py",
+    "os_organism/EC/router/api/ollama.py",
     "os_organism/EC/router/api/profiles.py",
     "os_organism/EC/router/core/__init__.py",
     "os_organism/EC/router/service.py"
@@ -11014,6 +11023,7 @@
     "os_organism/EC/registry/tests/test_migration_012.py",
     "os_organism/EC/registry/tests/test_migration_013.py",
     "os_organism/EC/registry/tests/test_store.py",
+    "os_organism/EC/router/tests/test_api_profiles.py",
     "os_organism/EC/router/tests/test_api_release.py",
     "os_organism/EC/router/tests/test_client_deploy.py",
     "os_organism/EC/workerbee/tests/test_http_adapter.py",
@@ -11625,6 +11635,7 @@
     "os_organism/EC/registry/tests/test_cli.py",
     "os_organism/EC/registry/tests/test_consistency_scan.py",
     "os_organism/EC/registry/tests/test_store.py",
+    "os_organism/EC/router/tests/test_api_profiles.py",
     "os_organism/EC/router/tests/test_api_release.py",
     "os_organism/EC/router/tests/test_client_deploy.py",
     "os_organism/EC/workerbee/tests/test_http_adapter.py",

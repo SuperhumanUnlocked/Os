@@ -130,6 +130,7 @@ def _manager(store, *, observe=None, control=ControlState.CONTROLLED,
              read_inventory=None):
     m = RuntimeManager(
         config=_config(), agent_url="http://agent:8000", registry_store=store,
+        read_ollama=AsyncMock(return_value=MagicMock(active=False)),
         lifecycle_store=RuntimeLifecycleStore(store),
         observe=observe if observe is not None else _observer(PresenceState.ABSENT),
         # ALWAYS injected. Since BL-152 AP-3B-2b the start path reads the
@@ -318,6 +319,7 @@ class TestStartRefusedBeforeAnyAgentCall:
         manager.start_refusal.return_value = None
         # Permits: this case is about the busy refusal, which comes after it.
         manager.deploy_refusal = AsyncMock(return_value=None)
+        manager.device_start_refusal = AsyncMock(return_value=None)
         manager.try_begin_load.return_value = False
         heavy_module.set_runtime_manager(manager)
         try:
@@ -334,6 +336,57 @@ class TestStartRefusedBeforeAnyAgentCall:
 # ---------------------------------------------------------------------------
 # M2 — the observation gate
 # ---------------------------------------------------------------------------
+
+class TestDeviceStart:
+    @pytest.mark.parametrize("active", [True, None])
+    async def test_heavy_refuses_active_or_unknown_service(self, tmp_path, active):
+        store = _store(tmp_path)
+        try:
+            manager = _manager(store)
+            manager._read_ollama.return_value.active = active
+            manager._resolve_phase = AsyncMock()
+            result = await manager.load_profile(PROFILE)
+            assert not result["ok"] and "Ollama" in result["reason"]
+            manager._resolve_phase.assert_not_called()
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize("presence", [PresenceState.ALIVE, PresenceState.INDETERMINATE])
+    async def test_ollama_refuses_before_desired_state(self, tmp_path, presence, monkeypatch):
+        from os_organism.EC.router.api import ollama
+
+        store = _store(tmp_path)
+        try:
+            manager = _manager(store, observe=_observer(presence, instance_id=ID_A))
+            request = MagicMock()
+            request.app.state.runtime_manager = manager
+            desired = MagicMock()
+            monkeypatch.setattr(ollama, "_desired_state_store", desired)
+            dispatch = AsyncMock()
+            monkeypatch.setattr(ollama, "_start_service", dispatch)
+            with pytest.raises(HTTPException) as exc:
+                await ollama.start_ollama(request)
+            assert exc.value.status_code == 409
+            desired.write_desired_state.assert_not_called()
+            dispatch.assert_not_called()
+            assert manager.can_start()
+        finally:
+            store.close()
+
+    async def test_service_claim_excludes_load_until_return(self, tmp_path):
+        store = _store(tmp_path)
+        try:
+            manager = _manager(store)
+
+            async def held():
+                assert not manager.can_start()
+                assert not manager.try_begin_load(PROFILE)
+
+            await manager.run_service_action(held, starting=True)
+            assert manager.can_start()
+        finally:
+            store.close()
+
 
 class TestStartObservationGate:
 
@@ -458,24 +511,19 @@ class TestStartObservationGate:
 class TestUnverifiedCleanupAborts:
 
     async def test_cleanup_leaving_unresolved_aborts(self, tmp_path, monkeypatch):
-        """_pre_start_cleanup stops an attached profile through the verified
-        WO-7a path. If that stop could not be verified the scope is UNRESOLVED,
-        and starting on top of a scope we just lost track of is exactly what
-        the gate exists to prevent."""
+        """Losing control after resolution must still prevent dispatch."""
         agent = _Agent()
         _wire_launch(monkeypatch, agent)
         store = _store(tmp_path)
         seen: list[str] = []
         m = _manager(store, observe=_observer(PresenceState.ABSENT, seen=seen))
         try:
-            m._active_profile = MagicMock(id="other-profile")
-
-            async def unverified_stop():
+            async def lose_control(profile_id):
                 m._control_state = ControlState.UNRESOLVED
                 m._control_diagnostic = "stop could not be confirmed"
-                m._active_profile = None
+                return True
 
-            monkeypatch.setattr(m, "_stop_internal", unverified_stop)
+            monkeypatch.setattr(m, "_pre_start_cleanup", lose_control)
 
             result = await m.load_profile(PROFILE)
 
@@ -487,23 +535,19 @@ class TestUnverifiedCleanupAborts:
         finally:
             store.close()
 
-    async def test_verified_cleanup_proceeds(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("attached", [PROFILE, "other-profile"])
+    async def test_attachment_refuses_restart_and_switch(self, tmp_path, monkeypatch, attached):
         agent = _Agent()
         _wire_launch(monkeypatch, agent)
         store = _store(tmp_path)
         m = _manager(store, observe=_observer(
             PresenceState.ABSENT, PresenceState.ALIVE, instance_id=ID_A))
         try:
-            m._active_profile = MagicMock(id="other-profile")
-
-            async def verified_stop():
-                m._active_profile = None      # control stays CONTROLLED
-
-            monkeypatch.setattr(m, "_stop_internal", verified_stop)
-
+            m._active_profile = MagicMock(id=attached)
             result = await m.load_profile(PROFILE)
-            assert result["ok"] is True
-            assert len(agent.scripts) == 1
+            assert result["ok"] is False
+            assert m.get_attached_profile_id() == attached
+            assert agent.scripts == []
         finally:
             store.close()
 
@@ -926,6 +970,7 @@ class TestLoadRefusesWhatStatusAlreadyRefuses:
         manager.start_refusal.return_value = None
         manager.can_start.return_value = True
         manager.deploy_refusal = AsyncMock(return_value=None)
+        manager.device_start_refusal = AsyncMock(return_value=None)
         manager.try_begin_load.return_value = True
         manager.load_profile = AsyncMock(return_value={"ok": True, "reason": None})
 
@@ -1010,14 +1055,12 @@ class TestTaskRefusalIsVisibleOnStatus:
         store = _store(tmp_path)
         m = _manager(store, observe=_observer(PresenceState.ABSENT))
         try:
-            m._active_profile = MagicMock(id="other-profile")
-
-            async def unverified_stop():
+            async def lose_control(profile_id):
                 m._control_state = ControlState.UNRESOLVED
                 m._control_diagnostic = "stop could not be confirmed"
-                m._active_profile = None
+                return True
 
-            monkeypatch.setattr(m, "_stop_internal", unverified_stop)
+            monkeypatch.setattr(m, "_pre_start_cleanup", lose_control)
 
             result = await m.load_profile(PROFILE)
             status = m.get_status()

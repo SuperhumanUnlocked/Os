@@ -322,6 +322,10 @@ async def load_profile(request: HeavyLoadRequest):
         logger.info("Load refused (deploy state): %s", detail["message"])
         raise HTTPException(status_code=409, detail=detail)
 
+    refusal = await manager.device_start_refusal(request.profile_id)
+    if refusal or not manager.can_start():
+        raise HTTPException(status_code=409, detail=refusal or _start_block_detail(manager))
+
     if not manager.try_begin_load(request.profile_id):
         raise HTTPException(
             status_code=409,

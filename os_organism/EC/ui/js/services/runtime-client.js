@@ -66,6 +66,11 @@ export class RuntimeClient extends OsApiClient {
     return await response.json();
   }
 
+  async getAssessmentCandidates() {
+    const response = await this.request('GET', '/api/profiles/assessment');
+    return response.ok ? response.json() : null;
+  }
+
   /**
    * GET /api/profiles/token — "did the profile rows move?", at Registry cost.
    *
