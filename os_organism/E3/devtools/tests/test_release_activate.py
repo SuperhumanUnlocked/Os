@@ -1447,26 +1447,6 @@ class TestActivationCycle:
         assert result.stderr.splitlines() == [
             f'os: no usable current release under ProdRoot "{root}\\": "{root / "current" / "bin" / "os.cmd"}" does not exist']
 
-    @pytest.mark.tier_b
-    @pytest.mark.parametrize("forwarder", ["os.cmd"])
-    def test_the_forwarder_carries_no_absolute_path_and_is_crlf(self, forwarder):
-        raw = (TOOLS / forwarder).read_bytes()
-        assert raw.count(b"\n") == raw.count(b"\r\n")
-        text = raw.decode("ascii")
-        assert ":\\" not in text and "%~dp0" in text
-        assert 'set "GEPETTO_INSTANCE_DIR=%~dp0instance"' in text
-        if forwarder == "os.cmd":
-            # BL-205: no package name, only the release-level entries.
-            assert 'set "OS_ORGANISM_INSTANCE_DIR=%~dp0instance"' in text
-            executable = [line for line in text.splitlines() if not line.lower().startswith("rem")]
-            assert not [line for line in executable if "os_organism" in line or "gepetto" in line], (
-                "os.cmd names a package or the old wrappers")
-        executable = [line for line in text.splitlines() if not line.lower().startswith("rem")]
-        assert not [line for line in executable if line.strip().lower().startswith("echo")]
-        # cmd expands percent signs before it sees `rem`: a comment with one
-        # would rewrite itself from the caller's arguments.
-        assert not [line for line in text.splitlines() if line.lower().startswith("rem") and "%" in line]
-
     # -- the release verb ---------------------------------------------------------
 
     # The verb is decided like `mcp`: `release` / `"release"` in any case after

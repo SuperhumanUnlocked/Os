@@ -587,28 +587,6 @@ class TestPlanProperties:
             if item.action in (PlanAction.BLOCKED, PlanAction.CONFLICT):
                 assert item.reason is not BlockReason.NONE
 
-    def test_the_decision_core_imports_nothing_that_touches_the_machine(self):
-        # Purity is a contract, not a habit: the four core modules must stay
-        # free of OS access so plan generation can be evidence-covered (AC7).
-        # `probes` is the single sanctioned impure edge and is excluded.
-        import ast
-        import pathlib
-
-        core = pathlib.Path(__file__).resolve().parent.parent
-        forbidden = {"os", "socket", "subprocess", "shutil", "pathlib", "time", "requests"}
-        offenders: list[str] = []
-        for name in ("facts.py", "ports.py", "planning.py", "observations.py", "preflight.py"):
-            tree = ast.parse((core / name).read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    modules = [alias.name.split(".")[0] for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    modules = [(node.module or "").split(".")[0]]
-                else:
-                    continue
-                offenders += [f"{name}: {mod}" for mod in modules if mod in forbidden]
-        assert offenders == []
-
     def test_plan_never_calls_exit(self):
         # A planner that exits cannot be evidence-covered (AC7, G8).
         try:

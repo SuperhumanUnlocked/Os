@@ -160,7 +160,7 @@ Heavy status without active runtime/profile identifiers is never shown as an unk
 | `test_start_gate.py` · `test_stop_resolution.py` | refusals before any Agent call; incarnation capture + mismatch; OFF only after `ABSENT` |
 | `test_refresh_and_availability.py` | refresh both directions; 200/409; `can_*` truth table |
 | `test_restart_matrix.py` | real Agent on loopback; restart matrix, multi-live, writer failure, Agent-down |
-| `test_dtos_ui.py` · `test_api_heavy_status.py` · `test_runtime_launch_contract.py` | DTO field sets; UI gating |
+| `test_dtos_ui.py` · `test_api_heavy_status.py` · `test_runtime_launch_contract.py` | DTO field sets; UI launch spec, RUNNING lock, Heavy staleness, preview renewal |
 
 ---
 

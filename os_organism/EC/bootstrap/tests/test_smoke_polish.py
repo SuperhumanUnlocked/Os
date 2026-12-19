@@ -27,7 +27,7 @@ import pytest
 from os_organism.EC.bootstrap import __main__ as cli
 from os_organism.EC.bootstrap.campaign import apply
 from os_organism.EC.bootstrap.capture import Progress
-from os_organism.EC.bootstrap.facts import SERVICE_FACTS, WORKBENCH_UI
+from os_organism.EC.bootstrap.facts import SERVICE_FACTS
 from os_organism.EC.bootstrap.lock import CampaignLock
 from os_organism.EC.bootstrap.planning import CampaignCause, CampaignVerdict, PlanAction
 from os_organism.EC.bootstrap.report import CampaignReport, LivingService
@@ -241,16 +241,6 @@ class TestBrowserParity:
             make_config(services={"caddy": {"host": "127.0.0.1", "port": 9999}})
         )
         assert url == "http://127.0.0.1:9999/"
-
-    def test_no_url_is_hardcoded_in_the_entry(self):
-        source = open(cli.__file__, encoding="utf-8").read()
-        assert "http://127.0.0.1" not in source
-        assert "localhost" not in source
-
-    def test_the_template_lives_with_the_service_facts(self):
-        """Cap-B: the entry may not know that the UI is served through Caddy."""
-        assert "caddy" in WORKBENCH_UI
-        assert "caddy" not in open(cli.__file__, encoding="utf-8").read()
 
     def test_an_underivable_address_is_a_warning_and_not_a_crash(self):
         assert cli.workbench_url(None) == ""

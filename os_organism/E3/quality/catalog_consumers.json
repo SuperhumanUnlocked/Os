@@ -5860,8 +5860,7 @@
    "tests": [
     "os_organism/EC/mainhost_lifecycle/tests/test_controller.py",
     "os_organism/EC/mainhost_lifecycle/tests/test_inventory.py",
-    "os_organism/EC/mainhost_lifecycle/tests/test_models.py",
-    "os_organism/EC/mainhost_lifecycle/tests/test_win_process.py"
+    "os_organism/EC/mainhost_lifecycle/tests/test_models.py"
    ]
   },
   "os_organism/EC/mainhost_lifecycle/guard.py": {
@@ -6700,11 +6699,6 @@
    "tests": []
   },
   "os_organism/EC/registry/tests/test_manifest_ingest.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "os_organism/EC/registry/tests/test_migration_011.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -7668,11 +7662,6 @@
    "tests": []
   },
   "os_organism/EC/workerbee/tests/test_http_adapter.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
-  "os_organism/EC/workerbee/tests/test_launch_shadow_retirement.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -11655,11 +11644,6 @@
    "providers": [],
    "tests": []
   },
-  "os_organism/persistence/tests/test_db_registry_guard.py": {
-   "production": [],
-   "providers": [],
-   "tests": []
-  },
   "os_organism/persistence/tests/test_identity.py": {
    "production": [],
    "providers": [],
@@ -12766,7 +12750,6 @@
      "os_organism/EC/registry/tests/test_intake.py",
      "os_organism/EC/registry/tests/test_launch_schema.py",
      "os_organism/EC/registry/tests/test_manifest_ingest.py",
-     "os_organism/EC/registry/tests/test_migration_011.py",
      "os_organism/EC/registry/tests/test_migration_012.py",
      "os_organism/EC/registry/tests/test_migration_013.py",
      "os_organism/EC/registry/tests/test_ollama_desired_state_store.py",
@@ -12819,7 +12802,6 @@
      "os_organism/EC/workerbee/tests/test_bl130_ap1_completion_contract.py",
      "os_organism/EC/workerbee/tests/test_config_resolution.py",
      "os_organism/EC/workerbee/tests/test_http_adapter.py",
-     "os_organism/EC/workerbee/tests/test_launch_shadow_retirement.py",
      "os_organism/EC/workerbee/tests/test_llm_client.py",
      "os_organism/EC/workerbee/tests/test_loop_control.py",
      "os_organism/EC/workerbee/tests/test_preflight.py",
@@ -12922,7 +12904,6 @@
      "os_organism/persistence/tests/test_bootstrap.py",
      "os_organism/persistence/tests/test_classification.py",
      "os_organism/persistence/tests/test_cli.py",
-     "os_organism/persistence/tests/test_db_registry_guard.py",
      "os_organism/persistence/tests/test_identity.py",
      "os_organism/persistence/tests/test_lane_provision.py",
      "os_organism/persistence/tests/test_lane_reference.py",

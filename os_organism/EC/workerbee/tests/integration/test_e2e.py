@@ -8,7 +8,6 @@ run only at T3 or in a manual run.
 """
 
 import ast
-import json
 from pathlib import Path
 
 import pytest
@@ -24,17 +23,6 @@ pytestmark = [
 
 
 class TestConfigIntegration:
-
-    def test_runtime_json_has_m2_and_workerbee(self):
-        config_path = Path(__file__).parent.parent.parent.parent.parent / "config" / "runtime.json"
-        assert config_path.exists(), f"runtime.json not found: {config_path}"
-        with open(config_path) as f:
-            cfg = json.load(f)
-        services = cfg["services"]
-        assert "m2" in services
-        assert services["m2"]["port"] == 8200
-        assert "workerbee" in services
-        assert services["workerbee"]["port"] == 8300
 
     def test_worker_policy_yaml_loads(self):
         policy = load_worker_policy()

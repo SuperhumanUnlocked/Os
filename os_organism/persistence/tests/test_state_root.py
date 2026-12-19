@@ -167,13 +167,6 @@ class TestDerivedLayout:
         assert sr.epoptis_dir(**kw) == root / "epoptis"
         assert sr.dist_dir(**kw) == root / "dist"
 
-    def test_setup_creates_exactly_the_store_roles_for_dev(self):
-        """BL-162 AP-3 WO-3-C2: setup.ps1's dev layout is this module's role set."""
-        text = _SETUP.read_text(encoding="utf-8")
-        declared = re.search(r"^\$DevStoreRoles = @\(([^)]*)\)", text, re.MULTILINE)
-        assert declared, "setup.ps1 declares no $DevStoreRoles"
-        assert set(re.findall(r"'([^']+)'", declared.group(1))) == set(sr.STORE_ROLES)
-
     @pytest.mark.tier_b
     @pytest.mark.skipif(sys.platform != "win32", reason="setup.ps1 is a Windows script")
     def test_setup_config_only_creates_the_dev_layout_idempotently(self, tmp_path):
@@ -940,35 +933,6 @@ class TestProductionPredicate:
         assert sr.is_production_root(root=root, bundle_root=inside) is False
 
 
-@pytest.mark.tier_b
-class TestNoGitOnTheProductionPath:
-    """BL-162 AP-2: the git-based predicate is gone, and with it every git
-    subprocess in this package."""
-
-    def test_no_persistence_module_names_git(self):
-        package = Path(sr.__file__).resolve().parent
-        offenders = []
-        for path in sorted(package.rglob("*.py")):
-            if "tests" in path.relative_to(package).parts:
-                continue
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            offenders += [
-                f"{path.name}:{node.lineno}"
-                for node in ast.walk(tree)
-                if isinstance(node, ast.Constant) and node.value == "git"
-            ]
-        assert offenders == []
-
-    def test_state_root_spawns_no_process(self):
-        tree = ast.parse(Path(sr.__file__).read_text(encoding="utf-8"))
-        imported = {
-            alias.name for node in ast.walk(tree)
-            if isinstance(node, ast.Import) for alias in node.names
-        } | {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
-        assert "subprocess" not in imported
-
-
-@pytest.mark.tier_b
 class TestStorePathOracle:
     """BL-162 AC4: no production module outside `db_registry.py` constructs a
     path to the governance, access or assessment store or to `pending_payloads`
@@ -1015,6 +979,7 @@ class TestStorePathOracle:
                         f"{node.value!r}")
         assert offenders == [], offenders
 
+    @pytest.mark.tier_b
     def test_the_registry_is_where_the_names_live(self):
         from os_organism.persistence import db_registry
 

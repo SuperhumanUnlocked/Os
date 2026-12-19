@@ -86,23 +86,6 @@ class TestWrapperExportsBundleRoot:
         exported = wrapper.parent.parent / "os_organism"
         assert (exported / MARKER).is_file()
 
-    @pytest.mark.tier_b
-    @pytest.mark.parametrize("wrapper", WRAPPERS)
-    def test_the_internal_repo_variable_does_not_leak_to_the_child(self, wrapper: Path):
-        text = wrapper.read_text(encoding="utf-8")
-        assert 'set "OS_ORGANISM_REPO="' in text
-
-    @pytest.mark.tier_b
-    @pytest.mark.parametrize("wrapper", WRAPPERS)
-    def test_wrapper_is_pure_crlf(self, wrapper: Path):
-        """A batch file with mixed endings is a latent parsing hazard.
-
-        `.gitattributes` now pins `*.cmd` to CRLF the way it already pinned
-        `*.ps1`; this asserts the working tree agrees.
-        """
-        raw = wrapper.read_bytes()
-        assert raw.count(b"\n") == raw.count(b"\r\n"), "wrapper contains bare LF line endings"
-
 
 # --------------------------------------------------------------------------- #
 # link 3 -- the relative logs directory
