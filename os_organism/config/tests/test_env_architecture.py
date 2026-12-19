@@ -91,9 +91,11 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
     No general analyzer: the known access forms are admitted exactly, every
     other form fails.
 
-    * One read function: the only function holding a direct ENV access, and it
-      holds exactly one, `os.environ.get(<own parameter>)` or
-      `os.getenv(<own parameter>)`. It is referenced only as a direct call.
+    * One read function: the only function holding a direct ENV access, and its
+      body is (a docstring and) `return os.environ.get(<own parameter>)` or
+      `return os.getenv(<own parameter>)`. It is referenced only as a direct call.
+      `os` is imported only as itself; `getenv`/`environ` never bare from `os`.
+    * `SOURCE_OVERRIDES` is bound once, by the import from `env_registry`.
     * A read call's single argument is a string literal; a module-level string
       constant bound once (the loader's own, or imported from `env_registry`)
       and not rebound in the calling function; or the key of a loop over
@@ -136,6 +138,12 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and enclosing(n) is None
     )
     for node in tree.body:
+        # B6a-05: `os` only as itself; its ENV names never imported bare.
+        if isinstance(node, ast.Import) and any(a.name == "os" and a.asname for a in node.names):
+            raise fail("alias for os", node)
+        if isinstance(node, ast.ImportFrom) and node.module == "os" and node.level == 0:
+            if any(a.name in ("getenv", "environ") for a in node.names):
+                raise fail("ENV name imported from os", node)
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
                 bound = (alias.asname or alias.name).split(".")[0]
@@ -159,6 +167,16 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
     declared = {name for n in ast.walk(tree) if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names}
     constants = {k: v for k, v in constants.items() if bindings[k] == 1 and k not in declared}
     overrides_name = "SOURCE_OVERRIDES" if "SOURCE_OVERRIDES" in registry_names else None
+    # B6a-06: the loop's SOURCE_OVERRIDES is the registry's, never rebound here.
+    if overrides_name is not None:
+        rebinds = [
+            n for n in ast.walk(tree)
+            if isinstance(n, ast.Name) and n.id == overrides_name and not isinstance(n.ctx, ast.Load)
+        ]
+        if rebinds:
+            raise fail("SOURCE_OVERRIDES rebound in the loader", rebinds[0])
+        if bindings[overrides_name] != 1 or overrides_name in declared:
+            raise AssertionError(f"SOURCE_OVERRIDES bound other than once, from the registry: {LOADER}")
 
     # B6a-01: exactly one read function, holding exactly one direct access.
     holders: dict[str, list[ast.AST]] = {}
@@ -185,6 +203,12 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
         and call.args[0].id in params(functions[reader])
     ):
         raise fail("the read function's ENV access is not keyed by its own parameter", site)
+    # B6a-04: its body is (docstring and) the immediate return of that read.
+    body = functions[reader].body
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+        body = body[1:]
+    if not (len(body) == 1 and isinstance(body[0], ast.Return) and body[0].value is call):
+        raise fail("the read function is not the immediate return of its ENV read", functions[reader])
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id == reader and isinstance(node.ctx, ast.Load):
