@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import builtins
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -18,9 +20,11 @@ ROOT = Path(__file__).resolve().parents[3]
 EXCLUDED = ("/tests/", "/E3/", "/.venv/", "/Z_Archiv/", "/__pycache__/")
 LOADER = "os_organism/config/loader.py"
 # The loader's public resolvers of the bundle root and the instance directory.
-# Every ENV read they reach is a source LOCATION and must be a registry row of
-# reason SOURCE_OVERRIDE; the names come from their code, not from this test.
+# The ENV reads they reach are source LOCATIONS and must equal the loader's
+# registry rows of reason SOURCE_OVERRIDE; the names come from their code.
 LOCATION_RESOLVERS = ("resolve_bundle_root", "resolve_instance_dir")
+# Builtins that reach code or names the scan cannot follow; never admitted as a callee.
+DYNAMIC_BUILTINS = frozenset({"getattr", "globals", "locals", "vars", "eval", "exec", "compile", "__import__"})
 
 
 def _production_python() -> list[Path]:
@@ -84,63 +88,109 @@ def _direct_reads(path: Path) -> set[tuple[str, str]]:
 def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
     """`(names the loader reads, names its location resolvers reach)`.
 
-    The loader reads the process ENV through a funnel: a function whose own
-    parameter is the key of its one direct read. A funnel call resolves to its
-    literal argument, to a module-level string constant (the loader's own, or
-    one imported from `env_registry`), or -- as the target of a loop over
-    `SOURCE_OVERRIDES` -- to every SOURCE_OVERRIDES name. Any other direct read
-    in the loader, and any funnel call that does not resolve, fails.
+    No general analyzer: the known access forms are admitted exactly, every
+    other form fails.
+
+    * One read function: the only function holding a direct ENV access, and it
+      holds exactly one, `os.environ.get(<own parameter>)` or
+      `os.getenv(<own parameter>)`. It is referenced only as a direct call.
+    * A read call's single argument is a string literal; a module-level string
+      constant bound once (the loader's own, or imported from `env_registry`)
+      and not rebound in the calling function; or the key of a loop over
+      `SOURCE_OVERRIDES` (bare, `.items()` or `.keys()`) whose body never
+      rebinds it -- then every SOURCE_OVERRIDES name.
+    * On the location resolvers' path every call is a direct call of a loader
+      function (followed), of the read function, of an imported name or of a
+      static builtin, or a method call. A loader function referenced any other
+      way, and any other callee, fails.
     """
     tree = ast.parse(path.read_text(encoding="utf-8-sig"))
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
 
-    constants: dict[str, str] = {}
-    registry_names: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, ast.ImportFrom) and node.module == env_registry.__name__.rsplit(".", 1)[-1]:
-            for alias in node.names:
-                registry_names.add(alias.asname or alias.name)
-                value = getattr(env_registry, alias.name, None)
-                if isinstance(value, str):
-                    constants[alias.asname or alias.name] = value
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    constants[target.id] = node.value.value
-    overrides_name = "SOURCE_OVERRIDES" if "SOURCE_OVERRIDES" in registry_names else None
-
-    def params(fn: ast.FunctionDef) -> set[str]:
-        args = fn.args
-        return {a.arg for a in args.posonlyargs + args.args + args.kwonlyargs}
-
-    funnels: set[str] = set()
-    sanctioned: set[ast.AST] = set()
-    for name, fn in functions.items():
-        for node in ast.walk(fn):
-            if _is_direct_get(node) and node.args and isinstance(node.args[0], ast.Name) and node.args[0].id in params(fn):
-                funnels.add(name)
-                sanctioned.update((node, node.func.value))
-    assert funnels, f"{LOADER}: no ENV funnel found"
-
-    for node in ast.walk(tree):
-        if node in sanctioned:
-            continue
-        if _is_os_environ(node) or (_is_direct_get(node) and node.func.attr == "getenv"):
-            raise AssertionError(f"ENV read not resolved through the funnel: {LOADER}:{node.lineno}")
+    def fail(message: str, node: ast.AST) -> AssertionError:
+        return AssertionError(f"{message}: {LOADER}:{getattr(node, 'lineno', '?')}")
 
     def enclosing(node: ast.AST) -> ast.FunctionDef | None:
         while node in parents:
             node = parents[node]
-            if isinstance(node, ast.FunctionDef) and node.name in functions and functions[node.name] is node:
+            if isinstance(node, ast.FunctionDef) and functions.get(node.name) is node:
                 return node
         return None
+
+    def params(fn: ast.FunctionDef) -> set[str]:
+        args = fn.args
+        return {a.arg for a in args.posonlyargs + args.args + args.kwonlyargs}
 
     def local_names(fn: ast.FunctionDef | None) -> set[str]:
         if fn is None:
             return set()
         stored = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
         return stored | params(fn)
+
+    imported: set[str] = set()
+    constants: dict[str, str] = {}
+    registry_names: set[str] = set()
+    bindings: Counter[str] = Counter(
+        n.id for n in ast.walk(tree)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and enclosing(n) is None
+    )
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                bound = (alias.asname or alias.name).split(".")[0]
+                imported.add(bound)
+                bindings[bound] += 1
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.level == 1
+            and node.module == env_registry.__name__.rsplit(".", 1)[-1]
+        ):
+            for alias in node.names:
+                bound = alias.asname or alias.name
+                registry_names.add(bound)
+                value = getattr(env_registry, alias.name, None)
+                if isinstance(value, str):
+                    constants[bound] = value
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    constants[target.id] = node.value.value
+    declared = {name for n in ast.walk(tree) if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names}
+    constants = {k: v for k, v in constants.items() if bindings[k] == 1 and k not in declared}
+    overrides_name = "SOURCE_OVERRIDES" if "SOURCE_OVERRIDES" in registry_names else None
+
+    # B6a-01: exactly one read function, holding exactly one direct access.
+    holders: dict[str, list[ast.AST]] = {}
+    for node in ast.walk(tree):
+        if _is_os_environ(node) or (_is_direct_get(node) and node.func.attr == "getenv"):
+            owner = enclosing(node)
+            if owner is None:
+                raise fail("ENV read outside a function", node)
+            holders.setdefault(owner.name, []).append(node)
+    if len(holders) != 1:
+        lines = sorted(f"{name}:{nodes[0].lineno}" for name, nodes in holders.items())
+        raise AssertionError(f"ENV read in {len(holders)} functions, exactly one admitted: {LOADER} {lines}")
+    ((reader, sites),) = holders.items()
+    if len(sites) != 1:
+        raise fail("more than one ENV access in the read function", sites[1])
+    site = sites[0]
+    call = site if isinstance(site, ast.Call) else parents.get(parents.get(site))
+    if not (
+        isinstance(call, ast.Call)
+        and _is_direct_get(call)
+        and len(call.args) == 1
+        and not call.keywords
+        and isinstance(call.args[0], ast.Name)
+        and call.args[0].id in params(functions[reader])
+    ):
+        raise fail("the read function's ENV access is not keyed by its own parameter", site)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == reader and isinstance(node.ctx, ast.Load):
+            parent = parents.get(node)
+            if not (isinstance(parent, ast.Call) and parent.func is node):
+                raise fail("read function referenced other than by a direct call", node)
 
     def iterates_overrides(loop: ast.For) -> bool:
         it = loop.iter
@@ -154,45 +204,70 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
             target = target.elts[0]
         return target.id if isinstance(target, ast.Name) else None
 
-    def resolve(call: ast.Call) -> set[str]:
-        arg = call.args[0] if len(call.args) == 1 and not call.keywords else None
+    def resolve(read: ast.Call) -> set[str]:
+        arg = read.args[0] if len(read.args) == 1 and not read.keywords else None
         if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
             return {arg.value}
         if isinstance(arg, ast.Name):
-            node: ast.AST = call
+            node: ast.AST = read
             while node in parents:
                 node = parents[node]
                 if isinstance(node, ast.For) and loop_key(node) == arg.id:
-                    if iterates_overrides(node):
-                        return set(SOURCE_OVERRIDES)
-                    break
-            if arg.id in constants and arg.id not in local_names(enclosing(call)):
+                    if not iterates_overrides(node):
+                        break
+                    # B6a-03: the key must reach the read as the loop bound it.
+                    for stmt in node.body + node.orelse:
+                        for n in ast.walk(stmt):
+                            if isinstance(n, ast.Name) and n.id == arg.id and not isinstance(n.ctx, ast.Load):
+                                raise fail("SOURCE_OVERRIDES loop key rebound inside the loop", n)
+                    return set(SOURCE_OVERRIDES)
+            if arg.id in constants and arg.id not in local_names(enclosing(read)):
                 return {constants[arg.id]}
-        raise AssertionError(f"unresolved ENV read: {LOADER}:{call.lineno}")
+        raise fail("unresolved ENV read", read)
 
     reads: set[str] = set()
     by_function: dict[str, set[str]] = {name: set() for name in functions}
-    calls: dict[str, set[str]] = {name: set() for name in functions}
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
-            continue
-        owner = enclosing(node)
-        if node.func.id in funnels:
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == reader:
             names = resolve(node)
             reads |= names
+            owner = enclosing(node)
             if owner is not None:
                 by_function[owner.name] |= names
-        elif owner is not None and node.func.id in functions:
-            calls[owner.name].add(node.func.id)
 
+    # B6a-02: follow the resolvers' path; a callee that cannot be followed fails.
+    static_builtins = set(dir(builtins)) - DYNAMIC_BUILTINS
     missing = [name for name in LOCATION_RESOLVERS if name not in functions]
     assert not missing, f"{LOADER}: location resolvers not found: {missing}"
-    reached, frontier = set(), list(LOCATION_RESOLVERS)
+    reached: set[str] = set()
+    frontier = list(LOCATION_RESOLVERS)
     while frontier:
         name = frontier.pop()
-        if name not in reached:
-            reached.add(name)
-            frontier.extend(calls[name])
+        if name in reached:
+            continue
+        reached.add(name)
+        fn = functions[name]
+        local = local_names(fn)
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in functions:
+                parent = parents.get(node)
+                if not (isinstance(parent, ast.Call) and parent.func is node):
+                    raise fail("loader function referenced other than by a direct call", node)
+            if not isinstance(node, ast.Call):
+                continue
+            callee = node.func
+            if isinstance(callee, ast.Name):
+                if callee.id in functions and callee.id not in local:
+                    frontier.append(callee.id)
+                elif callee.id in local:
+                    raise fail("call of a local name on the location path", node)
+                elif callee.id not in imported and callee.id not in static_builtins:
+                    raise fail("unresolved call on the location path", node)
+            elif isinstance(callee, ast.Attribute):
+                if callee.attr in functions:
+                    raise fail("loader function called through an attribute", node)
+            else:
+                raise fail("unresolved call on the location path", node)
     location = set().union(*(by_function[name] for name in reached))
     return reads, location
 
@@ -211,13 +286,15 @@ def test_every_direct_production_env_read_is_registered() -> None:
     registered = set(DIRECT_ENV_REGISTRY) | {(LOADER, name) for name in SOURCE_OVERRIDES}
     assert discovered == registered
 
-    # The bundle root and the instance directory are source LOCATIONS: a
-    # SOURCE_OVERRIDES entry does not back them, only a SOURCE_OVERRIDE row.
-    unbacked = {
-        name for name in location_reads
-        if DIRECT_ENV_REGISTRY.get((LOADER, name)) is not EnvReason.SOURCE_OVERRIDE
+    # The bundle root and the instance directory are source LOCATIONS: exactly
+    # the loader's SOURCE_OVERRIDE rows back them, a SOURCE_OVERRIDES entry does not.
+    source_override_rows = {
+        name for (path, name), reason in DIRECT_ENV_REGISTRY.items()
+        if path == LOADER and reason is EnvReason.SOURCE_OVERRIDE
     }
-    assert not unbacked, f"location reads without a SOURCE_OVERRIDE registry row: {sorted(unbacked)}"
+    assert location_reads == source_override_rows, (
+        f"location reads {sorted(location_reads)} != SOURCE_OVERRIDE rows {sorted(source_override_rows)}"
+    )
 
 
 def test_source_override_reason_is_confined_to_canonical_assembly() -> None:
