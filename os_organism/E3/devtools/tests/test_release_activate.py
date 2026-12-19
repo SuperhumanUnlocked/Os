@@ -7267,3 +7267,47 @@ class TestAmbientInstanceIsolation:
         assert leaked == {}, f"inherited instance/root values reached the release test or its children: {leaked}"
         assert lost == {}, f"values the caller set explicitly did not arrive: {lost}"
         assert tree_state(decoy) == before
+
+    def test_every_release_test_carries_the_isolation_fixture(self, tmp_path):
+        """A release test module that does not import `isolated_instance_roots`
+        runs its builders and children with whatever the shell set: the autouse
+        fixture applies only where its name is imported (WO-206-A6, PM2). The
+        modules are the ones importing from `release_fixtures`; their tests are
+        read from a real collection, so what is checked is what pytest runs."""
+        here = Path(__file__).resolve().parent
+        modules = sorted(
+            path for path in here.glob("test_*.py")
+            if any(isinstance(node, ast.ImportFrom) and node.module == "os_organism.E3.devtools.tests.release_fixtures"
+                   for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+        )
+        assert {"test_release_activate.py", "test_release_materialize.py"} <= {path.name for path in modules}
+        report = tmp_path / "fixtures.json"
+        write(tmp_path / "plugin" / "release_isolation_probe.py", _FIXTURE_PROBE)
+        # No option of this run (its basetemp, its xdist) reaches the collection.
+        env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PYTEST_")}
+        env |= {"PYTHONPATH": os.pathsep.join((str(tmp_path / "plugin"), str(REPO_ROOT))),
+                "PYTHONDONTWRITEBYTECODE": "1", "OS_ORGANISM_FIXTURE_REPORT": str(report)}
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "pytest", *map(str, modules), "--collect-only", "-q",
+             "-p", "release_isolation_probe", "-p", "no:cacheprovider", "-p", "no:xdist",
+             "--basetemp", str(tmp_path / "collect-temp")],
+            cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        carried = json.loads(report.read_text(encoding="utf-8"))
+        assert {nodeid.partition("::")[0].rpartition("/")[2] for nodeid in carried} == {path.name for path in modules}
+        assert [nodeid for nodeid, has in carried.items() if not has] == []
+
+
+#: Records, for every collected test, whether its fixture closure holds the
+#: isolation fixture (autouse fixtures included, as pytest resolves them).
+_FIXTURE_PROBE = """
+import json
+import os
+
+
+def pytest_collection_finish(session):
+    seen = {item.nodeid: "isolated_instance_roots" in item.fixturenames for item in session.items}
+    with open(os.environ["OS_ORGANISM_FIXTURE_REPORT"], "w", encoding="utf-8") as report:
+        json.dump(seen, report)
+"""
