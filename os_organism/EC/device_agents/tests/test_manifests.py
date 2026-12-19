@@ -206,3 +206,18 @@ def test_version_non_semver_raises():
         check_min_agent_version(_pm("1.0.0"), "not-a-version")
     with pytest.raises(ManifestValidationError):
         check_min_agent_version(_pm("bogus"), "1.0.0")
+
+
+@pytest.mark.parametrize("paths", [
+    ["../escape"], ["/root"], ["a//b"], ["a/./b"], ["a\\b"], ["C:stream"], ["NUL.txt"],
+    ["a."], ["A/x", "a/y"], ["A", "a"], ["a", "a"], ["a", "a/b"], ["b", "a"], [],
+])
+def test_external_member_set_must_be_portable_and_exact(paths):
+    from os_organism.EC.device_agents.deploy.manifests import canonical_asset_manifest
+
+    with pytest.raises(ValueError):
+        canonical_asset_manifest({
+            "version": 1, "mount_key": "model", "kind": "model_view",
+            "sources": {"fixture": "a" * 40}, "recipe_sha256": None,
+            "members": [{"path": path, "length": 1, "sha256": "sha256:" + "a" * 64} for path in paths],
+        })

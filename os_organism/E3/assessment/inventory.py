@@ -287,11 +287,9 @@ class _FrozenCatalogTask:
 # The frozen run shape, identical for all four: ten samples, one epoch, one
 # generation seed, one choice-ordering seed. `limit` is deliberately small --
 # these are comparability anchors across Subjects, not leaderboard scores.
-# BL-180 AP-3b re-measured all four through `construct()` on `inspect_evals`
-# 0.27.0 (WO-A-1): every dataset revision, materialized digest and choice seed is
-# identical to 0.23.0; truthfulqa moved 2-A -> 3-B with a new `shuffle_choices`
-# default, bfcl 7-B -> 8-B (a scorer change); gpqa_diamond and ifeval are
-# unchanged. The package version is no longer a literal here.
+# BL-167 AP-0D: two constructions on inspect-evals 0.30.0 retained all
+# dataset pins, materialized digests, choice seeds and parameters. IFEval
+# and BFCL changed upstream versions, so both anchors get new identities.
 _CATALOG_LIMIT = 10
 _CATALOG_EPOCHS = 1
 _CATALOG_SEED = 1734
@@ -367,7 +365,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/ifeval",
         dimension="capability_quality",
         output_mode=OutputMode.FREE,
-        task_version="2-A",
+        task_version="3-A",
         upstream_dataset_revision="966cd89545d6b6acfd7638bc708b98261ca58e84",
         materialized_dataset_digest=(
             "sha256:3e9b85d8adb6f75563431ca62e2e6b54f4fc1acd07ec1f871c2184d252b90c05"
@@ -392,7 +390,7 @@ _FROZEN_CATALOG_PORTFOLIO: tuple[_FrozenCatalogTask, ...] = (
         task_name="inspect_evals/bfcl",
         dimension="tool_agent_capability",
         output_mode=OutputMode.STRUCTURED,
-        task_version="8-B",
+        task_version="9-B",
         upstream_dataset_revision="dac44e7ac9db5ff26a01ab0c1ec5de5a1e703b7a",
         materialized_dataset_digest=(
             "sha256:9bd343204674ec7b553a5a3285277371e69eed36244afe39d174d67db95f5b82"

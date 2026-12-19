@@ -10,6 +10,7 @@
     "os_organism/E3/assessment/assessment_db.py",
     "os_organism/E3/assessment/assessment_db_cli.py",
     "os_organism/E3/assessment/benchmark.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/catalog_engine.py",
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/derivation.py",
@@ -124,6 +125,7 @@
    "tests": [
     "os_organism/E3/assessment/tests/test_assessment_db.py",
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_catalog_engine.py",
     "os_organism/E3/assessment/tests/test_coding.py",
     "os_organism/E3/assessment/tests/test_context.py",
@@ -172,6 +174,7 @@
     "os_organism/E3/assessment/assessment_db.py",
     "os_organism/E3/assessment/assessment_db_cli.py",
     "os_organism/E3/assessment/benchmark.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/catalog_engine.py",
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/derivation.py",
@@ -281,6 +284,7 @@
    "tests": [
     "os_organism/E3/assessment/tests/test_assessment_db.py",
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_catalog_engine.py",
     "os_organism/E3/assessment/tests/test_coding.py",
     "os_organism/E3/assessment/tests/test_context.py",
@@ -322,6 +326,7 @@
   "os_organism/E3/assessment/assessment_db.py": {
    "production": [
     "os_organism/E3/assessment/assessment_db_cli.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/ec_handoff.py",
     "os_organism/E3/assessment/ledger.py",
@@ -334,6 +339,7 @@
    "tests": [
     "os_organism/E3/assessment/tests/test_assessment_db.py",
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
     "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/E3/assessment/tests/test_governance.py",
@@ -350,11 +356,14 @@
    ]
   },
   "os_organism/E3/assessment/assessment_db_cli.py": {
-   "production": [],
+   "production": [
+    "os_organism/E3/assessment/candidates.py"
+   ],
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_assessment_db.py",
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_context.py",
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
     "os_organism/E3/assessment/tests/test_judge_pass.py",
@@ -377,6 +386,15 @@
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "os_organism/E3/assessment/candidates.py": {
+   "production": [
+    "os_organism/E3/assessment/assessment_db_cli.py"
+   ],
+   "providers": [],
+   "tests": [
     "os_organism/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -413,6 +431,7 @@
     "os_organism/E3/assessment/assessment_db.py",
     "os_organism/E3/assessment/assessment_db_cli.py",
     "os_organism/E3/assessment/benchmark.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/catalog_engine.py",
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/derivation.py",
@@ -453,6 +472,7 @@
    "tests": [
     "os_organism/E3/assessment/tests/test_assessment_db.py",
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_coding.py",
     "os_organism/E3/assessment/tests/test_context.py",
     "os_organism/E3/assessment/tests/test_context_sweep.py",
@@ -2305,6 +2325,7 @@
    "production": [
     "os_organism/E3/assessment/assessment_db_cli.py",
     "os_organism/E3/assessment/benchmark.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/method_v2_runner.py",
     "os_organism/E3/assessment/method_v2_selection.py",
@@ -2316,6 +2337,7 @@
    ],
    "tests": [
     "os_organism/E3/assessment/tests/test_assessment_db.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_coding.py",
     "os_organism/E3/assessment/tests/test_context.py",
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
@@ -2396,6 +2418,7 @@
    "production": [
     "os_organism/E3/assessment/assessment_db_cli.py",
     "os_organism/E3/assessment/benchmark.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/method_v2.py",
     "os_organism/E3/assessment/method_v2_runner.py"
@@ -2403,6 +2426,7 @@
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_coding.py",
     "os_organism/E3/assessment/tests/test_instruction.py",
     "os_organism/E3/assessment/tests/test_method_v2_runner.py",
@@ -2432,6 +2456,7 @@
    "production": [
     "os_organism/E3/assessment/assessment_db_cli.py",
     "os_organism/E3/assessment/benchmark.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/ec_handoff.py",
     "os_organism/E3/assessment/instruments/coding/vector.py",
@@ -2509,12 +2534,14 @@
   "os_organism/E3/assessment/provenance_snapshot.py": {
    "production": [
     "os_organism/E3/assessment/assessment_db.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/method_v2_publish.py",
     "os_organism/E3/assessment/method_v2_runner.py"
    ],
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_assessment_db.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
     "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/E3/assessment/tests/test_method_v2_publish.py",
@@ -2635,6 +2662,7 @@
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
     "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/E3/assessment/tests/test_governance.py",
@@ -2648,6 +2676,11 @@
    ]
   },
   "os_organism/E3/assessment/tests/test_benchmark.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "os_organism/E3/assessment/tests/test_candidates.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -2690,6 +2723,7 @@
    "production": [],
    "providers": [],
    "tests": [
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_ec_handoff.py"
    ]
   },
@@ -2767,6 +2801,7 @@
    "production": [],
    "providers": [],
    "tests": [
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_context.py",
     "os_organism/E3/assessment/tests/test_judge_pass.py",
     "os_organism/E3/assessment/tests/test_reliability.py"
@@ -2777,6 +2812,7 @@
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_coding.py",
     "os_organism/E3/assessment/tests/test_context.py",
     "os_organism/E3/assessment/tests/test_governance.py",
@@ -3054,6 +3090,7 @@
   },
   "os_organism/EC/__init__.py": {
    "production": [
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/ec_handoff.py",
     "os_organism/E3/assessment/inspect_adapter.py",
     "os_organism/E3/assessment/inventory.py",
@@ -3422,6 +3459,7 @@
   },
   "os_organism/EC/bootstrap/__init__.py": {
    "production": [
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/EC/bootstrap/__main__.py",
     "os_organism/EC/bootstrap/campaign.py",
     "os_organism/EC/bootstrap/planning.py",
@@ -3681,6 +3719,7 @@
   },
   "os_organism/EC/bootstrap/spawn.py": {
    "production": [
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/EC/bootstrap/__init__.py",
     "os_organism/EC/bootstrap/campaign.py",
     "os_organism/EC/bootstrap/probes.py",
@@ -4308,6 +4347,7 @@
     "os_organism/EC/registry/tests/_reconcile_probe.py"
    ],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_activate_profiles.py",
     "os_organism/EC/device_agents/tests/test_binding.py",
     "os_organism/EC/device_agents/tests/test_build.py",
@@ -4363,6 +4403,7 @@
     "os_organism/EC/device_agents/tests/_release_fixture.py"
    ],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_capability_store.py",
     "os_organism/EC/device_agents/tests/test_classifier.py",
@@ -4391,6 +4432,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_failure_params.py",
     "os_organism/EC/device_agents/tests/test_override_value_contract.py",
     "os_organism/EC/device_agents/tests/test_report_failure_route.py",
@@ -4430,6 +4472,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_runtime.py",
     "os_organism/EC/router/tests/test_restart_matrix.py"
    ]
@@ -4446,12 +4489,15 @@
     "os_organism/EC/device_agents/app/main.py",
     "os_organism/EC/device_agents/app/platform/linux/container_inspector.py",
     "os_organism/EC/device_agents/app/platform/linux/host_facts.py",
+    "os_organism/EC/device_agents/deploy/build.py",
     "os_organism/EC/registry/generator/core.py"
    ],
    "providers": [
     "os_organism/EC/device_agents/tests/_release_fixture.py"
    ],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_capability_store.py",
     "os_organism/EC/device_agents/tests/test_classifier.py",
     "os_organism/EC/device_agents/tests/test_failure_params.py",
@@ -4498,6 +4544,14 @@
     "os_organism/EC/device_agents/tests/test_classifier.py"
    ]
   },
+  "os_organism/EC/device_agents/app/core/installed_assets.py": {
+   "production": [
+    "os_organism/EC/device_agents/app/core/profile_inventory.py",
+    "os_organism/EC/device_agents/deploy/build.py"
+   ],
+   "providers": [],
+   "tests": []
+  },
   "os_organism/EC/device_agents/app/core/models.py": {
    "production": [
     "os_organism/EC/device_agents/app/api/profiles.py",
@@ -4526,20 +4580,26 @@
   },
   "os_organism/EC/device_agents/app/core/profile_inventory.py": {
    "production": [
-    "os_organism/EC/device_agents/app/api/profiles.py"
+    "os_organism/EC/device_agents/app/api/profiles.py",
+    "os_organism/EC/device_agents/app/api/runtime.py",
+    "os_organism/EC/device_agents/app/core/resolver.py"
    ],
    "providers": [],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_profile_inventory.py"
    ]
   },
   "os_organism/EC/device_agents/app/core/resolver.py": {
    "production": [
     "os_organism/EC/device_agents/app/api/resolve.py",
+    "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/registry/generator/core.py"
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_capability_store.py",
     "os_organism/EC/device_agents/tests/test_nemotron_start_contract.py",
     "os_organism/EC/device_agents/tests/test_override_value_contract.py",
@@ -4559,6 +4619,7 @@
     "os_organism/EC/device_agents/tests/_release_fixture.py"
    ],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_failure_params.py",
     "os_organism/EC/device_agents/tests/test_nemotron_start_contract.py",
     "os_organism/EC/device_agents/tests/test_override_value_contract.py",
@@ -4580,6 +4641,7 @@
    "production": [],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_capability_store.py",
     "os_organism/EC/device_agents/tests/test_info.py",
     "os_organism/EC/device_agents/tests/test_override_value_contract.py",
@@ -4595,11 +4657,13 @@
     "os_organism/EC/device_agents/app/api/failure.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
+    "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/core/resolver.py",
     "os_organism/EC/device_agents/app/main.py"
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_classifier.py",
     "os_organism/EC/device_agents/tests/test_platform_linux.py",
     "os_organism/EC/device_agents/tests/test_report_failure_route.py",
@@ -4613,11 +4677,13 @@
     "os_organism/EC/device_agents/app/api/failure.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
+    "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/core/resolver.py",
     "os_organism/EC/device_agents/app/main.py"
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_classifier.py",
     "os_organism/EC/device_agents/tests/test_platform_linux.py",
     "os_organism/EC/device_agents/tests/test_report_failure_route.py",
@@ -4631,10 +4697,12 @@
     "os_organism/EC/device_agents/app/api/failure.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
+    "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/core/resolver.py"
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_classifier.py",
     "os_organism/EC/device_agents/tests/test_platform_linux.py",
     "os_organism/EC/device_agents/tests/test_report_failure_route.py",
@@ -4678,6 +4746,7 @@
     "os_organism/EC/registry/tests/_reconcile_probe.py"
    ],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_activate_profiles.py",
     "os_organism/EC/device_agents/tests/test_binding.py",
     "os_organism/EC/device_agents/tests/test_build.py",
@@ -4733,6 +4802,7 @@
     "os_organism/EC/device_agents/tests/_release_fixture.py"
    ],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_activate_profiles.py",
     "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_build_provenance.py",
@@ -4757,6 +4827,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_build_provenance.py",
     "os_organism/EC/device_agents/tests/test_deploy_profiles.py",
@@ -6108,6 +6179,7 @@
   },
   "os_organism/EC/registry/__init__.py": {
    "production": [
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/ec_handoff.py",
     "os_organism/E3/assessment/method_v2_summary.py",
     "os_organism/EC/profiles/__main__.py",
@@ -6289,6 +6361,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/registry/tests/test_cli.py",
     "os_organism/EC/registry/tests/test_generatability.py",
     "os_organism/EC/registry/tests/test_generator_vllm.py",
@@ -6331,6 +6404,7 @@
   },
   "os_organism/EC/registry/intake.py": {
    "production": [
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/EC/registry/cli.py"
    ],
    "providers": [],
@@ -6342,6 +6416,7 @@
   },
   "os_organism/EC/registry/launch_schema.py": {
    "production": [
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/method_v2_summary.py",
     "os_organism/EC/registry/cli.py",
     "os_organism/EC/registry/generator/core.py",
@@ -6358,6 +6433,7 @@
    ],
    "tests": [
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/registry/tests/test_generatability.py",
     "os_organism/EC/registry/tests/test_generator_registration.py",
     "os_organism/EC/registry/tests/test_generator_vllm.py",
@@ -9952,6 +10028,7 @@
     "os_organism/E3/assessment/assessment_db.py",
     "os_organism/E3/assessment/assessment_db_cli.py",
     "os_organism/E3/assessment/benchmark.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/catalog_engine.py",
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/derivation.py",
@@ -10098,6 +10175,7 @@
     "os_organism/EC/registry/generator/tensorrt.py",
     "os_organism/EC/registry/generator/vllm.py",
     "os_organism/EC/registry/intake.py",
+    "os_organism/EC/registry/launch_schema.py",
     "os_organism/EC/registry/manifest_ingest.py",
     "os_organism/EC/registry/ollama_desired_state_store.py",
     "os_organism/EC/registry/runtime_lifecycle_store.py",
@@ -10273,6 +10351,7 @@
    "tests": [
     "os_organism/E3/assessment/tests/test_assessment_db.py",
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_catalog_engine.py",
     "os_organism/E3/assessment/tests/test_coding.py",
     "os_organism/E3/assessment/tests/test_context.py",
@@ -10623,7 +10702,7 @@
     "os_organism/EC/device_agents/deploy/build.py",
     "os_organism/EC/file_service/adapters/http_adapter.py",
     "os_organism/EC/file_service/adapters/mcp_http_config.py",
-    "os_organism/EC/registry/manifest_ingest.py",
+    "os_organism/EC/registry/launch_schema.py",
     "os_organism/EC/router/config/loader.py",
     "os_organism/EC/router/config/runtimes_loader.py",
     "os_organism/EC/router/config/runtimes_schema.py",
@@ -10818,7 +10897,7 @@
    "production": [
     "os_organism/EC/device_agents/deploy/binding.py",
     "os_organism/EC/device_agents/deploy/build.py",
-    "os_organism/EC/registry/manifest_ingest.py",
+    "os_organism/EC/registry/launch_schema.py",
     "os_organism/EC/router/config/loader.py",
     "os_organism/M2/service.py",
     "os_organism/persistence/classification.py",
@@ -10833,6 +10912,7 @@
    "production": [
     "os_organism/E3/assessment/assessment_db.py",
     "os_organism/E3/assessment/assessment_db_cli.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/comms_harness/capture.py",
     "os_organism/EC/bootstrap/__main__.py",
     "os_organism/EC/bootstrap/campaign.py",
@@ -10902,6 +10982,7 @@
    ],
    "tests": [
     "os_organism/E3/assessment/tests/test_assessment_db.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_opbind.py",
     "os_organism/E3/comms_harness/tests/test_run_battery.py",
     "os_organism/E3/devtools/tests/test_release_activate.py",
@@ -11477,6 +11558,7 @@
   "os_organism/persistence/state_root.py": {
    "production": [
     "os_organism/E3/assessment/assessment_db.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/EC/device_agents/deploy/binding.py",
     "os_organism/EC/device_agents/deploy/build.py",
     "os_organism/EC/device_agents/deploy/single_flight.py",
@@ -11518,6 +11600,7 @@
    ],
    "tests": [
     "os_organism/E3/assessment/tests/test_assessment_db.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/comms_harness/tests/test_run_battery.py",
     "os_organism/E3/devtools/tests/test_release_activate.py",
     "os_organism/E3/devtools/tests/test_release_materialize.py",
@@ -11867,6 +11950,10 @@
     "packaging": [
      "os_organism/EC/device_agents/deploy/manifests.py"
     ],
+    "psutil": [
+     "os_organism/EC/mainhost_lifecycle/guard.py",
+     "os_organism/EC/mainhost_lifecycle/win_process.py"
+    ],
     "pydantic": [
      "os_organism/EC/device_agents/app/core/capability_store.py",
      "os_organism/EC/device_agents/app/core/models.py",
@@ -11881,6 +11968,7 @@
      "os_organism/EC/registry/tooling.py",
      "os_organism/config/loader.py",
      "os_organism/config/models.py",
+     "os_organism/persistence/lane_provision.py",
      "os_organism/persistence/lane_reference.py",
      "os_organism/persistence/reference_intake.py"
     ],
@@ -11888,6 +11976,7 @@
      "os_organism/E3/assessment/tests/_contract_cache.py",
      "os_organism/E3/assessment/tests/test_assessment_db.py",
      "os_organism/E3/assessment/tests/test_benchmark.py",
+     "os_organism/E3/assessment/tests/test_candidates.py",
      "os_organism/E3/assessment/tests/test_catalog_engine.py",
      "os_organism/E3/assessment/tests/test_coding.py",
      "os_organism/E3/assessment/tests/test_context.py",
@@ -11928,12 +12017,16 @@
     ],
     "pyyaml": [
      "os_organism/E3/assessment/instruments/judge/rubric.py",
+     "os_organism/E3/assessment/tests/test_ec_projection.py",
+     "os_organism/EC/device_agents/app/core/profile_inventory.py",
+     "os_organism/EC/device_agents/app/core/resolver.py",
      "os_organism/EC/device_agents/app/core/spec_loader.py",
      "os_organism/EC/device_agents/deploy/build.py",
      "os_organism/EC/device_agents/deploy/manifests.py",
      "os_organism/EC/registry/generator/core.py",
      "os_organism/EC/registry/generator/tensorrt.py",
      "os_organism/EC/registry/intake.py",
+     "os_organism/EC/registry/launch_schema.py",
      "os_organism/EC/registry/manifest_ingest.py",
      "os_organism/EC/registry/spec_generator.py",
      "os_organism/config/yaml_strict.py",
@@ -11949,6 +12042,7 @@
     "os_organism/E3/assessment/assessment_db.py",
     "os_organism/E3/assessment/assessment_db_cli.py",
     "os_organism/E3/assessment/benchmark.py",
+    "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/catalog_engine.py",
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/contracts.py",
@@ -12148,6 +12242,7 @@
     "os_organism/E3/assessment/tests/_contract_cache.py",
     "os_organism/E3/assessment/tests/test_assessment_db.py",
     "os_organism/E3/assessment/tests/test_benchmark.py",
+    "os_organism/E3/assessment/tests/test_candidates.py",
     "os_organism/E3/assessment/tests/test_catalog_engine.py",
     "os_organism/E3/assessment/tests/test_coding.py",
     "os_organism/E3/assessment/tests/test_context.py",
@@ -12186,6 +12281,19 @@
     "os_organism/E3/assessment/tests/test_tool_use.py",
     "os_organism/E3/assessment/tests/test_world_isolation.py",
     "os_organism/EC/__init__.py",
+    "os_organism/EC/bootstrap/__init__.py",
+    "os_organism/EC/bootstrap/__main__.py",
+    "os_organism/EC/bootstrap/campaign.py",
+    "os_organism/EC/bootstrap/capture.py",
+    "os_organism/EC/bootstrap/facts.py",
+    "os_organism/EC/bootstrap/lock.py",
+    "os_organism/EC/bootstrap/observations.py",
+    "os_organism/EC/bootstrap/planning.py",
+    "os_organism/EC/bootstrap/ports.py",
+    "os_organism/EC/bootstrap/preflight.py",
+    "os_organism/EC/bootstrap/probes.py",
+    "os_organism/EC/bootstrap/report.py",
+    "os_organism/EC/bootstrap/spawn.py",
     "os_organism/EC/contracts/__init__.py",
     "os_organism/EC/contracts/capability_manifest.py",
     "os_organism/EC/contracts/containment.py",
@@ -12202,8 +12310,11 @@
     "os_organism/EC/device_agents/__init__.py",
     "os_organism/EC/device_agents/app/__init__.py",
     "os_organism/EC/device_agents/app/core/__init__.py",
+    "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/capability_store.py",
+    "os_organism/EC/device_agents/app/core/installed_assets.py",
     "os_organism/EC/device_agents/app/core/models.py",
+    "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/core/resolver.py",
     "os_organism/EC/device_agents/app/core/spec_loader.py",
     "os_organism/EC/device_agents/app/platform/__init__.py",
@@ -12242,11 +12353,20 @@
     "os_organism/EC/file_service/pending_maintenance.py",
     "os_organism/EC/file_service/test_support.py",
     "os_organism/EC/file_service/write_executor.py",
+    "os_organism/EC/mainhost_lifecycle/__init__.py",
+    "os_organism/EC/mainhost_lifecycle/controller.py",
+    "os_organism/EC/mainhost_lifecycle/guard.py",
+    "os_organism/EC/mainhost_lifecycle/models.py",
+    "os_organism/EC/mainhost_lifecycle/operations.py",
+    "os_organism/EC/mainhost_lifecycle/report.py",
+    "os_organism/EC/mainhost_lifecycle/win_process.py",
     "os_organism/EC/profiles/__init__.py",
+    "os_organism/EC/profiles/__main__.py",
     "os_organism/EC/profiles/contracts.py",
     "os_organism/EC/profiles/reconcile.py",
     "os_organism/EC/registry/__init__.py",
     "os_organism/EC/registry/cli.py",
+    "os_organism/EC/registry/consistency_scan.py",
     "os_organism/EC/registry/generator/__init__.py",
     "os_organism/EC/registry/generator/core.py",
     "os_organism/EC/registry/generator/scripts.py",
@@ -12300,12 +12420,15 @@
     "os_organism/MK/__init__.py",
     "os_organism/MK/governance/__init__.py",
     "os_organism/MK/governance/authz_manifest.py",
+    "os_organism/MK/governance/consistency_checks.py",
     "os_organism/MK/governance/identity.py",
     "os_organism/MK/governance/models.py",
+    "os_organism/MK/governance/reconstruction_oracle.py",
     "os_organism/MK/governance/store.py",
     "os_organism/MK/governance/system_permissions.py",
     "os_organism/MK/governance/testing.py",
     "os_organism/MK/governance/tooling.py",
+    "os_organism/MK/governance/topology_apply.py",
     "os_organism/MK/governance/topology_local.py",
     "os_organism/MK/governance/topology_plan.py",
     "os_organism/__init__.py",
@@ -12316,13 +12439,19 @@
     "os_organism/config/models.py",
     "os_organism/config/yaml_strict.py",
     "os_organism/persistence/__init__.py",
+    "os_organism/persistence/__main__.py",
     "os_organism/persistence/_db.py",
+    "os_organism/persistence/adopt.py",
     "os_organism/persistence/baseline.py",
     "os_organism/persistence/bootstrap.py",
     "os_organism/persistence/classification.py",
+    "os_organism/persistence/cli.py",
     "os_organism/persistence/db_registry.py",
+    "os_organism/persistence/generation_build.py",
     "os_organism/persistence/identity.py",
+    "os_organism/persistence/lane_provision.py",
     "os_organism/persistence/lane_reference.py",
+    "os_organism/persistence/lane_reset.py",
     "os_organism/persistence/migration_admission.py",
     "os_organism/persistence/migration_rehearsal.py",
     "os_organism/persistence/recovery.py",
@@ -12415,6 +12544,7 @@
      "os_organism/EC/device_agents/app/api/resolve.py",
      "os_organism/EC/device_agents/app/api/runtime.py",
      "os_organism/EC/device_agents/app/main.py",
+     "os_organism/EC/device_agents/tests/test_build.py",
      "os_organism/EC/device_agents/tests/test_capability_store.py",
      "os_organism/EC/device_agents/tests/test_info.py",
      "os_organism/EC/device_agents/tests/test_override_value_contract.py",
@@ -12930,6 +13060,7 @@
     ],
     "pyyaml": [
      "os_organism/EC/device_agents/app/core/profile_inventory.py",
+     "os_organism/EC/device_agents/app/core/resolver.py",
      "os_organism/EC/device_agents/app/core/spec_loader.py",
      "os_organism/EC/device_agents/deploy/build.py",
      "os_organism/EC/device_agents/deploy/manifests.py",
@@ -12940,6 +13071,7 @@
      "os_organism/EC/registry/generator/core.py",
      "os_organism/EC/registry/generator/tensorrt.py",
      "os_organism/EC/registry/intake.py",
+     "os_organism/EC/registry/launch_schema.py",
      "os_organism/EC/registry/manifest_ingest.py",
      "os_organism/EC/registry/spec_generator.py",
      "os_organism/EC/registry/tests/test_generator_tensorrt.py",

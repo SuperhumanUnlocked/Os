@@ -172,7 +172,9 @@ PLACEMENT_DISPLAY_SUFFIX = "display_name_suffix"
 #: resolves the digest; the tag names the release the operator verified it
 #: against, see Assessment FACT_SHEET §8d "Release-tail truth check").
 PLACEMENT_IMAGE_TAG = "image_tag"
-PLACEMENT_INPUT_KEYS = PLACEMENT_KEYS | {PLACEMENT_CONTAINER, PLACEMENT_DISPLAY_SUFFIX, PLACEMENT_IMAGE_TAG}
+PLACEMENT_INPUT_KEYS = PLACEMENT_KEYS | {
+    PLACEMENT_CONTAINER, PLACEMENT_DISPLAY_SUFFIX, PLACEMENT_IMAGE_TAG, "mount_sources",
+}
 #: docker's tag grammar (distribution/reference): `[\w][\w.-]{0,127}`.
 _IMAGE_TAG = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$")
 _DIGEST_ONLY_IMAGE = re.compile(r"^(?P<repo>[^@\s]+)@(?P<digest>sha256:[0-9a-f]{64})$")
@@ -297,7 +299,7 @@ def _launch(subject: dict, columns: dict, refusals: list) -> dict:
     restated = []
     for key, value in sorted(subject["effective_launch_parameters"].items()):
         field = f"effective_launch_parameters.{key}"
-        if key in _PLACEMENT_KEYS:
+        if key in _PLACEMENT_KEYS or key in {"composition", "container"}:
             continue
         if key in (context_key, budget_key):
             targets = _CONTEXT_COLUMNS if key == context_key else _KV_BUDGET_COLUMNS
@@ -391,6 +393,25 @@ def _placement(placement: Any, refusals: list) -> tuple[dict, dict | None]:
     return columns, (_plain(container) if container is not None else None)
 
 
+def _composed_container(launch: dict, placement: Mapping[str, Any], existing: dict | None) -> dict:
+    """Resolve only the host side of qualified read-only destinations."""
+    if existing is not None:
+        raise ValueError("placement cannot substitute the qualified container")
+    qualified = launch.get("container")
+    if not isinstance(qualified, dict) or not isinstance(qualified.get("mounts"), dict):
+        raise ValueError("composition requires a qualified container with mounts")
+    mounts = qualified["mounts"]
+    sources = placement.get("mount_sources")
+    if not isinstance(sources, Mapping) or sources.keys() != mounts.keys():
+        raise ValueError("placement.mount_sources must resolve exactly the qualified mount keys")
+    if any(not isinstance(target, str) or target.count(":") != 1 or not target.endswith(":ro")
+           for target in mounts.values()):
+        raise ValueError("qualified mounts must state only the container destination and :ro")
+    if any(not isinstance(path, str) or ":" in path for path in sources.values()):
+        raise ValueError("placement mount sources must be absolute host paths")
+    return {**qualified, "mounts": {key: f"{sources[key]}:{target}" for key, target in mounts.items()}}
+
+
 def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], *,
                       role_qualification: str | None = None,
                       role_suitability_class: str | None = None) -> dict[str, Any]:
@@ -402,6 +423,16 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
     `role_suitability_class` is checked, never projected (see
     `QUALIFICATION_COLUMNS`).
     """
+    if not isinstance(subject, AssessmentSubject):
+        raise ContractError("project_ec_intake requires an AssessmentSubject")
+    return project_launch(subject, subject.container_identity, placement,
+                          role_qualification=role_qualification, role_suitability_class=role_suitability_class)
+
+
+def project_launch(value: AssessmentSubject | dict, image: str, placement: Mapping[str, Any], *,
+                   role_qualification: str | None = None,
+                   role_suitability_class: str | None = None) -> dict[str, Any]:
+    """Shared mapping. An intended image is never written into a Subject."""
     from os_organism.EC.registry.launch_schema import (
         CANONICAL_QUANTIZATIONS,
         PARSER_TOKENS,
@@ -411,15 +442,18 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
 
     from .assessment_db import ROLE_QUALIFICATION, ROLE_SUITABILITY_CLASSES
 
-    if not isinstance(subject, AssessmentSubject):
-        raise ContractError("project_ec_intake requires an AssessmentSubject")
-    value = _plain(subject.to_dict())
+    if isinstance(value, AssessmentSubject):
+        if image != value.container_identity:
+            raise ContractError("a Subject fixes its own image")
+        value = _plain(value.to_dict())
+    elif role_qualification is not None or role_suitability_class is not None:
+        raise ContractError("an intention cannot carry a qualification")
     refusals: list[ProjectionRefusal] = []
     columns: dict[str, Any] = {
         "runtime_profile_id": value["runtime_profile_id"], "device": value["device"],
         "model_id": value["model_artifact"], "model_revision": value["model_revision"],
         "runtime": value["runtime"], "runtime_version": value["runtime_version"],
-        "container_image": value["container_identity"],
+        "container_image": image,
     }
     quantization = value["quantization"]
     if quantization is not None and quantization not in CANONICAL_QUANTIZATIONS:
@@ -431,13 +465,23 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
     for field in ("tool_parser", "reasoning_parser"):
         columns[field] = _parser(value[field], field=field, tokens=PARSER_TOKENS, refusals=refusals)
     runtime_flags = _launch(value, columns, refusals)
+    launch = value["effective_launch_parameters"]
     _sampling(value, columns, refusals)
     placed, container = _placement(placement, refusals)
     columns.update(placed)
+    try:
+        if "composition" in launch:
+            if not isinstance(placement, Mapping):
+                raise ValueError("composition requires placement")
+            container = _composed_container(launch, placement, container)
+        elif "container" in launch or (isinstance(placement, Mapping) and "mount_sources" in placement):
+            raise ValueError("qualified container and mount sources require composition")
+    except ValueError as error:
+        refusals.append(ProjectionRefusal("placement", RefusalCause.INVALID_PLACEMENT, str(error)))
     image_tag = placement.get(PLACEMENT_IMAGE_TAG) if isinstance(placement, Mapping) else None
     if image_tag is not None:
         try:
-            columns["container_image"] = compose_tagged_image(value["container_identity"], image_tag)
+            columns["container_image"] = compose_tagged_image(image, image_tag)
         except ContractError as error:
             refusals.append(ProjectionRefusal(f"placement.{PLACEMENT_IMAGE_TAG}",
                                               RefusalCause.IMAGE_TAG_NOT_COMPOSABLE, str(error)))
@@ -465,8 +509,9 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
                                           f"{violation.code}: {violation.detail}"))
     payload = {key: item for key, item in columns.items() if item is not None}
     typed = dict(payload)
-    cli_flags = {key: section for key, section in (("runtime", runtime_flags), ("container", container))
-                 if section}
+    cli_flags = {key: section for key, section in (("runtime", runtime_flags), ("container", container)) if section}
+    if "composition" in launch:
+        cli_flags["composition"] = launch["composition"]
     if cli_flags:
         payload["cli_flags"] = cli_flags
         typed["cli_flags"] = json.dumps(cli_flags, sort_keys=True)
@@ -483,6 +528,12 @@ def project_ec_intake(subject: AssessmentSubject, placement: Mapping[str, Any], 
 def intake_payload_bytes(payload: Mapping[str, Any]) -> bytes:
     """The canonical bytes of a projected payload: same input, same bytes."""
     return canonical_json(payload)
+
+
+def read_ec_cli_flags(value: Any) -> dict[str, Any]:
+    from os_organism.EC.registry.launch_schema import parse_cli_flags
+
+    return parse_cli_flags(value) if isinstance(value, str) else dict(value or {})
 
 
 def ec_profile_revision(row: Mapping[str, Any]) -> str:

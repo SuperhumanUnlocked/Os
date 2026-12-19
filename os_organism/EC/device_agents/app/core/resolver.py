@@ -29,9 +29,18 @@ Phase: "2.9.6.4"
 
 import logging
 import math
-from typing import List
+import secrets
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List, Literal
 
+import yaml
+
+from ..platform.linux import container_inspector as linux
 from ..platform.linux.container_inspector import DockerInspector
+from . import profile_inventory as inventory
+from . import spec_loader
 from .capability_store import CapabilityStore
 from .models import (
     EffectiveLaunch,
@@ -102,8 +111,6 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     Returns:
         ResolveResponse with validated, warnings, errors, effective_launch
     """
-    warnings: List[Warning] = []
-    
     # === Step 1: Load spec ===
     try:
         spec = load_spec(request.profile_id)
@@ -118,6 +125,12 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
             errors=[Error(code="SPEC_INVALID", message=str(e))]
         )
     
+    return _resolve_spec(request, spec, inspect_runtime=True)
+
+
+def _resolve_spec(request: ResolveRequest, spec: dict, *, inspect_runtime: bool) -> ResolveResponse:
+    """Share deterministic derivation without probing Docker for an internal intent."""
+    warnings: List[Warning] = []
     profile = spec["profile"]
     defaults = spec["defaults"]
     qualified = spec["qualified"]
@@ -366,7 +379,7 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     _digest = None
     _store = None
     image_tag = profile.get("image")
-    if image_tag:
+    if inspect_runtime and image_tag:
         try:
             _inspector = DockerInspector()
             _digest = _inspector.image_identity(image_tag)
@@ -459,3 +472,217 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
         effective_launch=effective_launch,
         ui_schema=ui_schema
     )
+
+
+@dataclass(frozen=True)
+class Intent:
+    namespace: Literal["productive", "trial"]
+    profile: str
+    revision: str
+    bundle: str
+    script: str
+    argv: tuple[str, ...]
+    session: str | None = None
+    budget: float | None = None
+
+
+@dataclass(frozen=True)
+class Launch:
+    device: str
+    root: Path
+    intent: Intent
+    image: str
+    script_bytes: bytes
+    config_bytes: bytes | None
+    challenge: str
+
+
+@dataclass(frozen=True)
+class Protection:
+    launch: Launch
+    verified_image: str
+    assets: Literal["verified", "inapplicable"]
+    resources: Literal["verified", "inapplicable"]
+
+
+def _authorize(launch: Launch) -> Launch | None:
+    """Independent exact approval, including Device, roots and launch identity."""
+    return None
+
+
+def _protect(launch: Launch):
+    """Must hold image, applicable asset and resource guarantees through use."""
+    raise PermissionError("no physical protection provider")
+
+
+def _run(launch: Launch):
+    raise PermissionError("no Heavy runner")
+
+
+def _check_command(intent, spec, script):
+    if _numeric_value_error("kv_cache_budget", intent.budget if intent.budget is not None
+                            else spec["defaults"]["kv_cache_budget"]):
+        raise ValueError("invalid Heavy budget")
+    overrides = {} if intent.budget is None else {"kv_cache_budget": intent.budget}
+    request = ResolveRequest(profile_id=intent.profile, overrides=overrides)
+    result = _resolve_spec(request, spec, inspect_runtime=False)
+    if not result.validated:
+        raise ValueError("invalid Heavy launch")
+    command = result.effective_launch.exec
+    if command.script_name != script or intent.script != script or tuple(command.argv) != intent.argv:
+        raise ValueError("stale Heavy command")
+    return result.effective_launch.preview.effective
+
+
+def _derive(slot, intent, challenge):
+    spec, image, script, body, config = slot._launch_material(intent, _check_command)
+    return Launch(slot.device, slot.root, intent, image, body, config, challenge)
+
+
+def _admit(slot, check, verify):
+    """Both namespaces must retain exclusion and revalidate after the survey."""
+    slot._require_free(check)
+    verify()
+    check()
+
+
+def start_heavy(slot, intent: "Intent | _Script"):
+    """Revalidate under Device exclusion before each dispatch."""
+    if slot is None:
+        return _installed(intent)
+    if slot.root == inventory._AGENT / "config" / "heavy":
+        if (type(intent) is not Intent or intent.namespace != "productive" or intent.session is not None
+                or slot.device != "local" or slot._roots[1:] != (inventory._AGENT / "releases", inventory._PROFILES)):
+            raise PermissionError("foreign installed start")
+        path = inventory._PROFILES / "releases" / inventory._hex(intent.bundle) / "scripts" / intent.script
+        return _installed(_Script(path, intent.argv, 120), expected=intent)
+    with slot._exclusive() as check:
+        try:
+            (slot.root / ".writer").lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise PermissionError("stranded Trial writer")
+        launch = _derive(slot, intent, secrets.token_hex(32))
+        approval = _authorize(launch)
+        if type(approval) is not Launch or approval != launch:
+            raise PermissionError("Heavy authority refused")
+        with _protect(launch) as proof:
+            if (type(proof) is not Protection or proof.launch != launch
+                    or proof.verified_image != launch.image
+                    or proof.assets not in ("verified", "inapplicable")
+                    or proof.resources not in ("verified", "inapplicable")):
+                raise PermissionError("unverified Heavy launch")
+            def verify():
+                if _derive(slot, intent, launch.challenge) != launch:
+                    raise PermissionError("Heavy launch changed during observation")
+
+            _admit(slot, check, verify)
+            return _run(launch)
+
+
+@dataclass(frozen=True)
+class _Script:
+    path: Path
+    argv: tuple[str, ...]
+    timeout: int
+
+
+def execute_installed(command, *, capture_output, text, timeout):
+    if not capture_output or not text or timeout != 120:
+        raise ValueError("invalid process contract")
+    try:
+        return start_heavy(None, _Script(Path(command[0]), tuple(command[1:]), timeout))
+    except (KeyError, TypeError, AttributeError, UnicodeError, yaml.YAMLError, SpecParseError, TimeoutError):
+        raise PermissionError("unavailable deployment evidence") from None
+
+
+_PROCESS = subprocess.run
+
+
+def _dispatch(request, name, check, **binding):
+    cmd = linux.mediated_command(request.path, request.argv, name, **binding)
+    check()
+    # Linux flock follows the open file description. Close only our copies
+    # on unwind. Bash and its Docker child retain both through their last exit.
+    return _PROCESS(cmd, capture_output=True, text=True, timeout=request.timeout, pass_fds=check.pass_fds)
+
+
+def _state(slot):
+    names = {p.name for p in slot.root.iterdir()}
+    if ".writer" in names:
+        raise PermissionError("unresolved Device state")
+    if "candidate_current" in names:
+        return slot.summary()
+    if names - {".guard"}:
+        raise PermissionError("incomplete Trial state")
+    return None
+
+
+def _owned_container(name, profile, *, exited_only=False):
+    # A profile can outlive several revisions and images. Bind one incarnation
+    # before dispatch and never resolve the name again to choose another target.
+    try:
+        cid = linux.named_container(name)
+        if cid is not None:
+            linux.verify_owned(cid, name, profile, exited_only=exited_only)
+        return cid
+    except (ValueError, OSError, subprocess.SubprocessError):
+        raise inventory.HeavyRefusal("Heavy ownership unverified") from None
+
+
+def _stop(request, name, profile, check):
+    cid = _owned_container(name, profile)
+    if cid is None:
+        return subprocess.CompletedProcess(request.argv, 0, f"Stopping {name}...\nStopped {name}\n", "")
+    result = _dispatch(request, name, check, owned=cid)
+    if result.returncode == 0 and not linux.removal_confirmed(cid, name):
+        raise inventory.HeavyRefusal("Heavy removal unverified")
+    return result
+
+
+def _installed(request, *, expected=None):
+    if type(request) is not _Script or request.timeout != 120:
+        raise PermissionError("invalid installed command")
+    with inventory._deployment() as (slot, release, check):
+        root, entries, files, _ = release
+        script, argv = request.path.name, request.argv
+        if request.path.parts != (root / "scripts" / script).parts:
+            raise PermissionError("foreign script")
+        stopping = script.endswith("_stop.sh")
+        entry, = (e for e in entries if (
+            e["stop_script"] == script and argv == (e["start_script"].removesuffix("_start.sh"),)
+            if stopping else e["start_script"] == script))
+        spec = spec_loader._validate_spec(yaml.safe_load(files[entry["spec"]]), entry["profile_id"])
+        name = spec["qualified"]["container_name"]
+        state = _state(slot)
+        intent = Intent("productive", entry["profile_id"], spec["metadata"]["profile_revision"],
+                        root.name, script, argv, budget=None if stopping or not argv else float(argv[0]))
+        if expected is not None:
+            if (stopping or expected.profile != intent.profile or expected.revision != intent.revision
+                    or expected.bundle != intent.bundle or expected.script != script):
+                raise PermissionError("stale productive intent")
+            _check_command(expected, spec, script)
+        if stopping:
+            return _stop(request, name, intent.profile, check)
+        reference = spec["profile"]["image"]
+        effective = _check_command(intent, spec, script)
+        image, digests = linux.local_image(reference)
+        store = CapabilityStore()
+        for digest in {image, *(d.split("@")[-1] for d in digests)}:
+            if store.check_before_launch(profile=intent.profile, runtime_digest=digest,
+                                         model=spec["profile"]["model"], effective_params=effective).blocked:
+                raise PermissionError("known runtime failure")
+
+        def verify():
+            if _state(slot) != state or linux.local_image(reference) != (image, digests):
+                raise PermissionError("productive protection changed")
+
+        _admit(slot, check, verify)
+        previous = _owned_container(name, intent.profile, exited_only=True)
+        if previous is not None:
+            check()
+            linux.remove_exited(previous, name)
+            _admit(slot, check, verify)
+        result = _dispatch(request, name, check, reference=reference, pinned=image)
+        return result

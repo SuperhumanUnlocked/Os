@@ -50,6 +50,7 @@ from pathlib import Path
 import httpx2
 from fastapi import APIRouter, HTTPException
 
+from ..core import profile_inventory, resolver
 from ..core.models import (
     ContainerStatusResponse,
     ExecScriptRequest,
@@ -72,14 +73,8 @@ OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
 EXEC_SCRIPT_TIMEOUT_SEC = 120
 
-# Injectable process runner — the SAME seam shape the docker probe uses
-# (platform/linux/container_inspector.py: `runner=subprocess.run`), placed on the
-# module instead of on the handler because a FastAPI handler cannot carry an
-# extra default argument: it would be parsed as a request parameter. Production
-# keeps `subprocess.run`; the route resolves this name at call time, so a test
-# displaces the one OS touchpoint and runs the whole route — script resolution,
-# argv construction, response mapping — on any platform.
-SCRIPT_RUNNER = subprocess.run
+# Transport seam. Production always admits the installed command first.
+SCRIPT_RUNNER = resolver.execute_installed
 
 
 def _captured_text(output) -> str:
@@ -125,7 +120,8 @@ async def exec_script(request: ExecScriptRequest) -> ExecScriptResponse:
     if not script_path.exists():
         raise HTTPException(status_code=404, detail=f"Script not found: {request.script}")
 
-    logger.info(f"exec-script: {request.script} {request.argv}")
+    if script_path.name != request.script:
+        raise HTTPException(status_code=400, detail="Script alias refused")
 
     # IC-4: subprocess in asyncio.to_thread, shell=False, args as array
     try:
@@ -144,6 +140,15 @@ async def exec_script(request: ExecScriptRequest) -> ExecScriptResponse:
             stderr=_captured_text(e.stderr),
             timed_out=True,
         )
+    except (PermissionError, ValueError, FileExistsError, FileNotFoundError) as exc:
+        if type(exc) is profile_inventory.HeavyRefusal:
+            detail = str(exc)
+        elif isinstance(exc, FileExistsError):
+            detail = "Device busy"
+        else:
+            detail = "Productive binding refused"
+        logger.warning("exec-script refused: %s", detail)
+        raise HTTPException(status_code=409, detail=detail) from None
 
     return ExecScriptResponse(
         returncode=result.returncode,

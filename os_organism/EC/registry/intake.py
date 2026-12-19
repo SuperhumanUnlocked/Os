@@ -55,6 +55,9 @@ from os_organism.EC.registry.launch_schema import (
     INTAKE_WRITABLE_COLUMNS,
     container_name_collisions,
     intake_writable,
+    load_launch_json,
+    load_launch_yaml,
+    validate_composition_update,
     validate_launch_fields,
 )
 from os_organism.EC.registry.models import RuntimeInstance
@@ -147,9 +150,9 @@ def load_intake_file(path: Path) -> dict[str, Any]:
 
     try:
         if path.suffix.lower() == ".json":
-            parsed = json.loads(text)
+            parsed = load_launch_json(text)
         else:
-            parsed = yaml.safe_load(text)
+            parsed = load_launch_yaml(text)
     except (ValueError, yaml.YAMLError) as error:
         raise IntakeFileError(f"{path} is not parseable: {error}") from None
 
@@ -320,6 +323,10 @@ def plan_update(
         for column in IDENTITY_COLUMNS
         if column in payload and payload[column] != getattr(existing, column)
     ]
+    try:
+        validate_composition_update(existing, payload)
+    except (ValueError, TypeError) as error:
+        identity.append(IntakeRefusal("cli_flags", "COMPOSITION_UPDATE_REFUSED", str(error)))
     merged = {
         **{column: getattr(existing, column) for column in sorted(INTAKE_WRITABLE_COLUMNS)},
         **payload,
@@ -371,9 +378,11 @@ def _decide(
     normalised, shape_refusals = _serialize_json_columns(row)
     refusals.extend(shape_refusals)
 
+    invalid_shapes = {refusal.field for refusal in shape_refusals}
     refusals.extend(
         IntakeRefusal(violation.field, violation.code, violation.detail)
         for violation in validate_launch_fields(normalised)
+        if violation.field not in invalid_shapes
     )
 
     missing_identity = _check_required_keys(normalised)
@@ -389,7 +398,10 @@ def _decide(
         **fixed,
     })
 
+    invalid_launch_flags = any(item.field == "cli_flags" for item in refusals)
     for refusal in check_generatable(candidate):
+        if refusal.code == "CLI_FLAGS_SHAPE" and invalid_launch_flags:
+            continue
         if refusal.missing_fields:
             # One refusal per field, not one naming all of them: the
             # operator fixes them field by field and the report is read

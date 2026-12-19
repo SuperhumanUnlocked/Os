@@ -43,7 +43,11 @@ import yaml
 # uses and that ``FIELD_UNITS`` is keyed by. Two traversals would be two
 # chances for "cli_flags.runtime.max_batch_size" to mean something
 # slightly different depending on who asked.
-from os_organism.EC.registry.launch_schema import resolve_field
+from os_organism.EC.registry.launch_schema import (
+    CliFlagsShapeError,
+    composition_for_row,
+    resolve_field,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -290,7 +294,14 @@ def _evaluate(row: Any) -> tuple[list[ProfileRefusal], list[GeneratedFile]]:
         return mismatched, []
 
     try:
+        composition_for_row(row)
         emitted = emitter.emit(row)
+    except CliFlagsShapeError as error:
+        return [ProfileRefusal(
+            runtime_profile_id=row.runtime_profile_id,
+            code="CLI_FLAGS_SHAPE",
+            detail=str(error),
+        )], []
     except GenerationError as error:
         return [ProfileRefusal(
             runtime_profile_id=row.runtime_profile_id,
@@ -339,12 +350,36 @@ def check_generatable(row: Any) -> list[ProfileRefusal]:
     return refusals
 
 
+def _asset_files(expected: set[tuple[str, str, str]], inputs: tuple[str, ...]) -> list[GeneratedFile]:
+    from os_organism.EC.device_agents.deploy.manifests import canonical_asset_manifest
+    from os_organism.EC.registry.launch_schema import load_launch_json
+
+    pending = expected.copy()
+    files = []
+    for raw in inputs:
+        try:
+            manifest = load_launch_json(raw)
+            digest, content = canonical_asset_manifest(manifest)
+        except (ValueError, RecursionError) as exc:
+            raise GenerationError(f"invalid asset manifest: {exc}") from exc
+        binding = manifest["mount_key"], manifest["kind"], digest
+        if binding not in pending:
+            raise GenerationError(f"unexpected or changed asset manifest: {binding}")
+        pending.remove(binding)
+        files.append(GeneratedFile(path=f"asset-{digest[7:]}.json", content=content, executable=False))
+    if pending:
+        raise GenerationError(f"missing asset manifests: {sorted(pending)}")
+    return files
+
+
 def generate_client_release(
     rows: list[Any],
     out_dir: Path,
     *,
     client_id: str = "",
     dry_run: bool = False,
+    local_composition: bool = False,
+    asset_manifests: tuple[str, ...] = (),
 ) -> ReleaseResult:
     """Generate Specs and lifecycle scripts for ``rows`` into ``out_dir``.
 
@@ -366,6 +401,7 @@ def generate_client_release(
     files: list[GeneratedFile] = []
     generated: list[str] = []
     families: set[str] = set()
+    expected = set()
 
     for row in sorted(rows, key=lambda r: r.runtime_profile_id):
         refusals, emitted = _evaluate(row)
@@ -373,6 +409,16 @@ def generate_client_release(
             result.refusals.extend(refusals)
             continue
 
+        composition = composition_for_row(row)
+        if composition is not None and not local_composition:
+            result.refusals.append(ProfileRefusal(
+                runtime_profile_id=row.runtime_profile_id,
+                code="COMPOSITION_REQUIRES_DEVICE_ADMISSION",
+                detail="composed artifacts are available only for local inspection",
+            ))
+            continue
+        if composition is not None:
+            expected.update((a["mount_key"], a["kind"], a["manifest_sha256"]) for a in composition["assets"])
         files.extend(emitted)
         generated.append(row.runtime_profile_id)
         families.add(row.runtime)
@@ -383,6 +429,32 @@ def generate_client_release(
     # Family-level artefacts (one stop script per family actually generated).
     for runtime in sorted(families):
         files.extend(_EMITTERS[runtime].family_files())
+
+    files.extend(_asset_files(expected, asset_manifests))
+    if expected:
+        from os_organism.EC.device_agents.app.core.spec_loader import (
+            SpecParseError,
+            _validate_spec,
+        )
+
+        for item in files:
+            if item.path.endswith(".yaml") and not item.path.endswith(NON_SPEC_YAML_SUFFIXES):
+                spec = yaml.safe_load(item.content)
+                try:
+                    _validate_spec(spec, spec["profile"]["id"])
+                except SpecParseError as exc:
+                    raise GenerationError(str(exc)) from exc
+        if result.refusals:
+            raise GenerationError("cannot preview a partially refused release")
+        if out_dir.exists() and (not out_dir.is_dir() or any(out_dir.iterdir())):
+            raise GenerationError("composed preview requires an empty output directory")
+        # The existing deployment classifier refuses unknown files. Keep the
+        # complete local preview out of both agent and profiles-only bundles.
+        files.append(GeneratedFile(
+            path="COMPOSITION_PREVIEW.txt",
+            content="Local inspection only. Device admission and protected assets are pending.\n",
+            executable=False,
+        ))
 
     # Collision guard, across the complete set including family artefacts.
     seen: dict[str, str] = {}

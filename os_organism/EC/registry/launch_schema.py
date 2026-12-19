@@ -28,10 +28,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
+
+import yaml
+
+from os_organism.config.yaml_strict import strict_safe_load
 
 # ======================================================================
 # Reading a launch fact off a candidate row
@@ -424,7 +429,7 @@ def profile_revision(instance: Any) -> str:
 # one docker keeps is an ordering accident, not a decision.
 #
 # Empty namespaces are omitted; a profile with neither is `{}`.
-CLI_FLAGS_NAMESPACES: frozenset[str] = frozenset({"runtime", "container"})
+CLI_FLAGS_NAMESPACES: frozenset[str] = frozenset({"runtime", "container", "composition"})
 CLI_FLAGS_CONTAINER_KEYS: frozenset[str] = frozenset({"env", "env_names", "mounts"})
 
 # Environment variable names whose VALUE would be a secret. Only names are
@@ -460,11 +465,252 @@ def is_secret_name(name: str) -> bool:
     return bool(segments & SECRET_NAME_MARKERS)
 
 
+def load_launch_yaml(text: str) -> Any:
+    """Use explicit launch facts. YAML aliases can hide conflicting declarations."""
+    if any(isinstance(token, yaml.tokens.AnchorToken | yaml.tokens.AliasToken) for token in yaml.scan(text)):
+        raise yaml.YAMLError("anchors and aliases are unsupported in launch files")
+    return strict_safe_load(text)
+
+
+def load_launch_json(value: str) -> Any:
+    """Decode launch input without silently overriding duplicate facts."""
+    def unique(pairs):
+        result = {}
+        for key, item in pairs:
+            if key in result:
+                raise CliFlagsShapeError("duplicate JSON key")
+            result[key] = item
+        return result
+
+    def reject_constant(_):
+        raise CliFlagsShapeError("non-finite JSON number")
+
+    return json.loads(value, object_pairs_hook=unique, parse_constant=reject_constant)
+
+
+def _closed(value: Any, keys: set[str], field: str) -> None:
+    if not isinstance(value, dict) or set(value) != keys:
+        raise CliFlagsShapeError(f"{field} requires exactly {sorted(keys)}")
+
+
+def _absolute_bind_path(path: Any) -> bool:
+    return (
+        isinstance(path, str) and re.fullmatch(r"/[A-Za-z0-9._+/-]+", path) is not None
+        and all(part not in {"", ".", ".."} for part in path[1:].split("/"))
+    )
+
+
+def _resource_policy(policy: Any) -> None:
+    _closed(policy, {"version", "memory"}, "resource_policy")
+    if type(policy["version"]) is not int or policy["version"] != 1:
+        raise CliFlagsShapeError("unsupported resource policy version")
+    memory = policy["memory"]
+    if memory is None:
+        return
+    _closed(memory, {
+        "auto_reserve_gib", "auto_kv_target_gib", "fixed_estimate_mib", "min_kv_mib",
+        "cgroup_slack_gib", "cgroup_host_reserve_gib", "admission_extra_gib", "watchdog",
+        "context_tokens", "max_sequences",
+    }, "resource_policy.memory")
+    watchdog = memory["watchdog"]
+    _closed(watchdog, {
+        "poll_seconds", "grace_seconds", "consecutive_samples",
+        "available_floor_gib", "free_floor_gib", "free_available_ceiling_gib",
+    }, "resource_policy.memory.watchdog")
+    for key, number in {**memory, **watchdog}.items():
+        if key != "watchdog" and (type(number) is not int or not 0 < number <= (1048576 if key.endswith(("_mib", "_tokens")) else 65536)):
+            raise CliFlagsShapeError(f"resource_policy.{key} must be a bounded positive integer")
+    if not (
+        memory["auto_reserve_gib"] >= memory["cgroup_host_reserve_gib"]
+        and 1024 * memory["auto_kv_target_gib"] >= memory["min_kv_mib"]
+        and watchdog["free_floor_gib"] < watchdog["available_floor_gib"] < watchdog["free_available_ceiling_gib"]
+    ):
+        raise CliFlagsShapeError("resource thresholds conflict")
+
+
+def _validate_composition(value: Any, container: dict, runtime: dict) -> None:
+    _closed(value, {"version", "invocation", "assets", "resource_policy"}, "composition")
+    if type(value["version"]) is not int or value["version"] != 1:
+        raise CliFlagsShapeError("unsupported composition version")
+    invocation = value["invocation"]
+    _closed(invocation, {"mode", "serve_locator", "revision_flag"}, "composition.invocation")
+    mode, locator, revision = (invocation[key] for key in ("mode", "serve_locator", "revision_flag"))
+    if mode not in ("image_entrypoint", "explicit_serve"):
+        raise CliFlagsShapeError("unsupported invocation mode")
+    if locator is None and revision != "include":
+        raise CliFlagsShapeError("upstream invocation requires revision applicability")
+    if locator is not None and (not _absolute_bind_path(locator) or revision != "omit"):
+        raise CliFlagsShapeError("local serve locator requires a safe absolute path and omitted revision flag")
+    mounts = container.get("mounts") or {}
+    targets = {}
+    for key, spec in mounts.items():
+        parts = spec.split(":")
+        if len(parts) != 3 or parts[2] != "ro" or not all(_absolute_bind_path(x) for x in parts[:2]):
+            raise CliFlagsShapeError("composed mounts require safe absolute host and target paths and :ro")
+        target = parts[1]
+        if any(target == old or target.startswith(old + "/") or old.startswith(target + "/") for old in targets.values()):
+            raise CliFlagsShapeError("composed mount destinations overlap")
+        targets[key] = target
+
+    assets = value["assets"]
+    if not isinstance(assets, list) or not assets:
+        raise CliFlagsShapeError("composition.assets requires mount references")
+    seen = set()
+    model_target = None
+    for asset in assets:
+        _closed(asset, {"mount_key", "kind", "manifest_sha256"}, "composition asset")
+        key, kind, digest = asset["mount_key"], asset["kind"], asset["manifest_sha256"]
+        if not isinstance(key, str) or key not in targets or key in seen:
+            raise CliFlagsShapeError("asset mount key is unknown or repeated")
+        if kind not in ("model_view", "ple", "overlay", "mtp", "config", "cache"):
+            raise CliFlagsShapeError("unknown asset kind")
+        if not isinstance(digest, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+            raise CliFlagsShapeError("invalid asset manifest SHA256")
+        if kind == "model_view":
+            if model_target is not None:
+                raise CliFlagsShapeError("multiple model_view mounts")
+            model_target = targets[key]
+        seen.add(key)
+    if model_target != locator or seen != set(mounts):
+        raise CliFlagsShapeError("all mounts must be manifest-bound and locator must match model_view")
+    runtime_fields = {
+        "distributed_executor_backend", "max_num_seqs", "max_num_batched_tokens",
+        "mamba_ssm_cache_dtype", "load_format", "safetensors_load_strategy",
+        "enable_chunked_prefill", "speculative_config", "enable_auto_tool_choice",
+        "compilation_config", "default_chat_template_kwargs", "generation_config",
+        "language_model_only",
+    }
+    for key, item in runtime.items():
+        if key not in runtime_fields:
+            raise CliFlagsShapeError("unsupported or independently owned composed runtime flag")
+        if item is None or item is False or (type(item) is float and not math.isfinite(item)):
+            raise CliFlagsShapeError("unsupported composed runtime flag value")
+        if isinstance(item, str) and (not item or any(ord(c) < 32 for c in item)):
+            raise CliFlagsShapeError("unsupported composed runtime flag string")
+        if key in {"speculative_config", "compilation_config", "default_chat_template_kwargs"}:
+            try:
+                structured = load_launch_json(item)
+            except (TypeError, ValueError):
+                raise CliFlagsShapeError(f"{key} requires a JSON object argument") from None
+            if not isinstance(structured, dict) or not structured:
+                raise CliFlagsShapeError(f"{key} requires a non-empty JSON object argument")
+        elif key in {"max_num_seqs", "max_num_batched_tokens"}:
+            if type(item) is not int or item < 1:
+                raise CliFlagsShapeError(f"{key} requires a positive integer")
+        elif key in {"enable_auto_tool_choice", "enable_chunked_prefill", "language_model_only"}:
+            if item is not True:
+                raise CliFlagsShapeError(f"{key} must be true when stated")
+        elif not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]+", item):
+            raise CliFlagsShapeError(f"{key} requires a single token")
+    _resource_policy(value["resource_policy"])
+
+
+def composed_memory_plan(policy: dict, *, total_mib: int, available_mib: int,
+                         explicit_gmu_millis: int | None) -> dict:
+    """Evaluate the stated plan against supplied facts, without reading the host."""
+    _resource_policy(policy)
+    memory = policy["memory"]
+    if memory is None:
+        raise CliFlagsShapeError("no composed memory policy")
+    if any(type(n) is not int or n <= 0 for n in (total_mib, available_mib)) or available_mib > total_mib:
+        raise CliFlagsShapeError("invalid host memory facts")
+    fixed = memory["fixed_estimate_mib"]
+    auto_ceiling = total_mib - 1024 * memory["auto_reserve_gib"]
+    auto_target = fixed + max(memory["min_kv_mib"], 1024 * memory["auto_kv_target_gib"])
+    if explicit_gmu_millis is None:
+        gmu = 1000 * min(auto_target, auto_ceiling) // total_mib
+    else:
+        if type(explicit_gmu_millis) is not int or not 0 < explicit_gmu_millis <= 1000:
+            raise CliFlagsShapeError("invalid explicit GMU")
+        gmu = explicit_gmu_millis
+    budget = total_mib * gmu // 1000
+    if budget - fixed < memory["min_kv_mib"]:
+        raise CliFlagsShapeError("insufficient KV budget")
+    cap_gib = budget // 1024 + memory["cgroup_slack_gib"]
+    if cap_gib > total_mib // 1024 - memory["cgroup_host_reserve_gib"]:
+        raise CliFlagsShapeError("cgroup cap exceeds host ceiling")
+    if available_mib < 1024 * (cap_gib + memory["admission_extra_gib"]):
+        raise CliFlagsShapeError("insufficient available memory for admission")
+    cap = cap_gib * (1 << 30)
+    return {
+        "gmu_millis": gmu, "estimated_kv_mib": budget - fixed,
+        "explicit_reserve_warning": explicit_gmu_millis is not None and budget > auto_ceiling,
+        "memory_bytes": cap, "memory_swap_bytes": cap, "watchdog": dict(memory["watchdog"]),
+    }
+
+
+def composition_for_row(row: Any) -> dict | None:
+    """Recheck coherence with the whole row before writing or rendering."""
+    get = row.get if isinstance(row, Mapping) else lambda key: getattr(row, key, None)
+    raw = get("cli_flags")
+    if raw is None:
+        return None
+    flags = parse_cli_flags(raw)
+    if "composition" not in flags:
+        return None
+    _validate_flag_namespaces(flags)
+    return _bound_composition(get, flags)
+
+
+def _bound_composition(get, flags: dict) -> dict | None:
+    """Check row-level constraints after namespace validation."""
+    composition = flags.get("composition")
+    if composition is not None:
+        if get("runtime") != "vllm":
+            raise CliFlagsShapeError("composition is supported only by vLLM")
+        image = get("container_image")
+        if not isinstance(image, str) or not re.fullmatch(r"[A-Za-z0-9._:/+-]+@sha256:[0-9a-f]{64}", image):
+            raise CliFlagsShapeError("composition requires an immutable repository image")
+        revision = get("model_revision")
+        if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision):
+            raise CliFlagsShapeError("composition requires an immutable upstream revision")
+        memory = composition["resource_policy"]["memory"]
+        if memory is not None and (
+            memory["context_tokens"] != get("context_ui_max")
+            or memory["max_sequences"] != flags.get("runtime", {}).get("max_num_seqs")
+        ):
+            raise CliFlagsShapeError("memory policy does not bind the context and sequence limits")
+    return composition
+
+
+def validate_composition_update(current: Any, fields: Mapping[str, Any]) -> None:
+    """Require a coherent full replacement or an explicit clear."""
+    prior_raw = getattr(current, "cli_flags", None)
+    if prior_raw is None:
+        return
+    next_raw = fields.get("cli_flags", prior_raw)
+    try:
+        prior = parse_cli_flags(prior_raw)
+    except CliFlagsShapeError:
+        if next_raw == prior_raw:
+            return  # The merged candidate reports the same invalid value.
+        raise
+    if "composition" not in prior or next_raw is None:
+        return  # An explicit null clears the whole column.
+    candidate = next_raw
+    if next_raw == prior_raw:
+        candidate = prior
+    elif isinstance(next_raw, str):
+        try:
+            candidate = parse_cli_flags(next_raw)
+        except CliFlagsShapeError:
+            return  # The merged candidate reports the invalid replacement.
+    if not isinstance(candidate, dict) or "composition" not in candidate:
+        raise CliFlagsShapeError("an update must preserve or replace composition, or explicitly clear cli_flags")
+    if candidate["composition"] != prior["composition"]:
+        return  # The complete replacement is validated by the row validator.
+    if candidate.get("container") != prior.get("container") or any(
+        key in fields and fields[key] != getattr(current, key, None)
+        for key in ("device", "runtime", "runtime_version", "model_id", "model_revision", "container_image")
+    ):
+        raise CliFlagsShapeError("changed asset or image binding requires a new composition")
+
+
 def validate_cli_flags(value: str | None) -> str | None:
-    """Validate a cli_flags JSON string against the two-namespace contract.
+    """Validate a cli_flags JSON string against the launch namespace contract.
 
     ``None`` passes through. Anything else must parse to a JSON object whose
-    keys are a subset of {runtime, container}; ``container`` may carry only
+    keys are a subset of {runtime, container, composition}; ``container`` may carry only
     ``env_names`` (a list of non-secret names, forwarded value-less),
     ``env`` (a mapping of non-secret NAME -> value, disjoint from
     ``env_names``) and ``mounts`` (a mapping of name -> "host:container[:ro]").
@@ -476,13 +722,24 @@ def validate_cli_flags(value: str | None) -> str | None:
     """
     if value is None:
         return None
+    _validate_flag_namespaces(parse_cli_flags(value))
+    return value
+
+
+def parse_cli_flags(value: str) -> dict:
+    """Read a stored launch object with named structural errors."""
     try:
-        parsed = json.loads(value)
+        parsed = load_launch_json(value)
+    except CliFlagsShapeError:
+        raise
     except (TypeError, ValueError):
         raise CliFlagsShapeError("must be parseable JSON") from None
     if not isinstance(parsed, dict):
         raise CliFlagsShapeError("must be a JSON object")
+    return parsed
 
+
+def _validate_flag_namespaces(parsed: dict) -> None:
     unknown = set(parsed) - CLI_FLAGS_NAMESPACES
     if unknown:
         raise CliFlagsShapeError(
@@ -541,8 +798,7 @@ def validate_cli_flags(value: str | None) -> str | None:
             if secrets:
                 raise CliFlagsShapeError(
                     f"container.env names a credential: {secrets}. A secret's "
-                    "value is never recorded; use container.env_names, which "
-                    "forwards the device's own value without storing it."
+                    "name and value are excluded from both env shapes."
                 )
             both = sorted(set(env) & set(env_names or []))
             if both:
@@ -558,7 +814,17 @@ def validate_cli_flags(value: str | None) -> str | None:
                 raise CliFlagsShapeError(
                     "container.mounts must map name -> 'host:container[:ro]'"
                 )
-    return value
+        if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) for name in [*(env_names or []), *(env or {})]):
+            raise CliFlagsShapeError("invalid container environment name")
+        if len(set(env_names or [])) != len(env_names or []):
+            raise CliFlagsShapeError("repeated container environment name")
+    if "composition" in parsed:
+        if any(key in parsed and parsed[key] is None for key in ("runtime", "container")):
+            raise CliFlagsShapeError("null launch namespaces must be omitted")
+        env = (container or {}).get("env") or {}
+        if any(ord(character) < 32 for item in env.values() for character in item):
+            raise CliFlagsShapeError("control character in composed environment")
+        _validate_composition(parsed["composition"], container or {}, runtime or {})
 
 
 # ======================================================================
@@ -756,16 +1022,7 @@ def _check_range(name: str, value: Any, spec: FieldUnit) -> list[FieldViolation]
 
 
 def _check_json(name: str, value: str, spec: FieldUnit) -> list[FieldViolation]:
-    """Outer shape only -- except cli_flags, which is delegated whole to
-    ``validate_cli_flags``: that function is the authority on the two
-    namespaces, and restating any part of it here would be a second
-    spelling of the same rule."""
-    if name == "cli_flags":
-        try:
-            validate_cli_flags(value)
-        except CliFlagsShapeError as error:
-            return [FieldViolation(name, "CLI_FLAGS_SHAPE", str(error))]
-        return []
+    """Check the outer shape of non-launch JSON fields."""
     try:
         parsed = json.loads(value)
     except ValueError:
@@ -894,11 +1151,23 @@ def validate_launch_fields(row: Any) -> list[FieldViolation]:
     rules.
     """
     violations: list[FieldViolation] = []
+    flag_fields: dict[str, Any] = {"cli_flags": None}
     for name in sorted(FIELD_UNITS):
-        value = resolve_field(row, name)
+        fields = flag_fields if name.startswith("cli_flags.") else row
+        value = resolve_field(fields, name)
         if value is None:
             continue
-        violations.extend(_check_value(name, value, FIELD_UNITS[name]))
+        if name == "cli_flags" and isinstance(value, str):
+            try:
+                flags = parse_cli_flags(value)
+                flag_fields["cli_flags"] = flags
+                _validate_flag_namespaces(flags)
+                get = row.get if isinstance(row, Mapping) else lambda key: getattr(row, key, None)
+                _bound_composition(get, flags)
+            except CliFlagsShapeError as error:
+                violations.append(FieldViolation(name, "CLI_FLAGS_SHAPE", str(error)))
+        else:
+            violations.extend(_check_value(name, value, FIELD_UNITS[name]))
 
     already_bad = {violation.field for violation in violations}
     for lower, upper in FIELD_ORDERING_RULES:
@@ -918,7 +1187,11 @@ def validate_launch_fields(row: Any) -> list[FieldViolation]:
                 lower, "ORDER_VIOLATION",
                 f"{lower}={low_value!r} exceeds {upper}={high_value!r}",
             ))
-    violations.extend(chat_template_violations(row))
+    violations.extend(chat_template_violations({
+        "chat_template": resolve_field(row, "chat_template"),
+        "container_image": resolve_field(row, "container_image"),
+        **flag_fields,
+    }))
     return violations
 
 

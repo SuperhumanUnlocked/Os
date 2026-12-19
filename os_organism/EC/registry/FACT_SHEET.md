@@ -166,7 +166,7 @@ Per-profile report: `profile_revision` before/after, columns written (`set`), so
 - **Emitter constants:** `constraints.kv_cache_budget.base_range.min = 0.5`, `step = 0.05`; ceiling = the row's `kv_cache_budget_ui_max`.
 - **vLLM quantization lookup:** `modelopt_nvfp4` → `--quantization modelopt`; `modelopt_fp4` → itself; `mxfp4`, `fp8_checkpoint`, `compressed_tensors_nvfp4`, `modelopt_mixed` → no flag.
 - **`cli_flags.runtime` rendering** (`scripts.runtime_flags`): sorted; vLLM kebab-case, TensorRT underscores; true boolean = bare flag, false boolean raises; other values one `shlex.quote`d word (JSON values such as `speculative_config` arrive as one argv element). `--trust-remote-code` / `--enable-auto-tool-choice` come from `cli_flags.runtime`, never a template; `HF_TOKEN` is family anatomy, forwarded by name.
-- **Secrets are sourced, never inlined:** scripts `.`-source `$HOME/.config/os_organism/secrets.env` (`scripts.SECRETS_ENV_PATH`) and forward secret variables by name. Env order: family names, then `env`, then `env_names`, first writer wins. Mounts deduplicate on the bind spec, not the key.
+- **Secrets are sourced, never inlined:** legacy scripts `.`-source `$HOME/.config/os_organism/secrets.env` (`scripts.SECRETS_ENV_PATH`) and forward secret variables by name. Env order: family names, then `env`, then `env_names`, first writer wins. Legacy mounts deduplicate by bind spec. Composed mounts require unique, manifest-bound destinations.
 - **Provenance:** every container gets `--label gepetto.profile_id` / `--label gepetto.profile_revision` and writes `/tmp/gepetto_run_<container>.json`; no `--rm`, so the container stays inspectable after exit.
 
 **TensorRT-LLM emitter:** artefacts per profile = Spec, `<container_name>.llmargs.yaml`, `<container_name>_start.sh`, plus family `trt_stop.sh`. Every profile gets a derived config and `--config`; `--revision` is the one revision flag. The three positionals are the Agent's runtime-overridable surface; no fact is written both on argv and in the config. Spec: `qualified.batch_size` replaces `qualified.kv_cache_dtype`; `exec_template.argv` = `['{kv_cache_budget}','{max_context}','{batch_size}']`. The config is mounted from `$(dirname "$0")`; the script aborts before `docker run` if it is missing.
@@ -241,10 +241,16 @@ Validated on every write path by `launch_schema.validate_cli_flags` (`CLI_FLAGS_
 |---|---|
 | `runtime` | evidenced launch scalars that reach the serve command line, under manifest key names |
 | `container.mounts` | `name -> "host:container[:ro]"` |
-| `container.env_names` | names only, emitted `--env NAME`; the value is a credential the device holds and the Registry never records |
+| `container.env_names` | names only, emitted `--env NAME`; only non-secret names are accepted and the Registry does not own the forwarded value |
 | `container.env` | `NAME -> value` (both `str`), emitted `--env NAME=value` (shell-quoted); non-secret values only (e.g. `TIKTOKEN_RS_CACHE_DIR`). A non-secret variable under `env_names` forwards nothing unless the device sets it |
 
 A name with a segment (split on `_`, case-insensitive) in `TOKEN|SECRET|KEY|PASSWORD|PASS|CREDENTIAL` is refused in either shape. `env` and `env_names` must be disjoint. Empty namespaces are omitted.
+
+Composition v1 is a closed optional namespace for vLLM. Invocation selects image-supplied serve or explicit serve, an optional local model locator, and revision applicability. A local locator must be the model-view mount target and omits the runtime revision flag. The row still carries the immutable upstream revision. Asset entries bind each read-only mount key to a kind and manifest SHA256. Env and mounts remain exclusively under container. Duplicate declarations and stale or lossy updates refuse. An omitted cli_flags column preserves the original bytes. An explicit null clears the full column. On composed profiles, launch manifest ingest may corroborate existing facts and cannot replace them.
+
+Resource policy v1 separately carries auto reserve and KV target, an estimated fixed budget and hard KV floor, a cgroup ceiling and slack, minimum available memory at admission, and watchdog thresholds. Explicit GMU over the auto reserve triggers a warning. Hard KV, cgroup and admission failures stay independent. Memory and swap caps are equal. The evaluator uses supplied facts and does not inspect the host. AP-3 does not grant capabilities or enforce a live watchdog.
+
+Local composed generation requires the explicit local-composition option, in dry-run and write modes. Both render the same bytes. Pass --asset-manifest once per distinct (mount_key, kind, manifest_sha256) binding and use an empty destination. The preview includes canonical expected JSON files named asset-<hex>.json. The deployment classifier independently refuses composition metadata, manifests and the marker, and the composed start script refuses before Docker. Normal release generation refuses those rows. A preview is not an Agent, asset or launch receipt.
 
 ### Lifecycle state machine
 

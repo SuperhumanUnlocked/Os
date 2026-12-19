@@ -46,8 +46,10 @@ from os_organism.EC.registry.launch_schema import (
     GENERATOR_RELEVANT_PROFILE_FIELDS,
     CliFlagsShapeError,
     LaunchVocabularyError,
+    composition_for_row,
     container_name_collisions,
     validate_cli_flags,
+    validate_composition_update,
     validate_parser_token,
 )
 from os_organism.EC.registry.models import RuntimeInstance
@@ -493,7 +495,7 @@ class InstanceWriteModel(BaseModel):
     # JSON-string structural validators
     # ------------------------------------------------------------------
 
-    @field_validator("cli_flags", "quirks")
+    @field_validator("quirks")
     @classmethod
     def _check_json_object(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
@@ -526,12 +528,7 @@ class InstanceWriteModel(BaseModel):
     @field_validator("cli_flags")
     @classmethod
     def _check_cli_flags_shape(cls, v: Optional[str]) -> Optional[str]:
-        """cli_flags carries the two-namespace contract (launch_schema).
-
-        The generic JSON-object check above only proves it parses; without
-        this, a flat key from an older writer would still be accepted and
-        the runtime/container split would stop meaning anything.
-        """
+        """Validate the launch namespaces through their owner."""
         try:
             return validate_cli_flags(v)
         except CliFlagsShapeError as error:
@@ -588,6 +585,8 @@ class InstanceWriteModel(BaseModel):
                 f"worker_context_limit ({self.worker_context_limit}) must not exceed "
                 f"context_ui_max ({self.context_ui_max})."
             )
+        if self.cli_flags is not None and self.runtime is not None:
+            composition_for_row(self)
         return self
 
 
@@ -946,6 +945,7 @@ class RegistryTooling:
             return WriteResult(committed=False)
         merged = {**_instance_to_dict(current), **fields}
         InstanceWriteModel.model_validate(merged)
+        validate_composition_update(current, fields)
 
         # FK validation when client_id is being changed
         if "client_id" in fields:
