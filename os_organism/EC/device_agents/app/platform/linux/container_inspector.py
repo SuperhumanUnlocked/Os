@@ -785,15 +785,15 @@ def removal_confirmed(identity, name):
     return identity not in _workloads(states) and named_container(name) is None
 
 
-def verify_owned(identity, name, image, profile, revision, *, exited_only=False):
-    fmt = ('{{.Id}}|{{.Name}}|{{.Image}}|{{index .Config.Labels "gepetto.profile_id"}}|'
-           '{{index .Config.Labels "gepetto.profile_revision"}}|{{.HostConfig.RestartPolicy.Name}}|'
-           '{{.State.Status}}|{{.State.Running}}|{{.State.Restarting}}')
+def verify_owned(identity, name, profile, *, exited_only=False):
+    fmt = ('{{.Id}}|{{.Name}}|{{index .Config.Labels "gepetto.profile_id"}}|'
+           '{{.HostConfig.RestartPolicy.Name}}|{{.State.Status}}|{{.State.Running}}|'
+           '{{.State.Paused}}|{{.State.Restarting}}')
     result = _local("inspect", "--type", "container", "--format", fmt, identity)
-    prefix = f"{identity}|/{name}|{image}|{profile}|{revision}|no|"
-    allowed = ("exited|false|false",) if exited_only else (
-        "exited|false|false", "running|true|false", "paused|true|false",
-    )
+    prefix = f"{identity}|/{name}|{profile}|no|"
+    allowed = ("exited|false|false|false",)
+    if not exited_only:
+        allowed += ("running|true|false|false", "paused|true|true|false")
     if result not in {prefix + status + "\n" for status in allowed}:
         raise PermissionError("unproven container ownership")
 

@@ -619,12 +619,22 @@ def _state(slot):
     return None
 
 
-def _stop(request, name, intent, reference, check):
-    cid = linux.named_container(name)
+def _owned_container(name, profile, *, exited_only=False):
+    # A profile can outlive several revisions and images. Bind one incarnation
+    # before dispatch and never resolve the name again to choose another target.
+    try:
+        cid = linux.named_container(name)
+        if cid is not None:
+            linux.verify_owned(cid, name, profile, exited_only=exited_only)
+        return cid
+    except (ValueError, OSError, subprocess.SubprocessError):
+        raise inventory.HeavyRefusal("Heavy ownership unverified") from None
+
+
+def _stop(request, name, profile, check):
+    cid = _owned_container(name, profile)
     if cid is None:
         return subprocess.CompletedProcess(request.argv, 0, f"Stopping {name}...\nStopped {name}\n", "")
-    image, _ = linux.local_image(reference)
-    linux.verify_owned(cid, name, image, intent.profile, intent.revision)
     result = _dispatch(request, name, check, owned=cid)
     if result.returncode == 0 and not linux.removal_confirmed(cid, name):
         raise inventory.HeavyRefusal("Heavy removal unverified")
@@ -653,9 +663,9 @@ def _installed(request, *, expected=None):
                     or expected.bundle != intent.bundle or expected.script != script):
                 raise PermissionError("stale productive intent")
             _check_command(expected, spec, script)
-        reference = spec["profile"]["image"]
         if stopping:
-            return _stop(request, name, intent, reference, check)
+            return _stop(request, name, intent.profile, check)
+        reference = spec["profile"]["image"]
         effective = _check_command(intent, spec, script)
         image, digests = linux.local_image(reference)
         store = CapabilityStore()
@@ -669,9 +679,8 @@ def _installed(request, *, expected=None):
                 raise PermissionError("productive protection changed")
 
         _admit(slot, check, verify)
-        previous = linux.named_container(name)
+        previous = _owned_container(name, intent.profile, exited_only=True)
         if previous is not None:
-            linux.verify_owned(previous, name, image, intent.profile, intent.revision, exited_only=True)
             check()
             linux.remove_exited(previous, name)
             _admit(slot, check, verify)

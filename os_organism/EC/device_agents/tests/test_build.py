@@ -1637,7 +1637,7 @@ def productive_install(tmp_path, monkeypatch):
     image = "sha256:" + "c" * 64
     cid = "d" * 64
     calls = []
-    external = dict(cid="", models='{"models":[]}', timeout=False)
+    external = dict(cid="", models='{"models":[]}', timeout=False, removed=[], surveys=0)
 
     def probe(cmd, *, timeout):
         if cmd[0] == "systemctl":
@@ -1648,14 +1648,19 @@ def productive_install(tmp_path, monkeypatch):
         elif cmd[0] == "nvidia-smi":
             text = "pid\n"
         elif cmd[3] == "image":
+            if external.get("missing_image"):
+                return subprocess.CompletedProcess(cmd, 1, b"", b"image unavailable")
             ref = cmd[-1]
             text = external.get("image", image) + "|" + external.get("repo", ref if "@" in ref else "") + "\n"
         elif cmd[3] == "ps":
+            if ".Names" not in cmd[-1]:
+                external["surveys"] += 1
             value = external["name"] if ".Names" in cmd[-1] else external.get("status", "running")
             text = external["cid"] + "|" + value + "\n" if external["cid"] else ""
         elif cmd[3] == "rm":
             assert cmd[4:] == [cid] and external["status"] == "exited"
             text = cid + "\n"
+            external["removed"].append((cid, external["surveys"]))
             external.update(cid="", status="running")
         else:
             assert cmd[3] == "inspect"
@@ -1664,7 +1669,21 @@ def productive_install(tmp_path, monkeypatch):
             if "RestartPolicy" in cmd[-2] and "DeviceRequests" in cmd[-2]:
                 text = f"{cmd[-1]}|{status}|{running}|false|false|no|runc|false|exposed|labels++\n"
             else:
-                text = external.get("proof", "foreign") + f"|no|{status}|{running}|false\n"
+                assert cmd[-1] == external["cid"]
+                owner = external.get("owner", {})
+                fields = {
+                    "{{.Id}}": owner.get("id", ""),
+                    "{{.Name}}": "/" + owner.get("name", ""),
+                    "{{.Image}}": owner.get("image", ""),
+                    '{{index .Config.Labels "gepetto.profile_id"}}': owner.get("profile", ""),
+                    '{{index .Config.Labels "gepetto.profile_revision"}}': owner.get("revision", ""),
+                    "{{.HostConfig.RestartPolicy.Name}}": owner.get("policy", "no"),
+                    "{{.State.Status}}": status,
+                    "{{.State.Running}}": running,
+                    "{{.State.Paused}}": owner.get("paused", "false"),
+                    "{{.State.Restarting}}": "false",
+                }
+                text = "|".join(fields[key] for key in cmd[-2].split("|")) + "\n"
         return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
 
     def process(cmd, **kwargs):
@@ -1682,8 +1701,8 @@ def productive_install(tmp_path, monkeypatch):
             if external["timeout"]:
                 raise subprocess.TimeoutExpired(cmd, 120)
             external["cid"] = cid
-            external["proof"] = (f"{cid}|/{external['name']}|{image}|{external['profile']}|"
-                                 f"{external['revision']}")
+            external["owner"] = dict(id=cid, name=external["name"], profile=external["profile"],
+                                     image=image, revision=external["revision"])
         return subprocess.CompletedProcess(cmd, 0, "ok", "")
 
     monkeypatch.setattr(container_inspector, "_survey_run", probe)
@@ -1789,8 +1808,7 @@ def test_installed_reattach_replacement(productive_install, monkeypatch):
     start, stop = select(entries[0])
     # A BL-143 attach need not have originated from this Agent.
     cid = "d" * 64
-    external.update(cid=cid, proof=f"{cid}|/{external['name']}|sha256:{'c' * 64}|"
-                    f"{external['profile']}|{external['revision']}")
+    external.update(cid=cid, owner=dict(id=cid, name=external["name"], profile=external["profile"]))
     runner = hs._PROCESS
 
     def replaced(cmd, **kwargs):
@@ -1866,7 +1884,41 @@ def test_installed_image_binding(productive_install):
     assert not calls
 
 
-def test_installed_substitution(productive_install):
+@pytest.mark.parametrize(("revision_changed", "image_changed"), [(True, False), (False, True), (True, True)])
+def test_installed_stop_across_updates(productive_install, revision_changed, image_changed):
+    entries, select, post, _, external, calls = productive_install
+    start, stop = select(entries[0])
+    assert post(*start).json()["returncode"] == 0
+    if revision_changed:
+        external["owner"]["revision"] = "a" * 64
+    if image_changed:
+        external["owner"]["image"] = "sha256:" + "b" * 64
+    external["missing_image"] = revision_changed and image_changed
+    assert post(*stop).json()["returncode"] == 0
+    assert not external["cid"] and len(calls) == 2
+    if external["missing_image"]:
+        assert post(*start).status_code == 409
+        assert len(calls) == 2
+
+
+def test_installed_reclaim_after_update(productive_install):
+    entries, select, post, _, external, calls = productive_install
+    start, _ = select(entries[0])
+    assert post(*start).json()["returncode"] == 0
+    external["status"] = "exited"
+    external["owner"].update(image="sha256:" + "b" * 64, revision="a" * 64)
+    external["missing_image"] = True
+    assert post(*start).status_code == 409
+    assert not external["removed"]
+    external["missing_image"] = False
+    assert post(*start).json()["returncode"] == 0
+    (removed, before), = external["removed"]
+    # One absence check and a second pair of occupancy snapshots after removal.
+    assert removed == "d" * 64 and external["surveys"] >= before + 3
+    assert len(calls) == 2 and external["owner"]["revision"] == external["revision"]
+
+
+def test_installed_substitution(productive_install, caplog):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
     root = profile_inventory._PROFILES / "current"
@@ -1881,9 +1933,17 @@ def test_installed_substitution(productive_install):
     external["cid"] = "e" * 64
     assert post(*stop).status_code == 409
     external["cid"] = "d" * 64
-    external["proof"] = external["proof"].replace(external["revision"], "a" * 64)
-    assert post(*stop).status_code == 409
-    assert len(calls) == 1
+    original = external["owner"]
+    for fault in (dict(profile="private-foreign-profile"), dict(profile=""), dict(name="other"),
+                  dict(policy="always"), dict(paused="true")):
+        external["owner"] = {**original, **fault}
+        for command, status in ((stop, "running"), (start, "exited")):
+            external["status"] = status
+            response = post(*command)
+            assert response.status_code == 409
+            assert response.json() == {"detail": "Heavy ownership unverified"}
+    assert "Heavy ownership unverified" in caplog.text and "private-foreign-profile" not in caplog.text
+    assert len(calls) == 1 and not external["removed"]
 
 
 def test_installed_competing_calls_and_recovery(productive_install, monkeypatch):

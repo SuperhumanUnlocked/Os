@@ -712,7 +712,7 @@ def test_composed_provision_and_trial_use_same_launch(tmp_path, monkeypatch):
     root.mkdir()
     monkeypatch.setattr(pi, "_authorize_trial", lambda request: request)
     monkeypatch.setattr(pi, "_trial_occupancy", lambda request: (request, True, True))
-    monkeypatch.setattr(pi, "_observe_device", lambda q: pi._Occupancy(q, True, False, False, False, q.pending))
+    monkeypatch.setattr(pi, "_observe_device", lambda q: pi._Occupancy(q, True, False, False, False))
 
     def restart():
         return pi.TrialSlot("fixture", root, agent_root=stage, profiles_root=primitive / "profiles_root")
@@ -801,7 +801,7 @@ def refuse(reason, request=intent):
         assert reason in str(exc), (reason, str(exc))
     else:
         raise AssertionError("preview admitted")
-    assert not (root / ".pending").exists() and not observed, observed
+    assert not observed, observed
 
 refuse(expected)
 if expected == "preview refused":
