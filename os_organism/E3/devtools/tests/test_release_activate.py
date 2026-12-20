@@ -7185,14 +7185,14 @@ def test_case(builder, tmp_path):
 
 @pytest.mark.os_organism_proof("dev.release_tooling.oracle.integrity")
 class TestAmbientInstanceIsolation:
-    """AC8 (BL-206 AP-A5): a release test started from a shell whose
+    """A release test started from a shell whose
     instance/root variables point at an installation never hands them to the
     code it runs. Inherited, they bind every child -- the release tools, the
     migrations of a builder, the release's own Python -- to that
     installation's configuration and state instead of the scratch ProdRoot."""
 
     def test_the_name_list_holds_every_loader_location_and_its_legacy_spelling(self):
-        """The literal list (PL ruling E43) is what the isolation removes: a
+        """The literal list is what the isolation removes: a
         location the loader resolves but the list lacks would reach every child."""
         loader = {name for (_path, name), reason in DIRECT_ENV_REGISTRY.items()
                   if reason is EnvReason.SOURCE_OVERRIDE}
@@ -7251,7 +7251,7 @@ class TestAmbientInstanceIsolation:
     def test_every_release_test_carries_the_isolation_fixture(self, tmp_path):
         """A release test module that does not import `isolated_instance_roots`
         runs its builders and children with whatever the shell set: the autouse
-        fixture applies only where its name is imported (WO-206-A6, PM2). The
+        fixture applies only where its name is imported. The
         modules are the ones importing from `release_fixtures`; their tests are
         read from a real collection, so what is checked is what pytest runs."""
         here = Path(__file__).resolve().parent

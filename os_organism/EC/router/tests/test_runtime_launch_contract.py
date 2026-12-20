@@ -42,14 +42,13 @@ def test_runtime_specs_expose_exactly_one_heavy_parameter():
 
 
 # ---------------------------------------------------------------------------
-# BL-143 AP-3 WO-9b — the workbench renders control truth, never derives it
+# The workbench renders control truth, never derives it
 # ---------------------------------------------------------------------------
 #
 # These are static guards, like the one above: they read the shipped JS as
 # text. Node contract tests execute the served modules; these wiring guards
-# separately pin the relevant source boundaries. What they can do is
-# prevent the specific regressions AP-3 exists to remove from creeping back,
-# which is the property worth pinning.
+# separately pin the relevant source boundaries, so the regressions they name
+# cannot creep back.
 
 _STORE = "js/services/runtime-status-store.js"
 
@@ -81,16 +80,16 @@ def test_heavy_staleness_is_measured_on_the_heavy_lane_only():
 
 
 # ---------------------------------------------------------------------------
-# BL-143 AP-X WO-14a — smoke finding 3, pinned
+# A cached launch preview is renewed when the Agent returns
 # ---------------------------------------------------------------------------
 #
 # Same nature as the guards above: a static read of the shipped JS. It cannot
 # execute the workbench, so it cannot prove it behaves — what it pins is that
-# the regression the 2026-09-05 smoke found stays fixed.
+# the regression stays fixed.
 
 
 def test_preview_is_renewed_on_refresh_and_on_recovery():
-    """Finding 3: a preview cached while the Agent was down was never renewed,
+    """A preview cached while the Agent was down was never renewed,
     so Start kept refusing with "Device launch validation is unavailable" long
     after the Agent came back.
 

@@ -33,7 +33,7 @@ DISPOSITIONS = {"WIRING", "ORACLE", "KEEP", "NOT_MATERIAL"}
 
 # Terminal external ledger. No directory member or consumer-root trigger is added.
 CONSUMERS = {
-    "os_organism/EC/router/tests/test_runtime_launch_contract.py": ("WIRING", "Reads 3 served UI files as text (BL-206 AP-B4 retirement): config/runtime_specs.v0.json, js/views/runtime/runtime-view.js, js/services/runtime-status-store.js; exact file retained beside runtime and behavior Node oracles."),
+    "os_organism/EC/router/tests/test_runtime_launch_contract.py": ("WIRING", "Reads 3 served UI files as text: config/runtime_specs.v0.json, js/views/runtime/runtime-view.js, js/services/runtime-status-store.js; exact file retained beside runtime and behavior Node oracles."),
     "os_organism/EC/caddy/Caddyfile": ("KEEP", "Opaque static file server, no UI semantic transformation; exact trigger of ec_ui.runtime (BL-160 F160-02) because the runtime Node suite reads its cache-revalidation header."),
     "os_organism/EC/bootstrap/facts.py": ("KEEP", "Passes configured absolute UI root through Caddy environment; UI byte changes do not change bootstrap facts."),
     "os_organism/config/env_registry.py": ("KEEP", "Declares absolute-only UI-root override; does not read UI files."),

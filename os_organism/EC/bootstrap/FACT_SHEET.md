@@ -287,7 +287,7 @@ Evidence families (`<gepetto.devinfraRoot>/os_devinfra/quality/catalog_bootstrap
 | `test_terminal_launch.py` | terminal resolution, argv stays a list, missing-pane detail, pane shell never an alias |
 | `test_lock.py` | guard facade; `os.kill` never reached on win32 |
 
-**Purity.** `facts.py`, `ports.py`, `planning.py`, `observations.py` and `preflight.py` import nothing that touches the machine; `probes.py` is the single sanctioned impure edge of the decision core. The static import guard was retired (BL-206 AP-B4); the behavioral guards stay: `plan()` never calls `exit()` and returns the same plan for the same inputs; no service-name branch outside `facts.py`.
+**Purity.** `facts.py`, `ports.py`, `planning.py`, `observations.py` and `preflight.py` import nothing that touches the machine; `probes.py` is the single sanctioned impure edge of the decision core. The guards are behavioral: `plan()` never calls `exit()` and returns the same plan for the same inputs; no service-name branch outside `facts.py`.
 
 ---
 

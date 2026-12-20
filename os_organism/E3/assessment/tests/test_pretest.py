@@ -30,6 +30,7 @@ from os_organism.E3.assessment.tests.test_method_v2_runner import (  # noqa: F40
     ready,
 )
 
+
 class Scripted(FakeRuntime):
     """A fake runtime whose faulted route answers from a list, one entry per call;
     the last entry repeats."""

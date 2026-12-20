@@ -133,14 +133,14 @@ def git(repo: Path, *args: str) -> str:
     return completed.stdout.strip()
 
 
-#: The variables that bind code to an installation (BL-206 AP-A5, AC8): the two
-#: the config loader resolves -- the `DIRECT_ENV_REGISTRY` entries of reason
-#: SOURCE_OVERRIDE in `config/env_registry.py` -- and their pre-rename spellings,
-#: which the code of a v1-layout release still reads (BL-205). Inherited from the
-#: shell that started the tests, any of them points a release test's children at
-#: a real installation. Literal by PL ruling E43: these helpers import no
-#: Product module (a fixture module's import is a consumer-map provider edge);
-#: `TestAmbientInstanceIsolation` holds the tuple to the registry.
+#: The variables that bind code to an installation: the two the config loader
+#: resolves -- the `DIRECT_ENV_REGISTRY` entries of reason SOURCE_OVERRIDE in
+#: `config/env_registry.py` -- and their pre-rename spellings, which the code of
+#: a v1-layout release still reads. Inherited from the shell that started the
+#: tests, any of them points a release test's children at a real installation.
+#: Literal because these helpers import no Product module (a fixture module's
+#: import is a consumer-map provider edge); `TestAmbientInstanceIsolation`
+#: holds the tuple to the registry.
 INSTANCE_ROOT_VARIABLES = ("OS_ORGANISM_ROOT", "OS_ORGANISM_INSTANCE_DIR", "GEPETTO_ROOT", "GEPETTO_INSTANCE_DIR")
 
 

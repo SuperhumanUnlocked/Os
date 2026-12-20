@@ -138,7 +138,7 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and enclosing(n) is None
     )
     for node in ast.walk(tree):
-        # B6a-05: `os` only as itself; its ENV names never imported bare -- in any scope.
+        # `os` only as itself; its ENV names never imported bare -- in any scope.
         if isinstance(node, ast.Import) and any(a.name == "os" and a.asname for a in node.names):
             raise fail("alias for os", node)
         if isinstance(node, ast.ImportFrom) and node.module == "os" and node.level == 0:
@@ -168,7 +168,7 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
     declared = {name for n in ast.walk(tree) if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names}
     constants = {k: v for k, v in constants.items() if bindings[k] == 1 and k not in declared}
     overrides_name = "SOURCE_OVERRIDES" if "SOURCE_OVERRIDES" in registry_names else None
-    # B6a-06: the loop's SOURCE_OVERRIDES is the registry's, never rebound here.
+    # The loop's SOURCE_OVERRIDES is the registry's, never rebound here.
     if overrides_name is not None:
         rebinds = [
             n for n in ast.walk(tree)
@@ -179,7 +179,7 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
         if bindings[overrides_name] != 1 or overrides_name in declared:
             raise AssertionError(f"SOURCE_OVERRIDES bound other than once, from the registry: {LOADER}")
 
-    # B6a-01: exactly one read function, holding exactly one direct access.
+    # Exactly one read function, holding exactly one direct access.
     holders: dict[str, list[ast.AST]] = {}
     for node in ast.walk(tree):
         if _is_os_environ(node) or (_is_direct_get(node) and node.func.attr == "getenv"):
@@ -204,7 +204,7 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
         and call.args[0].id in params(functions[reader])
     ):
         raise fail("the read function's ENV access is not keyed by its own parameter", site)
-    # B6a-04: its body is (docstring and) the immediate return of that read.
+    # Its body is (docstring and) the immediate return of that read.
     body = functions[reader].body
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
         body = body[1:]
@@ -240,7 +240,7 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
                 if isinstance(node, ast.For) and loop_key(node) == arg.id:
                     if not iterates_overrides(node):
                         break
-                    # B6a-03: the key must reach the read as the loop bound it.
+                    # The key must reach the read as the loop bound it.
                     for stmt in node.body + node.orelse:
                         for n in ast.walk(stmt):
                             if isinstance(n, ast.Name) and n.id == arg.id and not isinstance(n.ctx, ast.Load):
@@ -260,7 +260,7 @@ def _loader_reads(path: Path) -> tuple[set[str], set[str]]:
             if owner is not None:
                 by_function[owner.name] |= names
 
-    # B6a-02: follow the resolvers' path; a callee that cannot be followed fails.
+    # Follow the resolvers' path; a callee that cannot be followed fails.
     static_builtins = set(dir(builtins)) - DYNAMIC_BUILTINS
     missing = [name for name in LOCATION_RESOLVERS if name not in functions]
     assert not missing, f"{LOADER}: location resolvers not found: {missing}"
