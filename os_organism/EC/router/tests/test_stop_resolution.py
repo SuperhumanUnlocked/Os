@@ -106,7 +106,7 @@ def _config():
 
 
 def _manager(store, *, observe=None, lifecycle=None, read_inventory=None):
-    return RuntimeManager(
+    manager = RuntimeManager(
         config=_config(), agent_url="http://agent:8000",
         registry_store=store,
         lifecycle_store=lifecycle if lifecycle is not None
@@ -121,6 +121,8 @@ def _manager(store, *, observe=None, lifecycle=None, read_inventory=None):
             else deployed_reader(store)
         ),
     )
+    manager._evidence = AsyncMock(return_value=({"profile_bundle_id": "b" * 64, "client_id": "internal_2"}, MagicMock()))
+    return manager
 
 
 def _attach(manager, profile_id="vllm-real", instance_id=ID_A):
@@ -135,25 +137,13 @@ def _attach(manager, profile_id="vllm-real", instance_id=ID_A):
     return manager
 
 
-def _patch_script(monkeypatch, *, returncode=0, raises=None, seen=None,
-                  result=None, timeouts=None):
+def _patch_stop(monkeypatch, *, seen=None):
     async def fake(agent_url, path, json_data, timeout=10.0):
         if seen is not None:
             seen.append(json_data)
-        if timeouts is not None:
-            timeouts.append(timeout)
-        if raises is not None:
-            raise raises
-        if result is not None:
-            return dict(result)
-        return {"returncode": returncode, "stdout": "", "stderr": ""}
+        assert path == "/runtime/v2/heavy/stop"
+        return {"outcome": "OFF", "instance_id": ID_A}
     monkeypatch.setattr(f"{_MANAGER}.agent_post", fake)
-
-
-def _raising_observer(exc):
-    async def observe(workload_name, *, timeout=10.0):
-        raise exc
-    return observe
 
 
 # ---------------------------------------------------------------------------
@@ -171,24 +161,17 @@ class TestStopTargetResolution:
         finally:
             store.close()
 
-    @pytest.mark.parametrize(
-        "status",
-        ["RUNNING", "LOADING"],
-        ids=[
-            "single_persisted_running_row_when_nothing_attached",
-            "single_persisted_loading_row_is_a_target",
-        ],
-    )
-    def test_single_persisted_running_row_when_nothing_attached(
-        self, tmp_path, status
-    ):
-        """A crashed load left LOADING; that row still names a container that
-        may be running."""
+    @pytest.mark.parametrize("status", ["RUNNING", "LOADING"])
+    async def test_persisted_row_never_authorizes_stop(self, tmp_path, status, monkeypatch):
         store = _store(tmp_path, [("vllm-real", status, {})])
+        seen = []
+        _patch_stop(monkeypatch, seen=seen)
         m = _manager(store)
         try:
-            assert m.get_attached_profile_id() is None
-            assert m.resolve_stop_target().id == "vllm-real"
+            assert not m.can_stop()
+            assert not (await m.stop())["ok"]
+            assert not seen
+            assert store.get_instance("vllm-real").runtime_status == status
         finally:
             store.close()
 
@@ -275,7 +258,7 @@ class TestStopWithoutTarget:
 
     async def test_no_agent_call_and_ok_false(self, tmp_path, monkeypatch):
         seen = []
-        _patch_script(monkeypatch, seen=seen)
+        _patch_stop(monkeypatch, seen=seen)
         store = _store(tmp_path, [("vllm-real", "OFF", {})])
         m = _manager(store)
         try:
@@ -288,7 +271,7 @@ class TestStopWithoutTarget:
             store.close()
 
     async def test_no_state_change(self, tmp_path, monkeypatch):
-        _patch_script(monkeypatch)
+        _patch_stop(monkeypatch)
         store = _store(tmp_path, [("vllm-real", "OFF", {})])
         m = _manager(store)
         try:
@@ -359,7 +342,7 @@ class TestStopWithoutTarget:
 class TestVerifiedStop:
 
     async def test_absent_after_stop_writes_off_and_clears(self, tmp_path, monkeypatch):
-        _patch_script(monkeypatch)
+        _patch_stop(monkeypatch)
         store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
         m = _attach(_manager(store, observe=_observer(
             PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A)))
@@ -394,9 +377,9 @@ class TestVerifiedStop:
     async def test_still_alive_writes_no_off_and_is_unresolved(
         self, tmp_path, monkeypatch, presences, diagnostic, reason_fragment
     ):
-        """The script exited but the runtime is still serving, or the agent is
+        """The Agent reported OFF but the runtime is still serving, or the agent is
         unreachable. Reporting OFF here is exactly how a row starts lying."""
-        _patch_script(monkeypatch)
+        _patch_stop(monkeypatch)
         store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
         m = _attach(_manager(store, observe=_observer(
             *presences, instance_id=ID_A, diagnostic=diagnostic)))
@@ -410,120 +393,27 @@ class TestVerifiedStop:
         finally:
             store.close()
 
-    @pytest.mark.parametrize(
-        "script",
-        [{"returncode": 1}, {"raises": httpx2.ConnectError("refused")}],
-        ids=[
-            "stop_script_failure_still_verifies_by_observation",
-            "agent_error_does_not_abort_the_stop",
-        ],
-    )
-    async def test_stop_script_failure_still_verifies_by_observation(
-        self, tmp_path, monkeypatch, script
-    ):
-        """A non-zero script, or an agent error, that nevertheless left the
-        container gone is a success; the verdict comes from the observation,
-        not the exit code."""
-        _patch_script(monkeypatch, **script)
+    @pytest.mark.parametrize("reply", [
+        {"outcome": "OFF", "instance_id": ID_B},
+        {"outcome": "STARTED", "instance_id": ID_A},
+        {"returncode": 0},
+        httpx2.ReadTimeout("lost"),
+    ])
+    async def test_unverified_stop_cannot_demote_or_retry(self, tmp_path, monkeypatch, reply):
+        post = AsyncMock(side_effect=[reply])
+        monkeypatch.setattr(f"{_MANAGER}.agent_post", post)
         store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _attach(_manager(store, observe=_observer(
-            PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A)))
         try:
-            result = await m.stop()
-            assert result["ok"] is True
-            assert store.get_instance("vllm-real").runtime_status == "OFF"
-        finally:
-            store.close()
-
-    @pytest.mark.parametrize(
-        "script_result,make_observer,expected",
-        [
-            pytest.param(
-                {"returncode": -1, "timed_out": True, "stdout": "", "stderr": ""},
-                lambda: _observer(PresenceState.ALIVE, PresenceState.ALIVE, instance_id=ID_A),
-                {"status": "RUNNING", "control": ControlState.UNRESOLVED,
-                 "reason": "still alive"},
-                id="timed-out-still-alive-is-uncertain",
-            ),
-            pytest.param(
-                {"returncode": -1, "timed_out": True, "stdout": "", "stderr": ""},
-                lambda: _raising_observer(httpx2.ReadTimeout("observation timed out")),
-                {"status": "RUNNING", "control": ControlState.UNRESOLVED,
-                 "reason": "observation timed out"},
-                id="timed-out-observation-error-is-uncertain",
-            ),
-            pytest.param(
-                {"returncode": -1, "timed_out": True, "stdout": "", "stderr": ""},
-                lambda: _observer(PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A),
-                {"status": "OFF", "control": ControlState.CONTROLLED, "reason": None},
-                id="timed-out-verified-absent-is-off",
-            ),
-            pytest.param(
-                {"returncode": 0, "stdout": "", "stderr": ""},
-                lambda: _observer(PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A),
-                {"status": "OFF", "control": ControlState.CONTROLLED, "reason": None},
-                id="field-absent-unchanged",
-            ),
-        ],
-    )
-    async def test_an_agent_script_timeout_is_settled_by_observation(
-        self, tmp_path, monkeypatch, script_result, make_observer, expected
-    ):
-        """The Agent giving up on the stop script proves nothing either way: OFF
-        is written only on a verified ABSENT, and anything else reaches the
-        Workbench as the stop DTO's reason."""
-        from os_organism.EC.router.core.runtime_manager import AGENT_SCRIPT_TIMEOUT_SEC
-
-        timeouts: list[float] = []
-        _patch_script(monkeypatch, result=script_result, timeouts=timeouts)
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _attach(_manager(store, observe=make_observer()))
-        heavy_module.set_runtime_manager(m)
-        try:
-            response = await heavy_module.stop_profile()
-
-            assert store.get_instance("vllm-real").runtime_status == expected["status"]
-            assert m.get_control_state() is expected["control"]
-            assert response.ok is True
-            if expected["reason"] is None:
-                assert response.reason is None
-            else:
-                assert expected["reason"] in response.reason
-            assert timeouts == [AGENT_SCRIPT_TIMEOUT_SEC]
-        finally:
-            heavy_module.set_runtime_manager(None)
-            store.close()
-
-    async def test_stop_script_receives_the_persisted_facts(
-        self, tmp_path, monkeypatch
-    ):
-        seen = []
-        _patch_script(monkeypatch, seen=seen)
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _manager(store, observe=_observer(PresenceState.ABSENT))
-        try:
-            await m.stop()
-            assert seen == [{"script": "vllm_stop.sh", "argv": ["vllm_real"]}]
-        finally:
-            store.close()
-
-    async def test_stop_works_without_any_in_memory_profile(
-        self, tmp_path, monkeypatch
-    ):
-        """The headline capability: after a Router restart nothing is attached,
-        and the stop must still act on the persisted row."""
-        _patch_script(monkeypatch)
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _manager(store, observe=_observer(PresenceState.ABSENT))
-        try:
-            assert m.get_attached_profile_id() is None
-
-            result = await m.stop()
-
-            assert result["ok"] is True
-            assert result["was_running"] is False   # nothing was attached
-            assert store.get_instance("vllm-real").runtime_status == "OFF"
-            assert m.get_control_state() is ControlState.CONTROLLED
+            manager = _attach(_manager(store))
+            outcome = await manager.stop()
+            assert outcome["reason"]
+            assert not manager.can_stop()
+            assert not (await manager.stop())["ok"]
+            post.assert_awaited_once()
+            assert post.await_args.args[2] == {
+                "namespace": "productive", "profile_id": "vllm-real", "expected_instance_id": ID_A,
+            }
+            assert store.get_instance("vllm-real").runtime_status == "RUNNING"
         finally:
             store.close()
 
@@ -540,7 +430,7 @@ class TestVerifiedStop:
             def mark_dead_runtime_off(self, pid):
                 raise ValueError("db locked")
 
-        _patch_script(monkeypatch)
+        _patch_stop(monkeypatch)
         store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
         m = _attach(_manager(store, lifecycle=_Failing(store), observe=_observer(
             PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A)))
@@ -553,85 +443,6 @@ class TestVerifiedStop:
             store.close()
 
 
-# ---------------------------------------------------------------------------
-# M2 — incarnation mismatch
-# ---------------------------------------------------------------------------
-
-class TestIncarnationMismatch:
-
-    async def test_replacement_is_not_treated_as_the_attached_child(
-        self, tmp_path, monkeypatch
-    ):
-        """Same name, different incarnation: the attach memory is dropped
-        before anything is stopped."""
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _attach(_manager(store, observe=_observer(
-            PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_B)))
-
-        # The mismatch is handled BEFORE the script runs, so the script call is
-        # where the intermediate state is observable. Afterwards a successful
-        # verified stop legitimately supersedes it with CONTROLLED.
-        midflight = {}
-
-        async def fake(agent_url, path, json_data, timeout=10.0):
-            midflight["diagnostic"] = m._control_diagnostic
-            midflight["control_state"] = m.get_control_state()
-            midflight["attached"] = m.get_attached_profile_id()
-            midflight["instance_id"] = m.get_instance_id()
-            return {"returncode": 0, "stdout": "", "stderr": ""}
-
-        monkeypatch.setattr(f"{_MANAGER}.agent_post", fake)
-        try:
-            result = await m.stop()
-
-            # The replacement was refused as "our" child before anything ran.
-            assert ID_A in midflight["diagnostic"]
-            assert ID_B in midflight["diagnostic"]
-            assert "replaced" in midflight["diagnostic"]
-            assert midflight["control_state"] is ControlState.UNRESOLVED
-            assert midflight["attached"] is None
-            assert midflight["instance_id"] is None
-
-            # ...and the stop still proceeded against the persisted row.
-            assert result["ok"] is True
-            assert store.get_instance("vllm-real").runtime_status == "OFF"
-        finally:
-            store.close()
-
-    async def test_matching_incarnation_proceeds_without_a_diagnostic(
-        self, tmp_path, monkeypatch
-    ):
-        _patch_script(monkeypatch)
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _attach(_manager(store, observe=_observer(
-            PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A)))
-        try:
-            await m.stop()
-            assert m.get_control_state() is ControlState.CONTROLLED
-            assert m._control_diagnostic is None
-        finally:
-            store.close()
-
-    async def test_no_identity_check_when_nothing_is_attached(
-        self, tmp_path, monkeypatch
-    ):
-        """Nothing attached means no incarnation to compare against; the stop
-        goes straight to the script."""
-        seen = []
-        _patch_script(monkeypatch)
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _manager(store, observe=_observer(PresenceState.ABSENT, seen=seen))
-        try:
-            await m.stop()
-            # One post-stop observation, plus the reconciler's own.
-            assert len(seen) == 2
-        finally:
-            store.close()
-
-
-# ---------------------------------------------------------------------------
-# M4 — regressions
-# ---------------------------------------------------------------------------
 
 class TestUnchangedBehaviour:
 
@@ -639,7 +450,7 @@ class TestUnchangedBehaviour:
         self, tmp_path, monkeypatch
     ):
         """An attachment found after resolution still belongs to explicit Stop."""
-        _patch_script(monkeypatch)
+        _patch_stop(monkeypatch)
         store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
         m = _attach(_manager(store, observe=_observer(
             PresenceState.ALIVE, PresenceState.ABSENT, instance_id=ID_A)))
@@ -651,9 +462,9 @@ class TestUnchangedBehaviour:
             store.close()
 
     async def test_stop_internal_does_not_acquire_the_lock(self, tmp_path, monkeypatch):
-        _patch_script(monkeypatch)
+        _patch_stop(monkeypatch)
         store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _manager(store, observe=_observer(PresenceState.ABSENT))
+        m = _attach(_manager(store, observe=_observer(PresenceState.ABSENT)))
         try:
             async with m._operation_lock:
                 result = await asyncio.wait_for(m._stop_internal(), timeout=5.0)
@@ -661,26 +472,8 @@ class TestUnchangedBehaviour:
         finally:
             store.close()
 
-    async def test_cancellation_semantics_unchanged(self, tmp_path, monkeypatch):
-        _patch_script(monkeypatch)
-        store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
-        m = _manager(store, observe=_observer(PresenceState.ABSENT))
-        try:
-            async def slow():
-                await asyncio.sleep(0.05)
-
-            task = asyncio.create_task(slow())
-            m.set_active_task(task)
-
-            result = await m.stop(cancel=True)
-
-            assert result["was_cancelled"] is True
-            assert m._cancel_requested is False   # reset by the verified stop
-        finally:
-            store.close()
-
     async def test_no_cancel_flag_when_nothing_is_running(self, tmp_path, monkeypatch):
-        _patch_script(monkeypatch)
+        _patch_stop(monkeypatch)
         store = _store(tmp_path, [("vllm-real", "RUNNING", {})])
         m = _manager(store, observe=_observer(PresenceState.ABSENT))
         try:
@@ -719,7 +512,7 @@ class TestSingleOffPath:
     def test_no_off_literal_survives_on_the_stop_path(self):
         """A stop may only demote a row through the sanctioned reconciler."""
         for name in ("_stop_internal", "_confirm_stopped", "_stop_unverified",
-                     "_stop_unresolved", "_run_stop_script"):
+                     "_stop_unresolved"):
             fn = self._fn(name)
             for node in ast.walk(fn):
                 if (
@@ -762,7 +555,7 @@ class TestStopIsOfferableDuringALoad:
 
     @staticmethod
     def _wire_launch(monkeypatch, *, health):
-        """A resolve that validates and an agent that accepts the script."""
+        """A resolve that validates and an agent that accepts the launch."""
         payload = {
             "validated": True,
             "warnings": [],
@@ -773,6 +566,8 @@ class TestStopIsOfferableDuringALoad:
                     "effective": {
                         "container_name": "vllm_real",
                         "max_context": 32768,
+                        "kv_cache_budget": 0.85, "kv_cache_dtype": "auto",
+                        "dtype": "auto", "parser": None, "quantization": None,
                     },
                 },
                 "exec": {
@@ -786,7 +581,7 @@ class TestStopIsOfferableDuringALoad:
         )
 
         async def _agent_post(agent_url, path, json_data, timeout=10.0):
-            return {"returncode": 0, "stdout": "", "stderr": ""}
+            return {"outcome": "OFF" if path.endswith("/stop") else "STARTED", "instance_id": ID_A}
 
         monkeypatch.setattr(f"{_MANAGER}.agent_post", _agent_post)
         monkeypatch.setattr(f"{_MANAGER}.health_poll", health)
@@ -840,7 +635,7 @@ class TestStopIsOfferableDuringALoad:
         manager = _manager(store, observe=_observer(PresenceState.ALIVE,
                                                     instance_id=ID_A))
         try:
-            # Idle with a resolvable target: the baseline is True.
+            _attach(manager)
             assert manager.can_stop() is True
 
             # Now simulate a refresh holding the operation slot. Its lifecycle
@@ -866,7 +661,7 @@ class TestStopIsOfferableDuringALoad:
         try:
             busy = MagicMock()
             busy.done.return_value = False
-            manager._active_task = busy
+            manager.set_active_task(busy)
             manager._state = state
             assert manager.can_stop() is True, state
         finally:
@@ -924,16 +719,7 @@ class TestStopIsOfferableDuringALoad:
     async def test_a_fully_succeeded_cancel_is_reported_as_success(
         self, tmp_path, monkeypatch
     ):
-        """BL-143 AP-X addendum 2 (PL ruling). Formerly pinned the opposite.
-
-        The cancelled load cleans up after itself, so `stop()`'s own second
-        `_stop_internal()` pass legitimately finds nothing left and used to
-        report ok=False — a 409 for a request whose intent had succeeded
-        completely. It is now re-read as the success it was, and only when
-        every fact agrees: a load really was cancelled, the scope is
-        CONTROLLED (verified, not merely quiet), nothing is attached and the
-        lifecycle state is STOPPED.
-        """
+        """Cancellation returns the verified cleanup outcome of the single owner."""
         in_checking = asyncio.Event()
 
         async def health(*, cancel_fn, **kwargs):
@@ -1010,13 +796,10 @@ class TestStopIsOfferableDuringALoad:
         try:
             await asyncio.wait_for(in_checking.wait(), timeout=5)
 
-            # The stop path runs, but the scope ends UNRESOLVED.
-            outcome = {"ok": False, "was_running": False, "reason": "no target"}
-            manager._control_state = ControlState.UNRESOLVED
-            settled = manager._settle_cancelled_stop(outcome, True)
-
-            assert settled["ok"] is False
-            assert settled["reason"] == "no target"
+            manager._observe = _observer(PresenceState.INDETERMINATE)
+            settled = await manager.stop(cancel=True)
+            assert not settled["ok"]
+            assert manager.get_control_state() is ControlState.UNRESOLVED
         finally:
             manager._cancel_requested = True
             manager._control_state = ControlState.CONTROLLED
@@ -1068,40 +851,56 @@ class TestStopIsOfferableDuringALoad:
                 await asyncio.wait_for(task, timeout=10)
             store.close()
 
+    @pytest.mark.parametrize("phase", ["before", "dispatch", "lost", "warming"])
+    async def test_cancel_is_owned_by_one_launch(self, tmp_path, monkeypatch, phase):
+        store = _store(tmp_path, [("vllm-real", "OFF", {})])
+        manager = _manager(store)
+        manager._control_state = ControlState.CONTROLLED
+        reached = asyncio.Event()
+        resume = asyncio.Event()
+        paths = []
 
-# BL-168 AP-2b-2 -- a manager without an injected store opens `RegistryStore()`
-# per read; a refusal keeps today's control flow (no target) and the warning
-# names its code. Same scratch DB in every leg; the marker is a scratch file.
+        async def pause(*args, **kwargs):
+            reached.set()
+            await resume.wait()
+            return True
 
-_MARKER_NAME = "gepetto-productive-state-root.json"
-_MARKER = '{"kind": "gepetto.productive-state-root", "schema_version": 1}'
+        async def post(url, path, data, **kwargs):
+            paths.append(path)
+            if path.endswith("/stop"):
+                assert data["expected_instance_id"] == ID_A
+                return {"outcome": "OFF", "instance_id": ID_A}
+            if phase in {"dispatch", "lost"}:
+                await pause()
+            if phase == "lost":
+                raise httpx2.ReadTimeout("lost reply")
+            return {"outcome": "STARTED", "instance_id": ID_A}
 
-
-@pytest.mark.parametrize("leg", ["unmarked", "marked", "missing"])
-def test_stop_target_resolution_names_a_registry_refusal(tmp_path, monkeypatch, caplog, leg):
-    import sys
-
-    db = tmp_path / "stop.db"
-    if leg != "missing":
-        _store(tmp_path, [("p-run", "RUNNING", {})]).close()
-    if leg == "marked":
-        (tmp_path / _MARKER_NAME).write_text(_MARKER, encoding="utf-8")
-    monkeypatch.setattr(sys.modules[RegistryStore.__module__], "_DEFAULT_DB_PATH", db)
-    mgr = RuntimeManager(
-        config=_config(), agent_url="http://agent:8000",
-        registry_store=None, lifecycle_store=MagicMock(),
-        observe=_observer(PresenceState.ABSENT),
-        read_inventory=MagicMock(),
-    )
-
-    target = mgr.resolve_stop_target()
-
-    if leg == "unmarked":  # non-vacuity: the same DB resolves its RUNNING row
-        assert target is not None and target.id == "p-run"
-        assert "could not read the Registry" not in caplog.text
-        return
-    assert target is None
-    code = "NOT_PRODUCTION_ROOT" if leg == "marked" else "REGISTRY_MISSING"
-    assert "Stop target resolution could not read the Registry" in caplog.text
-    assert f": {code}: registry {db}" in caplog.text
-    assert db.exists() is (leg == "marked")  # a missing registry stays missing
+        try:
+            health = AsyncMock(return_value=("READY", 1, 1))
+            self._wire_launch(monkeypatch, health=health)
+            monkeypatch.setattr(f"{_MANAGER}.agent_post", post)
+            if phase == "before":
+                manager._pre_start_cleanup = pause
+            manager._warmup = pause
+            assert manager.try_begin_load("vllm-real")
+            task = asyncio.create_task(manager.load_profile("vllm-real"))
+            manager.set_active_task(task)
+            await asyncio.wait_for(reached.wait(), 5)
+            if phase == "warming":
+                assert manager.get_instance_id() == ID_A
+            cancel = asyncio.create_task(manager.stop(cancel=True))
+            await asyncio.sleep(0)
+            assert not (await manager.stop(cancel=True))["ok"]
+            resume.set()
+            outcome = await asyncio.wait_for(cancel, 5)
+            assert not (await task)["ok"]
+            assert outcome["ok"] == (phase != "lost")
+            assert paths.count("/runtime/v2/heavy/start") == int(phase != "before")
+            assert paths.count("/runtime/v2/heavy/stop") == int(phase in {"dispatch", "warming"})
+            if phase == "lost":
+                assert manager.get_control_state() is ControlState.UNRESOLVED
+                assert store.get_instance("vllm-real").runtime_status != "OFF"
+        finally:
+            resume.set()
+            store.close()

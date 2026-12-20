@@ -225,10 +225,9 @@ async def _service_action(request, action, *, starting=False):
         raise HTTPException(status_code=503, detail="Runtime control unavailable")
 
     async def dispatch():
-        if starting:
-            reason = await manager.device_start_refusal()
-            if reason:
-                raise HTTPException(status_code=409, detail=reason)
+        reason = await manager.service_refusal(_get_agent_url(request), starting=starting)
+        if reason:
+            raise HTTPException(status_code=409, detail=reason)
         return await action(request)
 
     try:
@@ -261,7 +260,7 @@ async def _start_service(request):
     agent_url = _get_agent_url(request)
     try:
         async with httpx2.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(f"{agent_url}/runtime/ollama/start")
+            resp = await client.post(f"{agent_url}/runtime/v2/ollama/start")
             resp.raise_for_status()
         _require_agent_success(resp)
         logger.info("Ollama daemon started via Agent2")

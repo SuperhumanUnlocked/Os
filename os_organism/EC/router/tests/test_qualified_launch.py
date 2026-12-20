@@ -91,7 +91,9 @@ async def test_conformant_resolve_is_admitted():
         new=AsyncMock(return_value=AgentResolveResult(ok=True, payload=_payload())),
     ):
         result = await manager._resolve_phase(_profile(), {"kv_cache_budget": 0.8})
-    assert result["argv"] == ["0.85", "32768", "fp8"]
+    effective, argv = result
+    assert effective == _payload()["effective_launch"]["preview"]["effective"]
+    assert argv == ["0.85", "32768", "fp8"]
     assert manager._effective_max_seq_len == 32768
 
 

@@ -221,7 +221,7 @@ async def lifespan(app: FastAPI):
         )
         # Settle scope-global control from those results: attach exactly one
         # verified-live runtime, or record why the scope stayed unresolved.
-        control_state = _runtime_manager.reconcile_control(reconcile_results)
+        control_state = await _runtime_manager.reconnect(reconcile_results)
         # Readiness is a separate axis and never gates the attach above. It is
         # asked only of a runtime we already know we control, and it is bounded
         # so a slow or dead endpoint costs startup seconds, not minutes.

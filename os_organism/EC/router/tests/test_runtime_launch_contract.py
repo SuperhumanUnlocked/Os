@@ -234,13 +234,7 @@ _LAUNCH_CSS = "css/runtime-launch.css"
 
 
 def test_no_second_status_readout_beneath_the_start_button():
-    """Finding 1: the pre-BL status text survived in the accordion summary,
-    directly beneath the Start button, repeating verbatim what the Active
-    Profile block already said a few pixels lower.
-
-    The keeper is `.state-text` in the Active Profile block; the duplicate that
-    hung off the summary is gone from markup, updater and stylesheet.
-    """
+    """Keep the status in Active Profile without duplicating it below Start."""
     for path in (_RUNTIME_VIEW, _LAUNCH_CSS):
         assert "state-text-inline" not in _read(path), path
 
@@ -253,27 +247,35 @@ def test_no_second_status_readout_beneath_the_start_button():
 
 
 def test_refusal_feedback_is_not_rendered_beneath_the_start_button():
-    """Finding 1, the other half: removing the status block must not take the
-    refusal text with it. 409 details and stop reasons stay visible — inside
-    the accordion body, which the feedback path opens on its own."""
+    """A refusal belongs to its originating runtime's permanently visible card body."""
     view = _read(_RUNTIME_VIEW)
     feedback = view.split("function showFeedback(", 1)[1].split("\n  }\n", 1)[0]
     cached = view.split("function _paintCachedFeedback(", 1)[1].split("\n  }\n", 1)[0]
     painter = view.split("function _paintFeedback(", 1)[1].split("\n  }\n", 1)[0]
-    # The origin-bound model opens the accordion, then delegates DOM placement.
-    assert "r.accordion.open = true;" in feedback
+    # F167-26 removed the outer disclosure. Only nested parameter groups may fold.
+    card = view.split("function _renderClientCard(", 1)[1].split("\n  }\n", 1)[0]
+    assert "const content = h('div'," in card
+    assert "r.header = h('header'," in card
+    assert "_renderStatusStrip(slot, rt, r)), r.body);" in card
+    assert "}, r.buttons, content);" in card
+    assert "h('details'," not in card
+    assert "_feedbackKey(slot, rt," in feedback
+    assert "feedbackState.set(key, entry);" in feedback
     assert "_paintCachedFeedback();" in feedback
     assert "_paintFeedback(entry);" in cached
     assert "const r = refs.get(entry.slot);" in painter
     assert "r.rt !== entry.rt" in painter
     assert "r.profileSelector.parentNode.insertBefore(fb, r.profileSelector.nextSibling);" in painter
+    assert "text: entry.message" in painter
     assert "r.body.insertBefore(fb, r.body.firstChild);" in painter
     # Still reading the server's own words (WO-9b), not a fixed string.
-    assert "commandFailureText(" in view
+    assert "commandFailureText(verb, error)" in view
+    assert "error.detail" in view
     assert "if (body && body.reason) {" in view
     # And never mounted into the button row.
     for owner in (feedback, cached, painter):
         assert "runtime-buttons" not in owner
+        assert "r.buttons" not in owner
 
 
 def test_chat_load_indicator_reads_the_backend_state_vocabulary():

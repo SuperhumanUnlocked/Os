@@ -1,6 +1,6 @@
 """S2 Ollama lifecycle endpoints:
   - POST /api/ollama/start  -> persist desired='running' (S2-owned), then
-                               Agent2 /runtime/ollama/start
+                               Agent2 /runtime/v2/ollama/start
   - POST /api/ollama/stop   -> Agent2 /runtime/ollama/stop, then persist
                                desired='stopped' (S2-owned)
   - GET  /api/ollama/status  -> Agent2 /runtime/ollama/status (pure proxy)
@@ -52,7 +52,7 @@ def _mock_request(agent_url="http://192.168.50.151:8000"):
         return await action()
 
     req.app.state.runtime_manager.run_service_action = exclusive
-    req.app.state.runtime_manager.device_start_refusal = AsyncMock(return_value=None)
+    req.app.state.runtime_manager.service_refusal = AsyncMock(return_value=None)
     return req
 
 
@@ -192,7 +192,7 @@ async def test_start_reports_success_only_when_agent_confirms(
     _assert_reply(expected, result, error, "started")
     desired_store.write_desired_state.assert_called_once_with("ollama", "running")
     client.post.assert_called_once_with(
-        "http://192.168.50.151:8000/runtime/ollama/start"
+        "http://192.168.50.151:8000/runtime/v2/ollama/start"
     )
     names = [c[0] for c in order.mock_calls if c[0] in ("persist", "agent_post")]
     assert names == ["persist", "agent_post"]

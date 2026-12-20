@@ -2,9 +2,9 @@
 
 **Component:** `os_organism.EC.router` (S2; FastAPI app `service.py`; version = `persistence.state_root.release_label()`: exact release tag, `development` or `unknown`)
 **Purpose:** Runtime control and observation for the Workbench (through Caddy `/router/*`) and M²'s chat forwards: legacy engines from `router.yaml`, the exclusive Heavy slot and Ollama through the device Agent (Agent2), and the Registry-backed RuntimeLaunch projection. It keeps no persistent state of its own.
-**Fact Sheet Version:** v2.0.0
-**Describes Code Version:** Lane 1 `5788da1a34b46b3348c999976146178c34628912`
-**Last Updated:** 2026-12-14
+**Fact Sheet Version:** v2.1.1
+**Describes Code Version:** WO-167-7B4R on Lane 2 base `e27ef461695b4b7ea0dc1ecf925d0844809af534`
+**Last Updated:** 2026-12-20
 **Maintainer:** PM2 (BL-205 review stream)
 **Status:** Stable
 
@@ -67,7 +67,11 @@ Launcher-only `GET /api/profiles/assessment` reads the current instance's v1 dis
 
 Start/stop confirm the action, not just the status code: Agent2 answers a failed `systemctl` with 200 and `success: false`, so `_require_agent_success` reads the body — not a JSON object → 502 `{"code": "AGENT_MALFORMED_RESPONSE"}`; `success` not `true` → 502 `{"code": "AGENT_ACTION_FAILED", "message": …}`. Agent HTTP error 502, unreachable 503, timeout 504.
 
-Both services share the Router operation slot. Start checks for inactive Ollama and observes the other projected Heavy workloads by name. The endpoint cannot enumerate unpublished Trial workloads or verify restart policy. Heavy Start never stops an attachment. Stop targets remain separate.
+Heavy, Ollama, refresh and governed deploy share one operation slot. Both starts require fresh `FREE`, a complete physical survey, an empty Trial slot and inactive or absent Ollama. An idle active unit still blocks. Ollama uses `POST /runtime/v2/ollama/start`. Its status and stop retain their original paths. Neither depends on Heavy vacancy. Stop verifies identity and service stop support independently.
+
+**Service identity.** The Router uses `runtime_target.agent.endpoint` for both service actions. The manager and request must agree with that configured endpoint. Its host must match exactly one deployment binding by case-insensitive name or literal IP address. The Router does no DNS or SSH alias resolution. Use the same host spelling in configuration and deployment. The selected binding supplies the expected client and provisioned Device IDs. Both must match `/info` before dispatch.
+
+Registry migration 008 deletes Ollama rows from `runtime_instances`. Migration 009 stores daemon intent separately in `runtime_desired_state`. Neither table selects the service target. Start requires `ollama.start.exclusive` and `ollama.stop`. Stop requires only `ollama.stop` and remains available for an active service. Missing, ambiguous or mismatched authority and unsupported actions return 409 without changing intent.
 
 **Persistence order:** after read-only admission, start persists desired `running` before the Agent start request (persist failure → 500 `desired_state_persist_failed`, no start request); stop persists desired `stopped` only **after** the success check (a refused stop leaves desired state untouched; a persist failure after a confirmed stop is 200 with `desired_state_warning`). These endpoints write only the Ollama desired state (`OllamaDesiredStateStore`), never Heavy runtime status.
 
@@ -88,20 +92,20 @@ No persistent Router state: memory is reconstructed at startup from Registry row
 
 ### Startup reconciliation (`service.py` lifespan)
 
-`bootstrap.reconcile_runtime_state_at_startup` → `core/_reconciler.reconcile_heavy_scope` → `RuntimeManager.reconcile_control` → `.evaluate_readiness` (only when CONTROLLED with an attachment). Best-effort: an exception leaves the manager `RECONCILING`, never startup-blocking. `core/_reconciler.py` is the one Heavy reconciliation writer.
+Startup and explicit refresh send BL-143 observations through `core/_reconciler.reconcile_heavy_scope`. Before `reconcile_control` can commit a live attachment, `RuntimeManager.reconnect` requires matching productive namespace, profile, container name and full ID from v2 state. A Trial or unidentified namesake stays unresolved. Readiness follows attachment and rechecks the same ID after warmup. No background state poll.
 
 | Step | Contract |
 |---|---|
 | `bootstrap.select_heavy_rows` | `runtime not in ALWAYS_ON_RUNTIMES`; no status filter; never raises |
 | `reconcile_heavy_scope` | observe concurrently (bound 8, `DEFAULT_MAX_CONCURRENT_OBSERVATIONS`), write serially; one `RowReconcileResult` per row in input order; writes only `ABSENT → OFF` |
 | `reconcile_control` | scope-global verdict; Registry commit precedes memory publish |
-| `evaluate_readiness` | pure `_health.health_poll`/`warmup`; never gates or rolls back the attach |
+| `evaluate_readiness` | bounded health and warmup, then revalidate incarnation before READY |
 
 `ReconcileAction` = `WROTE_OFF` · `NOOP_OFF` · `NO_WRITE_ALIVE` · `NO_WRITE_INDETERMINATE` · `NO_WORKLOAD` · `WRITE_FAILED`.
 
 | Rows | Verdict |
 |---|---|
-| 1 × `NO_WRITE_ALIVE`, rest conclusively absent | attach → `RUNNING` + `CONTROLLED` |
+| 1 × `NO_WRITE_ALIVE` with productive proof, rest conclusively absent | attach → `RUNNING` + `CONTROLLED` |
 | 0 live, all conclusive | `STOPPED` + `CONTROLLED` |
 | any inconclusive · unknown action · >1 live | `UNRESOLVED`, no attach |
 | `NO_WORKLOAD` | does not vote (`RuntimeManager._NON_VOTING_ACTIONS`) |
@@ -124,28 +128,25 @@ Heavy status without active runtime/profile identifiers is never shown as an unk
 
 | | Sequence | Refusal |
 |---|---|---|
-| START `/load` | request: `start_refusal` → `can_start()` → deploy pre-flight (`deploy_refusal`) → `device_start_refusal` → `try_begin_load`; task `load_profile`: `_deploy_gate` → `device_start_refusal` → `_resolve_phase` → `_pre_start_cleanup` → `_start_observation_gate` (only on verified `ABSENT`) → `_start_phase` → `_health_phase` → `_warmup_phase` → `_capture_started_incarnation` | 400 unknown profile · 409 refusal, busy, `can_start` false, deploy refusal · a gate refusal changes no state |
-| STOP `/stop` | `resolve_stop_target` (persisted facts only) → `_verify_attached_incarnation` → stop script (exit code = hint) → `_observe_target` → only `ABSENT` → reconciler writes OFF | 409 no target, replaced incarnation · non-`ABSENT` → `UNRESOLVED`, no write · never an unconditional OFF |
+| START `/load` | synchronous control, deploy and Device preflight → reserve load → recheck deploy → resolve → named absence → fresh vacancy → bound start → health → warmup → same-ID observation → READY | 400 unknown profile · 409 busy or refusal · asynchronous refusals appear in status |
+| STOP `/stop` | freeze attached ID → check support and replacement → exact stop → verify OFF echo → independently observe absence → reconcile | 409 busy, no target, replacement or unsupported command · unverified outcome carries reason and writes no OFF |
 | REFRESH `/refresh` | claims `_active_task` → `RECONCILING` → observe → verdict → readiness | 409 busy · no background loop |
 
 | Predicate | True when |
 |---|---|
 | `can_start` | `CONTROLLED` ∧ nothing attached ∧ idle |
-| `can_stop` | busy → state ∈ {STARTING, CHECKING, WARMING} (stop = cancel); else `resolve_stop_target() is not None` |
+| `can_stop` | active uncancelled load, or idle with a full attached ID |
 | `can_refresh` | not `RECONCILING` ∧ idle |
 
-`_settle_cancelled_stop` turns `ok:false` into `ok:true` + `reason` iff this call cancelled a load ∧ no target remains ∧ `CONTROLLED` ∧ nothing attached ∧ `STOPPED`.
+The load task owns cancellation. Before dispatch it abandons launch. After dispatch it waits for a validated STARTED reply, then attempts at most one exact stop. A caller waiting for cancellation cannot cancel the task by timing out. A lost launch reply grants no stop. Refresh can independently attach a survivor and requires a new explicit stop. Host exit only abandons local work.
 
 **Agent resolve:** Agent2 must return a complete validated launch; only `kv_cache_budget` may be overridden. Unavailability, incomplete data, or Registry↔Spec disagreement aborts before execution with a named sanitized error. Agent down → every Heavy load aborts; there is no fallback.
 
-**Script calls.** Start and stop scripts go through Agent `POST /runtime/exec-script` with `AGENT_SCRIPT_TIMEOUT_SEC = 150` s, longer than the Agent's own 120 s script timeout. A killed script returns 200 `{returncode: -1, timed_out: true}`; its Docker effect may already have happened, so a timeout is never read as a failure:
+**Agent v2 control.** `core/_runtime_v2.py` checks `/info` against the intended client and the Device ID in its deployment binding. Heavy uses the Registry profile client. Ollama uses the configured Agent host as described above. Missing bindings fail closed in every lane. `GET /runtime/v2/state` supplies operation support separately from occupancy. State 404 means unsupported. Malformed or inconsistent readings and transport failures mean unknown. Neither a release string nor a cached status authorizes mutation. See `EC/device_agents/FACT_SHEET.md` for the wire contract.
 
-| Script | `timed_out: true` | non-zero `returncode` |
-|---|---|---|
-| start (`_start_phase`) | warning, no failure report; on to the health poll and its alive-guard | `ERROR`, Registry `ERROR`, `/report-failure` `SCRIPT_FAILED`, abort |
-| stop (`_run_stop_script`) | warning, then the typed observation: OFF only on verified `ABSENT`, else `UNRESOLVED` with a reason | same: the exit code is a hint, the observation is the verdict |
-
-**Logging.** `service.py` sets the `httpx` and `httpx2` loggers to WARNING. The status read behind `can_stop` resolves with `log_absence=False`; only a stop command logs `No canonical stop target: …`.
+- `POST /runtime/v2/heavy/start` binds the installed bundle shared by inventory and info, the Registry-matched profile revision, original overrides and complete effective preview. The Agent owns execution. The Router retains resolved argv only for the existing failure reports. STARTED binds the full ID before any readiness probe.
+- `POST /runtime/v2/heavy/stop` uses only the productive namespace, profile and frozen expected ID. Neither a persisted row nor a later observation supplies a substitute. A replacement invalidates the attachment. Exact stop does not require vacancy, a profile listing, complete live enumeration or a healthy Trial assignment. Only the reconciler writes OFF on verified absence.
+- Both commands have a 150 s HTTP timeout. An error or invalid reply cannot establish physical absence or readiness.
 
 ### Observation and alive-guard
 
@@ -161,9 +162,9 @@ Heavy status without active runtime/profile identifiers is never shown as an unk
 | `test_runtime_observation_client.py` | passthrough; every client failure → `INDETERMINATE`; alive-guard confinement |
 | `test_runtime_reconciler.py` · `test_bootstrap.py` | status × presence matrix; only `ABSENT` writes; write-failure isolation; scope selection |
 | `test_control_reconciliation.py` · `test_readiness_evaluation.py` | verdict matrix; commit-before-publish; readiness bound |
-| `test_start_gate.py` · `test_stop_resolution.py` | refusals before any Agent call; incarnation capture + mismatch; OFF only after `ABSENT` |
+| `test_start_gate.py` · `test_stop_resolution.py` | migrated Registry service dispatch without Ollama rows, mixed Agent support, identity and occupancy refusals, bound launch, cancellation races and verified OFF |
 | `test_refresh_and_availability.py` | refresh both directions; 200/409; `can_*` truth table |
-| `test_restart_matrix.py` | real Agent on loopback; restart matrix, multi-live, writer failure, Agent-down |
+| `test_restart_matrix.py` | real Agent routes on loopback, restart, Trial exclusion, replacement, writer failure and outage |
 | `test_dtos_ui.py` · `test_api_heavy_status.py` · `test_runtime_launch_contract.py` | DTO field sets; UI gating |
 
 ---
@@ -186,7 +187,7 @@ Parsed strictly (`config.yaml_strict`): a duplicated key is refused as invalid Y
 |---|---|---|
 | `OS_ORGANISM_SPARK_ENDPOINT` | `spark.endpoint` (`config/env_registry.py`) | full Agent URL / MainHost-routable device address (transitional runtime-target supplier) |
 
-### Registry DB (Heavy + Ollama, primary source)
+### Registry DB (Heavy profiles and Ollama desired state)
 
 The Registry is `persistence.state_root.registry_db_path()` (generation-aware; per-instance locations: `EC/registry/FACT_SHEET.md` *State*). Startup opens one `RegistryStore` and injects it into the `RuntimeManager`, which reads per request; a manager without an injected store opens a fresh store per read. The Registry owns the Heavy context ceiling (`context_ui_max` → `ProfileConfig.max_seq_len`), `worker_capable`, `default_temperature`, `default_max_tokens` (`ge=1`) and warmup values (`WarmupConfig`); the Router validates and projects them strictly (`ProfileConfig`) and supplies no `8192` or warmup fallback (missing/invalid → `RegistryProfileProjectionError`). There is no `capabilities` column. Ordinary status write-back is fire-and-forget; reconciliation writes are committed and checked before memory is published. RuntimeLaunch profile metadata is read-only; UI launch preferences are never persisted to rows.
 
@@ -238,7 +239,7 @@ The in-task re-check covers a deploy landing between request and task. It cannot
  "source_code": "", "field": ""}
 ```
 
-The other three refusals (`start_refusal`: scope not `CONTROLLED` or operation in progress; `can_start` false; busy `try_begin_load`) keep a plain-string `detail`; `start_refusal` stays a pure, I/O-free pre-flight (structural test). An unknown/unprojectable profile stays 400.
+Other control and compatibility refusals keep plain-string `detail`. An unknown or unprojectable profile stays 400.
 
 **Operational consequence:** against an agent older than **1.0.10** every Heavy start is refused `UNVERIFIED / AGENT_TOO_OLD` — the gate working, not a fault. A newer agent reaches a device only through the operator's `python -m os_organism.EC.device_agents.deploy build --kind full` + `deploy` (`EC/device_agents/FACT_SHEET.md`, *Deploy channel (production operator shell)*).
 
@@ -267,7 +268,7 @@ Only the client-bundle redeploy is gated (through `EC/profiles`). Heavy `/load`,
 | Dependency | Purpose | Failure mode |
 |---|---|---|
 | Registry DB (local SQLite) | profiles, status write-back, Ollama desired state | missing (`REGISTRY_MISSING`), refused (`NOT_PRODUCTION_ROOT`) or unreadable: FATAL at startup; one unprojectable row: that row only |
-| Agent2 (`spark.endpoint`, `<model-host>:8000`) | `/resolve`, `/runtime/*`, `/profiles`, `/report-failure`, Ollama lifecycle | Heavy load aborts (no fallback); Ollama endpoints 502/503/504 |
+| Agent2 (`spark.endpoint`, `<model-host>:8000`) | `/info`, `/resolve`, `/runtime/*`, `/profiles`, `/report-failure`, Ollama lifecycle | Heavy load aborts (no fallback); Ollama endpoints 502/503/504 |
 | Ollama (`<model-host>:11434`) | always-on inference (legacy engines) | legacy engines degraded |
 | Caddy (`services.caddy.port`) | reverse proxy for the Workbench | UI cannot reach the Router |
 
@@ -292,7 +293,7 @@ os_organism/EC/router/
 ├── api/                  # routes.py (/api/models, /api/health, /api/release), heavy.py (7),
 │                         # ollama.py (5), profiles.py (3), clients.py, models.py
 ├── core/                 # runtime_manager.py, _agent_helpers.py, _health.py, _observation.py,
-│                         # _reconciler.py, _inventory.py, deploy_state.py, health.py (HealthProber)
+│                         # _reconciler.py, _runtime_v2.py, _inventory.py, deploy_state.py, health.py (HealthProber)
 ├── config/               # router.yaml, loader.py, schema.py, runtimes_loader.py, runtimes_schema.py
 ├── dtos/ui/              # published UI contract (runtime.py, factory.py)
 └── tests/

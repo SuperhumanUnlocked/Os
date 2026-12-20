@@ -109,7 +109,7 @@ def _attached(tmp_path, *, status="RUNNING", observe=None,
         config=_real_config(), agent_url="http://agent:8000",
         registry_store=store, lifecycle_store=lifecycle,
         observe=observe if observe is not None
-        else _observer(PresenceState.INDETERMINATE),
+        else _observer(PresenceState.ALIVE, instance_id=ID_A),
     )
     manager.reconcile_control([
         _result("vllm-real", ReconcileAction.NO_WRITE_ALIVE, instance_id=ID_A),
@@ -719,7 +719,7 @@ class TestServiceWiring:
         """Control must be settled before readiness is asked."""
         lifespan = self._lifespan()
         assert (
-            self._call(lifespan, "reconcile_control").lineno
+            self._call(lifespan, "reconnect").lineno
             < self._call(lifespan, "evaluate_readiness").lineno
         )
 

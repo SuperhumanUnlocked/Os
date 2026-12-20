@@ -98,7 +98,7 @@ def _config():
 
 
 def _manager(store, *, observe=None, read_inventory=None):
-    return RuntimeManager(
+    manager = RuntimeManager(
         config=_config(), agent_url="http://agent:8000",
         registry_store=store,
         lifecycle_store=RuntimeLifecycleStore(store),
@@ -111,6 +111,8 @@ def _manager(store, *, observe=None, read_inventory=None):
             else deployed_reader(store)
         ),
     )
+    manager._evidence = AsyncMock(return_value=({"profile_bundle_id": "b" * 64, "client_id": "internal_2"}, MagicMock()))
+    return manager
 
 
 def _attach(manager, profile_id=PROFILE, instance_id=ID_A):
@@ -148,6 +150,8 @@ def _wire_launch(monkeypatch, *, health, agent_post=None, warmup=None):
                 "effective": {
                     "container_name": CONTAINER,
                     "max_context": 32768,
+                    "kv_cache_budget": 0.85, "kv_cache_dtype": "auto",
+                    "dtype": "auto", "parser": None, "quantization": None,
                 },
             },
             "exec": {"script_name": f"{CONTAINER}_start.sh", "argv": ["0.85"]},
@@ -159,7 +163,7 @@ def _wire_launch(monkeypatch, *, health, agent_post=None, warmup=None):
     )
 
     async def _default_agent_post(agent_url, path, json_data, timeout=10.0):
-        return {"returncode": 0, "stdout": "", "stderr": ""}
+        return {"outcome": "OFF" if path.endswith("/stop") else "STARTED", "instance_id": ID_A}
 
     monkeypatch.setattr(
         f"{_MANAGER}.agent_post",
@@ -185,7 +189,7 @@ class TestRunningSurvivesHostShutdown:
 
         async def agent_post(agent_url, path, json_data, timeout=10.0):
             scripts.append(json_data)
-            return {"returncode": 0, "stdout": "", "stderr": ""}
+            return {"outcome": "OFF" if path.endswith("/stop") else "STARTED", "instance_id": ID_A}
 
         monkeypatch.setattr(f"{_MANAGER}.agent_post", agent_post)
         store = _store(tmp_path, [(PROFILE, "RUNNING", {})])
@@ -233,9 +237,9 @@ class TestInFlightLoadIsAbandoned:
             in_phase.set()
             for _ in range(300):
                 if manager_box["m"]._host_exiting:
-                    return {"returncode": 0, "stdout": "", "stderr": ""}
+                    return {"outcome": "OFF" if path.endswith("/stop") else "STARTED", "instance_id": ID_A}
                 await asyncio.sleep(0.01)
-            return {"returncode": 0, "stdout": "", "stderr": ""}
+            return {"outcome": "OFF" if path.endswith("/stop") else "STARTED", "instance_id": ID_A}
 
         async def warmup(**kwargs):
             in_phase.set()
@@ -282,7 +286,7 @@ class TestExplicitHeavyStopRemainsCanonical:
 
         async def agent_post(agent_url, path, json_data, timeout=10.0):
             scripts.append(json_data)
-            return {"returncode": 0, "stdout": "", "stderr": ""}
+            return {"outcome": "OFF" if path.endswith("/stop") else "STARTED", "instance_id": ID_A}
 
         monkeypatch.setattr(f"{_MANAGER}.agent_post", agent_post)
         store = _store(tmp_path, [(PROFILE, "RUNNING", {})])
@@ -292,7 +296,7 @@ class TestExplicitHeavyStopRemainsCanonical:
         try:
             result = await manager.stop(cancel=True)
             assert result["ok"] is True
-            assert any(item.get("script") == "vllm_stop.sh" for item in scripts)
+            assert any(item.get("expected_instance_id") == ID_A for item in scripts)
             assert store.get_instance(PROFILE).runtime_status == "OFF"
             assert manager._state is HeavyState.STOPPED
         finally:
@@ -303,7 +307,7 @@ class TestExplicitHeavyStopRemainsCanonical:
 
         async def agent_post(agent_url, path, json_data, timeout=10.0):
             scripts.append(json_data)
-            return {"returncode": 0, "stdout": "", "stderr": ""}
+            return {"outcome": "OFF" if path.endswith("/stop") else "STARTED", "instance_id": ID_A}
 
         monkeypatch.setattr(f"{_MANAGER}.agent_post", agent_post)
         store = _store(tmp_path, [(PROFILE, "RUNNING", {})])
@@ -314,7 +318,7 @@ class TestExplicitHeavyStopRemainsCanonical:
         try:
             response = await heavy_module.stop_profile()
             assert response.ok is True
-            assert any(item.get("script") == "vllm_stop.sh" for item in scripts)
+            assert any(item.get("expected_instance_id") == ID_A for item in scripts)
             assert store.get_instance(PROFILE).runtime_status == "OFF"
         finally:
             heavy_module.set_runtime_manager(None)

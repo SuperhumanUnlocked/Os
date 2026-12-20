@@ -204,6 +204,7 @@ def _manager(store, reader):
         read_inventory=reader,
         read_ollama=AsyncMock(return_value=MagicMock(active=False)),
     )
+    m._evidence = AsyncMock(return_value=({"profile_bundle_id": "b" * 64}, MagicMock()))
     m._control_state = ControlState.CONTROLLED
     return m
 

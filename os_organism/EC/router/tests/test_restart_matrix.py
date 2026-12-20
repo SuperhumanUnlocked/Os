@@ -6,19 +6,29 @@ import subprocess
 import threading
 import time
 import unittest.mock
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx2
 import pytest
 import uvicorn
 from fastapi import FastAPI, Request, Response
 
-from os_organism.EC.device_agents.app.api import runtime as agent_runtime
+from os_organism.EC.device_agents.app.core import (
+    agent_info,
+    profile_inventory,
+    resolver,
+)
+from os_organism.EC.device_agents.app.core.models import (
+    LiveHeavy,
+    RuntimeState,
+    new_observation,
+)
 from os_organism.EC.device_agents.app.core.models import (
     PresenceState as AgentPresenceState,
 )
-from os_organism.EC.device_agents.app.core.models import new_observation
 from os_organism.EC.device_agents.app.main import app as device_agent_app
 from os_organism.EC.device_agents.app.platform.linux import container_inspector
 from os_organism.EC.registry.models import RuntimeInstance
@@ -43,7 +53,7 @@ ID_X = "a17c" + "0" * 60
 
 HEALTH_PATH = "/h"
 WARMUP_PATH = "/v1/chat/completions"
-EXEC_SCRIPT_PATH = "/runtime/exec-script"
+STOP_PATH = "/runtime/v2/heavy/stop"
 OBSERVATION_PATH = f"/runtime/workload/{CONTAINER}/observation"
 LEGACY_RUNNING_PATH = f"/runtime/container/{CONTAINER}/running"
 
@@ -98,18 +108,12 @@ class _Harness:
     is reached over TCP by the Router's own unpatched httpx2 clients:
 
       GET  /runtime/workload/{name}/observation  the REAL device_agents route
-      POST /runtime/exec-script                  the REAL device_agents route
+      GET  /info and /runtime/v2/state           Device and physical identity
+      POST /runtime/v2/heavy/stop                installed exact stop
       GET  /h                                    the profile's health_url
       POST /v1/chat/completions                  the profile's warmup endpoint
 
-    The first two are the shipped Agent app, mounted whole — NO Agent route is
-    shadowed. Only the Agent's OS touchpoints are displaced, each at the seam
-    the Agent's own suite uses: `container_inspector.observe_container` reads
-    `devices` instead of shelling out
-    (test_runtime_observation.py:283-288), and `runtime.SCRIPT_RUNNER`
-    runs `devices` instead of a profile script (test_runtime.py). Everything
-    above those seams — routing, request validation, script-path resolution
-    inside the bundle, response mapping — is production code.
+    The real Agent app is mounted whole. Only external Device effects are simulated.
     """
 
     base_url: str
@@ -135,10 +139,9 @@ class _Harness:
     # failed poll finds it gone. This is how process-loss is made to happen
     # mid-readiness rather than before it (M4a).
     kill_device_on_health: str | None = None
-    # What the stop script does to the device. None = nothing (the "script
-    # exited zero but the runtime is still there" case, M6b).
+    trial: bool = False
     stop_script_kills: str | None = None
-    exec_calls: list[dict] = field(default_factory=list)
+    exec_calls: list[str] = field(default_factory=list)
 
     def reset(self) -> None:
         """Per-test state. The socket and the seams outlive it."""
@@ -152,6 +155,7 @@ class _Harness:
         self.break_observation_on_health = False
         self.kill_device_on_health = None
         self.stop_script_kills = None
+        self.trial = False
         self.exec_calls.clear()
 
     def set_device(self, name: str, *, running: bool, instance_id: str | None) -> None:
@@ -227,13 +231,6 @@ def _build_app(harness_box: dict) -> FastAPI:
     return app
 
 
-# The profile scripts the Registry rows name. The REAL exec-script route
-# resolves and stat()s them inside the bundle before it runs anything, so they
-# have to exist as files — what they CONTAIN is irrelevant, because the injected
-# runner is what stands where the process would be.
-_PROFILE_SCRIPTS = ("vllm_start.sh", "vllm_stop.sh")
-
-
 @pytest.fixture(scope="module")
 def harness(tmp_path_factory):
     """One socket and one set of seam patches for the whole module.
@@ -268,34 +265,54 @@ def harness(tmp_path_factory):
             artifact_id=device.artifact_id,
         )
 
-    def _run_script(argv, **_kwargs):
-        """Stands where the profile script's process would be (WO-15).
+    def survey():
+        live = [
+            LiveHeavy(namespace="trial" if state.trial else "productive",
+                      profile_id=PROFILE if name == CONTAINER else PROFILE_B,
+                      container_name=name, instance_id=device.instance_id,
+                      session_id="a" * 64 if state.trial else None,
+                      bundle_id="b" * 64 if state.trial else None)
+            for name, device in state.devices.items() if device.running
+        ]
+        # Deliberately incomplete survey and unknown Trial slot. Neither
+        # invalidates a proven physical identity or prevents exact stop.
+        return RuntimeState(live=live)
 
-        Called by the REAL exec-script route from its worker thread, with the
-        script path the route resolved inside the bundle. Recorded by script
-        NAME so the record stays about the profile rather than about a temp
-        directory, and so it reads the same as when a double served this route.
+    def named(name):
+        device = state.devices.get(name)
+        return device.instance_id if device and device.running else None
 
-        Returns 0 unconditionally: the stop path's verdict comes from the
-        observation that FOLLOWS this call, never from its exit code
-        (runtime_manager.py:1601-1604, "its exit code is a hint, never a
-        verdict"), which is exactly what the M6 variant exercises.
-        """
-        state.exec_calls.append(
-            {"script": Path(argv[0]).name, "argv": [str(a) for a in argv[1:]]}
-        )
+    def verify(identity, name, profile):
+        assert identity == named(name) and profile == PROFILE and not state.trial
+
+    def run(argv, **kwargs):
+        state.exec_calls.append(argv[4])
         if state.stop_script_kills:
             state.kill_device(state.stop_script_kills)
-        return subprocess.CompletedProcess(argv, 0, "stopped", "")
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
 
     bundle = tmp_path_factory.mktemp("agent-profiles")
-    for script in _PROFILE_SCRIPTS:
-        (bundle / script).write_text("#!/bin/sh")
-
+    spec = {"profile": {"runtime": "vllm", "id": PROFILE},
+            "qualified": {"container_name": CONTAINER, "max_context": 32768, "dtype": "auto",
+                          "quantization": None, "parser": None, "kv_cache_dtype": "auto"},
+            "defaults": {"kv_cache_budget": 0.85}, "overridables": ["kv_cache_budget"],
+            "exec_template": {"script_name": "start.sh", "argv": ["0.85"]}}
+    release = (bundle, [{"profile_id": PROFILE, "spec": "spec", "stop_script": "stop.sh"}],
+               {"spec": json.dumps(spec)}, None)
+    check = unittest.mock.Mock(pass_fds=())
     patcher = pytest.MonkeyPatch()
+    patcher.setenv("OS_ORGANISM_IDENTITY_FILE", str(bundle / "identity.json"))
+    patcher.setattr(agent_info, "_load_json", lambda path: {"device_id": "local", "client_id": "internal_2"})
+    patcher.setattr("os_organism.EC.profiles.reconcile.load_bindings_or_empty",
+                    lambda: {"internal_2": SimpleNamespace(device_id="local")})
+    patcher.setattr(profile_inventory, "state_read", lambda: nullcontext(lambda: RuntimeState().trial))
+    patcher.setattr(profile_inventory, "_deployment", lambda: nullcontext((None, release, check)))
     patcher.setattr(container_inspector, "observe_container", _observe_container)
-    patcher.setattr(agent_runtime, "SCRIPTS_DIR", str(bundle))
-    patcher.setattr(agent_runtime, "SCRIPT_RUNNER", _run_script)
+    patcher.setattr(container_inspector, "observe_state", survey)
+    patcher.setattr(container_inspector, "named_container", named)
+    patcher.setattr(container_inspector, "verify_owned", verify)
+    patcher.setattr(container_inspector, "removal_confirmed", lambda identity, name: named(name) is None)
+    patcher.setattr(resolver, "_PROCESS", run)
 
     config = uvicorn.Config(
         _build_app(box), host="127.0.0.1", port=0, log_level="warning",
@@ -472,7 +489,7 @@ async def restart(
     results = await reconcile_runtime_state_at_startup(
         store, lifecycle_store, _late_bound_observer(harness),
     )
-    control_state = manager.reconcile_control(results)
+    control_state = await manager.reconnect(results)
     if (
         control_state is ControlState.CONTROLLED
         and manager.get_attached_profile_id() is not None
@@ -564,11 +581,9 @@ class TestTheWireIsReal:
             assert paths.index(OBSERVATION_PATH) < paths.index(HEALTH_PATH)
             assert paths.index(HEALTH_PATH) < paths.index(WARMUP_PATH)
 
-            # A healthy first poll costs exactly one GET, and the alive-guard
-            # never runs because the guard only fires after a FAILED poll: the
-            # reconcile's observation is the only one.
+            # Recheck the observed ID after warmup before publishing READY.
             assert harness.count(HEALTH_PATH) == 1
-            assert harness.count(OBSERVATION_PATH) == 1
+            assert harness.count(OBSERVATION_PATH) == 2
             assert harness.count(LEGACY_RUNNING_PATH) == 0
 
             assert ("GET", OBSERVATION_PATH) in harness.requests
@@ -999,10 +1014,7 @@ class TestIncarnationMismatchAtStop:
     async def test_a_replaced_incarnation_is_not_stopped_as_our_child(
         self, tmp_path, harness
     ):
-        """A container with our name and a different id is somebody else's
-        process. The attach is dropped BEFORE anything is stopped, the stop then
-        proceeds against the persisted row, and only a verified absence writes
-        OFF."""
+        """Replacement needs independent reattachment and a new stop."""
         harness.set_device(CONTAINER, running=True, instance_id=ID_X)
         store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
         try:
@@ -1015,20 +1027,17 @@ class TestIncarnationMismatchAtStop:
 
             result = await manager.stop()
 
-            assert result["ok"] is True, result
-            assert manager.get_control_state() is ControlState.CONTROLLED
-            assert manager.get_attached_profile_id() is None
+            assert not result["ok"]
+            assert manager.get_control_state() is ControlState.UNRESOLVED
             assert manager.get_instance_id() is None
-            assert manager.get_status()["state"] == HeavyState.STOPPED.value
-
-            row = _row(store)
-            assert row.runtime_status == "OFF"
-            assert row.runtime_status_since != SEEDED_SINCE
-
-            # The stop script really ran, against the row's own container.
-            assert harness.exec_calls, "the stop script was never invoked"
-            assert harness.exec_calls[0]["argv"] == [CONTAINER]
-            assert EXEC_SCRIPT_PATH in harness.paths()
+            assert not harness.exec_calls and STOP_PATH not in harness.paths()
+            assert _row(store).runtime_status == "RUNNING"
+            await manager.refresh()
+            assert manager.get_instance_id() == ID_Y
+            assert (await manager.stop())["ok"]
+            assert harness.count(STOP_PATH) == 1
+            assert len(harness.exec_calls) == 1 and ID_Y in harness.exec_calls[0]
+            assert _row(store).runtime_status == "OFF"
         finally:
             store.close()
 
@@ -1050,7 +1059,7 @@ class TestIncarnationMismatchAtStop:
             result = await manager.stop()
 
             assert result["ok"] is True
-            assert "still alive" in (result["reason"] or "")
+            assert "unverified" in result["reason"]
             assert manager.get_control_state() is ControlState.UNRESOLVED
             assert manager.get_attached_profile_id() is None
 
@@ -1064,51 +1073,16 @@ class TestIncarnationMismatchAtStop:
             store.close()
 
 
-    async def test_the_mismatch_branch_itself_drops_the_attach(
-        self, tmp_path, harness
-    ):
-        """The discriminating twin the end-to-end case cannot be.
-
-        A stop against a replaced incarnation and a stop against our own child
-        END in the same place — row OFF, CONTROLLED, nothing attached — so the
-        case above cannot tell them apart, and on its own it would pass just as
-        well if the mismatch branch never ran. What is unique to a mismatch is
-        what happens BEFORE the script: the attach memory is dropped and the
-        scope goes UNRESOLVED, naming both incarnations. That is asserted here,
-        on the real observation, against the real target resolution.
-        """
+    async def test_trial_is_not_attached_or_warmed(self, tmp_path, harness):
+        harness.trial = True
         harness.set_device(CONTAINER, running=True, instance_id=ID_X)
-        store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
+        store = _registry(tmp_path, harness.base_url, [(PROFILE, "OFF", {})])
         try:
             manager = await restart(harness, store)
-            target = manager._active_profile
-            assert manager.get_instance_id() == ID_X
-
-            # --- our own child: the attach survives untouched ----------------
-            kept = await manager._verify_attached_incarnation(target)
-            assert kept is target
-            assert manager.get_attached_profile_id() == PROFILE
-            assert manager.get_instance_id() == ID_X
-            assert manager.get_control_state() is ControlState.CONTROLLED
-
-            # --- a replacement: the attach is dropped before anything is run --
-            harness.replace_device(CONTAINER, ID_Y)
-            re_resolved = await manager._verify_attached_incarnation(target)
-
-            assert manager.get_attached_profile_id() is None
-            assert manager.get_instance_id() is None
             assert manager.get_control_state() is ControlState.UNRESOLVED
-
-            diagnostic = manager._control_diagnostic or ""
-            assert ID_X in diagnostic and ID_Y in diagnostic, diagnostic
-            assert "replaced" in diagnostic
-
-            # The stop is not abandoned: the target is re-resolved from the
-            # persisted row, so the replacement still gets stopped — just never
-            # on the false premise that it is ours.
-            assert re_resolved is not None
-            assert re_resolved.id == PROFILE
-            assert _row(store).runtime_status == "RUNNING"
+            assert not manager.can_stop()
+            assert HEALTH_PATH not in harness.paths()
+            assert _row(store).runtime_status == "OFF"
         finally:
             store.close()
 
@@ -1127,11 +1101,6 @@ class TestHarnessDiscipline:
     def test_no_agent_route_is_shadowed(self):
         """Every route under /runtime/ must reach the real Agent, or the matrix
         would be grading a stub against itself.
-
-        WO-15 emptied this set: `/runtime/exec-script` was the last shadow, kept
-        only because the route shelled out unconditionally. With the process
-        behind an injected runner the route runs here like the other two, so the
-        parent app owns nothing under /runtime/ at all.
         """
         from os_organism.EC.router.tests import test_restart_matrix as module
 
