@@ -4577,6 +4577,16 @@
    "providers": [],
    "tests": []
   },
+  "os_organism/EC/device_agents/app/core/_trial_memory.py": {
+   "production": [
+    "os_organism/EC/device_agents/app/core/resolver.py"
+   ],
+   "providers": [],
+   "tests": [
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
+    "os_organism/EC/device_agents/tests/test_build.py"
+   ]
+  },
   "os_organism/EC/device_agents/app/core/agent_info.py": {
    "production": [
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
@@ -12511,6 +12521,7 @@
     "os_organism/EC/device_agents/app/__init__.py",
     "os_organism/EC/device_agents/app/core/__init__.py",
     "os_organism/EC/device_agents/app/core/_asset_intake.py",
+    "os_organism/EC/device_agents/app/core/_trial_memory.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/capability_store.py",
     "os_organism/EC/device_agents/app/core/installed_assets.py",

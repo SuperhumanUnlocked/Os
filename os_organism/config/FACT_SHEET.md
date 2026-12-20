@@ -133,6 +133,8 @@ A dev lane leaves `data_dir` unset (stores in `<LaneRoot>\os_organism\var\data`)
 
 `OS_ORGANISM_CONFIG_FINGERPRINT` is snapshot transport (parent → child), not an override.
 
+The Device Agent resolver registers `*` as a `PROCESS_BOUNDARY` because the approved Trial container supplies its non-secret `env_names` at deployment. The private precheck reads only those names before and after the vacancy survey. Missing, empty or changed values refuse admission. The resolver never copies or forwards the host environment.
+
 ---
 
 ## State root — what `paths.data_dir` decides

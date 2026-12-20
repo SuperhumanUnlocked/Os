@@ -281,40 +281,60 @@ def _asset_record(device, root):
     return record["approval"], index
 
 
-def _trial_deployment(summary, root):
-    proof = _asset_record(summary.device, root)[0]
-    if root == _AGENT / "config" / "heavy":
-        if not isinstance(proof, dict) or proof.keys() != {"target", "approvals"}:
-            return None
-        slot = TrialSlot("local", root, agent_root=_AGENT / "releases", profiles_root=_PROFILES)
-        if _regular(slot._pointer, 64) != summary.generation.encode():
-            return None
-        deployment = slot._record(summary.generation)["deployment"]
-        if deployment["target"] != proof["target"]:
-            return None
-        # Staging can retain the previous approval. Only the generation
-        # selected by candidate_current can use its own entry.
-        entry = proof["approvals"].get(summary.generation)
-        if (entry and entry["release"] == deployment["release"] == json.loads(_agent_release())["agent_payload_id"]
-                and entry["launch"] == summary.expected_identity):
-            return entry["assets"]
-        return None
-    return proof
-
-
-def _check_trial_assets(summary, root, intent, spec, files, data):
+def _trial_evidence(device, root):
+    """Translate record failures only for start checks. Deploy needs the original error."""
     try:
-        proof = _trial_deployment(summary, root)
+        return _asset_record(device, root)[0]
+    except (OSError, ValueError, RecursionError) as exc:
+        raise PermissionError("Trial asset evidence refused") from exc
+
+
+def _installed_approval(slot, summary, client, release):
+    """A present generation entry with null assets approves a plain launch."""
+    if _existing(slot.root / ".writer") is not None or _regular(slot._pointer, 64) != summary.generation.encode():
+        raise PermissionError("unresolved Trial transition")
+    deployment = slot._record(summary.generation)["deployment"]
+    proof = _trial_evidence(slot.device, slot.root)
+    target = deployment["target"]
+    _hex(deployment["order"])
+    if (deployment.keys() != {"target", "release", "order"}
+            or target.keys() != {"device_id", "client_id"}
+            or any(type(v) is not str or not v.strip() or len(v) > 256 for v in target.values())
+            or target["client_id"] != client or deployment["release"] != release
+            or not isinstance(proof, dict) or proof.keys() != {"target", "approvals"}
+            or proof["target"] != target or not isinstance(proof["approvals"], dict)
+            or len(proof["approvals"]) > 2):
+        raise PermissionError("missing or foreign Trial deployment")
+    entry = proof["approvals"].get(summary.generation)
+    if (not isinstance(entry, dict) or entry.keys() != {"release", "launch", "assets"}
+            or entry["release"] != release or entry["launch"] != summary.expected_identity):
+        raise PermissionError("missing Trial approval")
+    return entry["assets"]
+
+
+def _trial_deployment(summary, root):
+    if root == _AGENT / "config" / "heavy":
+        slot = TrialSlot("local", root, agent_root=_AGENT / "releases", profiles_root=_PROFILES)
+        try:
+            return _installed_approval(slot, summary, json.loads(_installed_profiles()[3])["client_id"],
+                                       json.loads(_agent_release())["agent_payload_id"])
+        except PermissionError:
+            return None
+    return _trial_evidence(summary.device, root)
+
+
+def _check_trial_assets(summary, proof, argv, spec, files, data):
+    try:
         if (not isinstance(proof, dict) or proof.keys() != {
                 "assignment", "upstream", "container", "argv", "launch_id", "bindings"}
-                or proof["assignment"] != asdict(summary) or proof["argv"] != list(intent.argv)):
+                or proof["assignment"] != asdict(summary) or proof["argv"] != list(argv)):
             raise PermissionError("Trial asset evidence refused")
         upstream = tuple(proof["upstream"])
         container = proof["container"]
         composition = spec["metadata"]["composition"]
         profile = spec["profile"]
         settings = _settings(upstream, profile["image"], files[data["entry"]["spec"]], composition, container)
-        if (upstream[0] != profile.get("model")
+        if (upstream[0] != profile.get("model") or not re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", upstream[1])
                 or _launch_digest({"launch": settings}) != _hex(proof["launch_id"])):
             raise ValueError("installed launch requires requalification")
         bindings = []
@@ -329,7 +349,8 @@ def _check_trial_assets(summary, root, intent, spec, files, data):
             bindings.append(InstalledBinding(mount, directory, tuple(map(Path, roots))))
     except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError) as exc:
         raise PermissionError("Trial asset evidence refused") from exc
-    check_installed_mounts(bindings, composition, container)
+    mounts = check_installed_mounts(bindings, composition, container)
+    return tuple((mount.path.resolve(strict=True), _stamp(mount.path.stat())) for mount in mounts)
 
 
 @dataclass(frozen=True)
@@ -684,7 +705,7 @@ class TrialSlot:
             raise ValueError("wrong Heavy runtime configuration")
         check_command(intent, spec, script)
         if composed_trial:
-            _check_trial_assets(summary, self.root, intent, spec, files, data)
+            _check_trial_assets(summary, _trial_deployment(summary, self.root), intent.argv, spec, files, data)
             raise PermissionError("preview refused")
         return spec, image, script, body, files[config] if config else None
 

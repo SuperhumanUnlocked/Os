@@ -3,13 +3,38 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from os_organism.EC.device_agents.app.platform.linux import service_manager
+from os_organism.EC.device_agents.app.platform.linux import (
+    container_inspector,
+    service_manager,
+)
 from os_organism.EC.device_agents.app.platform.linux.container_inspector import (
     DockerInspector,
     container_running,
     observe_heavy,
     observe_state,
 )
+
+
+def test_trial_image_command_and_memory(monkeypatch):
+    from io import StringIO
+
+    for entry, cmd, mode in [('["vllm","serve"]', "null", "image_entrypoint"),
+                             ("null", "[]", "explicit_serve")]:
+        monkeypatch.setattr(container_inspector, "_local", lambda *args: f"{entry}\n{cmd}\n")
+        container_inspector._trial_invocation("image", mode)
+        with pytest.raises(PermissionError):
+            container_inspector._trial_invocation("image", "explicit_serve" if mode == "image_entrypoint"
+                                                 else "image_entrypoint")
+        cmd = '["serve"]'
+        with pytest.raises(PermissionError):
+            container_inspector._trial_invocation("image", mode)
+    facts = "MemTotal: 4097 kB\nMemAvailable: 3072 kB\n"
+    monkeypatch.setattr(container_inspector, "open", lambda *args, **kwargs: StringIO(facts), raising=False)
+    assert container_inspector._trial_memory_facts() == dict(total_mib=4, available_mib=3)
+    facts += "MemAvailable: 4096 kB\n"
+    with pytest.raises(ValueError):
+        container_inspector._trial_memory_facts()
+
 
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
 

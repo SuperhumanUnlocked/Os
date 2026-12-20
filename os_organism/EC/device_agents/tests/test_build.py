@@ -2055,6 +2055,8 @@ def test_installed_direct_start(productive_install):
                            entries[0].start_script, tuple(external["argv"]))
     with pytest.raises(PermissionError):
         hs.start_heavy(slot, intent)
+    with pytest.raises(PermissionError, match="installed start"):
+        hs.start_heavy(slot, replace(intent, namespace="trial", session="a" * 64))
     with pytest.raises(PermissionError):
         hs.start_heavy(None, intent)
     with pytest.raises(hs.HeavyConflict):
@@ -2290,6 +2292,47 @@ container_inspector._survey_run = survey
 """
 
 _TRIAL_RECEIVER = _TRIAL_SETUP + _TRIAL_SURVEY + r"""
+from app.core import resolver
+from unittest.mock import MagicMock
+
+store = MagicMock()
+store.check_before_launch.return_value.blocked = False
+resolver.CapabilityStore = lambda: store
+image = "sha256:" + "f"*64
+reference = candidates["A"]["launch"]["image"]
+def inspect(cmd, **kwargs):
+    if cmd[0] == "docker" and cmd[3] == "image":
+        assert cmd[1:3] == ["--host", "unix:///var/run/docker.sock"]
+        if cmd[-1] in (image, "sha256:"+"e"*64):
+            text = '["vllm","serve"]\nnull\n'
+        else:
+            assert cmd[-1] == reference
+            text = image + "|" + reference + "\n"
+        return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
+    return survey(cmd, **kwargs)
+container_inspector._survey_run = inspect
+
+def precheck(state, refused=False, **extra):
+    source = Path(candidates["A"]["launch"]["assets"]["inputs"]["model"]["source"])
+    def audit(event, args):
+        if event in ("open", "os.listdir", "os.scandir") and isinstance(args[0], str):
+            if Path(args[0]).is_relative_to(source):
+                raise AssertionError("asset payload access")
+        if event == "subprocess.Popen":
+            raise AssertionError("unexpected dispatch")
+    watching = True
+    sys.addaudithook(lambda event, args: watching and audit(event, args))
+    try:
+        assert resolver._precheck_trial(profile=state["display_name"], revision=state["revision"],
+                                        session=state["session"], bundle=state["bundle"], **extra) is None
+    except (PermissionError, ValueError, TypeError):
+        if not refused:
+            raise
+    else:
+        assert not refused
+    finally:
+        watching = False
+
 def drive(previous, key=None, fault="", changed=()):
     global busy
     raw, launch, bundle = None, None, None
@@ -2307,6 +2350,8 @@ def drive(previous, key=None, fault="", changed=()):
         order["release"] = "1"*64
     if fault == "launch":
         launch["revision"] = "1"*64
+    if fault == "override":
+        launch.update(budget=0.8, argv=["0.80", "512", "auto"])
     with closing(_receive(encode(target), encode(order), raw)) as exchange:
         challenge = next(exchange)
         for phase in ("prepare", "commit"):
@@ -2365,6 +2410,18 @@ def refuse(previous, key, fault, error=PermissionError, changed=()):
     assert not (root / ".writer").exists()
 
 empty = drive(None)
+refuse(empty, "plain", "override", ValueError)
+plain = drive(empty, "plain")
+precheck(plain)
+backup = record.read_bytes()
+record.unlink()
+precheck(plain, True)
+record.write_bytes(backup)
+with patch.object(inv, "_installed_profiles", wraps=inv._installed_profiles) as profiles:
+    installed = profiles()
+    profiles.return_value = (*installed[:3], encode(dict(client_id="foreign")))
+    precheck(plain, True)
+empty = drive(plain)
 refuse(empty, "A", "target", ValueError)
 refuse(empty, "A", "release")
 refuse(empty, "A", "expired")
@@ -2375,6 +2432,48 @@ refuse(empty, "A", "busy")
 refuse(empty, "A", "occupied")
 first = drive(empty, "A")
 assert first["state"] == "ASSIGNED"
+variable = "TIKTOKEN_RS_CACHE_DIR"
+os.environ.pop(variable, None)
+precheck(first, True)
+os.environ[variable] = ""
+precheck(first, True)
+os.environ[variable] = "/cache"
+observe = inv._observe_device
+def change_variable(q):
+    result = observe(q)
+    os.environ[variable] = "/changed"
+    return result
+with patch.object(inv, "_observe_device", change_variable):
+    precheck(first, True)
+assert os.environ[variable] == "/changed"
+precheck(first)
+precheck(first, True, argv=[])
+precheck(first, True, overrides={})
+precheck(dict(first, revision="0"*64), True)
+busy = True
+precheck(first, True)
+busy = False
+store.check_before_launch.return_value.blocked = True
+precheck(first, True)
+store.check_before_launch.return_value.blocked = False
+with patch.object(container_inspector, "local_image", return_value=(image, ("other@" + reference.split("@")[1],))):
+    precheck(first, True)
+with patch.object(container_inspector, "local_image", side_effect=[
+        (image, (reference,)), ("sha256:"+"e"*64, (reference,))]) as lookup:
+    precheck(first, True)
+    assert lookup.call_count == 2
+def drift(q):
+    result = observe(q)
+    record.unlink()
+    return result
+saved = record.read_bytes()
+with patch.object(inv, "_observe_device", drift):
+    precheck(first, True)
+assert not record.exists()
+record.write_bytes(saved)
+(root / ".writer").mkdir()
+precheck(first, True)
+(root / ".writer").rmdir()
 refuse(empty, "B", "old")
 refuse(first, "B", "stale")
 for phase in ("prepare", "commit"):
@@ -2402,7 +2501,10 @@ member = Path(candidates["A"]["launch"]["assets"]["inputs"]["model"]["source"]) 
 member.write_bytes(b"bad")
 again = drive(second, "A")
 assert first["bundle"] == again["bundle"] and first["session"] != again["session"]
+precheck(first, True)
+precheck(again)
 refuse(again, "A", "withdraw", ValueError, [str(member)])
+precheck(again, True)
 assert inv._trial_deployment(inv.TrialSummary(**again), root) is None
 member.write_bytes(b"abc")
 last = drive(again, "A")
@@ -2422,10 +2524,11 @@ def installed_trial(productive_install, trial, local_assets):
     release = json.loads((active / "release-manifest.json").read_bytes())["agent_payload_id"]
     spec = yaml.safe_load(files["one.yaml"])
     spec["profile"]["model"] = "fixture"
+    spec["qualified"]["fixed_flags"] = ["/model", "--host 127.0.0.1"]
     image = spec["profile"]["image"]
     model = local_assets["inputs"]["model"]
     host = "/" + model.source.as_posix().replace(":", "").lstrip("/")
-    container = {"mounts": {"model": host + ":/model:ro"}}
+    container = {"mounts": {"model": host + ":/model:ro"}, "env_names": ["TIKTOKEN_RS_CACHE_DIR"]}
     upstream = local_assets["upstream"]
     inputs = dict(model=dict(manifest=model.manifest.decode(), source=str(model.source), sources=model.sources,
                              recipe_hex=None, directory=True, roots=[str(model.source)]))
@@ -2440,8 +2543,30 @@ def installed_trial(productive_install, trial, local_assets):
         launch = dict(profile="canonical", revision=revision, expected_launch=build.content_id(files.items()),
                       image=image, argv=["0.70", "512", "auto"], budget=None, assets=assets)
         candidates[key] = dict(raw=_package(source, files).decode(), launch=launch)
+    plain = source.parent / "plain"
+    plain.mkdir()
+    spec["metadata"] = {"profile_revision": revision}
+    files = {"one.yaml": yaml.safe_dump(spec).encode(), "vllm_stop.sh": files["vllm_stop.sh"],
+             "vllm_one_start.sh": b"#!/bin/sh\nexit 0\n"}
+    for name, raw in files.items():
+        (plain / name).write_bytes(raw)
+    candidates["plain"] = dict(raw=_package(plain, files).decode(),
+                               launch=dict(launch, assets=None, expected_launch=build.content_id(files.items())))
     target = dict(device_id="fixture-device", client_id=CLIENT_ID)
     return agent, active, target, release, candidates
+
+
+def test_trial_variable_selection(monkeypatch):
+    from types import SimpleNamespace
+
+    class Environment:
+        def get(self, name):
+            assert name in {"FIRST", "SECOND"}
+            return name.lower()
+
+    monkeypatch.setattr(hs, "os", SimpleNamespace(environ=Environment()))
+    assert hs._trial_variables([]) == ()
+    assert hs._trial_variables(["SECOND", "FIRST"]) == ("second", "first")
 
 
 def test_installed_trial_exchange(installed_trial):
@@ -2454,6 +2579,32 @@ def test_installed_trial_exchange(installed_trial):
         env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
     assert result.returncode == 0, result.stderr
     assert (agent / "current").resolve() == active and (profiles / "current").resolve() == productive
+
+
+def test_trial_resource_thresholds():
+    from os_organism.EC.device_agents.app.core._trial_memory import _plan
+
+    watchdog = dict(poll_seconds=1, grace_seconds=30, consecutive_samples=5, available_floor_gib=6,
+                    free_floor_gib=2, free_available_ceiling_gib=10)
+    memory = dict(auto_reserve_gib=26, auto_kv_target_gib=20, fixed_estimate_mib=70*1024,
+                  min_kv_mib=4*1024, cgroup_slack_gib=5, cgroup_host_reserve_gib=16,
+                  admission_extra_gib=4, context_tokens=262144, max_sequences=1, watchdog=watchdog)
+
+    def plan(gmu, available=100*1024, **changes):
+        return _plan(dict(version=1, memory=dict(memory, **changes)), total_mib=100*1024,
+                     available_mib=available, explicit_gmu_millis=gmu)
+
+    auto = plan(None)
+    assert auto == plan(740) and not auto["explicit_reserve_warning"]
+    assert auto["estimated_kv_mib"] == memory["min_kv_mib"] and auto["watchdog"] == watchdog
+    assert plan(790, 88*1024)["memory_bytes"] == 84 << 30
+    for gmu, available in [(739, 100*1024), (790, 88*1024-1), (800, 100*1024), (790, 100*1024+1)]:
+        with pytest.raises(ValueError):
+            plan(gmu, available)
+    for change in (dict(auto_reserve_gib=25), dict(cgroup_host_reserve_gib=15),
+                   dict(admission_extra_gib=3), dict(watchdog=dict(watchdog, poll_seconds=False))):
+        with pytest.raises(ValueError):
+            plan(740, **change)
 
 
 def test_trial_client_installed(installed_trial, monkeypatch, tmp_path):

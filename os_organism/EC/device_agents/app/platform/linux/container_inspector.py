@@ -859,6 +859,31 @@ def _local(*argv, timeout=DEFAULT_DOCKER_TIMEOUT_SEC, **options):
     return result.stdout.decode("ascii")
 
 
+def _trial_memory_facts():
+    facts = {}
+    with open("/proc/meminfo", encoding="ascii") as source:
+        for line in source:
+            key, _, value = line.partition(":")
+            if key in ("MemTotal", "MemAvailable"):
+                if key in facts or not re.fullmatch(r"\s*[0-9]+\s+kB\s*", value):
+                    raise ValueError("invalid Linux memory reading")
+                facts[key] = int(value.split()[0]) // 1024
+    if len(facts) != 2:
+        raise ValueError("missing Linux memory reading")
+    return dict(total_mib=facts["MemTotal"], available_mib=facts["MemAvailable"])
+
+
+def _trial_invocation(image, mode):
+    # Inspect the immutable local ID. The generated arguments replace CMD.
+    fmt = "{{json .Config.Entrypoint}}\n{{json .Config.Cmd}}"
+    entry, cmd = map(json.loads, _local("image", "inspect", "--format", fmt, image).splitlines())
+    if (cmd not in (None, []) or
+            not (mode == "image_entrypoint" and entry in (["vllm", "serve"], ["/usr/local/bin/vllm", "serve"])
+                 or mode == "explicit_serve" and entry in (None, []))):
+        raise PermissionError("incompatible Trial image invocation")
+    return entry, cmd
+
+
 def local_image(reference):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]*(?:@sha256:[0-9a-f]{64}|:[\w.-]+)", reference):
         raise ValueError("unverified image reference")
