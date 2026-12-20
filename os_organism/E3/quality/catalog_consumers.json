@@ -3115,6 +3115,8 @@
     "os_organism/EC/device_agents/app/api/profiles.py",
     "os_organism/EC/device_agents/app/api/resolve.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
+    "os_organism/EC/device_agents/app/core/_asset_intake.py",
+    "os_organism/EC/device_agents/app/core/_trial_deploy.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
@@ -3125,6 +3127,7 @@
     "os_organism/EC/device_agents/deploy/__init__.py",
     "os_organism/EC/device_agents/deploy/__main__.py",
     "os_organism/EC/device_agents/deploy/build.py",
+    "os_organism/EC/device_agents/deploy/manifests.py",
     "os_organism/EC/device_agents/deploy/ops.py",
     "os_organism/EC/file_service/access_service.py",
     "os_organism/EC/file_service/adapters/http_adapter.py",
@@ -4331,6 +4334,8 @@
     "os_organism/EC/device_agents/app/api/profiles.py",
     "os_organism/EC/device_agents/app/api/resolve.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
+    "os_organism/EC/device_agents/app/core/_asset_intake.py",
+    "os_organism/EC/device_agents/app/core/_trial_deploy.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
@@ -4341,6 +4346,7 @@
     "os_organism/EC/device_agents/deploy/__init__.py",
     "os_organism/EC/device_agents/deploy/__main__.py",
     "os_organism/EC/device_agents/deploy/build.py",
+    "os_organism/EC/device_agents/deploy/manifests.py",
     "os_organism/EC/device_agents/deploy/ops.py",
     "os_organism/EC/profiles/__main__.py",
     "os_organism/EC/profiles/reconcile.py",
@@ -4395,6 +4401,8 @@
     "os_organism/EC/device_agents/app/api/profiles.py",
     "os_organism/EC/device_agents/app/api/resolve.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
+    "os_organism/EC/device_agents/app/core/_asset_intake.py",
+    "os_organism/EC/device_agents/app/core/_trial_deploy.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
@@ -4403,6 +4411,7 @@
     "os_organism/EC/device_agents/app/platform/linux/container_inspector.py",
     "os_organism/EC/device_agents/app/platform/linux/host_facts.py",
     "os_organism/EC/device_agents/deploy/build.py",
+    "os_organism/EC/device_agents/deploy/manifests.py",
     "os_organism/EC/registry/generator/core.py"
    ],
    "providers": [
@@ -4486,6 +4495,8 @@
     "os_organism/EC/device_agents/app/api/profiles.py",
     "os_organism/EC/device_agents/app/api/resolve.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
+    "os_organism/EC/device_agents/app/core/_asset_intake.py",
+    "os_organism/EC/device_agents/app/core/_trial_deploy.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/core/resolver.py",
@@ -4493,6 +4504,7 @@
     "os_organism/EC/device_agents/app/platform/linux/container_inspector.py",
     "os_organism/EC/device_agents/app/platform/linux/host_facts.py",
     "os_organism/EC/device_agents/deploy/build.py",
+    "os_organism/EC/device_agents/deploy/manifests.py",
     "os_organism/EC/registry/generator/core.py"
    ],
    "providers": [
@@ -4518,6 +4530,20 @@
     "os_organism/EC/router/tests/test_runtime_observation_client.py",
     "os_organism/EC/router/tests/test_start_gate.py"
    ]
+  },
+  "os_organism/EC/device_agents/app/core/_asset_intake.py": {
+   "production": [
+    "os_organism/EC/device_agents/app/core/_trial_deploy.py",
+    "os_organism/EC/device_agents/deploy/build.py",
+    "os_organism/EC/device_agents/deploy/manifests.py"
+   ],
+   "providers": [],
+   "tests": []
+  },
+  "os_organism/EC/device_agents/app/core/_trial_deploy.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
   },
   "os_organism/EC/device_agents/app/core/agent_info.py": {
    "production": [
@@ -4552,6 +4578,8 @@
   },
   "os_organism/EC/device_agents/app/core/installed_assets.py": {
    "production": [
+    "os_organism/EC/device_agents/app/core/_asset_intake.py",
+    "os_organism/EC/device_agents/app/core/_trial_deploy.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/deploy/build.py"
    ],
@@ -4590,6 +4618,7 @@
    "production": [
     "os_organism/EC/device_agents/app/api/profiles.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
+    "os_organism/EC/device_agents/app/core/_trial_deploy.py",
     "os_organism/EC/device_agents/app/core/resolver.py"
    ],
    "providers": [],
@@ -4605,6 +4634,7 @@
    "production": [
     "os_organism/EC/device_agents/app/api/resolve.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
+    "os_organism/EC/device_agents/app/core/_trial_deploy.py",
     "os_organism/EC/registry/generator/core.py"
    ],
    "providers": [],
@@ -10179,6 +10209,8 @@
     "os_organism/EC/device_agents/app/api/profiles.py",
     "os_organism/EC/device_agents/app/api/resolve.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
+    "os_organism/EC/device_agents/app/core/_asset_intake.py",
+    "os_organism/EC/device_agents/app/core/_trial_deploy.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
@@ -10190,6 +10222,7 @@
     "os_organism/EC/device_agents/deploy/__main__.py",
     "os_organism/EC/device_agents/deploy/binding.py",
     "os_organism/EC/device_agents/deploy/build.py",
+    "os_organism/EC/device_agents/deploy/manifests.py",
     "os_organism/EC/device_agents/deploy/ops.py",
     "os_organism/EC/device_agents/deploy/single_flight.py",
     "os_organism/EC/file_service/access_service.py",
@@ -12076,6 +12109,7 @@
     "pyyaml": [
      "os_organism/E3/assessment/instruments/judge/rubric.py",
      "os_organism/E3/assessment/tests/test_ec_projection.py",
+     "os_organism/EC/device_agents/app/core/_asset_intake.py",
      "os_organism/EC/device_agents/app/core/profile_inventory.py",
      "os_organism/EC/device_agents/app/core/resolver.py",
      "os_organism/EC/device_agents/app/core/spec_loader.py",
@@ -12368,6 +12402,7 @@
     "os_organism/EC/device_agents/__init__.py",
     "os_organism/EC/device_agents/app/__init__.py",
     "os_organism/EC/device_agents/app/core/__init__.py",
+    "os_organism/EC/device_agents/app/core/_asset_intake.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/capability_store.py",
     "os_organism/EC/device_agents/app/core/installed_assets.py",
@@ -13123,6 +13158,8 @@
      "os_organism/tests/test_dto_discipline.py"
     ],
     "pyyaml": [
+     "os_organism/EC/device_agents/app/core/_asset_intake.py",
+     "os_organism/EC/device_agents/app/core/_trial_deploy.py",
      "os_organism/EC/device_agents/app/core/profile_inventory.py",
      "os_organism/EC/device_agents/app/core/resolver.py",
      "os_organism/EC/device_agents/app/core/spec_loader.py",

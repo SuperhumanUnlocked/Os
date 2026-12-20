@@ -35,6 +35,7 @@ import os
 import re
 import secrets
 import stat
+import time
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -280,13 +281,30 @@ def _asset_record(device, root):
     return record["approval"], index
 
 
-def _trial_deployment(device: str, root: Path):
-    return _asset_record(device, root)[0]
+def _trial_deployment(summary, root):
+    proof = _asset_record(summary.device, root)[0]
+    if root == _AGENT / "config" / "heavy":
+        if not isinstance(proof, dict) or proof.keys() != {"target", "approvals"}:
+            return None
+        slot = TrialSlot("local", root, agent_root=_AGENT / "releases", profiles_root=_PROFILES)
+        if _regular(slot._pointer, 64) != summary.generation.encode():
+            return None
+        deployment = slot._record(summary.generation)["deployment"]
+        if deployment["target"] != proof["target"]:
+            return None
+        # Staging can retain the previous approval. Only the generation
+        # selected by candidate_current can use its own entry.
+        entry = proof["approvals"].get(summary.generation)
+        if (entry and entry["release"] == deployment["release"] == json.loads(_agent_release())["agent_payload_id"]
+                and entry["launch"] == summary.expected_identity):
+            return entry["assets"]
+        return None
+    return proof
 
 
 def _check_trial_assets(summary, root, intent, spec, files, data):
     try:
-        proof = _trial_deployment(summary.device, root)
+        proof = _trial_deployment(summary, root)
         if (not isinstance(proof, dict) or proof.keys() != {
                 "assignment", "upstream", "container", "argv", "launch_id", "bindings"}
                 or proof["assignment"] != asdict(summary) or proof["argv"] != list(intent.argv)):
@@ -338,7 +356,7 @@ def _sha(raw):
 
 
 def _canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
 def _document(raw, keys):
@@ -509,6 +527,22 @@ def _locked(path, layout, mode='a+b'):
         check()
 
 
+@dataclass
+class _Publication:
+    deployment: dict
+    snapshot: bytes | None = None
+    deadline: float = 0
+
+    def verify(self, slot, proposed):
+        if self.snapshot is not None:
+            if _regular(slot.root / ".installed", _ASSET_LIMIT) != self.snapshot:
+                raise ValueError("changed installed approval")
+        elif proposed.session:
+            raise PermissionError("missing installed approval")
+        if time.monotonic() > self.deadline:
+            raise PermissionError("expired Trial authority")
+
+
 class TrialSlot:
     """One private local root per device, outside both production trees.
 
@@ -532,16 +566,25 @@ class TrialSlot:
                 raise ValueError("Trial root changed")
 
     def _installed_index(self):
+        if self.root == _AGENT / "config" / "heavy":
+            raise PermissionError("installed approval requires an atomic Trial transition")
         return json.loads(_asset_record(self.device, self.root)[1])
 
-    def _load(self, generation):
+    def _record(self, generation):
         record = _regular(self.root / _hex(generation), 4096)
         if _sha(record) != generation:
             raise ValueError("Trial record mismatch")
-        state = _document(record, {"device", "slot", "nonce", "session", "bundle"})
+        keys = {"device", "slot", "nonce", "session", "bundle"}
+        if "deployment" in json.loads(record):
+            keys.add("deployment")
+        state = _document(record, keys)
         if state["device"] != self.device or state["slot"] != "trial":
             raise ValueError("foreign Trial record")
         _hex(state["nonce"])
+        return state
+
+    def _load(self, generation):
+        state = self._record(generation)
         session, bundle = state["session"], state["bundle"]
         if session is None and bundle is None:
             return TrialSummary(self.device, "trial", generation, "EMPTY", None, None), None
@@ -711,9 +754,20 @@ class TrialSlot:
 
     def _transition(self, previous, raw, bundle):
         with self._exclusive() as check:
-            return self._publish_transition(previous, raw, bundle, check)
+            with self._stage(previous, raw, bundle, check) as (request, _, _check):
+                if _authorize_trial(request) != request:
+                    raise PermissionError("Trial transition refused")
+                if previous and previous.state == "ASSIGNED":
+                    observed = _trial_occupancy(request)
+                    if (not isinstance(observed, tuple) or len(observed) != 3 or observed[0] != request
+                            or observed[1] is not True or observed[2] is not True):
+                        raise PermissionError("Trial requires stopped and detached evidence")
+            return request.proposed
 
-    def _publish_transition(self, previous, raw, bundle, check):
+    @contextmanager
+    def _stage(self, previous, raw, bundle, check, *, publication=None):
+        """Caller holds both installed locks. Normal exit commits only after revalidation."""
+
         if previous is not None and type(previous) is not TrialSummary:
             raise ValueError("invalid prior Trial summary")
         self._check_layout()
@@ -733,20 +787,23 @@ class TrialSlot:
             elif self.summary() != previous:
                 raise ValueError("stale Trial generation")
             session = secrets.token_hex(32) if raw is not None else None
-            record = _canonical(dict(device=self.device, slot="trial", nonce=secrets.token_hex(32),
-                                     session=session, bundle=bundle))
+            state = dict(device=self.device, slot="trial", nonce=secrets.token_hex(32),
+                         session=session, bundle=bundle)
+            if publication is not None:
+                state["deployment"] = publication.deployment
+            record = _canonical(state)
             generation = _sha(record)
-            proposed = (self._describe(generation, session, bundle, _trial_package(raw, bundle))
+            data = _trial_package(raw, bundle) if raw is not None else None
+            proposed = (self._describe(generation, session, bundle, data)
                         if raw is not None else TrialSummary(self.device, "trial", generation, "EMPTY", None, None))
             request = _Transition(self.device, self.root, previous, proposed, secrets.token_hex(32))
-            if _authorize_trial(request) != request:
-                raise PermissionError("Trial transition refused")
-            if previous and previous.state == "ASSIGNED":
-                observed = _trial_occupancy(request)
-                if (not isinstance(observed, tuple) or len(observed) != 3 or observed[0] != request
-                        or observed[1] is not True or observed[2] is not True):
-                    raise PermissionError("Trial requires stopped and detached evidence")
+            yield request, data, check_writer
             check_writer()
+            if publication is not None and previous is None:
+                self._require_free(check_writer)
+                if set(self.root.iterdir()) != {reservation, self.root / ".guard"}:
+                    raise ValueError("Trial initialization requires a pristine slot")
+                publication.verify(self, proposed)
             if raw is not None:
                 self._retain(raw)
             self._retain(record)
@@ -755,13 +812,19 @@ class TrialSlot:
                 handle.write(generation.encode())
             if _regular(pending, 64) != generation.encode() or self._load(generation)[0] != proposed:
                 raise ValueError("Trial staging changed")
+            if publication is not None and previous is not None:
+                self._require_free(check_writer)
             check_writer()
             if previous is not None and self.summary() != previous:
                 raise ValueError("Trial changed before publication")
             if previous is None and os.path.lexists(self._pointer):
                 raise ValueError("Trial already initialized")
+            check_writer()
+            if publication is not None:
+                publication.verify(self, proposed)
             os.replace(pending, self._pointer)
-            return proposed
+            if self.summary() != proposed:
+                raise ValueError("Trial commit readback failed")
         finally:
             check_writer()
             (reservation / "object").unlink(missing_ok=True)
@@ -982,6 +1045,7 @@ def _deployment():
                 if release != (_agent_release(), _installed_profiles()):
                     raise PermissionError("activation changed")
 
+            check.agent_manifest = release[0]
             check.activation_fd = active.fd
             check.pass_fds = (active.fd, locked.fd)
             check()

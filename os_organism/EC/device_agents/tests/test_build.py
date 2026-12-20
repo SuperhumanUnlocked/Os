@@ -2143,3 +2143,194 @@ def test_installed_refuses_alias_and_uncertain_slot(productive_install):
     assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
     assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
     assert len(calls) == 2
+
+
+# Exercise the actual release in a fresh interpreter. Only EC, survey commands
+# and the simulated filesystem failure are external to the installed operation.
+_TRIAL_RECEIVER = r"""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from app.core import profile_inventory as inv
+from app.core._trial_deploy import _readback, _receive
+from app.platform.linux import container_inspector
+
+agent = Path.cwd().parents[1]
+inv._AGENT = agent
+inv._PROFILES = agent.parent / "profiles"
+root = agent / "config/heavy"
+pointer = root / "candidate_current"
+record = root / ".installed"
+target, release, candidates = json.load(sys.stdin)
+encode = inv._canonical
+busy = False
+
+def survey(cmd, **kwargs):
+    if cmd[0] == "systemctl":
+        unit = "active\nSubState=running" if busy else "inactive\nSubState=dead"
+        text = f"LoadState=loaded\nActiveState={unit}\nJob=\n"
+    elif cmd[0] == "nvidia-smi":
+        text = "pid\n"
+    else:
+        assert cmd[3] == "ps"
+        text = ""
+    return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
+
+container_inspector._survey_run = survey
+
+def drive(previous, key=None, fault="", changed=()):
+    global busy
+    raw, launch, bundle = None, None, None
+    if key:
+        candidate = candidates[key]
+        raw = candidate["raw"].encode()
+        launch = candidate["launch"].copy()
+        bundle = hashlib.sha256(raw).hexdigest()
+    order = dict(target=target, release=release, previous=previous, changed=changed,
+                 operation="assign" if key else "clear" if previous else "initialize",
+                 launch=launch, bundle=bundle)
+    if fault == "target":
+        order["target"] = dict(target, device_id="other")
+    if fault == "release":
+        order["release"] = "1"*64
+    if fault == "launch":
+        launch["revision"] = "1"*64
+    with closing(_receive(encode(target), encode(order), raw)) as exchange:
+        challenge = next(exchange)
+        for phase in ("prepare", "commit"):
+            request = json.loads(challenge)
+            assert request["phase"] == phase and request["previous"] == previous
+            assert request["deployment"]["order"] == hashlib.sha256(encode(order)).hexdigest()
+            former = None
+            if previous and previous["session"]:
+                former = dict(session=previous["session"], generation=previous["generation"],
+                              runtime="STOPPED", router="DETACHED")
+            if phase == "commit":
+                if fault == "attached":
+                    former["router"] = "ATTACHED"
+                if fault == "missing":
+                    former = None
+                if fault == "stale":
+                    request["nonce"] = "stale"
+                if fault == "changed":
+                    record.write_bytes(b"corrupt")
+                if fault == "occupied":
+                    busy = True
+            if fault == "expired":
+                with patch("time.monotonic", return_value=10**12):
+                    exchange.send(encode(dict(authorize=request, former=former)))
+                raise AssertionError("expired approval accepted")
+            if fault == "contention":
+                with inv._deployment():
+                    raise AssertionError("lost deployment exclusion")
+            try:
+                challenge = exchange.send(encode(dict(authorize=request, former=former)))
+            except StopIteration as done:
+                result = json.loads(done.value)
+                assert phase == "commit" and result == request["proposed"]
+                assert result["generation"] == pointer.read_text()
+                assert _readback(encode(target), release) == done.value
+                assert result["observed_status"] == "UNOBSERVED"
+                return result
+    raise AssertionError("unexpected exchange")
+
+def refuse(previous, key, fault, error=PermissionError, changed=()):
+    global busy
+    before = pointer.read_bytes() if pointer.exists() else None
+    try:
+        drive(previous, key, fault, changed)
+    except error:
+        pass
+    else:
+        raise AssertionError(fault)
+    busy = False
+    assert (pointer.read_bytes() if pointer.exists() else None) == before
+    assert not (root / ".writer").exists()
+
+empty = drive(None)
+refuse(empty, "A", "target", ValueError)
+refuse(empty, "A", "release")
+refuse(empty, "A", "expired")
+refuse(empty, "A", "contention", FileExistsError)
+refuse(empty, "A", "launch")
+busy = True
+refuse(empty, "A", "busy")
+refuse(empty, "A", "occupied")
+first = drive(empty, "A")
+assert first["state"] == "ASSIGNED"
+refuse(empty, "B", "old")
+refuse(first, "B", "stale")
+refuse(first, None, "attached")
+refuse(first, None, "missing")
+publish = os.replace
+def interrupt(src, dest):
+    if dest == pointer:
+        raise InterruptedError
+    publish(src, dest)
+with patch.object(os, "replace", interrupt):
+    refuse(first, "B", "interrupted", InterruptedError)
+assert inv._trial_deployment(inv.TrialSummary(**first), root)["assignment"] == first
+saved = record.read_bytes()
+refuse(first, "B", "changed", ValueError)
+record.write_bytes(saved[:-1])
+refuse(first, None, "corrupt", ValueError)
+record.write_bytes(saved)
+second = drive(first, "B")
+# Undeclared byte drift is intentionally invisible under D5. A repeat scan
+# would fail here. Declaring it must invalidate the same covered file.
+member = Path(candidates["A"]["launch"]["assets"]["inputs"]["model"]["source"]) / "weights/part"
+member.write_bytes(b"bad")
+again = drive(second, "A")
+assert first["bundle"] == again["bundle"] and first["session"] != again["session"]
+refuse(again, "A", "withdraw", ValueError, [str(member)])
+assert inv._trial_deployment(inv.TrialSummary(**again), root) is None
+member.write_bytes(b"abc")
+last = drive(again, "A")
+assert last["session"] != again["session"]
+cleared = drive(last)
+assert cleared["state"] == "EMPTY" and cleared["session"] is None
+assert inv._trial_deployment(inv.TrialSummary(**last), root) is None
+assert not any(name.startswith("os_organism") for name in sys.modules)
+"""
+
+
+def test_installed_trial_exchange(productive_install, trial, local_assets):
+    _, source, files = trial
+    agent = profile_inventory._AGENT
+    profiles = profile_inventory._PROFILES
+    active = (agent / "current").resolve()
+    productive = (profiles / "current").resolve()
+    release = json.loads((active / "release-manifest.json").read_bytes())["agent_payload_id"]
+    spec = yaml.safe_load(files["one.yaml"])
+    spec["profile"]["model"] = "fixture"
+    image = spec["profile"]["image"]
+    model = local_assets["inputs"]["model"]
+    host = "/" + model.source.as_posix().replace(":", "").lstrip("/")
+    container = {"mounts": {"model": host + ":/model:ro"}}
+    upstream = local_assets["upstream"]
+    inputs = dict(model=dict(manifest=model.manifest.decode(), source=str(model.source), sources=model.sources,
+                             recipe_hex=None, directory=True, roots=[str(model.source)]))
+    candidates = {}
+    for key, revision in (("A", "b" * 64), ("B", "c" * 64)):
+        spec["metadata"]["profile_revision"] = revision
+        files["one.yaml"] = yaml.safe_dump(spec).encode()
+        (source / "one.yaml").write_bytes(files["one.yaml"])
+        settings = build._settings(upstream, image, files["one.yaml"], spec["metadata"]["composition"], container)
+        assets = dict(inputs=inputs, upstream=upstream, container=container,
+                      qualified_launch=build.content_id([("launch", settings)]))
+        launch = dict(profile="canonical", revision=revision, expected_launch=build.content_id(files.items()),
+                      image=image, argv=["0.70", "512", "auto"], budget=None, assets=assets)
+        candidates[key] = dict(raw=_package(source, files).decode(), launch=launch)
+    target = dict(device_id="fixture-device", client_id=CLIENT_ID)
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", _TRIAL_RECEIVER], cwd=active, text=True,
+        input=json.dumps([target, release, candidates]), timeout=90, capture_output=True,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+    assert result.returncode == 0, result.stderr
+    assert (agent / "current").resolve() == active and (profiles / "current").resolve() == productive
