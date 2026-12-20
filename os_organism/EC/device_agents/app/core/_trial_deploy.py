@@ -29,17 +29,19 @@ def _exact(value, *keys):
 
 def _exchange(request, deployment, phase):
     previous = request.previous
-    challenge = dict(phase=phase, deployment=deployment, nonce=request.challenge if phase == "prepare" else secrets.token_hex(32),
+    nonce = request.challenge if phase == "prepare" else secrets.token_hex(32)
+    if phase == "commit" and nonce == request.challenge:
+        raise PermissionError("repeated Trial nonce")
+    challenge = dict(phase=phase, deployment=deployment, nonce=nonce,
                      previous=asdict(previous) if previous else None, proposed=asdict(request.proposed))
     started = time.monotonic()
     reply = yield inventory._canonical(challenge)
     former = None
     if previous and previous.session:
-        former = dict(session=previous.session, generation=previous.generation,
-                      runtime="STOPPED", router="DETACHED")
+        former = dict(session=previous.session, generation=previous.generation)
     expected = inventory._canonical(dict(authorize=challenge, former=former))
     if type(reply) is not bytes or len(reply) > 65536 or reply != expected or time.monotonic() - started > 30:
-        raise PermissionError("missing or stale Trial authority or detachment")
+        raise PermissionError("missing or stale Trial authority")
     return started + 30
 
 
@@ -153,9 +155,9 @@ def _readback(binding: bytes, release: str):
 
 
 def _receive(binding: bytes, order: bytes, raw: bytes | None = None):
-    """7B6 supplies a trusted channel binding separately from the approved order.
+    """EC supplies a trusted channel binding separately from the approved order.
 
-    Drive with next/send under closing(). Keep the EC reservation until return.
+    Drive with next/send under closing(). Keep EC single-flight until return.
     The two short challenge windows exclude the potentially long intake.
     """
     command = _frame(order, {"target", "release", "operation", "previous", "bundle", "launch", "changed"},

@@ -2147,7 +2147,7 @@ def test_installed_refuses_alias_and_uncertain_slot(productive_install):
 
 # Exercise the actual release in a fresh interpreter. Only EC, survey commands
 # and the simulated filesystem failure are external to the installed operation.
-_TRIAL_RECEIVER = r"""
+_TRIAL_SETUP = r"""
 import hashlib
 import json
 import os
@@ -2170,7 +2170,9 @@ record = root / ".installed"
 target, release, candidates = json.load(sys.stdin)
 encode = inv._canonical
 busy = False
+"""
 
+_TRIAL_SURVEY = r"""
 def survey(cmd, **kwargs):
     if cmd[0] == "systemctl":
         unit = "active\nSubState=running" if busy else "inactive\nSubState=dead"
@@ -2183,7 +2185,9 @@ def survey(cmd, **kwargs):
     return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
 
 container_inspector._survey_run = survey
+"""
 
+_TRIAL_RECEIVER = _TRIAL_SETUP + _TRIAL_SURVEY + r"""
 def drive(previous, key=None, fault="", changed=()):
     global busy
     raw, launch, bundle = None, None, None
@@ -2209,11 +2213,16 @@ def drive(previous, key=None, fault="", changed=()):
             assert request["deployment"]["order"] == hashlib.sha256(encode(order)).hexdigest()
             former = None
             if previous and previous["session"]:
-                former = dict(session=previous["session"], generation=previous["generation"],
-                              runtime="STOPPED", router="DETACHED")
+                former = dict(session=previous["session"], generation=previous["generation"])
+            if fault == "legacy-" + phase:
+                former.update(runtime="STOPPED", router="DETACHED")
+            if fault == "wrong-" + phase:
+                former["session"] = "0" * 64
+            if phase == "prepare":
+                prepared = request
             if phase == "commit":
-                if fault == "attached":
-                    former["router"] = "ATTACHED"
+                if fault == "replay":
+                    request = prepared
                 if fault == "missing":
                     former = None
                 if fault == "stale":
@@ -2266,7 +2275,10 @@ first = drive(empty, "A")
 assert first["state"] == "ASSIGNED"
 refuse(empty, "B", "old")
 refuse(first, "B", "stale")
-refuse(first, None, "attached")
+for phase in ("prepare", "commit"):
+    refuse(first, None, "legacy-" + phase)
+    refuse(first, None, "wrong-" + phase)
+refuse(first, None, "replay")
 refuse(first, None, "missing")
 publish = os.replace
 def interrupt(src, dest):
@@ -2300,12 +2312,11 @@ assert not any(name.startswith("os_organism") for name in sys.modules)
 """
 
 
-def test_installed_trial_exchange(productive_install, trial, local_assets):
+@pytest.fixture
+def installed_trial(productive_install, trial, local_assets):
     _, source, files = trial
     agent = profile_inventory._AGENT
-    profiles = profile_inventory._PROFILES
     active = (agent / "current").resolve()
-    productive = (profiles / "current").resolve()
     release = json.loads((active / "release-manifest.json").read_bytes())["agent_payload_id"]
     spec = yaml.safe_load(files["one.yaml"])
     spec["profile"]["model"] = "fixture"
@@ -2328,9 +2339,112 @@ def test_installed_trial_exchange(productive_install, trial, local_assets):
                       image=image, argv=["0.70", "512", "auto"], budget=None, assets=assets)
         candidates[key] = dict(raw=_package(source, files).decode(), launch=launch)
     target = dict(device_id="fixture-device", client_id=CLIENT_ID)
+    return agent, active, target, release, candidates
+
+
+def test_installed_trial_exchange(installed_trial):
+    agent, active, target, release, candidates = installed_trial
+    profiles = profile_inventory._PROFILES
+    productive = (profiles / "current").resolve()
     result = subprocess.run(
         [sys.executable, "-B", "-c", _TRIAL_RECEIVER], cwd=active, text=True,
         input=json.dumps([target, release, candidates]), timeout=90, capture_output=True,
         env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
     assert result.returncode == 0, result.stderr
     assert (agent / "current").resolve() == active and (profiles / "current").resolve() == productive
+
+
+def test_trial_client_installed(installed_trial, monkeypatch, tmp_path):
+    """Run the real framing and installed writer. Replace SSH and Linux probes."""
+    from os_organism.EC.device_agents.deploy import _trial as ec
+    from os_organism.EC.device_agents.deploy import _trial_ssh as wire
+
+    agent, active, target, release, candidates = installed_trial
+    encode = profile_inventory._canonical
+    (agent / "config/identity.json").write_bytes(encode(target))
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh/known_hosts").write_text("fixture host key")
+    monkeypatch.setattr(ec.binding, "production_refusal", lambda: None)
+    monkeypatch.setenv("OS_ORGANISM_SPARK_ENDPOINT", "http://spark-509a.local:8000")
+    monkeypatch.setenv("OS_ORGANISM_INSTANCE_DIR", str(tmp_path))
+    monkeypatch.setattr(ec.single_flight, "_DEFAULT_LOCKS_DIR", tmp_path / "locks")
+    machine = ec.binding.Binding("fixture", "dgx_spark", "spark-509a.local", "operator",
+                                 "operator", "operator", CLIENT_ID, "agent", target["device_id"], "test", "/uv")
+    monkeypatch.setattr(ec.binding, "list_bindings", lambda: {CLIENT_ID: machine})
+    spawn = asyncio.create_subprocess_exec
+    calls = []
+    setup = r"""
+import os, sys, subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from app.core import profile_inventory as inv
+from app.platform.linux import container_inspector
+base = inv._AGENT = Path.cwd().parents[1]
+inv._PROFILES = base.parent / "profiles"
+pwd = SimpleNamespace(getpwuid=lambda uid: SimpleNamespace(pw_name="operator"))
+os.geteuid = lambda: 1
+signal = SimpleNamespace(alarm=lambda seconds: None)
+busy = False
+""" + _TRIAL_SURVEY
+    bridge = setup + "\nimport json\nfrom contextlib import closing\n" + wire._EXCHANGE
+
+    async def local(*args, **kwargs):
+        calls.append(args)
+        assert args[-1] == wire._COMMAND and args[-2] == machine.host
+        assert "-oBatchMode=yes" in args and "-oStrictHostKeyChecking=yes" in args
+        with pytest.raises(ec.single_flight.DeployInProgressError):
+            with ec.single_flight.single_flight(machine):
+                pytest.fail("missing host exclusion")
+        kwargs["stderr"] = None
+        return await spawn(sys.executable, "-B", "-c", bridge, cwd=active,
+                           env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", local)
+    package = candidates["A"]["raw"].encode()
+    launch = candidates["A"]["launch"]
+
+    def order(previous, operation="assign"):
+        assign = operation == "assign"
+        return encode(dict(target=target, release=release, operation=operation, previous=previous, changed=[],
+                           bundle=hashlib.sha256(package).hexdigest() if assign else None,
+                           launch=launch if assign else None))
+
+    pristine = order(None, "initialize")
+    with pytest.raises((OSError, EOFError)):
+        ec.readback()
+    empty = ec.transition(pristine)
+    first = ec.transition(order(empty), package)
+    second = ec.transition(order(first), package)
+    assert first["bundle"] == second["bundle"] and first["session"] != second["session"]
+    before = len(calls)
+    with pytest.raises(PermissionError, match="predecessor"):
+        ec.transition(order(first), package)
+    assert len(calls) == before + 1
+
+    receive = wire._Channel.receive
+    lost = False
+
+    async def lose_result(stream, *args):
+        nonlocal lost
+        raw = await receive(stream, *args)
+        if lost or json.loads(raw).get("state") == "EMPTY":
+            lost = True
+            raise TimeoutError("reply lost")
+        return raw
+
+    monkeypatch.setattr(wire._Channel, "receive", lose_result)
+    before = len(calls)
+    with pytest.raises(ec.OutcomeUnknown):
+        ec.transition(order(second, "clear"))
+    assert lost and len(calls) == before + 3  # read, mutate once, recover once
+    with pytest.raises(ec.OutcomeUnknown):
+        ec.transition(pristine)
+    monkeypatch.setattr(wire._Channel, "receive", receive)
+    machine.ssh_user = machine.service_user = "another"
+    with pytest.raises(ec.OutcomeUnknown):
+        ec.readback()
+    assert len(calls) == before + 3
+    machine.ssh_user = machine.service_user = "operator"
+    final = ec.readback()
+    assert final["state"] == "EMPTY" and final["generation"] != empty["generation"]
+    assert not list((tmp_path / "locks").glob("*.pending"))
