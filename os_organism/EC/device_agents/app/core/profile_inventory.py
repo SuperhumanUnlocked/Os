@@ -35,7 +35,7 @@ import os
 import re
 import secrets
 import stat
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -55,6 +55,7 @@ from .models import (
     ProfileInventoryIssue,
     ProfileInventoryIssueCode,
     ProfilesResponse,
+    TrialAssignment,
 )
 
 logger = logging.getLogger("spark-agent.profile_inventory")
@@ -876,6 +877,87 @@ def _installed_profiles():
             or any(not flat[s].strip() for s in scripts)):
         raise ValueError("stale productive pairing")
     return root, expected, flat, raw
+
+
+def _existing(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def _stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+
+
+def _read_trial(root, guarded):
+    """Only the current generation is authoritative. Never walk retained bundles."""
+    config = _stamp(_directory(root.parent))
+    if _existing(root) is None:
+        return (config,), TrialAssignment(state="EMPTY")
+    stamp = (config, _stamp(_directory(root)))
+    if (_existing(root / ".writer") is not None
+            or (_existing(root / ".guard") is not None) != guarded):
+        raise ValueError("unstable slot")
+    pointer = _existing(root / "candidate_current")
+    if pointer is None:
+        with os.scandir(root) as entries:
+            if any(p.name != ".guard" for p in entries):
+                raise ValueError("partial slot")
+        return stamp, TrialAssignment(state="EMPTY")
+    if not guarded:
+        raise ValueError("missing slot guard")
+    summary = TrialSlot("local", root, agent_root=_AGENT / "releases", profiles_root=_PROFILES).summary()
+    return (*stamp, _stamp(pointer), summary.generation), TrialAssignment(
+        state=summary.state, session_id=summary.session, bundle_id=summary.bundle,
+        profile_id=summary.display_name, profile_revision=summary.revision,
+        expected_launch=summary.expected_identity)
+
+
+def _read_lock(stack, path, layout):
+    # Refuse links and special files before opening, including blocking FIFOs.
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size:
+        raise ValueError("unsafe lock")
+    check = stack.enter_context(_locked(path, layout, "rb"))
+
+    def verify():
+        check()
+        if _stamp(info) != _stamp(os.fstat(check.fd)):
+            raise ValueError("changed lock")
+
+    verify()
+    stack.callback(verify)
+
+
+@contextmanager
+def state_read():
+    """Activation excludes first creation even where there is no guard yet."""
+    with ExitStack() as locks:
+        _directory(_AGENT)
+        _read_lock(locks, _AGENT / ".deploy.lock", lambda: _directory(_AGENT))
+        root = _AGENT / "config" / "heavy"
+        try:
+            _directory(root.parent)
+            if _existing(root) is not None:
+                _directory(root)
+            guard = root / ".guard"
+            guarded = _existing(guard) is not None
+            if guarded:
+                _read_lock(locks, guard, lambda: _directory(root))
+            before = _read_trial(root, guarded)
+        except FileExistsError:
+            raise
+        except Exception:
+            # An unreadable assignment must not erase physical evidence.
+            before = None
+
+        def finish():
+            if before is not None and before == _read_trial(root, guarded):
+                return before[1]
+            return TrialAssignment()
+
+        yield finish
 
 
 @contextmanager

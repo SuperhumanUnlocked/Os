@@ -1037,6 +1037,55 @@ def _permit(monkeypatch):
     monkeypatch.setattr(profile_inventory, "_trial_occupancy", lambda request: (request, True, True))
 
 
+def test_trial_read_only_state(trial, monkeypatch):
+    from os_organism.EC.device_agents.app.core.models import LiveHeavy, RuntimeState
+
+    old, source, files = trial
+    agent = source.parent / "local"
+    root = agent / "config" / "heavy"
+    root.mkdir(parents=True)
+    (agent / ".deploy.lock").touch()
+    (agent / "releases").mkdir()
+    monkeypatch.setattr(profile_inventory, "_AGENT", agent)
+    monkeypatch.setattr(profile_inventory, "_PROFILES", old._roots[2])
+    slot = profile_inventory.TrialSlot("local", root, agent_root=agent / "releases", profiles_root=old._roots[2])
+    raw = _package(source, files)
+    bundle = hashlib.sha256(raw).hexdigest()
+    with monkeypatch.context() as approval:
+        _permit(approval)
+        empty = slot.initialize()
+        assigned = slot.assign(empty, raw, bundle=bundle)
+    # No approval provider is installed during the read. A different
+    # physical Trial must never be attributed to the committed assignment.
+    physical = LiveHeavy(namespace="trial", container_name="vllm_one", profile_id="physical",
+                         instance_id="c" * 64, session_id="d" * 64, bundle_id="e" * 64)
+
+    def survey():
+        return RuntimeState(occupancy="TRIAL", live=[physical], live_complete=True)
+
+    monkeypatch.setattr(container_inspector, "observe_state", survey)
+    before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.iterdir()}
+    result = hs.runtime_state()
+    assert result.trial.model_dump() == dict(state="ASSIGNED", session_id=assigned.session, bundle_id=bundle,
+                                             profile_id="canonical", profile_revision="b" * 64,
+                                             expected_launch=build.content_id(files.items()))
+    assert result.live == [physical]
+    assert before == {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.iterdir()}
+
+    def changed():
+        (root / "candidate_current").write_text(empty.generation)
+        return survey()
+
+    monkeypatch.setattr(container_inspector, "observe_state", changed)
+    result = hs.runtime_state()
+    assert result.trial.state == "UNKNOWN" and result.live == [physical]
+    monkeypatch.setattr(container_inspector, "observe_state", survey)
+    assert hs.runtime_state().trial.state == "EMPTY"
+    (root / "candidate_current").write_bytes(b"corrupt")
+    result = hs.runtime_state()
+    assert result.trial.state == "UNKNOWN" and result.live == [physical]
+
+
 def test_trial_reassign_clear_exact_lookup_and_restart(trial, monkeypatch):
     slot, source, files = trial
     raw = _package(source, files)

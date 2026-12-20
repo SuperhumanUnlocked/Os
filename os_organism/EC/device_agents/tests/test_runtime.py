@@ -17,6 +17,80 @@ from os_organism.EC.device_agents.app.platform.linux import service_manager
 client = TestClient(app)
 
 
+def test_runtime_state_pristine_and_contention(tmp_path, monkeypatch):
+    import threading
+
+    from os_organism.EC.device_agents.app.api import runtime
+
+    agent = tmp_path / "agent"
+    config = agent / "config"
+    config.mkdir(parents=True)
+    monkeypatch.setattr(profile_inventory, "_AGENT", agent)
+    probes = []
+
+    def probe(cmd, *, timeout):
+        probes.append(threading.get_ident())
+        data = {"systemctl": b"LoadState=loaded\nActiveState=inactive\nSubState=dead\nJob=\n",
+                "nvidia-smi": b"pid\n", "docker": b""}
+        return subprocess.CompletedProcess(cmd, 0, data[cmd[0]], b"")
+
+    monkeypatch.setattr(resolver.linux, "_survey_run", probe)
+    route = "/runtime/v2/state"
+
+    def get():
+        response = client.get(route)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert str(tmp_path) not in response.text
+        return response.json()
+
+    unsupported = get()
+    assert unsupported["occupancy"] == unsupported["trial"]["state"] == "UNKNOWN"
+    assert not (agent / ".deploy.lock").exists()
+    (agent / ".deploy.lock").touch()
+    real = runtime.asyncio.to_thread
+    loop = []
+
+    async def offload(*args, **kwargs):
+        loop.append(threading.get_ident())
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(runtime.asyncio, "to_thread", offload)
+    clear = get()
+    assert loop and probes and not set(loop).intersection(probes)
+    assert clear["version"] == 2 and clear["operations"] == unsupported["operations"]
+    assert clear["operations"]["productive"] == ["heavy.start.bound", "heavy.stop.expected_instance"]
+    assert clear["operations"]["trial"] == []
+    assert clear["occupancy"] == "FREE" and clear["trial"]["state"] == "EMPTY"
+    assert clear["live_complete"] and not clear["live"]
+    assert not list(config.iterdir())
+    root = config / "heavy"
+    root.mkdir()
+    assert get() == clear and not list(root.iterdir())
+    (root / ".guard").touch()
+    probes.clear()
+    with profile_inventory._activation():
+        assert get()["occupancy"] == "UNKNOWN"
+    with profile_inventory._locked(root / ".guard", lambda: None):
+        assert get()["trial"]["state"] == "UNKNOWN"
+    assert not probes
+    for name in (".writer", "candidate_current", "stranded"):
+        marker = root / name
+        marker.write_bytes(b"private-host-token")
+        data = get()
+        assert data["trial"]["state"] == data["occupancy"] == "UNKNOWN"
+        assert "private-host-token" not in str(data)
+        marker.unlink()
+    assert get() == clear
+    assert {p.name for p in root.iterdir()} == {".guard"}
+
+    def changed():
+        (root / ".guard").write_bytes(b"unexpected")
+        return resolver.RuntimeState(occupancy="FREE", live_complete=True)
+
+    monkeypatch.setattr(resolver.linux, "observe_state", changed)
+    assert get()["occupancy"] == "UNKNOWN"
+
+
 def test_heavy_closed_contract(monkeypatch):
     dispatch = MagicMock(side_effect=AssertionError("invalid mutation reached resolver"))
     monkeypatch.setattr(resolver, "mutate_productive", dispatch)

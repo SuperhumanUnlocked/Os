@@ -55,6 +55,7 @@ from .models import (
     PreviewBlock,
     ResolveRequest,
     ResolveResponse,
+    RuntimeState,
     UiConstraint,
     UiSchema,
     Warning,
@@ -550,6 +551,23 @@ def _admit(slot, check, verify):
     slot._require_free(check)
     verify()
     check()
+
+
+def runtime_state() -> RuntimeState:
+    """Never infer vacancy from an empty list or a missing assignment."""
+    result = RuntimeState()
+    try:
+        with inventory.state_read() as finish:
+            result = linux.observe_state()
+            result.trial = finish()
+    except FileExistsError:
+        return RuntimeState()
+    except Exception:
+        # A torn read or lost lock invalidates availability and assignment.
+        return RuntimeState(live=result.live, ollama=result.ollama)
+    if result.trial.state == "UNKNOWN" and result.occupancy == "FREE":
+        result.occupancy = "UNKNOWN"
+    return result
 
 
 def start_ollama():

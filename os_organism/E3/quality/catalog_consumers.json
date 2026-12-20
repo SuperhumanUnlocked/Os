@@ -4570,6 +4570,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_capability_store.py",
     "os_organism/EC/device_agents/tests/test_nemotron_start_contract.py",
     "os_organism/EC/device_agents/tests/test_override_value_contract.py",

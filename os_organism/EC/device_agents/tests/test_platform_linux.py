@@ -8,6 +8,7 @@ from os_organism.EC.device_agents.app.platform.linux.container_inspector import 
     DockerInspector,
     container_running,
     observe_heavy,
+    observe_state,
 )
 
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
@@ -112,6 +113,82 @@ def test_heavy_local_vacancy_and_refusals():
     for bad in (b"LoadState=loaded\nActiveState=active\nSubState=running\nJob=\n",
                 unit.replace(b"Job=", b"Job=19"), unit.replace(b"Job=\n", b"")):
         assert survey(b"", bad) == (None, 2)
+
+
+def test_state_physical_evidence():
+    first, other = "a" * 64, "b" * 64
+    session, bundle = "c" * 64, "d" * 64
+    quiet = "LoadState=loaded\nActiveState=inactive\nSubState=dead\nJob=\n"
+    active = quiet.replace("inactive", "active").replace("dead", "running")
+    running = first + "|running\n"
+    row = first + '|running|true|false|false|42|false|no|runc|false|exposed|labels+|/vllm_one|"canonical"|||\n'
+    candidate = row.replace("labels+", "labels+++").replace("|||", f'||"{session}"|"{bundle}"')
+    observed = f"true|{first}|sha256:{other}\n"
+
+    def state(listing="", inspected="", *, proof=observed, unit=quiet, final=None,
+              second=None, gpu="pid\n", second_unit=None):
+        answers = iter((listing, final if final is not None else listing))
+        units = iter((unit, second_unit if second_unit is not None else unit))
+        rows = iter((inspected, second if second is not None else inspected))
+
+        def run(cmd, *, timeout):
+            assert 0 < timeout <= 8
+            if cmd[0] == "systemctl":
+                text = next(units)
+            elif cmd[0] == "nvidia-smi":
+                text = gpu
+            elif cmd[3] == "ps":
+                text = next(answers)
+            elif "DeviceRequests" in cmd[cmd.index("--format") + 1]:
+                text = next(rows)
+            else:
+                assert cmd[1:4] == ["--host", "unix:///var/run/docker.sock", "inspect"]
+                text = proof
+            if text is None:
+                raise TimeoutError("private-host-token")
+            return _cp(stdout=text.encode(), stderr=b"")
+
+        return observe_state(runner=run, client=lambda pid: pid == "123")
+
+    assert state(gpu="pid\n123\n").occupancy == "FREE"
+    assert state(gpu="pid\n999\n").occupancy == "UNKNOWN"
+    assert state(unit=active, gpu=None).occupancy == "OLLAMA"
+    assert state(unit=quiet.replace("Job=", "Job=7")).occupancy == "PENDING"
+    assert state(second_unit=active).occupancy == "UNKNOWN"
+    assert state(final=running).occupancy == "UNKNOWN"
+    assert state(running, row.replace("labels+", "labels").replace('"canonical"', "")).occupancy == "CONFLICT"
+    result = state(running, row)
+    assert result.occupancy == "PRODUCTIVE" and result.live_complete
+    assert result.live[0].model_dump() == dict(namespace="productive", container_name="vllm_one",
+                                               profile_id="canonical", instance_id=first,
+                                               session_id=None, bundle_id=None)
+    assert state(running, row, unit=active).occupancy == "CONFLICT"
+    result = state(running, candidate)
+    assert result.occupancy == "TRIAL" and result.live[0].namespace == "trial"
+    assert (result.live[0].session_id, result.live[0].bundle_id) == (session, bundle)
+    for partial in (candidate.replace(session, ""), candidate.replace(bundle, ""),
+                    candidate.replace(f'"{session}"', "").replace("labels+++", "labels++"),
+                    row.replace("canonical", "/private-host-token")):
+        result = state(running, partial)
+        assert result.occupancy == "UNKNOWN" and not result.live and not result.live_complete
+        assert "private-host-token" not in result.model_dump_json()
+    for replaced in (state(running, row, proof=observed.replace(first, other)),
+                     state(running, row, final=running.replace(first, other)),
+                     state(running, row, proof="false||\n")):
+        assert replaced.occupancy == "UNKNOWN" and not replaced.live
+    for incomplete in (state(running, candidate, unit=None),
+                       state(running + other + "|running\n", candidate)):
+        assert incomplete.occupancy == "UNKNOWN" and incomplete.live[0].instance_id == first
+        assert "private-host-token" not in incomplete.model_dump_json()
+    stopped = running.replace("running", "exited")
+    inactive = row.replace("running|true|false|false|42", "exited|false|false|false|0")
+    restart = inactive.replace("|no|", "|always|")
+    assert state(stopped, inactive).occupancy == "FREE"
+    assert state(stopped, restart).occupancy == "PENDING"
+    restarting = restart.replace("exited|false|false|false", "restarting|true|false|true")
+    assert state(first + "|restarting\n", restarting).occupancy == "PENDING"
+    assert state(stopped, inactive, second=restart).occupancy == "UNKNOWN"
+    assert state(stopped, inactive.replace("|0|", "|42|")).occupancy == "UNKNOWN"
 
 
 def test_gpu_client_attribution(monkeypatch):

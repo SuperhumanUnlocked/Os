@@ -21,12 +21,36 @@
 | `POST /resolve` | *Qualified launch contract* |
 | `GET /profiles` | *Installed-profile inventory* (agent ≥ 1.0.10) |
 | `POST /report-failure` | *Failure report and Capability Store* |
+| `GET /runtime/v2/state` | *Runtime compatibility and current state* |
 | `POST /runtime/v2/heavy/start`, `POST /runtime/v2/heavy/stop` | *Productive Heavy mutations* |
 | `GET /runtime/workload/{name}/observation` | *Physical runtime observation* |
 | `GET /runtime/container/{name}/running` | legacy bool; *Gotchas*, docker-500 contract |
 | `POST /runtime/v2/ollama/start`, `POST /runtime/ollama/stop`; `GET /runtime/ollama/status`, `/models` | Ollama via systemctl (`OLLAMA_BASE_URL`, default `http://localhost:11434`) |
 
 Start-up (`app/main.py` lifespan): `assert_loop_safe` (refuses uvloop + asyncio debug on 3.14, uvloop#715), Capability Store purge, `host_facts.start_reading()`.
+
+### Runtime compatibility and current state
+
+`GET /runtime/v2/state` returns HTTP 200 with `Cache-Control: no-store`. This is the sole versioned operation list. Use `/info` for Device and release identity. For Router integration, 404 on the v2 state route means unsupported. Missing, inconsistent or malformed evidence and transport failure mean unknown. Never fall back to script execution or infer availability from a version number.
+
+| Response field | Contract |
+|---|---|
+| `version` | Integer 2 |
+| `operations.productive` | `heavy.start.bound`, `heavy.stop.expected_instance` as defined below |
+| `operations.trial` | Empty array. No Trial mutations |
+| `operations.service` | `ollama.start.exclusive`, `ollama.stop`, `ollama.status`, `ollama.models` on the existing service routes |
+| `operations.workload` | `workload.observe` on the BL-143 named observation route |
+| `occupancy` | `FREE`, `OLLAMA`, `PRODUCTIVE`, `TRIAL`, `CONFLICT`, `PENDING` or `UNKNOWN` |
+| `ollama` | `ACTIVE` even when idle, `INACTIVE`, `ABSENT`, `PENDING` or `UNKNOWN`. No process attribution required for an active unit |
+| `trial` | Object with `state` = `EMPTY`, `ASSIGNED` or `UNKNOWN`. Only ASSIGNED populates `session_id`, `bundle_id`, `profile_id`, `profile_revision`, `expected_launch`. Otherwise these five fields are null |
+| `live` | Array of proven Heavy identities. Each has `namespace` (productive or trial), `container_name`, `profile_id`, full `instance_id`, `session_id` and `bundle_id`. The last two are null for productive. Trial requires both physical labels as full lowercase hex IDs |
+| `live_complete` | False means additional identities may be unresolved. Never derive vacancy from this flag, a list, a named absence or an assignment |
+
+Operation support is independent of availability. FREE requires a stable read under exclusion and the complete local vacancy evidence used for admission. Competing workloads or unclassified device access can give CONFLICT. Jobs, transitions and restart risk can give PENDING. Unknown clients or incomplete evidence cannot give FREE. Every mutation still checks its own current preconditions. The read grants no launch authority, resource guarantee or readiness.
+
+The worker thread opens the installed activation lock and any existing guard read-only and without waiting. It never initializes the slot. A proven pristine slot under the trusted config directory counts as EMPTY. Otherwise compare verified summaries across the survey. Contention, missing exclusion, partial state, a stranded writer or a changed pointer cannot prove vacancy. Only bounded assignment records and the committed package are read. There is no model scan or approval call.
+
+The physical survey shares the eight-second CLI budget, fixed daemon, lifecycle checks and GPU rules below. It binds name and selected labels to the inspected full ID and checks BL-143 ALIVE with that same ID by name. Partial Trial labels never become productive. Physical identity can survive unavailable assignment or incomplete survey evidence. Compare the two axes explicitly for reconnect. No raw diagnostics, label maps or unrelated inventory are returned.
 
 ### Physical runtime observation
 
@@ -202,7 +226,7 @@ File transfers use the 60 s transfer budget. The target's `agent.port` (8000) mu
 
 ## Versioning and compatibility
 
-Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.23**); **bump on any agent-code change**. What a device runs is read live from `/info` (`agent_version`, `release_id`, `profile_bundle_id`). Feature floors: 1.0.8 `/info.profile_bundle_id` · 1.0.9 `artifact_id` · 1.0.10 `GET /profiles` · 1.0.11 unusable `docker` as a result · 1.0.12 `host_facts` · 1.0.13 level-aware classifier, start-up store purge, no container removal on failure report, typed exec-script timeout · 1.0.14 internal Trial slot · 1.0.15 internal Heavy start admission · 1.0.16 internal composed Trial binding check · 1.0.17 durable local Trial asset evidence · 1.0.18 local Heavy occupancy survey · 1.0.19 productive admission and exact stop · 1.0.20 observed Heavy lifecycle and inherited dispatch locks · 1.0.21 productive ownership across profile updates · 1.0.22 exclusive Heavy and Ollama starts, inactive container reuse · 1.0.23 productive Heavy v2 with exact incarnation binding.
+Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.24**); **bump on any agent-code change**. What a device runs is read live from `/info` (`agent_version`, `release_id`, `profile_bundle_id`). Feature floors: 1.0.8 `/info.profile_bundle_id` · 1.0.9 `artifact_id` · 1.0.10 `GET /profiles` · 1.0.11 unusable `docker` as a result · 1.0.12 `host_facts` · 1.0.13 level-aware classifier, start-up store purge, no container removal on failure report, typed exec-script timeout · 1.0.14 internal Trial slot · 1.0.15 internal Heavy start admission · 1.0.16 internal composed Trial binding check · 1.0.17 durable local Trial asset evidence · 1.0.18 local Heavy occupancy survey · 1.0.19 productive admission and exact stop · 1.0.20 observed Heavy lifecycle and inherited dispatch locks · 1.0.21 productive ownership across profile updates · 1.0.22 exclusive Heavy and Ollama starts, inactive container reuse · 1.0.23 productive Heavy v2 with exact incarnation binding · 1.0.24 read-only runtime v2 state.
 
 | Id | Over | Where |
 |---|---|---|
@@ -284,7 +308,7 @@ For a composed Trial, deploy must independently bind the current Device, slot ro
 
 **Local survey** (`app.platform.linux.container_inspector.observe_heavy`). Under the existing Device exclusion, both namespaces use fresh readings for the approved local slot. The result binds the Device, trusted root and one-use survey challenge. The Docker endpoint is fixed to `unix:///var/run/docker.sock`. No caller context, hostname inference or reporting identity authorizes that binding.
 
-- Two full-ID `docker ps --all --no-trunc` readings must agree on membership and state. Between them one formatted container inspect covers every ID exactly once when nonempty. Only lifecycle, restart policy, runtime, privilege, exposure and presence of generated profile labels matter. Names never prove vacancy. Missing, duplicate, inconsistent, transient or unsupported evidence refuses.
+- Two full-ID `docker ps --all --no-trunc` readings must agree on membership and state. Between them one formatted container inspect covers every ID exactly once when nonempty. Only lifecycle, restart policy, runtime, privilege, exposure and presence of generated profile or Trial labels matter for admission. Names never prove vacancy. Missing, duplicate, inconsistent, transient or unsupported evidence refuses.
 - Profile labels, GPU exposure, privilege and nonstandard runtimes flag potential Heavy work. A mount alone does not. Running, paused, restarting or restartable conflicts refuse. Created, dead and exited containers require PID zero, matching dead status, no running, paused or restarting flag and no potential Heavy restart. Bind a collision before the survey and verify its identity and state again immediately before removal.
 - Require an inactive/dead or absent Ollama unit with explicit empty systemd Job. Active service occupies the Device even without models. Never displace it or inspect its executable. Only independently identified unrelated GPU clients (trusted host `/usr/bin/ffmpeg`) can coexist. Other clients, inaccessible process evidence, probe failures, malformed or excessive output refuse. One eight-second survey budget, 128 containers and compute rows, 32 KiB per command. No raw evidence in refusal details or logs.
 - Coverage is limited to this Linux Agent's local daemon, local Ollama service and NVIDIA-visible compute clients. The trusted local Device binding, a single daemon and visibility of all applicable workloads are deployment preconditions. Additional daemons, hidden or unmanaged launchers and changes outside exclusion are unproven. Do not use this survey to authorize such a deployment. A survey alone cannot settle a dispatch.

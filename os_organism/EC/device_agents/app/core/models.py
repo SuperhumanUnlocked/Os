@@ -139,6 +139,40 @@ class HeavyResult(BaseModel):
     instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class TrialAssignment(BaseModel):
+    state: Literal["UNKNOWN", "EMPTY", "ASSIGNED"] = "UNKNOWN"
+    session_id: str | None = None
+    bundle_id: str | None = None
+    profile_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
+    profile_revision: str | None = None
+    expected_launch: str | None = None
+
+
+class LiveHeavy(BaseModel):
+    namespace: Literal["productive", "trial"]
+    container_name: str = Field(pattern=r"^(vllm|trt)_[A-Za-z0-9_.-]{1,250}$")
+    profile_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
+    instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    session_id: str | None = None
+    bundle_id: str | None = None
+
+
+class RuntimeState(BaseModel):
+    """Support is unconditional. This sample never authorizes a mutation."""
+    version: Literal[2] = 2
+    operations: dict[str, list[str]] = {
+        "productive": ["heavy.start.bound", "heavy.stop.expected_instance"],
+        "trial": [],
+        "service": ["ollama.start.exclusive", "ollama.stop", "ollama.status", "ollama.models"],
+        "workload": ["workload.observe"],
+    }
+    occupancy: Literal["UNKNOWN", "FREE", "OLLAMA", "PRODUCTIVE", "TRIAL", "PENDING", "CONFLICT"] = "UNKNOWN"
+    ollama: Literal["UNKNOWN", "ACTIVE", "PENDING", "INACTIVE", "ABSENT"] = "UNKNOWN"
+    trial: TrialAssignment = Field(default_factory=TrialAssignment)
+    live: list[LiveHeavy] = Field(default_factory=list)
+    live_complete: bool = False
+
+
 class ContainerStatusResponse(BaseModel):
     """GET /runtime/container/{name}/running response.
 

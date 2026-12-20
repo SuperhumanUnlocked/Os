@@ -30,7 +30,8 @@
 """
 Spark Agent Runtime API — Local runtime executor endpoints.
 
-8 endpoints for OS-native runtime management:
+9 endpoints for OS-native runtime management:
+- state: operation support, occupancy, assignment and physical identities
 - Heavy start/stop: installed launch and exact incarnation
 - container status: Docker container inspection (boolean, compatibility only)
 - workload observation: typed physical observation with explicit uncertainty
@@ -47,7 +48,7 @@ import os
 import subprocess
 
 import httpx2
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 
 from ..core import profile_inventory, resolver
 from ..core.models import (
@@ -59,6 +60,7 @@ from ..core.models import (
     OllamaModelsResponse,
     OllamaStatusResponse,
     RuntimeObservation,
+    RuntimeState,
 )
 from ..platform.linux import container_inspector, host_facts, service_manager
 
@@ -67,6 +69,13 @@ logger = logging.getLogger("spark-agent.api.runtime")
 router = APIRouter(prefix="/runtime", tags=["runtime"])
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+
+
+@router.get("/v2/state")
+async def runtime_state(response: Response) -> RuntimeState:
+    """One advisory reading. /info remains the Device and release authority."""
+    response.headers["Cache-Control"] = "no-store"
+    return await asyncio.to_thread(resolver.runtime_state)
 
 
 async def _heavy(request):

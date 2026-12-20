@@ -43,6 +43,7 @@ Note: docker logs sends container stderr to process stderr.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -53,7 +54,13 @@ from typing import Optional, Tuple
 
 from pydantic import BaseModel, Field
 
-from ...core.models import PresenceState, RuntimeObservation, new_observation
+from ...core.models import (
+    LiveHeavy,
+    PresenceState,
+    RuntimeObservation,
+    RuntimeState,
+    new_observation,
+)
 
 logger = logging.getLogger("spark-agent.docker_inspector")
 
@@ -79,7 +86,8 @@ _HEAVY_FORMAT = (
     "{{if or .HostConfig.DeviceRequests .HostConfig.Devices .HostConfig.DeviceCgroupRules "
     ".HostConfig.CapAdd}}exposed{{else}}isolated{{end}}|"
     'labels{{range $k, $v := .Config.Labels}}{{if or (eq $k "gepetto.profile_id") '
-    '(eq $k "gepetto.profile_revision")}}+{{end}}{{end}}'
+    '(eq $k "gepetto.profile_revision") (eq $k "gepetto.candidate_session_id") '
+    '(eq $k "gepetto.candidate_bundle_id")}}+{{end}}{{end}}'
 )
 
 
@@ -149,7 +157,7 @@ def _classify(states, text):
                 or (state == "restarting" and policy == "no")
                 or not re.fullmatch("[a-zA-Z0-9_.-]+", runtime)
                 or privileged not in {"true", "false"} or access not in {"exposed", "isolated"}
-                or labels not in {"labels", "labels+", "labels++"}):
+                or not re.fullmatch(r"labels\+{0,4}", labels)):
             raise ValueError("unstable workload")
         # Generated productive and Trial launches request GPUs and bind profile
         # labels. A data mount alone says nothing about Heavy activity.
@@ -175,11 +183,7 @@ def _known_client(pid):
             and os.path.samestat(info, os.stat(proc + "/exe")))
 
 
-def observe_heavy(*, runner=None, client=_known_client):
-    """Local daemon plus the host's optional Ollama unit and GPU compute clients.
-
-    The caller owns Device exclusion. A snapshot cannot fence outside writers.
-    """
+def _reader(runner):
     run = _survey_run if runner is None else runner
     deadline = time.monotonic() + DEFAULT_DOCKER_TIMEOUT_SEC
 
@@ -195,30 +199,164 @@ def observe_heavy(*, runner=None, client=_known_client):
             raise ValueError("survey unavailable")
         return data.decode("ascii")
 
+    return read
+
+
+def _unit(read):
+    lines = read("systemctl", "show", "--all", "--property=LoadState,ActiveState,SubState,Job",
+                 "ollama.service").splitlines()
+    fields = dict(line.split("=", 1) for line in lines)
+    if len(lines) != 4 or fields.keys() != {"LoadState", "ActiveState", "SubState", "Job"}:
+        return "UNKNOWN"
+    loaded, active, sub, job = (fields[key] for key in ("LoadState", "ActiveState", "SubState", "Job"))
+    if not job and (active, sub) == ("inactive", "dead"):
+        return {"loaded": "INACTIVE", "not-found": "ABSENT"}.get(loaded, "UNKNOWN")
+    if loaded == "loaded":
+        if job or active in {"activating", "deactivating", "reloading"} or sub == "auto-restart":
+            return "PENDING"
+        if (active, sub) == ("active", "running"):
+            return "ACTIVE"
+    return "UNKNOWN"
+
+
+def _gpu_clear(read, client):
+    header, *clients = read("nvidia-smi", "--query-compute-apps=pid", "--format=csv,nounits").splitlines()
+    return (header == "pid" and len(clients) <= 128
+            and all(re.fullmatch("[1-9][0-9]{0,9}", pid) and client(pid) is True for pid in set(clients)))
+
+
+def observe_heavy(*, runner=None, client=_known_client):
+    """Admission always takes a new reading under Device exclusion."""
+    read = _reader(runner)
     try:
         states = _workloads(read(*_LOCAL_DOCKER, *_LIST))
         flags = (False, False, False)
         if states:
             flags = _classify(states, read(*_LOCAL_DOCKER, "inspect", "--type", "container",
                                            "--format", _HEAVY_FORMAT, *sorted(states)))
-        unit = read("systemctl", "show", "--all", "--property=LoadState,ActiveState,SubState,Job",
-                    "ollama.service").splitlines()
-        if len(unit) != 4 or set(unit) not in (
-                {"LoadState=loaded", "ActiveState=inactive", "SubState=dead", "Job="},
-                {"LoadState=not-found", "ActiveState=inactive", "SubState=dead", "Job="}):
+        if _unit(read) not in {"INACTIVE", "ABSENT"} or not _gpu_clear(read, client):
             return None
-        header, *clients = read("nvidia-smi", "--query-compute-apps=pid", "--format=csv,nounits").splitlines()
-        if header != "pid" or len(clients) > 128:
-            return None
-        for pid in set(clients):
-            if not re.fullmatch("[1-9][0-9]{0,9}", pid) or client(pid) is not True:
-                return None
         if _workloads(read(*_LOCAL_DOCKER, *_LIST)) != states:
             return None
         return flags
     except Exception:
         # Raw CLI output and exceptions may contain host or credential details.
         return None
+
+
+# The leading fields are exactly the admission inspection. JSON quoting
+# keeps label data from manufacturing another record. Missing and empty
+# Trial keys differ: an empty value encodes as two quotes, not an empty field.
+_STATE_FORMAT = _HEAVY_FORMAT + "|{{.Name}}" + "".join(
+    '|{{range $k, $v := .Config.Labels}}{{if eq $k "gepetto.' + key + '"}}{{json $v}}{{end}}{{end}}'
+    for key in ("profile_id", "profile_revision", "candidate_session_id", "candidate_bundle_id")
+)
+
+
+def _live_identity(read, identity, fields):
+    name, profile, revision, session, bundle = fields
+    if not name.startswith("/") or not profile:
+        raise ValueError("missing identity")
+    if revision and not re.fullmatch("[0-9a-f]{64}", json.loads(revision)):
+        raise ValueError("invalid revision")
+    trial = bool(session or bundle)
+    if trial:
+        session, bundle = json.loads(session), json.loads(bundle)
+        if not all(re.fullmatch("[0-9a-f]{64}", v) for v in (session, bundle)):
+            raise ValueError("partial Trial")
+    candidate = LiveHeavy(namespace="trial" if trial else "productive", container_name=name[1:],
+                          profile_id=json.loads(profile), instance_id=identity,
+                          session_id=session or None, bundle_id=bundle or None)
+
+    def inspect(argv, **kwargs):
+        # Keep the BL-143 proof on the fixed daemon and inside the same budget.
+        return subprocess.CompletedProcess(argv, 0, read(*_LOCAL_DOCKER, *argv[1:]), "")
+
+    observed = observe_container(candidate.container_name, runner=inspect)
+    if observed.presence != PresenceState.ALIVE or observed.instance_id != identity:
+        raise ValueError("incarnation changed")
+    return candidate
+
+
+def _records(read, states):
+    rows = {}
+    if not states:
+        return rows
+    text = read(*_LOCAL_DOCKER, "inspect", "--type", "container", "--format", _STATE_FORMAT, *sorted(states))
+    for row in text.splitlines():
+        identity = row.partition("|")[0]
+        if identity not in states or identity in rows:
+            raise ValueError("ambiguous workload")
+        rows[identity] = row.split("|")
+    return rows
+
+
+def _physical(read, states, rows, result):
+    complete = len(rows) == len(states)
+    conflict = pending = False
+    for identity, fields in rows.items():
+        try:
+            state = states[identity]
+            if state == "restarting" and fields[1:5] == ["restarting", "true", "false", "true"]:
+                # During restart backoff Docker may have no current PID.
+                # Keep the admission classifier strict and never infer a live ID.
+                pending = True
+            active, foreign, restart = _classify({identity: state}, "|".join(fields[:12]))
+            conflict |= foreign
+            pending |= restart
+            if len(fields) != 17 or fields[11].count("+") != sum(bool(v) for v in fields[13:]):
+                raise ValueError("unverified label set")
+            if not active or foreign or state == "restarting":
+                continue
+            result.live.append(_live_identity(read, identity, fields[12:]))
+        except Exception:
+            # Preserve other independently bound identities.
+            complete = False
+    result.live_complete = complete
+    return conflict, pending
+
+
+def observe_state(*, runner=None, client=_known_client):
+    """Bounded advisory evidence. Never return process output or a cached admission."""
+    result = RuntimeState()
+    read = _reader(runner)
+    try:
+        states = _workloads(read(*_LOCAL_DOCKER, *_LIST))
+        rows = _records(read, states)
+        conflict, pending = _physical(read, states, rows, result)
+    except Exception:
+        states = None
+    try:
+        result.ollama = _unit(read)
+        if states is None:
+            return result
+        quiet = result.ollama in {"INACTIVE", "ABSENT"}
+        vacant = (quiet and result.live_complete and not result.live and not conflict and not pending
+                  and _gpu_clear(read, client))
+        if vacant and rows != _records(read, states):
+            result.live_complete = False
+            return result
+        final = _workloads(read(*_LOCAL_DOCKER, *_LIST))
+        if states != final:
+            result.live = [item for item in result.live if final.get(item.instance_id) == states[item.instance_id]]
+            result.live_complete = False
+            return result
+        if result.ollama != _unit(read):
+            result.ollama = "UNKNOWN"
+        if conflict or len(result.live) + (result.ollama == "ACTIVE") > 1:
+            result.occupancy = "CONFLICT"
+        elif pending or result.ollama == "PENDING":
+            result.occupancy = "PENDING"
+        elif result.live_complete and result.ollama != "UNKNOWN":
+            if result.live:
+                result.occupancy = "TRIAL" if result.live[0].namespace == "trial" else "PRODUCTIVE"
+            elif result.ollama == "ACTIVE":
+                result.occupancy = "OLLAMA"
+            elif vacant:
+                result.occupancy = "FREE"
+    except Exception:
+        result.live_complete = False
+    return result
 
 
 def container_running(name, runner=subprocess.run, timeout=CONTAINER_STATUS_TIMEOUT_SEC):
