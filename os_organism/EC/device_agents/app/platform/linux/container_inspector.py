@@ -851,8 +851,8 @@ class DockerInspector:
         return decoded
 
 
-def _local(*argv, **options):
-    result = _survey_run([*_LOCAL_DOCKER, *argv], timeout=DEFAULT_DOCKER_TIMEOUT_SEC, **options)
+def _local(*argv, timeout=DEFAULT_DOCKER_TIMEOUT_SEC, **options):
+    result = _survey_run([*_LOCAL_DOCKER, *argv], timeout=timeout, **options)
     if (type(result.returncode) is not int or result.returncode != 0
             or result.stderr != b"" or len(result.stdout) > _MAX_OUTPUT):
         raise PermissionError("local Docker evidence unavailable")
@@ -873,24 +873,22 @@ def local_image(reference):
     return image, tuple(digests.split())
 
 
-def named_container(name):
+def _container_names():
     output = _local("ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.Names}}")
-    found = []
-    seen = set()
+    names = {}
     if output and not output.endswith("\n"):
         raise ValueError("incomplete name survey")
     for line in output.splitlines():
         identity, actual = line.split("|")
         if (not re.fullmatch("[0-9a-f]{64}", identity) or not actual
-                or identity in seen or len(seen) >= _MAX_CONTAINERS):
+                or identity in names or actual in names.values() or len(names) >= _MAX_CONTAINERS):
             raise ValueError("invalid name survey")
-        seen.add(identity)
-        if actual == name:
-            found.append(identity)
-    if not found:
-        return None
-    identity, = found
-    return identity
+        names[identity] = actual
+    return names
+
+
+def named_container(name):
+    return next((cid for cid, actual in _container_names().items() if actual == name), None)
 
 
 def removal_confirmed(identity, name):
@@ -901,25 +899,33 @@ def removal_confirmed(identity, name):
 
 
 class OwnershipConflict(PermissionError):
-    """Positive evidence of a different target or a nonproductive owner."""
+    """Positive evidence of a different target or owner."""
 
 
-def verify_owned(identity, name, profile, *, inactive_only=False, launched=None):
+def verify_owned(identity, name, profile, *, inactive_only=False, launched=None, trial=None):
     # Range over keys: even an empty Trial label is a namespace conflict.
     fmt = ('{{.Id}}|{{.Name}}|{{index .Config.Labels "gepetto.profile_id"}}|'
            'productive{{range $k, $v := .Config.Labels}}{{if or (eq $k "gepetto.candidate_session_id") '
            '(eq $k "gepetto.candidate_bundle_id")}}+{{end}}{{end}}|'
            '{{.HostConfig.RestartPolicy.Name}}|{{.State.Status}}|{{.State.Running}}|'
            '{{.State.Paused}}|{{.State.Restarting}}|{{.State.Pid}}|{{.State.Dead}}')
-    if launched is not None:
+    if trial is not None:
+        fmt += ('|{{json (index .Config.Labels "gepetto.candidate_session_id")}}'
+                '|{{json (index .Config.Labels "gepetto.candidate_bundle_id")}}')
+    elif launched is not None:
         fmt += '|{{.Image}}|{{index .Config.Labels "gepetto.profile_revision"}}'
     result = _local("inspect", "--type", "container", "--format", fmt, identity)
     if not result.endswith("\n") or result.count("\n") != 1:
         raise ValueError("incomplete ownership evidence")
     fields = result[:-1].split("|")
-    if len(fields) != (13 if launched is not None else 11) or not re.fullmatch("[0-9a-f]{64}", fields[0]):
+    width = 13 if launched is not None or trial is not None else 11
+    if len(fields) != width or not re.fullmatch("[0-9a-f]{64}", fields[0]):
         raise ValueError("invalid ownership evidence")
-    if fields[:5] != [identity, "/" + name, profile, "productive", "no"]:
+    # The template adds one plus for each candidate key, regardless of its value.
+    marker = "productive" if trial is None else "productive++"
+    if fields[:5] != [identity, "/" + name, profile, marker, "no"]:
+        raise OwnershipConflict
+    if trial is not None and fields[11:] != [json.dumps(value) for value in trial]:
         raise OwnershipConflict
     state = fields[5]
     if not _consistent(state, *fields[6:11]):
@@ -928,6 +934,36 @@ def verify_owned(identity, name, profile, *, inactive_only=False, launched=None)
         raise OwnershipConflict
     if launched is not None and (state != "running" or tuple(fields[11:]) != launched):
         raise ValueError("launch unverified")
+    return state
+
+
+def stop_trial(identity, profile, session, bundle, check):
+    # A successor may already hold the old name. Only the requested ID matters.
+    name = _container_names().get(identity)
+    if name is None:
+        return
+    if not re.fullmatch(r"(vllm|trt)_[A-Za-z0-9_.-]{1,250}", name):
+        raise OwnershipConflict
+
+    def verify():
+        state = verify_owned(identity, name, profile, trial=(session, bundle))
+        check()
+        names = _container_names()
+        # Docker accepts names as well as IDs. Refuse a competing ID-shaped name.
+        if names.get(identity) != name or identity in names.values():
+            raise OwnershipConflict
+        return state
+
+    if verify() not in _INACTIVE:
+        if _local("stop", identity, timeout=120, pass_fds=check.pass_fds) != identity + "\n":
+            raise ValueError("stop unverified")
+        if identity not in _container_names():
+            return
+        if verify() not in _INACTIVE:
+            raise ValueError("stop incomplete")
+    if (_local("rm", identity, pass_fds=check.pass_fds) != identity + "\n"
+            or identity in _container_names()):
+        raise ValueError("removal unverified")
 
 
 def remove_inactive(identity, name, check):

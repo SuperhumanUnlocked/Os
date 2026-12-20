@@ -59,7 +59,7 @@ def test_runtime_state_pristine_and_contention(tmp_path, monkeypatch):
     assert loop and probes and not set(loop).intersection(probes)
     assert clear["version"] == 2 and clear["operations"] == unsupported["operations"]
     assert clear["operations"]["productive"] == ["heavy.start.bound", "heavy.stop.expected_instance"]
-    assert clear["operations"]["trial"] == []
+    assert clear["operations"]["trial"] == ["heavy.stop.expected_instance"]
     assert clear["occupancy"] == "FREE" and clear["trial"]["state"] == "EMPTY"
     assert clear["live_complete"] and not clear["live"]
     assert not list(config.iterdir())
@@ -110,6 +110,17 @@ def test_heavy_closed_contract(monkeypatch):
         assert client.post("/runtime/v2/heavy/start", json=dict(start, profile_revision=invalid)).status_code == 422
     for bad in ({"kv_cache_budget": True}, {"kv_cache_budget": "0.80"}, {"max_context": 1}):
         assert client.post("/runtime/v2/heavy/start", json=dict(start, overrides=bad)).status_code == 422
+    monkeypatch.setattr(resolver, "stop_trial", dispatch)
+    trial = dict(stop, namespace="trial", candidate_session_id="a" * 64, candidate_bundle_id="b" * 64)
+    route = "/runtime/v2/heavy/stop"
+    for key in trial:
+        assert client.post(route, json={k: v for k, v in trial.items() if k != key}).status_code == 422
+    for key in ("candidate_session_id", "candidate_bundle_id", "expected_instance_id"):
+        for invalid in ("a" * 63, "A" * 64, "a" * 64 + "\n", None, 1):
+            assert client.post(route, json={**trial, key: invalid}).status_code == 422
+    for extra in (dict(namespace="productive"), dict(profile_id="../alias"), dict(preview=True), dict(argv=[])):
+        assert client.post(route, json={**trial, **extra}).status_code == 422
+    assert client.post("/runtime/v2/heavy/start", json=trial).status_code == 422
     dispatch.assert_not_called()
 
 

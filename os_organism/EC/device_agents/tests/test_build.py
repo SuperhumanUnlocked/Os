@@ -1687,6 +1687,12 @@ def productive_install(tmp_path, monkeypatch):
     external = dict(cid="", unit="ActiveState=inactive\nSubState=dead\nJob=", timeout=False, removed=[], surveys=0)
 
     def probe(cmd, *, timeout, pass_fds=()):
+        if cmd[0] == "docker":
+            assert cmd[:3] == ["docker", "--host", "unix:///var/run/docker.sock"]
+            if cmd[3] in ("stop", "rm"):
+                assert len(set(pass_fds)) == 2 and cmd[4:] == [cid] and external["cid"] == cid
+                if external.get("trial_stop"):
+                    calls.append(cmd)
         if cmd[0] == "systemctl":
             text = f"LoadState=loaded\n{external['unit']}\n"
         elif cmd[0] == "nvidia-smi":
@@ -1701,6 +1707,9 @@ def productive_install(tmp_path, monkeypatch):
                 external["surveys"] += 1
             value = external["name"] if ".Names" in cmd[-1] else external.get("status", "running")
             text = external["cid"] + "|" + value + "\n" if external["cid"] else ""
+        elif cmd[3] == "stop":
+            external["status"] = "exited"
+            text = cid + "\n"
         elif cmd[3] == "rm":
             assert len(set(pass_fds)) == 2
             assert cmd[4:] == [cid] and external["status"] in {"created", "dead", "exited"}
@@ -1733,13 +1742,16 @@ def productive_install(tmp_path, monkeypatch):
                     "{{.State.Pid}}": pid,
                     "{{.State.Dead}}": dead,
                     "{{.State.Paused}}": owner.get("paused", "false"),
-                    "{{.State.Restarting}}": "false",
+                    "{{.State.Restarting}}": str(status == "restarting").lower(),
                 }
+                for key in ("candidate_session_id", "candidate_bundle_id"):
+                    fields['{{json (index .Config.Labels "gepetto.' + key + '")}}'] = json.dumps(owner.get(key, ""))
                 parts = cmd[-2].split("|")
                 for key in parts:
                     if key.startswith("productive{{range"):
                         trial = owner.get("trial")
-                        fields[key] = "productive+" if trial and trial in key else "productive"
+                        count = sum(k in owner for k in ("candidate_session_id", "candidate_bundle_id") if k in key)
+                        fields[key] = "productive" + "+" * (count + int(bool(trial and trial in key)))
                 text = "|".join(fields[key] for key in parts) + "\n"
         return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
 
@@ -1785,6 +1797,96 @@ def productive_install(tmp_path, monkeypatch):
         return ("start", start), ("stop", dict(common, expected_instance_id=cid))
 
     return manifest.entries, select, post, state, external, calls
+
+
+def test_installed_trial_stop(productive_install, trial, monkeypatch):
+    _, _, post, state, external, calls = productive_install
+    _, source, files = trial
+    state.mkdir()
+    slot = profile_inventory.TrialSlot("local", state, agent_root=profile_inventory._AGENT / "releases",
+                                       profiles_root=profile_inventory._PROFILES)
+    raw = _package(source, files)
+    bundle = hashlib.sha256(raw).hexdigest()
+    with monkeypatch.context() as approval:
+        _permit(approval)
+        first = slot.assign(slot.initialize(), raw, bundle=bundle)
+        second = slot.assign(first, raw, bundle=bundle)
+    cid = "d" * 64
+    labels = dict(candidate_session_id=first.session, candidate_bundle_id=bundle)
+    body = dict(namespace="trial", profile_id="canonical", expected_instance_id=cid, **labels)
+    request = hs.TrialStop(**body)
+    owner = dict(id=cid, name="vllm_one", profile="canonical", **labels)
+    external.update(trial_stop=True, cid=cid, name="vllm_one", owner=owner, missing_image=True)
+    for fault in (dict(candidate_session_id="A" * 64), dict(candidate_bundle_id=None),
+                  dict(namespace="productive"), dict(expected_instance_id="d"), dict(preview=True)):
+        with pytest.raises(ValueError):
+            hs.stop_trial(request.model_copy(update=fault))
+    with profile_inventory._activation():
+        assert post("stop", body).status_code == 409
+    with slot._guard():
+        with pytest.raises(FileExistsError):
+            hs.stop_trial(request)
+    with monkeypatch.context() as preview:
+        preview.setenv("OS_ORGANISM_SPECS_DIR", str(source))
+        assert post("stop", body).status_code == 424
+    external.update(name="other", owner=dict(owner, name="other"))
+    assert post("stop", body).status_code == 409
+    external.update(name=owner["name"], owner=owner, status="restarting")
+    assert post("stop", body).status_code == 409
+    external["status"] = "running"
+    assert post("stop", dict(body, candidate_session_id=second.session)).status_code == 409
+    for fault in (dict(candidate_session_id=""), dict(candidate_bundle_id="e" * 64),
+                  dict(profile="other"), dict(policy="always"), dict(id="f" * 64), dict(name="trt_other")):
+        external["owner"] = {**owner, **fault}
+        assert post("stop", body).status_code == 409
+    for missing in ({"candidate_session_id"}, {"candidate_bundle_id"}, set(labels)):
+        external["owner"] = {k: v for k, v in owner.items() if k not in missing}
+        assert post("stop", body).status_code == 409
+    external["owner"] = dict(owner, paused="true")
+    assert post("stop", body).status_code == 424
+    external["owner"] = owner
+    assert not calls
+    assert post("stop", body).json() == dict(outcome="OFF", instance_id=cid)
+    assert [cmd[3:] for cmd in calls] == [["stop", cid], ["rm", cid]]
+    assert slot.summary() == second
+
+    (state / "candidate_current").write_bytes(b"damaged")
+    (state / ".writer").touch()
+    external.update(cid=cid, status="exited")
+    assert hs.stop_trial(request).instance_id == cid
+    assert calls[-1][3:] == ["rm", cid] and len(calls) == 3
+    external["cid"] = "e" * 64
+    assert post("stop", body).json() == dict(outcome="OFF", instance_id=cid)
+    assert external["cid"] == "e" * 64 and len(calls) == 3
+
+
+def test_trial_stop_races(productive_install, monkeypatch):
+    _, _, post, _, external, calls = productive_install
+    cid = "d" * 64
+    labels = dict(candidate_session_id="a" * 64, candidate_bundle_id="b" * 64)
+    body = dict(namespace="trial", profile_id="canonical", expected_instance_id=cid, **labels)
+    owner = dict(id=cid, name="trt_test", profile="canonical", **labels)
+    external.update(trial_stop=True, cid=cid, name="trt_test", owner=owner)
+    probe = container_inspector._survey_run
+
+    def race(cmd, **options):
+        result = probe(cmd, **options)
+        if cmd[3] == change:
+            external["cid"] = cid if change == "rm" else "e" * 64
+        return result
+
+    monkeypatch.setattr(container_inspector, "_survey_run", race)
+    change = "inspect"
+    assert post("stop", body).status_code == 409 and not calls
+    external["cid"] = cid
+    change = "rm"
+    assert post("stop", body).status_code == 424
+    assert [cmd[3:] for cmd in calls] == [["stop", cid], ["rm", cid]]
+    calls.clear()
+    external["status"] = "running"
+    change = "stop"
+    assert post("stop", body).json() == dict(outcome="OFF", instance_id=cid)
+    assert [cmd[3:] for cmd in calls] == [["stop", cid]] and external["cid"] == "e" * 64
 
 
 def test_installed_productive_lifecycle(productive_install, monkeypatch):

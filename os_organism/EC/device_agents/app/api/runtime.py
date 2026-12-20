@@ -61,6 +61,7 @@ from ..core.models import (
     OllamaStatusResponse,
     RuntimeObservation,
     RuntimeState,
+    TrialStop,
 )
 from ..platform.linux import container_inspector, host_facts, service_manager
 
@@ -80,7 +81,8 @@ async def runtime_state(response: Response) -> RuntimeState:
 
 async def _heavy(request):
     try:
-        return await asyncio.to_thread(resolver.mutate_productive, request)
+        mutate = resolver.stop_trial if isinstance(request, TrialStop) else resolver.mutate_productive
+        return await asyncio.to_thread(mutate, request)
     except (resolver.HeavyConflict, FileExistsError):
         raise HTTPException(status_code=409, detail="Heavy conflict") from None
     except profile_inventory.HeavyRefusal as exc:
@@ -97,7 +99,7 @@ async def heavy_start(request: HeavyStart) -> HeavyResult:
 
 
 @router.post("/v2/heavy/stop")
-async def heavy_stop(request: HeavyStop) -> HeavyResult:
+async def heavy_stop(request: HeavyStop | TrialStop) -> HeavyResult:
     return await _heavy(request)
 
 

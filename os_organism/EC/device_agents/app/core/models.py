@@ -115,12 +115,15 @@ class ResolveResponse(BaseModel):
 
 # === Runtime Models ===
 
-class _Productive(BaseModel):
+class _Heavy(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, revalidate_instances="always",
                               allow_inf_nan=False)
 
-    namespace: Literal["productive"]
     profile_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+class _Productive(_Heavy):
+    namespace: Literal["productive"]
 
 
 class HeavyStart(_Productive):
@@ -132,6 +135,14 @@ class HeavyStart(_Productive):
 
 class HeavyStop(_Productive):
     expected_instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class TrialStop(_Heavy):
+    namespace: Literal["trial"]
+    profile_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
+    expected_instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    candidate_session_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    candidate_bundle_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class HeavyResult(BaseModel):
@@ -162,7 +173,7 @@ class RuntimeState(BaseModel):
     version: Literal[2] = 2
     operations: dict[str, list[str]] = {
         "productive": ["heavy.start.bound", "heavy.stop.expected_instance"],
-        "trial": [],
+        "trial": ["heavy.stop.expected_instance"],
         "service": ["ollama.start.exclusive", "ollama.stop", "ollama.status", "ollama.models"],
         "workload": ["workload.observe"],
     }

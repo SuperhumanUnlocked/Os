@@ -56,6 +56,7 @@ from .models import (
     ResolveRequest,
     ResolveResponse,
     RuntimeState,
+    TrialStop,
     UiConstraint,
     UiSchema,
     Warning,
@@ -636,6 +637,25 @@ def _state(slot):
     if names - {".guard"}:
         raise PermissionError("incomplete Trial state")
     return None
+
+
+def stop_trial(request: TrialStop) -> HeavyResult:
+    if type(request) is not TrialStop:
+        raise HeavyConflict
+    request = TrialStop.model_validate(request)
+    try:
+        with inventory._deployment() as (_, _, check):
+            linux.stop_trial(request.expected_instance_id, request.profile_id,
+                             request.candidate_session_id, request.candidate_bundle_id, check)
+            check()
+            return HeavyResult(outcome="OFF", instance_id=request.expected_instance_id)
+    except (FileExistsError, inventory.HeavyRefusal):
+        raise
+    except linux.OwnershipConflict:
+        raise HeavyConflict from None
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError,
+            subprocess.SubprocessError, yaml.YAMLError, SpecParseError):
+        raise HeavyUncertain from None
 
 
 def mutate_productive(request: HeavyStart | HeavyStop) -> HeavyResult:
