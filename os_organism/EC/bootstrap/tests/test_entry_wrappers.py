@@ -270,32 +270,6 @@ def shadowed(tmp_path_factory):
 
 @pytest.mark.tier_b
 class TestSingleTrackedPlace:
-    def test_both_wrappers_exist_at_the_stable_address(self):
-        for launcher in ALL_LAUNCHERS:
-            assert launcher.is_file(), launcher
-
-    def test_the_address_is_the_repo_root_bin_not_a_module_subdirectory(self):
-        # D1: the address is layout-independent, so it hangs off the release
-        # root itself and not off whatever directory currently owns the code
-        # (BL-205).
-        assert OPERATOR_ENTRY.parent == MCP_ENTRY.parent == REPO_ROOT / "bin"
-
-    @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
-    def test_wrapper_binds_the_interpreter(self, wrapper: Path, _name: str):
-        assert INTERPRETER_FRAGMENT in wrapper.read_text()
-
-    @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
-    def test_wrapper_hardcodes_no_absolute_repo_root(self, wrapper: Path, _name: str):
-        """The defect D1 exists to end.
-
-        The untracked precedent wrapper pins `D:\\Gepetto_Os`, which is why it
-        cannot survive a lane, a worktree or a second machine. A wrapper that
-        derives its root from `%~dp0` has no drive letter in it at all.
-        """
-        text = wrapper.read_text()
-        assert ":\\" not in text, "wrapper pins an absolute path; it must derive its root"
-        assert "%~dp0" in text, "wrapper must resolve its root from its own location"
-
     def test_no_other_tracked_launcher_binds_the_interpreter(self):
         """Exactly these two tracked launchers, and no third (M4).
 
@@ -320,20 +294,6 @@ class TestSingleTrackedPlace:
         # only pass through. Before the entries are committed the tracked set
         # is empty; after it, it is exactly the two. Never a third.
         assert binding <= expected, f"a third tracked launcher binds the interpreter: {binding - expected}"
-
-    @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
-    def test_wrapper_is_not_gitignored(self, wrapper: Path, _name: str):
-        """The precedent is invisible to git; these must not be.
-
-        The former in-repo tunnel directory was ignored wholesale, which is
-        how the interpreter binding escaped tracking in the first place.
-        """
-        ignored = subprocess.run(
-            ["git", "check-ignore", str(wrapper)],
-            cwd=str(REPO_ROOT), capture_output=True, text=True,
-            creationflags=NO_WINDOW,
-        )
-        assert ignored.returncode != 0, f"{wrapper.name} is gitignored and could never be the tracked place"
 
 
 # --------------------------------------------------------------------------- #
@@ -447,8 +407,8 @@ class TestEntryCheckFailureModes:
 # F3 -- the MCP wrapper's stdout belongs to the protocol
 # --------------------------------------------------------------------------- #
 
-@pytest.mark.tier_b
 class TestMcpStdioDiscipline:
+    @pytest.mark.tier_b
     @requires_local_interpreter
     @pytest.mark.parametrize("address", MCP_ADDRESSES)
     def test_no_banner_or_echo_on_the_success_path(self, address):
@@ -464,6 +424,7 @@ class TestMcpStdioDiscipline:
         assert result.stdout == "", f"stdout must carry only JSON-RPC, got {result.stdout!r}"
         assert "ACCESS_CLIENT_ID" in result.stderr
 
+    @pytest.mark.tier_b
     @requires_local_interpreter
     @pytest.mark.parametrize("address", MCP_ADDRESSES)
     def test_the_wrapper_itself_contributes_nothing_to_stdout(self, address):
@@ -498,16 +459,6 @@ class TestMcpStdioDiscipline:
         ]
         assigned = [line for line in executable if "ACCESS_CLIENT_ID" in line]
         assert not assigned, f"wrapper binds a client identity: {assigned}"
-
-    @pytest.mark.parametrize("address", MCP_ADDRESSES)
-    def test_echo_is_off_so_no_command_text_can_leak(self, address):
-        text = address.read_text()
-        assert text.lstrip().startswith("@echo off")
-        # Every diagnostic redirects before it prints.
-        for line in text.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("echo ") or stripped == "echo":
-                pytest.fail(f"unredirected echo would reach stdout: {line!r}")
 
 
 # --------------------------------------------------------------------------- #

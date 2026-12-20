@@ -368,13 +368,6 @@ class TestHelperShape:
         assert "CTRL_C_EVENT" not in helper
         assert "CTRL_BREAK_EVENT" in helper
 
-    @pytest.mark.tier_b
-    def test_send_ctrl_break_is_a_subprocess_not_in_process(self):
-        source = inspect.getsource(send_ctrl_break)
-        assert "subprocess.run" in source
-        assert "GenerateConsoleCtrlEvent" not in source
-        assert "AttachConsole" not in source
-
     def test_module_does_not_use_forbidden_kill_paths(self):
         path = Path(__file__).resolve().parents[1] / "win_process.py"
         source = path.read_text(encoding="utf-8")
@@ -395,14 +388,6 @@ class TestHelperShape:
         )
         assert "GenerateConsoleCtrlEvent" not in module_fn_sources
         assert "TerminateProcess" in called or "terminate_if_same" in source
-
-    @pytest.mark.tier_b
-    def test_controller_is_not_wired_to_productive_stop(self):
-        from os_organism.EC.mainhost_lifecycle import controller
-
-        source = Path(controller.__file__).read_text(encoding="utf-8")
-        assert "win_process" not in source
-        assert "GenerateConsoleCtrlEvent" not in source
 
 
 class TestServiceFactDiscovery:

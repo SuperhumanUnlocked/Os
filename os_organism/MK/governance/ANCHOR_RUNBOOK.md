@@ -54,7 +54,10 @@ that interpreter.
    `ACCESS_ADAPTER_ANCHOR` to the same `<anchor>`. Reference block and the location of the file
    Claude Desktop actually reads: `EC/file_service/config/claude_desktop_mcp.json.template`
    (production command `<ProdRoot>\os.cmd` with the single argument `mcp`; a dev lane binds
-   `<LaneRoot>\bin\os-mcp.cmd` without arguments).
+   `<LaneRoot>\bin\os-mcp.cmd` without arguments). The command is an absolute path, never
+   relative and never a bare name resolved through `PATH`: the release writer fence can clear a
+   running adapter only by the root its command line (or its nearest ancestor's) names, so a
+   root-less adapter blocks every release write (`EC/file_service/FACT_SHEET.md` §1).
 6. **Restart the MCP client** and run one file-read tool from it.
 
 ## Recovery

@@ -10,7 +10,9 @@ listings (materialize step 7).
 Nothing here touches the network: the fixture lock's `url` is a `file:///` URI
 to a deterministic ZIP built below. The release tools have no default root
 (BL-203): every caller passes a scratch ProdRoot, and nothing here names a
-production root of the host. `rehearsal_target_root` builds the isolated
+production root of the host, and no instance/root variable of the shell that
+started the tests reaches them or their children (`isolated_instance_roots`,
+`child_env`). `rehearsal_target_root` builds the isolated
 production-like roots the rehearsal guard is proven on; `tree_state` is the
 oracle that a refusal left such a root unchanged.
 """
@@ -27,6 +29,7 @@ import shutil
 import subprocess
 import tomllib
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -130,8 +133,49 @@ def git(repo: Path, *args: str) -> str:
     return completed.stdout.strip()
 
 
+#: The variables that bind code to an installation: the two the config loader
+#: resolves -- the `DIRECT_ENV_REGISTRY` entries of reason SOURCE_OVERRIDE in
+#: `config/env_registry.py` -- and their pre-rename spellings, which the code of
+#: a v1-layout release still reads. Inherited from the shell that started the
+#: tests, any of them points a release test's children at a real installation.
+#: Literal because these helpers import no Product module (a fixture module's
+#: import is a consumer-map provider edge); `TestAmbientInstanceIsolation`
+#: holds the tuple to the registry.
+INSTANCE_ROOT_VARIABLES = ("OS_ORGANISM_ROOT", "OS_ORGANISM_INSTANCE_DIR", "GEPETTO_ROOT", "GEPETTO_INSTANCE_DIR")
+
+
+def without_instance_roots(env: Mapping[str, str]) -> dict[str, str]:
+    """`env` without any `INSTANCE_ROOT_VARIABLES` name. Windows names are
+    case-insensitive, so the match is too. A caller that needs one of them
+    adds it explicitly afterwards."""
+    return {key: value for key, value in env.items() if key.upper() not in INSTANCE_ROOT_VARIABLES}
+
+
+@pytest.fixture(autouse=True, scope="module")
+def isolated_instance_roots():
+    """No `INSTANCE_ROOT_VARIABLES` name in this process for the module's whole
+    fixture lifecycle: module-scoped set-up and teardown included (an autouse
+    fixture is set up before, and torn down after, the module's other
+    module-scoped fixtures), and every child that inherits the environment
+    implicitly (`git`, `operator_sid`, `unseal`, any `subprocess` call without
+    `env=`). Imported into each release test module so it applies there
+    (autouse by name).
+
+    Its scope must be at least that of every builder it protects: a builder of
+    a wider scope (session) is set up before it and would see the shell's
+    values. `TestAmbientInstanceIsolation` proves it on a module-scoped builder.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        for name in INSTANCE_ROOT_VARIABLES:
+            patch.delenv(name, raising=False)
+        yield
+
+
 def child_env(temp: Path, **extra: str) -> dict[str, str]:
-    env = dict(os.environ)
+    """A release tool's environment: this process's, without the instance/root
+    variables (whatever the caller inherited), with `extra` -- explicit values,
+    those variables included -- on top."""
+    env = without_instance_roots(os.environ)
     for name in ("VIRTUAL_ENV", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         env.pop(name, None)
     env["UV_OFFLINE"] = "1"  # every step must work without the network

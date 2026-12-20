@@ -321,7 +321,7 @@ arithmetic), not rendered geometry, contrast or fit; those need running-browser 
 | `js/panels/runtime-launch-contract.test.js` | node (`ec_ui.runtime.oracle`) | Runtime view, gating, store, heavy/router/runtime clients; `config.js` and the Caddyfile as text |
 | `js/panels/guards-view.test.js` | node (untagged → residual) | Observer client handshake and port contract (reads `port_contract.rs`), guards model/actions/poller/view, Database Guard (reads `state/model.rs`, `relay.rs`), fixtures, cascade guard |
 | `tests/test_ui_external_consumer_ledger.py` | pytest (`ec_ui.ledger.wiring`) | `git grep`s the tree for UI-byte readers outside this folder; each must be ledgered with disposition and reason (two-way) |
-| `os_organism/EC/router/tests/test_runtime_launch_contract.py` | pytest, `tier_b` | reads served UI files as text (script tags, specs, CSS, Runtime/Chat view, clients, gating) |
+| `os_organism/EC/router/tests/test_runtime_launch_contract.py` | pytest, `tier_b` | reads served UI files as text (runtime specs, Runtime view, status store) |
 
 PowerShell from Lane 1
 
