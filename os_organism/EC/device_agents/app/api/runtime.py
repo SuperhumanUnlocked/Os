@@ -198,12 +198,15 @@ async def observe_workload(name: str) -> RuntimeObservation:
 
 # --- Ollama endpoints ---
 
-@router.post("/ollama/start", response_model=OllamaActionResponse)
+@router.post("/v2/ollama/start", response_model=OllamaActionResponse)
 async def ollama_start() -> OllamaActionResponse:
     """Start Ollama service via systemctl."""
-    result = await asyncio.to_thread(service_manager.start_service, "ollama")
+    try:
+        result = await asyncio.to_thread(resolver.start_ollama)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        raise HTTPException(status_code=409, detail="Ollama start unverified") from None
     success = result.returncode == 0
-    msg = "Ollama started" if success else f"Failed to start Ollama: {result.stderr.strip()}"
+    msg = "Ollama started" if success else "Failed to start Ollama"
     return OllamaActionResponse(success=success, message=msg)
 
 

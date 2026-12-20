@@ -38,6 +38,7 @@ from typing import List, Literal
 import yaml
 
 from ..platform.linux import container_inspector as linux
+from ..platform.linux import service_manager
 from ..platform.linux.container_inspector import DockerInspector
 from . import profile_inventory as inventory
 from . import spec_loader
@@ -540,10 +541,27 @@ def _derive(slot, intent, challenge):
 
 
 def _admit(slot, check, verify):
-    """Both namespaces must retain exclusion and revalidate after the survey."""
+    """All starts must retain exclusion and revalidate after the survey."""
     slot._require_free(check)
     verify()
     check()
+
+
+def start_ollama():
+    """Use the installed Device guard even for direct calls outside HTTP."""
+    with inventory._deployment() as (slot, _, check):
+        state = _state(slot)
+
+        def verify():
+            if _state(slot) != state:
+                raise PermissionError("Device state changed")
+
+        _admit(slot, check, verify)
+        # sudo closes extra descriptors. Activation, installed runtime and
+        # Trial writers all take .deploy.lock first. Keep that open file
+        # description on non-tty stdin through the last capable client.
+        return _PROCESS(service_manager.OLLAMA_START, stdin=check.activation_fd, start_new_session=True,
+                        capture_output=True, text=True, timeout=service_manager.ACTION_TIMEOUT_SEC)
 
 
 def start_heavy(slot, intent: "Intent | _Script"):
@@ -619,13 +637,13 @@ def _state(slot):
     return None
 
 
-def _owned_container(name, profile, *, exited_only=False):
+def _owned_container(name, profile, *, inactive_only=False):
     # A profile can outlive several revisions and images. Bind one incarnation
     # before dispatch and never resolve the name again to choose another target.
     try:
         cid = linux.named_container(name)
         if cid is not None:
-            linux.verify_owned(cid, name, profile, exited_only=exited_only)
+            linux.verify_owned(cid, name, profile, inactive_only=inactive_only)
         return cid
     except (ValueError, OSError, subprocess.SubprocessError):
         raise inventory.HeavyRefusal("Heavy ownership unverified") from None
@@ -678,11 +696,20 @@ def _installed(request, *, expected=None):
             if _state(slot) != state or linux.local_image(reference) != (image, digests):
                 raise PermissionError("productive protection changed")
 
+        try:
+            collision = linux.named_container(name)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            raise inventory.HeavyRefusal("Heavy ownership unverified") from None
         _admit(slot, check, verify)
-        previous = _owned_container(name, intent.profile, exited_only=True)
-        if previous is not None:
-            check()
-            linux.remove_exited(previous, name)
+        if collision is not None:
+            if _owned_container(name, intent.profile, inactive_only=True) != collision:
+                raise inventory.HeavyRefusal("Heavy ownership unverified")
+            try:
+                linux.remove_inactive(collision, name, check)
+            except (ValueError, OSError, subprocess.SubprocessError):
+                raise inventory.HeavyRefusal("Heavy removal unverified") from None
             _admit(slot, check, verify)
+        if _owned_container(name, intent.profile, inactive_only=True) is not None:
+            raise inventory.HeavyRefusal("Heavy ownership unverified")
         result = _dispatch(request, name, check, reference=reference, pinned=image)
         return result

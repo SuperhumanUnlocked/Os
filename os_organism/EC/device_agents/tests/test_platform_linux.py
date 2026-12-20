@@ -27,17 +27,6 @@ def test_stdlib_platform_not_shadowed():
 
 # === service_manager: exact command construction + returncode passthrough ===
 
-def test_start_service_command_and_kwargs():
-    fake = MagicMock(return_value=MagicMock(returncode=0))
-    result = service_manager.start_service("ollama", runner=fake)
-    args, kwargs = fake.call_args
-    assert args[0] == ["sudo", "systemctl", "start", "ollama"]
-    assert kwargs["capture_output"] is True
-    assert kwargs["text"] is True
-    assert kwargs["timeout"] == service_manager.ACTION_TIMEOUT_SEC
-    assert result.returncode == 0
-
-
 def test_stop_service_command_and_kwargs():
     fake = MagicMock(return_value=MagicMock(returncode=0))
     service_manager.stop_service("ollama", runner=fake)
@@ -70,9 +59,9 @@ def _runner_for(mapping):
 def test_heavy_local_vacancy_and_refusals():
     identity = b"a" * 64
     other = b"b" * 64
-    unit = b"LoadState=not-found\nActiveState=inactive\nSubState=dead\n"
+    unit = b"LoadState=not-found\nActiveState=inactive\nSubState=dead\nJob=\n"
     exited = identity + b"|exited\n"
-    stopped = identity + b"|exited|false|false|false|no|runc|false|exposed|labels++\n"
+    stopped = identity + b"|exited|false|false|false|0|false|no|runc|false|exposed|labels++\n"
 
     def survey(*answers, client=lambda *_: False):
         commands = []
@@ -95,7 +84,7 @@ def test_heavy_local_vacancy_and_refusals():
     assert survey(exited, restartable, unit, b"pid\n", exited) == ((False, False, True), 5)
     for row in (b"paused|true|true|false", b"restarting|true|false|true"):
         listed = identity + b"|" + row.split(b"|")[0] + b"\n"
-        busy = restartable.replace(b"exited|false|false|false", row)
+        busy = restartable.replace(b"exited|false|false|false|0", row + b"|31")
         assert survey(listed, busy, unit, b"pid\n", listed) == ((True, False, True), 5)
     for state in (b"paused", b"restarting"):
         assert survey(identity + b"|" + state + b"\n", stopped.replace(b"exited", state)) == (None, 2)
@@ -110,38 +99,37 @@ def test_heavy_local_vacancy_and_refusals():
     assert survey(b"", unit.replace(b"inactive", b"active")) == (None, 2)
     assert survey(b"", unit, b"pid\n4312\n") == (None, 3)
     assert survey(b"", unit, b"") == (None, 3)
-    loaded = b"LoadState=loaded\nActiveState=active\nSubState=running\n"
-    models = b'{"models":[{"name":"local","size_vram":1024}]}'
-    clients = b"pid\n4312\n4321\n"
-    assert survey(b"", loaded, models, clients, b"",
-                  client=lambda pid, active: active and pid in {"4312", "4321"}) == ((False, False, False), 5)
-    assert survey(b"", loaded, models, clients, client=lambda pid, _: pid == "4312") == (None, 4)
+    for state, dead in ((b"created", b"false"), (b"dead", b"true"), (b"exited", b"false")):
+        listed = exited.replace(b"exited", state)
+        row = stopped.replace(b"exited", state).replace(b"|0|false|", b"|0|" + dead + b"|")
+        assert survey(listed, row, unit, b"pid\n", listed)[0] == (False, False, False)
+        assert survey(listed, row.replace(b"|0|", b"|42|")) == (None, 2)
+        assert survey(listed, row.replace(b"|0|" + dead, b"|0|unknown")) == (None, 2)
+    isolated = identity + b"|running\n"
+    mount = identity + b"|running|true|false|false|31|false|no|runc|false|isolated|labels\n"
+    assert survey(isolated, mount, unit, b"pid\n4312\n", isolated,
+                  client=lambda pid: pid == "4312")[0] == (False, False, False)
+    for bad in (b"LoadState=loaded\nActiveState=active\nSubState=running\nJob=\n",
+                unit.replace(b"Job=", b"Job=19"), unit.replace(b"Job=\n", b"")):
+        assert survey(b"", bad) == (None, 2)
 
 
 def test_gpu_client_attribution(monkeypatch):
-    import io
     from types import SimpleNamespace
 
     from os_organism.EC.device_agents.app.platform.linux import (
         container_inspector as inspector,
     )
 
-    exe = "/usr/local/bin/ollama"
-    group = b"0::/system.slice/ollama.service\n"
+    exe = "/usr/bin/ffmpeg"
     trusted = SimpleNamespace(st_uid=0, st_mode=0o755, st_dev=1, st_ino=2)
     monkeypatch.setattr(inspector, "os", SimpleNamespace(
         readlink=lambda path: exe, stat=lambda path: trusted,
         path=SimpleNamespace(samestat=lambda left, right: left is right),
     ))
-    monkeypatch.setattr(inspector, "open", lambda *args: io.BytesIO(group), raising=False)
-    assert inspector._known_client("4312", True)
-    assert not inspector._known_client("4312", False)
-    group = b"0::/user.slice/unrelated\n"
-    assert not inspector._known_client("4312", True)
-    exe = "/usr/bin/ffmpeg"
-    assert inspector._known_client("4312", False)
+    assert inspector._known_client("4312")
     exe = "/tmp/ffmpeg"
-    assert not inspector._known_client("4312", True)
+    assert not inspector._known_client("4312")
 
 
 def test_inspect_running_container():

@@ -43,13 +43,11 @@ Note: docker logs sends container stderr to process stderr.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
 import selectors
 import subprocess
-import sys
 import time
 from typing import Optional, Tuple
 
@@ -77,7 +75,7 @@ _MAX_OUTPUT = 32768
 _LIST = ("ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.State}}")
 _HEAVY_FORMAT = (
     "{{.Id}}|{{.State.Status}}|{{.State.Running}}|{{.State.Paused}}|{{.State.Restarting}}|"
-    "{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Runtime}}|{{.HostConfig.Privileged}}|"
+    "{{.State.Pid}}|{{.State.Dead}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Runtime}}|{{.HostConfig.Privileged}}|"
     "{{if or .HostConfig.DeviceRequests .HostConfig.Devices .HostConfig.DeviceCgroupRules "
     ".HostConfig.CapAdd}}exposed{{else}}isolated{{end}}|"
     'labels{{range $k, $v := .Config.Labels}}{{if or (eq $k "gepetto.profile_id") '
@@ -85,10 +83,11 @@ _HEAVY_FORMAT = (
 )
 
 
-def _survey_run(argv, *, timeout):
+def _survey_run(argv, *, timeout, pass_fds=()):
     """Bound bytes at the pipe, before buffering. Even a warning refuses."""
     deadline = time.monotonic() + timeout
     with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          pass_fds=pass_fds,
                           env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C"}) as child:
         try:
             data = bytearray()
@@ -114,26 +113,38 @@ def _survey_run(argv, *, timeout):
             raise
 
 
+_INACTIVE = {"created", "dead", "exited"}
+
+
 def _workloads(text):
     states = {}
     for line in text.splitlines():
         identity, state = line.split("|")
         if (not re.fullmatch("[0-9a-f]{64}", identity) or identity in states
-                or len(states) >= _MAX_CONTAINERS or state not in {"running", "paused", "restarting", "exited"}):
+                or len(states) >= _MAX_CONTAINERS or state not in _INACTIVE | {"running", "paused", "restarting"}):
             raise ValueError("unresolved workload")
         states[identity] = state
     return states
+
+
+def _consistent(state, running, paused, restarting, pid, dead):
+    if state in _INACTIVE:
+        return (running, paused, restarting, pid, dead) == (
+            "false", "false", "false", "0", "true" if state == "dead" else "false")
+    return (state in {"running", "paused", "restarting"} and running == "true" and dead == "false"
+            and paused == ("true" if state == "paused" else "false")
+            and restarting == ("true" if state == "restarting" else "false")
+            and re.fullmatch("[1-9][0-9]{0,9}", pid) is not None)
 
 
 def _classify(states, text):
     remaining = states.copy()
     active = conflicting = restartable = False
     for line in text.splitlines():
-        identity, state, running, paused, restarting, policy, runtime, privileged, access, labels = line.split("|")
+        (identity, state, running, paused, restarting, pid, dead,
+         policy, runtime, privileged, access, labels) = line.split("|")
         if (remaining.pop(identity) != state
-                or running != ("false" if state == "exited" else "true")
-                or paused != ("true" if state == "paused" else "false")
-                or restarting != ("true" if state == "restarting" else "false")
+                or not _consistent(state, running, paused, restarting, pid, dead)
                 or policy not in {"no", "always", "on-failure", "unless-stopped"}
                 or (state == "restarting" and policy == "no")
                 or not re.fullmatch("[a-zA-Z0-9_.-]+", runtime)
@@ -145,43 +156,19 @@ def _classify(states, text):
         # Keep unclassified device access and privileged runtimes exclusive.
         if (runtime, privileged, access, labels) == ("runc", "false", "isolated", "labels"):
             continue
-        active |= state != "exited"
+        active |= state not in _INACTIVE
         restartable |= policy != "no"
-        conflicting |= labels == "labels" and (state != "exited" or policy != "no")
+        conflicting |= labels == "labels" and (state not in _INACTIVE or policy != "no")
     if remaining:
         raise ValueError("incomplete workload inspection")
     return active, conflicting, restartable
 
 
-# Run the loopback read in the same bounded pipe/deadline as the CLI probes.
-# No proxy, redirect, environment credentials or unbounded trickle response.
-_LOADED = """import http.client, sys
-c = http.client.HTTPConnection("127.0.0.1", 11434, timeout=3)
-c.request("GET", "/api/ps")
-r = c.getresponse()
-body = r.read(32769)
-if r.status != 200 or len(body) > 32768 or r.length:
-    sys.exit(1)
-sys.stdout.buffer.write(body)"""
-
-
-def _unique_object(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("duplicate field")
-    return obj
-
-
-def _known_client(pid, ollama):
-    # Match a trusted host executable, never a process title or caller label.
-    # Bracket cgroup attribution with executable identity to reject PID churn.
+def _known_client(pid):
+    # Never need cross-user access to Ollama. An active unit already vetoes.
     proc = f"/proc/{pid}"
     executable = os.readlink(proc + "/exe")
-    if ollama and executable in ("/usr/local/bin/ollama", "/usr/bin/ollama"):
-        with open(proc + "/cgroup", "rb") as groups:
-            if groups.read(4097) != b"0::/system.slice/ollama.service\n":
-                return False
-    elif executable != "/usr/bin/ffmpeg":
+    if executable != "/usr/bin/ffmpeg":
         return False
     info = os.stat(executable)
     return (info.st_uid == 0 and not info.st_mode & 0o022
@@ -204,8 +191,7 @@ def observe_heavy(*, runner=None, client=_known_client):
         data = result.stdout
         if (time.monotonic() >= deadline or type(result.returncode) is not int or result.returncode != 0
                 or result.stderr != b"" or not isinstance(data, bytes) or len(data) > _MAX_OUTPUT
-                or (argv[0] != sys.executable and ((data and not data.endswith(b"\n"))
-                    or re.search(rb"[^\x20-\x7e\n]", data)))):
+                or (data and not data.endswith(b"\n")) or re.search(rb"[^\x20-\x7e\n]", data)):
             raise ValueError("survey unavailable")
         return data.decode("ascii")
 
@@ -215,29 +201,17 @@ def observe_heavy(*, runner=None, client=_known_client):
         if states:
             flags = _classify(states, read(*_LOCAL_DOCKER, "inspect", "--type", "container",
                                            "--format", _HEAVY_FORMAT, *sorted(states)))
-        unit = read("systemctl", "show", "--property=LoadState,ActiveState,SubState", "ollama.service")
-        lines = unit.splitlines()
-        ollama = len(lines) == 3 and set(lines) == {"LoadState=loaded", "ActiveState=active", "SubState=running"}
-        if ollama:
-            if os.getenv("OLLAMA_BASE_URL", "http://localhost:11434") not in (
-                    "http://localhost:11434", "http://127.0.0.1:11434"):
-                return None
-            body = read(sys.executable, "-I", "-c", _LOADED)
-            payload = json.loads(body, object_pairs_hook=_unique_object)
-            if (not isinstance(payload, dict) or set(payload) != {"models"}
-                    or not isinstance(payload["models"], list)
-                    or any(not isinstance(model, dict) or not isinstance(model.get("name"), str)
-                           or not model["name"].strip() for model in payload["models"])):
-                return None
-        elif (len(lines) != 3 or set(lines) not in (
-                {"LoadState=loaded", "ActiveState=inactive", "SubState=dead"},
-                {"LoadState=not-found", "ActiveState=inactive", "SubState=dead"})):
+        unit = read("systemctl", "show", "--all", "--property=LoadState,ActiveState,SubState,Job",
+                    "ollama.service").splitlines()
+        if len(unit) != 4 or set(unit) not in (
+                {"LoadState=loaded", "ActiveState=inactive", "SubState=dead", "Job="},
+                {"LoadState=not-found", "ActiveState=inactive", "SubState=dead", "Job="}):
             return None
         header, *clients = read("nvidia-smi", "--query-compute-apps=pid", "--format=csv,nounits").splitlines()
         if header != "pid" or len(clients) > 128:
             return None
         for pid in set(clients):
-            if not re.fullmatch("[1-9][0-9]{0,9}", pid) or client(pid, ollama) is not True:
+            if not re.fullmatch("[1-9][0-9]{0,9}", pid) or client(pid) is not True:
                 return None
         if _workloads(read(*_LOCAL_DOCKER, *_LIST)) != states:
             return None
@@ -739,8 +713,8 @@ class DockerInspector:
         return decoded
 
 
-def _local(*argv):
-    result = _survey_run([*_LOCAL_DOCKER, *argv], timeout=DEFAULT_DOCKER_TIMEOUT_SEC)
+def _local(*argv, **options):
+    result = _survey_run([*_LOCAL_DOCKER, *argv], timeout=DEFAULT_DOCKER_TIMEOUT_SEC, **options)
     if (type(result.returncode) is not int or result.returncode != 0
             or result.stderr != b"" or len(result.stdout) > _MAX_OUTPUT):
         raise PermissionError("local Docker evidence unavailable")
@@ -764,12 +738,15 @@ def local_image(reference):
 def named_container(name):
     output = _local("ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.Names}}")
     found = []
+    seen = set()
     if output and not output.endswith("\n"):
         raise ValueError("incomplete name survey")
     for line in output.splitlines():
         identity, actual = line.split("|")
-        if not re.fullmatch("[0-9a-f]{64}", identity) or not actual:
+        if (not re.fullmatch("[0-9a-f]{64}", identity) or not actual
+                or identity in seen or len(seen) >= _MAX_CONTAINERS):
             raise ValueError("invalid name survey")
+        seen.add(identity)
         if actual == name:
             found.append(identity)
     if not found:
@@ -785,27 +762,30 @@ def removal_confirmed(identity, name):
     return identity not in _workloads(states) and named_container(name) is None
 
 
-def verify_owned(identity, name, profile, *, exited_only=False):
+def verify_owned(identity, name, profile, *, inactive_only=False):
     fmt = ('{{.Id}}|{{.Name}}|{{index .Config.Labels "gepetto.profile_id"}}|'
            '{{.HostConfig.RestartPolicy.Name}}|{{.State.Status}}|{{.State.Running}}|'
-           '{{.State.Paused}}|{{.State.Restarting}}')
+           '{{.State.Paused}}|{{.State.Restarting}}|{{.State.Pid}}|{{.State.Dead}}')
     result = _local("inspect", "--type", "container", "--format", fmt, identity)
     prefix = f"{identity}|/{name}|{profile}|no|"
-    allowed = ("exited|false|false|false",)
-    if not exited_only:
-        allowed += ("running|true|false|false", "paused|true|true|false")
-    if result not in {prefix + status + "\n" for status in allowed}:
+    if not re.fullmatch("[0-9a-f]{64}", identity) or not result.startswith(prefix) or not result.endswith("\n"):
+        raise PermissionError("unproven container ownership")
+    state, *flags = result[len(prefix):-1].split("|")
+    if (len(flags) != 5 or not _consistent(state, *flags)
+            or state == "restarting" or (inactive_only and state not in _INACTIVE)):
         raise PermissionError("unproven container ownership")
 
 
-def remove_exited(identity, name):
+def remove_inactive(identity, name, check):
+    check()
     # Non-forced removal also refuses if the container has become live.
-    if _local("rm", identity) != identity + "\n" or not removal_confirmed(identity, name):
+    if (_local("rm", identity, pass_fds=check.pass_fds) != identity + "\n"
+            or not removal_confirmed(identity, name)):
         raise PermissionError("name reuse refused")
 
 
 # A function scoped to one bash invocation. The generated start's cleanup is
-# inert: only an inspected exited ID may be removed, and Docker arbitrates
+# inert: only an inspected inactive ID may be removed, and Docker arbitrates
 # the name atomically. Never remove an intervening arrival. A fatal exit in
 # the main shell cannot be hidden by the generated '|| true' in either family.
 _START = r"""

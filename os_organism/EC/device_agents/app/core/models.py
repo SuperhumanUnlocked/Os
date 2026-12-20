@@ -148,7 +148,7 @@ class ContainerStatusResponse(BaseModel):
 
 
 class OllamaActionResponse(BaseModel):
-    """POST /runtime/ollama/start|stop response."""
+    """Ollama v2 start and independent stop response."""
     success: bool
     message: str
 

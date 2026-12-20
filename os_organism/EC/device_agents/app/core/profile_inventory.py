@@ -669,7 +669,22 @@ class TrialSlot:
 
     @contextmanager
     def _exclusive(self):
-        """One stable local inode per Device. Death releases only the OS lock."""
+        """Installed Trial writers share the lock retained by service clients."""
+        if self.root != _AGENT / "config" / "heavy":
+            with self._guard() as check:
+                yield check
+            return
+
+        with _activation() as active, self._guard() as guarded:
+            def check():
+                active()
+                guarded()
+
+            check()
+            yield check
+
+    @contextmanager
+    def _guard(self):
         self._check_layout()
         path = self.root / ".guard"
         with _locked(path, self._check_layout) as check:
@@ -860,21 +875,28 @@ def _installed_profiles():
 
 
 @contextmanager
-def _deployment():
+def _activation():
     _directory(_AGENT)
     with _locked(_AGENT / ".deploy.lock", lambda: _directory(_AGENT), "r+b") as active:
+        yield active
+
+
+@contextmanager
+def _deployment():
+    with _activation() as active:
         release = _agent_release(), _installed_profiles()
         state = _AGENT / "config" / "heavy"
         _directory(state.parent)
         state.mkdir(mode=0o700, exist_ok=True)
         slot = TrialSlot("local", state, agent_root=_AGENT / "releases", profiles_root=_PROFILES)
-        with slot._exclusive() as locked:
+        with slot._guard() as locked:
             def check():
                 active()
                 locked()
                 if release != (_agent_release(), _installed_profiles()):
                     raise PermissionError("activation changed")
 
+            check.activation_fd = active.fd
             check.pass_fds = (active.fd, locked.fd)
             check()
             yield slot, release[1], check

@@ -14,7 +14,7 @@ Maturity: "3 - Review"
 Status: "Active"
 Summary: >
   systemctl touchpoints for OS-native service lifecycle (start/stop/status),
-  extracted from the runtime API. Each returns the raw CompletedProcess; the
+  with start dispatch owned by the Device admission path. The
   API layer owns HTTP/error mapping. Subprocess I/O is injectable.
 DocID: "da-service-manager-001"
 Visibility: "Visible"
@@ -31,14 +31,9 @@ ACTION_TIMEOUT_SEC = 30
 STATUS_TIMEOUT_SEC = 10
 
 
-def start_service(name: str, runner=subprocess.run) -> subprocess.CompletedProcess:
-    """`sudo systemctl start <name>` — returns the raw CompletedProcess."""
-    return runner(
-        ["sudo", "systemctl", "start", name],
-        capture_output=True,
-        text=True,
-        timeout=ACTION_TIMEOUT_SEC,
-    )
+# No independently callable service start. The resolver supplies the locked
+# standard input and owns dispatch under Device exclusion.
+OLLAMA_START = ("sudo", "-n", "systemctl", "start", "ollama")
 
 
 def stop_service(name: str, runner=subprocess.run) -> subprocess.CompletedProcess:

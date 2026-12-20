@@ -1277,8 +1277,8 @@ def test_heavy_fresh_local_survey(heavy, monkeypatch, namespace):
     calls = []
     identity = "3" * 64
     listing = f"{identity}|running\n"
-    service = f"{identity}|running|true|false|false|always|runc|false|isolated|labels\n"
-    inactive = "LoadState=loaded\nActiveState=inactive\nSubState=dead\n"
+    service = f"{identity}|running|true|false|false|42|false|always|runc|false|isolated|labels\n"
+    inactive = "LoadState=loaded\nActiveState=inactive\nSubState=dead\nJob=\n"
 
     def probe(argv, *, timeout):
         calls.append(argv)
@@ -1316,7 +1316,7 @@ def test_heavy_fresh_local_survey(heavy, monkeypatch, namespace):
         assert not dispatched and len(calls) == count
 
     listing = f"{identity}|exited\n"
-    inspected = service.replace("running|true", "exited|false").replace("isolated", "exposed")
+    inspected = f"{identity}|exited|false|false|false|0|false|always|runc|false|exposed|labels\n"
     calls.clear()
     with pytest.raises(PermissionError, match="Heavy"):
         hs.start_heavy(slot, start)
@@ -1637,14 +1637,11 @@ def productive_install(tmp_path, monkeypatch):
     image = "sha256:" + "c" * 64
     cid = "d" * 64
     calls = []
-    external = dict(cid="", models='{"models":[]}', timeout=False, removed=[], surveys=0)
+    external = dict(cid="", unit="ActiveState=inactive\nSubState=dead\nJob=", timeout=False, removed=[], surveys=0)
 
-    def probe(cmd, *, timeout):
+    def probe(cmd, *, timeout, pass_fds=()):
         if cmd[0] == "systemctl":
-            text = "LoadState=loaded\nActiveState=active\nSubState=running\n"
-        elif cmd[0] == sys.executable:
-            assert "/api/ps" in cmd[-1]
-            text = external["models"]
+            text = f"LoadState=loaded\n{external['unit']}\n"
         elif cmd[0] == "nvidia-smi":
             text = "pid\n"
         elif cmd[3] == "image":
@@ -1658,16 +1655,21 @@ def productive_install(tmp_path, monkeypatch):
             value = external["name"] if ".Names" in cmd[-1] else external.get("status", "running")
             text = external["cid"] + "|" + value + "\n" if external["cid"] else ""
         elif cmd[3] == "rm":
-            assert cmd[4:] == [cid] and external["status"] == "exited"
+            assert len(set(pass_fds)) == 2
+            assert cmd[4:] == [cid] and external["status"] in {"created", "dead", "exited"}
+            if external.get("failed_cleanup"):
+                return subprocess.CompletedProcess(cmd, 1, b"", b"private-host-token")
             text = cid + "\n"
             external["removed"].append((cid, external["surveys"]))
             external.update(cid="", status="running")
         else:
             assert cmd[3] == "inspect"
             status = external.get("status", "running")
-            running = "false" if status == "exited" else "true"
+            running = "false" if status in {"created", "dead", "exited"} else "true"
+            pid = "0" if running == "false" else "42"
+            dead = str(status == "dead").lower()
             if "RestartPolicy" in cmd[-2] and "DeviceRequests" in cmd[-2]:
-                text = f"{cmd[-1]}|{status}|{running}|false|false|no|runc|false|exposed|labels++\n"
+                text = f"{cmd[-1]}|{status}|{running}|false|false|{pid}|{dead}|no|runc|false|exposed|labels++\n"
             else:
                 assert cmd[-1] == external["cid"]
                 owner = external.get("owner", {})
@@ -1680,6 +1682,8 @@ def productive_install(tmp_path, monkeypatch):
                     "{{.HostConfig.RestartPolicy.Name}}": owner.get("policy", "no"),
                     "{{.State.Status}}": status,
                     "{{.State.Running}}": running,
+                    "{{.State.Pid}}": pid,
+                    "{{.State.Dead}}": dead,
                     "{{.State.Paused}}": owner.get("paused", "false"),
                     "{{.State.Restarting}}": "false",
                 }
@@ -1789,7 +1793,10 @@ def test_installed_precreation_retry(productive_install, monkeypatch, tmp_path):
 def test_installed_off_without_stop(productive_install):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
-    external["models"] = '{"models":[{"name":"local"}]}'
+    inactive = external["unit"]
+    external["unit"] = "ActiveState=active\nSubState=running\nJob="
+    assert post(*start).status_code == 409
+    external["unit"] = inactive
     assert post(*start).json()["returncode"] == 0
     external["status"] = "exited"
     assert post(*start).json()["returncode"] == 0
@@ -1835,7 +1842,14 @@ def test_installed_direct_start(productive_install):
     with pytest.raises(ValueError):
         hs.start_heavy(slot, replace(intent, argv=("wrong",)))
     assert not calls
+    inactive = external["unit"]
+    external["unit"] = "ActiveState=active\nSubState=running\nJob="
+    with pytest.raises(PermissionError):
+        hs.start_heavy(slot, intent)
+    external["unit"] = inactive
     assert hs.start_heavy(slot, intent).returncode == 0
+    with pytest.raises(PermissionError, match="Heavy active"):
+        hs.start_ollama()
     assert post(*stop).json()["returncode"] == 0
 
 
@@ -1850,13 +1864,14 @@ def test_installed_refusals(productive_install, caplog):
         hs.start_heavy(None, hs.Intent("trial", "", "", "", script, tuple(argv)))
     with profile_inventory._deployment():
         assert post(*start).status_code == 409
-    external["models"] = "private-host-token"
+    inactive = external["unit"]
+    external["unit"] = "private-host-token"
     assert post(*start).json() == {"detail": "Heavy occupancy unresolved"}
     assert "Heavy occupancy unresolved" in caplog.text and "private-host-token" not in caplog.text
-    for models in ('{"models":[{}]}', '{"models":[],"models":[]}', "{}", ""):
-        external["models"] = models
+    for unit in ("ActiveState=inactive\nSubState=dead\nJob=23", "ActiveState=inactive\nSubState=dead", ""):
+        external["unit"] = unit
         assert post(*start).status_code == 409
-    external.update(models='{"models":[]}', cid="e" * 64)
+    external.update(unit=inactive, cid="e" * 64)
     assert post(*stop).status_code == 409
     external["cid"] = ""
     assert not calls
@@ -1901,16 +1916,21 @@ def test_installed_stop_across_updates(productive_install, revision_changed, ima
         assert len(calls) == 2
 
 
-def test_installed_reclaim_after_update(productive_install):
+@pytest.mark.parametrize("inactive", ["created", "dead", "exited"])
+def test_installed_reclaim_after_update(productive_install, inactive):
     entries, select, post, _, external, calls = productive_install
     start, _ = select(entries[0])
     assert post(*start).json()["returncode"] == 0
-    external["status"] = "exited"
+    external["status"] = inactive
     external["owner"].update(image="sha256:" + "b" * 64, revision="a" * 64)
     external["missing_image"] = True
     assert post(*start).status_code == 409
     assert not external["removed"]
     external["missing_image"] = False
+    external["failed_cleanup"] = True
+    assert post(*start).json()["detail"] == "Heavy removal unverified"
+    assert len(calls) == 1 and not external["removed"]
+    external["failed_cleanup"] = False
     assert post(*start).json()["returncode"] == 0
     (removed, before), = external["removed"]
     # One absence check and a second pair of occupancy snapshots after removal.
@@ -1966,6 +1986,8 @@ def test_installed_competing_calls_and_recovery(productive_install, monkeypatch)
         try:
             assert arrived.wait(15)
             assert post(*start).status_code == post(*stop).status_code == 409
+            with pytest.raises(FileExistsError):
+                hs.start_ollama()
         finally:
             resume.set()
         assert first.result().json()["timed_out"]

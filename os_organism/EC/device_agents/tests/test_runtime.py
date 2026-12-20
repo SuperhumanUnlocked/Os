@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from os_organism.EC.device_agents.app.api import runtime as runtime_api
+from os_organism.EC.device_agents.app.core import profile_inventory, resolver
 from os_organism.EC.device_agents.app.main import app
 from os_organism.EC.device_agents.app.platform.linux import service_manager
 
@@ -282,19 +283,70 @@ def test_ollama_start_success(mock_to_thread):
     mock_result.returncode = 0
     mock_to_thread.return_value = mock_result
 
-    resp = client.post("/runtime/ollama/start")
+    resp = client.post("/runtime/v2/ollama/start")
     assert resp.status_code == 200
     data = resp.json()
     assert data["success"] is True
 
-    # Endpoint delegates to the linux seam function...
-    call_args = mock_to_thread.call_args[0]
-    assert call_args[0] is service_manager.start_service
-    assert call_args[1] == "ollama"
-    # ...which issues the identical command (observed at the seam via injected runner)
-    fake = MagicMock(return_value=MagicMock(returncode=0))
-    service_manager.start_service("ollama", runner=fake)
-    assert fake.call_args[0][0] == ["sudo", "systemctl", "start", "ollama"]
+    mock_to_thread.assert_called_once_with(resolver.start_ollama)
+    assert client.post("/runtime/ollama/start").status_code == 404
+
+
+def test_service_dispatch_exclusion(tmp_path, monkeypatch):
+    import os
+    from contextlib import ExitStack
+
+    agent = tmp_path / "agent"
+    profiles = tmp_path / "profiles"
+    (agent / "releases").mkdir(parents=True)
+    (agent / "config").mkdir()
+    profiles.mkdir()
+    activation = agent / ".deploy.lock"
+    activation.touch()
+    monkeypatch.setattr(profile_inventory, "_AGENT", agent)
+    monkeypatch.setattr(profile_inventory, "_PROFILES", profiles)
+    monkeypatch.setattr(profile_inventory, "_agent_release", lambda: "agent")
+    monkeypatch.setattr(profile_inventory, "_installed_profiles", lambda: "profiles")
+    with profile_inventory._deployment() as (slot, _, check):
+        check()
+    active = True
+    monkeypatch.setattr(profile_inventory, "_observe_device",
+                        lambda q: profile_inventory._Occupancy(q, True, active, False, False))
+    dispatched = []
+    with ExitStack() as survivor:
+        def delayed(cmd, **kwargs):
+            assert cmd == ("sudo", "-n", "systemctl", "start", "ollama")
+            assert kwargs["start_new_session"] and kwargs["timeout"] == service_manager.ACTION_TIMEOUT_SEC
+            assert os.path.samestat(os.fstat(kwargs["stdin"]), activation.stat())
+            # Keep a copy of the exact open file description after unwind.
+            # Windows byte locks are not inherited like Linux flock.
+            dispatched.append(cmd)
+            if os.name != "nt":
+                survivor.callback(os.close, os.dup(kwargs["stdin"]))
+            raise subprocess.TimeoutExpired(cmd, 30)
+
+        monkeypatch.setattr(resolver, "_PROCESS", delayed)
+        with pytest.raises(PermissionError):
+            resolver.start_ollama()
+        active = False
+        assert client.post("/runtime/v2/ollama/start").status_code == 409
+        assert len(dispatched) == 1
+        if os.name == "nt":
+            survivor.enter_context(profile_inventory._activation())
+        # The Agent's guard has closed. Only the activation lock remains.
+        with slot._guard() as check:
+            check()
+        with pytest.raises(FileExistsError):
+            slot.initialize()
+        with pytest.raises(FileExistsError):
+            resolver.start_ollama()
+    with slot._exclusive() as check:
+        check()
+    with profile_inventory._deployment() as (_, _, check):
+        check()
+    active = True
+    with pytest.raises(PermissionError):
+        resolver.start_ollama()
 
 
 @patch("os_organism.EC.device_agents.app.api.runtime.asyncio.to_thread")
@@ -305,7 +357,7 @@ def test_ollama_start_failure(mock_to_thread):
     mock_result.stderr = "Permission denied"
     mock_to_thread.return_value = mock_result
 
-    resp = client.post("/runtime/ollama/start")
+    resp = client.post("/runtime/v2/ollama/start")
     assert resp.status_code == 200
     assert resp.json()["success"] is False
 
