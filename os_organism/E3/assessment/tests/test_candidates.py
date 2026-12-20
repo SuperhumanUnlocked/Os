@@ -168,3 +168,167 @@ def test_display_failure_does_not_lose_run(local, tmp_path):
     scope, summary = scope_of(tmp_path)
     assert cli.main(["publish", "--scope", str(scope)]) == 0
     assert db.read_run(store, summary["run_id"]) and not output.exists()
+
+
+def test_private_selection_refuses_ambiguity_source_and_drift(local, monkeypatch):
+    from os_organism.E3.assessment import candidates
+
+    folder, output = local
+    path = folder / "one.json"
+    path.write_text(json.dumps(_input()))
+    duplicate = folder / "two.json"
+    duplicate.write_bytes(path.read_bytes())
+    output.write_bytes(b"stale")
+    with pytest.raises(ValueError):
+        candidates._select("primitive", folder.parent)
+    duplicate.unlink()
+    with monkeypatch.context() as patch:
+        def guard(targets):
+            if path in targets:
+                raise db.SourceOriginError(provenance_snapshot.SourceRefusal.NOT_A_RELEASE, "scratch")
+
+        patch.setattr(db, "require_release_source", guard)
+        with pytest.raises(db.SourceOriginError):
+            candidates._select("primitive", folder.parent)
+    original = candidates._validated
+
+    def drift(inputs):
+        data = original(inputs)
+        path.write_bytes(path.read_bytes() + b" ")
+        return data
+
+    monkeypatch.setattr(candidates, "_validated", drift)
+    with pytest.raises(ValueError):
+        candidates._select("primitive", folder.parent)
+    assert output.read_bytes() == b"stale" and not cli.canonical_db_path().exists()
+
+
+@pytest.mark.parametrize("shape", ["primitive", "mia", "plain"])
+def test_saved_trial_command(local, tmp_path, monkeypatch, shape):
+    """Cross the actual Assessment child boundary without touching a Device."""
+    import hashlib
+    from dataclasses import asdict
+    from types import SimpleNamespace
+
+    import yaml
+
+    from os_organism.E3.assessment import candidates
+    from os_organism.E3.assessment.tests.test_ec_projection import SUBJECT
+    from os_organism.EC.device_agents.app.core import profile_inventory as inv
+    from os_organism.EC.device_agents.app.core import resolver
+    from os_organism.EC.device_agents.deploy import __main__ as deploy
+    from os_organism.EC.device_agents.deploy import _trial as client
+    from os_organism.EC.device_agents.deploy import _trial_prepare as preparation
+    from os_organism.EC.device_agents.deploy.manifests import canonical_asset_manifest
+
+    folder, output = local
+    item = _input(shape == "mia")
+    if shape == "plain":
+        fields = json.loads(json.dumps(SUBJECT))
+        fields.pop("container_identity")
+        fields["runtime_profile_id"] = shape
+        item = dict(descriptor=fields, placement=PLACEMENT | {"image_tag": "26.09-py3"},
+                    expected_image="nvcr.io/nvidia/vllm@sha256:" + "7" * 64)
+    fields = item["descriptor"]
+    model = [fields["model_artifact"], fields["model_revision"]]
+    launch = fields["effective_launch_parameters"]
+    inputs = {}
+    for asset in launch.get("composition", {}).get("assets", []):
+        key, kind = asset["mount_key"], asset["kind"]
+        serving = key == ("model" if shape == "primitive" else "cache")
+        sources = dict([model]) if serving else {"fixture/" + key: "a" * 40}
+        recipe = ("verified " + key).encode()
+        directory = kind != "overlay"
+        name = "weights/part" if directory else key + ".py"
+        source = "/approved/" + (key if directory else name)
+        manifest = dict(version=1, mount_key=key, kind=kind, sources=sources,
+                        recipe_sha256="sha256:" + hashlib.sha256(recipe).hexdigest(),
+                        members=[dict(path=name, length=3, sha256="sha256:" + "c" * 64)])
+        asset["manifest_sha256"] = canonical_asset_manifest(manifest)[0]
+        item["placement"]["mount_sources"][key] = source
+        inputs[key] = dict(manifest=manifest, source=source, roots=["/approved"], sources=sources,
+                           recipe_hex=recipe.hex(), directory=directory)
+
+    (folder / "one.json").write_text(json.dumps(item))
+    output.write_bytes(b"ignore this display")
+    selected = json.loads(candidates._select(shape, folder.parent))
+    target = dict(device_id=fields["hardware_provenance"]["device_id"], client_id=PLACEMENT["client_id"])
+    auth = SimpleNamespace(machine=SimpleNamespace(name="fixture", ssh_user="test", host="fixture"),
+                           target=target, release="d" * 64,
+                           check=lambda: None, unresolved=lambda: False)
+    approval = dict(**target, target="fixture", device=fields["device"], profile=shape, runtime=fields["runtime"],
+                    revision=selected["revision"], image=selected["payload"]["container_image"], upstream=model,
+                    budget=launch["gpu_memory_utilization"], inputs=inputs)
+    path = tmp_path / "approval.json"
+    (tmp_path / "runtime.local.json").write_text(json.dumps({"paths": {"data_dir": str(tmp_path)}}))
+    monkeypatch.setenv("OS_ORGANISM_INSTANCE_DIR", str(tmp_path))
+    monkeypatch.setattr(deploy, "production_refusal", lambda: None)
+    monkeypatch.setattr(client, "_authority", lambda: auth)
+    empty = asdict(inv.TrialSummary("local", "trial", "e" * 64, "EMPTY", None, None))
+    monkeypatch.setattr(client.single_flight, "_DEFAULT_LOCKS_DIR", tmp_path / "locks")
+
+    async def read(_):
+        return empty
+
+    monkeypatch.setattr(client, "_readback", read)
+    captured = []
+
+    def capture(order, package=None):
+        cmd = client._intent(auth, order, package)
+        captured.append(cmd)
+        approved = cmd["launch"]
+        data = inv._trial_package(package, cmd["bundle"])
+        spec = yaml.safe_load(data["files"][data["entry"]["spec"]])
+        script = data["entry"]["start_script"]
+        intent = resolver.Intent("trial", shape, selected["revision"], cmd["bundle"], script,
+                                 tuple(approved["argv"]), "f" * 64, approved["budget"])
+        resolver._check_command(intent, spec, script)
+        assert cmd["previous"] == empty and cmd["changed"] == ["/approved/changed"]
+        assert approved["expected_launch"] == data["expected_launch"]
+        assert approved["image"] == data["image"] == approval["image"]
+        if inputs:
+            assert approved["assets"]["upstream"] == model
+            assert approved["assets"]["container"]["mounts"] == selected["payload"]["cli_flags"]["container"]["mounts"]
+            assert "COMPOSITION_PREVIEW.txt" in data["files"]
+            assert "COMPOSED_LAUNCH_NOT_ADMITTED" in data["files"][script]
+        else:
+            assert approved["assets"] is None
+        return asdict(inv.TrialSummary("local", "trial", "a" * 64, "ASSIGNED", "f" * 64, cmd["bundle"],
+                                       shape, data["expected_launch"], data["revision"], data["image"]))
+
+    monkeypatch.setattr(client, "transition", capture)
+
+    def invoke():
+        path.write_text(json.dumps(approval))
+        return deploy.main(["trial", "assign", "--target", "fixture", "--profile", shape,
+                            "--approval", str(path), "--sha256", hashlib.sha256(path.read_bytes()).hexdigest(),
+                            "--generation", empty["generation"], "--changed", "/approved/changed"])
+
+    assert invoke() == 0
+    assert len(captured) == 1 and output.read_bytes() == b"ignore this display"
+    assert not cli.canonical_db_path().exists()
+
+    async def cached(_):
+        return selected
+
+    monkeypatch.setattr(preparation, "_project", cached)
+    if inputs:
+        key = "cache" if shape == "mia" else "model"
+        for field, wrong in (("roots", ["/elsewhere"]), ("recipe_hex", "00"), ("source", "/approved/swap"),
+                             ("sources", {model[0]: "b" * 40})):
+            with monkeypatch.context() as patch:
+                patch.setitem(inputs[key], field, wrong)
+                assert invoke() == 1
+    else:
+        for field, wrong in (("device_id", "other"), ("runtime", "other"), ("budget", 0.5),
+                             ("revision", "1" * 64), ("image", "wrong")):
+            with monkeypatch.context() as patch:
+                patch.setitem(approval, field, wrong)
+                assert invoke() == 1
+        async def change(_):
+            path.write_bytes(b"changed")
+            return empty
+
+        monkeypatch.setattr(client, "_readback", change)
+        assert invoke() == 1
+    assert len(captured) == 1

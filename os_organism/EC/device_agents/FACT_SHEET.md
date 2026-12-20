@@ -134,7 +134,7 @@ Each Device Spec owns its model/runtime/image facts and a `qualified` block (fix
 
 ## Deploy channel (production operator shell)
 
-Device mutation (`deploy`, `deploy-profiles`, `bootstrap`) runs **only from the production operator shell** (`tools/release/README.md` "Golden Path entries": `$GP` = `<ProdRoot>\current\.venv\Scripts\python.exe`, `OS_ORGANISM_INSTANCE_DIR` = `<ProdRoot>\instance`, cwd outside every worktree). The interpreter call is canonical; `uv run` is not part of the host path (it reconciles the environment first; `Epoptis/dependency_reporting/report.py` docstring). `generate` and `build` touch no device: `generate` reads the Registry through its generation-aware resolver (`registry_db_path()`; paths: `EC/registry/FACT_SHEET.md`, *State*) and writes the flat release to `--out`; `build` reads only that generated release directory (never the Registry) and writes its bundle to `state_root.dist_dir()` unless `--output` is given.
+Device mutation (`deploy`, `deploy-profiles`, `bootstrap`, `trial`) runs **only from the production operator shell** (`tools/release/README.md` "Golden Path entries": `$GP` = `<ProdRoot>\current\.venv\Scripts\python.exe`, `OS_ORGANISM_INSTANCE_DIR` = `<ProdRoot>\instance`, cwd outside every worktree). The interpreter call is canonical; `uv run` is not part of the host path (it reconciles the environment first; `Epoptis/dependency_reporting/report.py` docstring). `generate` and `build` touch no device: `generate` reads the Registry through its generation-aware resolver (`registry_db_path()`; paths: `EC/registry/FACT_SHEET.md`, *State*) and writes the flat release to `--out`; `build` reads only that generated release directory (never the Registry) and writes its bundle to `state_root.dist_dir()` unless `--output` is given.
 
 ```powershell
 & $GP -m os_organism.EC.registry.cli generate --client <client_id> --out <release-dir>
@@ -337,9 +337,37 @@ For in-memory use keep the complete returned launch under trusted caller control
 
 Pass the independently qualified result and current bindings to `check_installed_start`. It compares settings and checks the complete original mount set, root availability, containment and type only. No member scan, payload hashing, ongoing monitoring or exit check. Undeclared changes can go undetected. The caller owns invalidation, provenance and qualification. This local check neither observes a running container nor authorizes Device execution.
 
+### Saved Trial operator command
+
+Use the active marked Production operator shell with its root Python, configured instance and installed matching Agent. These are alternative operations. Stop the current workload in Workbench before switching. Use the provisioned binding name in place of `spark`.
+
+```powershell
+python -m os_organism.EC.device_agents.deploy trial readback --target spark
+python -m os_organism.EC.device_agents.deploy trial assign --target spark --profile $profileId --approval $file --sha256 $pin --generation $generation
+python -m os_organism.EC.device_agents.deploy trial assign --target spark --profile $profileId --approval $file --sha256 $pin --initialize
+python -m os_organism.EC.device_agents.deploy trial clear --target spark --generation $generation --session $session
+```
+
+Readback prints state, generation, session and revision. Use the exact generation for EMPTY. For replacement add `--session $session` to assign. Clear requires both identifiers. Only for a known pristine Device use `--initialize` instead of generation and session. This checks inputs before initialization, reports the EMPTY result separately and then attempts assignment once. Failed reads never select this option. Add `--changed /absolute/device/path` for each known change on assign or clear. No automatic repair, launch, stop or refresh. After verified assignment refresh Workbench and start explicitly.
+
+**Approval input.** Supply a trusted regular, unlinked MainHost file outside the candidate folder, up to 8 MiB of UTF-8 JSON, and the independently approved lowercase SHA256 of its exact bytes. Keep it stable through the operation. The operator verifies these inputs independently of the candidate and display. A hash obtained from an unreviewed file grants no approval. The file has exactly these fields.
+
+| Field | Approved value |
+|---|---|
+| `target`, `device`, `device_id`, `client_id` | Deployment name, descriptor device, provisioned hardware ID and placement client |
+| `runtime`, `profile`, `revision` | Runtime, exact saved runtime_profile_id and full EC profile_revision binding generator inputs including port, container and lifecycle scripts |
+| `image`, `upstream`, `budget` | Exact projected repository image including digest and any placement tag, array of model ID and pinned model revision, numeric default KV budget without overrides |
+| `inputs` | Empty object for plain launches. Otherwise one entry per composition mount_key, with exactly the six fields below |
+
+Each entry has `manifest` (the complete v1 JSON object), `sources` (independent pinned source map), `recipe_hex` (recipe bytes in hex or null when absent), `directory` (boolean), `source` (exact Device POSIX source) and `roots` (nonempty list of approved absolute Device roots). Match the serving model pin on the model view or explicit HF_HOME cache. The host verifies these small inputs and read-only placement without opening Device assets. The installed Agent verifies coverage and physical containment. Never put credentials, raw commands, orders or packages in the file.
+
+The release's isolated Assessment interpreter reads the canonical set and returns only the selected projection and binding evidence. EC runs unpersisted intake, dry-runs and stages one row, checks the exact generated files, resolves the default command offline and packages the Trial with composition barriers intact. It rechecks the full input set and approval before mutation. Neither the Registry nor the Assessment DB or display is updated.
+
+**Outcomes.** 0 verified, 1 unconfirmed or invalid input, 2 usage, 3 Production refusal, 16 unknown outcome, 17 deployment busy, 18 initialized but assignment unconfirmed, 130 interrupted. On 16 or interruption use explicit readback on the original target before new intent. An initialization line proves only EMPTY at that point. After any partial result read back before deciding again. Never delete the pending marker or automatically replay.
+
 ### Installed Trial deployment (1.0.26)
 
-The private synchronous MainHost functions are `deploy._trial.readback()` and `deploy._trial.transition(order, package=None)`. Both return the exact verified summary as a dictionary. No CLI or HTTP entry point exists. Only explicit initialize skips prior readback. For assign (including replacement) or clear, supply the independently approved predecessor. EC reads it again on the authenticated target under `single_flight` and requires exact equality. Every assignment changes the session even if the package is identical.
+The private synchronous MainHost functions are `deploy._trial.readback()` and `deploy._trial.transition(order, package=None)`. Both return the exact verified summary as a dictionary. Only the EC operator command above drives deployment. No HTTP entry point exists. Only explicit initialize skips prior readback. For assign (including replacement) or clear, supply the independently approved predecessor. EC reads it again on the authenticated target under `single_flight` and requires exact equality. Every assignment changes the session even if the package is identical.
 
 EC checks active Production and marked state before binding or contact and revalidates through commit. Exactly one provisioned binding must match the configured Agent HTTP host on port 8000 (case-insensitive hostname or equal IP literal, no DNS equivalence). Use the same SSH and service account. Preprovision the trusted host key in the Windows operator's `~/.ssh/known_hosts` and noninteractive login. System OpenSSH ignores host configuration, disables prompts and requires strict verification. The authenticated account, provisioned Device/client and installed profile client must agree. Reporting identity can expose a contradiction but grants no authority. EC derives the full Agent payload from the local release inputs to `build_bundle`. The receiver verifies the active manifest and actual installed bytes. No candidate, display list, `local` token or caller flag can supply deployment authority.
 

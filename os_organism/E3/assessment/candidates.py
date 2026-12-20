@@ -1,6 +1,7 @@
-"""Local Trial intentions. The only output is a replaceable display snapshot."""
+"""Local Trial intentions for display and the private read-only EC projection."""
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 from contextlib import closing
@@ -74,7 +75,7 @@ def _nonsecret(value, depth=0):
         _require(value.isprintable() and not re.search(r"(?:\bhf_[a-z0-9]{12}|\bsk-|Bearer\s|://[^/]*@)", value, re.I))
 
 
-def _candidate(data: bytes) -> tuple[dict, dict, str]:
+def _candidate(data: bytes) -> tuple[dict, dict, str, dict, str]:
     item = load_launch_json(data.decode("utf-8"))
     _nonsecret(item)
     canonical_json(item)  # also refuses overflow to infinity
@@ -115,7 +116,7 @@ def _candidate(data: bytes) -> tuple[dict, dict, str]:
     row = {key: fields[key] for key in ("device", "runtime", "runtime_profile_id", "runtime_version")}
     row.update(display_name=payload["model_display_name"], profile_revision=profile_revision(plan.candidate),
                status=_UNKNOWN)
-    return row, fields, observed_pin
+    return row, fields, observed_pin, payload, image
 
 
 def _verdict(run, fields: dict, image: str, revision: str) -> str:
@@ -177,6 +178,48 @@ def _outcomes(store: Path, candidates: dict) -> None:
                 break
 
 
+def _validated(inputs):
+    candidates = {}
+    projections = {}
+    names = set()
+    for data in inputs.values():
+        row, fields, image, payload, expected = _candidate(data)
+        key = row["runtime_profile_id"].casefold()
+        label = (row["device"].casefold(), row["runtime"], row["display_name"].casefold())
+        _require(key not in candidates and label not in names)
+        candidates[key] = row, fields, image
+        projections[row["runtime_profile_id"]] = dict(
+            payload=payload, image=expected, revision=row["profile_revision"],
+            device_id=fields["hardware_provenance"]["device_id"])
+        names.add(label)
+    return candidates, projections
+
+
+def _select(profile: str, expected_root: Path) -> bytes:
+    """Read the complete canonical set without opening the DB or the display."""
+    from .assessment_db_cli import candidate_paths, canonical_db_path
+
+    store = canonical_db_path()
+    folder, _ = candidate_paths(store)
+    _require(store.parent == expected_root)
+    targets = [store, folder]
+    db.require_release_source(targets)
+    db.admit_paths(targets)
+    _check_path(store.parent)
+    _check_path(store)
+    inputs = _inputs(folder)
+    _, projections = _validated(inputs)
+    selected = projections[profile]
+    # A different sibling can invalidate uniqueness. Bind the entire set,
+    # including fields outside the generator's revision.
+    selected["set_digest"] = hashlib.sha256(canonical_json({
+        path.name: hashlib.sha256(raw).hexdigest() for path, raw in inputs.items()
+    })).hexdigest()
+    result = canonical_json(selected)
+    _require(len(result) <= 256 * 1024 and _inputs(folder) == inputs)
+    return result
+
+
 def refresh(store: Path) -> None:
     from .assessment_db_cli import candidate_paths
 
@@ -188,15 +231,7 @@ def refresh(store: Path) -> None:
         _check_path(path)
     try:
         inputs = _inputs(folder)
-        candidates = {}
-        names = set()
-        for data in inputs.values():
-            row, fields, image = _candidate(data)
-            key = row["runtime_profile_id"].casefold()
-            label = (row["device"].casefold(), row["runtime"], row["display_name"].casefold())
-            _require(key not in candidates and label not in names)
-            candidates[key] = row, fields, image
-            names.add(label)
+        candidates, _ = _validated(inputs)
         _outcomes(store, candidates)
         result = {"schema_version": 1, "instance": instance_window_name(logs_dir()),
                   "candidates": [candidates[key][0] for key in sorted(candidates)]}

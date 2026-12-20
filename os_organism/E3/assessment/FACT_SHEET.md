@@ -96,6 +96,21 @@ Example input with illustrative pins (replace with verified values before use)
 - **AP-7a** reads only the last successfully refreshed snapshot for the current instance. Require `schema_version` 1 and `instance` equal to `instance_window_name(logs_dir())`. Each row in `candidates`, sorted by folded profile ID, contains `device`, `runtime`, `runtime_profile_id`, derived `display_name`, build `runtime_version`, EC `profile_revision` and `status`. Match by identity and revision, never label. Display grants no assignment, launch, Worker or adoption rights.
 - **Status** defaults to `unqualified`. Only the unique latest recorded run for that profile can supply a verdict. Require current method plan and revision, NORMAL NEW or REQUALIFY, no override or DELETE, an exact verified Subject including hardware and sampling, and matching observed image and runtime in its bound snapshot. To bind placement, the genuine run's readiness references must also include `profile_revision:<EC revision>` for the profile checked. This reference alone proves no readiness. Legacy evidence lacking the binding stays unqualified. The store's complete qualifying outcome displays `qualified`. A NOT_QUALIFIED completion, workload failure or PRETEST failure displays `failed`. Inconclusive evidence never restores an earlier success.
 
+### Assigning a saved Trial
+
+Run the EC terminal command from the active marked Production operator shell using root Python. Select one of the following forms. Use the exact saved profile ID and an independent EC approval file with its approved SHA256. The [Device deployment contract](../../EC/device_agents/FACT_SHEET.md#saved-trial-operator-command) defines the fields and outcomes. Keep approval files outside the candidate folder.
+
+```powershell
+python -m os_organism.EC.device_agents.deploy trial readback --target spark
+python -m os_organism.EC.device_agents.deploy trial assign --target spark --profile $profileId --approval $file --sha256 $pin --generation $generation
+python -m os_organism.EC.device_agents.deploy trial assign --target spark --profile $profileId --approval $file --sha256 $pin --initialize
+python -m os_organism.EC.device_agents.deploy trial clear --target spark --generation $generation --session $session
+```
+
+Use generation alone for EMPTY. For replacement also supply `--session $session` from the verified predecessor. Reserve `--initialize` for known pristine state. Declare changed Device paths with repeated `--changed` on assign or clear. On uncertainty use original-target readback, never automatic replay. Initialization and assignment can have separate outcomes.
+
+EC starts the same release's Assessment interpreter with isolated imports and bytecode disabled. The private child applies §8f source and path checks and the full set validation above. Its bounded reply (256 KiB) carries the selected launch projection, expected image, hardware ID, EC revision and set digest. It does not read qualification results, create a Subject, write a DB or refresh the display. Serialize edits with assignment. Assignment grants no readiness or qualification. Stop, refresh and start remain separate Workbench actions.
+
 ## 3. Method-v2 lifecycle
 
 ### New candidate
