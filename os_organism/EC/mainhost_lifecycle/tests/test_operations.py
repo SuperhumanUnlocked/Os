@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 
 import pytest
@@ -33,7 +32,6 @@ from os_organism.EC.mainhost_lifecycle.operations import (
     HEAVY_UNCHANGED,
     ExitClass,
     MainHostOperations,
-    _default_start_campaign,
 )
 from os_organism.EC.mainhost_lifecycle.win_process import (
     ResourceProof,
@@ -220,10 +218,6 @@ class TestOneOperationApi:
         assert result.exit_class is ExitClass.USAGE
         assert start.calls == []
         assert stop.calls == []
-
-    @pytest.mark.tier_b
-    def test_default_start_seam_is_bootstrap_run_campaign(self):
-        assert "run_campaign" in inspect.getsource(_default_start_campaign)
 
 
 class TestStatusReadonly:

@@ -251,7 +251,8 @@ function Install-ReleaseObserver([string]$ReleaseDir, [string]$Commit) {
     <# Step 6c. Runs `<release>\<lane command> build -ReleaseCommit <commit>`
        and checks what it placed: the binary and a receipt naming this commit
        and that binary. Its output is shown; a non-zero exit names its last
-       line. Returns the placed files. #>
+       line. Returns the placed files and the toolchain (rustc, cargo) the
+       receipt records as having built the binary. #>
     $laneCommand = Get-PackagePath $OBSERVER_LANE_IN_PACKAGE
     $treeBin = Get-PackagePath $OBSERVER_BIN_IN_PACKAGE
     $command = Join-Path $ReleaseDir $laneCommand
@@ -276,7 +277,8 @@ function Install-ReleaseObserver([string]$ReleaseDir, [string]$Commit) {
     if ($receipt['commit'] -cne $Commit) { throw "the observer receipt names commit $($receipt['commit']), expected $Commit" }
     if ($receipt['binary_sha256'] -cne $sha) { throw "the observer receipt names binary $($receipt['binary_sha256']), the placed one is $sha" }
     return @{ Binary = "$treeBin\epoptis-observer.exe"; Receipt = "$treeBin\epoptis-observer.receipt.json"
-              Sha256 = $sha; Version = "$($receipt['version'])" }
+              Sha256 = $sha; Version = "$($receipt['version'])"
+              Rustc = "$($receipt['toolchain']['rustc'])"; Cargo = "$($receipt['toolchain']['cargo'])" }
 }
 
 function Get-UnsealCommand([string]$ReleaseDir) {
@@ -523,7 +525,7 @@ try {
     # tree_digest; nothing writes under the release after that.
     $script:CurrentStep = '6c (observer)'
     $observer = Install-ReleaseObserver $releaseDir $commit
-    Write-Host "[6c] observer $($observer.Binary) sha256 $($observer.Sha256) ($($observer.Version)); receipt $($observer.Receipt)"
+    Write-Host "[6c] observer $($observer.Binary) sha256 $($observer.Sha256) ($($observer.Version)); built by $($observer.Rustc) | $($observer.Cargo); receipt $($observer.Receipt)"
 
     # -- step 7: inventory, digests, manifest, self-check ----------------------
     $script:CurrentStep = '7 (inventory and manifest)'

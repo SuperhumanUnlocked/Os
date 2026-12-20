@@ -63,7 +63,7 @@ Library calls meet the same admission at every framework open (`_db._open`). `Mi
 
 | Module | Key symbols |
 |------|---------|
-| `__main__.py`, `cli.py` | `python -m os_organism.persistence` → `cli.main()`; handlers, guard, `build_steps()`; no library surface (production code never imports the CLI: `tests/test_db_registry_guard.py`) |
+| `__main__.py`, `cli.py` | `python -m os_organism.persistence` → `cli.main()`; handlers, guard, `build_steps()`; no library surface (production code never imports the CLI) |
 | `db_registry.py` | `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, `db_file_name()`, `make_auto_snapshot_hook()` |
 | `state_root.py` | resolvers, `release_identity()`, `tree_layout()`, `is_production_root()`, `production_identity()`, `dev_checkout_refusal()`, `own_release()` / `OwnRelease` / `release_label()`, `productive_marker()`, `productive_root_problem()`, `admit_state_path()` (`MarkedStateRefused`, `GenerationRefused`, `UnmarkedProductionRoot`, `MarkedStoreMissing`), `generation_id()`, productive wording (`PRODUCTIVE_RELEASE_INSTRUCTION`, `productive_missing_hint`, `productive_missing_command`) |
 | `release_manifest.py` | `manifest_problem()` (v1/v2), `manifest_layout()`, `LAYOUTS`, `V1_LAYOUT`; stdlib only (Assessment provenance and Epoptis keep identical local copies) |

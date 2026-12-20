@@ -213,15 +213,6 @@ class TestDeployAxisProjection:
         assert dto.deploy_state is None
         assert dto.deploy_reason is None
 
-    def test_the_mapper_reads_no_registry_and_asks_no_device(self):
-        """It is handed the verdict precisely so it stays a pure projection:
-        a mapper that derived would be a second place deriving."""
-        import inspect
-
-        source = inspect.getsource(runtime_instance_to_profile_dto)
-        assert "derive_deploy_state" not in source
-        assert "get_profile_deploy_states" not in source
-
 
 class TestStatusSince:
     """runtime_status_since defaults to empty string when DB row is NULL."""

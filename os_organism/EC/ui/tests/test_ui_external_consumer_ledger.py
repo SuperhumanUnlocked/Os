@@ -33,7 +33,7 @@ DISPOSITIONS = {"WIRING", "ORACLE", "KEEP", "NOT_MATERIAL"}
 
 # Terminal external ledger. No directory member or consumer-root trigger is added.
 CONSUMERS = {
-    "os_organism/EC/router/tests/test_runtime_launch_contract.py": ("WIRING", "Reads 11 served UI files as text (BL-185 AP-9b-2 audit): index.html, config/runtime_specs.v0.json, css/runtime-launch.css, css/chat.css, js/app/factories.js, js/views/runtime/runtime-view.js, js/views/chat/chat-view.js, js/services/{runtime-status-store,runtime-client,heavy-client}.js, js/panels/runtime-control-gating.js; exact file retained beside runtime and behavior Node oracles."),
+    "os_organism/EC/router/tests/test_runtime_launch_contract.py": ("WIRING", "Reads 3 served UI files as text: config/runtime_specs.v0.json, js/views/runtime/runtime-view.js, js/services/runtime-status-store.js; exact file retained beside runtime and behavior Node oracles."),
     "os_organism/EC/caddy/Caddyfile": ("KEEP", "Opaque static file server, no UI semantic transformation; exact trigger of ec_ui.runtime (BL-160 F160-02) because the runtime Node suite reads its cache-revalidation header."),
     "os_organism/EC/bootstrap/facts.py": ("KEEP", "Passes configured absolute UI root through Caddy environment; UI byte changes do not change bootstrap facts."),
     "os_organism/config/env_registry.py": ("KEEP", "Declares absolute-only UI-root override; does not read UI files."),
@@ -46,7 +46,6 @@ CONSUMERS = {
         "os_organism/EC/workerbee/tests/test_config_resolution.py", "os_organism/M2/tests/test_service_config.py",
         "os_organism/config/tests/test_contract.py", "os_organism/config/tests/test_loader.py",
         )},
-    "os_organism/EC/registry/tests/test_migration_011.py": ("NOT_MATERIAL", "Reads M2 DTO source, not owned EC/UI files; ui path token is a different tree."),
     # BL-163 AP-5 WO-5-B. The generated import map names this ledger module by
     # path (its own, importer-less row); it is data about imports, not a reader.
     "os_organism/E3/quality/catalog_consumers.json": ("NOT_MATERIAL", "Generated consumer map; names this test module's path as an import-map row, reads no UI bytes."),

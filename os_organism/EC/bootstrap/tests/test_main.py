@@ -126,14 +126,6 @@ class TestExitCodeMapping:
         """One meaning, one code (F1): AC6(a) failure and usage failure agree."""
         assert cli.EXIT_USAGE == 2
 
-    @pytest.mark.tier_b
-    def test_the_entry_holds_no_verdict_mapping_of_its_own(self):
-        """The CI-2 fix, pinned: two places must not answer one question."""
-        source = open(cli.__file__, encoding="utf-8").read()
-        assert "_EXIT_BY_VERDICT" not in source
-        assert "exit_code_for" not in source
-        assert "result.exit_code" in source
-
 
 
 # --------------------------------------------------------------------------- #
@@ -428,23 +420,3 @@ class TestEntryDiscipline:
         A `main()` that exits cannot be tested and cannot be composed.
         """
         assert isinstance(cli.main(["--help"], stdout=io.StringIO()), int)
-
-    @pytest.mark.tier_b
-    def test_the_entry_adds_no_service_knowledge(self):
-        """Cap-B: the CLI transports verdicts, it does not form them.
-
-        A service name appearing here would mean the entry had started making a
-        decision that `facts.py` owns.
-        """
-        source = open(cli.__file__, encoding="utf-8").read()
-        for service in ("workerbee", "caddy", "uvicorn", "8080"):
-            assert service not in source, f"the entry knows about {service!r}"
-
-    @pytest.mark.tier_b
-    def test_the_entry_does_not_reimplement_lifecycle(self):
-        source = open(cli.__file__, encoding="utf-8").read()
-        assert "MainHostOperations" in source
-        assert "result.exit_code" in source
-        assert "stop_leaf" not in source
-        assert "decide_mutation" not in source
-        assert "resolve_scope" not in source

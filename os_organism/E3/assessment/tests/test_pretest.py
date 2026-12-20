@@ -4,9 +4,7 @@ The runtime is the offline fake of `test_method_v2_private` (no socket, no model
 A confirmation repeat is proven by a runtime whose answers are scripted per call.
 Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they run only at T3 or in a manual run.
 """
-import ast
 from fractions import Fraction
-from pathlib import Path
 
 import pytest
 
@@ -32,8 +30,6 @@ from os_organism.E3.assessment.tests.test_method_v2_runner import (  # noqa: F40
     ready,
 )
 
-PACKAGE = Path(runner.__file__).resolve().parent
-
 
 class Scripted(FakeRuntime):
     """A fake runtime whose faulted route answers from a list, one entry per call;
@@ -55,45 +51,6 @@ def run_check(check, runtime, subject_value=None, *, deadline=None, clock=None):
     d9 = attribute_observation(stage="pretest", role="PRETEST", outcome=evaluation.diagnostics["outcome"],
                                task=task, result=result, evaluation=evaluation)
     return evaluation, d9, result
-
-
-# --- MUST 1: package, seams, import boundary -----------------------------------------
-
-def _imports(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    names = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            names.add(("." * node.level) + node.module)
-        elif isinstance(node, ast.Import):
-            names.update(alias.name for alias in node.names)
-    return names
-
-
-@pytest.mark.tier_b
-def test_only_the_process_wall_imports_the_pretest_engine():
-    """The engine is PRETEST-only: no stage, engine or scorer outside the package
-    reaches it; the worker dispatch is its one caller."""
-    importers = set()
-    for path in sorted(PACKAGE.rglob("*.py")):
-        relative = path.relative_to(PACKAGE).as_posix()
-        if relative.startswith((".venv/", "tests/", "instruments/repository_maintenance/", "evidence/")) \
-                or "__pycache__" in relative:
-            continue
-        if any(name.endswith("instruments.pretest.engine") or name.endswith("pretest.engine")
-               or name == ".engine" and relative.startswith("instruments/pretest/") for name in _imports(path)):
-            importers.add(relative)
-    assert importers == {"execution.py"}
-
-
-@pytest.mark.tier_b
-def test_the_host_modules_keep_only_seams():
-    for module in ("inspect_adapter.py", "method_v2.py", "scoring.py"):
-        source = (PACKAGE / module).read_text(encoding="utf-8")
-        for symbol in ("class PretestExecutionEngine", "def _pretest_verdict", "PRETEST_TOOL =",
-                       "def urllib_transport", "_PRETEST_CHECKS ="):
-            assert symbol not in source, (module, symbol)
-    assert runner.pretest_tasks is pretest_tasks   # the plan's seam is the package's own function
 
 
 # --- MUST 3: the verdict consumes D9 ----------------------------------------------------

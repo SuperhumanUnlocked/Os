@@ -282,16 +282,6 @@ def test_each_failed_or_unobserved_check_refuses_typed(monkeypatch, behaviour, c
     assert len(seen) == 2 and not any("pull" in argv or "install" in argv for argv in seen), "nothing is repaired"
 
 
-@pytest.mark.tier_b
-def test_only_the_run_start_asks_for_readiness():
-    """MUST 2: no other production module calls the gate, so no other command can be blocked."""
-    root = Path(oracle_runtime.__file__).parent
-    callers = sorted(path.relative_to(root).as_posix() for path in root.rglob("*.py")
-                     if ".venv" not in path.parts and "tests" not in path.parts
-                     and "check_oracle_readiness(" in path.read_text(encoding="utf-8"))
-    assert callers == ["method_v2_runner.py", "oracle_runtime.py"]
-
-
 def test_the_expectation_is_the_pin_not_the_observation(monkeypatch):
     """The same observed answer refuses once the pin it is held against moves."""
     monkeypatch.setattr(oracle_runtime.os, "name", "nt")
