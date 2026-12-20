@@ -31,7 +31,7 @@ Phase: "2.9.6.4"
 
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -115,23 +115,28 @@ class ResolveResponse(BaseModel):
 
 # === Runtime Models ===
 
-class ExecScriptRequest(BaseModel):
-    """POST /runtime/exec-script request."""
-    script: str = Field(..., description="Script filename (no path separators)")
-    argv: List[str] = Field(default_factory=list, description="Script arguments")
+class _Productive(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, revalidate_instances="always",
+                              allow_inf_nan=False)
+
+    namespace: Literal["productive"]
+    profile_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
-class ExecScriptResponse(BaseModel):
-    """POST /runtime/exec-script response.
+class HeavyStart(_Productive):
+    profile_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    profile_bundle_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    overrides: dict[Literal["kv_cache_budget"], int | float] = Field(default_factory=dict)
+    effective: dict[str, Any]
 
-    `timed_out` means the Agent killed the script at its own timeout. The
-    script's Docker effect may already have happened, so the caller observes
-    the workload instead of reading `returncode` (-1 then) as a failure.
-    """
-    returncode: int
-    stdout: str
-    stderr: str
-    timed_out: bool = False
+
+class HeavyStop(_Productive):
+    expected_instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class HeavyResult(BaseModel):
+    outcome: Literal["STARTED", "OFF"]
+    instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ContainerStatusResponse(BaseModel):

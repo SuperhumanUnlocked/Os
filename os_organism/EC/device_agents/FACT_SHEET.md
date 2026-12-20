@@ -1,7 +1,7 @@
 # Device Agent — Fact Sheet
 
 **Component:** `os_organism.EC.device_agents` (`os_organism/EC/device_agents/`)
-**Purpose:** Identity-neutral FastAPI agent on every device client: serves LLM-runtime lifecycle to the Router (launch resolution, script execution, physical observation, failure classification, Ollama toggle). `deploy/` is the MainHost-side CLI that builds, deploys, bootstraps and activates it.
+**Purpose:** Identity-neutral FastAPI agent on every device client: serves LLM-runtime lifecycle to the Router (launch resolution, productive Heavy mutations, physical observation, failure classification, Ollama toggle). `deploy/` is the MainHost-side CLI that builds, deploys, bootstraps and activates it.
 **Fact Sheet Version:** v2.0.0
 **Describes Code Version:** Lane 1 `ff7274f31d65095996ee3903ec31f2b5e6530b19`
 **Last Updated:** 2026-12-14
@@ -21,7 +21,7 @@
 | `POST /resolve` | *Qualified launch contract* |
 | `GET /profiles` | *Installed-profile inventory* (agent ≥ 1.0.10) |
 | `POST /report-failure` | *Failure report and Capability Store* |
-| `POST /runtime/exec-script` | *Script execution* |
+| `POST /runtime/v2/heavy/start`, `POST /runtime/v2/heavy/stop` | *Productive Heavy mutations* |
 | `GET /runtime/workload/{name}/observation` | *Physical runtime observation* |
 | `GET /runtime/container/{name}/running` | legacy bool; *Gotchas*, docker-500 contract |
 | `POST /runtime/v2/ollama/start`, `POST /runtime/ollama/stop`; `GET /runtime/ollama/status`, `/models` | Ollama via systemctl (`OLLAMA_BASE_URL`, default `http://localhost:11434`) |
@@ -58,19 +58,25 @@ Docker adapter `container_inspector.observe_container`: ONE `docker inspect --fo
 
 **Host facts** (`app/platform/linux/host_facts.py`): read **once per agent process** in a background thread; the route reports that reading (`current_host_facts`) and never waits. A failed read stays failed until agent restart. `driver_version` ← `nvidia-smi --query-gpu=driver_version --format=csv,noheader` (5 s timeout; more than one distinct value = unavailable); `kernel` ← `os.uname().release`. Failure, or the window before the first read, yields `value: null` + `unavailable_reason`; the observation never fails for it. `HostFact` counts a value only when `value` and `source` are non-blank without an unavailable reason. The Router mirrors `HostFact`/`HostFacts` field for field (`EC/router/core/_observation.py`); a payload without `host_facts` parses as both unavailable. Consumer: `E3/assessment/subject_probe.py`.
 
-### Script execution
+### Productive Heavy mutations
 
-`POST /runtime/exec-script` `{script, argv}` (`app/api/runtime.py`): `script` is a bare name inside `OS_ORGANISM_SCRIPTS_DIR` (separator or escape → 400; missing → 404). The transport passes `[<resolved path>, *argv]` to `resolver.execute_installed`. Only an admitted productive script reaches Bash with its original positional arguments. Admission refusal returns 409. The process uses `capture_output=True`, `text=True`, `shell=False`, `EXEC_SCRIPT_TIMEOUT_SEC = 120`, in a worker thread.
+Use JSON objects with only the fields below. The Agent requires `namespace: "productive"`. No Trial fields, caller paths, scripts or argv. The former `POST /runtime/exec-script` is removed. The Router must migrate separately.
 
-| Outcome | Response |
+- `POST /runtime/v2/heavy/start` requires `namespace`, `profile_id`, `profile_revision`, `profile_bundle_id` and `effective` (the complete `/resolve` value at `effective_launch.preview.effective`). Send the same `overrides` used for resolution, default `{}`. Only a finite numeric `kv_cache_budget` is allowed. The Agent resolves again from the installed Spec and compares the effective JSON before using its own positional arguments.
+- `POST /runtime/v2/heavy/stop` requires exactly `namespace`, `profile_id` and `expected_instance_id`. Send the full ID returned at start or independently observed for the intended incarnation. Never substitute a later namesake. Revision, bundle and instance IDs each use 64 lowercase hexadecimal digits.
+
+| HTTP | Meaning |
 |---|---|
-| ran (any exit code) | 200 `{returncode, stdout, stderr, timed_out: false}` |
-| timeout | script killed; 200 `{returncode: -1, stdout, stderr, timed_out: true}`; its Docker effect may already have happened → observe the workload, do not treat as failure |
-| cannot launch (`OSError`) | unhandled → HTTP 500 (not "the script ran and failed") |
+| 200 | `{"outcome":"STARTED","instance_id":"<id>"}` after proving a running launch, or `{"outcome":"OFF","instance_id":"<expected id>"}` after proving absence. STARTED does not establish model readiness. |
+| 422 | Invalid request shape. |
+| 409 | Binding, ownership, admission or lock conflict. No authority to retarget. |
+| 424 | Incomplete evidence or uncertain effect, including the 120-second dispatch timeout, nonzero exit, missing or ambiguous ID and unverified removal. |
+
+Errors use `detail`. Process output stays local. No automatic retry or inference of OFF from an error. Reconcile uncertain effects by observation.
 
 ### Failure report and Capability Store
 
-`POST /report-failure` (`app/api/failure.py`): spec → `docker inspect` → logs head/tail → `classify_failure` → Capability Store upsert. Reads the run manifest `/tmp/gepetto_run_<container>.json`. **Never removes a container** (`container_removed` always `false`); productive admission suppresses generated name cleanup and can reclaim an owned, exited ID without a prior stop. `UNKNOWN_CRASH` is classified but not stored; a missing container → `ok: false`, nothing stored.
+`POST /report-failure` (`app/api/failure.py`): spec → `docker inspect` → logs head/tail → `classify_failure` → Capability Store upsert. Reads the run manifest `/tmp/gepetto_run_<container>.json`. **Never removes a container** (`container_removed` always `false`); productive admission suppresses generated name cleanup and can reclaim an owned, inactive ID without a prior stop. `UNKNOWN_CRASH` is classified but not stored; a missing container → `ok: false`, nothing stored.
 
 - **Classifier** (`app/core/classifier.py`), priority `NO_ATTENTION_BACKEND` (HARD) → `INVALID_FLAG_OR_VALUE` (HARD) → `OOM_KILLED` (SOFT; docker OOMKilled flag or a log phrase) → `UNKNOWN_CRASH` (SOFT). Line by line, head then tail, ANSI stripped. Level read from `LEVEL MM-DD HH:MM:SS` after an optional `(… pid=N)` prefix; the HARD searches skip INFO/DEBUG lines; a line without a recognisable level is always considered; OOM and generic searches skip nothing. Needles are specific phrases ("no valid attention backend", kv-cache phrases, "cuda out of memory"); bare "attention backend" / "oom" are not needles. `matched_pattern` = the needle; evidence = that line, ANSI-free, ≤ 500 chars.
 - **Store** (`app/core/capability_store.py`): `~/.cache/os_organism/capabilities/capability_store.json`, atomic JSON writes. Start-up `purge_false_attention_entries()` removes `NO_ATTENTION_BACKEND` entries matched on bare "attention backend", keeping the original bytes once as `capability_store.json.bak-bl174`; a missing, unreadable or unexpected-shape file is left untouched. Removed count logged at INFO.
@@ -190,13 +196,13 @@ File transfers use the 60 s transfer budget. The target's `agent.port` (8000) mu
 
 **Device platform:** unit `os-device-agent.service` on every device (`deploy/unit.py` `SERVICE_NAME`, C-12). Layout (`targets/dgx_spark/manifest.yaml`): `/opt/os_organism/device-agent/{releases,current,previous,config,cache}`, `/opt/os_organism/profiles/{releases,current,previous}`; binds `0.0.0.0:8000`. Prerequisites (checked, never created): `~/.config/os_organism/secrets.env`, `~/trtllm/hf-cache`, docker nvidia runtime (required), Ollama (optional). Device-side files: `~/.os_organism-deploy/` (staging), `~/.cache/os_organism/capabilities/` (Capability Store), `/tmp/gepetto_run_<container>.json` (run manifests).
 
-**Env contract** (unit template): `OS_ORGANISM_SPECS_DIR=<profiles_root>/current/specs` · `OS_ORGANISM_SCRIPTS_DIR=<profiles_root>/current/scripts` · `OS_ORGANISM_IDENTITY_FILE=<agent_root>/config/identity.json` · `OS_ORGANISM_LOOP=auto`, overridable through `EnvironmentFile=-<agent_root>/config/agent.env` (ExecStart `<agent_root>/current/venv/bin/uvicorn app.main:app --host <bind_host> --port <port> --loop $OS_ORGANISM_LOOP`) · `UnsetEnvironment=PYTHONASYNCIODEBUG` · `Restart=always`. Dev default with the env unset: Specs from `os_organism/var/dev-release` (gitignored; fill with `python -m os_organism.EC.registry.cli generate --client <id> --out os_organism/var/dev-release`); `SCRIPTS_DIR` default `/opt/os_organism/profiles`.
+**Env contract** (unit template): `OS_ORGANISM_SPECS_DIR=<profiles_root>/current/specs` · `OS_ORGANISM_SCRIPTS_DIR=<profiles_root>/current/scripts` · `OS_ORGANISM_IDENTITY_FILE=<agent_root>/config/identity.json` · `OS_ORGANISM_LOOP=auto`, overridable through `EnvironmentFile=-<agent_root>/config/agent.env` (ExecStart `<agent_root>/current/venv/bin/uvicorn app.main:app --host <bind_host> --port <port> --loop $OS_ORGANISM_LOOP`) · `UnsetEnvironment=PYTHONASYNCIODEBUG` · `Restart=always`. Dev default with the env unset: Specs from `os_organism/var/dev-release` (gitignored; fill with `python -m os_organism.EC.registry.cli generate --client <id> --out os_organism/var/dev-release`). Installed Heavy mutations require the verified deployment environment.
 
 ---
 
 ## Versioning and compatibility
 
-Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.22**); **bump on any agent-code change**. What a device runs is read live from `/info` (`agent_version`, `release_id`, `profile_bundle_id`). Feature floors: 1.0.8 `/info.profile_bundle_id` · 1.0.9 `artifact_id` · 1.0.10 `GET /profiles` · 1.0.11 unusable `docker` as a result · 1.0.12 `host_facts` · 1.0.13 level-aware classifier, start-up store purge, no container removal on failure report, typed exec-script timeout · 1.0.14 internal Trial slot · 1.0.15 internal Heavy start admission · 1.0.16 internal composed Trial binding check · 1.0.17 durable local Trial asset evidence · 1.0.18 local Heavy occupancy survey · 1.0.19 productive admission and exact stop · 1.0.20 observed Heavy lifecycle and inherited dispatch locks · 1.0.21 productive ownership across profile updates · 1.0.22 exclusive Heavy and Ollama starts, inactive container reuse.
+Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.23**); **bump on any agent-code change**. What a device runs is read live from `/info` (`agent_version`, `release_id`, `profile_bundle_id`). Feature floors: 1.0.8 `/info.profile_bundle_id` · 1.0.9 `artifact_id` · 1.0.10 `GET /profiles` · 1.0.11 unusable `docker` as a result · 1.0.12 `host_facts` · 1.0.13 level-aware classifier, start-up store purge, no container removal on failure report, typed exec-script timeout · 1.0.14 internal Trial slot · 1.0.15 internal Heavy start admission · 1.0.16 internal composed Trial binding check · 1.0.17 durable local Trial asset evidence · 1.0.18 local Heavy occupancy survey · 1.0.19 productive admission and exact stop · 1.0.20 observed Heavy lifecycle and inherited dispatch locks · 1.0.21 productive ownership across profile updates · 1.0.22 exclusive Heavy and Ollama starts, inactive container reuse · 1.0.23 productive Heavy v2 with exact incarnation binding.
 
 | Id | Over | Where |
 |---|---|---|
@@ -215,7 +221,7 @@ Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.22**); **bump on 
 ## Dependencies
 
 **Requires:** `EC/registry` generator output (Specs, scripts; `profile.id` = `runtime_profile_id`) · `persistence.state_root` (production gate, `deployment_binding_path()`, `dist_dir()`, deploy-lock dir) · ssh/scp, NOPASSWD sudo and systemd on the device · `tools/release/README.md` production shell.
-**Used By:** Router (`EC/router/core/_observation.py`, resolve, exec-script, Ollama) · `EC/profiles` (`ops.deploy_profiles`, `list_bindings()`) · `EC/registry` `generator.verify_specs` (`_validate_spec`, `resolve`) · `E3/assessment/subject_probe.py` (`host_facts`).
+**Used By:** Router (`EC/router/core/_observation.py`, resolve, Heavy v2 migration pending, Ollama) · `EC/profiles` (`ops.deploy_profiles`, `list_bindings()`) · `EC/registry` `generator.verify_specs` (`_validate_spec`, `resolve`) · `E3/assessment/subject_probe.py` (`host_facts`).
 
 ---
 
@@ -233,7 +239,7 @@ Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.22**); **bump on 
 - **Shared device, not isolation:** only deploy and bootstrap are gated. Runtime start/stop/inventory against the shared agent is not: a dev lane pointed at the same device can affect productive workloads. Lane ports (18xxx/28xxx) separate MainHost services, never the device.
 - **An unusable `docker` is a result:** `DockerInspector._run` catches `subprocess.TimeoutExpired` and `(OSError, subprocess.SubprocessError)` and returns `CompletedProcess(returncode=-1)`, `stderr` = `not-executable: <ExceptionType>: <msg>`; `FileNotFoundError` (no docker on `PATH`, e.g. the MainHost) and `PermissionError` mean the same as a timeout. `inspect()` `exists=False` is the absence of an observation, never a claim the container is absent; the presence verdict comes from `observe_container` (total, `INDETERMINATE` for a binary it cannot execute). `api/failure.py` then returns 200 `ok=False` (no classification, no store write); `core/resolver.py` `image_identity()` returns `None`, so Step 9's `KNOWN_FAILURE_RUNTIME` cannot fire (`if _digest and _store:`). Step 8.5 limit: broad `except Exception` and no dropdown filter without a digest, so on a host without docker a dropdown may offer a value the store knows is bad.
 - **docker-500 contract:** `container_running` (backing `GET /runtime/container/{name}/running`, no Router client) keeps its own runner and catches only `subprocess.TimeoutExpired` (→ `running: false`); an unusable docker raises → **HTTP 500**, meaning "the probe failed", not "the container is gone". Never give it `_run`'s answer. Not a legal reconciliation observer (no uncertainty, no incarnation identity).
-- **Exec-script timeout ≠ failure:** `timed_out: true` with `returncode: -1` may follow a started container; observe before retrying.
+- **Heavy timeout** leaves the physical effect uncertain. Observe before deciding on any new operation.
 - **Activation uncertainty:** `deploy` exit 16 / `ACTIVATION_UNVERIFIED` means state unknown; inspect `/info` before redeploying.
 
 ---
@@ -253,7 +259,7 @@ Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.22**); **bump on 
 .\.venv\Scripts\python.exe -m pytest os_organism\EC\device_agents\tests -q
 ```
 
-From `<LaneRoot>`. `tier_b` tests run only in T3. Device scripts run **on Linux under WSL** (`tests/device_sim/`, driven by `test_activate_profiles.py`; Git Bash has no `flock` and copies `ln -s`); the module skips without WSL. One win32 skip: `test_runtime.py::test_exec_script_executes_a_real_script_posix`; all other exec-script cases are platform-neutral through `SCRIPT_RUNNER`. Smoke: `curl http://<device-host>:8000/info`.
+From `<LaneRoot>`. `tier_b` tests run only in T3. Device scripts run **on Linux under WSL** (`tests/device_sim/`, driven by `test_activate_profiles.py`; Git Bash has no `flock` and copies `ln -s`); the module skips without WSL. The generated launch ID proof uses real Bash and a scratch Docker executable. Missing Bash fails that proof. Smoke: `curl http://<device-host>:8000/info`.
 
 ### Local Trial slot
 
@@ -263,13 +269,14 @@ From `<LaneRoot>`. `tier_b` tests run only in T3. Device scripts run **on Linux 
 
 ### Local Heavy start admission
 
-`app.core.resolver.start_heavy` serves both installed productive calls and the internal Trial checks. `start_ollama` shares the final admission decision and installed locks. Service stop and status stay independent. The Agent trusts only the service installation under `/opt/os_organism`. MainHost deployment owns activation and assignments. The local scope token `local` makes no external Device-ID claim. Requests, hostname, reporting identity and inventory confer no authority.
+`app.core.resolver.mutate_productive` owns installed mutations. `start_heavy` is restricted to the isolated internal seam. `start_ollama` shares the final admission decision and installed locks. Service stop and status stay independent. The Agent trusts only the service installation under `/opt/os_organism`. MainHost deployment owns activation and assignments. The local scope token `local` makes no external Device-ID claim. Requests, hostname, reporting identity and inventory confer no authority.
 
 1. Hold `device-agent/.deploy.lock` and the shared persistent `device-agent/config/heavy/.guard` through dispatch. Keep this private state outside both release trees. Never replace lock files. The first start may create the state directory but never a Trial assignment. Pristine state and a verified EMPTY need no candidate. A stranded writer or inconsistent state refuses.
 2. Bind the running Agent to the active release and check its payload, version and target. Verify the active profiles manifest, hashes, flat bundle identity (128 launch files, 4 MiB), Spec pairings, scripts, TensorRT config and version floor. Recheck under exclusion. Only stock vLLM and TensorRT are eligible. Preview and composition refuse. The resolver must reproduce all three arguments, including the effective budget. Check known hard failures against local image identity.
 3. Require fresh Device freedom. A productive tag must resolve locally to the same full image ID across the survey. A pinned digest must also match local repository evidence. Trial still requires its pin. An invocation-private Bash function mediates unmodified scripts. Generated name cleanup is inert. Docker create arbitrates name collisions and runs the ID with `--pull=never`. A fatal mediation error exits the script even under `|| true`. No raw execution fallback.
 4. Pass both Linux flock descriptors to Bash and its Docker child and to direct removal. Installed Trial mutations, like installed runtime operations, take `.deploy.lock` before `.guard`. Both activation modes take `.deploy.lock` alone. For Ollama, noninteractive sudo in a new session passes the locked `.deploy.lock` as nonterminal standard input to systemctl. After Agent loss the surviving client may be the only holder. Even if `.guard` is free, all three installed paths must still refuse without waiting. Deployment must preserve that open file description through the last capable client. Sudo policies that replace standard input are unsupported. Closing the Agent copies on timeout, cancellation or process loss leaves exclusion with surviving dispatch clients. A submitted daemon request can still complete after every client has died. No persisted occupancy or recovery protocol. On retry survey again, including after a missing-secrets failure. BL-143 owns reattachment and OFF.
-5. Stop accepts the installed family script and exact container argv. Absence is an idempotent no-op. For stop and inactive container reclamation, bind the selected full ID and verify the installed name, exact `gepetto.profile_id`, consistent lifecycle flags and restart policy `no`. Profile updates retain this identity across revision and image changes. Stop needs no local image. New launches still require the current release, revision and verified local image. Ambiguous or mismatched ownership returns 409 and logs `Heavy ownership unverified`. Stop and non-forced removal use only that ID. Confirm removal independently. A replacement before selection is indistinguishable if all facts match. Router-to-Agent incarnation binding is deferred to R2. For start, reclaim only a matching inactive non-restarting ID by non-forced removal and survey again. Never stop to make room. Refusals use stable 409 detail and log categories.
+5. Bash reserves a separate descriptor for detached Docker stdout and suppresses normal script stdout. Require one complete ID line from Docker, then inspect that ID for running state, installed name, profile, revision, pinned image and restart policy `no`. Confirm the name still maps to the same ID. Both locks remain held.
+6. Stop compares the installed name with the expected ID before inspection and again before dispatch. Only the expected ID reaches Docker stop and non-forced removal. Confirm both ID and name absent, including for an already absent target. Stop and inactive reclaim require exact installed name, profile label, consistent lifecycle and restart policy `no`. Reject either Trial label key (`gepetto.candidate_session_id` or `gepetto.candidate_bundle_id`) even with an empty value on launch, stop and reclaim. Stop and reclaim preserve ownership across image and revision changes. Stop requires the installed release but neither a readable Trial pointer nor a current local image. Reclaim only an inactive collision, verify absence and repeat admission. Never stop to make room.
 
 These checks assume trusted installed trees, service environment, single local daemon and cooperating writers. They cannot fence administrators or authenticate external payloads. No new Trial dispatch or asset authority.
 

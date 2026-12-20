@@ -473,6 +473,10 @@ class HeavyRefusal(PermissionError):
     """Only fixed admission categories may cross the HTTP boundary."""
 
 
+class OccupancyUnresolved(HeavyRefusal):
+    """Evidence is insufficient to determine whether a conflict exists."""
+
+
 @contextmanager
 def _locked(path, layout, mode='a+b'):
     with path.open(mode) as handle:
@@ -695,7 +699,7 @@ class TrialSlot:
         proof = _observe_device(survey)
         if (type(proof) is not _Occupancy or proof.survey != survey or proof.complete is not True
                 or any(type(flag) is not bool for flag in (proof.active, proof.conflicting, proof.restartable))):
-            raise HeavyRefusal("Heavy occupancy unresolved")
+            raise OccupancyUnresolved("Heavy occupancy unresolved")
         if proof.restartable:
             raise HeavyRefusal("Heavy restart possible")
         if proof.conflicting:

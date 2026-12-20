@@ -4436,7 +4436,6 @@
    ],
    "providers": [],
    "tests": [
-    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_failure_params.py",
     "os_organism/EC/device_agents/tests/test_override_value_contract.py",
     "os_organism/EC/device_agents/tests/test_report_failure_route.py",
@@ -4476,7 +4475,6 @@
    ],
    "providers": [],
    "tests": [
-    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_runtime.py",
     "os_organism/EC/router/tests/test_restart_matrix.py"
    ]

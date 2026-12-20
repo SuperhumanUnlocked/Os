@@ -296,7 +296,9 @@ def test_scoped_docker_mediation(tmp_path):
         env = {"PATH": ".", "STATUS": str(status), "MSYS2_ARG_CONV_EXCL": "*"}
         if os.name == "nt":
             env["SystemRoot"] = os.environ["SystemRoot"]
-        return subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, timeout=10).returncode
+        result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, timeout=10)
+        assert not result.stdout
+        return result.returncode
 
     calls = tmp_path / "calls"
     owned = "c" * 64
@@ -310,8 +312,9 @@ def test_scoped_docker_mediation(tmp_path):
     assert run(start.replace('"$1"', 'other', 1), **binding) == 125
     assert run(start.replace("legacy:tag", "wrong"), **binding) == 125
     assert len(calls.read_text().splitlines()) == 3
+    assert run(start.replace("--detach ", ""), **binding) == 125
     assert run(start, status=1, **binding) == 1
-    assert run(start, **binding) == 0
+    assert run("echo " + "d" * 64 + "\n" + start, **binding) == 0
     assert len(calls.read_text().splitlines()) == 5
     last = calls.read_text().splitlines()[-1]
     assert "--pull=never" in last and "legacy:tag" not in last and last.endswith(binding["pinned"] + " serve")

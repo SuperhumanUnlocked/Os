@@ -762,18 +762,34 @@ def removal_confirmed(identity, name):
     return identity not in _workloads(states) and named_container(name) is None
 
 
-def verify_owned(identity, name, profile, *, inactive_only=False):
+class OwnershipConflict(PermissionError):
+    """Positive evidence of a different target or a nonproductive owner."""
+
+
+def verify_owned(identity, name, profile, *, inactive_only=False, launched=None):
+    # Range over keys: even an empty Trial label is a namespace conflict.
     fmt = ('{{.Id}}|{{.Name}}|{{index .Config.Labels "gepetto.profile_id"}}|'
+           'productive{{range $k, $v := .Config.Labels}}{{if or (eq $k "gepetto.candidate_session_id") '
+           '(eq $k "gepetto.candidate_bundle_id")}}+{{end}}{{end}}|'
            '{{.HostConfig.RestartPolicy.Name}}|{{.State.Status}}|{{.State.Running}}|'
            '{{.State.Paused}}|{{.State.Restarting}}|{{.State.Pid}}|{{.State.Dead}}')
+    if launched is not None:
+        fmt += '|{{.Image}}|{{index .Config.Labels "gepetto.profile_revision"}}'
     result = _local("inspect", "--type", "container", "--format", fmt, identity)
-    prefix = f"{identity}|/{name}|{profile}|no|"
-    if not re.fullmatch("[0-9a-f]{64}", identity) or not result.startswith(prefix) or not result.endswith("\n"):
-        raise PermissionError("unproven container ownership")
-    state, *flags = result[len(prefix):-1].split("|")
-    if (len(flags) != 5 or not _consistent(state, *flags)
-            or state == "restarting" or (inactive_only and state not in _INACTIVE)):
-        raise PermissionError("unproven container ownership")
+    if not result.endswith("\n") or result.count("\n") != 1:
+        raise ValueError("incomplete ownership evidence")
+    fields = result[:-1].split("|")
+    if len(fields) != (13 if launched is not None else 11) or not re.fullmatch("[0-9a-f]{64}", fields[0]):
+        raise ValueError("invalid ownership evidence")
+    if fields[:5] != [identity, "/" + name, profile, "productive", "no"]:
+        raise OwnershipConflict
+    state = fields[5]
+    if not _consistent(state, *fields[6:11]):
+        raise ValueError("inconsistent lifecycle")
+    if state == "restarting" or (inactive_only and state not in _INACTIVE):
+        raise OwnershipConflict
+    if launched is not None and (state != "running" or tuple(fields[11:]) != launched):
+        raise ValueError("launch unverified")
 
 
 def remove_inactive(identity, name, check):
@@ -788,7 +804,12 @@ def remove_inactive(identity, name, check):
 # inert: only an inspected inactive ID may be removed, and Docker arbitrates
 # the name atomically. Never remove an intervening arrival. A fatal exit in
 # the main shell cannot be hidden by the generated '|| true' in either family.
+# Only detached Docker stdout may reach the Agent. Allocate a fresh fd so
+# neither inherited lock is clobbered. Script logs never enter this channel.
 _START = r"""
+exec {receipt}>&1 || exit 125
+exec >/dev/null
+readonly receipt
 docker() {
     case "$1" in
         rm) [[ $# == 3 && $2 == -f && $3 == "$wanted" ]] || exit 125 ;;
@@ -796,20 +817,22 @@ docker() {
         run)
             shift
             [[ $1 == --name && $2 == "$wanted" ]] || exit 125
+            local detached=no
             local -a options=()
             while (( $# )); do
                 case "$1" in
-                    --detach|--ipc=host) options+=("$1"); shift ;;
+                    --detach) detached=yes; options+=("$1"); shift ;;
+                    --ipc=host) options+=("$1"); shift ;;
                     --name|--gpus|--network|--ulimit|--label|--env|--volume)
                         [[ $# -ge 2 ]] || exit 125
                         options+=("$1" "$2"); shift 2 ;;
                     *) break ;;
                 esac
             done
-            [[ $1 == "$reference" ]] || exit 125
+            [[ $detached == yes && $1 == "$reference" ]] || exit 125
             shift
             command docker --host unix:///var/run/docker.sock run --pull=never \
-                "${options[@]}" "$pinned" "$@" || exit $?
+                "${options[@]}" "$pinned" "$@" >&"$receipt" || exit $?
             ;;
         *) exit 125 ;;
     esac

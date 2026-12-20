@@ -12,7 +12,7 @@
 # Maturity: "4 - Mature"
 # Status: "Active"
 # Summary: >
-#   Local runtime executor endpoints: exec-script (profile scripts),
+#   Local runtime executor endpoints: productive Heavy start and stop,
 #   container status (docker inspect), typed workload observation
 #   (BL-143 RuntimeObservation, with host driver/kernel facts),
 #   Ollama lifecycle + discovery.
@@ -30,8 +30,8 @@
 """
 Spark Agent Runtime API — Local runtime executor endpoints.
 
-7 endpoints for OS-native runtime management:
-- exec-script: Run profile scripts locally
+8 endpoints for OS-native runtime management:
+- Heavy start/stop: installed launch and exact incarnation
 - container status: Docker container inspection (boolean, compatibility only)
 - workload observation: typed physical observation with explicit uncertainty
   and incarnation identity (BL-143 reconciliation observer)
@@ -45,7 +45,6 @@ import asyncio
 import logging
 import os
 import subprocess
-from pathlib import Path
 
 import httpx2
 from fastapi import APIRouter, HTTPException
@@ -53,8 +52,9 @@ from fastapi import APIRouter, HTTPException
 from ..core import profile_inventory, resolver
 from ..core.models import (
     ContainerStatusResponse,
-    ExecScriptRequest,
-    ExecScriptResponse,
+    HeavyResult,
+    HeavyStart,
+    HeavyStop,
     OllamaActionResponse,
     OllamaModelsResponse,
     OllamaStatusResponse,
@@ -66,95 +66,30 @@ logger = logging.getLogger("spark-agent.api.runtime")
 
 router = APIRouter(prefix="/runtime", tags=["runtime"])
 
-# IC-8: SCRIPTS_DIR from ENV, not hardcoded
-SCRIPTS_DIR = os.getenv("OS_ORGANISM_SCRIPTS_DIR", "/opt/os_organism/profiles")
-
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
-EXEC_SCRIPT_TIMEOUT_SEC = 120
 
-# Transport seam. Production always admits the installed command first.
-SCRIPT_RUNNER = resolver.execute_installed
-
-
-def _captured_text(output) -> str:
-    """Output carried by a TimeoutExpired: bytes even under text=True, or None."""
-    if output is None:
-        return ""
-    if isinstance(output, bytes):
-        return output.decode("utf-8", errors="replace")
-    return output
-
-
-def _validate_script_name(script: str) -> Path:
-    """
-    Validate script name contains no path separators (IC-10).
-    Returns resolved path within SCRIPTS_DIR.
-    Raises HTTPException 400 on violation.
-    """
-    if "/" in script or "\\" in script:
-        raise HTTPException(status_code=400, detail="Script name must not contain path separators")
-
-    base = Path(SCRIPTS_DIR).resolve()
-    resolved = (base / script).resolve()
-
-    # IC-10: Validate via relative_to — catches symlink escapes too
+async def _heavy(request):
     try:
-        resolved.relative_to(base)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Script path escapes base directory") from None
+        return await asyncio.to_thread(resolver.mutate_productive, request)
+    except (resolver.HeavyConflict, FileExistsError):
+        raise HTTPException(status_code=409, detail="Heavy conflict") from None
+    except profile_inventory.HeavyRefusal as exc:
+        logger.warning("Heavy refused: %s", exc)
+        status = 424 if isinstance(exc, profile_inventory.OccupancyUnresolved) else 409
+        raise HTTPException(status_code=status, detail=str(exc)) from None
+    except resolver.HeavyUncertain:
+        raise HTTPException(status_code=424, detail="Heavy outcome unverified") from None
 
-    return resolved
+
+@router.post("/v2/heavy/start")
+async def heavy_start(request: HeavyStart) -> HeavyResult:
+    return await _heavy(request)
 
 
-# --- Heavy runtime endpoints (replacing SSH) ---
-
-@router.post("/exec-script", response_model=ExecScriptResponse)
-async def exec_script(request: ExecScriptRequest) -> ExecScriptResponse:
-    """
-    Execute a profile script locally.
-    Replaces SSH-based script execution from S2.
-    """
-    script_path = _validate_script_name(request.script)
-
-    if not script_path.exists():
-        raise HTTPException(status_code=404, detail=f"Script not found: {request.script}")
-
-    if script_path.name != request.script:
-        raise HTTPException(status_code=400, detail="Script alias refused")
-
-    # IC-4: subprocess in asyncio.to_thread, shell=False, args as array
-    try:
-        result = await asyncio.to_thread(
-            SCRIPT_RUNNER,
-            [str(script_path)] + request.argv,
-            capture_output=True,
-            text=True,
-            timeout=EXEC_SCRIPT_TIMEOUT_SEC,
-        )
-    except subprocess.TimeoutExpired as e:
-        logger.warning("exec-script: %s killed after %ss", request.script, EXEC_SCRIPT_TIMEOUT_SEC)
-        return ExecScriptResponse(
-            returncode=-1,
-            stdout=_captured_text(e.stdout),
-            stderr=_captured_text(e.stderr),
-            timed_out=True,
-        )
-    except (PermissionError, ValueError, FileExistsError, FileNotFoundError) as exc:
-        if type(exc) is profile_inventory.HeavyRefusal:
-            detail = str(exc)
-        elif isinstance(exc, FileExistsError):
-            detail = "Device busy"
-        else:
-            detail = "Productive binding refused"
-        logger.warning("exec-script refused: %s", detail)
-        raise HTTPException(status_code=409, detail=detail) from None
-
-    return ExecScriptResponse(
-        returncode=result.returncode,
-        stdout=result.stdout,
-        stderr=result.stderr,
-    )
+@router.post("/v2/heavy/stop")
+async def heavy_stop(request: HeavyStop) -> HeavyResult:
+    return await _heavy(request)
 
 
 @router.get("/container/{name}/running", response_model=ContainerStatusResponse)

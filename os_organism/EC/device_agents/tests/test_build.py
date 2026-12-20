@@ -1597,7 +1597,6 @@ def test_heavy_cancellation_releases_only_after_dispatch(heavy, monkeypatch):
 def productive_install(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from os_organism.EC.device_agents.app.api import runtime
     from os_organism.EC.device_agents.app.main import app
 
     from ._release_fixture import generate_baseline_release
@@ -1627,7 +1626,6 @@ def productive_install(tmp_path, monkeypatch):
                         (agent / "current").resolve() / "release-manifest.json")
     monkeypatch.setattr(spec_loader, "SPECS_DIR", profiles / "current" / "specs")
     scripts = profiles / "current" / "scripts"
-    monkeypatch.setattr(runtime, "SCRIPTS_DIR", str(scripts))
     monkeypatch.setenv("OS_ORGANISM_SPECS_DIR", str(spec_loader.SPECS_DIR))
     monkeypatch.setenv("OS_ORGANISM_SCRIPTS_DIR", str(scripts))
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -1671,7 +1669,8 @@ def productive_install(tmp_path, monkeypatch):
             if "RestartPolicy" in cmd[-2] and "DeviceRequests" in cmd[-2]:
                 text = f"{cmd[-1]}|{status}|{running}|false|false|{pid}|{dead}|no|runc|false|exposed|labels++\n"
             else:
-                assert cmd[-1] == external["cid"]
+                if cmd[-1] != external["cid"]:
+                    return subprocess.CompletedProcess(cmd, 1, b"", b"private-host-token")
                 owner = external.get("owner", {})
                 fields = {
                     "{{.Id}}": owner.get("id", ""),
@@ -1687,34 +1686,40 @@ def productive_install(tmp_path, monkeypatch):
                     "{{.State.Paused}}": owner.get("paused", "false"),
                     "{{.State.Restarting}}": "false",
                 }
-                text = "|".join(fields[key] for key in cmd[-2].split("|")) + "\n"
+                parts = cmd[-2].split("|")
+                for key in parts:
+                    if key.startswith("productive{{range"):
+                        trial = owner.get("trial")
+                        fields[key] = "productive+" if trial and trial in key else "productive"
+                text = "|".join(fields[key] for key in parts) + "\n"
         return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
 
     def process(cmd, **kwargs):
         calls.append(cmd)
         assert len(set(kwargs.pop("pass_fds"))) == 2
-        assert kwargs == dict(timeout=120, text=True, capture_output=True)
+        assert kwargs == dict(timeout=120, capture_output=True)
         code, script = cmd[4], Path(cmd[5])
         assert script.parent == scripts.resolve()
         if script.name.endswith("_stop.sh"):
             assert f"readonly owned={cid}\n" in code and 'stop "$owned" || exit' in code
+            assert external["cid"] == cid
             external["cid"] = ""
         else:
             assert "--pull=never" in code and f"readonly pinned={image}\n" in code
             assert cmd[6:] == external["argv"]
             if external["timeout"]:
                 raise subprocess.TimeoutExpired(cmd, 120)
-            external["cid"] = cid
+            external.update(cid=cid, status="running", name=external["launch_name"])
             external["owner"] = dict(id=cid, name=external["name"], profile=external["profile"],
                                      image=image, revision=external["revision"])
-        return subprocess.CompletedProcess(cmd, 0, "ok", "")
+        return subprocess.CompletedProcess(cmd, 0, (cid + "\n").encode(), b"private-host-token")
 
     monkeypatch.setattr(container_inspector, "_survey_run", probe)
     monkeypatch.setattr(hs, "_PROCESS", process)
     client = TestClient(app)
 
-    def post(script, argv):
-        return client.post("/runtime/exec-script", json=dict(script=script, argv=argv))
+    def post(action, body):
+        return client.post("/runtime/v2/heavy/" + action, json=body)
 
     def select(entry):
         spec = spec_loader.load_spec(entry.profile_id)
@@ -1723,8 +1728,12 @@ def productive_install(tmp_path, monkeypatch):
                                   spec, inspect_runtime=False)
         argv = result.effective_launch.exec.argv
         name = spec["qualified"]["container_name"]
-        external.update(name=name, profile=entry.profile_id, revision=spec["metadata"]["profile_revision"], argv=argv)
-        return (entry.start_script, argv), (entry.stop_script, [name])
+        external.update(name=name, launch_name=name, profile=entry.profile_id,
+                        revision=spec["metadata"]["profile_revision"], argv=argv)
+        common = dict(namespace="productive", profile_id=entry.profile_id)
+        start = dict(common, profile_revision=external["revision"], profile_bundle_id=manifest.profile_bundle_id,
+                     overrides={"kv_cache_budget": budget}, effective=result.effective_launch.preview.effective)
+        return ("start", start), ("stop", dict(common, expected_instance_id=cid))
 
     return manifest.entries, select, post, state, external, calls
 
@@ -1734,16 +1743,16 @@ def test_installed_productive_lifecycle(productive_install, monkeypatch):
     assert len(entries) == 6
     for index, entry in enumerate(entries):
         start, stop = select(entry)
-        assert post(*start).json() == dict(returncode=0, stdout="ok", stderr="", timed_out=False)
+        assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
         assert post(*start).status_code == 409
-        assert post(*stop).json()["returncode"] == 0
+        assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
         if index == 0:
             _permit(monkeypatch)
             slot = profile_inventory.TrialSlot("local", state, agent_root=profile_inventory._AGENT / "releases",
                                                profiles_root=profile_inventory._PROFILES)
             assert slot.initialize().state == "EMPTY"
-        assert post(*start).json()["returncode"] == 0
-        assert post(*stop).json()["returncode"] == 0
+        assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
+        assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
     assert len(calls) == 24
 
 
@@ -1751,11 +1760,11 @@ def test_installed_precreation_retry(productive_install, monkeypatch, tmp_path):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(next(e for e in entries if e.config is None))
     bash = Path("C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "/bin/bash")
-    if not bash.is_file():
-        pytest.skip("local bash unavailable")
+    assert bash.is_file(), "generated launch ID proof requires local Bash"
     runner = hs._PROCESS
     fake = tmp_path / "docker"
     fake.write_bytes(b'#!/bin/bash\nprintf "%s\\n" "$3" >> operations\n'
+                     b'if [[ $3 == run ]]; then printf "%s\\n" "$@" > launch; printf "%s" "$RECEIPT"; fi\n'
                      b'if [[ $3 == stop || $3 == rm ]]; then printf "%s\\n" "$4" >> targets; fi\n')
     fake.chmod(0o755)
     env = {"HOME": tmp_path.as_posix(), "PATH": ".", "MSYS2_ARG_CONV_EXCL": "*"}
@@ -1777,17 +1786,30 @@ def test_installed_precreation_retry(productive_install, monkeypatch, tmp_path):
         return result
 
     monkeypatch.setattr(hs, "_PROCESS", process)
-    result = post(*start).json()
-    assert result["returncode"] == 1 and "secrets file" in result["stderr"]
+    result = post(*start)
+    assert result.status_code == 424 and "secrets" not in result.text
     assert not calls
     operations = tmp_path / "operations"
     assert not operations.exists()
     env["HF_TOKEN"] = "fixture"
-    assert post(*start).json()["returncode"] == 0
-    assert post(*stop).json()["returncode"] == 0
+    env["RECEIPT"] = "d" * 64 + "\n"
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
     assert operations.read_text().splitlines() == ["run", "stop", "rm"]
+    launch = (tmp_path / "launch").read_text().splitlines()
+    assert "--detach" in launch and "sha256:" + "c" * 64 in launch
+    assert "gepetto.profile_id=" + external["profile"] in launch
+    assert "gepetto.profile_revision=" + external["revision"] in launch
     assert (tmp_path / "targets").read_text().splitlines() == ["d" * 64] * 2
     assert len(calls) == 2
+    # Even a matching namesake and a zero script exit cannot supply a missing
+    # Docker receipt. Each independent simulation starts with a vacant daemon.
+    for receipt in ("", "d" * 12 + "\n", env["RECEIPT"] * 2, "e" * 64 + "\n"):
+        external["cid"] = ""
+        env["RECEIPT"] = receipt
+        response = post(*start)
+        assert response.status_code == 424 and response.json() == {"detail": "Heavy outcome unverified"}
+    assert operations.read_text().splitlines() == ["run", "stop", "rm"] + ["run"] * 4
 
 
 def test_installed_off_without_stop(productive_install):
@@ -1795,18 +1817,20 @@ def test_installed_off_without_stop(productive_install):
     start, stop = select(entries[0])
     inactive = external["unit"]
     external["unit"] = "ActiveState=active\nSubState=running\nJob="
-    assert post(*start).status_code == 409
+    response = post(*start)
+    assert response.status_code == 424 and response.json() == {"detail": "Heavy occupancy unresolved"}
+    assert not calls
     external["unit"] = inactive
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     external["status"] = "exited"
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     external["status"] = "exited"
     other, _ = select(entries[1])
-    external["name"] = stop[1][0]
-    assert post(*other).json()["returncode"] == 0
+    external["name"] = external["owner"]["name"]
+    assert post(*other).json() == dict(outcome="STARTED", instance_id="d" * 64)
     external["cid"] = ""
     select(entries[0])
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     assert len(calls) == 4
 
 
@@ -1816,6 +1840,11 @@ def test_installed_reattach_replacement(productive_install, monkeypatch):
     # A BL-143 attach need not have originated from this Agent.
     cid = "d" * 64
     external.update(cid=cid, owner=dict(id=cid, name=external["name"], profile=external["profile"]))
+    # Valid same-name, same-profile replacement before selection.
+    other = "e" * 64
+    external.update(cid=other, owner={**external["owner"], "id": other})
+    assert post(*stop).status_code == 409 and not calls
+    external.update(cid=cid, owner={**external["owner"], "id": cid})
     runner = hs._PROCESS
 
     def replaced(cmd, **kwargs):
@@ -1824,44 +1853,83 @@ def test_installed_reattach_replacement(productive_install, monkeypatch):
         return result
 
     monkeypatch.setattr(hs, "_PROCESS", replaced)
-    assert post(*stop).json()["detail"] == "Heavy removal unverified"
+    assert post(*stop).status_code == 424
     assert len(calls) == 1 and external["cid"] == "e" * 64
     external["status"] = "exited"
     assert post(*start).status_code == 409
     assert len(calls) == 1
 
 
+def test_installed_launch_evidence(productive_install, monkeypatch):
+    entries, select, post, _, external, calls = productive_install
+    start, stop = select(entries[0])
+    runner = hs._PROCESS
+
+    def substituted(cmd, **kwargs):
+        result = runner(cmd, **kwargs)
+        external["owner"].update(fault)
+        return result
+
+    monkeypatch.setattr(hs, "_PROCESS", substituted)
+    for fault in (dict(id="a" * 64), dict(profile="other"), dict(name="other"), dict(policy="always"),
+                  dict(image="sha256:" + "b" * 64), dict(revision="f" * 64),
+                  dict(trial="gepetto.candidate_session_id"), dict(trial="gepetto.candidate_bundle_id")):
+        external["cid"] = ""
+        before = len(calls)
+        response = post(*start)
+        assert response.status_code == 424 and response.json() == {"detail": "Heavy outcome unverified"}
+        assert len(calls) == before + 1
+    # A replacement between the two name reads must never receive a stop.
+    external["owner"].pop("trial")
+    lookup = container_inspector.named_container
+    seen = []
+
+    def replace_after_select(name):
+        selected = lookup(name)
+        seen.append(selected)
+        external["cid"] = "e" * 64
+        return selected
+
+    monkeypatch.setattr(container_inspector, "named_container", replace_after_select)
+    before = len(calls)
+    assert post(*stop).status_code == 424
+    assert seen == ["d" * 64] and len(calls) == before
+
+
 def test_installed_direct_start(productive_install):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
-    with profile_inventory._deployment() as (slot, release, _):
-        intent = hs.Intent("productive", external["profile"], external["revision"], release[0].name,
-                           start[0], tuple(start[1]), budget=float(start[1][0]))
+    with profile_inventory._deployment() as (slot, _, _):
+        intent = hs.Intent("productive", external["profile"], external["revision"], start[1]["profile_bundle_id"],
+                           entries[0].start_script, tuple(external["argv"]))
     with pytest.raises(PermissionError):
-        hs.start_heavy(slot, replace(intent, revision="f" * 64))
-    with pytest.raises(ValueError):
-        hs.start_heavy(slot, replace(intent, argv=("wrong",)))
+        hs.start_heavy(slot, intent)
+    with pytest.raises(PermissionError):
+        hs.start_heavy(None, intent)
+    with pytest.raises(hs.HeavyConflict):
+        hs.mutate_productive(intent)
+    request = hs.HeavyStart(**start[1])
+    with pytest.raises(hs.HeavyConflict):
+        hs.mutate_productive(request.model_copy(update={"profile_revision": "f" * 64}))
     assert not calls
     inactive = external["unit"]
     external["unit"] = "ActiveState=active\nSubState=running\nJob="
     with pytest.raises(PermissionError):
-        hs.start_heavy(slot, intent)
+        hs.mutate_productive(request)
     external["unit"] = inactive
-    assert hs.start_heavy(slot, intent).returncode == 0
+    assert hs.mutate_productive(request).instance_id == "d" * 64
     with pytest.raises(PermissionError, match="Heavy active"):
         hs.start_ollama()
-    assert post(*stop).json()["returncode"] == 0
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
 
 
 def test_installed_refusals(productive_install, caplog):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
-    script, argv = start
-    for args in ([], ["nan", *argv[1:]], ["0.00", *argv[1:]], [*argv, "extra"], [*argv[:-1], "other"]):
-        assert post(script, args).status_code == 409
-    assert post(stop[0], ["other"]).status_code == 409
-    with pytest.raises(PermissionError):
-        hs.start_heavy(None, hs.Intent("trial", "", "", "", script, tuple(argv)))
+    for invalid in (dict(profile_id="other"), dict(profile_bundle_id="e" * 64),
+                    dict(profile_revision="f" * 64), dict(effective={}),
+                    dict(overrides={"kv_cache_budget": 0.0})):
+        assert post("start", {**start[1], **invalid}).status_code == 409
     with profile_inventory._deployment():
         assert post(*start).status_code == 409
     inactive = external["unit"]
@@ -1870,15 +1938,15 @@ def test_installed_refusals(productive_install, caplog):
     assert "Heavy occupancy unresolved" in caplog.text and "private-host-token" not in caplog.text
     for unit in ("ActiveState=inactive\nSubState=dead\nJob=23", "ActiveState=inactive\nSubState=dead", ""):
         external["unit"] = unit
-        assert post(*start).status_code == 409
+        assert post(*start).status_code == 424
     external.update(unit=inactive, cid="e" * 64)
     assert post(*stop).status_code == 409
     external["cid"] = ""
     assert not calls
     external["timeout"] = True
-    assert post(*start).json()["timed_out"]
+    assert post(*start).status_code == 424
     external["timeout"] = False
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     assert len(calls) == 2
 
 
@@ -1892,10 +1960,10 @@ def test_installed_image_binding(productive_install):
             tagged = entry
     start, _ = select(pinned)
     external["repo"] = "repo@sha256:" + "e" * 64
-    assert post(*start).status_code == 409
+    assert post(*start).status_code == 424
     start, _ = select(tagged)
     external.update(image="tag-only", repo="")
-    assert post(*start).status_code == 409
+    assert post(*start).status_code == 424
     assert not calls
 
 
@@ -1903,16 +1971,16 @@ def test_installed_image_binding(productive_install):
 def test_installed_stop_across_updates(productive_install, revision_changed, image_changed):
     entries, select, post, _, external, calls = productive_install
     start, stop = select(entries[0])
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     if revision_changed:
         external["owner"]["revision"] = "a" * 64
     if image_changed:
         external["owner"]["image"] = "sha256:" + "b" * 64
     external["missing_image"] = revision_changed and image_changed
-    assert post(*stop).json()["returncode"] == 0
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
     assert not external["cid"] and len(calls) == 2
     if external["missing_image"]:
-        assert post(*start).status_code == 409
+        assert post(*start).status_code == 424
         assert len(calls) == 2
 
 
@@ -1920,18 +1988,18 @@ def test_installed_stop_across_updates(productive_install, revision_changed, ima
 def test_installed_reclaim_after_update(productive_install, inactive):
     entries, select, post, _, external, calls = productive_install
     start, _ = select(entries[0])
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     external["status"] = inactive
     external["owner"].update(image="sha256:" + "b" * 64, revision="a" * 64)
     external["missing_image"] = True
-    assert post(*start).status_code == 409
+    assert post(*start).status_code == 424
     assert not external["removed"]
     external["missing_image"] = False
     external["failed_cleanup"] = True
-    assert post(*start).json()["detail"] == "Heavy removal unverified"
+    assert post(*start).status_code == 424
     assert len(calls) == 1 and not external["removed"]
     external["failed_cleanup"] = False
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     (removed, before), = external["removed"]
     # One absence check and a second pair of occupancy snapshots after removal.
     assert removed == "d" * 64 and external["surveys"] >= before + 3
@@ -1942,11 +2010,11 @@ def test_installed_substitution(productive_install, caplog):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
     root = profile_inventory._PROFILES / "current"
-    for path in (root / "scripts" / start[0], root / "specs" / entries[0].spec,
+    for path in (root / "scripts" / entries[0].start_script, root / "specs" / entries[0].spec,
                  root / "profile-manifest.json", profile_inventory._AGENT / "current/app/__init__.py"):
         raw = path.read_bytes()
         path.write_bytes(raw + b"x")
-        assert post(*start).status_code == 409
+        assert post(*start).status_code == 424
         path.write_bytes(raw)
     assert not calls
     assert post(*start).status_code == 200
@@ -1954,15 +2022,16 @@ def test_installed_substitution(productive_install, caplog):
     assert post(*stop).status_code == 409
     external["cid"] = "d" * 64
     original = external["owner"]
-    for fault in (dict(profile="private-foreign-profile"), dict(profile=""), dict(name="other"),
+    for fault in (dict(trial="gepetto.candidate_session_id"), dict(trial="gepetto.candidate_bundle_id"),
+                  dict(profile="private-foreign-profile"), dict(profile=""), dict(name="other"),
                   dict(policy="always"), dict(paused="true")):
         external["owner"] = {**original, **fault}
         for command, status in ((stop, "running"), (start, "exited")):
             external["status"] = status
             response = post(*command)
-            assert response.status_code == 409
-            assert response.json() == {"detail": "Heavy ownership unverified"}
-    assert "Heavy ownership unverified" in caplog.text and "private-foreign-profile" not in caplog.text
+            assert response.status_code == (424 if "paused" in fault else 409)
+            assert "private-foreign-profile" not in response.text
+    assert "private-foreign-profile" not in caplog.text
     assert len(calls) == 1 and not external["removed"]
 
 
@@ -1990,11 +2059,15 @@ def test_installed_competing_calls_and_recovery(productive_install, monkeypatch)
                 hs.start_ollama()
         finally:
             resume.set()
-        assert first.result().json()["timed_out"]
+        assert first.result().status_code == 424
     assert len(calls) == 1
     assert post(*start).json()["detail"] == "Heavy active"
+    # Even if the daemon already removed it, the timed-out stop cannot report OFF.
+    response = post(*stop)
+    assert response.status_code == 424 and response.json() == {"detail": "Heavy outcome unverified"}
+    assert len(calls) == 2 and not external["cid"]
     monkeypatch.setattr(hs, "_PROCESS", runner)
-    assert post(*stop).json()["returncode"] == 0
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
     assert not external["cid"]
 
 
@@ -2004,15 +2077,20 @@ def test_installed_refuses_alias_and_uncertain_slot(productive_install):
     start, stop = select(entry)
     scripts = profile_inventory._PROFILES / "current" / "scripts"
     alias = scripts / "other_start.sh"
-    alias.write_bytes((scripts / start[0]).read_bytes())
-    assert post(alias.name, start[1]).status_code == 409
+    alias.write_bytes((scripts / entry.start_script).read_bytes())
+    assert post(*start).status_code == 424
     alias.unlink()
     config = scripts / entry.config
     saved = config.read_bytes()
     config.write_bytes(saved + b"x")
-    assert post(*start).status_code == 409
+    assert post(*start).status_code == 424
     config.write_bytes(saved)
     state.mkdir(exist_ok=True)
-    (state / "candidate_current").write_bytes(b"broken")
-    assert post(*start).status_code == 409
     assert not calls
+    assert post(*start).status_code == 200
+    (state / "candidate_current").write_bytes(b"broken")
+    assert post(*start).status_code == 424
+    external["missing_image"] = True
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
+    assert len(calls) == 2
