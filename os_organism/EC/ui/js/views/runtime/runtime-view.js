@@ -680,11 +680,43 @@ export function createRuntimeView({
   let listSequence = 0;
   // Independent of productive selection, even for identical profile IDs.
   const trials = new Map();
+  const bindings = new Map();
+  let physical = null, trialTimer = null, trialSequence = 0;
+  const forSlot = slot => physical?.client_id === slot ? physical : null;
+  function assigned(slot, rt) {
+    const s = forSlot(slot)?.selection;
+    const row = candidates?.find(item => trialKey(item) === trialFor(slot, rt));
+    return s && row && s.runtime === rt && s.device === row.device && s.profile_id === row.runtime_profile_id
+      && s.runtime_version === row.runtime_version && s.profile_revision === row.profile_revision ? s : null;
+  }
+  function selectedTrial(slot, rt) {
+    const s = assigned(slot, rt);
+    return s && JSON.stringify(s) === bindings.get(slot + '/' + rt) ? s : null;
+  }
+  async function readTrial() {
+    if (!heavyClient.trial) return;
+    const token = isCurrent, seq = ++trialSequence;
+    let next;
+    try { next = await heavyClient.trial(); } catch {
+      // Losing the advisory read cannot establish OFF or authorize another
+      // action against a stale occupant. Keep refresh available.
+      next = physical?.live || physical?.pending || physical?.problem
+        ? { client_id: physical.client_id, occupancy: 'UNKNOWN', problem: 'Trial unverified. Refresh required.' }
+        : null;
+    }
+    if (!_live(token) || seq !== trialSequence) return;
+    physical = next;
+    if (rendered) updateUI();
+    _cancel(trialTimer);
+    if (next?.pending) trialTimer = _later(readTrial, 1500);
+    else store.pokePoll();
+  }
   const trialKey = row => JSON.stringify(['assessment', row.device, row.runtime,
     row.runtime_profile_id, row.profile_revision]);
   const trialFor = (slot, rt) => trials.get(slot)?.get(rt);
 
   async function readCandidates() {
+    readTrial();
     const token = isCurrent, sequence = ++listSequence;
     let rows;
     try { rows = await runtimeClient?.getAssessmentCandidates?.(); } catch { rows = null; }
@@ -725,7 +757,9 @@ export function createRuntimeView({
     r.assessment.textContent = key
       ? (current ? `Assessment · ${current.device} · ${current.runtime_profile_id} · Projected ${current.status}. `
         : 'Assessment selection changed or unavailable. ')
-        + 'Assignment and execution unknown. Trial Start is disabled until live verification is available.'
+        + (selectedTrial(slot, rt) ? 'Assigned · ready to start.'
+          : assigned(slot, rt) ? 'Assignment changed. Select the candidate again.'
+            : 'Start unavailable. Check the assignment and Device status.')
       : 'Assessment list unavailable. Trial Start is disabled.';
     r.deployAxis.hidden = Boolean(key);
     r.params.parentNode.hidden = Boolean(key);
@@ -1171,6 +1205,9 @@ export function createRuntimeView({
       stale: store.getStatusQuality() === 'UNKNOWN_STATUS_STALE',
       busy,
       trial: Boolean(trialFor(slot, rt)), runtime: rt, ollamaActive: store.getOllama().active,
+      trialStart: Boolean(selectedTrial(slot, rt)),
+      trialBusy: Boolean(physical?.live || physical?.pending),
+      trialStop: Boolean(forSlot(slot)?.pending || (forSlot(slot)?.live && physical.can_stop)),
       deployRefused: _isDeployRefused(slot, rt),
       bundle: classifyBundleSignal(profiles, slot),
     };
@@ -1431,7 +1468,15 @@ export function createRuntimeView({
     r.buttons = _renderButtons(slot, rt, r);
     const sel = _renderRuntimeSelector(slot);
     r.runtimeSelect = sel.select;
-    r.body = h('div', { class: 'runtime-card-body' }, _renderRuntimeBody(slot, rt, r, sel.node));
+    const body = _renderRuntimeBody(slot, rt, r, sel.node);
+    r.body = h('div', { class: 'runtime-card-body' }, body);
+    body.appendChild(r.trialPanel = h('section', { hidden: true },
+        r.trialState = h('p', { class: 'os-callout', attrs: { 'aria-live': 'polite' } }),
+        r.trialChat = h('div', { hidden: true },
+          r.prompt = h('textarea', { class: 'os-input', maxLength: 32768, placeholder: 'Message this Trial',
+            attrs: { 'aria-label': 'Trial message' } }),
+          r.send = h('button', { id: 'trial-send-' + slot, class: 'os-btn os-btn-primary', text: 'Send to Trial' }),
+          r.reply = h('p', { attrs: { 'aria-live': 'polite' } }))));
     r.lamp = h('span', { class: `runtime-lamp os-status-icon ${lampClass(state.state)}`, attrs: { 'aria-hidden': 'true' } });
     r.title = h('span', {
       class: 'runtime-name', id: `rtl-title-${slot}`,
@@ -1537,20 +1582,32 @@ export function createRuntimeView({
     }
   }
 
+  function trialDisplay(slot) {
+    const trial = forSlot(slot);
+    if (trial?.pending) return { state: 'STARTING', text: 'Trial starting' };
+    if (trial?.live) return trial.ready ? { state: 'READY', text: 'Trial READY' }
+      : { state: 'UNKNOWN', text: 'Trial detected · readiness unverified' };
+    if (trial?.problem && trial.occupancy === 'UNKNOWN')
+      return { state: 'UNKNOWN', text: 'Trial unverified' };
+    return null;
+  }
+
   function _updateLamps() {                                  // :1517-1546
     for (const { slot_id: slot } of clientSlots) {
       const r = refs.get(slot);
       if (!r) continue;
       const rt = store.getEffectiveRuntime(slot);
       if (!rt) continue;
-      const state = store.getRuntimeState(slot, rt);
+      const display = trialDisplay(slot);
+      const state = display || store.getRuntimeState(slot, rt);
       r.lamp.className = `runtime-lamp os-status-icon ${lampClass(state.state)}`;
       if (r.header) r.header.dataset.status = _lampStatus(state.state);
       if (r.strip) r.strip.dataset.status = _lampStatus(state.state);
       if (r.profileValue) {
         const dto = state.profile ? profiles.find(x => x.profile_id === state.profile) : null;
         const badge = dto && dto.worker_capable ? ' \u{1F41D}' : '';
-        r.profileValue.textContent = activeProfileLabel(state.profile, dto) + badge;
+        r.profileValue.textContent = display ? forSlot(slot).live?.profile_id || 'Trial unverified'
+          : activeProfileLabel(state.profile, dto) + badge;
         r.profileValue.title = activeProfileTitle(dto);
       }
     }
@@ -1561,7 +1618,7 @@ export function createRuntimeView({
       const r = refs.get(slot);
       const rt = store.getEffectiveRuntime(slot);
       if (!r || !rt || !r.stateText) continue;
-      r.stateText.textContent = smartStateText(store.getRuntimeState(slot, rt));
+      r.stateText.textContent = trialDisplay(slot)?.text || smartStateText(store.getRuntimeState(slot, rt));
     }
   }
 
@@ -1598,7 +1655,22 @@ export function createRuntimeView({
     for (const { slot_id: slot } of clientSlots) {
       const r = refs.get(slot);
       if (!r) continue;
-      const locked = busy.size > 0 || store.isSelectorLocked(slot)
+      const trial = forSlot(slot);
+      const id = trial?.live?.expected_instance_id;
+      const assignment = trial?.assignment_detail;
+      r.trialPanel.hidden = !trial || (!id && !trial.pending && !trial.problem && !trialFor(slot, r.rt));
+      r.trialState.textContent = trial ? [
+        assignment ? 'Assigned · ' + assignment.profile_id : 'Assignment · ' + (trial.assignment || 'unknown'),
+        trial.pending ? 'Starting Trial…' : id ? (trial.ready ? 'READY' : 'Running · readiness unverified')
+          + ' · ' + trial.live.profile_id + ' · ' + id.slice(0, 12) : 'Device · ' + trial.occupancy,
+        trial.problem,
+      ].filter(Boolean).join(' — ') : '';
+      if (r.instance !== id) {
+        r.instance = id; r.prompt.value = ''; r.reply.textContent = '';
+      }
+      r.trialChat.hidden = !id || !trial.ready;
+      r.send.disabled = r.trialChat.hidden || busy.size > 0 || store.getStatusQuality() === 'UNKNOWN_STATUS_STALE';
+      const locked = Boolean(physical?.live || physical?.pending) || busy.size > 0 || store.isSelectorLocked(slot)
         || store.getOllama().active !== false || store.getActiveHeavy()?.canStart !== true;
       if (r.runtimeSelect) r.runtimeSelect.disabled = locked;
       const rt = r.rt;
@@ -1610,7 +1682,8 @@ export function createRuntimeView({
       for (const [node, decision] of [[r.startBtn, gate.start], [r.stopBtn, gate.stop],
         [r.refreshBtn, gate.refresh]]) {
         node.disabled = decision.disabled;
-        node.textContent = decision.label;
+        node.textContent = node === r.stopBtn && trial?.pending ? 'Cancel Trial'
+          : node === r.stopBtn && id ? 'Stop Trial' : decision.label;
         _busyMark(node, decision.label);
       }
       r.redeployBtn.disabled = gate.redeploy.disabled;
@@ -1890,7 +1963,13 @@ export function createRuntimeView({
   }
 
   function handleStart(slot, rt) {
-    if (trialFor(slot, rt)) return;
+    if (trialFor(slot, rt)) {
+      const selected = selectedTrial(slot, rt);
+      if (!selected) return;
+      return _command(slot, rt, 'start', 'Start', () => heavyClient.trial('start', selected),
+        () => ({ kind: OUTCOME.IN_PROGRESS, level: 'info', text: 'Trial requested. Checking execution…' }),
+        async outcome => { await readTrial(); return outcome; });
+    }
     if (rt === 'ollama') {
       return _command(slot, rt, 'start', 'Start',
         heavyClient.ollamaStart && (() => heavyClient.ollamaStart()),
@@ -1924,6 +2003,14 @@ export function createRuntimeView({
   }
 
   function handleStop(slot, rt) {                            // :767-803, :1086-1099
+    const target = forSlot(slot);
+    if (target?.pending || target?.live) {
+      return _command(slot, rt, 'stop', 'Stop', () => target.pending
+        ? heavyClient.trial('cancel/' + encodeURIComponent(target.pending)) : heavyClient.trial('stop', target.live),
+      body => ({ kind: OUTCOME.IN_PROGRESS, level: 'info',
+        text: body.outcome === 'OFF' ? 'Trial instance stopped.' : 'Cancellation requested. Checking execution…' }),
+      async outcome => { await readTrial(); return outcome; });
+    }
     if (rt === 'ollama') {
       return _command(slot, rt, 'stop', 'Stop',
         heavyClient.ollamaStop && (() => heavyClient.ollamaStop()),
@@ -1948,6 +2035,11 @@ export function createRuntimeView({
   }
 
   function handleRefresh(slot, rt) {                         // :813-876
+    if (forSlot(slot)?.live || trialFor(slot, rt) || forSlot(slot)?.problem) {
+      return _command(slot, rt, 'refresh', 'Refresh', () => heavyClient.refresh(),
+        () => ({ kind: OUTCOME.IN_PROGRESS, level: 'info', text: 'Trial observation refreshed.' }),
+        async outcome => { readCandidates(); return outcome; });
+    }
     if (rt === 'ollama') {
       return _command(slot, rt, 'refresh', 'Refresh', () => store.pokePoll(), () => {
         const active = store.getOllama().active;
@@ -2060,6 +2152,7 @@ export function createRuntimeView({
       if (trial && !productive) {
         if (!trials.has(slot)) trials.set(slot, new Map());
         trials.get(slot).set(rt, value);
+        bindings.set(slot + '/' + rt, JSON.stringify(assigned(slot, rt)));
         // A pending productive edit must not replay after a round trip through Trial.
         const key = `${slot}-${rt}`;
         _cancel(debounce.get(key));
@@ -2133,6 +2226,21 @@ export function createRuntimeView({
     if (!_active() || !rendered) return;
     if (t === clientRefresh) { _refreshClients(); return; }
     for (const [slot, r] of refs) {                          // panel :570-617
+      if (t === r.send) {
+        const instance = forSlot(slot)?.live, prompt = r.prompt.value.trim();
+        if (!instance || !prompt || r.send.disabled || !physical.ready) return;
+        busy.add('chat'); _updateButtonStates();
+        r.reply.textContent = 'Waiting for a reply…';
+        heavyClient.trial('chat', { instance, prompt }).then(answer => {
+          if (r.instance === instance.expected_instance_id && answer.instance?.expected_instance_id === r.instance)
+            r.reply.textContent = answer.content || 'Empty reply.';
+        }).catch(() => {
+          if (r.instance === instance.expected_instance_id)
+            r.reply.textContent = 'Trial reply unavailable. Refresh to verify the instance.';
+        })
+          .finally(() => { busy.delete('chat'); if (_active()) readTrial(); });
+        return;
+      }
       const which = t === r.startBtn ? 'start' : t === r.stopBtn ? 'stop'
         : t === r.refreshBtn ? 'refresh' : t === r.redeployBtn ? 'redeploy' : null;
       if (!which) continue;
@@ -2203,6 +2311,7 @@ export function createRuntimeView({
     isCurrent = token;
     rendered = false;
     candidates = null;
+    physical = null;
     readCandidates();
     // ONE subscription, taken now on the current activation. subscribe() does
     // not emit (D6); snapshots before the first render are ignored.

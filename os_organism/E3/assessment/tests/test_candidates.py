@@ -277,6 +277,7 @@ def test_saved_trial_command(local, tmp_path, monkeypatch, shape):
         cmd = client._intent(auth, order, package)
         captured.append(cmd)
         approved = cmd["launch"]
+        assert approved["device"] == fields["device"]
         data = inv._trial_package(package, cmd["bundle"])
         spec = yaml.safe_load(data["files"][data["entry"]["spec"]])
         script = data["entry"]["start_script"]
@@ -304,6 +305,13 @@ def test_saved_trial_command(local, tmp_path, monkeypatch, shape):
                             "--approval", str(path), "--sha256", hashlib.sha256(path.read_bytes()).hexdigest(),
                             "--generation", empty["generation"], "--changed", "/approved/changed"])
 
+    if inputs:
+        assert invoke() == 1  # old approval predates the listener binding
+        approval["expected_launch"] = "0" * 64
+        assert invoke() == 1
+        row = preparation.plan_intake(selected["payload"], created_via="assessment", now="1970-01-01T00:00:00+00:00")
+        _, manifests = preparation._assets(approval, selected["payload"]["cli_flags"])
+        approval["expected_launch"] = preparation._generate(row.candidate, manifests)[0]
     assert invoke() == 0
     assert len(captured) == 1 and output.read_bytes() == b"ignore this display"
     assert not cli.canonical_db_path().exists()

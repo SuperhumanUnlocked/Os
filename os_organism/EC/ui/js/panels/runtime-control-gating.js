@@ -63,12 +63,13 @@ export const RuntimeControlGating = {
     // Fail closed on every unknown: an absent flag is not permission.
     const service = opts.runtime === 'ollama';
     const can = {
-      start: !opts.trial && h.canStart === true && (!opts.runtime || opts.ollamaActive === false),
-      stop: service ? opts.ollamaActive === true : h.canStop === true,
+      start: (!opts.trial || opts.trialStart === true) && !opts.trialBusy
+        && h.canStart === true && (!opts.runtime || opts.ollamaActive === false),
+      stop: opts.trialBusy ? opts.trialStop === true : service ? opts.ollamaActive === true : h.canStop === true,
       refresh: service || h.canRefresh === true,
     };
 
-    const refusedByDeploy = { start: deployRefused, stop: false, refresh: false };
+    const refusedByDeploy = { start: !opts.trial && deployRefused, stop: false, refresh: false };
 
     const decide = (name, label) => {
       const inFlight = !!(busy && busy.has(name));
@@ -135,7 +136,7 @@ export const RuntimeControlGating = {
       stop: decide('stop', 'Stop'),
       refresh: decide('refresh', 'Refresh'),
       redeploy: {
-        disabled: Boolean(opts.trial) || stale || anyInFlight || bundleRefused,
+        disabled: Boolean(opts.trial || opts.trialBusy) || stale || anyInFlight || bundleRefused,
         label: redeployBusy ? RCG_BUSY_LABEL : 'Redeploy client bundle',
       },
     };
@@ -156,7 +157,8 @@ export const RuntimeControlGating = {
     // Named before the control state, because when it applies it is the reason
     // Start is refused and the scope has nothing to do with it. Stop and
     // Refresh stay available, and the sentence says so.
-    if (opts.trial) return 'Trial Start requires live verification. Assessment status is display only.';
+    if (opts.trialBusy) return 'Trial control is bound to the observed instance or pending start.';
+    if (opts.trial) return opts.trialStart ? 'Start this assigned Trial.' : 'Refresh and select the current assignment.';
     if (opts.runtime && opts.ollamaActive == null) return 'Ollama status unknown. Refresh before starting.';
     if (opts.ollamaActive === true) return 'Ollama is active. Stop it before starting another runtime.';
     if (opts.runtime === 'ollama' && heavy?.canStart !== true) return 'The Heavy slot is busy or unverified.';

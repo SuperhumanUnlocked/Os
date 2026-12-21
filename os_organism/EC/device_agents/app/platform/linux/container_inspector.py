@@ -927,7 +927,7 @@ class OwnershipConflict(PermissionError):
     """Positive evidence of a different target or owner."""
 
 
-def verify_owned(identity, name, profile, *, inactive_only=False, launched=None, trial=None):
+def verify_owned(identity, name, profile, *, inactive_only=False, launched=None, trial=None, revision=None):
     # Range over keys: even an empty Trial label is a namespace conflict.
     fmt = ('{{.Id}}|{{.Name}}|{{index .Config.Labels "gepetto.profile_id"}}|'
            'productive{{range $k, $v := .Config.Labels}}{{if or (eq $k "gepetto.candidate_session_id") '
@@ -937,27 +937,31 @@ def verify_owned(identity, name, profile, *, inactive_only=False, launched=None,
     if trial is not None:
         fmt += ('|{{json (index .Config.Labels "gepetto.candidate_session_id")}}'
                 '|{{json (index .Config.Labels "gepetto.candidate_bundle_id")}}')
-    elif launched is not None:
+    if launched is not None:
         fmt += '|{{.Image}}|{{index .Config.Labels "gepetto.profile_revision"}}'
+    elif revision is not None:
+        fmt += '|{{index .Config.Labels "gepetto.profile_revision"}}'
     result = _local("inspect", "--type", "container", "--format", fmt, identity)
     if not result.endswith("\n") or result.count("\n") != 1:
         raise ValueError("incomplete ownership evidence")
     fields = result[:-1].split("|")
-    width = 13 if launched is not None or trial is not None else 11
+    width = 11 + 2 * (trial is not None) + (2 if launched is not None else int(revision is not None))
     if len(fields) != width or not re.fullmatch("[0-9a-f]{64}", fields[0]):
         raise ValueError("invalid ownership evidence")
     # The template adds one plus for each candidate key, regardless of its value.
     marker = "productive" if trial is None else "productive++"
     if fields[:5] != [identity, "/" + name, profile, marker, "no"]:
         raise OwnershipConflict
-    if trial is not None and fields[11:] != [json.dumps(value) for value in trial]:
+    if trial is not None and fields[11:13] != [json.dumps(value) for value in trial]:
+        raise OwnershipConflict
+    if revision is not None and fields[-1] != revision:
         raise OwnershipConflict
     state = fields[5]
     if not _consistent(state, *fields[6:11]):
         raise ValueError("inconsistent lifecycle")
     if state == "restarting" or (inactive_only and state not in _INACTIVE):
         raise OwnershipConflict
-    if launched is not None and (state != "running" or tuple(fields[11:]) != launched):
+    if launched is not None and (state != "running" or tuple(fields[-2:]) != launched):
         raise ValueError("launch unverified")
     return state
 
@@ -991,6 +995,21 @@ def stop_trial(identity, profile, session, bundle, check):
         raise ValueError("removal unverified")
 
 
+def inactive_trial(name, summary):
+    """Return only a reclaimable full ID, or None for a vacant name."""
+    identity = named_container(name)
+    if identity is not None:
+        if (not re.fullmatch(r"(vllm|trt)_[A-Za-z0-9_.-]{1,250}", name)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", summary.display_name)):
+            raise OwnershipConflict
+        verify_owned(identity, name, summary.display_name, inactive_only=True,
+                     trial=(summary.session, summary.bundle), revision=summary.revision)
+        names = _container_names()
+        if names.get(identity) != name or identity in names.values():
+            raise OwnershipConflict
+    return identity
+
+
 def remove_inactive(identity, name, check):
     check()
     # Non-forced removal also refuses if the container has become live.
@@ -1022,7 +1041,10 @@ docker() {
                 case "$1" in
                     --detach) detached=yes; options+=("$1"); shift ;;
                     --ipc=host) options+=("$1"); shift ;;
-                    --name|--gpus|--network|--ulimit|--label|--env|--volume)
+                    --label)
+                        [[ $# -ge 2 && $2 != gepetto.candidate_* ]] || exit 125
+                        options+=("$1" "$2"); shift 2 ;;
+                    --name|--gpus|--network|--ulimit|--env|--volume)
                         [[ $# -ge 2 ]] || exit 125
                         options+=("$1" "$2"); shift 2 ;;
                     *) break ;;
@@ -1031,7 +1053,7 @@ docker() {
             [[ $detached == yes && $1 == "$reference" ]] || exit 125
             shift
             command docker --host unix:///var/run/docker.sock run --pull=never \
-                "${options[@]}" "$pinned" "$@" >&"$receipt" || exit $?
+                "${options[@]}" "${trial_labels[@]}" "$pinned" "$@" >&"$receipt" || exit $?
             ;;
         *) exit 125 ;;
     esac
@@ -1052,7 +1074,7 @@ readonly -f docker
 """
 
 
-def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=None):
+def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=None, trial=None):
     import shlex
 
     bindings = {"wanted": name}
@@ -1061,5 +1083,13 @@ def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=Non
     else:
         bindings.update(reference=reference, pinned=pinned)
     prefix = "".join(f"readonly {key}={shlex.quote(value)}\n" for key, value in bindings.items())
+    if owned is None:
+        labels = [] if trial is None else trial_labels(*trial)
+        prefix += f"readonly -a trial_labels=({shlex.join(labels)})\n"
     code = prefix + (_STOP if owned else _START) + 'source "$0" "$@"'
     return ["/bin/bash", "--noprofile", "--norc", "-c", code, str(path), *argv]
+
+
+def trial_labels(session, bundle):
+    return ["--label", f"gepetto.candidate_session_id={session}",
+            "--label", f"gepetto.candidate_bundle_id={bundle}"]

@@ -41,8 +41,8 @@ from typing import List, Literal
 
 import yaml
 
+from ..platform.linux import _trial_runner, service_manager
 from ..platform.linux import container_inspector as linux
-from ..platform.linux import service_manager
 from ..platform.linux.container_inspector import DockerInspector
 from . import profile_inventory as inventory
 from . import spec_loader
@@ -59,6 +59,7 @@ from .models import (
     ResolveRequest,
     ResolveResponse,
     RuntimeState,
+    TrialStart,
     TrialStop,
     UiConstraint,
     UiSchema,
@@ -622,7 +623,17 @@ def _trial_composition(spec, proof, image, argv):
         if (str(memory["context_tokens"]) != argv[1]
                 or sequences != [f"--max-num-seqs {memory['max_sequences']}"]):
             raise ValueError("unbound Trial resource policy")
-    return linux._trial_invocation(image, mode), forwarded
+    serve = shlex.split(" ".join(fixed))
+    port = spec["profile"]["port"]
+    offset = len(prefix)
+    if (type(port) is not int or not 1 <= port <= 65535
+            or serve[offset:offset+4] != ["--host", "0.0.0.0", "--port", str(port)]
+            or any(arg.split("=", 1)[0] in {"--host", "--port", "--gpu-memory-utilization",
+                                             "--max-model-len", "--kv-cache-dtype"}
+                   for arg in serve[offset+4:])):
+        raise ValueError("unbound Trial listener")
+    serve.extend(["--gpu-memory-utilization", argv[0], "--max-model-len", argv[1], "--kv-cache-dtype", argv[2]])
+    return linux._trial_invocation(image, mode), forwarded, serve
 
 
 def _trial_material(slot, expected, client, release):
@@ -662,30 +673,127 @@ def _trial_material(slot, expected, client, release):
     elif (proof is not None or "activation" in spec["metadata"]
           or b"COMPOSED_LAUNCH_NOT_ADMITTED" in files[entry["start_script"]]):
         raise PermissionError("unexpected Trial preview")
-    return (summary, proof, image, digests, invocation, mounts), argv, policy
+    return (summary, proof, image, digests, invocation, mounts, spec, entry, files), argv, policy
 
 
 def _precheck_trial(*, profile, revision, session, bundle):
     """Return only a resource estimate. Never convey authority beyond exclusion."""
     expected = profile, revision, session, bundle
+    return _admit_trial(expected, None)
+
+
+def _trial_description(slot, client, release):
+    summary, data = slot._snapshot()
+    if data is None:
+        raise HeavyConflict
+    target, approval = inventory._installed_entry(slot, summary, client, release)
+    spec = spec_loader._validate_spec(yaml.safe_load(data["files"][data["entry"]["spec"]]), summary.display_name)
+    profile = spec["profile"]
+    port = profile["port"]
+    flags = spec["qualified"]["fixed_flags"]
+    if (type(port) is not int or not 1 <= port <= 65535
+            or not isinstance(approval.get("device"), str) or not approval["device"].strip()):
+        raise HeavyConflict
+    if "composition" not in spec["metadata"]:
+        if (flags[:2] != ["--host=0.0.0.0", f"--port={port}"]
+                or any(f.split("=")[0].split()[0] in {"--host", "--port"} for f in flags[2:])):
+            raise HeavyConflict
+    served = [f.partition("=")[2] if f.startswith("--served-model-name=") else shlex.split(f)[1]
+              for f in flags if f.startswith(("--served-model-name=", "--served-model-name "))]
+    if len(served) > 1:
+        raise HeavyConflict
+    start = TrialStart(namespace="trial", profile_id=summary.display_name, profile_revision=summary.revision,
+                       candidate_session_id=summary.session, candidate_bundle_id=summary.bundle,
+                       expected_launch=summary.expected_identity, **target)
+    invocation = spec["metadata"].get("composition", {}).get("invocation", {})
+    model = served[0] if served else invocation.get("serve_locator") or profile["model"]
+    return dict(start=start.model_dump(), device=approval["device"], runtime=profile["runtime"],
+                runtime_version=profile["runtime_version"], port=port, model=model,
+                container=spec["qualified"]["container_name"])
+
+
+def describe_trial():
+    with inventory._deployment() as (slot, profiles, check):
+        result = _trial_description(slot, json.loads(profiles[3])["client_id"],
+                                    json.loads(check.agent_manifest)["agent_payload_id"])
+        summary, data = slot._snapshot()
+        identity = linux.named_container(result["container"])
+        if identity:
+            spec = yaml.safe_load(data["files"][data["entry"]["spec"]])
+            owned = dict(identity=identity, name=result["container"], profile=summary.display_name,
+                         trial=(summary.session, summary.bundle))
+            if linux.verify_owned(**owned) == "running":
+                image, _ = linux.local_image(summary.image)
+                linux.verify_owned(**owned, launched=(image, summary.revision))
+                policy = spec["metadata"].get("composition", {}).get("resource_policy", {})
+                if policy.get("memory") is not None:
+                    total = linux._trial_memory_facts()["total_mib"]
+                    # Reconstruct the cap only. Admission availability was a pre-launch fact.
+                    limits = _plan(policy, explicit_gmu_millis=round(spec["defaults"]["kv_cache_budget"] * 1000),
+                                   total_mib=total, available_mib=total)
+                    _trial_runner.verify_limits(identity, limits)
+                result["instance_id"] = identity
+        check()
+        return result
+
+
+def start_trial(request: TrialStart):
+    if type(request) is not TrialStart:
+        raise HeavyConflict
+    request = TrialStart.model_validate(request)
+    try:
+        return _admit_trial((request.profile_id, request.profile_revision, request.candidate_session_id,
+                             request.candidate_bundle_id), request)
+    except (FileExistsError, inventory.HeavyRefusal, HeavyConflict, HeavyUncertain):
+        raise
+    except Exception:
+        raise HeavyConflict from None
+
+
+def _admit_trial(expected, request):
     if any(type(value) is not str for value in expected):
         raise ValueError("invalid Trial selection")
     with inventory._deployment() as (slot, profiles, check):
         client = json.loads(profiles[3])["client_id"]
         release = json.loads(check.agent_manifest)["agent_payload_id"]
+        def validate():
+            if request is None:
+                return
+            description = _trial_description(slot, client, release)
+            if description["start"] != request.model_dump():
+                raise HeavyConflict
+
+        validate()
         material = _trial_material(slot, expected, client, release)
 
         def verify():
+            validate()
             if material != _trial_material(slot, expected, client, release):
                 raise PermissionError("Trial changed during survey")
 
         _admit(slot, check, verify)
-        _, argv, policy = material
-        if policy is None or policy["memory"] is None:
-            return None
-        result = _plan(policy, explicit_gmu_millis=round(float(argv[0]) * 1000), **linux._trial_memory_facts())
+        binding, argv, policy = material
+        if request is not None:
+            summary, spec = binding[0], binding[6]
+            name = spec["qualified"]["container_name"]
+            conflict = linux.inactive_trial(name, summary)
+            if conflict is not None:
+                linux.remove_inactive(conflict, name, check)
+                _admit(slot, check, verify)
+            if linux.named_container(name) is not None:
+                raise HeavyConflict
+        result = None
+        if policy is not None and policy["memory"] is not None:
+            result = _plan(policy, explicit_gmu_millis=round(float(argv[0]) * 1000), **linux._trial_memory_facts())
+            if result["explicit_reserve_warning"]:
+                logger.warning("Trial explicit GMU exceeds automatic reserve target")
         check()
-        return result
+        if request is None:
+            return result
+        try:
+            return HeavyResult(outcome="STARTED", instance_id=_trial_runner.dispatch(slot, material, result, check))
+        except Exception:
+            raise HeavyUncertain from None
 
 
 def runtime_state() -> RuntimeState:

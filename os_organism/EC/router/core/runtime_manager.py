@@ -207,6 +207,7 @@ class RuntimeManager:
         self._load_task = None
         self._cancel_outcome = None
         self._evidence = v2.evidence
+        self.trial = None
         self._cancel_requested = False
         # Host-process exit is not Heavy cancel. Reusing `_cancel_requested`
         # would let an in-flight load run cancel→`_stop_internal()` as a
@@ -420,6 +421,13 @@ class RuntimeManager:
 
     async def reconnect(self, results):
         """Prove namespace before reconciliation can publish or write RUNNING."""
+        if self.trial is not None:
+            try:
+                verdict = await self.trial.reconnect()
+                if verdict is not None:
+                    return verdict
+            except Exception:
+                return self._unresolved("Device runtime identity unverified")
         live = [r for r in results if r.action.value == "NO_WRITE_ALIVE"]
         if len(live) == 1:
             try:
@@ -1010,6 +1018,7 @@ class RuntimeManager:
         return (
             self._control_state is ControlState.CONTROLLED
             and self._active_profile is None
+            and self._instance_id is None
             and not self.is_operation_in_progress()
         )
 
@@ -1384,8 +1393,9 @@ class RuntimeManager:
         except OperationInProgress as exc:
             return str(exc)
 
-    async def _start_checks(self, target_id=None, *, preflight=False):
-        if self._active_profile is not None or self._control_state is not ControlState.CONTROLLED:
+    async def _start_checks(self, target_id=None, *, preflight=False, trial=False):
+        if (self._active_profile is not None or self._instance_id is not None
+                or self._control_state is not ControlState.CONTROLLED):
             return "Heavy scope occupied or unresolved"
         if self._read_ollama is None:
             return "Ollama service status unavailable"
@@ -1396,7 +1406,7 @@ class RuntimeManager:
         if getattr(status, "active", None) is not False:
             return "Ollama is active or unverified"
         profiles = self.get_profiles()
-        if self._profile_projection_issues or not profiles:
+        if self._profile_projection_issues or (not profiles and not trial):
             return "Heavy profile scope unavailable"
         for profile in profiles:
             # Heavy observes its own target immediately before dispatch.
@@ -1931,6 +1941,8 @@ class RuntimeManager:
             except asyncio.CancelledError:
                 pass
         self._active_task = self._load_task = None
+        if self.trial is not None:
+            self.trial.ready = None
         self._active_profile = None
         self._instance_id = None
         self._readiness = ReadinessState.INDETERMINATE

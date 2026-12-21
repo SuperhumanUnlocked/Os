@@ -143,7 +143,7 @@ def _intent(auth, order, package):
     launch = cmd["launch"]
     if op == "assign":
         if (type(package) is not bytes or not 0 < len(package) <= _LIMIT or _sha(package) != cmd["bundle"]
-                or type(launch) is not dict or set(launch) != {
+                or type(launch) is not dict or set(launch) - {"device"} != {
                     "profile", "revision", "expected_launch", "image", "argv", "budget", "assets"}):
             raise ValueError("unapproved Trial package")
     elif any(item is not None for item in (package, launch, cmd["bundle"])):

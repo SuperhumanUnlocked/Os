@@ -67,7 +67,11 @@ Launcher-only `GET /api/profiles/assessment` reads the current instance's v1 dis
 
 Start/stop confirm the action, not just the status code: Agent2 answers a failed `systemctl` with 200 and `success: false`, so `_require_agent_success` reads the body — not a JSON object → 502 `{"code": "AGENT_MALFORMED_RESPONSE"}`; `success` not `true` → 502 `{"code": "AGENT_ACTION_FAILED", "message": …}`. Agent HTTP error 502, unreachable 503, timeout 504.
 
-Heavy, Ollama, refresh and governed deploy share one operation slot. Both starts require fresh `FREE`, a complete physical survey, an empty Trial slot and inactive or absent Ollama. An idle active unit still blocks. Ollama uses `POST /runtime/v2/ollama/start`. Its status and stop retain their original paths. Neither depends on Heavy vacancy. Stop verifies identity and service stop support independently.
+Heavy, Ollama, refresh and governed deploy share one operation slot. Productive Heavy and Ollama starts require fresh `FREE`, a complete physical survey, an empty Trial slot and inactive or absent Ollama. An idle active unit still blocks. Ollama uses `POST /runtime/v2/ollama/start`. Its status and stop retain their original paths. Neither depends on Heavy vacancy. Stop verifies identity and service stop support independently.
+
+**Assigned Trials.** RuntimeManager shares its operation slot with `GET /api/heavy/trial` observation and the Trial command family. Observation is read-only and can expose exact stop during projection or assignment loss. Start requires a fresh instance-bound Assessment row, deployment binding, Agent capabilities, matching installed assignment and free Device. POST the selected reference to `/api/heavy/trial/start`. Poll the read for completion. Cancel with POST to `/api/heavy/trial/cancel/{operation}`. Cancellation after dispatch waits for a proven receipt. Lost receipts require explicit refresh and never authorize a later stop.
+
+Health checks the serving model and warms it with a bounded request. Before sending on each already-connected socket and again after use, the manager verifies the full ID and assignment. POST the live reference and prompt to `/api/heavy/trial/chat` only after READY. POST the exact live reference to `/api/heavy/trial/stop`. OFF covers that ID alone. Refresh re-observes execution and rechecks readiness without launching. Trial control writes no productive lifecycle or eligibility.
 
 **Service identity.** The Router uses `runtime_target.agent.endpoint` for both service actions. The manager and request must agree with that configured endpoint. Its host must match exactly one deployment binding by case-insensitive name or literal IP address. The Router does no DNS or SSH alias resolution. Use the same host spelling in configuration and deployment. The selected binding supplies the expected client and provisioned Device IDs. Both must match `/info` before dispatch.
 
@@ -92,7 +96,7 @@ No persistent Router state: memory is reconstructed at startup from Registry row
 
 ### Startup reconciliation (`service.py` lifespan)
 
-Startup and explicit refresh send BL-143 observations through `core/_reconciler.reconcile_heavy_scope`. Before `reconcile_control` can commit a live attachment, `RuntimeManager.reconnect` requires matching productive namespace, profile, container name and full ID from v2 state. A Trial or unidentified namesake stays unresolved. Readiness follows attachment and rechecks the same ID after warmup. No background state poll.
+Startup and explicit refresh send BL-143 observations through `core/_reconciler.reconcile_heavy_scope`. Before `reconcile_control` can commit a live attachment, `RuntimeManager.reconnect` requires matching productive namespace, profile, container name and full ID from v2 state. Trial attachment uses separate physical evidence and never publishes a productive profile. Readiness follows attachment and rechecks the same ID after warmup. No background state poll.
 
 | Step | Contract |
 |---|---|

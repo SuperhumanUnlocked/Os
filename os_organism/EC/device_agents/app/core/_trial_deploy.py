@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from ..platform.linux import container_inspector as linux
 from . import profile_inventory as inventory
 from ._asset_intake import LocalAsset, _save_installed, _verify_assets, _withdraw
 from .installed_assets import _local_path
@@ -46,7 +47,10 @@ def _exchange(request, deployment, phase):
 
 
 def _assets(slot, proposed, data, launch, index):
-    _exact(launch, "profile", "revision", "expected_launch", "image", "argv", "budget", "assets")
+    _exact(launch, "profile", "revision", "expected_launch", "image", "argv", "budget", "assets",
+           *(("device",) if "device" in launch else ()))
+    if "device" in launch and (not isinstance(launch["device"], str) or not launch["device"].strip()):
+        raise ValueError("invalid Trial placement")
     if (launch["profile"], launch["revision"], launch["expected_launch"], launch["image"]) != (
             proposed.display_name, proposed.revision, proposed.expected_identity, proposed.image):
         raise PermissionError("wrong approved Trial launch")
@@ -154,6 +158,16 @@ def _readback(binding: bytes, release: str):
         return inventory._canonical(asdict(summary))
 
 
+def _predecessor(slot, previous):
+    """Bind only the installed predecessor, never a name from the proposal."""
+    current, data = slot._snapshot()
+    if current != previous:
+        raise PermissionError("Trial predecessor changed")
+    # _trial_package has verified this filename against the exact Spec name.
+    name = data["entry"]["start_script"].removesuffix("_start.sh")
+    return name, linux.inactive_trial(name, previous)
+
+
 def _receive(binding: bytes, order: bytes, raw: bytes | None = None):
     """EC supplies a trusted channel binding separately from the approved order.
 
@@ -185,6 +199,7 @@ def _receive(binding: bytes, order: bytes, raw: bytes | None = None):
             request, data, held = staged
             yield from _exchange(request, deployment, "prepare")
             slot._require_free(held)
+            former = _predecessor(slot, previous) if previous and previous.session else None
             proposed = request.proposed
             if previous:
                 index, approvals = _coverage(slot, target, previous, changed, held)
@@ -192,6 +207,22 @@ def _receive(binding: bytes, order: bytes, raw: bytes | None = None):
                     proof = _assets(slot, proposed, data, command["launch"], index)
                     approvals[proposed.generation] = dict(release=release, assets=proof,
                                                          launch=command["launch"]["expected_launch"])
+                    if "device" in command["launch"]:
+                        approvals[proposed.generation]["device"] = command["launch"]["device"]
                 publication.snapshot = _save_installed(slot, index, dict(target=target, approvals=approvals), held)
             publication.deadline = yield from _exchange(request, deployment, "commit")
+            if former is not None:
+                # Before committing EMPTY or a fresh session, retire the old
+                # inactive ID while its assignment is still authoritative.
+                # _stage surveys again after removal and before publication.
+                name, identity = former
+                held()
+                if identity is not None:
+                    slot._require_free(held)
+                if _predecessor(slot, previous) != former:
+                    raise PermissionError("Trial container changed")
+                if identity is not None:
+                    publication.verify(slot, proposed)
+                    held()
+                    linux.remove_inactive(identity, name, check)
         return inventory._canonical(asdict(proposed))

@@ -67,8 +67,11 @@ def _approval(args):
     _require(len(raw) <= 8 << 20 and before == _anchor(path, False)
              and hashlib.sha256(raw).hexdigest() == args.sha256)
     approved = load_launch_json(raw.decode("utf-8"))
+    # A profile revision pins row inputs, not the emitter. Composed launch
+    # bytes must be approved again when the generated listener changes.
+    extra = {"expected_launch"} if approved.get("inputs") else set()
     _require(approved.keys() == {"target", "device", "device_id", "client_id", "runtime", "profile",
-                                 "revision", "image", "upstream", "budget", "inputs"})
+                                 "revision", "image", "upstream", "budget", "inputs"} | extra)
     _require(approved["target"] == args.target and approved["profile"] == args.profile)
     return approved
 
@@ -157,6 +160,8 @@ def prepare(args, auth):
     flags = payload.get("cli_flags", {})
     assets, manifests = _assets(approved, flags)
     expected, files, data, package = _generate(row, manifests)
+    if assets is not None:
+        _require(approved["expected_launch"] == expected)
     entry = data["entry"]
     configuration = files[entry["spec"]]
     spec = strict_safe_load(configuration)
@@ -176,7 +181,7 @@ def prepare(args, auth):
         settings = _settings(tuple(assets["upstream"]), row.container_image, configuration,
                              flags["composition"], assets["container"])
         assets["qualified_launch"] = content_id([("launch", settings)])
-    launch = dict(profile=args.profile, revision=revision, expected_launch=expected, image=row.container_image,
+    launch = dict(profile=args.profile, device=row.device, revision=revision, expected_launch=expected, image=row.container_image,
                   argv=list(command.argv), budget=budget, assets=assets)
 
     def revalidate():

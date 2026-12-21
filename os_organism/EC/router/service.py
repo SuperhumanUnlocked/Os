@@ -178,6 +178,11 @@ async def lifespan(app: FastAPI):
     app.state.agent_url = agent_url
     app.state.runtime_manager = _runtime_manager
 
+    from .api.profiles import trial_projection
+    from .core._trial import TrialControl
+
+    _runtime_manager.trial = TrialControl(_runtime_manager, trial_projection)
+
     set_runtime_manager(_runtime_manager)
     # The Profiles API needs the manager too: POST /api/profiles/deploy holds
     # the SAME single operation slot Heavy start and stop use, so the two

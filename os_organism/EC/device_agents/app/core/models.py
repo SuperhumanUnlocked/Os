@@ -137,6 +137,16 @@ class HeavyStop(_Productive):
     expected_instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class TrialStart(_Heavy):
+    namespace: Literal["trial"]
+    profile_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    candidate_session_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    candidate_bundle_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expected_launch: str = Field(pattern=r"^[0-9a-f]{64}$")
+    device_id: str = Field(min_length=1, max_length=256)
+    client_id: str = Field(min_length=1, max_length=256)
+
+
 class TrialStop(_Heavy):
     namespace: Literal["trial"]
     profile_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
@@ -173,7 +183,7 @@ class RuntimeState(BaseModel):
     version: Literal[2] = 2
     operations: dict[str, list[str]] = {
         "productive": ["heavy.start.bound", "heavy.stop.expected_instance"],
-        "trial": ["heavy.stop.expected_instance"],
+        "trial": ["heavy.stop.expected_instance", "heavy.start.bound", "trial.describe"],
         "service": ["ollama.start.exclusive", "ollama.stop", "ollama.status", "ollama.models"],
         "workload": ["workload.observe"],
     }

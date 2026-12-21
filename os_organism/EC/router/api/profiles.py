@@ -133,15 +133,19 @@ def _assessment_rows(path, instance):
     return rows
 
 
+def trial_projection():
+    from .routes import assessment_snapshot
+
+    return _assessment_rows(*assessment_snapshot())
+
+
 @router.get("/profiles/assessment", include_in_schema=False)
 def assessment_candidates():
     """Launcher-only projection. No boot, token or productive inventory dependency."""
     from fastapi.responses import JSONResponse
 
-    from .routes import assessment_snapshot
-
     try:
-        rows = _assessment_rows(*assessment_snapshot())
+        rows = trial_projection()
     except (OSError, ValueError, RuntimeError, OverflowError):
         rows = None
     return JSONResponse(rows, headers={"Cache-Control": "no-store"})

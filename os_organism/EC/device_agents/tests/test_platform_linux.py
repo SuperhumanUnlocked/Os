@@ -15,6 +15,43 @@ from os_organism.EC.device_agents.app.platform.linux.container_inspector import 
 )
 
 
+def test_trial_supervisor(monkeypatch):
+    from os_organism.EC.device_agents.app.platform.linux import _trial_runner as runner
+
+    policy = dict(poll_seconds=1, grace_seconds=2, consecutive_samples=5, available_floor_gib=6,
+                  free_floor_gib=2, free_available_ceiling_gib=10)
+    identity = "a" * 64
+    owner = dict(name="vllm_one", profile="one", trial=("b"*64, "c"*64))
+    raw = (identity + "\n").encode()
+    for module in ("time", "os", "socket", "subprocess", "docker"):
+        monkeypatch.setattr(runner, module, MagicMock())
+    runner.subprocess.run.return_value.stdout = raw
+    runner.time.monotonic.side_effect = range(20)
+    runner.docker._container_names.return_value = {identity: owner["name"]}
+    runner.docker.verify_owned.return_value = "running"
+    gib = 1 << 20
+    readings = [(10*gib, gib)] + [(5*gib, 2*gib)]*4 + [(6*gib, gib)]*5
+    monkeypatch.setattr(runner, "_memory", MagicMock(side_effect=readings))
+    limits = dict(memory_bytes=123, memory_swap_bytes=123, watchdog=policy)
+    runner.docker._local.return_value = "123|123\n"
+    with pytest.raises(RuntimeError, match="protection tripped"):
+        runner._supervise(["docker"], [7, 8], limits, owner)
+    assert runner.time.sleep.call_count == 10
+    runner.subprocess.run.assert_called_once_with(["docker"], pass_fds=[7, 8], capture_output=True, check=True)
+    assert [call.args[0] for call in runner.os.close.call_args_list] == [7, 8, 1]
+    runner.os.write.assert_called_once_with(1, raw)
+    guard = runner.socket.socket.return_value.__enter__.return_value
+    guard.bind.assert_called_once_with(runner._address(identity))
+    runner.docker.verify_owned.assert_called_with(identity, **owner)
+    runner.docker._local.assert_called_with("stop", identity, timeout=120)
+    runner.docker._local.return_value = "123|124\n"
+    with pytest.raises(ValueError, match="caps"):
+        runner.verify_limits(identity, limits)
+    runner.docker._local.return_value = "123|123\n"
+    runner.verify_limits(identity, limits)
+    guard.connect.assert_called_with(runner._address(identity))
+
+
 def test_trial_image_command_and_memory(monkeypatch):
     from io import StringIO
 

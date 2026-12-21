@@ -1395,6 +1395,50 @@ test('runtime view: Refresh reads the control/readiness pair and reports a faile
   assert.strictEqual(f.feedback().title, 'CONTROLLED / readiness INDETERMINATE');
 });
 
+test('assigned Trial starts, chats and stops only by the displayed incarnation', async () => {
+  const f = await rt2Fixture();
+  const row = { runtime: 'vllm', device: 'spark', runtime_profile_id: 'vllm-a',
+    profile_revision: 'a'.repeat(64), display_name: 'Alpha', runtime_version: '1.0', status: 'unqualified' };
+  const target = { profile_id: row.runtime_profile_id, client_id: 'internal_2', device_id: 'spark-1',
+    candidate_session_id: 'b'.repeat(64), candidate_bundle_id: 'c'.repeat(64) };
+  const selection = { ...target, runtime: row.runtime, runtime_version: row.runtime_version,
+    device: row.device, profile_revision: row.profile_revision, expected_launch: 'd'.repeat(64) };
+  const live = { ...target, expected_instance_id: 'e'.repeat(64) };
+  const calls = [];
+  let running = false;
+  f.runtimeClient.getAssessmentCandidates = async () => [row];
+  f.heavy.trial = async (action, body) => {
+    if (!action) return { client_id: target.client_id, selection: running ? null : selection,
+      can_stop: true, ready: running, live: running ? live : null };
+    calls.push([action, body]);
+    if (action === 'chat') return { instance: live, content: 'Hello' };
+    running = action === 'start';
+    return running ? { pending: 'operation' } : { outcome: 'OFF' };
+  };
+  await f.activate();
+  await f.validate();
+  const select = f.byId('profile-select-internal_2-vllm');
+  select.value = select.childNodes.find(n => n.tagName === 'OPTGROUP').childNodes[0].value;
+  rtFire(select, 'change', true);
+  f.click('btn-start-internal_2-vllm');
+  await rtSettle();
+  assert.deepEqual(calls, [['start', selection]]);
+  assert.equal(rtByClass(f.root, 'state-text')[0].textContent, 'Trial READY');
+  const send = f.byId('trial-send-internal_2');
+  send.parentNode.childNodes[0].value = 'Test';
+  f.click(send.id);
+  await rtSettle();
+  assert.equal(send.parentNode.childNodes[2].textContent, 'Hello');
+  f.click('btn-stop-internal_2-vllm');
+  await rtSettle();
+  assert.deepEqual(calls.slice(1), [['chat', { instance: live, prompt: 'Test' }], ['stop', live]]);
+  selection.candidate_session_id = 'f'.repeat(64);
+  f.click('runtime-refresh-clients');
+  await rtSettle();
+  f.click('btn-start-internal_2-vllm');
+  assert.equal(calls.length, 3);
+});
+
 test('Assessment namesake stays display-only across replacement and offline reads', async () => {
   const f = await rt2Fixture();
   const row = { runtime: 'vllm', device: 'spark', runtime_profile_id: 'vllm-a',

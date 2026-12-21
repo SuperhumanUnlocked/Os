@@ -289,7 +289,7 @@ def _trial_evidence(device, root):
         raise PermissionError("Trial asset evidence refused") from exc
 
 
-def _installed_approval(slot, summary, client, release):
+def _installed_entry(slot, summary, client, release):
     """A present generation entry with null assets approves a plain launch."""
     if _existing(slot.root / ".writer") is not None or _regular(slot._pointer, 64) != summary.generation.encode():
         raise PermissionError("unresolved Trial transition")
@@ -306,10 +306,14 @@ def _installed_approval(slot, summary, client, release):
             or len(proof["approvals"]) > 2):
         raise PermissionError("missing or foreign Trial deployment")
     entry = proof["approvals"].get(summary.generation)
-    if (not isinstance(entry, dict) or entry.keys() != {"release", "launch", "assets"}
+    if (not isinstance(entry, dict) or entry.keys() - {"device"} != {"release", "launch", "assets"}
             or entry["release"] != release or entry["launch"] != summary.expected_identity):
         raise PermissionError("missing Trial approval")
-    return entry["assets"]
+    return target, entry
+
+
+def _installed_approval(slot, summary, client, release):
+    return _installed_entry(slot, summary, client, release)[1]["assets"]
 
 
 def _trial_deployment(summary, root):

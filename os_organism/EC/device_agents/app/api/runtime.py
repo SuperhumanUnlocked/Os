@@ -61,6 +61,7 @@ from ..core.models import (
     OllamaStatusResponse,
     RuntimeObservation,
     RuntimeState,
+    TrialStart,
     TrialStop,
 )
 from ..platform.linux import container_inspector, host_facts, service_manager
@@ -81,7 +82,8 @@ async def runtime_state(response: Response) -> RuntimeState:
 
 async def _heavy(request):
     try:
-        mutate = resolver.stop_trial if isinstance(request, TrialStop) else resolver.mutate_productive
+        mutate = {TrialStop: resolver.stop_trial, TrialStart: resolver.start_trial}.get(
+            type(request), resolver.mutate_productive)
         return await asyncio.to_thread(mutate, request)
     except (resolver.HeavyConflict, FileExistsError):
         raise HTTPException(status_code=409, detail="Heavy conflict") from None
@@ -94,8 +96,17 @@ async def _heavy(request):
 
 
 @router.post("/v2/heavy/start")
-async def heavy_start(request: HeavyStart) -> HeavyResult:
+async def heavy_start(request: HeavyStart | TrialStart) -> HeavyResult:
     return await _heavy(request)
+
+
+@router.get("/v2/trial")
+async def describe_trial(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await asyncio.to_thread(resolver.describe_trial)
+    except Exception:
+        raise HTTPException(status_code=424, detail="Trial binding unverified") from None
 
 
 @router.post("/v2/heavy/stop")

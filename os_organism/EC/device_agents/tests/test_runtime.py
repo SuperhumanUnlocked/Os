@@ -59,7 +59,7 @@ def test_runtime_state_pristine_and_contention(tmp_path, monkeypatch):
     assert loop and probes and not set(loop).intersection(probes)
     assert clear["version"] == 2 and clear["operations"] == unsupported["operations"]
     assert clear["operations"]["productive"] == ["heavy.start.bound", "heavy.stop.expected_instance"]
-    assert clear["operations"]["trial"] == ["heavy.stop.expected_instance"]
+    assert clear["operations"]["trial"] == ["heavy.stop.expected_instance", "heavy.start.bound", "trial.describe"]
     assert clear["occupancy"] == "FREE" and clear["trial"]["state"] == "EMPTY"
     assert clear["live_complete"] and not clear["live"]
     assert not list(config.iterdir())
