@@ -1558,11 +1558,15 @@ def capture_devinfra_checkout(root: Path, observer: Any = None, identity_reader:
     return {"repo_root": str(root), "revision": revision}, json.dumps(payload, sort_keys=True)
 
 
-def capture_devinfra_export(root: Path, environ: Any = None) -> tuple[dict[str, Any], str]:
+def capture_devinfra_export(root: Path, import_path: list[str] | None = None) -> tuple[dict[str, Any], str]:
     """The E1 route, from inside ``tools/lane-exec.ps1 -Gate NoTest``.
 
     The launcher's PYTHONPATH is the product root followed by the verified
-    export. That export's own ``revisions.py`` is run by absolute path under
+    export; it is read as this interpreter's effective import path
+    (``sys.path`` after its leading script entry), never from the process
+    environment, which this module does not read (``config/env_registry.py``:
+    the package's one wholesale environment read is ``probes.ChildEnvelope``).
+    That export's own ``revisions.py`` is run by absolute path under
     this (canonical) interpreter with ``-I -B``: ``resolve``, ``status``,
     ``resolve``, each captured apart from the launcher's output. Nothing is
     updated, acquired or activated.
@@ -1570,14 +1574,14 @@ def capture_devinfra_export(root: Path, environ: Any = None) -> tuple[dict[str, 
     import subprocess
     import sys
 
-    environ = os.environ if environ is None else environ
     root = root.resolve()
     revision = _checkout(root)
-    pythonpath = [p for p in str(environ.get("PYTHONPATH", "")).split(os.pathsep) if p]
+    # sys.path[0] is the script entry (-m: the cwd); PYTHONPATH's entries follow it in order.
+    pythonpath = list(sys.path[1:3] if import_path is None else import_path)
     if not pythonpath or not _same_resolved(pythonpath[0], root):
-        raise CaptureError(f"PYTHONPATH {pythonpath} does not start with {root}: run under tools/lane-exec.ps1")
+        raise CaptureError(f"import path {pythonpath} does not start with {root}: run under tools/lane-exec.ps1")
     if len(pythonpath) < 2:
-        raise CaptureError("PYTHONPATH names no export after the product root")
+        raise CaptureError("the import path names no export after the product root")
     export = Path(pythonpath[1]).resolve()
     layouts = [name for name in DEVINFRA_LAYOUTS if (export / name / "__init__.py").is_file()]
     verifier = export / layouts[0] / "revisions.py" if len(layouts) == 1 else None
@@ -1588,7 +1592,7 @@ def capture_devinfra_export(root: Path, environ: Any = None) -> tuple[dict[str, 
     if not ran or rc != 0:
         raise CaptureError(f"git common directory of {root} unreadable")
     run_requested = (Path(out.decode("utf-8").strip()) / "gepetto-run-state.json").exists()
-    child_env = {k: v for k, v in environ.items() if not k.startswith("GIT_")}
+    child_env = {k: v for k, v in observed_envelope().environment().items() if not k.startswith("GIT_")}
     resolutions: list[dict[str, Any]] = []
     if verifier is not None:
         for action in _EXPORT_ACTIONS:
@@ -1635,7 +1639,8 @@ def capture_assessment_oracle(root: Path, profile: str, start_guest: bool = Fals
     argv = [str(python), "-B", "-m", f"{package}.E3.assessment.dependency_evidence", "--profile", profile]
     if start_guest:
         argv.append("--start-guest")
-    env = {**os.environ, "PYTHONPATH": str(root), "PYTHONDONTWRITEBYTECODE": "1"}
+    # The envelope's environment (oracle overrides kept, PYTHONPATH replaced by this root).
+    env = {**observed_envelope().environment(), "PYTHONPATH": str(root)}
     try:
         child = subprocess.run(argv, capture_output=True, cwd=root, env=env, timeout=CAPTURE_TIMEOUT_SEC, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
