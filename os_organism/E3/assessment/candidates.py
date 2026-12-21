@@ -119,7 +119,7 @@ def _candidate(data: bytes) -> tuple[dict, dict, str, dict, str]:
     return row, fields, observed_pin, payload, image
 
 
-def _verdict(run, fields: dict, image: str, revision: str) -> str:
+def _verdict(run, fields: dict, image: str, revision: str, placement: dict) -> str:
     if (run["disposition"] == "DELETE" or run["assessment_intent"] not in {"NEW", "REQUALIFY"}
             or run["method_revision"] != METHOD_REVISION or run["method_plan_identity"] != plan_identity()):
         return _UNKNOWN
@@ -130,21 +130,18 @@ def _verdict(run, fields: dict, image: str, revision: str) -> str:
     if canonical_json({key: actual[key] for key in fields}) != canonical_json(fields):
         return _UNKNOWN
     snapshot = InstrumentSnapshot.from_payload(load_launch_json(run["payload_json"]))
+    from . import trial
+    try:
+        binding = trial.verify(snapshot.payload, subject, run["run_identity"])
+        if (binding["profile_revision"] != revision or binding["container"] != placement["container_name"]
+                or binding["port"] != placement["port"] or binding["client_id"] != placement["client_id"]):
+            return _UNKNOWN
+    except (ValueError, KeyError, TypeError, RuntimeError, AttributeError):
+        return _UNKNOWN
     conditions = snapshot.payload.get("run_conditions") or {}
-    # The Subject does not bind host placement. Its readiness references must
-    # identify the exact generated profile as well as the observed Subject.
     if (snapshot.snapshot_id != run["snapshot_id"] or conditions.get("runner_mode") != "NORMAL"
-            or not isinstance(conditions.get("readiness_evidence"), list)
-            or not (conditions.get("frozen_confirmation") is True or (
-                conditions.get("calibration_completed") is True and conditions.get("calibration_evidence")))
-            or f"profile_revision:{revision}" not in conditions.get("readiness_evidence", [])
             or conditions.get("overrides")):
         return _UNKNOWN
-    for key, expected in (("container_image_id", image), ("runtime_version", fields["runtime_version"])):
-        fact = snapshot.payload.get("subject", {}).get(key, {})
-        if (fact.get("status") != "OBSERVED" or not fact.get("source") or fact.get("value") != expected
-                or fact.get("declared") != expected or fact.get("equal_to_declared") is not True):
-            return _UNKNOWN
     if all(run[key] == value for key, value in db.QUALIFYING_OUTCOME.items()):
         return "qualified"
     if run["role_qualification"] == "NOT_QUALIFIED" and run["termination_reason"] in {
@@ -172,8 +169,8 @@ def _outcomes(store: Path, candidates: dict) -> None:
             key = load_launch_json(run["subject_json"])["runtime_profile_id"].casefold()
             candidate = pending.pop(key, None)
             if candidate and run["peers"] == 1:
-                row, fields, image = candidate
-                row["status"] = _verdict(run, fields, image, row["profile_revision"])
+                row, fields, image, placement = candidate
+                row["status"] = _verdict(run, fields, image, row["profile_revision"], placement)
             if not pending:
                 break
 
@@ -187,7 +184,7 @@ def _validated(inputs):
         key = row["runtime_profile_id"].casefold()
         label = (row["device"].casefold(), row["runtime"], row["display_name"].casefold())
         _require(key not in candidates and label not in names)
-        candidates[key] = row, fields, image
+        candidates[key] = row, fields, image, payload
         projections[row["runtime_profile_id"]] = dict(
             payload=payload, image=expected, revision=row["profile_revision"],
             device_id=fields["hardware_provenance"]["device_id"])

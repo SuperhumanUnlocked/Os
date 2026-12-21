@@ -1,7 +1,7 @@
 """BL-157 AP-2: `qualify`, the single current qualification path (run + publish).
 
-The real `run_method_v2` runs with the fake engine of `test_method_v2_runner`.
-The Subject server probe is offline, and every store is a `tmp_path` database.
+The real `run_method_v2` uses simulated scoring. Trial cases also exercise
+spawned Inspect and PRETEST workers against loopback. Stores live in tmp_path.
 Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so they
 run only at T3 or in a manual run.
 """
@@ -14,6 +14,7 @@ from os_organism.E3.assessment import assessment_db as db
 from os_organism.E3.assessment import assessment_db_cli as cli
 from os_organism.E3.assessment import method_v2_publish as publish
 from os_organism.E3.assessment import method_v2_runner as runner
+from os_organism.E3.assessment.subject_probe import _get_json as read_json_url
 from os_organism.E3.assessment.tests._contract_cache import (  # noqa: F401
     cached_method_contract,
     frozen_method_contract,
@@ -435,3 +436,198 @@ def test_an_unready_oracle_never_blocks_the_other_commands(tmp_path, store, call
     assert qualify(tmp_path, store, "--runner-mode", "CALIBRATION", "--stages", "reasoning",
                    scope="block") == cli.EXIT_OK
     assert (tmp_path / "block").is_dir()
+
+
+@pytest.mark.parametrize("case", ["normal", "calibration", "failed", "replacement", "lost-final", "wrong-device"])
+def test_trial_qualify(tmp_path, store, monkeypatch, case):
+    import time
+    from contextlib import ExitStack, contextmanager
+    from datetime import UTC, datetime
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    from os_organism.E3.assessment import candidates, inspect_adapter, subject_probe
+    from os_organism.E3.assessment.execution import (
+        ExecutionDeadline,
+        MethodExecutionEngine,
+    )
+    from os_organism.E3.assessment.tests.test_candidates import _input
+
+    events = []
+    requests = {"A": [], "B": []}
+    item = _input()
+    fields = item["descriptor"]
+    model = fields["effective_launch_parameters"]["served_model_name"]
+    image = item["expected_image_id"] = "sha256:" + "e" * 64
+    workload = item["placement"]["container_name"]
+    pins = dict(instance_id="a" * 64, session_id="c" * 64, bundle_id="d" * 64, expected_launch="f" * 64)
+
+    @contextmanager
+    def server(label, port=0):
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                if label == "agent":
+                    body = json.dumps(read(agent, self.path)).encode()
+                else:
+                    events.append(self.path)
+                    requests[label].append(self.path)
+                    body = json.dumps(dict(version=fields["runtime_version"], data=[dict(id=model)],
+                                           model=model, id="test", created=1, object="chat.completion",
+                                           usage=dict(prompt_tokens=5, completion_tokens=1, total_tokens=6),
+                                           choices=[dict(index=0, message=dict(role="assistant", content="ok"),
+                                                         finish_reason="stop")])).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.do_GET()
+
+        with ThreadingHTTPServer(("127.0.0.1", port), Handler) as http:
+            thread = Thread(target=http.serve_forever, args=(0.01,))
+            thread.start()
+            try:
+                yield http.server_port
+            finally:
+                http.shutdown()
+                thread.join()
+
+    with ExitStack() as stack:
+        original = ExitStack()
+        stack.callback(original.close)
+        port = item["placement"]["port"] = original.enter_context(server("A"))
+        endpoint = f"http://127.0.0.1:{port}/v1"
+        agent = f"http://127.0.0.1:{stack.enter_context(server('agent'))}"
+        row = candidates._candidate(json.dumps(item).encode())[0]
+        profile = row["runtime_profile_id"]
+        revision = row["profile_revision"]
+        path = tmp_path / "trial.json"
+        path.write_text(json.dumps(dict(candidate=item, **pins)))
+        ready = subject_file(tmp_path, subject=dict(fields, container_identity=image),
+                             readiness_evidence=["ready", "profile_revision:" + revision],
+                             frozen_confirmation=False, calibration_completed=True, calibration_evidence=["cal"])
+        device = dict(client_id=item["placement"]["client_id"], device_id=fields["hardware_provenance"]["device_id"])
+        start = dict(namespace="trial", profile_id=profile, profile_revision=revision, **device,
+                     candidate_session_id=pins["session_id"], candidate_bundle_id=pins["bundle_id"],
+                     expected_launch=pins["expected_launch"])
+        detail = dict(start=start, device=fields["device"], runtime=fields["runtime"],
+                      runtime_version=fields["runtime_version"], port=port, model=model,
+                      container=workload, instance_id=pins["instance_id"])
+        live = dict(namespace="trial", container_name=workload, profile_id=profile,
+                    **{k: pins[k] for k in ("session_id", "bundle_id", "instance_id")})
+        state = dict(version=2, occupancy="TRIAL", live_complete=True, ollama="ABSENT", live=[live],
+                     operations=dict(trial=["trial.describe"], workload=["workload.observe"]),
+                     trial=dict(state="ASSIGNED", profile_id=profile, profile_revision=revision,
+                                session_id=pins["session_id"], bundle_id=pins["bundle_id"],
+                                expected_launch=pins["expected_launch"]))
+        boundary = ["/info", "/runtime/v2/state", "/runtime/v2/trial", f"/runtime/workload/{workload}/observation"]
+
+        def local_probe(url, **kwargs):
+            if url != subject_probe.version_url(endpoint):
+                raise OSError("offline")
+            return read_json_url(url, **kwargs)
+
+        monkeypatch.setattr(subject_probe, "_get_json", local_probe)
+
+        def read(base, route):
+            assert base == agent
+            events.append(route)
+            if route == "/info":
+                return device if case != "wrong-device" else dict(device, device_id="other")
+            if route == "/runtime/v2/state":
+                return state
+            if route == "/runtime/v2/trial":
+                return detail
+            assert route == f"/runtime/workload/{workload}/observation"
+            if case == "lost-final" and "measured" in events:
+                return dict(workload_name=workload, presence="INDETERMINATE")
+            return dict(workload_name=workload, presence="ALIVE", instance_id=live["instance_id"],
+                        artifact_id=image, observed_at=datetime.now(UTC).isoformat())
+
+        clock = Clock()
+        measured = []
+
+        class Measure(Engine):
+            def execute(self, **kwargs):
+                if not self.calls and case == "replacement":
+                    original.close()
+                    stack.enter_context(server("B", port))
+                    live["instance_id"] = detail["instance_id"] = "b" * 64
+                p1 = kwargs["task"].assets.get("check") == "P1"
+                if (case == "normal" and not self.calls) or (case == "calibration" and p1):
+                    result = MethodExecutionEngine().execute(
+                        subject=kwargs["subject"], task=kwargs["task"], target=kwargs["target"],
+                        evidence_dir=tmp_path / "worker", deadline=ExecutionDeadline(time.monotonic() + 90))
+                    measured.append(result)
+                elif not self.calls:
+                    inspect_adapter._live_model_inventory(kwargs["target"])
+                scored = super().execute(**kwargs)
+                events.append("measured")
+                return scored
+
+        engine = Measure(clock, {runner.pretest_tasks()[0].task_id: (1, "fail")} if case == "failed" else {})
+        monkeypatch.setattr(cli, "run_method_v2", lambda **kw: runner.run_method_v2(**kw, engine=engine, clock=clock))
+        scope = tmp_path / "scope"
+        args = ["--db", str(store)]
+        extra = ["--runner-mode", "CALIBRATION", "--stages", "pretest"] if case == "calibration" else ["--no-judge"]
+        code = cli.main([*args, "qualify", "--subject", str(ready), "--trial", str(path), "--endpoint", endpoint,
+                         "--agent-url", agent, "--workload", workload, "--scope", str(scope), "--intent", "NEW",
+                         "--no-prompt", *extra])
+        publish_args = [*args, "publish", "--scope", str(scope)]
+        if case == "wrong-device":
+            assert code == cli.EXIT_RUN_FAILED and events == ["/info"] and not engine.calls
+            return
+        assert events[:5] == [*boundary, "/version"]
+        assert events.count("measured") == len(engine.calls) > 1
+        last = len(events) - 1 - events[::-1].index("measured")
+        assert not set(boundary).intersection(events[4:last])
+        if case == "replacement":
+            assert requests == {"A": ["/version"], "B": ["/v1/models"]}
+            assert events[last + 1:] == boundary[:2]  # changed ID already in state
+        else:
+            assert events[last + 1:] == boundary
+            assert not requests["B"]
+        if case in {"replacement", "lost-final"}:
+            assert code == cli.EXIT_RUN_FAILED and not (scope / runner.SUMMARY_NAME).exists()
+            assert (scope / runner.SNAPSHOT_NAME).exists() and list(scope.rglob("result.json"))
+            events.clear()
+            assert cli.main(publish_args) == cli.EXIT_REFUSED and not events
+            assert not db.read_run(store, (scope / ".method-v2-run").read_text())
+            return
+        assert code == cli.EXIT_OK
+        if case == "calibration":
+            assert measured[0].observation["semantic_evidence"]["pretest"]["facts"]["bound_model"] == model
+            assert requests["A"] == ["/version", "/v1/models", "/version", "/v1/models"]
+        if case == "normal":
+            assert runner.diagnostic_outcome(measured[0]) == "COMPLETE", measured[0].observation
+            assert "/v1/chat/completions" in requests["A"]
+        events.clear()
+        later = tmp_path / "later.db"
+        db.migrate(later)
+        assert cli.main(["--db", str(later), *publish_args[2:]]) == cli.EXIT_OK and not events
+        snapshot = scope / runner.SNAPSHOT_NAME
+        data = json.loads(snapshot.read_bytes())
+        del data["trial"]["post"]
+        snapshot.write_text(json.dumps(data))
+        assert cli.main(publish_args) == cli.EXIT_REFUSED and not events
+
+        def projection():
+            listing, _ = candidates._validated({path: json.dumps(item).encode()})
+            candidates._outcomes(store, listing)
+            return listing[profile][0]
+
+        assert projection()["status"] == {"calibration": "unqualified", "normal": "qualified", "failed": "failed"}[case]
+        if case == "normal":
+            for key in ("hardware_provenance", "sampling_parameters"):
+                before = fields[key]
+                fields[key] = before | ({"device_id": "other"} if key == "hardware_provenance" else {"temperature": 0.7})
+                stale = projection()
+                assert stale["status"] == "unqualified" and stale["profile_revision"] == revision
+                fields[key] = before
+            item["placement"]["port"] = port - 1
+            assert projection()["status"] == "unqualified"

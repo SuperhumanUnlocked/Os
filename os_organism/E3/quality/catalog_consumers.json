@@ -85,6 +85,7 @@
     "os_organism/E3/assessment/retention.py",
     "os_organism/E3/assessment/scoring.py",
     "os_organism/E3/assessment/subject_probe.py",
+    "os_organism/E3/assessment/trial.py",
     "os_organism/E3/comms_harness/diff.py",
     "os_organism/E3/comms_harness/measure.py",
     "os_organism/E3/comms_harness/run_battery.py",
@@ -249,7 +250,8 @@
     "os_organism/E3/assessment/records.py",
     "os_organism/E3/assessment/retention.py",
     "os_organism/E3/assessment/scoring.py",
-    "os_organism/E3/assessment/subject_probe.py"
+    "os_organism/E3/assessment/subject_probe.py",
+    "os_organism/E3/assessment/trial.py"
    ],
    "providers": [
     "os_organism/E3/assessment/instruments/coding/cases/code-api-add-months/repository/tests/checks.py",
@@ -401,11 +403,13 @@
   "os_organism/E3/assessment/candidates.py": {
    "production": [
     "os_organism/E3/assessment/_trial_input.py",
-    "os_organism/E3/assessment/assessment_db_cli.py"
+    "os_organism/E3/assessment/assessment_db_cli.py",
+    "os_organism/E3/assessment/trial.py"
    ],
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_candidates.py",
+    "os_organism/E3/assessment/tests/test_qualify.py",
     "os_organism/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -477,7 +481,8 @@
     "os_organism/E3/assessment/provenance_snapshot.py",
     "os_organism/E3/assessment/records.py",
     "os_organism/E3/assessment/scoring.py",
-    "os_organism/E3/assessment/subject_probe.py"
+    "os_organism/E3/assessment/subject_probe.py",
+    "os_organism/E3/assessment/trial.py"
    ],
    "providers": [],
    "tests": [
@@ -558,6 +563,7 @@
     "os_organism/E3/assessment/tests/test_method_v2_runner.py",
     "os_organism/E3/assessment/tests/test_oracle_runtime.py",
     "os_organism/E3/assessment/tests/test_pretest.py",
+    "os_organism/E3/assessment/tests/test_qualify.py",
     "os_organism/E3/assessment/tests/test_reliability.py",
     "os_organism/E3/assessment/tests/test_sandbox_harness.py",
     "os_organism/E3/assessment/tests/test_tool_use.py",
@@ -581,6 +587,7 @@
     "os_organism/E3/assessment/tests/test_method_v2_private.py",
     "os_organism/E3/assessment/tests/test_metrics.py",
     "os_organism/E3/assessment/tests/test_oracle_runtime.py",
+    "os_organism/E3/assessment/tests/test_qualify.py",
     "os_organism/E3/assessment/tests/test_repository.py",
     "os_organism/E3/assessment/tests/test_tool_use.py",
     "os_organism/E3/assessment/tests/test_world_isolation.py"
@@ -2494,7 +2501,8 @@
   "os_organism/E3/assessment/observation.py": {
    "production": [
     "os_organism/E3/assessment/__init__.py",
-    "os_organism/E3/assessment/subject_probe.py"
+    "os_organism/E3/assessment/subject_probe.py",
+    "os_organism/E3/assessment/trial.py"
    ],
    "providers": [],
    "tests": [
@@ -2639,6 +2647,7 @@
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_method_v2_runner.py",
+    "os_organism/E3/assessment/tests/test_qualify.py",
     "os_organism/E3/assessment/tests/test_subject_probe.py",
     "os_organism/E3/assessment/tests/test_world_isolation.py"
    ]
@@ -2694,7 +2703,9 @@
   "os_organism/E3/assessment/tests/test_candidates.py": {
    "production": [],
    "providers": [],
-   "tests": []
+   "tests": [
+    "os_organism/E3/assessment/tests/test_qualify.py"
+   ]
   },
   "os_organism/E3/assessment/tests/test_catalog_engine.py": {
    "production": [],
@@ -2955,6 +2966,17 @@
    "production": [],
    "providers": [],
    "tests": []
+  },
+  "os_organism/E3/assessment/trial.py": {
+   "production": [
+    "os_organism/E3/assessment/candidates.py",
+    "os_organism/E3/assessment/method_v2_publish.py",
+    "os_organism/E3/assessment/method_v2_runner.py"
+   ],
+   "providers": [],
+   "tests": [
+    "os_organism/E3/assessment/tests/test_world_isolation.py"
+   ]
   },
   "os_organism/E3/comms_harness/__init__.py": {
    "production": [
@@ -10355,6 +10377,7 @@
     "os_organism/E3/assessment/retention.py",
     "os_organism/E3/assessment/scoring.py",
     "os_organism/E3/assessment/subject_probe.py",
+    "os_organism/E3/assessment/trial.py",
     "os_organism/E3/comms_harness/capture.py",
     "os_organism/E3/comms_harness/diff.py",
     "os_organism/E3/comms_harness/measure.py",
@@ -12555,6 +12578,7 @@
     "os_organism/E3/assessment/tests/test_subject_probe.py",
     "os_organism/E3/assessment/tests/test_tool_use.py",
     "os_organism/E3/assessment/tests/test_world_isolation.py",
+    "os_organism/E3/assessment/trial.py",
     "os_organism/EC/__init__.py",
     "os_organism/EC/bootstrap/__init__.py",
     "os_organism/EC/bootstrap/__main__.py",

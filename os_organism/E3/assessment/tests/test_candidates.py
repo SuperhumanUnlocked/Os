@@ -113,7 +113,7 @@ def test_input_escape_and_source_refusal(local, tmp_path, monkeypatch):
     assert output.read_bytes() == before
 
 
-def test_observed_outcomes_only(local):
+def test_reference_without_execution_proof_never_projects(local):
     folder, output = local
     path = folder / "one.json"
     item = _input()
@@ -123,9 +123,9 @@ def test_observed_outcomes_only(local):
     store = cli.canonical_db_path()
     db.migrate(store)
 
-    def record(index, image, **changes):
+    def record(index, **changes):
         facts = {key: {"value": value, "declared": value, "source": "fixture"}
-                 for key, value in (("container_image_id", image), ("runtime_version", subject.runtime_version))}
+                 for key, value in (("container_image_id", subject.container_identity), ("runtime_version", subject.runtime_version))}
         snapshot = provenance_snapshot.capture_instrument_snapshot(
             observed_subject_facts=facts, conditions={"runner_mode": "NORMAL", "readiness_evidence": [reference],
                                                      "calibration_completed": False, "calibration_evidence": [],
@@ -139,22 +139,10 @@ def test_observed_outcomes_only(local):
         return _read(output)["candidates"][0]
 
     reference = "profile_revision:" + refresh()["profile_revision"]
-    record(1, subject.container_identity)
-    exact = refresh()
-    assert exact["status"] == "qualified"
-    for key in ("hardware_provenance", "sampling_parameters"):
-        before = fields[key]
-        fields[key] = before | ({"device_id": "other"} if key == "hardware_provenance" else {"temperature": 0.7})
-        stale = refresh()
-        assert stale["status"] == "unqualified" and stale["profile_revision"] == exact["profile_revision"]
-        fields[key] = before
-    item["placement"]["port"] += 1
+    record(1)
     assert refresh()["status"] == "unqualified"
-    item["placement"]["port"] -= 1
-    record(2, "different")
+    record(2, role_qualification="NOT_QUALIFIED")
     assert refresh()["status"] == "unqualified"
-    record(3, subject.container_identity, role_qualification="NOT_QUALIFIED")
-    assert refresh()["status"] == "failed"
 
 
 def test_display_failure_does_not_lose_run(local, tmp_path):
