@@ -44,14 +44,17 @@ import os
 import platform
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .adapters import BUNDLED_KIND
+from .adapters import BUNDLED_KIND, CARGO_WORLD_CLASS
+from .cargo_world import CargoOrigin, CargoWorldError
+from .cargo_world import observe as observe_cargo_world
 from .constraints import cited_path, evaluate_declared, resolve_all
 from .consumers import scan as scan_consumers
+from .declarations import enumerate_declarations
 from .manifest import Manifest, load_manifest
 from .probes import (
     CONSUMER_PATH,
@@ -66,12 +69,20 @@ from .probes import (
     resolve_tokens,
     run_argv_bytes,
 )
+from .runtimes import observe_governed_runtimes, read_identity
 from .worlds import (
     ORIGIN_DEV_CHECKOUT,
     ORIGIN_RELEASE,
     RELEASE_MANIFEST_NAME,
+    UNKNOWN,
+    UV_WORLD_CLASS,
+    UvWorldObserver,
+    WorldState,
     classify_origin,
+    installed_distributions,
     observed_package,
+    read_uv_lock_summary,
+    site_packages,
 )
 
 SCHEMA_VERSION = 1
@@ -660,11 +671,567 @@ def rust_subjects(result: OwnerResult) -> list[dict[str, Any]]:
 
 
 # ==========================================================================
+# dependency environments (AP-1b): the five Product worlds
+# ==========================================================================
+
+#: The local Device Agents world is this host's copy; the deployed Device is
+#: BL-133's and is never inferred from it.
+_LOCAL_ONLY = {"device-agents": "this host's world only; the deployed Device is not observed here (BL-133)"}
+CARGO_INSTALLATION_NOTE = (
+    "a Cargo.lock records resolved crates only: the tools it builds are the cargo-tool rows and compiled "
+    "artifacts are not observed, so no installation is inferred from the lock"
+)
+
+
+def _world_checks_gaps(subject_id: str, state: WorldState, scope: str, gaps: list[Gap]) -> None:
+    for check in state.checks:
+        if check.verdict == UNKNOWN:
+            gaps.append(Gap("world-check-unobserved", f"{check.check}: {check.detail}", subject_id, scope))
+
+
+def uv_world_facts(world_root: Path, state: WorldState, runtime: dict[str, Any] | None) -> dict[str, Any]:
+    """Declaration, lock and installation of one uv world, from the shared readers.
+
+    Used for the Product worlds here and, unchanged, for the DevInfra checkout
+    capture, so both environments are attributed by one reader set.
+    """
+    declarations = enumerate_declarations(world_root)
+    lock = read_uv_lock_summary(world_root)
+    lock["currency"] = state.lock_currency.to_dict()
+    packages_dir = site_packages(world_root / ".venv")
+    installed = installed_distributions(packages_dir) if packages_dir is not None else None
+    if state.venv_python is None:
+        status = "absent"
+    elif state.environment.verdict == UNKNOWN:
+        status = "failed"
+    else:
+        status = "present"
+    return {
+        "declaration": {
+            "source": str(world_root / "pyproject.toml"),
+            "groups": sorted({d.group for d in declarations if d.group}),
+            "entries": [asdict(d) for d in declarations],
+        },
+        "lock": lock,
+        "installation": {
+            "status": status,
+            "venv_python": state.venv_python,
+            "origin": state.environment_origin,
+            "environment": state.environment.to_dict(),
+            "interpreter": state.interpreter_conformity.to_dict(),
+            "runtime": runtime,
+            "packages": installed,
+            "observed_at": _now(),
+        },
+    }
+
+
+def uv_world_subject(
+    row: dict[str, Any], world_root: Path, observer: Any, runtime: dict[str, Any] | None, gaps: list[Gap]
+) -> dict[str, Any]:
+    world_id = row.get("world_id") or row["id"]
+    subject_id = f"world:{world_id}"
+    entry: dict[str, Any] = {
+        "id": subject_id,
+        "kind": "uv-world",
+        "row_id": row["id"],
+        "environment": f"product:{world_id}",
+        "applicability": _LOCAL_ONLY.get(world_id, "applicable"),
+        "consumer": {"world_id": world_id, "world_root": str(world_root)},
+        "evidence": {"manifest": f"dependency_manifest.yaml#{row['id']}", "world_root": str(world_root)},
+        "declaration": None,
+        "lock": None,
+        "installation": {"status": "absent", "observed_at": _now()},
+        "update": None,
+        "provenance": {
+            "declaration": "declarations.enumerate_declarations on this run",
+            "lock": "uv.lock read on this run; currency by worlds.check_lock_currency (uv export --locked)",
+            "installation": "worlds.UvWorldObserver.observe (uv tree --frozen projection, site-packages metadata) "
+                            "and runtimes.observe_governed_runtimes",
+        },
+    }
+    state = observer.observe(world_id, world_root)
+    if not state.world_root_exists:
+        entry["applicability"] = "absent-in-observed-root"
+        entry["installation"]["reason"] = f"project root does not exist: {world_root}"
+        return entry
+    entry.update(uv_world_facts(world_root, state, runtime))
+    lock = entry["lock"]
+    if lock["error"] is not None or not lock["present"]:
+        gaps.append(Gap("world-lock-unreadable", lock["error"] or f"no uv.lock under {world_root}", subject_id,
+                        entry["environment"]))
+    if state.venv_python is not None:
+        _world_checks_gaps(subject_id, state, entry["environment"], gaps)
+    return entry
+
+
+def cargo_world_subject(row: dict[str, Any], world_root: Path, root: Path, gaps: list[Gap]) -> dict[str, Any]:
+    subject_id = f"world:{row['id']}"
+    entry: dict[str, Any] = {
+        "id": subject_id,
+        "kind": "cargo-world",
+        "row_id": row["id"],
+        "environment": f"product:{row['id']}",
+        "applicability": "applicable",
+        "consumer": {"world_root": str(world_root)},
+        "evidence": {"manifest": f"dependency_manifest.yaml#{row['id']}", "world_root": str(world_root)},
+        "declaration": None,
+        "lock": None,
+        "installation": {"status": "not-observed", "reason": CARGO_INSTALLATION_NOTE, "observed_at": _now()},
+        "update": None,
+        "provenance": {"declaration": "cargo_world.observe on this run", "lock": "cargo_world.observe on this run"},
+    }
+    if not world_root.is_dir():
+        # An absent project is a stated result, never an empty world.
+        entry["applicability"] = "absent-in-observed-root"
+        entry["installation"] = {"status": "absent", "reason": f"project directory does not exist: {world_root}",
+                                 "observed_at": _now()}
+        return entry
+    root_origin = classify_origin(root, root)
+    try:
+        state = observe_cargo_world(world_root, CargoOrigin(root_origin.kind,
+                                                            {"reason": root_origin.reason, **root_origin.evidence}))
+    except CargoWorldError as exc:
+        # A malformed project is a gap naming the file; it is not absent.
+        entry["installation"] = {"status": "failed", "fault": {"file": exc.file, "reason": exc.reason},
+                                 "observed_at": _now()}
+        gaps.append(Gap("world-unreadable", str(exc), subject_id, entry["environment"]))
+        return entry
+    data = state.to_dict()
+    entry["declaration"] = {"source": str(world_root / "Cargo.toml"), "manifest_sha256": data["manifest_sha256"],
+                            "package_name": data["package_name"], "toolchain": data["toolchain"],
+                            "direct": data["direct"]}
+    entry["lock"] = {"path": str(world_root / "Cargo.lock"), **data["lock"], "package_count": len(data["locked"]),
+                     "packages": data["locked"]}
+    return entry
+
+
+def environment_subjects(
+    manifest: Manifest, roots: dict[str, str], root: Path, observer: Any, identity_reader: Any, gaps: list[Gap]
+) -> list[dict[str, Any]]:
+    """One subject per Product world row, each attributed to its own root."""
+    runtimes = {r["row_id"]: r for r in observe_governed_runtimes(manifest.rows, roots, root, identity_reader)}
+    out: list[dict[str, Any]] = []
+    for row in manifest.rows:
+        if row["class"] not in (UV_WORLD_CLASS, CARGO_WORLD_CLASS):
+            continue
+        location = resolve_tokens(row.get("install_location"), roots)
+        if not location or "%" in location:
+            subject_id = f"world:{row.get('world_id') or row['id']}"
+            out.append({"id": subject_id, "kind": row["class"], "row_id": row["id"], "environment": None,
+                        "applicability": "unbound", "consumer": None, "evidence": {}, "declaration": None,
+                        "lock": None, "installation": {"status": "not-observed", "observed_at": _now()},
+                        "update": None, "provenance": {}})
+            gaps.append(Gap("world-root-unbound", f"install_location not expanded on this run: {location}",
+                            subject_id, "repository"))
+            continue
+        if row["class"] == UV_WORLD_CLASS:
+            out.append(uv_world_subject(row, Path(location), observer, runtimes.get(row["id"]), gaps))
+        else:
+            out.append(cargo_world_subject(row, Path(location), root, gaps))
+    return out
+
+
+# ==========================================================================
+# owner evidence of the other environments: DevInfra checkout and export,
+# Assessment Oracle (AP-1b E1, F207-07/08)
+# ==========================================================================
+
+DEVINFRA_CHECKOUT_OWNER = "devinfra-checkout"
+DEVINFRA_EXPORT_OWNER = "devinfra-export"
+#: E3/assessment/dependency_evidence.py OWNER, restated: Epoptis imports no E³ code.
+ASSESSMENT_ORACLE_OWNER = "assessment-oracle"
+#: F207-08: every asset of the bound tools/bin/manifest.toml is an activation
+#: prerequisite (revisions._activate verifies them all).
+EXPECTED_DEVINFRA_ASSETS = ("gitleaks", "osv-scanner", "lychee", "scc", "posix_sh")
+DEVINFRA_LAYOUTS = ("os_devinfra", "gepetto_devinfra")
+_VERIFIED = "VERIFIED"
+_EXPORT_ACTIONS = ("resolve", "status", "resolve")
+_CHECKOUT_KEYS = frozenset({"schema_version", "root", "revision", "origin", "world", "facts"})
+_EXPORT_KEYS = frozenset({"schema_version", "product_root", "pythonpath", "executing_export", "layouts_found",
+                          "verifier", "interpreter", "run_requested", "resolutions", "asset_manifest"})
+_ORACLE_KEYS = frozenset({"schema_version", "owner", "binding", "observed_at", "applicability", "environment",
+                          "guest", "items", "failures"})
+_ORACLE_BINDING_KEYS = frozenset({"profile", "runtime", "sources", "expected"})
+
+
+def _resolved(value: Any) -> Path | None:
+    if not isinstance(value, (str, Path)) or not str(value):
+        return None
+    try:
+        return Path(value).resolve()
+    except (OSError, ValueError):
+        return None
+
+
+def _same_resolved(left: Any, right: Any) -> bool:
+    a, b = _resolved(left), _resolved(right)
+    return a is not None and b is not None and os.path.normcase(str(a)) == os.path.normcase(str(b))
+
+
+def _payload_json(evidence: Evidence, keys: frozenset[str]) -> tuple[dict[str, Any] | None, str | None]:
+    try:
+        data = json.loads(evidence.payload)
+    except ValueError as exc:
+        return None, f"payload is not JSON ({exc})"
+    if not isinstance(data, dict) or set(data) != keys:
+        found = sorted(data) if isinstance(data, dict) else type(data).__name__
+        return None, f"payload keys {found} are not exactly {sorted(keys)}"
+    if data.get("schema_version") != 1:
+        return None, f"payload schema_version {data.get('schema_version')!r} is not supported"
+    return data, None
+
+
+def normalize_devinfra_checkout(evidence: Evidence, gaps: list[Gap]) -> tuple[OwnerResult, list[dict[str, Any]]]:
+    """The DevInfra checkout's own uv world, attributed to its own revision (F207-08)."""
+    result = OwnerResult(DEVINFRA_CHECKOUT_OWNER, dict(evidence.binding), evidence.captured_at, "captured")
+    data, problem = _payload_json(evidence, _CHECKOUT_KEYS)
+    if data is None:
+        result.failures.append(str(problem))
+        return result, []
+    if not _same_path(data["root"], evidence.binding["repo_root"]) or data["revision"] != evidence.binding["revision"]:
+        result.failures.append(f"binding changed: the payload observed {data['root']} at {data['revision']}, "
+                               f"the envelope binds {evidence.binding}")
+    world, facts = data["world"], data["facts"]
+    if not isinstance(world, dict) or not isinstance(facts, dict) or not _same_path(world.get("world_root"),
+                                                                                   data["root"]):
+        result.failures.append("the world observed is not the checkout's own root")
+    if result.failures:
+        return result, []
+    subject_id = f"{DEVINFRA_CHECKOUT_OWNER}:world"
+    environment = f"devinfra-checkout@{data['revision']}"
+    installation = dict(facts.get("installation") or {})
+    for check in ("lock_currency", "environment", "interpreter_conformity"):
+        entry = world.get(check) or {}
+        if installation.get("venv_python") and entry.get("verdict") == UNKNOWN:
+            gaps.append(Gap("world-check-unobserved", f"{entry.get('check')}: {entry.get('detail')}", subject_id,
+                            environment))
+    if installation.get("status") == "failed" and not any(g.subject == subject_id for g in gaps):
+        gaps.append(Gap("world-check-unobserved", "environment check failed", subject_id, environment))
+    subject = {
+        "id": subject_id,
+        "kind": "uv-world",
+        "environment": environment,
+        "applicability": "development scope: the DevInfra checkout's own venv (self-tests, diagnostics); "
+                         "not the bound export",
+        "consumer": {"root": data["root"], "revision": data["revision"], "origin": data["origin"]},
+        "evidence": {"owner": DEVINFRA_CHECKOUT_OWNER, "payload_sha256": evidence.digest},
+        "declaration": facts.get("declaration"),
+        "lock": facts.get("lock"),
+        "installation": installation,
+        "update": None,
+        "provenance": {"all": f"{DEVINFRA_CHECKOUT_OWNER} capture {evidence.captured_at} (historical)"},
+    }
+    result.items = [{"item": "world"}]
+    return result, [subject]
+
+
+def _parse_resolution(entry: Any, action: str, verifier: str, product_root: str, run_requested: bool,
+                      failures: list[str]) -> dict[str, Any] | None:
+    if not isinstance(entry, dict) or set(entry) != {"action", "argv", "rc", "stdout", "stderr"}:
+        failures.append(f"{action}: resolution record malformed")
+        return None
+    argv = entry["argv"]
+    if entry["action"] != action or not isinstance(argv, list) or len(argv) < 6:
+        failures.append(f"{action}: unexpected record {entry.get('action')!r}")
+        return None
+    expected_tail = [action, "--repo-root"]
+    if (argv[1:3] != ["-I", "-B"] or not _same_resolved(argv[3], verifier) or argv[4:6] != expected_tail
+            or not _same_resolved(argv[6] if len(argv) > 6 else None, product_root)):
+        failures.append(f"{action}: not `python -I -B <verifier> {action} --repo-root <product root>`: {argv}")
+        return None
+    extra = argv[7:]
+    wanted = ["--require-run"] if run_requested and action == "resolve" else []
+    if extra != wanted:
+        failures.append(f"{action}: arguments {extra} where {wanted} was required")
+        return None
+    if entry["rc"] != 0:
+        failures.append(f"{action} exited {entry['rc']}: {str(entry['stderr']).strip()[:200]}")
+        return None
+    try:
+        value = json.loads(entry["stdout"])
+    except (TypeError, ValueError):
+        failures.append(f"{action}: answer is not JSON")
+        return None
+    if not isinstance(value, dict):
+        failures.append(f"{action}: answer is not an object")
+        return None
+    return value
+
+
+def _asset_manifest(data: dict[str, Any], export: Path | None, failures: list[str]) -> list[dict[str, Any]]:
+    manifest = data["asset_manifest"]
+    if not isinstance(manifest, dict) or set(manifest) != {"path", "sha256", "text"}:
+        failures.append("asset manifest record malformed")
+        return []
+    text = manifest["text"]
+    if not isinstance(text, str) or _sha256(text.encode("utf-8")) != manifest["sha256"]:
+        failures.append("asset manifest digest does not match its text")
+        return []
+    if export is None or not _same_resolved(manifest["path"], str(export / "tools" / "bin" / "manifest.toml")):
+        failures.append(f"asset manifest {manifest['path']} is not the executing export's tools/bin/manifest.toml")
+        return []
+    try:
+        entries = tomllib.loads(text)["binary"]
+        assets = [{"name": e["name"], "version": e.get("version"), "exe": e["exe"],
+                   "sha256": e["sha256"]} for e in entries]
+    except (tomllib.TOMLDecodeError, KeyError, TypeError) as exc:
+        failures.append(f"asset manifest unreadable: {type(exc).__name__}: {exc}")
+        return []
+    names = [a["name"] for a in assets]
+    if len(set(names)) != len(names):
+        failures.append(f"asset manifest names an asset twice: {names}")
+        return []
+    return assets
+
+
+def normalize_devinfra_export(
+    evidence: Evidence, root: Path, gaps: list[Gap]
+) -> tuple[OwnerResult, list[dict[str, Any]]]:
+    """The E1 route: the executing export, both resolutions and status, held against each other.
+
+    A malformed capture is rejected whole. A well-formed one whose identities
+    disagree, or whose export or asset store is not VERIFIED, keeps every
+    identity it names and leaves each asset unverified: a failed group check
+    confirms no member. Verified means group verification of the whole asset
+    set by ``status`` (``resolve_binaries``), never a per-asset execution.
+    """
+    result = OwnerResult(DEVINFRA_EXPORT_OWNER, dict(evidence.binding), evidence.captured_at, "captured")
+    failures = result.failures
+    data, problem = _payload_json(evidence, _EXPORT_KEYS)
+    if data is None:
+        failures.append(str(problem))
+        return result, []
+    product_root = data["product_root"]
+    if not _same_resolved(product_root, root):
+        failures.append(f"the capture ran for {product_root}, not the observed root {root}")
+    pythonpath = data["pythonpath"]
+    export = _resolved(data["executing_export"])
+    if (not isinstance(pythonpath, list) or len(pythonpath) < 2 or not _same_resolved(pythonpath[0], root)
+            or not _same_resolved(pythonpath[1], data["executing_export"])):
+        failures.append(f"PYTHONPATH {pythonpath} is not the product root followed by the executing export")
+    layouts = data["layouts_found"]
+    if not isinstance(layouts, list) or len(layouts) != 1 or layouts[0] not in DEVINFRA_LAYOUTS:
+        failures.append(f"package layout {layouts} is not exactly one of {list(DEVINFRA_LAYOUTS)}")
+    elif export is None or not _same_resolved(data["verifier"], str(export / layouts[0] / "revisions.py")):
+        failures.append(f"verifier {data['verifier']} is not the export's {layouts[0]}/revisions.py")
+    resolutions = data["resolutions"]
+    if failures or not isinstance(resolutions, list) or len(resolutions) != len(_EXPORT_ACTIONS):
+        if not failures:
+            failures.append(f"expected the {list(_EXPORT_ACTIONS)} records")
+        return result, []
+    answers = [_parse_resolution(entry, action, data["verifier"], product_root, bool(data["run_requested"]),
+                                 failures)
+               for entry, action in zip(resolutions, _EXPORT_ACTIONS, strict=True)]
+    assets = _asset_manifest(data, export, failures)
+    if failures:
+        return result, []
+    first, status, second = answers
+    assert first is not None and status is not None and second is not None
+
+    divergence: list[str] = []
+    if first != second:
+        divergence.append("the two resolutions differ")
+    for label, answer in (("first", first), ("second", second)):
+        binding = answer.get("binding") or {}
+        if not _same_resolved(answer.get("export"), data["executing_export"]):
+            divergence.append(f"{label} resolve selected {answer.get('export')}, the executing export is "
+                              f"{data['executing_export']}")
+        if not _same_resolved(binding.get("source_root"), status.get("source_root")):
+            divergence.append(f"{label} resolve source {binding.get('source_root')} differs from the activation's "
+                              f"{status.get('source_root')}")
+        if binding.get("revision") != status.get("activated_revision"):
+            divergence.append(f"{label} resolve revision {binding.get('revision')} differs from the activated "
+                              f"{status.get('activated_revision')}")
+        if binding.get("export_identity") != status.get("export_identity"):
+            divergence.append(f"{label} resolve export identity differs from the verified activation's")
+        if answer.get("binaries") != {}:
+            divergence.append(f"{label} resolve resolved binaries {answer.get('binaries')}; none were asked for")
+    for state in ("export_state", "binary_store_state"):
+        if status.get(state) != _VERIFIED:
+            divergence.append(f"status {state} is {status.get(state)!r}: {status.get('reason')}")
+    verified = not divergence
+    identities = {"executing_export": data["executing_export"], "layout": layouts[0], "resolve": first,
+                  "status": status, "second_resolve": second if second != first else "identical to resolve"}
+    environment = f"devinfra-export@{status.get('activated_revision')}"
+    subjects: list[dict[str, Any]] = [{
+        "id": DEVINFRA_EXPORT_OWNER,
+        "kind": "devinfra-export",
+        "environment": environment,
+        "applicability": "development scope: the verified selected export lane tooling executes",
+        "consumer": {"launcher": "tools/lane-exec.ps1", "product_root": product_root},
+        "evidence": {"owner": DEVINFRA_EXPORT_OWNER, "payload_sha256": evidence.digest},
+        "declaration": None,
+        "lock": None,
+        "installation": {"status": "present" if verified else "failed", "verified": verified,
+                         "identities": identities, "divergence": divergence, "observed_at": evidence.captured_at},
+        "update": None,
+        "provenance": {"installation": f"revisions.py resolve/status/resolve via lane-exec -Gate NoTest, "
+                                       f"{evidence.captured_at} (historical)"},
+    }]
+    if divergence:
+        gaps.append(Gap("devinfra-export-divergent", "; ".join(divergence), DEVINFRA_EXPORT_OWNER, environment))
+    declared = {a["name"] for a in assets}
+    for asset in assets:
+        subject_id = f"devinfra-asset:{asset['name']}"
+        subjects.append({
+            "id": subject_id,
+            "kind": "devinfra-asset",
+            "environment": environment,
+            "applicability": "activation prerequisite of the bound export (F207-08)",
+            "consumer": {"manifest": "tools/bin/manifest.toml", "export": data["executing_export"]},
+            "evidence": {"owner": DEVINFRA_EXPORT_OWNER, "manifest_sha256": data["asset_manifest"]["sha256"]},
+            "declaration": {"version": asset["version"], "exe": asset["exe"], "asset_sha256": asset["sha256"]},
+            "lock": None,
+            "installation": {"status": "present" if verified else "not-observed",
+                             "verification": "group: status verified the whole asset set (resolve_binaries)"
+                             if verified else "unverified: the group check did not verify",
+                             "observed_at": evidence.captured_at},
+            "update": None,
+            "provenance": {"installation": f"{DEVINFRA_EXPORT_OWNER} status binary_store_state"},
+        })
+        if not verified:
+            gaps.append(Gap("asset-unverified", "the export's asset set was not verified as a group", subject_id,
+                            environment))
+    for name in EXPECTED_DEVINFRA_ASSETS:
+        if name not in declared:
+            subject_id = f"devinfra-asset:{name}"
+            subjects.append({
+                "id": subject_id, "kind": "devinfra-asset", "environment": environment,
+                "applicability": "expected activation prerequisite (F207-08)", "consumer": None,
+                "evidence": {"owner": DEVINFRA_EXPORT_OWNER}, "declaration": None, "lock": None,
+                "installation": {"status": "absent", "observed_at": evidence.captured_at},
+                "update": None, "provenance": {},
+            })
+            gaps.append(Gap("asset-undeclared", f"the bound tools/bin/manifest.toml declares no {name}", subject_id,
+                            environment))
+    result.items = [{"item": a["name"]} for a in assets]
+    return result, subjects
+
+
+def _canonical(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def normalize_oracle(evidence: Evidence, gaps: list[Gap]) -> tuple[OwnerResult, list[dict[str, Any]]]:
+    """The Assessment Oracle's guest interpreter and distributions (F207-07)."""
+    result = OwnerResult(ASSESSMENT_ORACLE_OWNER, dict(evidence.binding), evidence.captured_at, "captured")
+    data, problem = _payload_json(evidence, _ORACLE_KEYS)
+    if data is None:
+        result.failures.append(str(problem))
+        return result, []
+    binding = data["binding"]
+    if data["owner"] != ASSESSMENT_ORACLE_OWNER or not isinstance(binding, dict) or set(binding) != _ORACLE_BINDING_KEYS:
+        result.failures.append("not an assessment-oracle answer of schema 1")
+        return result, []
+    if _iso(data["observed_at"]) != _iso(evidence.captured_at):
+        result.failures.append(f"captured_at differs from the answer's own observed_at {data['observed_at']!r}")
+        return result, []
+    items, failures = data["items"], data["failures"]
+    if not isinstance(items, list) or not isinstance(failures, list) or not all(isinstance(f, str) for f in failures):
+        result.failures.append("items or failures malformed")
+        return result, []
+    names = [_canonical(str(i.get("name"))) for i in items if isinstance(i, dict)]
+    if len(names) != len(items) or len(set(names)) != len(names):
+        result.failures.append("a distribution is named twice or malformed: the answer is ambiguous")
+        return result, []
+    result.binding = {**result.binding, "oracle": binding}
+    runtime, expected = binding["runtime"], binding["expected"]
+    environment = f"oracle:{runtime.get('distro')}:{runtime.get('python')}"
+    inapplicable = str(data["applicability"]).startswith("inapplicable")
+    observed = data["environment"]
+    interpreter_id = "oracle:interpreter"
+    python_version = observed.get("python_version") if isinstance(observed, dict) else None
+    status = "not-observed" if inapplicable else ("failed" if failures else "present")
+    subjects: list[dict[str, Any]] = [{
+        "id": interpreter_id,
+        "kind": "oracle-interpreter",
+        "environment": environment,
+        "applicability": data["applicability"] + f" (profile {binding['profile']})",
+        "consumer": {"owner": "E3/assessment/oracle_runtime.py::resolve_oracle_runtime", "sources": binding["sources"]},
+        "evidence": {"owner": ASSESSMENT_ORACLE_OWNER, "payload_sha256": evidence.digest},
+        "declaration": {"expected_python_version": expected.get("python_version"), "source": expected.get("source")},
+        "lock": None,
+        "installation": {"status": status, "identity": observed, "guest": data["guest"],
+                         "comparison_declared": None if python_version is None else
+                         ("conforms" if python_version == expected.get("python_version") else "violates"),
+                         "failures": failures, "observed_at": evidence.captured_at},
+        "update": None,
+        "provenance": {"installation": f"{ASSESSMENT_ORACLE_OWNER} capture {evidence.captured_at} (historical)"},
+    }]
+    for failure in failures:
+        gaps.append(Gap("oracle-unobserved", failure, interpreter_id, environment))
+    for item in items:
+        name = _canonical(str(item["name"]))
+        pinned = expected.get("inspect_ai_version") if name == "inspect-ai" else None
+        subjects.append({
+            "id": f"oracle:dist:{name}",
+            "kind": "oracle-distribution",
+            "environment": environment,
+            "applicability": "applicable",
+            "consumer": {"interpreter": interpreter_id},
+            "evidence": {"owner": ASSESSMENT_ORACLE_OWNER, "payload_sha256": evidence.digest},
+            "declaration": None if pinned is None else {"expected": pinned, "source": expected.get("source")},
+            "lock": None,
+            "installation": {"status": "present", "version": item.get("version"),
+                             "requires_dist": item.get("requires_dist"),
+                             "comparison_declared": None if pinned is None else
+                             ("conforms" if item.get("version") == pinned else "violates"),
+                             "observed_at": evidence.captured_at},
+            "update": None,
+            "provenance": {"installation": "importlib.metadata under the configured guest interpreter"},
+        })
+    result.items = [{"item": n} for n in names]
+    return result, subjects
+
+
+#: Where an owner's evidence is missing, its environment is unobserved, never
+#: assumed: one placeholder subject per owner carries the gap.
+_OWNER_PLACEHOLDERS = {
+    DEVINFRA_CHECKOUT_OWNER: (f"{DEVINFRA_CHECKOUT_OWNER}:world", "uv-world"),
+    DEVINFRA_EXPORT_OWNER: (DEVINFRA_EXPORT_OWNER, "devinfra-export"),
+    ASSESSMENT_ORACLE_OWNER: ("oracle:interpreter", "oracle-interpreter"),
+}
+_DEVINFRA_OWNERS = frozenset({DEVINFRA_CHECKOUT_OWNER, DEVINFRA_EXPORT_OWNER})
+
+
+def _placeholder(owner: str, applicability: str) -> dict[str, Any]:
+    subject_id, kind = _OWNER_PLACEHOLDERS[owner]
+    return {"id": subject_id, "kind": kind, "environment": None, "applicability": applicability,
+            "consumer": None, "evidence": {"owner": owner}, "declaration": None, "lock": None,
+            "installation": {"status": "not-observed", "observed_at": _now()}, "update": None, "provenance": {}}
+
+
+def devinfra_link(subjects: dict[str, dict[str, Any]], gaps: list[Gap]) -> list[dict[str, Any]]:
+    """Checkout and export attributed separately; the link states whether they agree."""
+    checkout = subjects.get(f"{DEVINFRA_CHECKOUT_OWNER}:world")
+    export = subjects.get(DEVINFRA_EXPORT_OWNER)
+    if not checkout or not export or not checkout.get("consumer") or not export["installation"].get("identities"):
+        return []
+    status = export["installation"]["identities"]["status"]
+    source_agrees = _same_resolved(checkout["consumer"]["root"], status.get("source_root"))
+    if not source_agrees:
+        gaps.append(Gap("devinfra-source-mismatch",
+                        f"the checkout {checkout['consumer']['root']} is not the export's source root "
+                        f"{status.get('source_root')}", DEVINFRA_EXPORT_OWNER, "devinfra"))
+    return [{"from": DEVINFRA_EXPORT_OWNER, "to": checkout["id"], "kind": "exported-from-source",
+             "source": "devinfra-export status source_root",
+             "source_root_agrees": source_agrees,
+             "revision_agrees": checkout["consumer"]["revision"] == status.get("activated_revision"),
+             "checkout_revision": checkout["consumer"]["revision"],
+             "export_revision": status.get("activated_revision")}]
+
+
+# ==========================================================================
 # evidence inputs (--evidence FILE)
 # ==========================================================================
 
 _ENVELOPE_KEYS = frozenset({"owner", "binding", "captured_at", "payload_sha256", "payload"})
-_SUPPORTED_OWNERS = {RUST_PROVISION_OWNER: {"exit_code"}, DEPENDENCY_REPORT_OWNER: set()}
+_SUPPORTED_OWNERS = {RUST_PROVISION_OWNER: {"exit_code"}, DEPENDENCY_REPORT_OWNER: set(),
+                     DEVINFRA_CHECKOUT_OWNER: set(), DEVINFRA_EXPORT_OWNER: set(), ASSESSMENT_ORACLE_OWNER: set()}
+#: Owners whose evidence describes another checkout than the observed root.
+#: Their binding names that checkout and its revision, never the observed one.
+_FOREIGN_BINDING_OWNERS = frozenset({DEVINFRA_CHECKOUT_OWNER})
 _REPORT_VERSION = ("BL-121", "AP-4c")
 
 
@@ -716,7 +1283,13 @@ def load_evidence(path: Path, binding: dict[str, Any]) -> tuple[Evidence | None,
     stated = document["binding"]
     if not isinstance(stated, dict) or set(stated) != set(binding):
         return None, f"{path}: binding must name exactly {sorted(binding)}"
-    if not _same_path(stated["repo_root"], binding["repo_root"]) or stated["revision"] != binding["revision"]:
+    if owner in _FOREIGN_BINDING_OWNERS:
+        if (not isinstance(stated["repo_root"], str) or not Path(stated["repo_root"]).is_absolute()
+                or not isinstance(stated["revision"], str) or not _COMMIT.fullmatch(stated["revision"])):
+            return None, f"{path}: binding must name an absolute checkout root and its 40-hex revision"
+        if _same_path(stated["repo_root"], binding["repo_root"]):
+            return None, f"{path}: {owner} evidence names the observed root itself; it attributes another checkout"
+    elif not _same_path(stated["repo_root"], binding["repo_root"]) or stated["revision"] != binding["revision"]:
         return None, f"{path}: binding {stated} is not this scope's {binding}; evidence of another binding is not reused"
     extra = {key: document[key] for key in _SUPPORTED_OWNERS[owner]}
     return Evidence(str(path), owner, stated, document["captured_at"], payload, digest, extra), None
@@ -787,8 +1360,14 @@ def collect_inventory(
     tools_root: Path | None = None,
     instance_root: Path | None = None,
     evidence_files: tuple[Path, ...] = (),
+    world_observer: Any = None,
+    identity_reader: Any = None,
 ) -> tuple[dict[str, Any], int]:
     """Build the snapshot and its exit code (0 complete, 5 partial).
+
+    ``world_observer`` and ``identity_reader`` default to the regular report's
+    (``UvWorldObserver``, ``runtimes.read_identity``); they are injectable so
+    the offline suite spawns neither uv nor an interpreter.
 
     Raises ``ManifestError`` (exit 2) and :class:`InventoryInvariantError`
     (exit 3); both mean no snapshot is emitted.
@@ -807,14 +1386,47 @@ def collect_inventory(
     by_id = {s["id"]: s for s in subjects}
     links = manifest_links(manifest, roots, by_id, gaps)
     subjects.extend(host_consumer_subject(spec, root, package, roots, gaps) for spec in HOST_CONSUMERS)
+    subjects.extend(environment_subjects(
+        manifest, roots, root, world_observer if world_observer is not None else UvWorldObserver(origin_root=root),
+        identity_reader if identity_reader is not None else read_identity, gaps,
+    ))
 
+    sealed = scope["environment"] == ORIGIN_RELEASE
     evidence_entries: list[dict[str, Any]] = []
     captured_rust: OwnerResult | None = None
+    owner_results: dict[str, OwnerResult] = {}
+    owner_subjects: list[dict[str, Any]] = []
     for path in evidence_files:
         evidence, problem = load_evidence(Path(path), binding)
         if evidence is None:
             gaps.append(Gap("evidence-rejected", str(problem), scope="evidence"))
             evidence_entries.append({"path": str(path), "accepted": False, "reason": problem})
+            continue
+        if evidence.owner in _OWNER_PLACEHOLDERS:
+            entry = {"path": evidence.path, "owner": evidence.owner, "binding": evidence.binding,
+                     "captured_at": evidence.captured_at, "payload_sha256": evidence.digest}
+            if sealed and evidence.owner in _DEVINFRA_OWNERS:
+                # A sealed release runs no lane tooling: DevInfra evidence does not apply to it.
+                evidence_entries.append({**entry, "accepted": False, "applicability": "inapplicable",
+                                         "reason": "DevInfra evidence is inapplicable to a sealed-release inventory"})
+                continue
+            if evidence.owner in owner_results:
+                problem = f"{evidence.path}: a second {evidence.owner} envelope; one capture per owner is read"
+                gaps.append(Gap("evidence-rejected", problem, scope="evidence"))
+                evidence_entries.append({**entry, "accepted": False, "reason": problem})
+                continue
+            if evidence.owner == DEVINFRA_CHECKOUT_OWNER:
+                owner_result, produced = normalize_devinfra_checkout(evidence, gaps)
+            elif evidence.owner == DEVINFRA_EXPORT_OWNER:
+                owner_result, produced = normalize_devinfra_export(evidence, root, gaps)
+            else:
+                owner_result, produced = normalize_oracle(evidence, gaps)
+            owner_results[evidence.owner] = owner_result
+            for failure in owner_result.failures:
+                gaps.append(Gap("owner-response-rejected", f"{evidence.owner}: {failure}", scope="evidence"))
+            owner_subjects.extend(produced)
+            evidence_entries.append({**entry, "accepted": not owner_result.failures,
+                                     "reason": "; ".join(owner_result.failures) or None})
             continue
         if evidence.owner == RUST_PROVISION_OWNER:
             exit_code = evidence.extra.get("exit_code")
@@ -843,6 +1455,27 @@ def collect_inventory(
             gaps.append(Gap("owner-response-rejected", f"{RUST_PROVISION_OWNER}: {failure}", scope="host"))
         subjects.extend(rust_subjects(rust))
 
+    for owner in _OWNER_PLACEHOLDERS:
+        result = owner_results.get(owner)
+        if result is not None:
+            owners.append(result.to_dict())
+            if not result.failures:
+                continue
+        if sealed and owner in _DEVINFRA_OWNERS:
+            owner_subjects.append(_placeholder(owner, "inapplicable: a sealed release runs no lane tooling"))
+            continue
+        subject = _placeholder(owner, "applicable; unobserved")
+        owner_subjects.append(subject)
+        if result is None:
+            gaps.append(Gap("owner-evidence-absent",
+                            f"no {owner} evidence was supplied; its environment is not observed by this view",
+                            subject["id"], "evidence"))
+        else:
+            gaps.append(Gap("owner-evidence-rejected", f"the {owner} capture was rejected", subject["id"],
+                            "evidence"))
+    subjects.extend(owner_subjects)
+    links.extend(devinfra_link({s["id"]: s for s in owner_subjects}, gaps))
+
     snapshot = {
         "schema_version": SCHEMA_VERSION,
         "scope": scope,
@@ -862,3 +1495,212 @@ def collect_inventory(
     }
     _check_invariants(snapshot)
     return snapshot, EXIT_PARTIAL if gaps else EXIT_COMPLETE
+
+
+# ==========================================================================
+# owner captures (AP-1b): the evidence the inventory itself never takes
+# ==========================================================================
+#
+#   python -m os_organism.Epoptis.dependency_reporting.inventory capture <owner> ... --out FILE
+#
+# Each writes one evidence envelope to FILE, outside every observed root, and
+# nothing else. The inventory reads such envelopes as data (--evidence); it
+# never starts lane tooling, never reads another lane's checkout and never
+# calls WSL.
+
+CAPTURE_TIMEOUT_SEC = 300
+#: The export's revisions.py verifies the whole export and its asset store.
+EXPORT_VERIFIER_TIMEOUT_SEC = 240
+
+
+class CaptureError(Exception):
+    """A capture refused before producing evidence (exit 2)."""
+
+
+def _git_revision(root: Path) -> str | None:
+    ran, out, _err, rc, _problem = run_argv_bytes(
+        ["git", "--no-optional-locks", "-C", str(root), "rev-parse", "--verify", "HEAD^{commit}"],
+        envelope=observed_envelope(),
+    )
+    text = out.decode("utf-8", errors="replace").strip()
+    return text if ran and rc == 0 and _COMMIT.fullmatch(text) else None
+
+
+def _checkout(root: Path) -> str:
+    origin = classify_origin(root, root)
+    if origin.kind != ORIGIN_DEV_CHECKOUT:
+        raise CaptureError(f"{root} is not a development checkout ({origin.kind}: {origin.reason})")
+    revision = _git_revision(root)
+    if revision is None:
+        raise CaptureError(f"git rev-parse HEAD failed in {root}")
+    return revision
+
+
+def capture_devinfra_checkout(root: Path, observer: Any = None, identity_reader: Any = read_identity
+                              ) -> tuple[dict[str, Any], str]:
+    """The DevInfra checkout's own uv world, read only by the shared uv readers.
+
+    ``uv tree --frozen`` and ``uv export --locked``, offline, no downloads, no
+    environment creation or sync (``worlds.assert_noninterfering``); the
+    interpreter is asked who it is in the bytecode-free child envelope.
+    """
+    root = root.resolve()
+    revision = _checkout(root)
+    state = (observer or UvWorldObserver(origin_root=root)).observe("devinfra", root)
+    runtime: dict[str, Any] | None = None
+    if state.venv_python is not None:
+        identity, status, error = identity_reader(Path(state.venv_python))
+        runtime = {"interpreter_path": state.venv_python, "identity": identity, "observation_status": status,
+                   "observation_error": error}
+    payload = {"schema_version": 1, "root": str(root), "revision": revision,
+               "origin": classify_origin(root, root).to_dict(), "world": state.to_dict(),
+               "facts": uv_world_facts(root, state, runtime)}
+    return {"repo_root": str(root), "revision": revision}, json.dumps(payload, sort_keys=True)
+
+
+def capture_devinfra_export(root: Path, environ: Any = None) -> tuple[dict[str, Any], str]:
+    """The E1 route, from inside ``tools/lane-exec.ps1 -Gate NoTest``.
+
+    The launcher's PYTHONPATH is the product root followed by the verified
+    export. That export's own ``revisions.py`` is run by absolute path under
+    this (canonical) interpreter with ``-I -B``: ``resolve``, ``status``,
+    ``resolve``, each captured apart from the launcher's output. Nothing is
+    updated, acquired or activated.
+    """
+    import subprocess
+    import sys
+
+    environ = os.environ if environ is None else environ
+    root = root.resolve()
+    revision = _checkout(root)
+    pythonpath = [p for p in str(environ.get("PYTHONPATH", "")).split(os.pathsep) if p]
+    if not pythonpath or not _same_resolved(pythonpath[0], root):
+        raise CaptureError(f"PYTHONPATH {pythonpath} does not start with {root}: run under tools/lane-exec.ps1")
+    if len(pythonpath) < 2:
+        raise CaptureError("PYTHONPATH names no export after the product root")
+    export = Path(pythonpath[1]).resolve()
+    layouts = [name for name in DEVINFRA_LAYOUTS if (export / name / "__init__.py").is_file()]
+    verifier = export / layouts[0] / "revisions.py" if len(layouts) == 1 else None
+    ran, out, _err, rc, _problem = run_argv_bytes(
+        ["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        envelope=observed_envelope(),
+    )
+    if not ran or rc != 0:
+        raise CaptureError(f"git common directory of {root} unreadable")
+    run_requested = (Path(out.decode("utf-8").strip()) / "gepetto-run-state.json").exists()
+    child_env = {k: v for k, v in environ.items() if not k.startswith("GIT_")}
+    resolutions: list[dict[str, Any]] = []
+    if verifier is not None:
+        for action in _EXPORT_ACTIONS:
+            argv = [sys.executable, "-I", "-B", str(verifier), action, "--repo-root", str(root)]
+            if run_requested and action == "resolve":
+                argv.append("--require-run")
+            try:
+                child = subprocess.run(argv, capture_output=True, timeout=EXPORT_VERIFIER_TIMEOUT_SEC, env=child_env,
+                                       check=False)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise CaptureError(f"{action}: {type(exc).__name__}: {exc}") from exc
+            if len(child.stdout) > OWNER_RESPONSE_CAP:
+                raise CaptureError(f"{action}: answer exceeds {OWNER_RESPONSE_CAP} bytes")
+            resolutions.append({"action": action, "argv": argv, "rc": child.returncode,
+                                "stdout": child.stdout.decode("utf-8", errors="replace"),
+                                "stderr": child.stderr.decode("utf-8", errors="replace")[-2000:]})
+    manifest_path = export / "tools" / "bin" / "manifest.toml"
+    try:
+        text = manifest_path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CaptureError(f"asset manifest unreadable: {exc}") from exc
+    payload = {"schema_version": 1, "product_root": str(root), "pythonpath": pythonpath,
+               "executing_export": str(export), "layouts_found": layouts,
+               "verifier": str(verifier) if verifier else None, "interpreter": sys.executable,
+               "run_requested": run_requested, "resolutions": resolutions,
+               "asset_manifest": {"path": str(manifest_path), "sha256": _sha256(text.encode("utf-8")), "text": text}}
+    return {"repo_root": str(root), "revision": revision}, json.dumps(payload, sort_keys=True)
+
+
+def capture_assessment_oracle(root: Path, profile: str, start_guest: bool = False) -> tuple[dict[str, Any], str, str]:
+    """The Assessment handoff: E³'s owner module under the Assessment interpreter of this root."""
+    import subprocess
+
+    root = root.resolve()
+    revision = _checkout(root)
+    package = observed_package(root)
+    if package is None:
+        raise CaptureError(f"no product package under {root}")
+    python = root / package / "E3" / "assessment" / ".venv" / "Scripts" / "python.exe"
+    if not python.is_file():
+        python = root / package / "E3" / "assessment" / ".venv" / "bin" / "python"
+    if not python.is_file():
+        raise CaptureError(f"no Assessment interpreter under {root / package / 'E3' / 'assessment' / '.venv'}")
+    argv = [str(python), "-B", "-m", f"{package}.E3.assessment.dependency_evidence", "--profile", profile]
+    if start_guest:
+        argv.append("--start-guest")
+    env = {**os.environ, "PYTHONPATH": str(root), "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        child = subprocess.run(argv, capture_output=True, cwd=root, env=env, timeout=CAPTURE_TIMEOUT_SEC, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CaptureError(f"{type(exc).__name__}: {exc}") from exc
+    if child.returncode != 0 or len(child.stdout) > OWNER_RESPONSE_CAP:
+        raise CaptureError(f"dependency_evidence exited {child.returncode}: "
+                           f"{child.stderr.decode('utf-8', errors='replace').strip()[-300:]}")
+    text = child.stdout.decode("utf-8").strip()
+    try:
+        observed_at = json.loads(text)["observed_at"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise CaptureError(f"dependency_evidence answered no observed_at: {exc}") from exc
+    return {"repo_root": str(root), "revision": revision}, text, observed_at
+
+
+def write_envelope(out: Path, owner: str, binding: dict[str, Any], payload: str, captured_at: str,
+                   observed: tuple[Path, ...]) -> None:
+    target = out.resolve()
+    for root in observed:
+        if target.is_relative_to(root.resolve()):
+            raise CaptureError(f"--out {target} lies inside the observed root {root}")
+    document = {"owner": owner, "binding": binding, "captured_at": captured_at,
+                "payload_sha256": _sha256(payload.encode("utf-8")), "payload": payload}
+    target.write_text(json.dumps(document, sort_keys=True), encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(prog="python -m os_organism.Epoptis.dependency_reporting.inventory",
+                                     description="Capture one owner evidence envelope for --inventory --evidence.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    capture = commands.add_parser("capture")
+    owners = capture.add_subparsers(dest="owner", required=True)
+    checkout = owners.add_parser(DEVINFRA_CHECKOUT_OWNER)
+    checkout.add_argument("--devinfra-root", type=Path, required=True)
+    export = owners.add_parser(DEVINFRA_EXPORT_OWNER)
+    export.add_argument("--repo-root", type=Path, required=True)
+    oracle = owners.add_parser(ASSESSMENT_ORACLE_OWNER)
+    oracle.add_argument("--repo-root", type=Path, required=True)
+    oracle.add_argument("--profile", required=True)
+    oracle.add_argument("--start-guest", action="store_true",
+                        help="A guest start is expressly authorized for this capture.")
+    for sub in (checkout, export, oracle):
+        sub.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.owner == DEVINFRA_CHECKOUT_OWNER:
+            started = _now()
+            binding, payload = capture_devinfra_checkout(args.devinfra_root)
+            write_envelope(args.out, args.owner, binding, payload, started, (args.devinfra_root,))
+        elif args.owner == DEVINFRA_EXPORT_OWNER:
+            started = _now()
+            binding, payload = capture_devinfra_export(args.repo_root)
+            write_envelope(args.out, args.owner, binding, payload, started, (args.repo_root,))
+        else:
+            binding, payload, started = capture_assessment_oracle(args.repo_root, args.profile, args.start_guest)
+            write_envelope(args.out, args.owner, binding, payload, started, (args.repo_root,))
+    except CaptureError as exc:
+        print(f"CAPTURE REFUSED: {exc}", file=sys.stderr)
+        return 2
+    print(f"{args.owner} evidence written: {args.out}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -367,3 +367,196 @@ def test_a_captured_report_of_the_same_binding_supplies_historical_updates(tmp_p
 
     elsewhere = tmp_path / "other"
     assert "not " in inv.apply_captured_report(evidence, elsewhere, {"row:node": {}})
+
+
+# ==========================================================================
+# AP-1b: dependency environments
+# ==========================================================================
+
+_SHA = "d" * 40
+_IDENTITY = "sha256:" + "e" * 64
+_ASSETS = ("gitleaks", "osv-scanner", "lychee", "scc", "posix_sh")
+
+
+def _asset_text(names=_ASSETS):
+    return "".join(f'[[binary]]\nname = "{n}"\nversion = "1"\nexe = "{n}.exe"\nsha256 = "{"0" * 64}"\n\n'
+                   for n in names)
+
+
+def _export_payload(tmp_path, *, root, export_path=None, layouts=("os_devinfra",), run_requested=False,
+                    require_run=None, revision=_SHA, store="VERIFIED", names=_ASSETS):
+    export = tmp_path / "common" / "gepetto-devinfra" / _SHA
+    shown = str(export_path or export)
+    verifier = str(export / layouts[0] / "revisions.py")
+    binding = {"source_root": str(tmp_path / "devinfra"), "revision": revision, "export_identity": _IDENTITY}
+    answers = {
+        "resolve": {"binding": binding, "export": shown, "binaries": {}},
+        "status": {"source_root": str(tmp_path / "devinfra"), "activated_revision": _SHA, "export_identity": _IDENTITY,
+                   "export_state": "VERIFIED", "binary_store_state": store},
+    }
+    flags = (["--require-run"] if run_requested else []) if require_run is None else require_run
+    resolutions = [
+        {"action": a, "argv": ["python", "-I", "-B", verifier, a, "--repo-root", str(root),
+                               *(flags if a == "resolve" else [])],
+         "rc": 0, "stdout": json.dumps(answers[a]), "stderr": ""}
+        for a in ("resolve", "status", "resolve")
+    ]
+    text = _asset_text(names)
+    return json.dumps({
+        "schema_version": 1, "product_root": str(root), "pythonpath": [str(root), str(export)],
+        "executing_export": str(export), "layouts_found": list(layouts), "verifier": verifier,
+        "interpreter": "python", "run_requested": run_requested, "resolutions": resolutions,
+        "asset_manifest": {"path": str(export / "tools" / "bin" / "manifest.toml"),
+                           "sha256": hashlib.sha256(text.encode()).hexdigest(), "text": text},
+    })
+
+
+@pytest.mark.parametrize(
+    ("case", "outcome"),
+    [
+        ({}, "verified"),
+        # The same directory written differently is the same export (Path.resolve()).
+        ({"export_path": "{export}/../{sha}"}, "verified"),
+        ({"revision": "f" * 40}, "divergent"),
+        ({"export_path": "{tmp}/elsewhere"}, "divergent"),
+        ({"store": "REFUSED"}, "divergent"),
+        ({"layouts": ("os_devinfra", "gepetto_devinfra")}, "rejected"),
+        ({"run_requested": True, "require_run": []}, "rejected"),
+        ({"names": _ASSETS[:-1]}, "undeclared"),
+    ],
+    ids=["verified", "equivalent-path", "binding-changed", "other-export", "missing-asset", "ambiguous-layout",
+         "run-without-require-run", "asset-not-declared"],
+)
+def test_the_export_route_verifies_assets_only_as_one_agreeing_group(tmp_path, case, outcome):
+    """Catches a DevInfra asset reported verified when the E1 route disagrees, refuses or misses it.
+
+    A divergent route keeps both identities and verifies no asset (a failed
+    group check confirms no member); a malformed capture is rejected whole.
+    """
+    root = tmp_path / "repo"
+    export = tmp_path / "common" / "gepetto-devinfra" / _SHA
+    case = {k: v.format(export=export, sha=_SHA, tmp=tmp_path) if isinstance(v, str) else v for k, v in case.items()}
+    payload = _export_payload(tmp_path, root=root, **case)
+    evidence = inv.Evidence("e.json", inv.DEVINFRA_EXPORT_OWNER, {"repo_root": str(root), "revision": "a" * 40},
+                            "2026-12-21T00:00:00+00:00", payload, hashlib.sha256(payload.encode()).hexdigest(), {})
+    gaps: list[inv.Gap] = []
+    result, subjects = inv.normalize_devinfra_export(evidence, root, gaps)
+    assets = {s["id"]: s for s in subjects if s["kind"] == "devinfra-asset"}
+    if outcome == "rejected":
+        assert result.failures and subjects == []
+        return
+    assert result.failures == []
+    codes = {g.code for g in gaps}
+    if outcome == "verified":
+        assert codes == set() and len(assets) == 5
+        assert all(a["installation"]["status"] == "present" for a in assets.values())
+    elif outcome == "divergent":
+        identities = subjects[0]["installation"]["identities"]
+        assert identities["resolve"] and identities["status"] and subjects[0]["installation"]["divergence"]
+        assert all(a["installation"]["status"] == "not-observed" for a in assets.values())
+        assert {"devinfra-export-divergent", "asset-unverified"} <= codes
+    else:
+        assert assets["devinfra-asset:posix_sh"]["installation"]["status"] == "absent" and "asset-undeclared" in codes
+
+
+def test_devinfra_evidence_is_inapplicable_to_a_sealed_release(offline_inventory, tmp_path, monkeypatch):
+    """Catches lane-tooling evidence attributed to a sealed release, or its absence counted as a gap."""
+    run, repo = offline_inventory
+    release_scope = inv.observe_scope
+
+    def as_release(root, package, gaps):
+        scope = release_scope(root, package, [])
+        scope["environment"] = inv.ORIGIN_RELEASE
+        scope["repository"]["revision"] = "a" * 40
+        return scope
+
+    monkeypatch.setattr(inv, "observe_scope", as_release)
+    payload = _export_payload(tmp_path, root=repo)
+    envelope = _envelope(tmp_path / "x.json", owner=inv.DEVINFRA_EXPORT_OWNER,
+                         binding={"repo_root": str(repo), "revision": "a" * 40}, payload=payload)
+    snapshot, _code = run(envelope)
+    assert snapshot["evidence"][0]["applicability"] == "inapplicable"
+    devinfra = [s for s in snapshot["subjects"] if s["id"].startswith("devinfra")]
+    assert devinfra and all(s["applicability"].startswith("inapplicable") for s in devinfra)
+    assert not [g for g in snapshot["gaps"] if g["subject"] and g["subject"].startswith("devinfra")]
+
+
+def test_a_checkout_envelope_binds_its_own_checkout_never_the_observed_root(tmp_path):
+    """Catches DevInfra checkout facts attributed to the Product root, or a Product binding reused for them."""
+    scope = {"repo_root": str(tmp_path / "repo"), "revision": "a" * 40}
+    own = _envelope(tmp_path / "c.json", owner=inv.DEVINFRA_CHECKOUT_OWNER,
+                    binding={"repo_root": str(tmp_path / "devinfra"), "revision": "b" * 40}, payload="{}")
+    assert inv.load_evidence(own, scope)[1] is None
+    same = _envelope(tmp_path / "s.json", owner=inv.DEVINFRA_CHECKOUT_OWNER, binding=scope, payload="{}")
+    assert "observed root itself" in inv.load_evidence(same, scope)[1]
+
+
+class _Observer:
+    def __init__(self, verdict):
+        self.verdict = verdict
+
+    def observe(self, world_id, world_root):
+        from os_organism.Epoptis.dependency_reporting import worlds as w
+        check = lambda name: w.WorldCheck(name, self.verdict, "ok", "stub")  # noqa: E731
+        return w.WorldState(world_id, str(world_root), world_root.is_dir(), str(world_root / ".venv/python"),
+                            [], [], None, check("lock-currency"), check("environment"),
+                            check("interpreter-conformity"), {"kind": "dev-checkout"})
+
+
+def test_worlds_are_attributed_per_root_and_an_absent_project_is_not_a_malformed_one(tmp_path):
+    """Catches a lock count taken from another world, and an absent Cargo project reported as a fault (or back)."""
+    from os_organism.Epoptis.dependency_reporting import worlds as w
+
+    root = tmp_path / "repo"
+    world = root / "w"
+    (world / ".venv").mkdir(parents=True)
+    (world / "pyproject.toml").write_text('[project]\nname = "w"\ndependencies = ["httpx>=1"]\n', encoding="utf-8")
+    (world / "uv.lock").write_text('version = 1\n[[package]]\nname = "httpx"\nversion = "1.0"\n'
+                                   '[package.source]\nregistry = "x"\n', encoding="utf-8")
+    broken = root / "broken"
+    broken.mkdir()
+    (broken / "Cargo.toml").write_text("[package\n", encoding="utf-8")
+    gaps: list[inv.Gap] = []
+    uv = inv.uv_world_subject({"id": "uv-world-w", "world_id": "w"}, world, _Observer(w.UNKNOWN), None, gaps)
+    assert (uv["lock"]["package_count"], uv["lock"]["packages"][0]["source"]) == (1, "registry")
+    assert uv["declaration"]["entries"][0]["name"] == "httpx" and uv["installation"]["status"] == "failed"
+    assert {g.code for g in gaps} == {"world-check-unobserved"}
+    absent = inv.cargo_world_subject({"id": "cargo-world-x"}, root / "missing", root, gaps)
+    assert absent["installation"]["status"] == "absent" and len(gaps) == 3
+    malformed = inv.cargo_world_subject({"id": "cargo-world-y"}, broken, root, gaps)
+    assert malformed["installation"]["status"] == "failed" and gaps[-1].code == "world-unreadable"
+
+
+def _oracle_payload(*, version="0.3.297", failures=(), names=("inspect_ai",)):
+    return json.dumps({
+        "schema_version": 1, "owner": inv.ASSESSMENT_ORACLE_OWNER, "observed_at": "2026-12-21T00:00:00+00:00",
+        "binding": {"profile": "oracle-required", "runtime": {"distro": "U", "python": "/p"}, "sources": {},
+                    "expected": {"python_version": "3.12.3", "inspect_ai_version": "0.3.297", "source": "pins"}},
+        "applicability": "applicable", "guest": {}, "failures": list(failures),
+        "environment": None if failures else {"python_version": "3.12.3"},
+        "items": [] if failures else [{"name": n, "version": version, "requires_dist": []} for n in names],
+    })
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expect"),
+    [({}, "conforms"), ({"version": "0.3.300"}, "violates"), ({"failures": ["guest not running"]}, "gap"),
+     ({"names": ("inspect_ai", "inspect-ai")}, "rejected")],
+    ids=["pinned", "changed-inspect", "unreachable-guest", "ambiguous"],
+)
+def test_oracle_evidence_is_held_against_the_e3_pins(kwargs, expect):
+    """Catches a changed Inspect reported as conforming, an unreachable guest as observed, or an ambiguous answer read."""
+    payload = _oracle_payload(**kwargs)
+    evidence = inv.Evidence("o.json", inv.ASSESSMENT_ORACLE_OWNER, {}, "2026-12-21T00:00:00+00:00", payload,
+                            hashlib.sha256(payload.encode()).hexdigest(), {})
+    gaps: list[inv.Gap] = []
+    result, subjects = inv.normalize_oracle(evidence, gaps)
+    if expect == "rejected":
+        assert result.failures and not subjects
+        return
+    by_id = {s["id"]: s for s in subjects}
+    if expect == "gap":
+        assert by_id["oracle:interpreter"]["installation"]["status"] == "failed"
+        assert [g.code for g in gaps] == ["oracle-unobserved"]
+    else:
+        assert by_id["oracle:dist:inspect-ai"]["installation"]["comparison_declared"] == expect and not gaps

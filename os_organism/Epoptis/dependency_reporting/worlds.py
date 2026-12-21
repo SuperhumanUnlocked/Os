@@ -55,6 +55,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import tomllib
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -326,6 +327,40 @@ def pin_satisfied(pin: str | None, actual: str | None) -> bool | None:
 # --------------------------------------------------------------------------
 # check 1 — lock currency
 # --------------------------------------------------------------------------
+
+
+def read_uv_lock_summary(world_root: Path) -> dict[str, Any]:
+    """What a world's ``uv.lock`` holds, read as data: its digest and entries.
+
+    The entries are the lock's ``[[package]]`` tables as ``name``/``version``/
+    source kind. They record a resolution, not an installation: what is
+    installed is the environment check's answer, never inferred from here
+    (BL-207 AP-1b). An absent lock and an unreadable one are kept apart.
+    """
+    path = world_root / "uv.lock"
+    summary: dict[str, Any] = {"path": str(path), "present": path.is_file(), "sha256": None,
+                               "lock_version": None, "package_count": None, "packages": None, "error": None}
+    if not summary["present"]:
+        return summary
+    try:
+        raw = path.read_bytes()
+        document = tomllib.loads(raw.decode("utf-8"))
+        entries = document.get("package", [])
+        if not isinstance(entries, list) or not all(isinstance(e, dict) and isinstance(e.get("name"), str)
+                                                    for e in entries):
+            raise ValueError("[[package]] entries without a name")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError) as exc:
+        summary["error"] = f"uv.lock unreadable: {type(exc).__name__}: {exc}"
+        return summary
+    summary["sha256"] = hashlib.sha256(raw).hexdigest()
+    summary["lock_version"] = document.get("version")
+    summary["package_count"] = len(entries)
+    summary["packages"] = [
+        {"name": entry["name"], "version": entry.get("version"),
+         "source": next(iter(entry["source"]), None) if isinstance(entry.get("source"), dict) else None}
+        for entry in entries
+    ]
+    return summary
 
 
 def _base_argv(verb: str, world_root: Path, python: Path | None, lock_mode: str) -> list[str]:

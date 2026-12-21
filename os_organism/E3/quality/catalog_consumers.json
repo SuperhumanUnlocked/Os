@@ -13,6 +13,7 @@
     "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/catalog_engine.py",
     "os_organism/E3/assessment/context_sweep.py",
+    "os_organism/E3/assessment/dependency_evidence.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/ec_handoff.py",
     "os_organism/E3/assessment/execution.py",
@@ -131,6 +132,7 @@
     "os_organism/E3/assessment/tests/test_context.py",
     "os_organism/E3/assessment/tests/test_context_sweep.py",
     "os_organism/E3/assessment/tests/test_contracts.py",
+    "os_organism/E3/assessment/tests/test_dependency_evidence.py",
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
     "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/E3/assessment/tests/test_governance.py",
@@ -177,6 +179,7 @@
     "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/catalog_engine.py",
     "os_organism/E3/assessment/context_sweep.py",
+    "os_organism/E3/assessment/dependency_evidence.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/ec_handoff.py",
     "os_organism/E3/assessment/execution.py",
@@ -290,6 +293,7 @@
     "os_organism/E3/assessment/tests/test_context.py",
     "os_organism/E3/assessment/tests/test_context_sweep.py",
     "os_organism/E3/assessment/tests/test_contracts.py",
+    "os_organism/E3/assessment/tests/test_dependency_evidence.py",
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
     "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/E3/assessment/tests/test_governance.py",
@@ -496,6 +500,14 @@
     "os_organism/E3/assessment/tests/test_repository.py",
     "os_organism/E3/assessment/tests/test_subject_probe.py",
     "os_organism/E3/assessment/tests/test_tool_use.py",
+    "os_organism/E3/assessment/tests/test_world_isolation.py"
+   ]
+  },
+  "os_organism/E3/assessment/dependency_evidence.py": {
+   "production": [],
+   "providers": [],
+   "tests": [
+    "os_organism/E3/assessment/tests/test_dependency_evidence.py",
     "os_organism/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -2518,6 +2530,7 @@
   "os_organism/E3/assessment/oracle_runtime.py": {
    "production": [
     "os_organism/E3/assessment/assessment_db_cli.py",
+    "os_organism/E3/assessment/dependency_evidence.py",
     "os_organism/E3/assessment/execution.py",
     "os_organism/E3/assessment/inspect_adapter.py",
     "os_organism/E3/assessment/instruments/sandbox/harness.py",
@@ -2526,6 +2539,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/E3/assessment/tests/test_dependency_evidence.py",
     "os_organism/E3/assessment/tests/test_oracle_runtime.py",
     "os_organism/E3/assessment/tests/test_sandbox_harness.py",
     "os_organism/E3/assessment/tests/test_world_isolation.py"
@@ -2710,6 +2724,11 @@
    ]
   },
   "os_organism/E3/assessment/tests/test_contracts.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "os_organism/E3/assessment/tests/test_dependency_evidence.py": {
    "production": [],
    "providers": [],
    "tests": []
@@ -8109,6 +8128,7 @@
   },
   "os_organism/Epoptis/dependency_reporting/cargo_world.py": {
    "production": [
+    "os_organism/Epoptis/dependency_reporting/inventory.py",
     "os_organism/Epoptis/dependency_reporting/observe.py"
    ],
    "providers": [],
@@ -8146,6 +8166,7 @@
   },
   "os_organism/Epoptis/dependency_reporting/declarations.py": {
    "production": [
+    "os_organism/Epoptis/dependency_reporting/inventory.py",
     "os_organism/Epoptis/dependency_reporting/observe.py",
     "os_organism/Epoptis/dependency_reporting/render.py",
     "os_organism/Epoptis/dependency_reporting/report.py"
@@ -8234,6 +8255,7 @@
   },
   "os_organism/Epoptis/dependency_reporting/runtimes.py": {
    "production": [
+    "os_organism/Epoptis/dependency_reporting/inventory.py",
     "os_organism/Epoptis/dependency_reporting/report.py"
    ],
    "providers": [
@@ -8350,6 +8372,7 @@
     "os_organism/Epoptis/dependency_reporting/tests/test_adapters.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_declarations.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_inventory.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_manifest_loader.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py",
     "os_organism/persistence/tests/test_state_admission.py"
@@ -10059,6 +10082,7 @@
     "os_organism/E3/assessment/candidates.py",
     "os_organism/E3/assessment/catalog_engine.py",
     "os_organism/E3/assessment/context_sweep.py",
+    "os_organism/E3/assessment/dependency_evidence.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/ec_handoff.py",
     "os_organism/E3/assessment/execution.py",
@@ -10386,6 +10410,7 @@
     "os_organism/E3/assessment/tests/test_context.py",
     "os_organism/E3/assessment/tests/test_context_sweep.py",
     "os_organism/E3/assessment/tests/test_contracts.py",
+    "os_organism/E3/assessment/tests/test_dependency_evidence.py",
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
     "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/E3/assessment/tests/test_governance.py",
@@ -12012,6 +12037,7 @@
      "os_organism/E3/assessment/tests/test_context.py",
      "os_organism/E3/assessment/tests/test_context_sweep.py",
      "os_organism/E3/assessment/tests/test_contracts.py",
+     "os_organism/E3/assessment/tests/test_dependency_evidence.py",
      "os_organism/E3/assessment/tests/test_ec_handoff.py",
      "os_organism/E3/assessment/tests/test_ec_projection.py",
      "os_organism/E3/assessment/tests/test_governance.py",
@@ -12076,6 +12102,7 @@
     "os_organism/E3/assessment/catalog_engine.py",
     "os_organism/E3/assessment/context_sweep.py",
     "os_organism/E3/assessment/contracts.py",
+    "os_organism/E3/assessment/dependency_evidence.py",
     "os_organism/E3/assessment/derivation.py",
     "os_organism/E3/assessment/ec_handoff.py",
     "os_organism/E3/assessment/evidence/BL-151/measure_wo1.py",
@@ -12278,6 +12305,7 @@
     "os_organism/E3/assessment/tests/test_context.py",
     "os_organism/E3/assessment/tests/test_context_sweep.py",
     "os_organism/E3/assessment/tests/test_contracts.py",
+    "os_organism/E3/assessment/tests/test_dependency_evidence.py",
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
     "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/E3/assessment/tests/test_governance.py",
