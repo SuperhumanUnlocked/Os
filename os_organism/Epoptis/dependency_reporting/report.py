@@ -159,7 +159,10 @@ DEFERRED = (
 
 COVERED = (
     "All manifest rows: resolved location, installed version via typed version_check, declared constraints joined live.",
-    "Upstream: winget (one enumeration), GitHub Releases (stable only), npm dist-tags.",
+    "Upstream: winget (one enumeration), GitHub Releases (stable only), npm dist-tags asked of the row's own "
+    "verified npm. A bundled row (npm inside Node.js) has no channel of its own: it names its parent row instead.",
+    "Host tools: Node.js and its bundled npm, read at the setup-managed %PROGRAMFILES%/nodejs installation, never "
+    "through a PATH shim; the chain winget -> node -> npm -> git-mcp-server follows manager_ref.",
     "Upstream for DIRECT declarations of every uv project ({per_world}): the PEP 691 simple API of the "
     "default index, stable releases only, fully yanked releases and prereleases recorded and never compared. "
     "Compared under version_scheme pep440, whose caps are declared in the manifest like every other scheme.",
@@ -674,6 +677,41 @@ def _verify_anchors(manifest_path: Path | None, repo_root: Path | None) -> int:
     return 1 if failed else 0
 
 
+def _inventory(args: argparse.Namespace) -> int:
+    """``--inventory``: the offline snapshot as exactly one JSON object on stdout."""
+    from .inventory import InventoryInvariantError, collect_inventory
+
+    # The only directory the view touches is the neutral child cwd its probes
+    # run in; a release is observed, never written into.
+    envelope = observed_envelope()
+    release = release_root_containing(envelope.cwd)
+    if release is not None:
+        print(
+            f"OUTPUT INSIDE A RELEASE: the child envelope {envelope.cwd} lies inside release root {release}. "
+            "Nothing was written.",
+            file=sys.stderr,
+        )
+        return EXIT_OUTPUT_INSIDE_RELEASE
+    try:
+        snapshot, code = collect_inventory(
+            manifest_path=Path(args.manifest) if args.manifest else None,
+            repo_root=Path(args.repo_root) if args.repo_root else None,
+            tools_root=Path(args.tools_root) if args.tools_root else None,
+            instance_root=Path(args.instance_root) if args.instance_root else None,
+            evidence_files=tuple(Path(f) for f in args.evidence),
+        )
+    except ManifestError as exc:
+        print(f"MANIFEST REJECTED: {exc}", file=sys.stderr)
+        return 2
+    except InventoryInvariantError as exc:
+        print(f"INVARIANT BROKEN: {exc}", file=sys.stderr)
+        print("No snapshot was emitted.", file=sys.stderr)
+        return 3
+    sys.stdout.write(json.dumps(snapshot, indent=2, sort_keys=True, ensure_ascii=True) + "\n")
+    sys.stdout.flush()
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="Invoke-DependencyReport.ps1",
@@ -717,8 +755,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Upstream response cache directory (default: module .upstream_cache/; production: "
         "<StateRoot>\\epoptis\\cache). Refused inside a release root.",
     )
-    parser.add_argument("--print-md", action="store_true", help="Print the rendered markdown to stdout.")
-    parser.add_argument(
+    # One view per run: the regular report (optionally printed), the anchor
+    # proof, or the offline inventory. argparse refuses a combination (exit 2).
+    view = parser.add_mutually_exclusive_group()
+    view.add_argument("--print-md", action="store_true", help="Print the rendered markdown to stdout.")
+    view.add_argument(
         "--verify-anchors",
         action="store_true",
         help=(
@@ -726,7 +767,24 @@ def main(argv: list[str] | None = None) -> int:
             "Writes no report, makes no network call. Non-zero if any anchor failed."
         ),
     )
+    view.add_argument(
+        "--inventory",
+        action="store_true",
+        help=(
+            "Print one offline InventorySnapshot v1 JSON object to stdout, then exit (BL-207 D5). No network, "
+            "no report or cache write. Exit 0 complete, 5 partial (both emit JSON); 2, 3 and 4 emit none."
+        ),
+    )
+    parser.add_argument(
+        "--evidence", action="append", default=[], metavar="FILE",
+        help="With --inventory: an owner evidence envelope to read as data (repeatable).",
+    )
     args = parser.parse_args(argv)
+
+    if args.evidence and not args.inventory:
+        parser.error("--evidence is read only with --inventory")
+    if args.inventory:
+        return _inventory(args)
 
     if args.verify_anchors:
         return _verify_anchors(

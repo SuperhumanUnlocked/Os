@@ -51,11 +51,16 @@ HOST_INVENTORY_CATEGORY = "host-bootstrap-inventory"
 # than one that runs a world.
 #
 # Named here rather than derived from the manifest because the manifest carries
-# no field that distinguishes bootstrap inventory from governed runtime, and this
-# AP does not edit the manifest. The naming is not trusted on its own: every entry
-# is verified against the governed set in :func:`observe_host_inventory`, and a
-# row that turns out to BE a governed interpreter is reported as a contradiction
-# rather than silently mislabelled.
+# no field that distinguishes bootstrap inventory from governed runtime. The
+# naming is not trusted on its own: every entry is verified against the governed
+# set in :func:`observe_host_inventory`, and a row that turns out to BE a governed
+# interpreter is reported as a contradiction rather than silently mislabelled.
+#
+# Since BL-207 AP-1a (F207-03) such a row declares nothing: the world pins and
+# ranges belong to the governed interpreters this module discovers from each
+# world's own environment. Neither block reads the other, so a host patch and a
+# world pin cannot produce one shared verdict, and no world ever falls back to a
+# host interpreter when its own environment cannot be asked.
 HOST_INTERPRETER_ROW_IDS: tuple[str, ...] = ("python",)
 
 RUNTIME_TIMEOUT_SEC = 120

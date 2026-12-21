@@ -32,11 +32,16 @@
 # MANAGER ROWS AND THE SHAPE OF THE GRAPH
 #   `manager_ref` is a graph edge: it names the `id` of the row that acquires
 #   and updates this one, or null when nothing does. Three rows are manager hubs:
-#     winget         -> uv, python, powershell-7, git, caddy     (5 edges)
+#     winget         -> uv, python, powershell-7, git, caddy, node (6 edges)
 #     uv             -> the three uv-world rows                  (3 edges)
 #     rust-toolchain -> the six cargo-tool and two cargo-world rows (8 edges:
 #                       `cargo install` and Cargo itself come with the
 #                       pinned toolchain)
+#   and one chain (BL-207 AP-1a): winget -> node -> npm -> git-mcp-server.
+#   npm is `bundled`: it ships inside the Node.js installation and moves when
+#   node moves, so it has no upstream channel of its own. The chain is bound to
+#   the setup-managed installation only: every probe in it names the absolute
+#   %PROGRAMFILES%/nodejs path, never a PATH shim.
 #   A null `manager_ref` is a positive statement, not a gap. It says this
 #   dependency has no managing row — and because a null row says it for more
 #   than one reason, every null row MUST also carry `unmanaged_reason`, and
@@ -193,7 +198,11 @@ meta:
   # rustup and cargo. A Cargo project is a world row like a uv world; a governed
   # cargo tool is an ordinary row on the cli_regex probe. No second mechanism.
   classes: [toolchain, uv-world, cargo-world, cargo-tool, vendor-binary, machine-layer, pm-tooling]
-  acquisition_kinds: [winget, uv, rustup, cargo, npm-global, github-release, manual, os]
+  # BL-207 AP-1a added exactly `bundled`: delivered inside the installation of
+  # the row its manager_ref names (npm inside Node.js). It has no upstream of
+  # its own; adapters.py answers it before the null-source OS fallback, so it
+  # is never mislabelled as OS-delivered.
+  acquisition_kinds: [winget, uv, rustup, cargo, npm-global, github-release, manual, os, bundled]
   version_check_strategies: [cli_regex, file_read, manager_query]
   # Comparison capability per version scheme. The reporter reads these caps
   # FROM HERE — there is no equivalent table in code — so a scheme that may not
@@ -318,25 +327,14 @@ dependencies:
     manager_ref: winget
     acquisition_kind: winget
     install_location: "%USERPROFILE%/AppData/Local/Programs/Python/Python314"
-    declared_constraints:
-      - source: ".python-version"
-        anchor: {whole_file: true}
-        field: "interpreter pin, root world"
-      - source: "os_organism/EC/device_agents/.python-version"
-        anchor: {whole_file: true}
-        field: "interpreter pin, device-agent world"
-      - source: "os_organism/E3/assessment/.python-version"
-        anchor: {whole_file: true}
-        field: "interpreter pin, assessment world"
-      - source: "pyproject.toml"
-        anchor: {key: "project.requires-python"}
-        field: "[project] requires-python"
-      - source: "os_organism/EC/device_agents/pyproject.toml"
-        anchor: {key: "project.requires-python"}
-        field: "[project] requires-python"
-      - source: "os_organism/E3/assessment/pyproject.toml"
-        anchor: {key: "project.requires-python"}
-        field: "[project] requires-python"
+    # BL-207 AP-1a (F207-03). Empty on purpose. The three worlds' interpreter
+    # pins and requires-python ranges used to be listed here, and a host patch
+    # that differed from a world pin read as a declared violation of THIS row,
+    # although no uv world runs on this interpreter. Those declarations belong
+    # to the governed interpreters, which runtime_context.governed_runtimes
+    # discovers from each world's own environment and judges in its
+    # interpreter_conformity check. This row is host bootstrap inventory only.
+    declared_constraints: []
     # BL-133 AP-2, F1 repair. This was a bare `python`, resolved through PATH:
     # under the reporter's own launcher it found the Winget interpreter, and under
     # tools\lane-exec.ps1 — whose verified exported executor puts the root world's Scripts directory first —
@@ -354,13 +352,14 @@ dependencies:
     latest_source: "winget:Python.Python.3.14"
     version_scheme: semver
     prerequisite_notes:
-      - "Base interpreter for every uv world; each world's .venv resolves against it."
+      - "Host bootstrap inventory, not an Os runtime: no uv world runs on it. Each world's .venv is created on the uv-managed CPython its .python-version pins, and the reporter reads that interpreter from the world itself (runtime_context.governed_runtimes), never this one as a fallback."
       - "The py launcher (Python.Launcher) is installed but is never consulted by repo code — since BL-132 AP-4 (D13) os_organism/setup.ps1 has no system-Python step at all, and states so: uv provisions the interpreter each world pins. Not inventoried as its own row."
     aliases: ["Python.Python.3.14", "python3", "CPython"]
     source_annotation: >
-      A known pin/installed divergence exists on this host and is operator-
-      DEFERRED under BL-121 F01. It is deliberately NOT encoded here: this
-      manifest records where the pin is declared, not whether it is satisfied.
+      Probed at its absolute Winget location, so the reading is this host
+      interpreter under every launch context. It declares nothing: a world
+      pin judged against it would describe an interpreter no world uses
+      (BL-207 F207-03).
 
   - id: powershell-7
     class: toolchain
@@ -413,6 +412,63 @@ dependencies:
       E3 fact check 2026-08-16: winget show --id Git.Git --exact resolves;
       publisher "The Git Development Community", homepage gitforwindows.org.
       winget-managed acquisition confirmed, matching the installed build.
+
+  # BL-207 AP-1a (G1). Node.js was a prerequisite note on git-mcp-server (R7);
+  # it is a row since the UI qualification (E3 node_test) and the Git MCP
+  # server both need it. Both probes name the setup-managed installation by
+  # its absolute path: setup.ps1 installs OpenJS.NodeJS.LTS there, and a PATH
+  # shim elsewhere would be a different installation with another owner.
+  - id: node
+    class: toolchain
+    manager_ref: winget
+    acquisition_kind: winget
+    install_location: "%PROGRAMFILES%/nodejs"
+    declared_constraints:
+      # The floor is the comparison setup.ps1 executes, cited once. A range is
+      # observed, not judged here, so no second copy of the floor exists.
+      - source: "os_organism/setup.ps1"
+        anchor: {text: "[version]$NodeVersion -ge [version]"}
+        field: "minimum Node.js version setup.ps1 accepts"
+    version_check:
+      strategy: cli_regex
+      bin: "%PROGRAMFILES%/nodejs/node.exe"
+      args: ["--version"]
+      # node prints `v26.15.1`; the leading v is not part of the version.
+      regex: '^v(\d+\.\d+\.\d+)'
+    latest_source: "winget:OpenJS.NodeJS.LTS"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Installed by os_organism/setup.ps1 step [2/13] as winget OpenJS.NodeJS.LTS into %PROGRAMFILES%/nodejs; setup itself checks `node --version` through PATH, so a PATH that resolves node elsewhere leaves this installation's ownership unverified (stated by the inventory view, report.py --inventory)."
+      - "Consumers: the E3 node_test qualification (the os_organism/EC/ui/js/panels/*.test.js suite) and the Git MCP server row below, which runs on this Node."
+    aliases: ["OpenJS.NodeJS.LTS", "Node.js", "node.exe"]
+    source_annotation: >
+      winget upgrade is keyed by package id only. Its answer applies to this
+      row because the probe reads the installation the LTS package places;
+      the winget enumeration itself does not identify a path.
+
+  # npm ships inside the Node.js MSI under node_modules/npm and is updated only
+  # with it: `bundled`, managed by node, with no upstream channel of its own.
+  - id: npm
+    class: toolchain
+    manager_ref: node
+    acquisition_kind: bundled
+    install_location: "%PROGRAMFILES%/nodejs/node_modules/npm"
+    declared_constraints: []
+    version_check:
+      strategy: cli_regex
+      bin: "%PROGRAMFILES%/nodejs/npm.cmd"
+      args: ["--version"]
+      regex: '^(\d+\.\d+\.\d+)'
+    latest_source: null
+    version_scheme: semver
+    prerequisite_notes:
+      - "The bundled npm of the node row's installation. A separately installed npm (npm install -g npm, or another prefix on PATH) is a different installation and is not this row."
+      - "Manages the git-mcp-server row (npm install -g into the npm prefix)."
+    aliases: ["npm.cmd"]
+    source_annotation: >
+      Bundled with Node.js: its version is whatever the installed Node.js
+      MSI shipped, so an npm-registry latest would name an upgrade outside
+      the setup-managed path. The report records the parent row instead.
 
   # The Rust toolchain is read at its own directory, never through
   # the rustup proxy in %USERPROFILE%/.cargo/bin: the proxy resolves a toolchain
@@ -1171,21 +1227,22 @@ dependencies:
 
   - id: git-mcp-server
     class: pm-tooling
-    manager_ref: null
-    # npm genuinely manages this; npm has no row (node stayed out under R7).
-    unmanaged_reason: external-manager-no-row
+    # BL-207 AP-1a: npm has a row now (the bundled npm of the node row).
+    manager_ref: npm
     acquisition_kind: npm-global
     install_location: "%USERPROFILE%/AppData/Roaming/npm"
     declared_constraints: []
     version_check:
       strategy: manager_query
-      bin: npm
+      # The bundled npm by its absolute path, never a PATH shim: the global
+      # tree and `npm view` are asked of the same verified npm.
+      bin: "%PROGRAMFILES%/nodejs/npm.cmd"
       args: ["ls", "-g", "--depth=0"]
       regex: '@cyanheads/git-mcp-server@(\d+\.\d+\.\d+)'
     latest_source: "npm:@cyanheads/git-mcp-server"
     version_scheme: semver
     prerequisite_notes:
-      - "Requires the system Node.js install (%PROGRAMFILES%/nodejs). Node is UNMANAGED by this repo: it is a hard prerequisite in os_organism/setup.ps1 but has no consumer inside either root — the UI is dependency-free static JS and there is no package.json anywhere."
+      - "Runs on the node row's Node.js and is installed by its bundled npm (rows node and npm). The UI is dependency-free static JS and there is no package.json anywhere; Node's repository consumer is the E3 node_test qualification."
       - "Consumed by an external MCP host whose configuration is machine-local and outside both roots; the host-side command and args are not visible from the repo. Referenced indirectly at os_organism/setup.ps1."
       - "Published under the scoped name @cyanheads/git-mcp-server; the console shim installed on PATH is the unscoped `git-mcp-server`."
     aliases: ["@cyanheads/git-mcp-server", "git-local"]
@@ -1220,7 +1277,7 @@ dependencies:
     latest_source: null
     version_scheme: os-build
     prerequisite_notes:
-      - "Manager hub: acquires and updates uv, python, powershell-7 and git (4 inbound manager_ref edges). It is itself unmanaged — manager_ref null, and correctly so."
+      - "Manager hub: acquires and updates uv, python, powershell-7, git, caddy and node (6 inbound manager_ref edges; npm and git-mcp-server hang off node). It is itself unmanaged — manager_ref null, and correctly so."
       - "Not a hard prerequisite. os_organism/setup.ps1 probes for it and degrades the whole bootstrap to Diagnostic Mode when it is absent: every check still runs, only auto-install is withdrawn."
       - "Delivered as part of the App Installer MSIX package (Microsoft.AppInstaller / Microsoft.DesktopAppInstaller), not as a standalone install, which is why acquisition_kind is os."
       - "os_organism/setup.ps1 tracks a keyword list of winget-managed tools for its update check; that list is bootstrap UX, not a dependency contract, and is deliberately not mirrored here."
@@ -1234,8 +1291,7 @@ dependencies:
       (v1.29.290) while the package it ships in carries a four-part version
       (1.29.290.0), so the CLI reading is a build identifier that merely looks
       like semver. Added as row 12 by PM ruling on the AP-4a E-1 escalation;
-      the second E-1 candidate, node, remains out of scope and stays a
-      prerequisite note on git-mcp-server (R7).
+      the second E-1 candidate, node, became a row under BL-207 AP-1a.
 
   - id: windows-terminal
     class: machine-layer

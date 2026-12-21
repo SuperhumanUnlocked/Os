@@ -1,0 +1,308 @@
+{
+ "run": {
+  "bl": "BL-121",
+  "ap": "AP-4c",
+  "generated_at": "__GENERATED_AT__",
+  "manifest_path": "D:\\Os\\os_organism\\Epoptis\\dependency_reporting\\dependency_manifest.yaml",
+  "repo_root_token": "%OS_ORGANISM_OS_ROOT%",
+  "observed_roots": {
+   "%OS_ORGANISM_OS_ROOT%": {
+    "path": "__ROOT__",
+    "source": "--repo-root",
+    "exists": true
+   },
+   "%OS_ORGANISM_PACKAGE_ROOT%": {
+    "path": "__ROOT__\\os_organism",
+    "source": "no release manifest: a checkout of this code",
+    "exists": false
+   },
+   "%OS_ORGANISM_TOOLS_ROOT%": {
+    "path": null,
+    "source": "not given",
+    "exists": false
+   },
+   "%OS_ORGANISM_INSTANCE_ROOT%": {
+    "path": null,
+    "source": "not given",
+    "exists": false,
+    "files": {
+     "runtime.local.json": false,
+     "client_topology.local.json": false
+    }
+   }
+  },
+  "world_origins": {},
+  "child_envelope": {
+   "cwd": "D:\\Temp\\epoptis-cache\\child-cwd",
+   "uv_cache_dir": "D:\\Temp\\epoptis-cache\\uv-cache",
+   "set": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+   },
+   "removed": [
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "VIRTUAL_ENV",
+    "UV_PROJECT*"
+   ]
+  },
+  "host": "Gepetto",
+  "python": "3.14.10",
+  "status": "SUCCESS",
+  "row_count": 4,
+  "observation_status_counts": {
+   "ok": 0,
+   "source-unavailable": 4,
+   "parse-failed": 0,
+   "manager-failed": 0
+  },
+  "manager_failed_rows": [],
+  "world_checks": {},
+  "direct_declaration_counts": {},
+  "governed_runtimes": [],
+  "embedded_capability_conformity": {
+   "sqlite": {}
+  },
+  "watchlist_count": 0
+ },
+ "observations": [
+  {
+   "id": "node",
+   "row_class": "toolchain",
+   "manager_ref": "winget",
+   "unmanaged_reason": null,
+   "acquisition_kind": "winget",
+   "version_scheme": "semver",
+   "resolved_location": "C:\\Program Files/nodejs",
+   "location_exists": true,
+   "installed_version": "26.15.1",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "os_organism/setup.ps1",
+     "field": "minimum Node.js version setup.ps1 accepts",
+     "value": null,
+     "resolved": false,
+     "note": "cited file does not exist"
+    }
+   ],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "unknown",
+   "prereleases_seen": [],
+   "comparison_upstream": "unknown",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [
+    "only range expressions declared; ranges are not evaluated here"
+   ],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "source-unavailable",
+   "upstream_note": null,
+   "upstream_error": "offline fixture: no upstream queried",
+   "cache_age_seconds": null,
+   "observed_at": "2026-12-21T02:05:51.778535+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "npm",
+   "row_class": "toolchain",
+   "manager_ref": "node",
+   "unmanaged_reason": null,
+   "acquisition_kind": "bundled",
+   "version_scheme": "semver",
+   "resolved_location": "C:\\Program Files/nodejs/node_modules/npm",
+   "location_exists": true,
+   "installed_version": "11.21.3",
+   "installed_probe_error": null,
+   "declared_constraints": [],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "n/a",
+   "prereleases_seen": [],
+   "comparison_upstream": "unknown",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "source-unavailable",
+   "upstream_note": "bundled: delivered inside the installation of 'node' and moves with it; no independent upstream channel exists to query (by design, not a failure)",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-12-21T02:05:51.810596+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "git-mcp-server",
+   "row_class": "pm-tooling",
+   "manager_ref": "npm",
+   "unmanaged_reason": null,
+   "acquisition_kind": "npm-global",
+   "version_scheme": "semver",
+   "resolved_location": "C:\\Users\\mirko/AppData/Roaming/npm",
+   "location_exists": true,
+   "installed_version": "3.0.1",
+   "installed_probe_error": null,
+   "declared_constraints": [],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "unknown",
+   "prereleases_seen": [],
+   "comparison_upstream": "unknown",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "source-unavailable",
+   "upstream_note": null,
+   "upstream_error": "offline fixture: no upstream queried",
+   "cache_age_seconds": null,
+   "observed_at": "2026-12-21T02:05:52.269347+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "winget",
+   "row_class": "machine-layer",
+   "manager_ref": null,
+   "unmanaged_reason": "os-delivered",
+   "acquisition_kind": "os",
+   "version_scheme": "os-build",
+   "resolved_location": "C:\\Users\\mirko/AppData/Local/Microsoft/WindowsApps",
+   "location_exists": true,
+   "installed_version": "1.30.320",
+   "installed_probe_error": null,
+   "declared_constraints": [],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "unknown",
+   "prereleases_seen": [],
+   "comparison_upstream": "unknown",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "source-unavailable",
+   "upstream_note": null,
+   "upstream_error": "offline fixture: no upstream queried",
+   "cache_age_seconds": null,
+   "observed_at": "2026-12-21T02:05:53.498571+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  }
+ ],
+ "runtime_context": {
+  "governed_runtimes": [],
+  "host_inventory": [],
+  "embedded_capabilities": [
+   {
+    "capability_id": "sqlite",
+    "title": "SQLite, bundled in the CPython runtime behind the sqlite3 module",
+    "management_class": "runtime-bundled",
+    "provider_kind": "python-runtime",
+    "provider_module": "sqlite3",
+    "version_scheme": "semver",
+    "version_source": "sqlite3.sqlite_version",
+    "registry_note": "Registered because the repository proves the dependency: productive sqlite3 consumers in Persistence, MK Governance, M2 and Registry, and every framework DB open calls require_sqlite_floor(), which refuses below the floor. The floor is read from the single definition named in floor_source, never from this entry and never from a call site.",
+    "evidence": {
+     "status": "none-found",
+     "consumer_count": 0,
+     "consumer_files": [],
+     "consumer_sites": [],
+     "contract_sites": [],
+     "declared_floor": null,
+     "floor_status": "canonical-floor-source-unreadable",
+     "floor_provenance": {
+      "path": "os_organism/persistence/_db.py",
+      "symbol": "SQLITE_MIN_VERSION",
+      "line": null,
+      "detail": "canonical floor source os_organism/persistence/_db.py does not exist"
+     },
+     "scanned_suffixes": [
+      ".py"
+     ],
+     "search_limit": "positive evidence only: files under the repository root with these suffixes, minus caches, vendored trees and the reporter itself. A capability absent from this list was not seen by these criteria — that is not a claim that nothing uses it."
+    },
+    "runtime_observations": [],
+    "probe_performed": false,
+    "probe_skipped_reason": "no positive consumer evidence in the repository; a runtime-bundled capability is observed only where the code proves it is used"
+   }
+  ]
+ },
+ "watchlist": [],
+ "coverage": {
+  "covered_surfaces": [
+   "All manifest rows: resolved location, installed version via typed version_check, declared constraints joined live.",
+   "Upstream: winget (one enumeration), GitHub Releases (stable only), npm dist-tags asked of the row's own verified npm. A bundled row (npm inside Node.js) has no channel of its own: it names its parent row instead.",
+   "Host tools: Node.js and its bundled npm, read at the setup-managed %PROGRAMFILES%/nodejs installation, never through a PATH shim; the chain winget -> node -> npm -> git-mcp-server follows manager_ref.",
+   "Upstream for DIRECT declarations of every uv project (): the PEP 691 simple API of the default index, stable releases only, fully yanked releases and prereleases recorded and never compared. Compared under version_scheme pep440, whose caps are declared in the manifest like every other scheme.",
+   "upstream_liveness per direct declaration: the upload date of the newest stable release, the dates of the five most recent, and the withdrawal markers the index itself states (PEP 792 project status, PEP 592 yanks at or above the installed version, with the publisher's own reason). Dates come from PEP 700 upload-time on the same PEP 691 response — no second endpoint, no second cache.",
+   "Declaration-capped rows: where a row is behind upstream and its own declared specifier excludes the latest published version, both views say so. Derived at render time from the declared specifier and the latest observed version; no verdict field was added to the record.",
+   "uv projects, three independent local checks each: lock currency (uv export --locked), environment population against a uv-native projection of the frozen lock (uv tree --frozen --format json, markers resolved for the environment's own interpreter and the dependency groups its evidenced origin was synced with: default groups for a checkout with .git, --no-dev for a release whose manifest-v1 release.json names the observed uv.lock, no projection at all when nothing or something contradictory evidences the origin), and interpreter conformity (.python-version against the interpreter that actually runs the environment, with pyvenv.cfg as corroboration).",
+   "Integrity: governed expected_sha digests for vendor-binary rows.",
+   "Consumer edges: repository-wide grep over scripts, configs and Python, excluding documentation, caches and vendored trees.",
+   "Governed runtimes, one per uv project: the interpreter that project's own environment runs, asked directly, carrying its declarations as key-addressed provenance — .python-version as a whole file, [project] requires-python and [tool.uv] required-version as TOML key paths. No line-number anchor and no version literal originates in this reporter; every value was read from the file on this run.",
+   "Embedded runtime capabilities, gated on positive repository evidence: SQLite through sqlite3.sqlite_version, read INSIDE each governed interpreter and compared against the floor the consuming code itself declares. The floor is extracted from that code, so it moves when the code moves.",
+   "Host interpreter rows, restated as bootstrap inventory and verified rather than labelled: each one's probe binary is resolved and compared against every governed interpreter, and a row that turned out to be one would be reported as a contradiction.",
+   "Rust: the toolchain's rustc read inside its toolchain directory, never through the rustup proxy; the six governed cargo tools by their own --version; both anchored on tools/rust/tool-pins.toml. Each Cargo project's three declaration files read into cargo_state (toolchain request, direct dependencies, locked packages, file digests); for the seed, which locked crates.io packages have a .crate in the user registry cache, by file existence.",
+   "Rust upstream: latest stable Rust from static.rust-lang.org channel-rust-stable.toml; for the cargo tools and the Observer's direct crates, the latest stable unyanked version from the crates.io sparse index (prereleases and yanked versions recorded, never compared), and license and yanked of the installed or locked version (license from the crates.io API, at most one request per second). License and yanked are value-neutral facts. The seed is never compared with upstream."
+  ],
+  "explicitly_deferred": [
+   "R1 — LLM runtimes and models (Ollama, HuggingFace CLI, vLLM/TRT-LLM): out of scope by operator ruling.",
+   "R2 — Spark device state (targets/dgx_spark scripts and specs, on-target activate.sh): out of scope by operator ruling.",
+   "External-client configuration under %USERPROFILE% and %APPDATA% (Claude Desktop, Codex): not readable from the engineering root; last captured by the BL-121 AP-1 operator checklist and NOT refreshed by this run — treat that data as of its own capture date, not this report's.",
+   "Upstream versions for TRANSITIVE packages in either uv project: not observed, and deliberately not reported as unknown either. A transitive package is chosen by the resolver to satisfy a direct declaration and pinned by uv.lock; nobody can upgrade it on its own, so a behind/ahead verdict on it would be unactionable, and 100+ such rows would bury the 0 that are actionable. Their presence and installed version ARE observed — see world_state.",
+   "Whether anything ought to be adopted, and any judgement about maintenance — stale, abandoned, replace, a score, or how long a gap has stood: not computed anywhere. The report states installed, latest observed, and the date that release was published. What follows from those is the reader's call.",
+   "Any comparison of this run against an earlier one: impossible by construction. The reporter is stateless and keeps exactly two artifacts, latest.json and latest.md, each replaced whole. The timestamped report series was removed in AP-4d-ADD because nothing ever read it; files already on disk from it are left untouched.",
+   "Environment state remains a local observation: the uv calls that read an environment still carry --offline and the AP-4c verb allowlist is unchanged. The upstream axis reaches the index over HTTP through the adapter layer, never through uv.",
+   "Runtime-bundled capabilities with no positive consumer evidence: not enumerated at all, and deliberately not listed as absent either. This report carries no negative capability inventory — a capability missing from runtime_context is one the evidence scan did not prove is used, never one proven unused.",
+   "Upstream for runtime-bundled capabilities: not observed. A bundled capability has no acquisition channel of its own — it moves when its runtime moves — so a behind/ahead verdict against a published SQLite release would name an upgrade nobody in this system can perform.",
+   "Any judgement that a governed interpreter or a bundled capability ought to move: not computed. Conformity states whether the runtime satisfies the floor the code already refuses to run below, and stops there.",
+   "Host inventory as runtime truth: nothing is derived from it. No capability version, no floor comparison and no environment verdict reads the host interpreter, which on this machine reports the same Python version as the governed runtimes while bundling a different SQLite.",
+   "For Cargo projects: lock currency, the target-selected graph, transitive crates and build state are not observed — they need Cargo's own resolver. The seed's crates are not compared with upstream at all."
+  ],
+  "unresolved_discoveries": [
+   "node: declared constraint os_organism/setup.ps1 unresolved (cited file does not exist)"
+  ],
+  "discovery_errors": [
+   "node: source-unavailable — offline fixture: no upstream queried",
+   "git-mcp-server: source-unavailable — offline fixture: no upstream queried",
+   "winget: source-unavailable — offline fixture: no upstream queried"
+  ],
+  "conflicting_sources": []
+ }
+}

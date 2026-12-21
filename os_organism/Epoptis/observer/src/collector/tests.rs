@@ -757,6 +757,93 @@ fn one_commit_holds_every_state_and_host_rows_stay_once() {
     assert_eq!(roots_seen, ["lane_1", "production"]);
 }
 
+/// A report the Python producer generated (BL-207 AP-1a: the real manifest's
+/// winget -> node -> npm -> git-mcp-server rows, real host probes, upstreams
+/// offline) with the new acquisition kind `bundled`.
+const BUNDLED_FIXTURE: &str = include_str!("fixtures/report-bundled.json");
+
+/// The producer's `bundled` npm row parses unchanged and joins the host
+/// subject like any other host row: once per (row, location), its manager
+/// edge to node intact, one declared verdict per root after a second root's
+/// collection. Fails if the contract refuses the new vocabulary value or if
+/// the host grouping drops or duplicates the Node.js chain.
+#[test]
+fn a_producer_bundled_row_parses_and_groups_once_per_host() {
+    let roots = production();
+    let started = Timestamp::now();
+    let at = iso(started);
+    let document = |root: &str| {
+        let text = observed_at(
+            &BUNDLED_FIXTURE
+                .replace("__GENERATED_AT__", &at)
+                .replace("__ROOT__", &root.replace('\\', "\\\\")),
+            &at,
+        );
+        parse(
+            text.as_bytes(),
+            &Expected {
+                root,
+                started,
+                finished: started.plus(Duration::from_secs(1)),
+            },
+        )
+        .unwrap()
+    };
+    let doc = document(r"D:\Prod\current");
+    let npm = doc.observations.iter().find(|r| r.id == "npm").unwrap();
+    assert_eq!(
+        (npm.acquisition_kind.as_str(), npm.manager_ref.as_deref()),
+        ("bundled", Some("node"))
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), "lane-1", FreshnessPolicy::RULED, started)
+        .unwrap()
+        .0;
+    let mut previous = None;
+    for (offset, env, root) in [
+        (2, RootKey::Production, r"D:\Prod\current"),
+        (3, RootKey::Lane1, r"D:\Os"),
+    ] {
+        let keys = target_keys(&roots, env);
+        let now = started.plus(Duration::from_secs(offset));
+        store
+            .begin(
+                &keys
+                    .iter()
+                    .map(|k| mapping::descriptor(k, "host-a"))
+                    .collect::<Vec<_>>(),
+                now,
+            )
+            .unwrap();
+        let mapped = outcomes(
+            &document(root),
+            env,
+            Path::new(root),
+            &keys,
+            previous.as_ref(),
+            now,
+        );
+        store.complete(&mapped, now).unwrap();
+        previous = store.projection().current.clone();
+    }
+    let current = previous.unwrap();
+    let host = current.subject(&host_key()).unwrap();
+    let ids: Vec<&str> = host.rows.iter().map(|r| r.row_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["git-mcp-server", "node", "npm", "winget"],
+        "held once"
+    );
+    let npm = host.rows.iter().find(|r| r.row_id == "npm").unwrap();
+    let roots_seen: Vec<&str> = npm.per_root.iter().map(|e| e.root.as_str()).collect();
+    assert_eq!(roots_seen, ["lane_1", "production"]);
+    assert_eq!(
+        (npm.state, npm.reason.as_deref(), npm.comparison_upstream),
+        (RowState::Observed, None, Some(UpstreamComparison::Unknown)),
+        "no upstream of its own is no failure"
+    );
+}
+
 /// The fixture's production document with one row changed by `change`, mapped
 /// for the subject `guard`: its first row and its conformity.
 fn mapped_with(

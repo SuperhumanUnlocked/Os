@@ -361,15 +361,31 @@ class NpmAdapter:
     def __init__(self, cache: ResponseCache) -> None:
         self.cache = cache
 
-    def lookup(self, package: str) -> UpstreamResult:
+    def lookup(self, package: str, npm: str = "npm") -> UpstreamResult:
+        """``npm view <package> --json``, asked of ``npm``.
+
+        ``npm`` is the row's own verified npm (its resolved absolute
+        ``version_check.bin``, BL-207 AP-1a): the registry is asked by the same
+        installation that reported the global tree, never by whatever shim
+        leads PATH. The exit code is read before the body: on failure npm
+        still prints a JSON document (``{"error": ...}``), and parsing that
+        as package metadata would cache an error as an answer.
+        """
         key = f"npm:view:{package}:v1"
         cached = self.cache.get(key)
         if cached is not None:
             return self._from_payload(cached.payload, cache_age=cached.age_seconds)
 
-        ran, text, _rc = run_argv(["npm", "view", package, "--json"], timeout=120)
+        ran, text, rc = run_argv([npm, "view", package, "--json"], timeout=120)
         if not ran:
             return UpstreamResult(status=STATUS_SOURCE_UNAVAILABLE, error=text, source_note="npm")
+        if rc != 0:
+            head = text.strip().splitlines()[:1]
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE,
+                error=f"npm view exited {rc}; output starts {head!r}",
+                source_note="npm",
+            )
         try:
             blob = json.loads(text)
         except json.JSONDecodeError as exc:
@@ -1098,6 +1114,36 @@ class OsAdapter:
 
 
 # --------------------------------------------------------------------------
+# bundled rows — delivered inside their manager's installation
+# --------------------------------------------------------------------------
+
+#: The acquisition kind of a row shipped inside another row's installation
+#: (BL-207 AP-1a: npm inside Node.js).
+BUNDLED_KIND = "bundled"
+
+
+def bundled_upstream(row: dict[str, Any]) -> UpstreamResult:
+    """A bundled row has no upstream channel: it moves when its parent moves.
+
+    Same status reasoning as :class:`OsAdapter` — no version is obtained, so
+    the comparison is ``unknown`` and the status must not be ``ok``, while
+    nothing failed and ``error`` stays None. The note names the parent row,
+    which is where the version this row will move to is decided. Answered
+    before the null-source fallback, which would call the row OS-delivered.
+    """
+    return UpstreamResult(
+        latest_version=None,
+        release_channel="n/a",
+        status=STATUS_SOURCE_UNAVAILABLE,
+        error=None,
+        source_note=(
+            f"bundled: delivered inside the installation of {row.get('manager_ref')!r} and moves with it; "
+            "no independent upstream channel exists to query (by design, not a failure)"
+        ),
+    )
+
+
+# --------------------------------------------------------------------------
 # dispatch
 # --------------------------------------------------------------------------
 
@@ -1203,6 +1249,8 @@ class AdapterSet:
             return self.uv_world.lookup(world_root)
         if row["class"] == CARGO_WORLD_CLASS:
             return cargo_world_upstream()
+        if row.get("acquisition_kind") == BUNDLED_KIND:
+            return bundled_upstream(row)
         if latest_source is None:
             return self.os_layer.lookup()
         scheme, _, target = str(latest_source).partition(":")
@@ -1223,7 +1271,8 @@ class AdapterSet:
         if scheme == "github":
             return self.github.lookup(target)
         if scheme == "npm":
-            return self.npm.lookup(target)
+            npm = resolve_tokens(row.get("version_check", {}).get("bin"), roots) or "npm"
+            return self.npm.lookup(target, npm)
         return UpstreamResult(
             status=STATUS_SOURCE_UNAVAILABLE, error=f"no adapter for latest_source scheme {scheme!r}"
         )

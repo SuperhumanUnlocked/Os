@@ -252,6 +252,132 @@ def run_argv(
     return True, (proc.stdout or "") + (proc.stderr or ""), proc.returncode
 
 
+def run_argv_bytes(
+    argv: list[str], timeout: int = PROBE_TIMEOUT_SEC, envelope: ChildEnvelope | None = None
+) -> tuple[bool, bytes, bytes, int, str | None]:
+    """Run an argv vector of an ALREADY RESOLVED executable, keeping raw bytes.
+
+    For callers that must decode or bound the output themselves: an owner's
+    response is size-checked before it is read as text, and ``wsl.exe`` writes
+    UTF-16. No PATH resolution happens here — ``argv[0]`` must already be the
+    verified executable — so this can never run an unverified shim.
+
+    Returns ``(spawned, stdout, stderr, returncode, problem)``.
+    """
+    placement: dict[str, Any] = {}
+    if envelope is not None:
+        problem = envelope.prepare()
+        if problem is not None:
+            return False, b"", b"", -1, problem
+        placement = {"cwd": str(envelope.cwd), "env": envelope.environment()}
+    try:
+        proc = subprocess.run(  # noqa: S603 - argv list, shell=False, no interpolation
+            argv, capture_output=True, timeout=timeout, check=False, **placement
+        )
+    except FileNotFoundError:
+        return False, b"", b"", -1, f"binary not found: {argv[0]}"
+    except subprocess.TimeoutExpired:
+        return False, b"", b"", -1, f"timed out after {timeout}s: {argv[0]}"
+    except OSError as exc:
+        return False, b"", b"", -1, f"{type(exc).__name__}: {exc}"
+    return True, proc.stdout or b"", proc.stderr or b"", proc.returncode, None
+
+
+def decode_console(raw: bytes) -> str:
+    """Console bytes as text: UTF-16LE when the bytes say so, else UTF-8.
+
+    ``wsl.exe`` writes UTF-16LE without a BOM; read as UTF-8 every second
+    character would be a NUL and no regex would match. A NUL in the second
+    byte of the first character is the signature, as is a UTF-16 BOM.
+    """
+    if raw.startswith(b"\xff\xfe"):
+        return raw[2:].decode("utf-16-le", errors="replace")
+    if len(raw) >= 2 and raw[1] == 0 and raw[0] != 0:
+        return raw.decode("utf-16-le", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
+# --------------------------------------------------------------------------
+# host consumers (BL-207 AP-1a, G8)
+#
+# A host tool that code invokes is resolved the way THAT consumer resolves it:
+# a bare argv[0] through PATH, a declared absolute path as itself. The two
+# modes never stand in for each other — a fixed path that is absent is
+# absence, not a reason to look on PATH, and a PATH consumer gets what PATH
+# gives even when a better-known copy exists elsewhere. Every PATH candidate
+# is listed, because a name that more than one PATH entry answers (ssh: Git's
+# and the System32 OpenSSH) is resolved by whichever entry the consumer's own
+# launch environment puts first.
+# --------------------------------------------------------------------------
+
+CONSUMER_PATH = "path"
+CONSUMER_FIXED = "fixed"
+
+
+@dataclass(frozen=True)
+class ConsumerResolution:
+    name: str
+    mode: str
+    declared: str
+    resolved: str | None
+    candidates: tuple[str, ...]
+    reason: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "mode": self.mode,
+            "declared": self.declared,
+            "resolved": self.resolved,
+            "candidates": list(self.candidates),
+            "reason": self.reason,
+        }
+
+
+def path_candidates(name: str, search_path: str | None = None) -> tuple[str, ...]:
+    """Every PATH entry that answers ``name``, in PATH order, applying PATHEXT."""
+    # os.get_exec_path: the PATH shutil.which itself searches, no environment read of our own.
+    entries = os.get_exec_path() if search_path is None else search_path.split(os.pathsep)
+    found: list[str] = []
+    seen: set[str] = set()
+    for entry in entries:
+        if not entry.strip():
+            continue
+        hit = shutil.which(name, path=entry)
+        if hit is None:
+            continue
+        key = os.path.normcase(os.path.abspath(hit))
+        if key not in seen:
+            seen.add(key)
+            found.append(hit)
+    return tuple(found)
+
+
+def resolve_consumer(
+    name: str, mode: str, fixed: str | None = None, roots: dict[str, str] | None = None,
+    search_path: str | None = None,
+) -> ConsumerResolution:
+    """Resolve one consumer's executable by that consumer's own mode."""
+    if mode == CONSUMER_PATH:
+        candidates = path_candidates(name, search_path)
+        if not candidates:
+            return ConsumerResolution(name, mode, name, None, (), f"no PATH entry answers {name!r}")
+        reason = "first PATH entry that answers the bare name"
+        if len(candidates) > 1:
+            reason += f"; {len(candidates)} PATH entries answer it, so the consumer's launch PATH decides"
+        return ConsumerResolution(name, mode, name, candidates[0], candidates, reason)
+    if mode == CONSUMER_FIXED:
+        if not fixed:
+            raise ValueError(f"{name}: a fixed-path consumer declares its path")
+        path = resolve_tokens(fixed, roots or {}) or fixed
+        if "%" in path:
+            return ConsumerResolution(name, mode, fixed, None, (), f"path token not expanded: {path}")
+        if Path(path).is_file():
+            return ConsumerResolution(name, mode, fixed, path, (path,), "declared absolute path")
+        return ConsumerResolution(name, mode, fixed, None, (), f"declared path absent: {path} (PATH is not consulted)")
+    raise ValueError(f"{name}: unknown consumer mode {mode!r}")
+
+
 def probe(row: dict[str, Any], roots: dict[str, str]) -> ProbeResult:
     """Execute one row's ``version_check`` and apply its regex."""
     check = row["version_check"]

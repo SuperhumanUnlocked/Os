@@ -2,10 +2,10 @@
 
 **Component:** `os_organism.Epoptis.dependency_reporting`
 **Purpose:** Report declared, installed and upstream dependency evidence independently. No recommendations, reconciliation, deletion, installation or lock changes.
-**Fact Sheet Version:** v2.0.0
-**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`
-**Last Updated:** 2026-12-14
-**Maintainer:** PM2 (BL-205 review stream)
+**Fact Sheet Version:** v2.1.0
+**Describes Code Version:** Lane 1 BL-207 AP-1a (base `8005f20acabfc19689484255ced50f6ef1ed9345`)
+**Last Updated:** 2026-12-21
+**Maintainer:** PM1 (BL-207)
 **Status:** Production-Ready
 
 Use the launcher. Never start through bare `uv run` because reconciliation occurs before Python can guard the environment. This package imports neither persistence nor config. Keep strict YAML and release-manifest rules local.
@@ -56,8 +56,10 @@ The interpreter is always the launcher's own root `.venv`; `--repo-root` names o
 | `--cache-dir` (`-CacheDir`) | module `.upstream_cache/` | Upstream response cache and child envelope. Refused inside a release root |
 | `--print-md` | off | Also render the markdown view to stdout |
 | `--verify-anchors` | off | Prove every provenance anchor still holds, then exit. Writes nothing, no network, no subprocess |
+| `--inventory` | off | Print one offline `InventorySnapshot` v1 JSON object to stdout, then exit (*Offline inventory*). No report, no upstream cache, no network |
+| `--evidence FILE` | none | With `--inventory` only, repeatable: an owner evidence envelope read as data |
 
-The `-ToolsRoot`/`-InstanceRoot`/`-ReportsDir`/`-CacheDir` spellings exist only in the launcher, which rewrites them token by token; every other argument passes through verbatim.
+`--print-md`, `--verify-anchors` and `--inventory` are mutually exclusive, and `--evidence` without `--inventory` is refused (argparse usage error, exit 2). The `-ToolsRoot`/`-InstanceRoot`/`-ReportsDir`/`-CacheDir` spellings exist only in the launcher, which rewrites them token by token; every other argument passes through verbatim.
 
 ### Exit codes
 
@@ -67,7 +69,10 @@ The `-ToolsRoot`/`-InstanceRoot`/`-ReportsDir`/`-CacheDir` spellings exist only 
 | 1 | `--verify-anchors`: an anchor failed; otherwise an uncaught crash |
 | 2 | Manifest rejected (also under `--verify-anchors`), or an argparse usage error; no report written |
 | 3 | Observation invariant broken; no report written (the upstream cache and envelope directories may already exist) |
-| 4 | A reports or cache directory, given or defaulted, lies at or below a directory carrying `release.json`; refused before anything runs (CLI only) |
+| 4 | A reports or cache directory, given or defaulted, lies at or below a directory carrying `release.json`; refused before anything runs (CLI only). Under `--inventory`: the child envelope lies inside a release |
+| 5 | `--inventory` only: the snapshot is partial (at least one gap); it is still emitted |
+
+Under `--inventory`, exits 0 and 5 emit exactly one JSON object on stdout; 2, 3 and 4 emit none (the reason goes to stderr).
 | 64 | (launcher) `.venv` absent |
 | 65 | (launcher) interpreter absent |
 | 66 | (launcher) module not importable (checked before the reporter runs) |
@@ -76,7 +81,7 @@ Version drift is NOT an exit condition: the launcher starts, the reporter record
 
 ## State
 
-**Manifest:** `dependency_manifest.yaml` — 22 `dependencies` rows and 3 `watchlist` entries. Rows identify observation subjects and store facts only where no machine-readable authoritative source exists; declared values are resolved live through anchors. The file header documents every field, vocabulary and rule.
+**Manifest:** `dependency_manifest.yaml` — 24 `dependencies` rows and 3 `watchlist` entries. Rows identify observation subjects and store facts only where no machine-readable authoritative source exists; declared values are resolved live through anchors. The file header documents every field, vocabulary and rule.
 
 **Output:** both files are replaced atomically per run (`<name>.<pid>.tmp`, then `os.replace`; a failed write leaves the `.tmp`, because nothing is ever deleted). `reports/` is gitignored (`reports/test_justification/` belongs to `Epoptis/test_justification`, not to this reporter).
 
@@ -106,7 +111,7 @@ Every environment read is registered in `os_organism/config/env_registry.py`; a 
 The `caddy` row locates the installed artifact and independently anchors `paths.caddy_bin` in `os_organism/config/runtime.json` as a location contract (a conformance observation, not a second source for Bootstrap) and the `"version":` line of `tools/release/caddy.lock` (JSON under a `.lock` suffix, which the key reader would parse as TOML, so it is located by text).
 
 ### Network egress
-A report run (not `--verify-anchors`) goes online for every upstream answer not in the cache: HTTP to PyPI (PEP 691 simple API), GitHub Releases, crates.io, `static.rust-lang.org`, and the children `winget upgrade --include-unknown --disable-interactivity` and `npm view <pkg> --json`, which connect out themselves. A first run with an empty `--cache-dir` therefore contacts all of them; a repeat run inside the 24 h TTL makes no request for cached keys. There is no offline switch: an egress fence
+`--verify-anchors` and `--inventory` make no network call and query no upstream. A report run goes online for every upstream answer not in the cache: HTTP to PyPI (PEP 691 simple API), GitHub Releases, crates.io, `static.rust-lang.org`, and the children `winget upgrade --include-unknown --disable-interactivity` and `npm view <pkg> --json`, which connect out themselves. A first run with an empty `--cache-dir` therefore contacts all of them; a repeat run inside the 24 h TTL makes no request for cached keys. There is no offline switch: an egress fence
 around a reporter run sees these as hits.
 
 ## Observation axes
@@ -169,7 +174,7 @@ Against an observed root everything else is a file read (`rglob` consumer and ca
 | `<world>\.venv\Scripts\python.exe -c <identity probe>` (`runtimes.py`), `-c <sqlite3 probe>` (`capabilities.py`) | governed runtime / capability |
 | row `version_check`s under the observed roots: `<world>\.venv\Scripts\python.exe --version` ×3, `%OS_ORGANISM_PACKAGE_ROOT%\EC\caddy\runtime\caddy.exe version`, `%OS_ORGANISM_TOOLS_ROOT%\OpenAITunnelclient\tunnel-client.exe --version` | per row |
 
-Host-side `version_check`s, also inside the envelope: `uv/pwsh/git/winget --version`, `%PROGRAMFILES_X86%\cloudflared\cloudflared.exe --version`, the user-profile `python.exe --version`, `rustc`/cargo tools (see *Rust rows*), `npm ls -g --depth=0`, `powershell.exe -NoProfile -Command (Get-AppxPackage …)`. Outside the envelope, with the parent environment: `winget upgrade`, `npm view` and all HTTP (see *Network egress*). uv may itself run the
+Host-side `version_check`s, also inside the envelope: `uv/pwsh/git/winget --version`, `%PROGRAMFILES%\nodejs\node.exe --version`, `%PROGRAMFILES%\nodejs\npm.cmd --version`, `%PROGRAMFILES_X86%\cloudflared\cloudflared.exe --version`, the user-profile `python.exe --version`, `rustc`/cargo tools (see *Rust rows*), `%PROGRAMFILES%\nodejs\npm.cmd ls -g --depth=0`, `powershell.exe -NoProfile -Command (Get-AppxPackage …)`. Outside the envelope, with the parent environment: `winget upgrade`, `npm view` (asked of the row's own `%PROGRAMFILES%\nodejs\npm.cmd`; a non-zero exit is `source-unavailable` before any parse or cache write) and all HTTP (see *Network egress*). uv may itself run the
 `--python` interpreter to query it, under the envelope.
 
 **Non-interference guard.** `worlds.run_uv` calls `assert_noninterfering` first, with no bypass: only the verbs `export` and `tree` (`UV_ALLOWED_VERBS`) with mandatory `--frozen`/`--locked` and `--offline`; every reconciling verb and state-changing flag is refused.
@@ -228,9 +233,33 @@ Cargo worlds are manager-delegated. Read `cargo_state` in `latest.json` for appl
 **`cargo_world.observe(root, origin)`** reads `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` with `Path.read_bytes` + `tomllib` and returns `CargoWorldState` (package name, toolchain declaration, file sha256s, lock version, every direct dependency across normal/dev/build and `[target.<spec>.*]` tables, every `[[package]]` as a full-tuple `LockedPackage`). Values stay verbatim strings. Any missing/unreadable/non-UTF-8/invalid/wrong-shape file raises `CargoWorldError(file, reason)` (checked
 manifest, lock, toolchain); there is no partial state. It does **not** claim lock currency, the target-selected graph, feature resolution, what is fetched/built, or upstream currency; it starts no process, writes nothing, uses no network.
 
+### Node.js chain (BL-207 AP-1a)
+`winget -> node -> npm -> git-mcp-server`. `node` (`toolchain`/`winget`, `latest_source winget:OpenJS.NodeJS.LTS`) probes `%PROGRAMFILES%\nodejs\node.exe --version` (leading `v` stripped) and cites the floor once, by the unique text anchor `[version]$NodeVersion -ge [version]` in `os_organism/setup.ps1` (a range: observed, not judged). `npm` is `bundled` (`manager_ref: node`, `latest_source` null) and probes `%PROGRAMFILES%\nodejs\npm.cmd --version`; dispatch answers it before the null-source fallback with `source-unavailable`, no error, and an `upstream_note` naming the parent row — never `os-delivered`. `git-mcp-server` (`manager_ref: npm`) lists the global tree with the same `npm.cmd`. No chain probe uses a PATH shim. A winget enumeration failure cascades `manager-failed` down the whole chain (`manager_subtree` is transitive).
+
+The host `python` row (`%USERPROFILE%\…\Python314\python.exe`) declares nothing since AP-1a (F207-03): the worlds' `.python-version` pins and `requires-python` ranges belong to the governed interpreters (`runtime_context.governed_runtimes`), so a host patch moving apart from a world pin is no verdict.
+
+### Offline inventory (`--inventory`, `inventory.py`, BL-207 D5)
+A second view of the same observation code (`probes.probe`, `constraints.resolve_all`/`evaluate_declared`, `consumers.scan`) with no adapter, no upstream cache and no network; the only directory it touches is the fallback child envelope (`%TEMP%\epoptis-child-envelope`). Stdout carries exactly one JSON object; the caller keeps the bytes and their SHA-256 outside every observed root (no output switch).
+
+| Key | Content |
+|---|---|
+| `schema_version` | `1` |
+| `scope` | `repository` (root, origin kind and reason, package, `revision` = checkout `HEAD` via `git rev-parse` or the release manifest's `commit`, `release` identity `tag`/`commit`/`tree_digest`), `environment`, `profile` (system, machine, host name), `observed_at`, `binding` (`repo_root`, `revision`) |
+| `subjects` | `row:<id>` per manifest row (installation from the row's own probe, declaration, consumers; `update` `not-observed` unless a captured report supplies it, then `historical: true`); `host:ssh`, `host:scp`, `host:wsl` (G8); `rust-provision:<item>` per Verify item (G9). Installation status `present | absent | blocked | failed | not-observed` |
+| `links` | every `manager_ref` edge (`managed-by`, or `bundled-in` for a bundled row) with `installation_verified` for the Node.js chain |
+| `owners` | per owner capture: `owner`, `binding`, `observed_at`, `capture` (`live`/`captured`), `item_count`, `failures` |
+| `evidence` | per `--evidence` file: path, owner, binding, capture time, payload digest, accepted, reason |
+| `gaps` | `code`, `reason`, `subject`, `scope` (`repository | host | evidence`); any gap → exit 5 |
+| `completeness` | `complete | partial`, gap count; complete never implies AP-1f coverage |
+
+- **Ownership (OD1).** For a bundled row and its parent, `path_candidates(<stem>)` under the reporter process: the first PATH hit must be the probed absolute file, else gap `ownership-unverified` with both paths. Nothing is executed through the shim.
+- **Host consumers (G8).** Each resolved by its consumer's mode: `ssh` and `scp` separately through PATH as `ops.py::_ssh_argv`/`_scp_argv` start them (every PATH candidate listed; the inventory's PATH is not the consumer's launch PATH — stated in the entry); `ssh -V` for identity; `wsl.exe --version` (UTF-16LE decoded) as platform presence and host version only — no distribution, guest start or connection. A consumer whose call site is absent from the observed tree is `consumer-absent`. A fixed-path consumer (`probes.CONSUMER_FIXED`) never falls back to PATH.
+- **Rust provisioner (G9).** `pwsh` (first PATH hit, refused if inside the observed root) `-NoProfile -NonInteractive -File <root>\tools\Invoke-RustProvision.ps1 -RepoRoot <root> -Action Verify`, in the envelope, 300 s, output capped at 8 MiB. Read whole or rejected whole: `PINS=` path and SHA-256 equal to the observed `tools/rust/tool-pins.toml`; every `ITEM=` line split by the ordered delimiters `ITEM= RESULT= PATH= FOUND= EXPECTED= OWNER= REASON=` (a delimiter twice = ambiguous; spaces inside values kept; `-` = empty); exactly the items the pins define, once each; a final `RESULT=`/`EXIT_CODE=` consistent with the process exit (0 all PASS, 2 BLOCKED). A consistent BLOCKED item is a result (`blocked`), not a gap. No provisioner other than `Verify` is ever run.
+- **Evidence envelopes.** JSON object with exactly `owner`, `binding`, `captured_at` (ISO with offset), `payload_sha256`, `payload` (text), plus `exit_code` for `rust-provision`. Owners: `rust-provision` (a captured Verify answer, parsed as above, replacing the live capture) and `dependency-report` (a captured `latest.json`, BL-121/AP-4c, whose `generated_at` equals `captured_at` and whose observed root is this scope's). A wrong digest, an unsupported owner, extra keys (no raw environment), more than 8 MiB or another binding than the scope's is rejected with a gap; it is never substituted for this scope.
+
 ## Dependencies
 
-**Requires:** uv (`uv tree --frozen --format json`, `uv export --locked`) · winget · PyPI · GitHub Releases API (tunnel-client, cloudflared, caddy) · npm (git-mcp-server) · crates.io and `static.rust-lang.org` (Rust rows) · `packaging` and `PyYAML` in the lane's root `.venv`.
+**Requires:** uv (`uv tree --frozen --format json`, `uv export --locked`) · winget · PyPI · GitHub Releases API (tunnel-client, cloudflared, caddy) · Node.js and its bundled npm at `%PROGRAMFILES%\nodejs` (rows node, npm, git-mcp-server) · for `--inventory`: `pwsh` (Rust Verify), `git` (checkout revision) · crates.io and `static.rust-lang.org` (Rust rows) · `packaging` and `PyYAML` in the lane's root `.venv`.
 
 ## Used By
 
@@ -252,6 +281,7 @@ Not consumers: `tools/release/materialize.ps1`, `tools/release/release-common.ps
 - **observation_status:** `ok | source-unavailable | manager-failed | parse-failed`. Any `unknown` comparison MUST carry a non-ok status.
 - **comparison_declared / comparison_upstream:** the two comparison axes, separate per row.
 - **Declaration-capped row:** the latest published version does not satisfy the declared specifier; distinct from plain `behind`, where a lock refresh suffices.
+- **`bundled`** (acquisition kind): delivered inside the installation of the row its `manager_ref` names; no upstream of its own (npm in Node.js).
 - **unmanaged_reason:** required exactly when `manager_ref` is null — `os-delivered | external-manager-no-row | manual-vendor-drop | unmanaged-finding`.
 - **`host-bootstrap-inventory`:** category for a manifest interpreter row that is not a governed runtime; its binary is compared against every governed interpreter, a match is a contradiction.
 - **`runtime-bundled`:** management class for a capability nobody acquires; no upstream axis.
