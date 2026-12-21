@@ -439,7 +439,7 @@ dependencies:
     version_scheme: semver
     prerequisite_notes:
       - "Installed by os_organism/setup.ps1 step [2/13] as winget OpenJS.NodeJS.LTS into %PROGRAMFILES%/nodejs; setup itself checks `node --version` through PATH, so a PATH that resolves node elsewhere leaves this installation's ownership unverified (stated by the inventory view, report.py --inventory)."
-      - "Consumers: the E3 node_test qualification (the os_organism/EC/ui/js/panels/*.test.js suite) and the Git MCP server row below, which runs on this Node."
+      - "Consumers: the E3 node_test qualification (the UI panel JavaScript tests) and the Git MCP server row below, which runs on this Node."
     aliases: ["OpenJS.NodeJS.LTS", "Node.js", "node.exe"]
     source_annotation: >
       winget upgrade is keyed by package id only. Its answer applies to this
