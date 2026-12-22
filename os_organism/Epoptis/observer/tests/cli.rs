@@ -2147,12 +2147,26 @@ fn three_observers_exchange_their_own_database_observations() {
     for (id, env) in ENVIRONMENTS {
         let dir = base.path().join(format!("state-{id}"));
         let files = state_files(&dir);
+        // The Observers still run: a commit may be under way in the Store's
+        // `.<name>.<pid>.<nanos>.tmp`.
+        let of_contract = |file: &str| {
+            ["current.json", "schedule.json", "schedule_database.json"]
+                .iter()
+                .any(|name| {
+                    file == *name
+                        || file
+                            .strip_prefix(&format!(".{name}."))
+                            .and_then(|rest| rest.strip_suffix(".tmp"))
+                            .and_then(|rest| rest.split_once('.'))
+                            .is_some_and(|(pid, nanos)| {
+                                [pid, nanos].iter().all(|part| {
+                                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
+                                })
+                            })
+                })
+        };
         assert!(
-            files.contains(&"current.json".to_string())
-                && files.iter().all(|f| {
-                    ["current.json", "schedule.json", "schedule_database.json"]
-                        .contains(&f.as_str())
-                }),
+            files.contains(&"current.json".to_string()) && files.iter().all(|f| of_contract(f)),
             "{id}: no file beyond the state contract: {files:?}"
         );
         let current: serde_json::Value =
