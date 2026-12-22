@@ -15,11 +15,12 @@ from ..config.runtimes_schema import (
     HeavyChatResponse,
     HeavyLoadRequest,
 )
+from ..core._trial import Instance, Message, Selection
 from ..core.deploy_state import (
     deploy_refusal_payload,
     deploy_refusal_text,
 )
-from ..core.runtime_manager import RuntimeManager
+from ..core.runtime_manager import OperationInProgress, RuntimeManager
 from ..dtos.ui import (
     HeavyLoadResponse,
     HeavyProfileResponse,
@@ -174,6 +175,62 @@ async def get_profiles():
 # GET /api/heavy/status
 # =============================================================================
 
+def _trial():
+    control = _get_manager().trial
+    if control is None:
+        raise HTTPException(503, "Trial control unavailable")
+    return control
+
+
+@router.get("/trial", include_in_schema=False)
+async def trial_status():
+    from fastapi.responses import JSONResponse
+
+    try:
+        from fastapi.encoders import jsonable_encoder
+
+        return JSONResponse(jsonable_encoder(await _trial().status()), headers={"Cache-Control": "no-store"})
+    except Exception:
+        raise HTTPException(503, "Trial evidence unavailable") from None
+
+
+@router.post("/trial/start", status_code=202, include_in_schema=False)
+async def trial_start(selection: Selection):
+    try:
+        return _trial().begin(selection)
+    except ValueError:
+        raise HTTPException(409, "Trial start unavailable") from None
+
+
+@router.post("/trial/cancel/{operation}", include_in_schema=False)
+async def trial_cancel(operation: str):
+    trial = _trial()
+    if trial.pending != operation:
+        raise HTTPException(409, "Trial operation changed")
+    trial.cancelled = True
+    trial.cancel_signal.set()
+    return {"pending": operation}
+
+
+async def _exclusive_trial(action):
+    try:
+        return await _get_manager()._run_exclusive("Trial", action)
+    except (ValueError, OperationInProgress):
+        raise HTTPException(409, "Trial binding or availability changed. Refresh required.") from None
+    except Exception:
+        raise HTTPException(424, "Trial outcome unknown. Refresh required.") from None
+
+
+@router.post("/trial/stop", include_in_schema=False)
+async def trial_stop(instance: Instance):
+    return await _exclusive_trial(lambda: _trial().stop(instance))
+
+
+@router.post("/trial/chat", include_in_schema=False)
+async def trial_chat(message: Message):
+    return await _exclusive_trial(lambda: _trial().chat(message))
+
+
 @router.get("/status", response_model=RuntimeStatusUiDTO)
 async def get_status():
     """
@@ -321,6 +378,10 @@ async def load_profile(request: HeavyLoadRequest):
         detail = _deploy_refusal_detail(request.profile_id, verdict)
         logger.info("Load refused (deploy state): %s", detail["message"])
         raise HTTPException(status_code=409, detail=detail)
+
+    refusal = await manager.device_start_refusal(request.profile_id)
+    if refusal or not manager.can_start():
+        raise HTTPException(status_code=409, detail=refusal or _start_block_detail(manager))
 
     if not manager.try_begin_load(request.profile_id):
         raise HTTPException(

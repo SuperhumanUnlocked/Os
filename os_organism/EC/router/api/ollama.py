@@ -13,6 +13,7 @@ from os_organism.EC.registry.ollama_desired_state_store import (
 )
 
 from ..config.runtimes_schema import RuntimesConfig
+from ..core.runtime_manager import OperationInProgress
 from ..dtos.ui import (
     DesiredStateWarning,
     OllamaDaemonStartResponse,
@@ -215,9 +216,29 @@ async def start_ollama(request: Request):
 
     Persists desired='running' and proxies the start to Agent2.
     """
-    # Masking-proof ordering (START): persist desired='running' FIRST, before
-    # any Agent2 call. If the persist fails we abort with a typed error and
-    # never touch Agent2 — an unrecordable start must not run silently, or a
+    return await _service_action(request, _start_service, starting=True)
+
+
+async def _service_action(request, action, *, starting=False):
+    manager = getattr(request.app.state, "runtime_manager", None)
+    if manager is None:
+        raise HTTPException(status_code=503, detail="Runtime control unavailable")
+
+    async def dispatch():
+        reason = await manager.service_refusal(_get_agent_url(request), starting=starting)
+        if reason:
+            raise HTTPException(status_code=409, detail=reason)
+        return await action(request)
+
+    try:
+        return await manager.run_service_action(dispatch, starting=starting)
+    except OperationInProgress as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+async def _start_service(request):
+    # Read-only admission precedes persistence. Persist before Agent start.
+    # An unrecordable start must not run silently, or a
     # later probe-gate would read stale 'stopped' and mask the running daemon.
     # A persist success followed by an Agent2 failure is fine: 'running' stands,
     # which at worst yields a benign probe attempt (noise, never masking).
@@ -239,7 +260,7 @@ async def start_ollama(request: Request):
     agent_url = _get_agent_url(request)
     try:
         async with httpx2.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(f"{agent_url}/runtime/ollama/start")
+            resp = await client.post(f"{agent_url}/runtime/v2/ollama/start")
             resp.raise_for_status()
         _require_agent_success(resp)
         logger.info("Ollama daemon started via Agent2")
@@ -264,6 +285,10 @@ async def stop_ollama(request: Request):
 
     Proxies the stop to Agent2, then persists desired='stopped'.
     """
+    return await _service_action(request, _stop_service)
+
+
+async def _stop_service(request):
     # Masking-proof ordering (STOP): Agent2 must CONFIRM the stop first, THEN
     # persist desired='stopped'. A stop that never happened is never recorded.
     store = _get_desired_state_store()
@@ -312,13 +337,19 @@ async def stop_ollama(request: Request):
 
 @router.get("/status", response_model=OllamaDaemonStatusResponse)
 async def ollama_status(request: Request):
-    agent_url = _get_agent_url(request)
+    return await read_service_status(_get_agent_url(request))
+
+
+async def read_service_status(agent_url: str) -> OllamaDaemonStatusResponse:
     try:
         async with httpx2.AsyncClient(timeout=3.0) as client:
             resp = await client.get(f"{agent_url}/runtime/ollama/status")
             resp.raise_for_status()
-        payload = resp.json()
         try:
+            payload = resp.json()
+            # is-active also reports transitions and failures as active=False.
+            if payload["active"] is False and payload.get("status") != "inactive":
+                raise ValueError("Ollama shutdown not confirmed")
             return OllamaDaemonStatusResponse.model_validate(
                 {"active": payload["active"]}
             )

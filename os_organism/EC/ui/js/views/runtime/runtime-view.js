@@ -639,7 +639,7 @@ export function createRuntimeView({
   for (const name of ['subscribe', 'getProfiles', 'ensureProfiles', 'getRuntimeState',
     'getEffectiveRuntime', 'setManualRuntime', 'isSelectorLocked', 'getActiveHeavy', 'getOllama',
     'getStatusQuality', 'getSelectedProfile', 'setSelectedProfile', 'getOverrides', 'setOverrides',
-    'getLastSuccess', 'setLastSuccess', 'getAccordionOpen', 'setAccordionOpen',
+    'getLastSuccess', 'setLastSuccess',
     'getParamGroupOpen', 'setParamGroupOpen', 'getPreference', 'isRunning', 'pokePoll']) {
     if (!runtimeStore || typeof runtimeStore[name] !== 'function') {
       throw new TypeError(`createRuntimeView: runtimeStore.${name} required`);
@@ -676,6 +676,95 @@ export function createRuntimeView({
   // UI selection state ((retired AP-9a) runtime-launch-panel.js:38-51). Kept across deactivate.
   let specs = null;
   let profiles = [];
+  let candidates = null;
+  let listSequence = 0;
+  // Independent of productive selection, even for identical profile IDs.
+  const trials = new Map();
+  const bindings = new Map();
+  let physical = null, trialTimer = null, trialSequence = 0;
+  const forSlot = slot => physical?.client_id === slot ? physical : null;
+  function assigned(slot, rt) {
+    const s = forSlot(slot)?.selection;
+    const row = candidates?.find(item => trialKey(item) === trialFor(slot, rt));
+    return s && row && s.runtime === rt && s.device === row.device && s.profile_id === row.runtime_profile_id
+      && s.runtime_version === row.runtime_version && s.profile_revision === row.profile_revision ? s : null;
+  }
+  function selectedTrial(slot, rt) {
+    const s = assigned(slot, rt);
+    return s && JSON.stringify(s) === bindings.get(slot + '/' + rt) ? s : null;
+  }
+  async function readTrial() {
+    if (!heavyClient.trial) return;
+    const token = isCurrent, seq = ++trialSequence;
+    let next;
+    try { next = await heavyClient.trial(); } catch {
+      // Losing the advisory read cannot establish OFF or authorize another
+      // action against a stale occupant. Keep refresh available.
+      next = physical?.live || physical?.pending || physical?.problem
+        ? { client_id: physical.client_id, occupancy: 'UNKNOWN', problem: 'Trial unverified. Refresh required.' }
+        : null;
+    }
+    if (!_live(token) || seq !== trialSequence) return;
+    physical = next;
+    if (rendered) updateUI();
+    _cancel(trialTimer);
+    if (next?.pending) trialTimer = _later(readTrial, 1500);
+    else store.pokePoll();
+  }
+  const trialKey = row => JSON.stringify(['assessment', row.device, row.runtime,
+    row.runtime_profile_id, row.profile_revision]);
+  const trialFor = (slot, rt) => trials.get(slot)?.get(rt);
+
+  async function readCandidates() {
+    readTrial();
+    const token = isCurrent, sequence = ++listSequence;
+    let rows;
+    try { rows = await runtimeClient?.getAssessmentCandidates?.(); } catch { rows = null; }
+    if (!_live(token) || sequence !== listSequence) return;
+    candidates = Array.isArray(rows) ? rows : null;
+    if (rendered) { _updateProfileDropdowns(); _updateButtonStates(); }
+  }
+
+  function paintCandidates(r, rows, chosen) {
+    const { slot, rt, profileSelect: select } = r;
+    const key = trialFor(slot, rt);
+    const groups = new Map();
+    const matching = (candidates || []).filter(row => row.runtime === rt);
+    const current = matching.find(row => trialKey(row) === key);
+    const signature = JSON.stringify([key, chosen, rows, matching]);
+    if (select.dataset.profileSig !== signature) {
+      _fillSelect(select, rows.length ? profileOptions(rows, chosen, rt)
+        : [{ value: '', label: 'No profiles available' }]);
+      for (const row of matching) {
+        if (!groups.has(row.device)) {
+          const group = h('optgroup', { attrs: { label: `Assessment · ${row.device} · ${runtimeLabel(rt)}` } });
+          groups.set(row.device, group);
+          select.appendChild(group);
+        }
+        const option = h('option', { text: `${row.display_name} · ${row.runtime_version} · ${row.status}` });
+        option.value = trialKey(row);
+        groups.get(row.device).appendChild(option);
+      }
+      if (key && !current) {
+        const missing = h('option', { text: 'Assessment selection unavailable', disabled: true });
+        missing.value = key;
+        select.appendChild(missing);
+      }
+      select.value = key || chosen || '';
+      select.dataset.profileSig = signature;
+    }
+    r.assessment.hidden = !key && candidates !== null;
+    r.assessment.textContent = key
+      ? (current ? `Assessment · ${current.device} · ${current.runtime_profile_id} · Projected ${current.status}. `
+        : 'Assessment selection changed or unavailable. ')
+        + (selectedTrial(slot, rt) ? 'Assigned · ready to start.'
+          : assigned(slot, rt) ? 'Assignment changed. Select the candidate again.'
+            : 'Start unavailable. Check the assignment and Device status.')
+      : 'Assessment list unavailable. Trial Start is disabled.';
+    r.deployAxis.hidden = Boolean(key);
+    r.params.parentNode.hidden = Boolean(key);
+    if (key && r.kvSelect) r.kvSelect.disabled = true;
+  }
   let clientSlots = [];
   let selectedSlot = null;
   let slotLoadError = false;
@@ -909,7 +998,7 @@ export function createRuntimeView({
     if (!_live(token)) return;
     const state = overrideState[slot] && overrideState[slot][rt];
     const profileId = selectedProfiles[slot] && selectedProfiles[slot][rt];
-    if (!state || !profileId) return;
+    if (!state || !profileId || trialFor(slot, rt)) return;
 
     if (_isPreviewPointless(slot, rt)) {                      // F152-27
       state.lastResolved = null;
@@ -921,7 +1010,7 @@ export function createRuntimeView({
     const seq = (previewSeq[key] || 0) + 1;
     previewSeq[key] = seq;
     const isLatest = () => previewSeq[key] === seq;
-    const stillSelected = () => selectedProfiles[slot] && selectedProfiles[slot][rt] === profileId;
+    const stillSelected = () => !trialFor(slot, rt) && selectedProfiles[slot] && selectedProfiles[slot][rt] === profileId;
 
     state.resolving = true;
     _updateResolvingUI(slot, rt, true);
@@ -1067,10 +1156,6 @@ export function createRuntimeView({
     feedbackState.set(key, entry);
     if (!sticky) latestFeedback = entry;
     if (!_active() || !rendered) return;
-    const r = refs.get(slot);
-    if (r && r.rt === rt && r.accordion && !r.accordion.open) {
-      r.accordion.open = true; store.setAccordionOpen(slot, true);
-    }
     _paintCachedFeedback();
   }
 
@@ -1119,6 +1204,10 @@ export function createRuntimeView({
     return {
       stale: store.getStatusQuality() === 'UNKNOWN_STATUS_STALE',
       busy,
+      trial: Boolean(trialFor(slot, rt)), runtime: rt, ollamaActive: store.getOllama().active,
+      trialStart: Boolean(selectedTrial(slot, rt)),
+      trialBusy: Boolean(physical?.live || physical?.pending),
+      trialStop: Boolean(forSlot(slot)?.pending || (forSlot(slot)?.live && physical.can_stop)),
       deployRefused: _isDeployRefused(slot, rt),
       bundle: classifyBundleSignal(profiles, slot),
     };
@@ -1351,6 +1440,7 @@ export function createRuntimeView({
       _subsection('Runtime', runtimeSelector, r.controlAxis),
       _subsection('Model',
         dropdown.node,
+        isOllama ? null : (r.assessment = h('p', { class: 'os-callout', hidden: true })),
         r.deployAxis,
         h('div', { class: 'runtime-profile' }, 'Active Profile: ', r.profileValue),
         isOllama ? h('div', { class: 'ollama-info os-callout', dataset: { status: 'info' } },
@@ -1359,9 +1449,7 @@ export function createRuntimeView({
       isOllama ? null : _subsection('KV-cache', r.params));
   }
 
-  // The status strip (F185-56): the lamp's shape and the state in words, in
-  // the card's summary, so it shows with the card folded (the title already
-  // names the running family). AP-X-2b-3: it reads as a pill (.os-pill).
+  // The client heading pairs the status lamp with the state in words.
   function _renderStatusStrip(slot, rt, r) {
     const state = store.getRuntimeState(slot, rt);
     r.stateText = h('span', { class: 'state-text' });
@@ -1372,7 +1460,7 @@ export function createRuntimeView({
     return r.strip;
   }
 
-  function _renderClientAccordion(entry) {                    // renderer :314-350
+  function _renderClientCard(entry) {                    // renderer :314-350
     const slot = entry.slot_id;
     const rt = store.getEffectiveRuntime(slot);
     const state = store.getRuntimeState(slot, rt);
@@ -1380,20 +1468,28 @@ export function createRuntimeView({
     r.buttons = _renderButtons(slot, rt, r);
     const sel = _renderRuntimeSelector(slot);
     r.runtimeSelect = sel.select;
-    r.body = h('div', { class: 'runtime-card-body' }, _renderRuntimeBody(slot, rt, r, sel.node));
+    const body = _renderRuntimeBody(slot, rt, r, sel.node);
+    r.body = h('div', { class: 'runtime-card-body' }, body);
+    body.appendChild(r.trialPanel = h('section', { hidden: true },
+        r.trialState = h('p', { class: 'os-callout', attrs: { 'aria-live': 'polite' } }),
+        r.trialChat = h('div', { hidden: true },
+          r.prompt = h('textarea', { class: 'os-input', maxLength: 32768, placeholder: 'Message this Trial',
+            attrs: { 'aria-label': 'Trial message' } }),
+          r.send = h('button', { id: 'trial-send-' + slot, class: 'os-btn os-btn-primary', text: 'Send to Trial' }),
+          r.reply = h('p', { attrs: { 'aria-live': 'polite' } }))));
     r.lamp = h('span', { class: `runtime-lamp os-status-icon ${lampClass(state.state)}`, attrs: { 'aria-hidden': 'true' } });
     r.title = h('span', {
       class: 'runtime-name', id: `rtl-title-${slot}`,
       text: `${entry.display_name || slot} · ${slot}`,
     });
-    r.accordion = h('details', {
-      class: 'runtime-card-details', id: `rtl-accordion-${slot}`, open: store.getAccordionOpen(slot),
-    }, r.header = h('summary', { class: 'runtime-header', dataset: { status: _lampStatus(state.state) } },
+    const content = h('div', {
+      class: 'runtime-card-details', id: `rtl-accordion-${slot}`,
+    }, r.header = h('header', { class: 'runtime-header', dataset: { status: _lampStatus(state.state) } },
       r.title, _renderStatusStrip(slot, rt, r)), r.body);
     r.card = h('div', {
       class: `runtime-card os-card${state.state === 'UNKNOWN_RUNNING_PROFILE' ? ' recovery-unknown' : ''}`,
       dataset: { slot },
-    }, r.buttons, r.accordion);
+    }, r.buttons, content);
     refs.set(slot, r);
     return r.card;
   }
@@ -1404,6 +1500,7 @@ export function createRuntimeView({
 
   async function _refreshClients() {
     if (!_active() || !rendered || slotReadInFlight) return;
+    readCandidates();
     const token = isCurrent, sequence = ++slotReadSequence;
     slotReadInFlight = true;
     if (clientRefresh) clientRefresh.disabled = true;
@@ -1441,7 +1538,7 @@ export function createRuntimeView({
       h('div', { class: 'runtime-client-picker os-section' },
         h('label', { attrs: { for: 'runtime-client-select' }, class: 'os-meta-label', text: 'Configuration client' }), clientSelect, clientRefresh),
       operationStatus,
-      entry ? h('div', { class: 'runtime-cards' }, _renderClientAccordion(entry))
+      entry ? h('div', { class: 'runtime-cards' }, _renderClientCard(entry))
         : h('p', { class: slotLoadError ? 'os-callout' : 'os-empty', dataset: { status: 'unknown' }, text: slotLoadError
           ? 'Client slots could not be read. Use Refresh clients to retry.' : 'No bound, visible internal client slots.' })));
     rendered = true; loadErrorEl = null; _renderLoadError(); _paintCachedFeedback();
@@ -1457,7 +1554,8 @@ export function createRuntimeView({
         const profileId = rs.profile;
         if (!profileId || profileId === '(loading...)') continue;
         if (!ATTRIBUTED_RUNNING.includes(rs.state)) continue;
-        if (selectedProfiles[slot][rt] !== profileId) {
+        const leftTrial = trials.get(slot)?.delete(rt);
+        if (leftTrial || selectedProfiles[slot][rt] !== profileId) {
           selectedProfiles[slot][rt] = profileId;
           const r = refs.get(slot);
           if (r && r.rt === rt && r.profileSelect) r.profileSelect.value = profileId;
@@ -1484,20 +1582,32 @@ export function createRuntimeView({
     }
   }
 
+  function trialDisplay(slot) {
+    const trial = forSlot(slot);
+    if (trial?.pending) return { state: 'STARTING', text: 'Trial starting' };
+    if (trial?.live) return trial.ready ? { state: 'READY', text: 'Trial READY' }
+      : { state: 'UNKNOWN', text: 'Trial detected · readiness unverified' };
+    if (trial?.problem && trial.occupancy === 'UNKNOWN')
+      return { state: 'UNKNOWN', text: 'Trial unverified' };
+    return null;
+  }
+
   function _updateLamps() {                                  // :1517-1546
     for (const { slot_id: slot } of clientSlots) {
       const r = refs.get(slot);
       if (!r) continue;
       const rt = store.getEffectiveRuntime(slot);
       if (!rt) continue;
-      const state = store.getRuntimeState(slot, rt);
+      const display = trialDisplay(slot);
+      const state = display || store.getRuntimeState(slot, rt);
       r.lamp.className = `runtime-lamp os-status-icon ${lampClass(state.state)}`;
       if (r.header) r.header.dataset.status = _lampStatus(state.state);
       if (r.strip) r.strip.dataset.status = _lampStatus(state.state);
       if (r.profileValue) {
         const dto = state.profile ? profiles.find(x => x.profile_id === state.profile) : null;
         const badge = dto && dto.worker_capable ? ' \u{1F41D}' : '';
-        r.profileValue.textContent = activeProfileLabel(state.profile, dto) + badge;
+        r.profileValue.textContent = display ? forSlot(slot).live?.profile_id || 'Trial unverified'
+          : activeProfileLabel(state.profile, dto) + badge;
         r.profileValue.title = activeProfileTitle(dto);
       }
     }
@@ -1508,7 +1618,7 @@ export function createRuntimeView({
       const r = refs.get(slot);
       const rt = store.getEffectiveRuntime(slot);
       if (!r || !rt || !r.stateText) continue;
-      r.stateText.textContent = smartStateText(store.getRuntimeState(slot, rt));
+      r.stateText.textContent = trialDisplay(slot)?.text || smartStateText(store.getRuntimeState(slot, rt));
     }
   }
 
@@ -1535,17 +1645,7 @@ export function createRuntimeView({
           }
         }
         if (!r || r.rt !== rt || !r.profileSelect) continue;
-        const select = r.profileSelect;
-        const options = rows.length
-          ? profileOptions(rows, chosen, rt)
-          : [{ value: '', label: 'No profiles available' }];
-        const signature = `${chosen || ''}|${JSON.stringify(options)}`;
-        if (select.dataset.profileSig !== signature) {
-          _fillSelect(select, options);
-          if (!rows.length) select.disabled = true;
-          if (chosen) select.value = chosen;
-          select.dataset.profileSig = signature;
-        }
+        paintCandidates(r, rows, chosen);
 
       }
     }
@@ -1555,7 +1655,24 @@ export function createRuntimeView({
     for (const { slot_id: slot } of clientSlots) {
       const r = refs.get(slot);
       if (!r) continue;
-      if (r.runtimeSelect) r.runtimeSelect.disabled = store.isSelectorLocked(slot);
+      const trial = forSlot(slot);
+      const id = trial?.live?.expected_instance_id;
+      const assignment = trial?.assignment_detail;
+      r.trialPanel.hidden = !trial || (!id && !trial.pending && !trial.problem && !trialFor(slot, r.rt));
+      r.trialState.textContent = trial ? [
+        assignment ? 'Assigned · ' + assignment.profile_id : 'Assignment · ' + (trial.assignment || 'unknown'),
+        trial.pending ? 'Starting Trial…' : id ? (trial.ready ? 'READY' : 'Running · readiness unverified')
+          + ' · ' + trial.live.profile_id + ' · ' + id.slice(0, 12) : 'Device · ' + trial.occupancy,
+        trial.problem,
+      ].filter(Boolean).join(' — ') : '';
+      if (r.instance !== id) {
+        r.instance = id; r.prompt.value = ''; r.reply.textContent = '';
+      }
+      r.trialChat.hidden = !id || !trial.ready;
+      r.send.disabled = r.trialChat.hidden || busy.size > 0 || store.getStatusQuality() === 'UNKNOWN_STATUS_STALE';
+      const locked = Boolean(physical?.live || physical?.pending) || busy.size > 0 || store.isSelectorLocked(slot)
+        || store.getOllama().active !== false || store.getActiveHeavy()?.canStart !== true;
+      if (r.runtimeSelect) r.runtimeSelect.disabled = locked;
       const rt = r.rt;
       const heavy = store.getActiveHeavy();
       const opts = _gateOpts(slot, rt);
@@ -1565,7 +1682,8 @@ export function createRuntimeView({
       for (const [node, decision] of [[r.startBtn, gate.start], [r.stopBtn, gate.stop],
         [r.refreshBtn, gate.refresh]]) {
         node.disabled = decision.disabled;
-        node.textContent = decision.label;
+        node.textContent = node === r.stopBtn && trial?.pending ? 'Cancel Trial'
+          : node === r.stopBtn && id ? 'Stop Trial' : decision.label;
         _busyMark(node, decision.label);
       }
       r.redeployBtn.disabled = gate.redeploy.disabled;
@@ -1577,9 +1695,9 @@ export function createRuntimeView({
         const state = store.getRuntimeState(slot, rt).state;
         // F185-31: an empty listing (only the placeholder) stays disabled whatever
         // the runtime state; the OFF/STOPPED/ERROR re-enable needs a real option.
-        const hasRealOption = Array.from(r.profileSelect.childNodes).some(o => Boolean(o.value));
+        const hasRealOption = Array.from(r.profileSelect.childNodes).some(o => Boolean(o.value) || o.tagName === 'OPTGROUP');
         r.profileSelect.disabled = rt === 'ollama' ? false
-          : !hasRealOption || !['OFF', 'STOPPED', 'ERROR'].includes(state);
+          : locked || !hasRealOption || !['OFF', 'STOPPED', 'ERROR'].includes(state);
       }
     }
     _updateControlAxisDisplay();
@@ -1634,7 +1752,7 @@ export function createRuntimeView({
     }
   }
 
-  function _updateAccordionTitles() {                        // :1578-1601
+  function _updateCardTitles() {                        // :1578-1601
     for (const { slot_id: slot, display_name } of clientSlots) {
       const r = refs.get(slot);
       if (!r) continue;
@@ -1722,7 +1840,7 @@ export function createRuntimeView({
       let disabled;
       let value = '';
       if (!ollama.active) {
-        options = [{ value: '', label: 'Ollama stopped' }];
+        options = [{ value: '', label: ollama.active === false ? 'Ollama stopped' : 'Ollama status unknown' }];
         disabled = true;
       } else {
         const models = ollama.models || [];
@@ -1776,9 +1894,13 @@ export function createRuntimeView({
     _updateLamps();
     _updateStateDisplay();
     if (!presentationOnly) _updateProfileDropdowns();
+    else {
+      const r = refs.get(selectedSlot);
+      if (r?.assessment) paintCandidates(r, _profileRows(r.slot, r.rt), selectedProfiles[r.slot][r.rt]);
+    }
     _updateDeployAxis();
     _updateButtonStates();
-    _updateAccordionTitles();
+    _updateCardTitles();
     _updateCardNotices();
     _updateOllamaDropdown(presentationOnly);
     if (!presentationOnly) { _updateStickyNotices(); _renewPreviewsOnRecovery(); }
@@ -1788,6 +1910,7 @@ export function createRuntimeView({
   function _onSnapshot(token) {                              // :201-212
     if (!_live(token) || !rendered) return;
     profiles = mapProfiles(store.getProfiles());
+    if (selectedSlot && refs.get(selectedSlot)?.rt !== store.getEffectiveRuntime(selectedSlot)) renderContent();
     _syncSelectionsFromSnapshot();
     _persistLastSuccessFromSnapshot();
     updateUI();
@@ -1825,20 +1948,28 @@ export function createRuntimeView({
     let outcome;
     try {
       outcome = read(await call());
+      if (rt === 'ollama' && name !== 'refresh') await store.pokePoll();
     } catch (e) {
       outcome = _errorOutcome(verb, e);
     } finally {
       busy.delete(name);
     }
     if (typeof after === 'function') outcome = await after(outcome);
-    store.pokePoll();                                       // :763, :801, :871
+    if (rt !== 'ollama') store.pokePoll();
     if (!disposed) {
       if (rendered && _active()) _updateButtonStates();
       _say(slot, rt, outcome);
     }
   }
 
-  function handleStart(slot, rt) {                           // :711-765
+  function handleStart(slot, rt) {
+    if (trialFor(slot, rt)) {
+      const selected = selectedTrial(slot, rt);
+      if (!selected) return;
+      return _command(slot, rt, 'start', 'Start', () => heavyClient.trial('start', selected),
+        () => ({ kind: OUTCOME.IN_PROGRESS, level: 'info', text: 'Trial requested. Checking execution…' }),
+        async outcome => { await readTrial(); return outcome; });
+    }
     if (rt === 'ollama') {
       return _command(slot, rt, 'start', 'Start',
         heavyClient.ollamaStart && (() => heavyClient.ollamaStart()),
@@ -1872,6 +2003,14 @@ export function createRuntimeView({
   }
 
   function handleStop(slot, rt) {                            // :767-803, :1086-1099
+    const target = forSlot(slot);
+    if (target?.pending || target?.live) {
+      return _command(slot, rt, 'stop', 'Stop', () => target.pending
+        ? heavyClient.trial('cancel/' + encodeURIComponent(target.pending)) : heavyClient.trial('stop', target.live),
+      body => ({ kind: OUTCOME.IN_PROGRESS, level: 'info',
+        text: body.outcome === 'OFF' ? 'Trial instance stopped.' : 'Cancellation requested. Checking execution…' }),
+      async outcome => { await readTrial(); return outcome; });
+    }
     if (rt === 'ollama') {
       return _command(slot, rt, 'stop', 'Stop',
         heavyClient.ollamaStop && (() => heavyClient.ollamaStop()),
@@ -1896,7 +2035,19 @@ export function createRuntimeView({
   }
 
   function handleRefresh(slot, rt) {                         // :813-876
-    if (rt === 'ollama') return Promise.resolve();
+    if (forSlot(slot)?.live || trialFor(slot, rt) || forSlot(slot)?.problem) {
+      return _command(slot, rt, 'refresh', 'Refresh', () => heavyClient.refresh(),
+        () => ({ kind: OUTCOME.IN_PROGRESS, level: 'info', text: 'Trial observation refreshed.' }),
+        async outcome => { readCandidates(); return outcome; });
+    }
+    if (rt === 'ollama') {
+      return _command(slot, rt, 'refresh', 'Refresh', () => store.pokePoll(), () => {
+        const active = store.getOllama().active;
+        return typeof active === 'boolean'
+          ? { kind: OUTCOME.SUCCESS, level: 'info', text: active ? 'Ollama is active.' : 'Ollama is stopped.' }
+          : { kind: OUTCOME.UNCONFIRMED, level: 'warning', text: 'Ollama status unknown.' };
+      });
+    }
     return _command(slot, rt, 'refresh', 'Refresh',
       heavyClient.refresh && (() => heavyClient.refresh()),
       (body) => {
@@ -1915,6 +2066,7 @@ export function createRuntimeView({
   }
 
   async function _reloadProfiles() {
+    readCandidates();
     if (typeof store.reloadProfiles !== 'function') return true;
     let ok = false;
     try { ok = await store.reloadProfiles(); } catch (e) { ok = false; }
@@ -1994,17 +2146,39 @@ export function createRuntimeView({
   }
 
   function handleProfileChange(slot, rt, value) {
+    if (rt !== 'ollama') {
+      const productive = _profileRows(slot, rt).some(row => row.id === value);
+      const trial = candidates?.some(row => row.runtime === rt && trialKey(row) === value);
+      if (trial && !productive) {
+        if (!trials.has(slot)) trials.set(slot, new Map());
+        trials.get(slot).set(rt, value);
+        bindings.set(slot + '/' + rt, JSON.stringify(assigned(slot, rt)));
+        // A pending productive edit must not replay after a round trip through Trial.
+        const key = `${slot}-${rt}`;
+        _cancel(debounce.get(key));
+        debounce.delete(key);
+        previewSeq[key] = (previewSeq[key] || 0) + 1;
+        overrideState[slot][rt].resolving = false;
+        _updateResolvingUI(slot, rt, false);
+        updateUI();
+        return;
+      }
+      if (!productive || trial) return;
+      trials.get(slot)?.delete(rt);
+    }
     selectedProfiles[slot][rt] = value;
     store.setSelectedProfile(slot, rt, value);
     if (overrideState[slot] && overrideState[slot][rt]) {
       _sanitizeOverrideForProfileCeiling(slot, rt);
       overrideState[slot][rt].lastResolved = null;
+      _updateResolvedUI(slot, rt);
       executeResolvePreview(slot, rt);
     }
     updateUI();
   }
 
   function handleLowLevelChange(slot, rt, paramId, target) {
+    if (trialFor(slot, rt)) return;
     let value;
     if (target.type === 'checkbox') value = target.checked;
     else value = target.value !== '' ? parseFloat(target.value) : null;
@@ -2027,6 +2201,12 @@ export function createRuntimeView({
       }
       return;
     }
+    if (t.disabled) {
+      const r = refs.get(selectedSlot);
+      if (r && t === r.runtimeSelect) t.value = r.rt;
+      if (r && t === r.profileSelect) t.value = trialFor(r.slot, r.rt) || selectedProfiles[r.slot][r.rt] || '';
+      return;
+    }
     let slot = _slotOf(t, 'runtimeSelect');
     if (slot) { handleRuntimeSelect(slot, t.value); refs.get(slot)?.runtimeSelect?.focus?.({ preventScroll: true }); return; }
     slot = _slotOf(t, 'profileSelect');
@@ -2037,10 +2217,8 @@ export function createRuntimeView({
 
   function _onToggle(event) {                                // panel :1902-1934
     const t = event.target;
-    let slot = _slotOf(t, 'accordion');
-    if (slot) { store.setAccordionOpen(slot, t.open); return; }
-    slot = _slotOf(t, 'paramGroup');
-    if (slot) store.setParamGroupOpen(slot, refs.get(slot).rt, t.open);
+    const slot = _slotOf(t, 'paramGroup');
+    if (slot && !trialFor(slot, refs.get(slot).rt)) store.setParamGroupOpen(slot, refs.get(slot).rt, t.open);
   }
 
   function _onClick(event) {
@@ -2048,6 +2226,21 @@ export function createRuntimeView({
     if (!_active() || !rendered) return;
     if (t === clientRefresh) { _refreshClients(); return; }
     for (const [slot, r] of refs) {                          // panel :570-617
+      if (t === r.send) {
+        const instance = forSlot(slot)?.live, prompt = r.prompt.value.trim();
+        if (!instance || !prompt || r.send.disabled || !physical.ready) return;
+        busy.add('chat'); _updateButtonStates();
+        r.reply.textContent = 'Waiting for a reply…';
+        heavyClient.trial('chat', { instance, prompt }).then(answer => {
+          if (r.instance === instance.expected_instance_id && answer.instance?.expected_instance_id === r.instance)
+            r.reply.textContent = answer.content || 'Empty reply.';
+        }).catch(() => {
+          if (r.instance === instance.expected_instance_id)
+            r.reply.textContent = 'Trial reply unavailable. Refresh to verify the instance.';
+        })
+          .finally(() => { busy.delete('chat'); if (_active()) readTrial(); });
+        return;
+      }
       const which = t === r.startBtn ? 'start' : t === r.stopBtn ? 'stop'
         : t === r.refreshBtn ? 'refresh' : t === r.redeployBtn ? 'redeploy' : null;
       if (!which) continue;
@@ -2117,6 +2310,9 @@ export function createRuntimeView({
     if (isCurrent) return;                                 // idempotent: one subscription
     isCurrent = token;
     rendered = false;
+    candidates = null;
+    physical = null;
+    readCandidates();
     // ONE subscription, taken now on the current activation. subscribe() does
     // not emit (D6); snapshots before the first render are ignored.
     unsubscribe = store.subscribe(() => _onSnapshot(token));

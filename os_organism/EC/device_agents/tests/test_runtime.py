@@ -4,255 +4,124 @@ Displaces the injected process runner and httpx2 for isolation.
 """
 
 import subprocess
-import sys
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from os_organism.EC.device_agents.app.api import runtime as runtime_api
+from os_organism.EC.device_agents.app.core import profile_inventory, resolver
 from os_organism.EC.device_agents.app.main import app
 from os_organism.EC.device_agents.app.platform.linux import service_manager
 
 client = TestClient(app)
 
 
-# === exec-script ===
-#
-class _RecordingRunner:
-    """Stands in for `subprocess.run` at the route's process boundary.
+def test_runtime_state_pristine_and_contention(tmp_path, monkeypatch):
+    import threading
 
-    Returns a real `subprocess.CompletedProcess` rather than a MagicMock: the
-    route reads `.returncode/.stdout/.stderr`, and a mock would answer to a
-    misspelled attribute just as happily as to the right one.
-    """
+    from os_organism.EC.device_agents.app.api import runtime
 
-    def __init__(self, *, returncode=0, stdout="", stderr="", raises=None):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = stderr
-        self.raises = raises
-        self.calls = []
+    agent = tmp_path / "agent"
+    config = agent / "config"
+    config.mkdir(parents=True)
+    monkeypatch.setattr(profile_inventory, "_AGENT", agent)
+    probes = []
 
-    def __call__(self, argv, **kwargs):
-        self.calls.append((list(argv), dict(kwargs)))
-        if self.raises is not None:
-            raise self.raises
-        return subprocess.CompletedProcess(
-            argv, self.returncode, self.stdout, self.stderr
-        )
+    def probe(cmd, *, timeout):
+        probes.append(threading.get_ident())
+        data = {"systemctl": b"LoadState=loaded\nActiveState=inactive\nSubState=dead\nJob=\n",
+                "nvidia-smi": b"pid\n", "docker": b""}
+        return subprocess.CompletedProcess(cmd, 0, data[cmd[0]], b"")
 
-    def _only_call(self):
-        assert len(self.calls) == 1, f"expected exactly one run, got {len(self.calls)}"
-        return self.calls[0]
+    monkeypatch.setattr(resolver.linux, "_survey_run", probe)
+    route = "/runtime/v2/state"
 
-    @property
-    def argv(self):
-        return self._only_call()[0]
+    def get():
+        response = client.get(route)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert str(tmp_path) not in response.text
+        return response.json()
 
-    @property
-    def kwargs(self):
-        return self._only_call()[1]
+    unsupported = get()
+    assert unsupported["occupancy"] == unsupported["trial"]["state"] == "UNKNOWN"
+    assert not (agent / ".deploy.lock").exists()
+    (agent / ".deploy.lock").touch()
+    real = runtime.asyncio.to_thread
+    loop = []
 
+    async def offload(*args, **kwargs):
+        loop.append(threading.get_ident())
+        return await real(*args, **kwargs)
 
-@pytest.fixture
-def scripts_dir(tmp_path, monkeypatch):
-    """A real bundle directory on THIS platform, installed as SCRIPTS_DIR.
+    monkeypatch.setattr(runtime.asyncio, "to_thread", offload)
+    clear = get()
+    assert loop and probes and not set(loop).intersection(probes)
+    assert clear["version"] == 2 and clear["operations"] == unsupported["operations"]
+    assert clear["operations"]["productive"] == ["heavy.start.bound", "heavy.stop.expected_instance"]
+    assert clear["operations"]["trial"] == ["heavy.stop.expected_instance", "heavy.start.bound", "trial.describe"]
+    assert clear["occupancy"] == "FREE" and clear["trial"]["state"] == "EMPTY"
+    assert clear["live_complete"] and not clear["live"]
+    assert not list(config.iterdir())
+    root = config / "heavy"
+    root.mkdir()
+    assert get() == clear and not list(root.iterdir())
+    (root / ".guard").touch()
+    probes.clear()
+    with profile_inventory._activation():
+        assert get()["occupancy"] == "UNKNOWN"
+    with profile_inventory._locked(root / ".guard", lambda: None):
+        assert get()["trial"]["state"] == "UNKNOWN"
+    assert not probes
+    for name in (".writer", "candidate_current", "stranded"):
+        marker = root / name
+        marker.write_bytes(b"private-host-token")
+        data = get()
+        assert data["trial"]["state"] == data["occupancy"] == "UNKNOWN"
+        assert "private-host-token" not in str(data)
+        marker.unlink()
+    assert get() == clear
+    assert {p.name for p in root.iterdir()} == {".guard"}
 
-    tmp_path instead of a hardcoded POSIX path: the latter resolves to a drive
-    root on Windows, which is what made the expected script path
-    platform-dependent and forced the old success case to skip on win32.
-    """
-    bundle = tmp_path / "profiles"
-    bundle.mkdir()
-    monkeypatch.setattr(runtime_api, "SCRIPTS_DIR", str(bundle))
-    return bundle
+    def changed():
+        (root / ".guard").write_bytes(b"unexpected")
+        return resolver.RuntimeState(occupancy="FREE", live_complete=True)
 
-
-def _install(bundle, name):
-    """Put a script in the bundle; return the path the route must resolve to."""
-    (bundle / name).write_text("#!/bin/sh\n")
-    return Path(runtime_api.SCRIPTS_DIR).resolve() / name
-
-
-def test_exec_script_production_runner_is_subprocess_run():
-    """The seam's default is the real thing — injection is a test affordance,
-    not a production indirection."""
-    assert runtime_api.SCRIPT_RUNNER is runtime_api.resolver.execute_installed
-    assert runtime_api.resolver._PROCESS is subprocess.run
-
-
-def test_exec_script_success(scripts_dir, monkeypatch):
-    """rc 0 -> 200 carrying the process's returncode/stdout/stderr."""
-    _install(scripts_dir, "start.sh")
-    runner = _RecordingRunner(returncode=0, stdout="container started", stderr="")
-    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", runner)
-
-    resp = client.post("/runtime/exec-script", json={"script": "start.sh", "argv": ["0.85"]})
-
-    assert resp.status_code == 200
-    assert resp.json() == {
-        "returncode": 0,
-        "stdout": "container started",
-        "stderr": "",
-        "timed_out": False,
-    }
+    monkeypatch.setattr(resolver.linux, "observe_state", changed)
+    assert get()["occupancy"] == "UNKNOWN"
 
 
-def test_exec_script_argv_is_resolved_script_plus_request_argv(scripts_dir, monkeypatch):
-    """IC-4: shell=False, args as an array — the path resolved inside the bundle
-    first, the request's argv appended in order, nothing else."""
-    expected = _install(scripts_dir, "start.sh")
-    runner = _RecordingRunner()
-    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", runner)
-
-    resp = client.post(
-        "/runtime/exec-script", json={"script": "start.sh", "argv": ["0.85", "--flag"]}
-    )
-
-    assert resp.status_code == 200
-    assert runner.argv == [str(expected), "0.85", "--flag"]
-
-
-def test_exec_script_empty_argv_runs_the_bare_script(scripts_dir, monkeypatch):
-    """No argv -> the script alone, not an empty string argument."""
-    expected = _install(scripts_dir, "start.sh")
-    runner = _RecordingRunner()
-    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", runner)
-
-    resp = client.post("/runtime/exec-script", json={"script": "start.sh"})
-
-    assert resp.status_code == 200
-    assert runner.argv == [str(expected)]
-
-
-def test_exec_script_propagates_capture_and_timeout(scripts_dir, monkeypatch):
-    """The bounded timeout and the capture settings reach the process: an
-    uncapped runtime script would hold an Agent worker thread indefinitely."""
-    _install(scripts_dir, "start.sh")
-    runner = _RecordingRunner()
-    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", runner)
-
-    resp = client.post("/runtime/exec-script", json={"script": "start.sh"})
-
-    assert resp.status_code == 200
-    assert runner.kwargs == {
-        "capture_output": True,
-        "text": True,
-        "timeout": runtime_api.EXEC_SCRIPT_TIMEOUT_SEC,
-    }
-    # Pinned literally as well, so a silent retune of the constant fails here.
-    assert runtime_api.EXEC_SCRIPT_TIMEOUT_SEC == 120
-
-
-def test_exec_script_nonzero_exit(scripts_dir, monkeypatch):
-    """A failing script is a reported outcome, not an HTTP error: the Router
-    reads the return code and decides (exit code is a hint, never a verdict)."""
-    _install(scripts_dir, "fail.sh")
-    runner = _RecordingRunner(returncode=1, stdout="", stderr="error occurred")
-    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", runner)
-
-    resp = client.post("/runtime/exec-script", json={"script": "fail.sh"})
-
-    assert resp.status_code == 200
-    assert resp.json() == {
-        "returncode": 1, "stdout": "", "stderr": "error occurred", "timed_out": False,
-    }
-
-
-@pytest.mark.parametrize(
-    "timeout,expected",
-    [
-        pytest.param(
-            subprocess.TimeoutExpired(cmd="start.sh", timeout=120,
-                                      output=b"pulling image", stderr=b"still waiting"),
-            {"returncode": -1, "stdout": "pulling image", "stderr": "still waiting",
-             "timed_out": True},
-            id="captured-output-is-bytes",
-        ),
-        pytest.param(
-            subprocess.TimeoutExpired(cmd="start.sh", timeout=120),
-            {"returncode": -1, "stdout": "", "stderr": "", "timed_out": True},
-            id="nothing-captured",
-        ),
-    ],
-)
-def test_exec_script_timeout_is_a_typed_result(scripts_dir, monkeypatch, timeout, expected):
-    """The Agent killing the script at its own timeout is an answer, not an
-    agent error: the script may already have started the container, so the
-    caller has to observe rather than give up on a 500. TimeoutExpired carries
-    bytes even under text=True."""
-    _install(scripts_dir, "start.sh")
-    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", _RecordingRunner(raises=timeout))
-
-    resp = client.post("/runtime/exec-script", json={"script": "start.sh"})
-
-    assert resp.status_code == 200
-    assert resp.json() == expected
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [OSError("Exec format error")],
-    ids=["oserror"],
-)
-def test_exec_script_runner_failure_is_not_swallowed(scripts_dir, monkeypatch, failure):
-    """A process that cannot be launched has no handler, and that is the
-    contract: the exception propagates (nothing quietly turns a launch failure
-    into rc 0) and the caller meets a 500 on the wire, which is a different
-    fact from "the script ran and failed"."""
-    _install(scripts_dir, "start.sh")
-    monkeypatch.setattr(runtime_api, "SCRIPT_RUNNER", _RecordingRunner(raises=failure))
-
-    with pytest.raises(type(failure)):
-        client.post("/runtime/exec-script", json={"script": "start.sh"})
-
-    wire = TestClient(app, raise_server_exceptions=False)
-    assert wire.post("/runtime/exec-script", json={"script": "start.sh"}).status_code == 500
-
-
-def test_exec_script_not_found(scripts_dir):
-    """Missing script returns 404."""
-    resp = client.post("/runtime/exec-script", json={"script": "nonexistent.sh"})
-    assert resp.status_code == 404
-
-
-def test_exec_script_path_traversal_slash():
-    """Script name with forward slash is rejected (IC-10)."""
-    resp = client.post("/runtime/exec-script", json={"script": "../etc/passwd"})
-    assert resp.status_code == 400
-    assert "path separators" in resp.json()["detail"].lower()
-
-
-def test_exec_script_path_traversal_backslash():
-    """Script name with backslash is rejected (IC-10)."""
-    resp = client.post("/runtime/exec-script", json={"script": "..\\etc\\passwd"})
-    assert resp.status_code == 400
-
-
-@pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="posix-only: executes a real `#!` script. The cases above prove the "
-           "route on every platform; this one proves the seam's production "
-           "default actually runs a process on the deploy platform.",
-)
-def test_exec_script_executes_a_real_script_posix(scripts_dir):
-    """No injection: the shipped `subprocess.run` runs an executable script."""
-    script = scripts_dir / "echo.sh"
-    script.write_text('#!/bin/sh\necho "ran $1"\nprintf noise >&2\n')
-    script.chmod(0o755)
-
-    assert client.post("/runtime/exec-script", json={"script": "echo.sh", "argv": ["once"]}).status_code == 409
-    with patch.object(runtime_api, "SCRIPT_RUNNER", subprocess.run):
-        resp = client.post("/runtime/exec-script", json={"script": "echo.sh", "argv": ["once"]})
-
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["returncode"] == 0
-    assert data["stdout"].strip() == "ran once"
-    assert data["stderr"] == "noise"
+def test_heavy_closed_contract(monkeypatch):
+    dispatch = MagicMock(side_effect=AssertionError("invalid mutation reached resolver"))
+    monkeypatch.setattr(resolver, "mutate_productive", dispatch)
+    assert client.post("/runtime/exec-script", json={"script": "start.sh", "argv": []}).status_code == 404
+    common = dict(namespace="productive", profile_id="test")
+    start = dict(common, profile_revision="a" * 64, profile_bundle_id="b" * 64, effective={})
+    stop = dict(common, expected_instance_id="c" * 64)
+    for action, body in (("start", start), ("stop", stop)):
+        route = "/runtime/v2/heavy/" + action
+        for key in body:
+            assert client.post(route, json={k: v for k, v in body.items() if k != key}).status_code == 422
+        for invalid in (dict(namespace="trial"), dict(candidate_session_id=""), dict(candidate_bundle_id=None),
+                        dict(profile_id="../alias"), dict(script="run.sh"), dict(argv=[]), {**start, **stop}):
+            assert client.post(route, json={**body, **invalid}).status_code == 422
+    for invalid in ("a" * 63, "A" * 64, "a" * 64 + "\n", None, 1):
+        assert client.post("/runtime/v2/heavy/stop", json=dict(stop, expected_instance_id=invalid)).status_code == 422
+        assert client.post("/runtime/v2/heavy/start", json=dict(start, profile_revision=invalid)).status_code == 422
+    for bad in ({"kv_cache_budget": True}, {"kv_cache_budget": "0.80"}, {"max_context": 1}):
+        assert client.post("/runtime/v2/heavy/start", json=dict(start, overrides=bad)).status_code == 422
+    monkeypatch.setattr(resolver, "stop_trial", dispatch)
+    trial = dict(stop, namespace="trial", candidate_session_id="a" * 64, candidate_bundle_id="b" * 64)
+    route = "/runtime/v2/heavy/stop"
+    for key in trial:
+        assert client.post(route, json={k: v for k, v in trial.items() if k != key}).status_code == 422
+    for key in ("candidate_session_id", "candidate_bundle_id", "expected_instance_id"):
+        for invalid in ("a" * 63, "A" * 64, "a" * 64 + "\n", None, 1):
+            assert client.post(route, json={**trial, key: invalid}).status_code == 422
+    for extra in (dict(namespace="productive"), dict(profile_id="../alias"), dict(preview=True), dict(argv=[])):
+        assert client.post(route, json={**trial, **extra}).status_code == 422
+    assert client.post("/runtime/v2/heavy/start", json=trial).status_code == 422
+    dispatch.assert_not_called()
 
 
 # === container status ===
@@ -282,19 +151,70 @@ def test_ollama_start_success(mock_to_thread):
     mock_result.returncode = 0
     mock_to_thread.return_value = mock_result
 
-    resp = client.post("/runtime/ollama/start")
+    resp = client.post("/runtime/v2/ollama/start")
     assert resp.status_code == 200
     data = resp.json()
     assert data["success"] is True
 
-    # Endpoint delegates to the linux seam function...
-    call_args = mock_to_thread.call_args[0]
-    assert call_args[0] is service_manager.start_service
-    assert call_args[1] == "ollama"
-    # ...which issues the identical command (observed at the seam via injected runner)
-    fake = MagicMock(return_value=MagicMock(returncode=0))
-    service_manager.start_service("ollama", runner=fake)
-    assert fake.call_args[0][0] == ["sudo", "systemctl", "start", "ollama"]
+    mock_to_thread.assert_called_once_with(resolver.start_ollama)
+    assert client.post("/runtime/ollama/start").status_code == 404
+
+
+def test_service_dispatch_exclusion(tmp_path, monkeypatch):
+    import os
+    from contextlib import ExitStack
+
+    agent = tmp_path / "agent"
+    profiles = tmp_path / "profiles"
+    (agent / "releases").mkdir(parents=True)
+    (agent / "config").mkdir()
+    profiles.mkdir()
+    activation = agent / ".deploy.lock"
+    activation.touch()
+    monkeypatch.setattr(profile_inventory, "_AGENT", agent)
+    monkeypatch.setattr(profile_inventory, "_PROFILES", profiles)
+    monkeypatch.setattr(profile_inventory, "_agent_release", lambda: "agent")
+    monkeypatch.setattr(profile_inventory, "_installed_profiles", lambda: "profiles")
+    with profile_inventory._deployment() as (slot, _, check):
+        check()
+    active = True
+    monkeypatch.setattr(profile_inventory, "_observe_device",
+                        lambda q: profile_inventory._Occupancy(q, True, active, False, False))
+    dispatched = []
+    with ExitStack() as survivor:
+        def delayed(cmd, **kwargs):
+            assert cmd == ("sudo", "-n", "systemctl", "start", "ollama")
+            assert kwargs["start_new_session"] and kwargs["timeout"] == service_manager.ACTION_TIMEOUT_SEC
+            assert os.path.samestat(os.fstat(kwargs["stdin"]), activation.stat())
+            # Keep a copy of the exact open file description after unwind.
+            # Windows byte locks are not inherited like Linux flock.
+            dispatched.append(cmd)
+            if os.name != "nt":
+                survivor.callback(os.close, os.dup(kwargs["stdin"]))
+            raise subprocess.TimeoutExpired(cmd, 30)
+
+        monkeypatch.setattr(resolver, "_PROCESS", delayed)
+        with pytest.raises(PermissionError):
+            resolver.start_ollama()
+        active = False
+        assert client.post("/runtime/v2/ollama/start").status_code == 409
+        assert len(dispatched) == 1
+        if os.name == "nt":
+            survivor.enter_context(profile_inventory._activation())
+        # The Agent's guard has closed. Only the activation lock remains.
+        with slot._guard() as check:
+            check()
+        with pytest.raises(FileExistsError):
+            slot.initialize()
+        with pytest.raises(FileExistsError):
+            resolver.start_ollama()
+    with slot._exclusive() as check:
+        check()
+    with profile_inventory._deployment() as (_, _, check):
+        check()
+    active = True
+    with pytest.raises(PermissionError):
+        resolver.start_ollama()
 
 
 @patch("os_organism.EC.device_agents.app.api.runtime.asyncio.to_thread")
@@ -305,7 +225,7 @@ def test_ollama_start_failure(mock_to_thread):
     mock_result.stderr = "Permission denied"
     mock_to_thread.return_value = mock_result
 
-    resp = client.post("/runtime/ollama/start")
+    resp = client.post("/runtime/v2/ollama/start")
     assert resp.status_code == 200
     assert resp.json()["success"] is False
 

@@ -27,9 +27,13 @@ Phase: "2.9.6.4"
 ---
 """
 
+import json
 import logging
 import math
+import os
+import re
 import secrets
+import shlex
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,18 +41,26 @@ from typing import List, Literal
 
 import yaml
 
+from ..platform.linux import _trial_runner, service_manager
 from ..platform.linux import container_inspector as linux
 from ..platform.linux.container_inspector import DockerInspector
 from . import profile_inventory as inventory
 from . import spec_loader
+from ._trial_memory import _plan
 from .capability_store import CapabilityStore
 from .models import (
     EffectiveLaunch,
     Error,
     ExecBlock,
+    HeavyResult,
+    HeavyStart,
+    HeavyStop,
     PreviewBlock,
     ResolveRequest,
     ResolveResponse,
+    RuntimeState,
+    TrialStart,
+    TrialStop,
     UiConstraint,
     UiSchema,
     Warning,
@@ -520,6 +532,28 @@ def _run(launch: Launch):
 
 
 def _check_command(intent, spec, script):
+    # Installed deployment stores the launch digest even for a plain Trial,
+    # but no separate plain argv. Only its deterministic default may be approved.
+    default = spec["defaults"]["kv_cache_budget"]
+    if intent.budget is not None and intent.budget != default:
+        raise ValueError("Trial budget override refused")
+    command, effective = _trial_default(intent.profile, spec)
+    if command.script_name != script or intent.script != script or tuple(command.argv) != intent.argv:
+        raise ValueError("stale Heavy command")
+    return effective
+
+
+def _trial_default(profile, spec):
+    default = spec["defaults"]["kv_cache_budget"]
+    if _numeric_value_error("kv_cache_budget", default):
+        raise ValueError("invalid Trial budget")
+    result = _resolve_spec(ResolveRequest(profile_id=profile), spec, inspect_runtime=False)
+    if not result.validated or result.effective_launch.preview.effective["kv_cache_budget"] != default:
+        raise ValueError("invalid Trial default")
+    return result.effective_launch.exec, result.effective_launch.preview.effective
+
+
+def _isolated_command(intent, spec, script):
     if _numeric_value_error("kv_cache_budget", intent.budget if intent.budget is not None
                             else spec["defaults"]["kv_cache_budget"]):
         raise ValueError("invalid Heavy budget")
@@ -535,27 +569,271 @@ def _check_command(intent, spec, script):
 
 
 def _derive(slot, intent, challenge):
-    spec, image, script, body, config = slot._launch_material(intent, _check_command)
+    spec, image, script, body, config = slot._launch_material(intent, _isolated_command)
     return Launch(slot.device, slot.root, intent, image, body, config, challenge)
 
 
 def _admit(slot, check, verify):
-    """Both namespaces must retain exclusion and revalidate after the survey."""
+    """All starts must retain exclusion and revalidate after the survey."""
     slot._require_free(check)
     verify()
     check()
 
 
-def start_heavy(slot, intent: "Intent | _Script"):
-    """Revalidate under Device exclusion before each dispatch."""
-    if slot is None:
-        return _installed(intent)
-    if slot.root == inventory._AGENT / "config" / "heavy":
-        if (type(intent) is not Intent or intent.namespace != "productive" or intent.session is not None
-                or slot.device != "local" or slot._roots[1:] != (inventory._AGENT / "releases", inventory._PROFILES)):
-            raise PermissionError("foreign installed start")
-        path = inventory._PROFILES / "releases" / inventory._hex(intent.bundle) / "scripts" / intent.script
-        return _installed(_Script(path, intent.argv, 120), expected=intent)
+def _trial_variables(names):
+    """Read only the approved process inputs for this comparison under exclusion."""
+    environment = os.environ
+    values = tuple(environment.get(name) for name in names)
+    if not all(values):
+        raise ValueError("missing approved Trial variable")
+    return values
+
+
+def _trial_composition(spec, proof, image, argv):
+    composition = spec["metadata"]["composition"]
+    invocation = composition["invocation"]
+    mode = invocation["mode"]
+    container = proof["container"]
+    env = container.get("env", {})
+    names = container.get("env_names", [])
+    if (set(container) - {"mounts", "env", "env_names"} or type(names) is not list
+            or len(set(names)) != len(names) or set(names).intersection(env)
+            or any(not re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", key) for key in [*names, *env])
+            or any(type(v) is not str or any(ord(c) < 32 for c in v) for v in env.values())):
+        raise ValueError("invalid approved Trial variables")
+    forwarded = _trial_variables(names)
+
+    # Check generated Spec arguments, never the shell preview.
+    fixed = spec["qualified"]["fixed_flags"]
+    locator = invocation["serve_locator"]
+    model, pin = proof["upstream"]
+    prefix = [] if mode == "image_entrypoint" else ["vllm", "serve"]
+    prefix.append(shlex.quote(locator or model))
+    revisions = [flag for flag in fixed if flag.startswith("--revision")]
+    if (fixed[:len(prefix)] != prefix or any(not flag.startswith("--") for flag in fixed[len(prefix):])
+            or revisions != ([] if locator else ["--revision " + pin])):
+        raise PermissionError("inconsistent Trial invocation")
+    policy = composition["resource_policy"]
+    if (policy.keys() != {"version", "memory"} or type(policy["version"]) is not int
+            or policy["version"] != 1):
+        raise ValueError("unsupported Trial resource policy")
+    memory = policy["memory"]
+    if memory is not None:
+        sequences = [flag for flag in fixed if flag.startswith("--max-num-seqs")]
+        if (str(memory["context_tokens"]) != argv[1]
+                or sequences != [f"--max-num-seqs {memory['max_sequences']}"]):
+            raise ValueError("unbound Trial resource policy")
+    serve = shlex.split(" ".join(fixed))
+    port = spec["profile"]["port"]
+    offset = len(prefix)
+    if (type(port) is not int or not 1 <= port <= 65535
+            or serve[offset:offset+4] != ["--host", "0.0.0.0", "--port", str(port)]
+            or any(arg.split("=", 1)[0] in {"--host", "--port", "--gpu-memory-utilization",
+                                             "--max-model-len", "--kv-cache-dtype"}
+                   for arg in serve[offset+4:])):
+        raise ValueError("unbound Trial listener")
+    serve.extend(["--gpu-memory-utilization", argv[0], "--max-model-len", argv[1], "--kv-cache-dtype", argv[2]])
+    return linux._trial_invocation(image, mode), forwarded, serve
+
+
+def _trial_material(slot, expected, client, release):
+    summary, data = slot._snapshot()
+    if data is None or expected != (summary.display_name, summary.revision, summary.session, summary.bundle):
+        raise PermissionError("stale Trial selection")
+    proof = inventory._installed_approval(slot, summary, client, release)
+    entry = data["entry"]
+    files = {key: value.encode() for key, value in data["files"].items()}
+    spec = spec_loader._validate_spec(yaml.safe_load(files[entry["spec"]]), summary.display_name)
+    profile = spec["profile"]
+    family, third = {"vllm": ("vllm", "kv_cache_dtype"), "tensorrt": ("trt", "batch_size")}[profile["runtime"]]
+    name = spec["qualified"]["container_name"]
+    if (not re.fullmatch(family + r"_[A-Za-z0-9_.-]{1,250}", name)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", summary.display_name)
+            or "composition" in spec or not profile["model"].strip()
+            or spec["exec_template"]["argv"] != ["{kv_cache_budget}", "{max_context}", "{" + third + "}"]):
+        raise ValueError("unsupported Trial identity or command")
+    command, effective = _trial_default(summary.display_name, spec)
+    argv = command.argv
+    if command.script_name != entry["start_script"] or float(argv[0]) != effective["kv_cache_budget"]:
+        raise ValueError("inexact Trial command")
+    reference = summary.image
+    image, digests = linux.local_image(reference)
+    repository, digest = reference.split("@")
+    # RepoDigests drops a tag, but never drop a registry port or accept
+    # a different repository advertising the same content.
+    untagged = re.sub(r":[^/:]+$", "", repository)
+    if reference not in digests and f"{untagged}@{digest}" not in digests:
+        raise PermissionError("foreign Trial repository")
+    _check_capabilities(profile, image, digests, effective)
+    invocation = policy = mounts = None
+    if "composition" in spec["metadata"]:
+        mounts = inventory._check_trial_assets(summary, proof, argv, spec, files, data)
+        invocation = _trial_composition(spec, proof, image, argv)
+        policy = spec["metadata"]["composition"]["resource_policy"]
+    elif (proof is not None or "activation" in spec["metadata"]
+          or b"COMPOSED_LAUNCH_NOT_ADMITTED" in files[entry["start_script"]]):
+        raise PermissionError("unexpected Trial preview")
+    return (summary, proof, image, digests, invocation, mounts, spec, entry, files), argv, policy
+
+
+def _precheck_trial(*, profile, revision, session, bundle):
+    """Return only a resource estimate. Never convey authority beyond exclusion."""
+    expected = profile, revision, session, bundle
+    return _admit_trial(expected, None)
+
+
+def _trial_description(slot, client, release):
+    summary, data = slot._snapshot()
+    if data is None:
+        raise HeavyConflict
+    target, approval = inventory._installed_entry(slot, summary, client, release)
+    spec = spec_loader._validate_spec(yaml.safe_load(data["files"][data["entry"]["spec"]]), summary.display_name)
+    profile = spec["profile"]
+    port = profile["port"]
+    flags = spec["qualified"]["fixed_flags"]
+    if (type(port) is not int or not 1 <= port <= 65535
+            or not isinstance(approval.get("device"), str) or not approval["device"].strip()):
+        raise HeavyConflict
+    if "composition" not in spec["metadata"]:
+        if (flags[:2] != ["--host=0.0.0.0", f"--port={port}"]
+                or any(f.split("=")[0].split()[0] in {"--host", "--port"} for f in flags[2:])):
+            raise HeavyConflict
+    served = [f.partition("=")[2] if f.startswith("--served-model-name=") else shlex.split(f)[1]
+              for f in flags if f.startswith(("--served-model-name=", "--served-model-name "))]
+    if len(served) > 1:
+        raise HeavyConflict
+    start = TrialStart(namespace="trial", profile_id=summary.display_name, profile_revision=summary.revision,
+                       candidate_session_id=summary.session, candidate_bundle_id=summary.bundle,
+                       expected_launch=summary.expected_identity, **target)
+    invocation = spec["metadata"].get("composition", {}).get("invocation", {})
+    model = served[0] if served else invocation.get("serve_locator") or profile["model"]
+    return dict(start=start.model_dump(), device=approval["device"], runtime=profile["runtime"],
+                runtime_version=profile["runtime_version"], port=port, model=model,
+                container=spec["qualified"]["container_name"])
+
+
+def describe_trial():
+    with inventory._deployment() as (slot, profiles, check):
+        result = _trial_description(slot, json.loads(profiles[3])["client_id"],
+                                    json.loads(check.agent_manifest)["agent_payload_id"])
+        summary, data = slot._snapshot()
+        identity = linux.named_container(result["container"])
+        if identity:
+            spec = yaml.safe_load(data["files"][data["entry"]["spec"]])
+            owned = dict(identity=identity, name=result["container"], profile=summary.display_name,
+                         trial=(summary.session, summary.bundle))
+            if linux.verify_owned(**owned) == "running":
+                image, _ = linux.local_image(summary.image)
+                linux.verify_owned(**owned, launched=(image, summary.revision))
+                policy = spec["metadata"].get("composition", {}).get("resource_policy", {})
+                if policy.get("memory") is not None:
+                    total = linux._trial_memory_facts()["total_mib"]
+                    # Reconstruct the cap only. Admission availability was a pre-launch fact.
+                    limits = _plan(policy, explicit_gmu_millis=round(spec["defaults"]["kv_cache_budget"] * 1000),
+                                   total_mib=total, available_mib=total)
+                    _trial_runner.verify_limits(identity, limits)
+                result["instance_id"] = identity
+        check()
+        return result
+
+
+def start_trial(request: TrialStart):
+    if type(request) is not TrialStart:
+        raise HeavyConflict
+    request = TrialStart.model_validate(request)
+    try:
+        return _admit_trial((request.profile_id, request.profile_revision, request.candidate_session_id,
+                             request.candidate_bundle_id), request)
+    except (FileExistsError, inventory.HeavyRefusal, HeavyConflict, HeavyUncertain):
+        raise
+    except Exception:
+        raise HeavyConflict from None
+
+
+def _admit_trial(expected, request):
+    if any(type(value) is not str for value in expected):
+        raise ValueError("invalid Trial selection")
+    with inventory._deployment() as (slot, profiles, check):
+        client = json.loads(profiles[3])["client_id"]
+        release = json.loads(check.agent_manifest)["agent_payload_id"]
+        def validate():
+            if request is None:
+                return
+            description = _trial_description(slot, client, release)
+            if description["start"] != request.model_dump():
+                raise HeavyConflict
+
+        validate()
+        material = _trial_material(slot, expected, client, release)
+
+        def verify():
+            validate()
+            if material != _trial_material(slot, expected, client, release):
+                raise PermissionError("Trial changed during survey")
+
+        _admit(slot, check, verify)
+        binding, argv, policy = material
+        if request is not None:
+            summary, spec = binding[0], binding[6]
+            name = spec["qualified"]["container_name"]
+            conflict = linux.inactive_trial(name, summary)
+            if conflict is not None:
+                linux.remove_inactive(conflict, name, check)
+                _admit(slot, check, verify)
+            if linux.named_container(name) is not None:
+                raise HeavyConflict
+        result = None
+        if policy is not None and policy["memory"] is not None:
+            result = _plan(policy, explicit_gmu_millis=round(float(argv[0]) * 1000), **linux._trial_memory_facts())
+            if result["explicit_reserve_warning"]:
+                logger.warning("Trial explicit GMU exceeds automatic reserve target")
+        check()
+        if request is None:
+            return result
+        try:
+            return HeavyResult(outcome="STARTED", instance_id=_trial_runner.dispatch(slot, material, result, check))
+        except Exception:
+            raise HeavyUncertain from None
+
+
+def runtime_state() -> RuntimeState:
+    """Never infer vacancy from an empty list or a missing assignment."""
+    result = RuntimeState()
+    try:
+        with inventory.state_read() as finish:
+            result = linux.observe_state()
+            result.trial = finish()
+    except FileExistsError:
+        return RuntimeState()
+    except Exception:
+        # A torn read or lost lock invalidates availability and assignment.
+        return RuntimeState(live=result.live, ollama=result.ollama)
+    if result.trial.state == "UNKNOWN" and result.occupancy == "FREE":
+        result.occupancy = "UNKNOWN"
+    return result
+
+
+def start_ollama():
+    """Use the installed Device guard even for direct calls outside HTTP."""
+    with inventory._deployment() as (slot, _, check):
+        state = _state(slot)
+
+        def verify():
+            if _state(slot) != state:
+                raise PermissionError("Device state changed")
+
+        _admit(slot, check, verify)
+        # sudo closes extra descriptors. Activation, installed runtime and
+        # Trial writers all take .deploy.lock first. Keep that open file
+        # description on non-tty stdin through the last capable client.
+        return _PROCESS(service_manager.OLLAMA_START, stdin=check.activation_fd, start_new_session=True,
+                        capture_output=True, text=True, timeout=service_manager.ACTION_TIMEOUT_SEC)
+
+
+def start_heavy(slot, intent: Intent):
+    """Internal isolated authority seam. Installed mutations require v2 bindings."""
+    if slot is None or slot.root == inventory._AGENT / "config" / "heavy":
+        raise PermissionError("installed start requires productive binding")
     with slot._exclusive() as check:
         try:
             (slot.root / ".writer").lstat()
@@ -581,31 +859,15 @@ def start_heavy(slot, intent: "Intent | _Script"):
             return _run(launch)
 
 
-@dataclass(frozen=True)
-class _Script:
-    path: Path
-    argv: tuple[str, ...]
-    timeout: int
+class HeavyConflict(PermissionError):
+    """Binding or observed target conflicts with this request."""
 
 
-def execute_installed(command, *, capture_output, text, timeout):
-    if not capture_output or not text or timeout != 120:
-        raise ValueError("invalid process contract")
-    try:
-        return start_heavy(None, _Script(Path(command[0]), tuple(command[1:]), timeout))
-    except (KeyError, TypeError, AttributeError, UnicodeError, yaml.YAMLError, SpecParseError, TimeoutError):
-        raise PermissionError("unavailable deployment evidence") from None
+class HeavyUncertain(RuntimeError):
+    """No safe conclusion about the physical outcome."""
 
 
 _PROCESS = subprocess.run
-
-
-def _dispatch(request, name, check, **binding):
-    cmd = linux.mediated_command(request.path, request.argv, name, **binding)
-    check()
-    # Linux flock follows the open file description. Close only our copies
-    # on unwind. Bash and its Docker child retain both through their last exit.
-    return _PROCESS(cmd, capture_output=True, text=True, timeout=request.timeout, pass_fds=check.pass_fds)
 
 
 def _state(slot):
@@ -619,70 +881,131 @@ def _state(slot):
     return None
 
 
-def _owned_container(name, profile, *, exited_only=False):
-    # A profile can outlive several revisions and images. Bind one incarnation
-    # before dispatch and never resolve the name again to choose another target.
+def stop_trial(request: TrialStop) -> HeavyResult:
+    if type(request) is not TrialStop:
+        raise HeavyConflict
+    request = TrialStop.model_validate(request)
     try:
-        cid = linux.named_container(name)
-        if cid is not None:
-            linux.verify_owned(cid, name, profile, exited_only=exited_only)
-        return cid
-    except (ValueError, OSError, subprocess.SubprocessError):
-        raise inventory.HeavyRefusal("Heavy ownership unverified") from None
-
-
-def _stop(request, name, profile, check):
-    cid = _owned_container(name, profile)
-    if cid is None:
-        return subprocess.CompletedProcess(request.argv, 0, f"Stopping {name}...\nStopped {name}\n", "")
-    result = _dispatch(request, name, check, owned=cid)
-    if result.returncode == 0 and not linux.removal_confirmed(cid, name):
-        raise inventory.HeavyRefusal("Heavy removal unverified")
-    return result
-
-
-def _installed(request, *, expected=None):
-    if type(request) is not _Script or request.timeout != 120:
-        raise PermissionError("invalid installed command")
-    with inventory._deployment() as (slot, release, check):
-        root, entries, files, _ = release
-        script, argv = request.path.name, request.argv
-        if request.path.parts != (root / "scripts" / script).parts:
-            raise PermissionError("foreign script")
-        stopping = script.endswith("_stop.sh")
-        entry, = (e for e in entries if (
-            e["stop_script"] == script and argv == (e["start_script"].removesuffix("_start.sh"),)
-            if stopping else e["start_script"] == script))
-        spec = spec_loader._validate_spec(yaml.safe_load(files[entry["spec"]]), entry["profile_id"])
-        name = spec["qualified"]["container_name"]
-        state = _state(slot)
-        intent = Intent("productive", entry["profile_id"], spec["metadata"]["profile_revision"],
-                        root.name, script, argv, budget=None if stopping or not argv else float(argv[0]))
-        if expected is not None:
-            if (stopping or expected.profile != intent.profile or expected.revision != intent.revision
-                    or expected.bundle != intent.bundle or expected.script != script):
-                raise PermissionError("stale productive intent")
-            _check_command(expected, spec, script)
-        if stopping:
-            return _stop(request, name, intent.profile, check)
-        reference = spec["profile"]["image"]
-        effective = _check_command(intent, spec, script)
-        image, digests = linux.local_image(reference)
-        store = CapabilityStore()
-        for digest in {image, *(d.split("@")[-1] for d in digests)}:
-            if store.check_before_launch(profile=intent.profile, runtime_digest=digest,
-                                         model=spec["profile"]["model"], effective_params=effective).blocked:
-                raise PermissionError("known runtime failure")
-
-        def verify():
-            if _state(slot) != state or linux.local_image(reference) != (image, digests):
-                raise PermissionError("productive protection changed")
-
-        _admit(slot, check, verify)
-        previous = _owned_container(name, intent.profile, exited_only=True)
-        if previous is not None:
+        with inventory._deployment() as (_, _, check):
+            linux.stop_trial(request.expected_instance_id, request.profile_id,
+                             request.candidate_session_id, request.candidate_bundle_id, check)
             check()
-            linux.remove_exited(previous, name)
-            _admit(slot, check, verify)
-        result = _dispatch(request, name, check, reference=reference, pinned=image)
-        return result
+            return HeavyResult(outcome="OFF", instance_id=request.expected_instance_id)
+    except (FileExistsError, inventory.HeavyRefusal):
+        raise
+    except linux.OwnershipConflict:
+        raise HeavyConflict from None
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError,
+            subprocess.SubprocessError, yaml.YAMLError, SpecParseError):
+        raise HeavyUncertain from None
+
+
+def mutate_productive(request: HeavyStart | HeavyStop) -> HeavyResult:
+    """The same closed request shapes apply to HTTP and direct calls."""
+    if type(request) not in (HeavyStart, HeavyStop):
+        raise HeavyConflict
+    try:
+        request = type(request).model_validate(request)
+        with inventory._deployment() as (slot, release, check):
+            root, entries, files, _ = release
+            entry = next((e for e in entries if e["profile_id"] == request.profile_id), None)
+            if entry is None:
+                raise HeavyConflict
+            spec = spec_loader._validate_spec(yaml.safe_load(files[entry["spec"]]), request.profile_id)
+            name = spec["qualified"]["container_name"]
+            stopping = isinstance(request, HeavyStop)
+            script = entry["stop_script" if stopping else "start_script"]
+
+            def dispatch(argv, **binding):
+                # Only this validated entry under this deployment may reach Bash.
+                cmd = linux.mediated_command(root / "scripts" / script, argv, name, **binding)
+                check()
+                result = _PROCESS(cmd, capture_output=True, timeout=120, pass_fds=check.pass_fds)
+                if result.returncode != 0:
+                    raise HeavyUncertain
+                check()
+                return result.stdout
+
+            if stopping:
+                # Stop needs the installed name and family, never the Trial pointer or current image.
+                return _stop(request, name, check, dispatch)
+            return _start(request, root, script, spec, name, slot, check, dispatch)
+    except (HeavyConflict, FileExistsError, inventory.HeavyRefusal):
+        raise
+    except linux.OwnershipConflict:
+        raise HeavyConflict from None
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError,
+            subprocess.SubprocessError, yaml.YAMLError, SpecParseError):
+        raise HeavyUncertain from None
+
+
+def _stop(request, name, check, dispatch):
+    expected = request.expected_instance_id
+    current = linux.named_container(name)
+    if current is None:
+        if not linux.removal_confirmed(expected, name):
+            raise HeavyConflict
+    else:
+        if current != expected:
+            raise HeavyConflict
+        linux.verify_owned(expected, name, request.profile_id)
+        if linux.named_container(name) != expected:
+            raise HeavyConflict
+        dispatch((name,), owned=expected)
+        if not linux.removal_confirmed(expected, name):
+            raise HeavyUncertain
+    check()
+    return HeavyResult(outcome="OFF", instance_id=expected)
+
+
+def _check_capabilities(profile, image, digests, effective):
+    store = CapabilityStore()
+    for digest in {image, *(d.split("@")[-1] for d in digests)}:
+        if store.check_before_launch(profile=profile["id"], runtime_digest=digest,
+                                     model=profile["model"], effective_params=effective).blocked:
+            raise HeavyConflict
+
+
+def _start(request, root, script, spec, name, slot, check, dispatch):
+    if request.profile_bundle_id != root.name or request.profile_revision != spec["metadata"]["profile_revision"]:
+        raise HeavyConflict
+    resolved = _resolve_spec(ResolveRequest(profile_id=request.profile_id, overrides=request.overrides),
+                             spec, inspect_runtime=False)
+    if not resolved.validated:
+        raise HeavyConflict
+    command = resolved.effective_launch.exec
+    effective = resolved.effective_launch.preview.effective
+    if (command.script_name != script
+            or json.dumps(request.effective, sort_keys=True, allow_nan=False) != json.dumps(effective, sort_keys=True)):
+        raise HeavyConflict
+    state = _state(slot)
+    reference = spec["profile"]["image"]
+    image, digests = linux.local_image(reference)
+    _check_capabilities(spec["profile"], image, digests, effective)
+
+    def verify():
+        if _state(slot) != state or linux.local_image(reference) != (image, digests):
+            raise HeavyConflict
+
+    collision = linux.named_container(name)
+    _admit(slot, check, verify)
+    if collision is not None:
+        if linux.named_container(name) != collision:
+            raise HeavyConflict
+        linux.verify_owned(collision, name, request.profile_id, inactive_only=True)
+        linux.remove_inactive(collision, name, check)
+        _admit(slot, check, verify)
+    if linux.named_container(name) is not None:
+        raise HeavyConflict
+    receipt = dispatch(command.argv, reference=reference, pinned=image)
+    if not isinstance(receipt, bytes) or not re.fullmatch(rb"[0-9a-f]{64}\n", receipt):
+        raise HeavyUncertain
+    identity = receipt[:-1].decode("ascii")
+    try:
+        linux.verify_owned(identity, name, request.profile_id, launched=(image, request.profile_revision))
+    except linux.OwnershipConflict:
+        raise HeavyUncertain from None
+    if linux.named_container(name) != identity:
+        raise HeavyUncertain
+    check()
+    return HeavyResult(outcome="STARTED", instance_id=identity)

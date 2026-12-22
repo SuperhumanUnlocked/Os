@@ -31,7 +31,7 @@ Phase: "2.9.6.4"
 
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -115,23 +115,83 @@ class ResolveResponse(BaseModel):
 
 # === Runtime Models ===
 
-class ExecScriptRequest(BaseModel):
-    """POST /runtime/exec-script request."""
-    script: str = Field(..., description="Script filename (no path separators)")
-    argv: List[str] = Field(default_factory=list, description="Script arguments")
+class _Heavy(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, revalidate_instances="always",
+                              allow_inf_nan=False)
+
+    profile_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
-class ExecScriptResponse(BaseModel):
-    """POST /runtime/exec-script response.
+class _Productive(_Heavy):
+    namespace: Literal["productive"]
 
-    `timed_out` means the Agent killed the script at its own timeout. The
-    script's Docker effect may already have happened, so the caller observes
-    the workload instead of reading `returncode` (-1 then) as a failure.
-    """
-    returncode: int
-    stdout: str
-    stderr: str
-    timed_out: bool = False
+
+class HeavyStart(_Productive):
+    profile_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    profile_bundle_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    overrides: dict[Literal["kv_cache_budget"], int | float] = Field(default_factory=dict)
+    effective: dict[str, Any]
+
+
+class HeavyStop(_Productive):
+    expected_instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class TrialStart(_Heavy):
+    namespace: Literal["trial"]
+    profile_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    candidate_session_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    candidate_bundle_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expected_launch: str = Field(pattern=r"^[0-9a-f]{64}$")
+    device_id: str = Field(min_length=1, max_length=256)
+    client_id: str = Field(min_length=1, max_length=256)
+
+
+class TrialStop(_Heavy):
+    namespace: Literal["trial"]
+    profile_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
+    expected_instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    candidate_session_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    candidate_bundle_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class HeavyResult(BaseModel):
+    outcome: Literal["STARTED", "OFF"]
+    instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class TrialAssignment(BaseModel):
+    state: Literal["UNKNOWN", "EMPTY", "ASSIGNED"] = "UNKNOWN"
+    session_id: str | None = None
+    bundle_id: str | None = None
+    profile_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
+    profile_revision: str | None = None
+    expected_launch: str | None = None
+
+
+class LiveHeavy(BaseModel):
+    namespace: Literal["productive", "trial"]
+    container_name: str = Field(pattern=r"^(vllm|trt)_[A-Za-z0-9_.-]{1,250}$")
+    profile_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")
+    instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    session_id: str | None = None
+    bundle_id: str | None = None
+
+
+class RuntimeState(BaseModel):
+    """Support is unconditional. This sample never authorizes a mutation."""
+    version: Literal[2] = 2
+    operations: dict[str, list[str]] = {
+        "productive": ["heavy.start.bound", "heavy.stop.expected_instance"],
+        "trial": ["heavy.stop.expected_instance", "heavy.start.bound", "trial.describe"],
+        "service": ["ollama.start.exclusive", "ollama.stop", "ollama.status", "ollama.models"],
+        "workload": ["workload.observe"],
+    }
+    occupancy: Literal["UNKNOWN", "FREE", "OLLAMA", "PRODUCTIVE", "TRIAL", "PENDING", "CONFLICT"] = "UNKNOWN"
+    ollama: Literal["UNKNOWN", "ACTIVE", "PENDING", "INACTIVE", "ABSENT"] = "UNKNOWN"
+    trial: TrialAssignment = Field(default_factory=TrialAssignment)
+    live: list[LiveHeavy] = Field(default_factory=list)
+    live_complete: bool = False
 
 
 class ContainerStatusResponse(BaseModel):
@@ -148,7 +208,7 @@ class ContainerStatusResponse(BaseModel):
 
 
 class OllamaActionResponse(BaseModel):
-    """POST /runtime/ollama/start|stop response."""
+    """Ollama v2 start and independent stop response."""
     success: bool
     message: str
 

@@ -10,8 +10,6 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Optional
 
-import httpx2
-
 from ..config.runtimes_loader import (
     ProfileProjectionIssue,
     _instance_to_profile,
@@ -23,6 +21,7 @@ from ..config.runtimes_schema import (
     ProfileConfig,
     RuntimesConfig,
 )
+from . import _runtime_v2 as v2
 from ._agent_helpers import (
     AgentResolveResult,
     agent_post,
@@ -62,11 +61,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# How long the Router waits for /runtime/exec-script. The Agent runs the
-# script under its own 120 s timeout; waiting longer lets the Agent's own
-# verdict (a result, or its timeout) arrive instead of the Router abandoning
-# the request first and not knowing whether the script ran.
-AGENT_SCRIPT_TIMEOUT_SEC = 150.0
+# Allow the installed 120s dispatch and the Agent's physical checks to finish.
+AGENT_MUTATION_TIMEOUT_SEC = 150.0
 
 
 class OperationInProgress(Exception):
@@ -75,11 +71,6 @@ class OperationInProgress(Exception):
     Raised before any work is attempted, so a caller that sees it knows
     nothing was started and nothing needs undoing.
     """
-
-# Persisted statuses that claim something should be running, and therefore
-# make a row a candidate for the canonical stop target.
-_STOPPABLE_STATUSES = frozenset({"LOADING", "RUNNING"})
-
 
 def _agent_refusal_codes(payload: object) -> str:
     """The Agent's own error codes/fields, appended to a refusal — never its text.
@@ -132,7 +123,7 @@ class RuntimeManager:
 
     Responsibilities:
     - Enforce exclusivity (only one profile active)
-    - Execute start/stop scripts via Agent2 HTTP (AD-3.18)
+    - Bind productive commands to Agent v2
     - Poll health endpoint with backoff
     - Run warmup request
     - Maintain state machine
@@ -157,6 +148,7 @@ class RuntimeManager:
         lifecycle_store: Optional["RuntimeLifecycleStore"] = None,
         observe=None,
         read_inventory=None,
+        read_ollama=None,
     ):
         """
         Initialize RuntimeManager.
@@ -181,6 +173,7 @@ class RuntimeManager:
         """
         self.config = config
         self._agent_url = agent_url
+        self._read_ollama = read_ollama
         self._registry_store = registry_store
         self._lifecycle_store = lifecycle_store
         self._observe = observe if observe is not None else partial(
@@ -211,6 +204,10 @@ class RuntimeManager:
 
         self._operation_lock = asyncio.Lock()
         self._active_task: Optional[asyncio.Task] = None
+        self._load_task = None
+        self._cancel_outcome = None
+        self._evidence = v2.evidence
+        self.trial = None
         self._cancel_requested = False
         # Host-process exit is not Heavy cancel. Reusing `_cancel_requested`
         # would let an in-flight load run cancel→`_stop_internal()` as a
@@ -422,6 +419,27 @@ class RuntimeManager:
         """
         return self._active_profile.id if self._active_profile else None
 
+    async def reconnect(self, results):
+        """Prove namespace before reconciliation can publish or write RUNNING."""
+        if self.trial is not None:
+            try:
+                verdict = await self.trial.reconnect()
+                if verdict is not None:
+                    return verdict
+            except Exception:
+                return self._unresolved("Device runtime identity unverified")
+        live = [r for r in results if r.action.value == "NO_WRITE_ALIVE"]
+        if len(live) == 1:
+            try:
+                result = live[0]
+                profile = self._project_row(result.runtime_profile_id)
+                _, state = await self._heavy_evidence(profile.id)
+                if not state.productive(profile, result.instance_id):
+                    return self._unresolved("No matching productive incarnation")
+            except Exception as exc:
+                return self._unresolved(f"Productive identity unknown: {exc}")
+        return self.reconcile_control(results)
+
     def reconcile_control(self, results) -> ControlState:
         """Consume startup reconciliation results and settle the control state.
 
@@ -624,7 +642,7 @@ class RuntimeManager:
     READINESS_WARMUP_GRACE_SEC = 2.0
 
     # Per-observation timeout on the stop path. Short: a stop already ran
-    # its script and is only asking what is physically left.
+    # its command and is only asking what is physically left.
     STOP_OBSERVE_TIMEOUT_SEC = 5.0
     HOST_RELEASE_TIMEOUT_SEC = 5.0
 
@@ -687,6 +705,9 @@ class RuntimeManager:
 
         if not await self._readiness_warmup(profile):
             return self._not_ready(f"{profile.id}: warmup did not answer")
+
+        if not await self._same_instance(profile):
+            return self._unresolved_readiness("Incarnation changed or unknown after warmup")
 
         self._readiness = ReadinessState.READY
         self._set_state(HeavyState.READY, "Ready (re-acquired)")
@@ -795,6 +816,8 @@ class RuntimeManager:
             return self._readiness
 
         if action == "NO_WRITE_ALIVE":
+            if result.instance_id != self._instance_id:
+                return self._unresolved_readiness("Runtime replaced during readiness check")
             # The health endpoint is down but the runtime is still there. That
             # is precisely NOT_READY: attached, not serving.
             logger.info(
@@ -913,7 +936,7 @@ class RuntimeManager:
             return self._refresh_outcome()
 
         try:
-            control_state = self.reconcile_control(results)
+            control_state = await self.reconnect(results)
             if (
                 control_state is ControlState.CONTROLLED
                 and self._active_profile is not None
@@ -995,45 +1018,13 @@ class RuntimeManager:
         return (
             self._control_state is ControlState.CONTROLLED
             and self._active_profile is None
+            and self._instance_id is None
             and not self.is_operation_in_progress()
         )
 
-    # The lifecycle states a LOAD passes through. `refresh` is the only other
-    # operation that claims `_active_task`, and it never enters any of them, so
-    # "one of these AND an operation in flight" identifies a load in flight and
-    # nothing else.
-    _LOAD_IN_FLIGHT_STATES = frozenset({
-        HeavyState.STARTING, HeavyState.CHECKING, HeavyState.WARMING,
-    })
-
     def can_stop(self) -> bool:
-        """A stop is offerable whenever a canonical target resolves — in ANY
-        control state — and also while a load is in flight, where stopping
-        means CANCELLING it.
-
-        This is the point of resolving from persisted facts: UNRESOLVED is
-        exactly when an operator most needs to stop something, and refusing
-        then would strand the runtime the Router lost track of.
-
-        The cancellation clause restores a capability BL-143 removed by
-        accident. `stop(cancel=True)` has always cancelled an in-flight load
-        (WO-7a M4 kept that path intact), but since WO-7b this predicate
-        answered False for the whole of STARTING/CHECKING/WARMING — so a UI
-        that renders `can_stop` faithfully, which is the whole point of the
-        flag, greyed Stop out until the load reached READY. Before BL-143 an
-        operator could abandon a load the moment they saw it was wrong; a
-        900-second warmup made that a long wait to get the ability back.
-
-        No target is required in that case, deliberately: the cancellation IS
-        the action, and it is worth offering whether or not a container exists
-        yet to stop afterwards.
-
-        A refresh in flight still answers False. It holds `_active_task` too,
-        but there is nothing to cancel — it observes and settles, and a stop
-        that waited for it would only be the idle stop one moment later.
-        """
         if self.is_operation_in_progress():
-            return self._state in self._LOAD_IN_FLIGHT_STATES
+            return self._active_task is self._load_task and not self._cancel_requested
         return self.resolve_stop_target(log_absence=False) is not None
 
     def can_refresh(self) -> bool:
@@ -1226,7 +1217,7 @@ class RuntimeManager:
         verdict = await self.deploy_verdict(profile_id, read=read)
         return None if verdict.state is DeployState.DEPLOYED else verdict
 
-    async def _deploy_gate(self, profile_id: str):
+    async def _deploy_gate(self, profile_id: str, reference: dict):
         """Refuse a start whose deploy state is not DEPLOYED, or permit it.
 
         Returns the task-result dict for a refusal, or None to proceed.
@@ -1235,7 +1226,17 @@ class RuntimeManager:
         was attempted and the runtime the operator already has is untouched.
         """
         try:
-            verdict = await self.deploy_refusal(profile_id)
+            async def capture(url, *, timeout):
+                read = await self._read_inventory(url, timeout=timeout)
+                if read.reported and read.inventory:
+                    inventory = read.inventory
+                    entries = [p for p in inventory.profiles if p.profile_id == profile_id]
+                    if len(entries) == 1:
+                        reference.update(profile_bundle_id=inventory.profile_bundle_id,
+                                         profile_revision=entries[0].profile_revision)
+                return read
+
+            verdict = await self.deploy_refusal(profile_id, read=capture)
         except LookupError:
             # The row disappeared between `_find_profile` and here. Treat it
             # as the unknown profile it now is rather than inventing a deploy
@@ -1339,20 +1340,93 @@ class RuntimeManager:
         if not profile:
             raise ValueError(f"Profile not found: {profile_id}")
 
-        if self._active_task is not None and not self._active_task.done():
+        if self._host_exiting or self.is_operation_in_progress():
             logger.warning("Load rejected: operation in progress")
             return False
 
         self._cancel_requested = False
-        self._host_exiting = False
+        self._cancel_outcome = None
         return True
 
     def set_active_task(self, task: asyncio.Task) -> None:
         """Register the active load task."""
-        self._active_task = task
+        self._active_task = self._load_task = task
 
     def is_operation_in_progress(self) -> bool:
         return self._active_task is not None and not self._active_task.done()
+
+    async def _heavy_evidence(self, profile_id, *, starting=False):
+        row = self._read_row(profile_id)
+        info, state = await self._evidence(self._agent_url, row.client_id)
+        state.require("workload", "workload.observe")
+        state.require("productive", "heavy.stop.expected_instance")
+        if starting:
+            if not v2.full_id(info.get("profile_bundle_id")):
+                raise v2.Refusal("Installed bundle unknown")
+            state.require("productive", "heavy.start.bound")
+            state.require_free()
+        return info, state
+
+    async def service_refusal(self, url, *, starting):
+        try:
+            if starting:
+                refusal = await self._start_checks()
+                if refusal:
+                    return refusal
+            if url != self._agent_url or url != self.config.runtime_target.agent.endpoint:
+                return "Agent endpoint mismatch"
+            _, state = await v2.service_evidence(url)
+            state.require("service", "ollama.stop")
+            if starting:
+                state.require("service", "ollama.start.exclusive")
+                state.require_free()
+        except v2.Refusal as exc:
+            return str(exc)
+        except Exception:
+            return "Ollama identity unknown"
+        return None
+
+    async def device_start_refusal(self, target_id=None):
+        """Serialize the API preflight with every other state reader and command."""
+        try:
+            return await self._run_exclusive("preflight", lambda: self._start_checks(target_id, preflight=True))
+        except OperationInProgress as exc:
+            return str(exc)
+
+    async def _start_checks(self, target_id=None, *, preflight=False, trial=False):
+        if (self._active_profile is not None or self._instance_id is not None
+                or self._control_state is not ControlState.CONTROLLED):
+            return "Heavy scope occupied or unresolved"
+        if self._read_ollama is None:
+            return "Ollama service status unavailable"
+        try:
+            status = await self._read_ollama(self._agent_url)
+        except Exception:
+            return "Ollama service status unavailable"
+        if getattr(status, "active", None) is not False:
+            return "Ollama is active or unverified"
+        profiles = self.get_profiles()
+        if self._profile_projection_issues or (not profiles and not trial):
+            return "Heavy profile scope unavailable"
+        for profile in profiles:
+            # Heavy observes its own target immediately before dispatch.
+            if profile.id != target_id:
+                observation = await self._observe_target(profile)
+                if observation.presence is not PresenceState.ABSENT:
+                    return "Heavy workload present or unverified"
+        if target_id and preflight:
+            try:
+                await self._heavy_evidence(target_id, starting=True)
+            except v2.Refusal as exc:
+                return str(exc)
+            except Exception:
+                return "Heavy target unknown"
+        return None
+
+    async def run_service_action(self, action, *, starting):
+        if starting and not self.can_start():
+            raise OperationInProgress("Heavy scope occupied or unresolved")
+        return await self._run_exclusive("Ollama", action)
 
     async def run_exclusive(self, label: str, work):
         """Claim the single operation slot, run `work` OFF the event loop.
@@ -1379,7 +1453,10 @@ class RuntimeManager:
         doing anything. Releases in a `finally`, so an exception inside `work`
         and a cancellation of the awaiting request both free the slot.
         """
-        if self.is_operation_in_progress():
+        return await self._run_exclusive(label, lambda: asyncio.to_thread(work))
+
+    async def _run_exclusive(self, label, action):
+        if self._host_exiting or self.is_operation_in_progress() or self._operation_lock.locked():
             raise OperationInProgress(
                 f"{label} refused: another operation is in progress"
             )
@@ -1389,7 +1466,7 @@ class RuntimeManager:
         try:
             async with self._operation_lock:
                 logger.info("%s: holding the operation slot", label)
-                return await asyncio.to_thread(work)
+                return await action()
         finally:
             # Only clear what we claimed; a nested owner keeps its own.
             if self._active_task is task:
@@ -1430,30 +1507,16 @@ class RuntimeManager:
         profile_id: str,
         overrides: dict | None = None
     ) -> dict:
-        """
-        Load a Heavy profile with C3 parameter resolution.
-
-        Lifecycle phases: resolve -> cleanup -> START GATE -> start -> health ->
-        warmup -> ready -> identity capture. Each phase returns a success/abort
-        signal; load_profile orchestrates.
-
-        The start gate exists because every start script runs `docker rm -f`
-        before `docker run`: once the Agent call is made, a live container of
-        that name is already destroyed and the Router cannot intervene. So the
-        last thing before that call is a fresh observation, and only a verified
-        ABSENT gets through.
-
-        Returns {"ok": bool, "reason": str | None} - the same shape stop() uses.
-        ok=False means the load was refused or failed; nothing was started when
-        a gate refused.
-
-        Note:
-            Call try_begin_load() first to ensure exclusivity.
-        """
+        """Resolve and dispatch under exclusion. Only the launch reply binds identity."""
         profile = self._find_profile(profile_id)
         if not profile:
             reason = f"Profile not found: {profile_id}"
             self._set_error(reason)
+            return {"ok": False, "reason": reason}
+
+        if self._active_profile is not None:
+            reason = "A Heavy profile is attached. Stop it before starting a runtime."
+            self._set_refusal(reason)
             return {"ok": False, "reason": reason}
 
         # M1: a scope we do not understand is not a scope we may start into.
@@ -1466,45 +1529,34 @@ class RuntimeManager:
             self._set_refusal(reason)
             return {"ok": False, "reason": reason}
 
-        overrides = overrides or {}
+        overrides = dict(overrides or {})
+        reference = {}
+        dispatched = False
         self._warnings = []
 
         async with self._operation_lock:
             try:
-                # THE AUTHORITATIVE DEPLOY GATE.
-                #
-                # First inside the operation, before resolve and before
-                # cleanup, because both of those have side-effect potential and
-                # this must refuse while nothing has happened yet.
-                #
-                # It cannot be folded into `/resolve`, and that is the whole
-                # reason it exists: for a STALE profile `/resolve` SUCCEEDS.
-                # The agent validates the Spec it is holding, which is the old
-                # one — so the Router would resolve cleanly, clean up, and
-                # start the profile the device happens to have rather than the
-                # one the Registry describes. Only `DEPLOYED` gets through.
-                #
-                # Re-asked here even though `/load` already asked
-                # synchronously: that answer is one round trip old, the device
-                # is shared, and the cost of acting on a stale permission is a
-                # destroyed container.
-                refusal = await self._deploy_gate(profile_id)
+                refusal = await self._deploy_gate(profile_id, reference)
                 if refusal is not None:
                     return refusal
 
-                exec_config = await self._resolve_phase(profile, overrides)
-                if exec_config is self._ABORT:
+                refusal = await self._start_checks(profile_id)
+                if refusal:
+                    self._set_refusal(refusal)
+                    return {"ok": False, "reason": refusal}
+
+                resolved = await self._resolve_phase(profile, overrides)
+                if resolved is self._ABORT:
                     return {"ok": False, "reason": self._last_error}
 
+                v2.check_launch(profile.runtime, resolved[0], overrides)
                 if not await self._pre_start_cleanup(profile_id):
                     return {"ok": False, "reason": self._last_error}
 
-                # M3: the cleanup stop may have failed to verify. Starting on
-                # top of a scope we just lost track of is the exact scenario
-                # the gate exists to prevent.
+                # Resolution yielded to the event loop. Recheck the scope.
                 if self._control_state is not ControlState.CONTROLLED:
                     reason = (
-                        f"Refusing to start {profile_id}: pre-start cleanup left "
+                        f"Refusing to start {profile_id}: pre-start check found "
                         f"the scope {self._control_state.value} "
                         f"({self._control_diagnostic})"
                     )
@@ -1512,7 +1564,6 @@ class RuntimeManager:
                     self._set_refusal(reason)
                     return {"ok": False, "reason": reason}
 
-                # M2: the last check before the destructive Agent call.
                 refusal = await self._start_observation_gate(profile)
                 if refusal is not None:
                     # The gate stays a pure predicate — it observes
@@ -1522,7 +1573,23 @@ class RuntimeManager:
                     self._set_refusal(refusal)
                     return {"ok": False, "reason": refusal}
 
-                argv = await self._start_phase(profile, profile_id, exec_config)
+                if self._host_exiting or self._cancel_requested:
+                    return {"ok": False, "reason": "Launch abandoned"}
+                info, _ = await self._heavy_evidence(profile_id, starting=True)
+                from os_organism.EC.registry.launch_schema import profile_revision
+
+                row = self._read_row(profile_id)
+                if (row.client_id != info.get("client_id")
+                        or profile_revision(row) != reference.get("profile_revision")):
+                    raise v2.Refusal("Registry launch identity changed")
+                if (not v2.full_id(reference.get("profile_bundle_id"))
+                        or not v2.full_id(reference.get("profile_revision"))
+                        or reference["profile_bundle_id"] != info.get("profile_bundle_id")):
+                    raise v2.Refusal("Installed profile bundle or revision unknown")
+                if self._cancel_requested or self._host_exiting:
+                    return {"ok": False, "reason": "Launch abandoned"}
+                dispatched = True
+                argv = await self._start_phase(profile, resolved, reference, overrides)
                 if argv is self._ABORT:
                     return {"ok": False, "reason": self._last_error}
 
@@ -1532,42 +1599,47 @@ class RuntimeManager:
                 if not await self._warmup_phase(profile, profile_id, argv):
                     return {"ok": False, "reason": self._last_error}
 
+                same = await self._same_instance(profile)
+                if self._cancel_requested or self._host_exiting:
+                    return {"ok": False, "reason": "Launch abandoned"}
+                if not same:
+                    self._unresolved("Started incarnation changed or unknown after warmup")
+                    self._set_error(self._control_diagnostic)
+                    self._registry_write_status(profile_id, "ERROR")
+                    return {"ok": False, "reason": self._last_error}
+                self._readiness = ReadinessState.READY
                 self._set_state(HeavyState.READY, "Ready")
                 self._registry_write_status(profile_id, "RUNNING")
-                logger.info("Profile %s is READY", profile_id)
-
-                # M4: capture the incarnation we just started, so the identity
-                # check on a later stop works for started runtimes too.
-                if not await self._capture_started_incarnation(profile):
-                    return {"ok": False, "reason": self._last_error}
-
                 return {"ok": True, "reason": None}
 
-            except httpx2.HTTPError as e:
-                logger.exception("Agent2 HTTP error loading profile %s", profile_id)
-                self._set_error(f"Agent2 error: {e}")
-                self._registry_write_status(profile_id, "ERROR")
-                return {"ok": False, "reason": self._last_error}
-            except Exception as e:
-                logger.exception("Error loading profile %s", profile_id)
-                self._set_error(str(e))
-                self._registry_write_status(profile_id, "ERROR")
+            except v2.Refusal as exc:
+                self._set_refusal(str(exc))
+                return {"ok": False, "reason": str(exc)}
+            except Exception as exc:
+                if not self._host_exiting:
+                    if dispatched and (not self._cancel_requested or self._instance_id is None):
+                        self._unresolved("Launch outcome unknown. Refresh required.")
+                    self._set_error(f"Heavy launch unverified ({type(exc).__name__})")
+                    if dispatched:
+                        self._registry_write_status(profile_id, "ERROR")
                 return {"ok": False, "reason": self._last_error}
             finally:
-                self._active_task = None
+                try:
+                    if self._cancel_requested and not self._host_exiting and self._cancel_outcome is not None:
+                        if not dispatched:
+                            self._cancel_outcome.update(ok=True, reason="Load cancelled before dispatch")
+                        elif self._instance_id is not None:
+                            outcome = await self._stop_internal()
+                            if outcome["ok"] and not outcome["reason"]:
+                                outcome["reason"] = self.CANCELLED_AND_CONVERGED_REASON
+                            else:
+                                outcome["ok"] = False
+                            self._cancel_outcome.update(outcome)
+                finally:
+                    self._active_task = self._load_task = None
 
     async def _start_observation_gate(self, profile: ProfileConfig) -> Optional[str]:
-        """Fresh observation immediately before the start script. Returns a
-        refusal reason, or None to proceed.
-
-        Only a VERIFIED ABSENT proceeds. ALIVE is refused because the start
-        script would destroy that container; INDETERMINATE is refused because
-        "I could not tell" is not permission - and the cost of being wrong is a
-        destroyed runtime somebody is using, not a retry.
-
-        Nothing here changes state: a refusal leaves the manager exactly as it
-        found it, so the operator can refresh or stop and try again.
-        """
+        """Only an independently verified named absence permits launch."""
         observation = await self._observe_target(profile)
         presence = observation.presence
 
@@ -1592,37 +1664,10 @@ class RuntimeManager:
         logger.warning("%s", reason)
         return reason
 
-    async def _capture_started_incarnation(self, profile: ProfileConfig) -> bool:
-        """Observe what we just started and hold its identity.
-
-        A start that cannot name its own incarnation leaves control incomplete:
-        a later stop could not tell our child from a replacement. Returns False
-        (with the existing ERROR handling applied) when the identity cannot be
-        established. No absence is inferred here - the row keeps whatever the
-        lifecycle path already wrote.
-        """
-        observation = await self._observe_target(profile)
-
-        if observation.presence is PresenceState.ALIVE and observation.instance_id:
-            self._instance_id = observation.instance_id
-            self._control_state = ControlState.CONTROLLED
-            self._control_diagnostic = None
-            self._readiness = ReadinessState.READY
-            logger.info(
-                "Start captured incarnation %s for %s",
-                observation.instance_id, profile.id,
-            )
-            return True
-
-        self._set_error(
-            f"Started {profile.id} but could not establish its incarnation "
-            f"identity ({observation.presence.value}: "
-            f"{observation.physical_evidence.diagnostic or 'no identity'})"
-        )
-        self._registry_write_status(profile.id, "ERROR")
-        return False
-
-    # -- Phase methods --------------------------------------------------------
+    async def _same_instance(self, profile):
+        observed = await self._observe_target(profile)
+        return (observed.presence is PresenceState.ALIVE
+                and observed.instance_id == self._instance_id)
 
     async def _resolve_phase(self, profile: ProfileConfig, overrides: dict):
         """
@@ -1632,7 +1677,7 @@ class RuntimeManager:
         conformance before any script can execute.
 
         Returns:
-            complete exec_config on success, _ABORT on failure.
+            effective values and local diagnostic argv on success, _ABORT on failure.
         """
         profile_id = profile.id
         result = await _resolve_via_agent(self._agent_url, profile_id, overrides)
@@ -1668,7 +1713,8 @@ class RuntimeManager:
         preview = launch.get("preview")
         eff_params = preview.get("effective", {}) if isinstance(preview, dict) else {}
         if (
-            not isinstance(preview, dict)
+            not isinstance(eff_params, dict)
+            or not isinstance(preview, dict)
             or preview.get("profile_id") != profile.id
             or preview.get("runtime") != profile.runtime
             or eff_params.get("container_name") != profile.container_name
@@ -1701,23 +1747,13 @@ class RuntimeManager:
         self._effective_max_seq_len = resolved_context
         logger.info("Qualified launch context=%d passed Registry conformance", resolved_context)
 
-        return exec_config
+        return eff_params, exec_config["argv"]
 
     async def _pre_start_cleanup(self, profile_id: str) -> bool:
-        """
-        Phase 2: Auto-cleanup from ERROR or stop different active profile.
-        Returns False if cancelled.
-        """
-        if self._host_exiting:
-            logger.info("Load abandoned before start: Router host exiting")
+        """Recheck after resolution. Only explicit Stop may displace an attachment."""
+        if self._active_profile is not None:
+            self._set_refusal(f"Cannot start {profile_id} while a Heavy profile is attached")
             return False
-        if self._active_profile:
-            if self._state == HeavyState.ERROR:
-                logger.info("Auto-cleanup from ERROR state before new load")
-                await self._stop_internal()
-            elif self._active_profile.id != profile_id:
-                logger.info("Stopping current profile %s", self._active_profile.id)
-                await self._stop_internal()
 
         if self._host_exiting:
             logger.info("Load abandoned during pre-start cleanup: Router host exiting")
@@ -1728,61 +1764,25 @@ class RuntimeManager:
             return False
         return True
 
-    async def _start_phase(self, profile: ProfileConfig, profile_id: str, exec_config):
-        """
-        Phase 3: Start container via Agent2.
-        Returns argv list on success, _ABORT on failure.
-        """
+    async def _start_phase(self, profile, resolved, reference, overrides):
+        effective, argv = resolved
         self._set_state(HeavyState.STARTING, "Starting container...")
-        self._registry_write_status(profile_id, "LOADING")
-
-        script_name = exec_config["script_name"]
-        argv = exec_config["argv"]
-
-        if self._host_exiting:
-            logger.info("Load abandoned before script execution: Router host exiting")
-            return self._ABORT
-        if self._cancel_requested:
-            logger.info("Load cancelled before script execution")
-            self._set_state(HeavyState.STOPPED)
-            return self._ABORT
-
-        logger.info("Starting qualified profile %s with %d argv values", profile_id, len(argv))
-
-        agent_result = await agent_post(
-            self._agent_url,
-            "/runtime/exec-script",
-            {"script": script_name, "argv": argv},
-            timeout=AGENT_SCRIPT_TIMEOUT_SEC,
+        self._registry_write_status(profile.id, "LOADING")
+        reply = await agent_post(
+            self._agent_url, "/runtime/v2/heavy/start",
+            dict(reference, namespace="productive", profile_id=profile.id,
+                 overrides=overrides, effective=effective),
+            timeout=AGENT_MUTATION_TIMEOUT_SEC,
         )
-
         if self._host_exiting:
-            logger.info("Load abandoned after start script: Router host exiting")
             return self._ABORT
-
-        # A script the Agent stopped waiting for may still have started the
-        # runtime, so its timeout is not a failure: the health poll and the
-        # alive-guard decide what is actually there.
-        if agent_result.get("timed_out") is True:
-            logger.warning(
-                "Start script for %s hit the Agent's timeout; the health poll decides",
-                profile_id,
-            )
-        elif agent_result.get("returncode", -1) != 0:
-            stderr = agent_result.get("stderr", "")[:200]
-            self._set_error(f"Start script failed: {stderr}")
-            self._registry_write_status(profile_id, "ERROR")
-            report_failure_to_agent(
-                self._agent_url,
-                profile_id=profile_id,
-                container_name=profile.container_name,
-                reason="SCRIPT_FAILED",
-                effective_argv=argv,
-            )
-            return self._ABORT
-
+        result = v2.HeavyResult.model_validate(reply, strict=True)
+        if result.outcome != "STARTED":
+            raise ValueError("Heavy start unverified")
         self._active_profile = profile
-        return argv
+        self._instance_id = result.instance_id
+        self._readiness = ReadinessState.INDETERMINATE
+        return self._ABORT if self._cancel_requested else argv
 
     async def _health_phase(self, profile: ProfileConfig, profile_id: str, argv: list) -> bool:
         """
@@ -1791,12 +1791,7 @@ class RuntimeManager:
         """
         health_result = await self._health_poll(profile)
 
-        if health_result == "CANCELLED":
-            if self._host_exiting:
-                logger.info("Load abandoned during health check: Router host exiting")
-                return False
-            logger.info("Load cancelled during health check")
-            await self._stop_internal()
+        if self._host_exiting or self._cancel_requested or health_result == "CANCELLED":
             return False
 
         if health_result == "CONTAINER_EXITED":
@@ -1835,7 +1830,6 @@ class RuntimeManager:
             return False
         if self._cancel_requested:
             logger.info("Load cancelled during warmup")
-            await self._stop_internal()
             return False
 
         if not warmup_ok:
@@ -1902,32 +1896,24 @@ class RuntimeManager:
     # =========================================================================
 
     async def stop(self, cancel: bool = False) -> dict:
-        """
-        Stop the canonical Heavy target. If a load is in progress and
-        cancel=True, sets cancel flag and waits for graceful termination.
-
-        Returns {"ok": bool, "was_running": bool, "was_cancelled": bool,
-                 "reason": str | None}. ok=False means no canonical target
-        could be resolved AND nothing else was achieved, so the caller should
-        treat the request as refused.
-        """
-        was_cancelled = False
-
-        if cancel and self._active_task is not None and not self._active_task.done():
+        """The load alone owns cleanup, even if the caller goes away."""
+        refused = {"ok": False, "was_running": False, "was_cancelled": False,
+                   "reason": "Another operation in progress"}
+        if self._host_exiting:
+            return {**refused, "reason": "Host exiting"}
+        if self.is_operation_in_progress():
+            if not cancel or self._active_task is not self._load_task or self._cancel_requested:
+                return refused
             self._cancel_requested = True
-            was_cancelled = True
-            logger.info("Cancel requested for running load operation")
-
-            try:
-                await asyncio.wait_for(self._active_task, timeout=10.0)
-            except asyncio.TimeoutError:
-                logger.warning("Load task did not finish within 10s after cancel")
-
-        async with self._operation_lock:
-            outcome = await self._stop_internal()
-
-        outcome["was_cancelled"] = was_cancelled
-        return self._settle_cancelled_stop(outcome, was_cancelled)
+            outcome = {**refused, "was_cancelled": True, "reason": "Launch outcome unknown. Refresh required."}
+            self._cancel_outcome = outcome
+            await asyncio.shield(self._load_task)
+            return outcome
+        try:
+            outcome = await self._run_exclusive("Heavy stop", self._stop_internal)
+        except OperationInProgress:
+            return refused
+        return {**outcome, "was_cancelled": False}
 
     async def release_host_work(self) -> None:
         """Abandon Router-local Heavy work because this host process is exiting.
@@ -1954,238 +1940,68 @@ class RuntimeManager:
                     pass
             except asyncio.CancelledError:
                 pass
-        self._active_task = None
+        self._active_task = self._load_task = None
+        if self.trial is not None:
+            self.trial.ready = None
         self._active_profile = None
         self._instance_id = None
         self._readiness = ReadinessState.INDETERMINATE
         self._effective_max_seq_len = None
         logger.info("Router-local runtime work released; Heavy lifecycle unchanged")
 
-    # Reason reported when a stop's whole effect was cancelling a load that
-    # then cleaned up after itself. Named rather than inlined so the tests and
-    # the operator read the same words.
     CANCELLED_AND_CONVERGED_REASON = "load cancelled; runtime converged to OFF"
 
-    def _settle_cancelled_stop(self, outcome: dict, was_cancelled: bool) -> dict:
-        """Report a cancellation that fully succeeded as a success.
-
-        BL-143 AP-X addendum 2 (PL ruling). A stop issued mid-load cancels the
-        load task, and the cancelled task cleans up after ITSELF — `_health_phase`
-        runs `_stop_internal()` on CANCELLED, which walks the verified sequence
-        and converges the row to OFF. By the time this method's caller runs
-        `_stop_internal()` a second time there is legitimately nothing left to
-        stop, and it says so with ok=False — which the API turned into a 409
-        for a request whose intent had succeeded completely.
-
-        So the refusal is re-read, and ONLY in the one case where every fact
-        says the work is done:
-
-          - this call actually cancelled an in-flight load, and
-          - the second pass found no canonical target, and
-          - the scope is CONTROLLED — the Router VERIFIED there is nothing
-            there, rather than having lost track of it, and
-          - nothing is attached and the lifecycle state is STOPPED.
-
-        The CONTROLLED clause is what makes this safe: a cleanup that could not
-        verify leaves the scope UNRESOLVED, and an unverified stop must never be
-        reported as a success. An idle stop with no target keeps ok=False and
-        its own reason — nothing was cancelled and nothing was achieved.
-
-        Result construction only: no phase of the stop sequence, no
-        cancellation mechanic and no persisted state is touched here.
-        """
-        if not was_cancelled or outcome.get("ok"):
-            return outcome
-        if (
-            self._control_state is ControlState.CONTROLLED
-            and self._state is HeavyState.STOPPED
-            and self._active_profile is None
-        ):
-            logger.info(
-                "Stop cancelled an in-flight load and the scope converged: %s",
-                self.CANCELLED_AND_CONVERGED_REASON,
-            )
-            return {
-                **outcome,
-                "ok": True,
-                "reason": self.CANCELLED_AND_CONVERGED_REASON,
-            }
-        return outcome
-
     def resolve_stop_target(self, *, log_absence: bool = True) -> Optional[ProfileConfig]:
-        """The canonical managed Heavy target, from PERSISTED facts only.
-
-        Never derived from observation: a stop must act on the runtime this
-        system is responsible for, not on whichever process happens to answer a
-        probe. Selecting by observation is how a foreign container of the same
-        name gets killed.
-
-        Resolution order:
-          1. the attached profile, if one is attached;
-          2. otherwise the single Heavy row persisted as LOADING or RUNNING.
-
-        Zero such rows means there is nothing to stop; more than one means the
-        exclusive-slot assumption is already broken and guessing between them
-        would be worse than refusing. Both answer None.
-
-        `log_absence=False` is for the status read behind `can_stop`, which
-        asks on every poll: "no target" is the normal idle answer there, not
-        news about a stop.
-        """
-        if self._active_profile is not None:
-            return self._active_profile
-
-        try:
-            candidates = self._persisted_stop_candidates()
-        except Exception as e:  # noqa: BLE001 — a stop must not raise on a read
-            logger.warning(
-                "Stop target resolution could not read the Registry (%s: %s)",
-                type(e).__name__, e,
-            )
-            return None
-
-        if len(candidates) != 1:
-            if log_absence:
-                logger.info(
-                    "No canonical stop target: %d Heavy row(s) persisted as %s",
-                    len(candidates), sorted(_STOPPABLE_STATUSES),
-                )
-            return None
-
-        try:
-            return self._project_row(candidates[0])
-        except Exception as e:  # noqa: BLE001
-            logger.warning(
-                "Stop target %s could not be projected from its Registry row "
-                "(%s: %s)", candidates[0], type(e).__name__, e,
-            )
-            return None
-
-    def _persisted_stop_candidates(self) -> list[str]:
-        """Heavy profile ids whose persisted status says something should be
-        running. Ollama is excluded by the same boundary the reconciler uses."""
-        from os_organism.EC.registry.store import ALWAYS_ON_RUNTIMES, RegistryStore
-
-        if self._registry_store is not None:
-            instances = self._registry_store.list_instances()
-        else:
-            with RegistryStore() as store:
-                instances = store.list_instances()
-
-        return [
-            inst.runtime_profile_id
-            for inst in instances
-            if inst.runtime not in ALWAYS_ON_RUNTIMES
-            and inst.runtime_status in _STOPPABLE_STATUSES
-        ]
+        """A persisted lifecycle row cannot identify a process."""
+        return self._active_profile if v2.full_id(self._instance_id) else None
 
     async def _stop_internal(self) -> dict:
-        """
-        Stop the canonical target and write OFF only on verified absence.
-
-        Must hold operation_lock (see stop() and _pre_start_cleanup).
-
-        Sequence:
-          1. resolve the canonical target from persisted facts;
-          2. if attached with an incarnation identity, observe first — an ALIVE
-             runtime carrying a DIFFERENT identity is not the child we attached,
-             so the attach memory is dropped before anything is stopped;
-          3. run the stop script;
-          4. observe again, typed;
-          5. only a verified ABSENT reaches the reconciler, which owns the OFF
-             write. Anything else leaves the row exactly as it was.
-
-        There is deliberately NO unconditional OFF write: reporting a runtime
-        as stopped because a script exited zero is how a Registry row starts
-        lying about a container that is still serving.
-        """
+        """Freeze before any await. A replacement needs a separate attach and command."""
         target = self.resolve_stop_target()
+        expected = self._instance_id
+        refused = {"ok": False, "was_running": target is not None, "reason": "no canonical Heavy stop target"}
         if target is None:
-            reason = (
-                "no canonical Heavy stop target: nothing is attached and the "
-                "Registry does not persist exactly one LOADING/RUNNING row"
-            )
-            logger.info("Stop refused — %s", reason)
-            return {"ok": False, "was_running": False, "reason": reason}
-
-        was_running = self._active_profile is not None
-
-        # (2) Identity check before we act on anything.
-        if self._active_profile is not None and self._instance_id is not None:
-            target = await self._verify_attached_incarnation(target)
-            if target is None:
-                reason = (
-                    "attached incarnation was replaced and no canonical target "
-                    "remains"
-                )
-                logger.info("Stop refused — %s", reason)
-                return {"ok": False, "was_running": was_running, "reason": reason}
-
-        logger.info("Stopping canonical target %s", target.id)
-        self._set_state(HeavyState.STOPPING, "Stopping container...")
-
-        # (3) Run the stop script. Its exit code is a hint, never a verdict.
-        await self._run_stop_script(target)
-
-        # (4) Ask what is physically there now.
-        observation = await self._observe_target(target)
-
-        # (5) Only verified absence may demote the row.
-        if observation.presence is PresenceState.ABSENT:
-            return await self._confirm_stopped(target, was_running)
-
-        return self._stop_unverified(target, observation, was_running)
-
-    async def _verify_attached_incarnation(
-        self, target: ProfileConfig
-    ) -> Optional[ProfileConfig]:
-        """Refuse to treat a replacement as the child we attached.
-
-        A live runtime under the same name but a different incarnation identity
-        is somebody else's process as far as this Router is concerned. The
-        attach memory is dropped and the target is re-resolved from persisted
-        facts, so the stop still proceeds against the row — but never on the
-        false premise that we are stopping our own child.
-        """
-        observation = await self._observe_target(target)
-        if observation.presence is not PresenceState.ALIVE:
-            return target
-        if observation.instance_id == self._instance_id:
-            return target
-
-        diagnostic = (
-            f"{target.id}: attached incarnation {self._instance_id} was replaced "
-            f"by {observation.instance_id}; the attach no longer describes the "
-            "running runtime"
-        )
-        logger.warning("Incarnation mismatch on stop: %s", diagnostic)
-        self._active_profile = None
-        self._instance_id = None
-        self._readiness = ReadinessState.INDETERMINATE
-        self._control_state = ControlState.UNRESOLVED
-        self._control_diagnostic = diagnostic
-
-        return self.resolve_stop_target()
-
-    async def _run_stop_script(self, target: ProfileConfig) -> None:
-        """Best-effort stop script. Never raises: the verdict comes from the
-        observation that follows, not from this."""
+            logger.info("No canonical stop target")
+            return refused
         try:
-            result = await agent_post(
-                self._agent_url,
-                "/runtime/exec-script",
-                {"script": target.stop_script, "argv": [target.container_name]},
-                timeout=AGENT_SCRIPT_TIMEOUT_SEC,
+            _, state = await self._heavy_evidence(target.id)
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, v2.Refusal) else "Heavy target unknown"
+            self._unresolved(reason)
+            return {**refused, "reason": reason}
+        # Partial enumeration is permitted for stop. Positive contrary evidence
+        # invalidates this attachment even if the named observer later fails.
+        if any(item.container_name == target.container_name
+               and (item.instance_id != expected or item.namespace != "productive"
+                    or item.profile_id != target.id) for item in state.live):
+            self._unresolved("Conflicting live identity. Refresh required.")
+            return {**refused, "reason": self._control_diagnostic}
+        before = await self._observe_target(target)
+        if before.presence is PresenceState.ALIVE and before.instance_id != expected:
+            self._unresolved("Attached incarnation was replaced. Refresh required.")
+            return {**refused, "reason": self._control_diagnostic}
+        if self._host_exiting:
+            return {**refused, "reason": "Host exiting"}
+        self._set_state(HeavyState.STOPPING, "Stopping container...")
+        try:
+            reply = await agent_post(
+                self._agent_url, "/runtime/v2/heavy/stop",
+                {"namespace": "productive", "profile_id": target.id, "expected_instance_id": expected},
+                timeout=AGENT_MUTATION_TIMEOUT_SEC,
             )
-            if result.get("returncode", -1) != 0:
-                logger.warning(
-                    "Stop script returned %s: %s",
-                    result.get("returncode"), result.get("stderr", "")[:100],
-                )
-        except httpx2.HTTPError as e:
-            logger.warning("Agent2 stop error (continuing): %s", e)
-        except Exception as e:  # noqa: BLE001 — JSON decode etc.
-            logger.warning("Stop error (continuing): %s", e)
+            result = v2.HeavyResult.model_validate(reply, strict=True)
+            if result.outcome != "OFF" or result.instance_id != expected:
+                raise ValueError("Invalid Heavy stop confirmation")
+        except Exception:
+            return self._stop_unresolved(target, True, "Heavy stop unverified. Refresh required.")
+        if self._host_exiting:
+            return {**refused, "reason": "Host exiting"}
+        observation = await self._observe_target(target)
+        if self._host_exiting:
+            return {**refused, "reason": "Host exiting"}
+        if observation.presence is PresenceState.ABSENT:
+            return await self._confirm_stopped(target, True)
+        return self._stop_unverified(target, observation, True)
 
     async def _observe_target(self, target: ProfileConfig):
         """Typed observation of the target's workload. Total."""
@@ -2256,10 +2072,10 @@ class RuntimeManager:
     def _stop_unverified(
         self, target: ProfileConfig, observation, was_running: bool
     ) -> dict:
-        """The script ran but the runtime is still there, or could not be seen."""
+        """The Agent reported OFF but the runtime is still there, or could not be seen."""
         if observation.presence is PresenceState.ALIVE:
             diagnostic = (
-                f"{target.id}: stop script ran but the runtime is still alive "
+                f"{target.id}: Agent reported OFF but the runtime is still alive "
                 f"(instance_id={observation.instance_id})"
             )
         else:

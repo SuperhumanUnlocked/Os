@@ -409,10 +409,10 @@ class TestExclusionWithHeavyOperations:
 
         await task
 
-    async def test_a_stop_during_a_deploy_waits_for_it_then_stops(self, wired):
+    async def test_a_stop_during_a_deploy_cannot_cancel_or_queue(self, wired):
         """A stop is not offered while the deploy holds the slot, and one
         attempted anyway (as `POST /api/heavy/stop` does) cannot run inside
-        the deploy: it waits behind it and the deploy completes intact."""
+        the deploy. It cannot select a target after the deploy either."""
         wired.port.delay = 0.3
         task = asyncio.create_task(_deploy())
         await asyncio.sleep(0.05)
@@ -424,7 +424,8 @@ class TestExclusionWithHeavyOperations:
         stop = asyncio.create_task(wired.manager.stop(cancel=True))
         await asyncio.sleep(0.1)
         assert not task.done(), "the deploy finished before the stop was tried"
-        assert not stop.done(), "a stop ran while the deploy held the slot"
+        assert stop.done()
+        assert not stop.result()["ok"] and not stop.result()["was_cancelled"]
 
         assert (await task).ok is True
         result = await stop

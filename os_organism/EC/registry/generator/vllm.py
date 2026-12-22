@@ -122,7 +122,7 @@ def _composed_fixed_args(row: Any, composition: dict) -> list[str]:
     invocation = composition["invocation"]
     args = [] if invocation["mode"] == "image_entrypoint" else ["vllm", "serve"]
     args.append(quote(invocation["serve_locator"] or row.model_id))
-    args.extend(["--host 127.0.0.1", f"--port {int(row.port)}", f"--dtype {quote(row.dtype)}"])
+    args.extend(["--host 0.0.0.0", f"--port {int(row.port)}", f"--dtype {quote(row.dtype)}"])
     for flag, value in (
         ("served-model-name", row.served_model_name),
         ("revision", row.model_revision if invocation["revision_flag"] == "include" else None),

@@ -35,7 +35,8 @@ import os
 import re
 import secrets
 import stat
-from contextlib import contextmanager
+import time
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal, Optional
@@ -55,6 +56,7 @@ from .models import (
     ProfileInventoryIssue,
     ProfileInventoryIssueCode,
     ProfilesResponse,
+    TrialAssignment,
 )
 
 logger = logging.getLogger("spark-agent.profile_inventory")
@@ -279,23 +281,64 @@ def _asset_record(device, root):
     return record["approval"], index
 
 
-def _trial_deployment(device: str, root: Path):
-    return _asset_record(device, root)[0]
-
-
-def _check_trial_assets(summary, root, intent, spec, files, data):
+def _trial_evidence(device, root):
+    """Translate record failures only for start checks. Deploy needs the original error."""
     try:
-        proof = _trial_deployment(summary.device, root)
+        return _asset_record(device, root)[0]
+    except (OSError, ValueError, RecursionError) as exc:
+        raise PermissionError("Trial asset evidence refused") from exc
+
+
+def _installed_entry(slot, summary, client, release):
+    """A present generation entry with null assets approves a plain launch."""
+    if _existing(slot.root / ".writer") is not None or _regular(slot._pointer, 64) != summary.generation.encode():
+        raise PermissionError("unresolved Trial transition")
+    deployment = slot._record(summary.generation)["deployment"]
+    proof = _trial_evidence(slot.device, slot.root)
+    target = deployment["target"]
+    _hex(deployment["order"])
+    if (deployment.keys() != {"target", "release", "order"}
+            or target.keys() != {"device_id", "client_id"}
+            or any(type(v) is not str or not v.strip() or len(v) > 256 for v in target.values())
+            or target["client_id"] != client or deployment["release"] != release
+            or not isinstance(proof, dict) or proof.keys() != {"target", "approvals"}
+            or proof["target"] != target or not isinstance(proof["approvals"], dict)
+            or len(proof["approvals"]) > 2):
+        raise PermissionError("missing or foreign Trial deployment")
+    entry = proof["approvals"].get(summary.generation)
+    if (not isinstance(entry, dict) or entry.keys() - {"device"} != {"release", "launch", "assets"}
+            or entry["release"] != release or entry["launch"] != summary.expected_identity):
+        raise PermissionError("missing Trial approval")
+    return target, entry
+
+
+def _installed_approval(slot, summary, client, release):
+    return _installed_entry(slot, summary, client, release)[1]["assets"]
+
+
+def _trial_deployment(summary, root):
+    if root == _AGENT / "config" / "heavy":
+        slot = TrialSlot("local", root, agent_root=_AGENT / "releases", profiles_root=_PROFILES)
+        try:
+            return _installed_approval(slot, summary, json.loads(_installed_profiles()[3])["client_id"],
+                                       json.loads(_agent_release())["agent_payload_id"])
+        except PermissionError:
+            return None
+    return _trial_evidence(summary.device, root)
+
+
+def _check_trial_assets(summary, proof, argv, spec, files, data):
+    try:
         if (not isinstance(proof, dict) or proof.keys() != {
                 "assignment", "upstream", "container", "argv", "launch_id", "bindings"}
-                or proof["assignment"] != asdict(summary) or proof["argv"] != list(intent.argv)):
+                or proof["assignment"] != asdict(summary) or proof["argv"] != list(argv)):
             raise PermissionError("Trial asset evidence refused")
         upstream = tuple(proof["upstream"])
         container = proof["container"]
         composition = spec["metadata"]["composition"]
         profile = spec["profile"]
         settings = _settings(upstream, profile["image"], files[data["entry"]["spec"]], composition, container)
-        if (upstream[0] != profile.get("model")
+        if (upstream[0] != profile.get("model") or not re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", upstream[1])
                 or _launch_digest({"launch": settings}) != _hex(proof["launch_id"])):
             raise ValueError("installed launch requires requalification")
         bindings = []
@@ -310,7 +353,8 @@ def _check_trial_assets(summary, root, intent, spec, files, data):
             bindings.append(InstalledBinding(mount, directory, tuple(map(Path, roots))))
     except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError) as exc:
         raise PermissionError("Trial asset evidence refused") from exc
-    check_installed_mounts(bindings, composition, container)
+    mounts = check_installed_mounts(bindings, composition, container)
+    return tuple((mount.path.resolve(strict=True), _stamp(mount.path.stat())) for mount in mounts)
 
 
 @dataclass(frozen=True)
@@ -337,7 +381,7 @@ def _sha(raw):
 
 
 def _canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
 def _document(raw, keys):
@@ -473,6 +517,10 @@ class HeavyRefusal(PermissionError):
     """Only fixed admission categories may cross the HTTP boundary."""
 
 
+class OccupancyUnresolved(HeavyRefusal):
+    """Evidence is insufficient to determine whether a conflict exists."""
+
+
 @contextmanager
 def _locked(path, layout, mode='a+b'):
     with path.open(mode) as handle:
@@ -504,6 +552,22 @@ def _locked(path, layout, mode='a+b'):
         check()
 
 
+@dataclass
+class _Publication:
+    deployment: dict
+    snapshot: bytes | None = None
+    deadline: float = 0
+
+    def verify(self, slot, proposed):
+        if self.snapshot is not None:
+            if _regular(slot.root / ".installed", _ASSET_LIMIT) != self.snapshot:
+                raise ValueError("changed installed approval")
+        elif proposed.session:
+            raise PermissionError("missing installed approval")
+        if time.monotonic() > self.deadline:
+            raise PermissionError("expired Trial authority")
+
+
 class TrialSlot:
     """One private local root per device, outside both production trees.
 
@@ -527,16 +591,25 @@ class TrialSlot:
                 raise ValueError("Trial root changed")
 
     def _installed_index(self):
+        if self.root == _AGENT / "config" / "heavy":
+            raise PermissionError("installed approval requires an atomic Trial transition")
         return json.loads(_asset_record(self.device, self.root)[1])
 
-    def _load(self, generation):
+    def _record(self, generation):
         record = _regular(self.root / _hex(generation), 4096)
         if _sha(record) != generation:
             raise ValueError("Trial record mismatch")
-        state = _document(record, {"device", "slot", "nonce", "session", "bundle"})
+        keys = {"device", "slot", "nonce", "session", "bundle"}
+        if "deployment" in json.loads(record):
+            keys.add("deployment")
+        state = _document(record, keys)
         if state["device"] != self.device or state["slot"] != "trial":
             raise ValueError("foreign Trial record")
         _hex(state["nonce"])
+        return state
+
+    def _load(self, generation):
+        state = self._record(generation)
         session, bundle = state["session"], state["bundle"]
         if session is None and bundle is None:
             return TrialSummary(self.device, "trial", generation, "EMPTY", None, None), None
@@ -636,7 +709,7 @@ class TrialSlot:
             raise ValueError("wrong Heavy runtime configuration")
         check_command(intent, spec, script)
         if composed_trial:
-            _check_trial_assets(summary, self.root, intent, spec, files, data)
+            _check_trial_assets(summary, _trial_deployment(summary, self.root), intent.argv, spec, files, data)
             raise PermissionError("preview refused")
         return spec, image, script, body, files[config] if config else None
 
@@ -669,7 +742,22 @@ class TrialSlot:
 
     @contextmanager
     def _exclusive(self):
-        """One stable local inode per Device. Death releases only the OS lock."""
+        """Installed Trial writers share the lock retained by service clients."""
+        if self.root != _AGENT / "config" / "heavy":
+            with self._guard() as check:
+                yield check
+            return
+
+        with _activation() as active, self._guard() as guarded:
+            def check():
+                active()
+                guarded()
+
+            check()
+            yield check
+
+    @contextmanager
+    def _guard(self):
         self._check_layout()
         path = self.root / ".guard"
         with _locked(path, self._check_layout) as check:
@@ -680,7 +768,7 @@ class TrialSlot:
         proof = _observe_device(survey)
         if (type(proof) is not _Occupancy or proof.survey != survey or proof.complete is not True
                 or any(type(flag) is not bool for flag in (proof.active, proof.conflicting, proof.restartable))):
-            raise HeavyRefusal("Heavy occupancy unresolved")
+            raise OccupancyUnresolved("Heavy occupancy unresolved")
         if proof.restartable:
             raise HeavyRefusal("Heavy restart possible")
         if proof.conflicting:
@@ -691,9 +779,20 @@ class TrialSlot:
 
     def _transition(self, previous, raw, bundle):
         with self._exclusive() as check:
-            return self._publish_transition(previous, raw, bundle, check)
+            with self._stage(previous, raw, bundle, check) as (request, _, _check):
+                if _authorize_trial(request) != request:
+                    raise PermissionError("Trial transition refused")
+                if previous and previous.state == "ASSIGNED":
+                    observed = _trial_occupancy(request)
+                    if (not isinstance(observed, tuple) or len(observed) != 3 or observed[0] != request
+                            or observed[1] is not True or observed[2] is not True):
+                        raise PermissionError("Trial requires stopped and detached evidence")
+            return request.proposed
 
-    def _publish_transition(self, previous, raw, bundle, check):
+    @contextmanager
+    def _stage(self, previous, raw, bundle, check, *, publication=None):
+        """Caller holds both installed locks. Normal exit commits only after revalidation."""
+
         if previous is not None and type(previous) is not TrialSummary:
             raise ValueError("invalid prior Trial summary")
         self._check_layout()
@@ -713,20 +812,23 @@ class TrialSlot:
             elif self.summary() != previous:
                 raise ValueError("stale Trial generation")
             session = secrets.token_hex(32) if raw is not None else None
-            record = _canonical(dict(device=self.device, slot="trial", nonce=secrets.token_hex(32),
-                                     session=session, bundle=bundle))
+            state = dict(device=self.device, slot="trial", nonce=secrets.token_hex(32),
+                         session=session, bundle=bundle)
+            if publication is not None:
+                state["deployment"] = publication.deployment
+            record = _canonical(state)
             generation = _sha(record)
-            proposed = (self._describe(generation, session, bundle, _trial_package(raw, bundle))
+            data = _trial_package(raw, bundle) if raw is not None else None
+            proposed = (self._describe(generation, session, bundle, data)
                         if raw is not None else TrialSummary(self.device, "trial", generation, "EMPTY", None, None))
             request = _Transition(self.device, self.root, previous, proposed, secrets.token_hex(32))
-            if _authorize_trial(request) != request:
-                raise PermissionError("Trial transition refused")
-            if previous and previous.state == "ASSIGNED":
-                observed = _trial_occupancy(request)
-                if (not isinstance(observed, tuple) or len(observed) != 3 or observed[0] != request
-                        or observed[1] is not True or observed[2] is not True):
-                    raise PermissionError("Trial requires stopped and detached evidence")
+            yield request, data, check_writer
             check_writer()
+            if publication is not None and previous is None:
+                self._require_free(check_writer)
+                if set(self.root.iterdir()) != {reservation, self.root / ".guard"}:
+                    raise ValueError("Trial initialization requires a pristine slot")
+                publication.verify(self, proposed)
             if raw is not None:
                 self._retain(raw)
             self._retain(record)
@@ -735,13 +837,19 @@ class TrialSlot:
                 handle.write(generation.encode())
             if _regular(pending, 64) != generation.encode() or self._load(generation)[0] != proposed:
                 raise ValueError("Trial staging changed")
+            if publication is not None and previous is not None:
+                self._require_free(check_writer)
             check_writer()
             if previous is not None and self.summary() != previous:
                 raise ValueError("Trial changed before publication")
             if previous is None and os.path.lexists(self._pointer):
                 raise ValueError("Trial already initialized")
+            check_writer()
+            if publication is not None:
+                publication.verify(self, proposed)
             os.replace(pending, self._pointer)
-            return proposed
+            if self.summary() != proposed:
+                raise ValueError("Trial commit readback failed")
         finally:
             check_writer()
             (reservation / "object").unlink(missing_ok=True)
@@ -859,22 +967,111 @@ def _installed_profiles():
     return root, expected, flat, raw
 
 
+def _existing(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def _stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+
+
+def _read_trial(root, guarded):
+    """Only the current generation is authoritative. Never walk retained bundles."""
+    config = _stamp(_directory(root.parent))
+    if _existing(root) is None:
+        return (config,), TrialAssignment(state="EMPTY")
+    stamp = (config, _stamp(_directory(root)))
+    if (_existing(root / ".writer") is not None
+            or (_existing(root / ".guard") is not None) != guarded):
+        raise ValueError("unstable slot")
+    pointer = _existing(root / "candidate_current")
+    if pointer is None:
+        with os.scandir(root) as entries:
+            if any(p.name != ".guard" for p in entries):
+                raise ValueError("partial slot")
+        return stamp, TrialAssignment(state="EMPTY")
+    if not guarded:
+        raise ValueError("missing slot guard")
+    summary = TrialSlot("local", root, agent_root=_AGENT / "releases", profiles_root=_PROFILES).summary()
+    return (*stamp, _stamp(pointer), summary.generation), TrialAssignment(
+        state=summary.state, session_id=summary.session, bundle_id=summary.bundle,
+        profile_id=summary.display_name, profile_revision=summary.revision,
+        expected_launch=summary.expected_identity)
+
+
+def _read_lock(stack, path, layout):
+    # Refuse links and special files before opening, including blocking FIFOs.
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size:
+        raise ValueError("unsafe lock")
+    check = stack.enter_context(_locked(path, layout, "rb"))
+
+    def verify():
+        check()
+        if _stamp(info) != _stamp(os.fstat(check.fd)):
+            raise ValueError("changed lock")
+
+    verify()
+    stack.callback(verify)
+
+
 @contextmanager
-def _deployment():
+def state_read():
+    """Activation excludes first creation even where there is no guard yet."""
+    with ExitStack() as locks:
+        _directory(_AGENT)
+        _read_lock(locks, _AGENT / ".deploy.lock", lambda: _directory(_AGENT))
+        root = _AGENT / "config" / "heavy"
+        try:
+            _directory(root.parent)
+            if _existing(root) is not None:
+                _directory(root)
+            guard = root / ".guard"
+            guarded = _existing(guard) is not None
+            if guarded:
+                _read_lock(locks, guard, lambda: _directory(root))
+            before = _read_trial(root, guarded)
+        except FileExistsError:
+            raise
+        except Exception:
+            # An unreadable assignment must not erase physical evidence.
+            before = None
+
+        def finish():
+            if before is not None and before == _read_trial(root, guarded):
+                return before[1]
+            return TrialAssignment()
+
+        yield finish
+
+
+@contextmanager
+def _activation():
     _directory(_AGENT)
     with _locked(_AGENT / ".deploy.lock", lambda: _directory(_AGENT), "r+b") as active:
+        yield active
+
+
+@contextmanager
+def _deployment():
+    with _activation() as active:
         release = _agent_release(), _installed_profiles()
         state = _AGENT / "config" / "heavy"
         _directory(state.parent)
         state.mkdir(mode=0o700, exist_ok=True)
         slot = TrialSlot("local", state, agent_root=_AGENT / "releases", profiles_root=_PROFILES)
-        with slot._exclusive() as locked:
+        with slot._guard() as locked:
             def check():
                 active()
                 locked()
                 if release != (_agent_release(), _installed_profiles()):
                     raise PermissionError("activation changed")
 
+            check.agent_manifest = release[0]
+            check.activation_fd = active.fd
             check.pass_fds = (active.fd, locked.fd)
             check()
             yield slot, release[1], check

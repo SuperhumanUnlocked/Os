@@ -4,15 +4,16 @@
 # `os_organism.persistence.state_root.deployment_binding_path()`. Operator state,
 # outside every worktree on a productive host, so it is not gitignored here:
 # it does not live here at all -- BL-050 AP-3 moved it off this package root.
-# These are DEPLOY-TIME INPUTS only; runtime identity truth is identity.json on
-# the device (D-8). device_id is provisioned, NEVER derived from the hostname.
+# Provisioned EC binding. Router service control and Trial deploy require one
+# exact configured Agent host match (no DNS aliases). identity.json reports
+# identity only (D-8). Never derive device_id from the hostname.
 # The device account `gepetto` (user, group, /home/gepetto) is machine-local and
 # retained (BL-205 K5); the agent layout, unit and config dir follow the target
 # manifest (/opt/os_organism, os-device-agent.service, ~/.config/os_organism).
 
 spark:                              # free deployment name = key (pass via --target)
   target_type: dgx_spark           # must match a targets/<type>/ manifest
-  host: spark-509a                 # ssh host (name or IP)
+  host: spark-509a.local           # match runtime_target.agent.endpoint
   ssh_user: gepetto                # ssh login user
   service_user: gepetto            # optional; defaults to ssh_user
   service_group: gepetto           # optional; defaults to service_user

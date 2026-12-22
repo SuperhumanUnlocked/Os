@@ -96,6 +96,43 @@ Example input with illustrative pins (replace with verified values before use)
 - **AP-7a** reads only the last successfully refreshed snapshot for the current instance. Require `schema_version` 1 and `instance` equal to `instance_window_name(logs_dir())`. Each row in `candidates`, sorted by folded profile ID, contains `device`, `runtime`, `runtime_profile_id`, derived `display_name`, build `runtime_version`, EC `profile_revision` and `status`. Match by identity and revision, never label. Display grants no assignment, launch, Worker or adoption rights.
 - **Status** defaults to `unqualified`. Only the unique latest recorded run for that profile can supply a verdict. Require current method plan and revision, NORMAL NEW or REQUALIFY, no override or DELETE, an exact verified Subject including hardware and sampling, and matching observed image and runtime in its bound snapshot. To bind placement, the genuine run's readiness references must also include `profile_revision:<EC revision>` for the profile checked. This reference alone proves no readiness. Legacy evidence lacking the binding stays unqualified. The store's complete qualifying outcome displays `qualified`. A NOT_QUALIFIED completion, workload failure or PRETEST failure displays `failed`. Inconclusive evidence never restores an earlier success.
 
+### Assigning a saved Trial
+
+Run the EC terminal command from the active marked Production operator shell using root Python. Select one of the following forms. Use the exact saved profile ID and an independent EC approval file with its approved SHA256. The [Device deployment contract](../../EC/device_agents/FACT_SHEET.md#saved-trial-operator-command) defines the fields and outcomes. Keep approval files outside the candidate folder.
+
+```powershell
+python -m os_organism.EC.device_agents.deploy trial readback --target spark
+python -m os_organism.EC.device_agents.deploy trial assign --target spark --profile $profileId --approval $file --sha256 $pin --generation $generation
+python -m os_organism.EC.device_agents.deploy trial assign --target spark --profile $profileId --approval $file --sha256 $pin --initialize
+python -m os_organism.EC.device_agents.deploy trial clear --target spark --generation $generation --session $session
+```
+
+Use generation alone for EMPTY. For replacement also supply `--session $session` from the verified predecessor. Reserve `--initialize` for known pristine state. Declare changed Device paths with repeated `--changed` on assign or clear. On uncertainty use original-target readback, never automatic replay. Initialization and assignment can have separate outcomes.
+
+EC starts the same release's Assessment interpreter with isolated imports and bytecode disabled. The private child applies §8f source and path checks and the full set validation above. Its bounded reply (256 KiB) carries the selected launch projection, expected image, hardware ID, EC revision and set digest. It does not read qualification results, create a Subject, write a DB or refresh the display. Serialize edits with assignment. Assignment grants no readiness or qualification. Stop, refresh and start remain separate Workbench actions.
+
+### Measuring an assigned Trial
+
+Use a fresh scope per invocation. Supply the same ready Subject file as for other runs. Its fields must match the saved descriptor and its `container_identity` must be the observed Docker image ID, independently pinned as `expected_image_id`. Include readiness evidence and exactly one `profile_revision:<EC revision>` reference. The existing frozen confirmation or completed calibration and calibration evidence requirement applies in both modes.
+
+Keep `trial.json` outside the candidate folder. It contains exactly five keys. Put the complete saved candidate object above under `candidate`. Copy `session_id`, `bundle_id` and `expected_launch` from the intended assignment (verified readback and approved launch). Pin `instance_id` to the full live ID from the intended Workbench start or reconnect. All four pins are 64 lowercase hex characters. Never select the current occupant by port. Use the Agent's direct HTTP IP and port, the same IP with the **placed** port and `/v1`, and the placed container name.
+
+The offline CLI cases in `tests/test_qualify.py::test_trial_qualify` use these arguments with temporary paths, loopback ports and simulated scoring. The example uses PowerShell variables for those inputs.
+
+```powershell
+$common = @('--db', $db, 'qualify', '--subject', $ready, '--trial', $trial,
+            '--agent-url', $agent, '--workload', $container, '--endpoint', $endpoint,
+            '--intent', 'NEW', '--no-prompt')
+& $python -B -m os_organism.E3.assessment.assessment_db_cli @common --scope $cal --runner-mode CALIBRATION --stages pretest
+& $python -B -m os_organism.E3.assessment.assessment_db_cli @common --scope $normal --no-judge
+```
+
+Omit `--stages pretest` for the whole CALIBRATION pool. The example leaves Judge rows unjudged. Follow §8e when judgements are required.
+
+Use Spark exclusively throughout the run (D7 v0.79). Assessment checks identity **only before the first probe and after the last measurement**. Each boundary joins `/info`, `/runtime/v2/state`, `/runtime/v2/trial` and `/runtime/workload/{name}/observation`. Both must confirm the intended Device, client, sole live Trial, assignment, launch, runtime, model, placement, ALIVE full container ID and image. The Subject probe reuses the entry observation. Normal model probes, PRETEST and generation use their usual transports without Agent checks. A mid-run request can reach a replacement. The two readings cannot detect a transient change reversed before completion.
+
+A changed full ID, even with the same session and image, or uncertain final evidence prevents an authoritative summary. Keep the start snapshot and row diagnostics for investigation. A new execution needs a fresh scope. Keep the Trial claim, `trial-start.json`, completed snapshot with its `trial` pair, summary with its proof digest and row evidence together. Standalone `publish --scope` validates the saved proof offline. Candidate display rechecks the store snapshot. Historical records remain readable. Execution pins never enter Subject identity.
+
 ## 3. Method-v2 lifecycle
 
 ### New candidate
@@ -679,7 +716,7 @@ A qualification record carries `integration_notes`: typed notes about the deploy
 
 `subject_probe.probe_subject_facts` runs **once** per run. It runs inside `run_method_v2`, after the claim and before the first engine call, and its result goes into `instrument_snapshot.json`.
 
-There is no re-observation at the end. The V1 before/after `ProvenanceVerdict` is not reused here: an end reading that could not change any Method-v2 outcome would only be an unsigned verdict. Adoption consequences belong to the ruling and the projection (§8c).
+Assigned Trials additionally require the final observation and confirmed `ProvenanceVerdict` described under Measuring an assigned Trial. Other runs retain the single run-start reading. Adoption consequences belong to the ruling and projection (§8c).
 
 | Fact | Channel (`source`) | `declared` / notes |
 |---|---|---|
@@ -692,10 +729,10 @@ There is no re-observation at the end. The V1 before/after `ProvenanceVerdict` i
 
 Every fact is OBSERVED with its `source`, or UNKNOWN with a typed `reason` (probe failure, no agent/workload named, agent too old, unsuitable Subject reference); exact reason texts live in `subject_probe.py` and `oracle_runtime.py`.
 
-- **Never alters the run.** A probe failure, or any exception in the probe, becomes the fact's UNKNOWN reason. It never aborts the run, and no probe value reaches an outcome, a task identity or the method plan. (The oracle readiness check before the run is separate and does refuse, §12.)
+- **Probe failures.** UNKNOWN records the reason. Trial measurement requires the matching image and runtime version. Other Subject probes remain diagnostic. No probe value changes task identity or the method plan. (The oracle readiness check before the run is separate and does refuse, §12.)
 - **Declared vs observed.** Both values are recorded, and `equal_to_declared` is exact string equality. The Docker image id differs from a tag or repo digest even for the same image, so `false` is a fact, not a verdict.
-- **Determinism.** No observation timestamp enters the snapshot. The source is the channel URL, so identical observations give an identical `snapshot_id`. A different observation moves `qualification_identity`, by design.
-- **Oracle version guard.** One exception to "never alters the run": when the OBSERVED `oracle_runtime.inspect_ai_version` differs from this world's `inspect-ai`, the QUALIFICATION task (`tool_mode = maintenance_v2`) is not run. Its row is `UNAVAILABLE`, termination `EXECUTION_ERROR`, `error_type` `OracleVersionMismatch`, `failure_origin` `harness`, D9 `GEPETTO` (`gepetto_exception`), so `role_qualification` is `INCOMPLETE` in NORMAL, never `NOT_QUALIFIED`. Every other stage runs. An UNKNOWN oracle fact is not a mismatch here; a run that needs the oracle has already passed the readiness check (§12), which treats unknown as not ready.
+- **Determinism.** Only Trial execution evidence adds observation timestamps to the snapshot. The source is the channel URL, so identical observations give an identical `snapshot_id`. A different observation moves `qualification_identity`, by design.
+- **Oracle version guard.** When the OBSERVED `oracle_runtime.inspect_ai_version` differs from this world's `inspect-ai`, the QUALIFICATION task (`tool_mode = maintenance_v2`) is not run. Its row is `UNAVAILABLE`, termination `EXECUTION_ERROR`, `error_type` `OracleVersionMismatch`, `failure_origin` `harness`, D9 `GEPETTO` (`gepetto_exception`), so `role_qualification` is `INCOMPLETE` in NORMAL, never `NOT_QUALIFIED`. Every other stage runs. An UNKNOWN oracle fact is not a mismatch here; a run that needs the oracle has already passed the readiness check (§12), which treats unknown as not ready.
 - **Tests.** `tests/test_method_v2_runner.py` makes the server probe fail offline (autouse) and answers the oracle probe with a matching fact without starting `wsl.exe`. `tests/test_subject_probe.py` uses a fake server and agent behind a socket guard, including a pre-1.0.12 agent payload without `host_facts`.
 
 ---

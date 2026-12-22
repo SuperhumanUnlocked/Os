@@ -1037,6 +1037,55 @@ def _permit(monkeypatch):
     monkeypatch.setattr(profile_inventory, "_trial_occupancy", lambda request: (request, True, True))
 
 
+def test_trial_read_only_state(trial, monkeypatch):
+    from os_organism.EC.device_agents.app.core.models import LiveHeavy, RuntimeState
+
+    old, source, files = trial
+    agent = source.parent / "local"
+    root = agent / "config" / "heavy"
+    root.mkdir(parents=True)
+    (agent / ".deploy.lock").touch()
+    (agent / "releases").mkdir()
+    monkeypatch.setattr(profile_inventory, "_AGENT", agent)
+    monkeypatch.setattr(profile_inventory, "_PROFILES", old._roots[2])
+    slot = profile_inventory.TrialSlot("local", root, agent_root=agent / "releases", profiles_root=old._roots[2])
+    raw = _package(source, files)
+    bundle = hashlib.sha256(raw).hexdigest()
+    with monkeypatch.context() as approval:
+        _permit(approval)
+        empty = slot.initialize()
+        assigned = slot.assign(empty, raw, bundle=bundle)
+    # No approval provider is installed during the read. A different
+    # physical Trial must never be attributed to the committed assignment.
+    physical = LiveHeavy(namespace="trial", container_name="vllm_one", profile_id="physical",
+                         instance_id="c" * 64, session_id="d" * 64, bundle_id="e" * 64)
+
+    def survey():
+        return RuntimeState(occupancy="TRIAL", live=[physical], live_complete=True)
+
+    monkeypatch.setattr(container_inspector, "observe_state", survey)
+    before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.iterdir()}
+    result = hs.runtime_state()
+    assert result.trial.model_dump() == dict(state="ASSIGNED", session_id=assigned.session, bundle_id=bundle,
+                                             profile_id="canonical", profile_revision="b" * 64,
+                                             expected_launch=build.content_id(files.items()))
+    assert result.live == [physical]
+    assert before == {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in root.iterdir()}
+
+    def changed():
+        (root / "candidate_current").write_text(empty.generation)
+        return survey()
+
+    monkeypatch.setattr(container_inspector, "observe_state", changed)
+    result = hs.runtime_state()
+    assert result.trial.state == "UNKNOWN" and result.live == [physical]
+    monkeypatch.setattr(container_inspector, "observe_state", survey)
+    assert hs.runtime_state().trial.state == "EMPTY"
+    (root / "candidate_current").write_bytes(b"corrupt")
+    result = hs.runtime_state()
+    assert result.trial.state == "UNKNOWN" and result.live == [physical]
+
+
 def test_trial_reassign_clear_exact_lookup_and_restart(trial, monkeypatch):
     slot, source, files = trial
     raw = _package(source, files)
@@ -1277,8 +1326,8 @@ def test_heavy_fresh_local_survey(heavy, monkeypatch, namespace):
     calls = []
     identity = "3" * 64
     listing = f"{identity}|running\n"
-    service = f"{identity}|running|true|false|false|always|runc|false|isolated|labels\n"
-    inactive = "LoadState=loaded\nActiveState=inactive\nSubState=dead\n"
+    service = f"{identity}|running|true|false|false|42|false|always|runc|false|isolated|labels\n"
+    inactive = "LoadState=loaded\nActiveState=inactive\nSubState=dead\nJob=\n"
 
     def probe(argv, *, timeout):
         calls.append(argv)
@@ -1316,7 +1365,7 @@ def test_heavy_fresh_local_survey(heavy, monkeypatch, namespace):
         assert not dispatched and len(calls) == count
 
     listing = f"{identity}|exited\n"
-    inspected = service.replace("running|true", "exited|false").replace("isolated", "exposed")
+    inspected = f"{identity}|exited|false|false|false|0|false|always|runc|false|exposed|labels\n"
     calls.clear()
     with pytest.raises(PermissionError, match="Heavy"):
         hs.start_heavy(slot, start)
@@ -1597,7 +1646,6 @@ def test_heavy_cancellation_releases_only_after_dispatch(heavy, monkeypatch):
 def productive_install(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from os_organism.EC.device_agents.app.api import runtime
     from os_organism.EC.device_agents.app.main import app
 
     from ._release_fixture import generate_baseline_release
@@ -1627,7 +1675,6 @@ def productive_install(tmp_path, monkeypatch):
                         (agent / "current").resolve() / "release-manifest.json")
     monkeypatch.setattr(spec_loader, "SPECS_DIR", profiles / "current" / "specs")
     scripts = profiles / "current" / "scripts"
-    monkeypatch.setattr(runtime, "SCRIPTS_DIR", str(scripts))
     monkeypatch.setenv("OS_ORGANISM_SPECS_DIR", str(spec_loader.SPECS_DIR))
     monkeypatch.setenv("OS_ORGANISM_SCRIPTS_DIR", str(scripts))
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -1637,14 +1684,17 @@ def productive_install(tmp_path, monkeypatch):
     image = "sha256:" + "c" * 64
     cid = "d" * 64
     calls = []
-    external = dict(cid="", models='{"models":[]}', timeout=False, removed=[], surveys=0)
+    external = dict(cid="", unit="ActiveState=inactive\nSubState=dead\nJob=", timeout=False, removed=[], surveys=0)
 
-    def probe(cmd, *, timeout):
+    def probe(cmd, *, timeout, pass_fds=()):
+        if cmd[0] == "docker":
+            assert cmd[:3] == ["docker", "--host", "unix:///var/run/docker.sock"]
+            if cmd[3] in ("stop", "rm"):
+                assert len(set(pass_fds)) == 2 and cmd[4:] == [cid] and external["cid"] == cid
+                if external.get("trial_stop"):
+                    calls.append(cmd)
         if cmd[0] == "systemctl":
-            text = "LoadState=loaded\nActiveState=active\nSubState=running\n"
-        elif cmd[0] == sys.executable:
-            assert "/api/ps" in cmd[-1]
-            text = external["models"]
+            text = f"LoadState=loaded\n{external['unit']}\n"
         elif cmd[0] == "nvidia-smi":
             text = "pid\n"
         elif cmd[3] == "image":
@@ -1657,19 +1707,28 @@ def productive_install(tmp_path, monkeypatch):
                 external["surveys"] += 1
             value = external["name"] if ".Names" in cmd[-1] else external.get("status", "running")
             text = external["cid"] + "|" + value + "\n" if external["cid"] else ""
+        elif cmd[3] == "stop":
+            external["status"] = "exited"
+            text = cid + "\n"
         elif cmd[3] == "rm":
-            assert cmd[4:] == [cid] and external["status"] == "exited"
+            assert len(set(pass_fds)) == 2
+            assert cmd[4:] == [cid] and external["status"] in {"created", "dead", "exited"}
+            if external.get("failed_cleanup"):
+                return subprocess.CompletedProcess(cmd, 1, b"", b"private-host-token")
             text = cid + "\n"
             external["removed"].append((cid, external["surveys"]))
             external.update(cid="", status="running")
         else:
             assert cmd[3] == "inspect"
             status = external.get("status", "running")
-            running = "false" if status == "exited" else "true"
+            running = "false" if status in {"created", "dead", "exited"} else "true"
+            pid = "0" if running == "false" else "42"
+            dead = str(status == "dead").lower()
             if "RestartPolicy" in cmd[-2] and "DeviceRequests" in cmd[-2]:
-                text = f"{cmd[-1]}|{status}|{running}|false|false|no|runc|false|exposed|labels++\n"
+                text = f"{cmd[-1]}|{status}|{running}|false|false|{pid}|{dead}|no|runc|false|exposed|labels++\n"
             else:
-                assert cmd[-1] == external["cid"]
+                if cmd[-1] != external["cid"]:
+                    return subprocess.CompletedProcess(cmd, 1, b"", b"private-host-token")
                 owner = external.get("owner", {})
                 fields = {
                     "{{.Id}}": owner.get("id", ""),
@@ -1680,37 +1739,48 @@ def productive_install(tmp_path, monkeypatch):
                     "{{.HostConfig.RestartPolicy.Name}}": owner.get("policy", "no"),
                     "{{.State.Status}}": status,
                     "{{.State.Running}}": running,
+                    "{{.State.Pid}}": pid,
+                    "{{.State.Dead}}": dead,
                     "{{.State.Paused}}": owner.get("paused", "false"),
-                    "{{.State.Restarting}}": "false",
+                    "{{.State.Restarting}}": str(status == "restarting").lower(),
                 }
-                text = "|".join(fields[key] for key in cmd[-2].split("|")) + "\n"
+                for key in ("candidate_session_id", "candidate_bundle_id"):
+                    fields['{{json (index .Config.Labels "gepetto.' + key + '")}}'] = json.dumps(owner.get(key, ""))
+                parts = cmd[-2].split("|")
+                for key in parts:
+                    if key.startswith("productive{{range"):
+                        trial = owner.get("trial")
+                        count = sum(k in owner for k in ("candidate_session_id", "candidate_bundle_id") if k in key)
+                        fields[key] = "productive" + "+" * (count + int(bool(trial and trial in key)))
+                text = "|".join(fields[key] for key in parts) + "\n"
         return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
 
     def process(cmd, **kwargs):
         calls.append(cmd)
         assert len(set(kwargs.pop("pass_fds"))) == 2
-        assert kwargs == dict(timeout=120, text=True, capture_output=True)
+        assert kwargs == dict(timeout=120, capture_output=True)
         code, script = cmd[4], Path(cmd[5])
         assert script.parent == scripts.resolve()
         if script.name.endswith("_stop.sh"):
             assert f"readonly owned={cid}\n" in code and 'stop "$owned" || exit' in code
+            assert external["cid"] == cid
             external["cid"] = ""
         else:
             assert "--pull=never" in code and f"readonly pinned={image}\n" in code
             assert cmd[6:] == external["argv"]
             if external["timeout"]:
                 raise subprocess.TimeoutExpired(cmd, 120)
-            external["cid"] = cid
+            external.update(cid=cid, status="running", name=external["launch_name"])
             external["owner"] = dict(id=cid, name=external["name"], profile=external["profile"],
                                      image=image, revision=external["revision"])
-        return subprocess.CompletedProcess(cmd, 0, "ok", "")
+        return subprocess.CompletedProcess(cmd, 0, (cid + "\n").encode(), b"private-host-token")
 
     monkeypatch.setattr(container_inspector, "_survey_run", probe)
     monkeypatch.setattr(hs, "_PROCESS", process)
     client = TestClient(app)
 
-    def post(script, argv):
-        return client.post("/runtime/exec-script", json=dict(script=script, argv=argv))
+    def post(action, body):
+        return client.post("/runtime/v2/heavy/" + action, json=body)
 
     def select(entry):
         spec = spec_loader.load_spec(entry.profile_id)
@@ -1719,10 +1789,104 @@ def productive_install(tmp_path, monkeypatch):
                                   spec, inspect_runtime=False)
         argv = result.effective_launch.exec.argv
         name = spec["qualified"]["container_name"]
-        external.update(name=name, profile=entry.profile_id, revision=spec["metadata"]["profile_revision"], argv=argv)
-        return (entry.start_script, argv), (entry.stop_script, [name])
+        external.update(name=name, launch_name=name, profile=entry.profile_id,
+                        revision=spec["metadata"]["profile_revision"], argv=argv)
+        common = dict(namespace="productive", profile_id=entry.profile_id)
+        start = dict(common, profile_revision=external["revision"], profile_bundle_id=manifest.profile_bundle_id,
+                     overrides={"kv_cache_budget": budget}, effective=result.effective_launch.preview.effective)
+        return ("start", start), ("stop", dict(common, expected_instance_id=cid))
 
     return manifest.entries, select, post, state, external, calls
+
+
+def test_installed_trial_stop(productive_install, trial, monkeypatch):
+    _, _, post, state, external, calls = productive_install
+    _, source, files = trial
+    state.mkdir()
+    slot = profile_inventory.TrialSlot("local", state, agent_root=profile_inventory._AGENT / "releases",
+                                       profiles_root=profile_inventory._PROFILES)
+    raw = _package(source, files)
+    bundle = hashlib.sha256(raw).hexdigest()
+    with monkeypatch.context() as approval:
+        _permit(approval)
+        first = slot.assign(slot.initialize(), raw, bundle=bundle)
+        second = slot.assign(first, raw, bundle=bundle)
+    cid = "d" * 64
+    labels = dict(candidate_session_id=first.session, candidate_bundle_id=bundle)
+    body = dict(namespace="trial", profile_id="canonical", expected_instance_id=cid, **labels)
+    request = hs.TrialStop(**body)
+    owner = dict(id=cid, name="vllm_one", profile="canonical", **labels)
+    external.update(trial_stop=True, cid=cid, name="vllm_one", owner=owner, missing_image=True)
+    for fault in (dict(candidate_session_id="A" * 64), dict(candidate_bundle_id=None),
+                  dict(namespace="productive"), dict(expected_instance_id="d"), dict(preview=True)):
+        with pytest.raises(ValueError):
+            hs.stop_trial(request.model_copy(update=fault))
+    with profile_inventory._activation():
+        assert post("stop", body).status_code == 409
+    with slot._guard():
+        with pytest.raises(FileExistsError):
+            hs.stop_trial(request)
+    with monkeypatch.context() as preview:
+        preview.setenv("OS_ORGANISM_SPECS_DIR", str(source))
+        assert post("stop", body).status_code == 424
+    external.update(name="other", owner=dict(owner, name="other"))
+    assert post("stop", body).status_code == 409
+    external.update(name=owner["name"], owner=owner, status="restarting")
+    assert post("stop", body).status_code == 409
+    external["status"] = "running"
+    assert post("stop", dict(body, candidate_session_id=second.session)).status_code == 409
+    for fault in (dict(candidate_session_id=""), dict(candidate_bundle_id="e" * 64),
+                  dict(profile="other"), dict(policy="always"), dict(id="f" * 64), dict(name="trt_other")):
+        external["owner"] = {**owner, **fault}
+        assert post("stop", body).status_code == 409
+    for missing in ({"candidate_session_id"}, {"candidate_bundle_id"}, set(labels)):
+        external["owner"] = {k: v for k, v in owner.items() if k not in missing}
+        assert post("stop", body).status_code == 409
+    external["owner"] = dict(owner, paused="true")
+    assert post("stop", body).status_code == 424
+    external["owner"] = owner
+    assert not calls
+    assert post("stop", body).json() == dict(outcome="OFF", instance_id=cid)
+    assert [cmd[3:] for cmd in calls] == [["stop", cid], ["rm", cid]]
+    assert slot.summary() == second
+
+    (state / "candidate_current").write_bytes(b"damaged")
+    (state / ".writer").touch()
+    external.update(cid=cid, status="exited")
+    assert hs.stop_trial(request).instance_id == cid
+    assert calls[-1][3:] == ["rm", cid] and len(calls) == 3
+    external["cid"] = "e" * 64
+    assert post("stop", body).json() == dict(outcome="OFF", instance_id=cid)
+    assert external["cid"] == "e" * 64 and len(calls) == 3
+
+
+def test_trial_stop_races(productive_install, monkeypatch):
+    _, _, post, _, external, calls = productive_install
+    cid = "d" * 64
+    labels = dict(candidate_session_id="a" * 64, candidate_bundle_id="b" * 64)
+    body = dict(namespace="trial", profile_id="canonical", expected_instance_id=cid, **labels)
+    owner = dict(id=cid, name="trt_test", profile="canonical", **labels)
+    external.update(trial_stop=True, cid=cid, name="trt_test", owner=owner)
+    probe = container_inspector._survey_run
+
+    def race(cmd, **options):
+        result = probe(cmd, **options)
+        if cmd[3] == change:
+            external["cid"] = cid if change == "rm" else "e" * 64
+        return result
+
+    monkeypatch.setattr(container_inspector, "_survey_run", race)
+    change = "inspect"
+    assert post("stop", body).status_code == 409 and not calls
+    external["cid"] = cid
+    change = "rm"
+    assert post("stop", body).status_code == 424
+    assert [cmd[3:] for cmd in calls] == [["stop", cid], ["rm", cid]]
+    calls.clear()
+    external["status"] = "running"
+    change = "stop"
+    assert post("stop", body).json() == dict(outcome="OFF", instance_id=cid)
+    assert [cmd[3:] for cmd in calls] == [["stop", cid]] and external["cid"] == "e" * 64
 
 
 def test_installed_productive_lifecycle(productive_install, monkeypatch):
@@ -1730,16 +1894,16 @@ def test_installed_productive_lifecycle(productive_install, monkeypatch):
     assert len(entries) == 6
     for index, entry in enumerate(entries):
         start, stop = select(entry)
-        assert post(*start).json() == dict(returncode=0, stdout="ok", stderr="", timed_out=False)
+        assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
         assert post(*start).status_code == 409
-        assert post(*stop).json()["returncode"] == 0
+        assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
         if index == 0:
             _permit(monkeypatch)
             slot = profile_inventory.TrialSlot("local", state, agent_root=profile_inventory._AGENT / "releases",
                                                profiles_root=profile_inventory._PROFILES)
             assert slot.initialize().state == "EMPTY"
-        assert post(*start).json()["returncode"] == 0
-        assert post(*stop).json()["returncode"] == 0
+        assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
+        assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
     assert len(calls) == 24
 
 
@@ -1747,11 +1911,11 @@ def test_installed_precreation_retry(productive_install, monkeypatch, tmp_path):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(next(e for e in entries if e.config is None))
     bash = Path("C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else "/bin/bash")
-    if not bash.is_file():
-        pytest.skip("local bash unavailable")
+    assert bash.is_file(), "generated launch ID proof requires local Bash"
     runner = hs._PROCESS
     fake = tmp_path / "docker"
     fake.write_bytes(b'#!/bin/bash\nprintf "%s\\n" "$3" >> operations\n'
+                     b'if [[ $3 == run ]]; then printf "%s\\n" "$@" > launch; printf "%s" "$RECEIPT"; fi\n'
                      b'if [[ $3 == stop || $3 == rm ]]; then printf "%s\\n" "$4" >> targets; fi\n')
     fake.chmod(0o755)
     env = {"HOME": tmp_path.as_posix(), "PATH": ".", "MSYS2_ARG_CONV_EXCL": "*"}
@@ -1773,33 +1937,65 @@ def test_installed_precreation_retry(productive_install, monkeypatch, tmp_path):
         return result
 
     monkeypatch.setattr(hs, "_PROCESS", process)
-    result = post(*start).json()
-    assert result["returncode"] == 1 and "secrets file" in result["stderr"]
+    result = post(*start)
+    assert result.status_code == 424 and "secrets" not in result.text
     assert not calls
     operations = tmp_path / "operations"
     assert not operations.exists()
     env["HF_TOKEN"] = "fixture"
-    assert post(*start).json()["returncode"] == 0
-    assert post(*stop).json()["returncode"] == 0
+    env["RECEIPT"] = "d" * 64 + "\n"
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
     assert operations.read_text().splitlines() == ["run", "stop", "rm"]
+    launch = (tmp_path / "launch").read_text().splitlines()
+    assert "--detach" in launch and "sha256:" + "c" * 64 in launch
+    assert "gepetto.profile_id=" + external["profile"] in launch
+    assert "gepetto.profile_revision=" + external["revision"] in launch
     assert (tmp_path / "targets").read_text().splitlines() == ["d" * 64] * 2
     assert len(calls) == 2
+    # Even a matching namesake and a zero script exit cannot supply a missing
+    # Docker receipt. Each independent simulation starts with a vacant daemon.
+    for receipt in ("", "d" * 12 + "\n", env["RECEIPT"] * 2, "e" * 64 + "\n"):
+        external["cid"] = ""
+        env["RECEIPT"] = receipt
+        response = post(*start)
+        assert response.status_code == 424 and response.json() == {"detail": "Heavy outcome unverified"}
+    assert operations.read_text().splitlines() == ["run", "stop", "rm"] + ["run"] * 4
+    # Reuse the same generated bytes under Trial mediation, with the
+    # intercepted Docker as the only executable on PATH.
+    env["RECEIPT"] = "e"*64 + "\n"
+    launch_cmd = calls[0]
+    trial_cmd = container_inspector.mediated_command(
+        launch_cmd[5], launch_cmd[6:], external["name"],
+        reference=spec_loader.load_spec(external["profile"])["profile"]["image"],
+        pinned="sha256:"+"c"*64, trial=("a"*64, "b"*64))
+    result = subprocess.run([str(bash), *trial_cmd[1:4], 'cat() { /usr/bin/cat; }\n' + trial_cmd[4],
+                             Path(trial_cmd[5]).name, *trial_cmd[6:]], env=env, cwd=tmp_path, capture_output=True)
+    assert result.stdout == env["RECEIPT"].encode() and result.returncode == 0
+    labeled = (tmp_path / "launch").read_text().splitlines()
+    assert "gepetto.candidate_session_id="+"a"*64 in labeled
+    assert "gepetto.candidate_bundle_id="+"b"*64 in labeled
 
 
 def test_installed_off_without_stop(productive_install):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
-    external["models"] = '{"models":[{"name":"local"}]}'
-    assert post(*start).json()["returncode"] == 0
+    inactive = external["unit"]
+    external["unit"] = "ActiveState=active\nSubState=running\nJob="
+    response = post(*start)
+    assert response.status_code == 424 and response.json() == {"detail": "Heavy occupancy unresolved"}
+    assert not calls
+    external["unit"] = inactive
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     external["status"] = "exited"
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     external["status"] = "exited"
     other, _ = select(entries[1])
-    external["name"] = stop[1][0]
-    assert post(*other).json()["returncode"] == 0
+    external["name"] = external["owner"]["name"]
+    assert post(*other).json() == dict(outcome="STARTED", instance_id="d" * 64)
     external["cid"] = ""
     select(entries[0])
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     assert len(calls) == 4
 
 
@@ -1809,6 +2005,11 @@ def test_installed_reattach_replacement(productive_install, monkeypatch):
     # A BL-143 attach need not have originated from this Agent.
     cid = "d" * 64
     external.update(cid=cid, owner=dict(id=cid, name=external["name"], profile=external["profile"]))
+    # Valid same-name, same-profile replacement before selection.
+    other = "e" * 64
+    external.update(cid=other, owner={**external["owner"], "id": other})
+    assert post(*stop).status_code == 409 and not calls
+    external.update(cid=cid, owner={**external["owner"], "id": cid})
     runner = hs._PROCESS
 
     def replaced(cmd, **kwargs):
@@ -1817,53 +2018,102 @@ def test_installed_reattach_replacement(productive_install, monkeypatch):
         return result
 
     monkeypatch.setattr(hs, "_PROCESS", replaced)
-    assert post(*stop).json()["detail"] == "Heavy removal unverified"
+    assert post(*stop).status_code == 424
     assert len(calls) == 1 and external["cid"] == "e" * 64
     external["status"] = "exited"
     assert post(*start).status_code == 409
     assert len(calls) == 1
 
 
+def test_installed_launch_evidence(productive_install, monkeypatch):
+    entries, select, post, _, external, calls = productive_install
+    start, stop = select(entries[0])
+    runner = hs._PROCESS
+
+    def substituted(cmd, **kwargs):
+        result = runner(cmd, **kwargs)
+        external["owner"].update(fault)
+        return result
+
+    monkeypatch.setattr(hs, "_PROCESS", substituted)
+    for fault in (dict(id="a" * 64), dict(profile="other"), dict(name="other"), dict(policy="always"),
+                  dict(image="sha256:" + "b" * 64), dict(revision="f" * 64),
+                  dict(trial="gepetto.candidate_session_id"), dict(trial="gepetto.candidate_bundle_id")):
+        external["cid"] = ""
+        before = len(calls)
+        response = post(*start)
+        assert response.status_code == 424 and response.json() == {"detail": "Heavy outcome unverified"}
+        assert len(calls) == before + 1
+    # A replacement between the two name reads must never receive a stop.
+    external["owner"].pop("trial")
+    lookup = container_inspector.named_container
+    seen = []
+
+    def replace_after_select(name):
+        selected = lookup(name)
+        seen.append(selected)
+        external["cid"] = "e" * 64
+        return selected
+
+    monkeypatch.setattr(container_inspector, "named_container", replace_after_select)
+    before = len(calls)
+    assert post(*stop).status_code == 424
+    assert seen == ["d" * 64] and len(calls) == before
+
+
 def test_installed_direct_start(productive_install):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
-    with profile_inventory._deployment() as (slot, release, _):
-        intent = hs.Intent("productive", external["profile"], external["revision"], release[0].name,
-                           start[0], tuple(start[1]), budget=float(start[1][0]))
+    with profile_inventory._deployment() as (slot, _, _):
+        intent = hs.Intent("productive", external["profile"], external["revision"], start[1]["profile_bundle_id"],
+                           entries[0].start_script, tuple(external["argv"]))
     with pytest.raises(PermissionError):
-        hs.start_heavy(slot, replace(intent, revision="f" * 64))
-    with pytest.raises(ValueError):
-        hs.start_heavy(slot, replace(intent, argv=("wrong",)))
+        hs.start_heavy(slot, intent)
+    with pytest.raises(PermissionError, match="installed start"):
+        hs.start_heavy(slot, replace(intent, namespace="trial", session="a" * 64))
+    with pytest.raises(PermissionError):
+        hs.start_heavy(None, intent)
+    with pytest.raises(hs.HeavyConflict):
+        hs.mutate_productive(intent)
+    request = hs.HeavyStart(**start[1])
+    with pytest.raises(hs.HeavyConflict):
+        hs.mutate_productive(request.model_copy(update={"profile_revision": "f" * 64}))
     assert not calls
-    assert hs.start_heavy(slot, intent).returncode == 0
-    assert post(*stop).json()["returncode"] == 0
+    inactive = external["unit"]
+    external["unit"] = "ActiveState=active\nSubState=running\nJob="
+    with pytest.raises(PermissionError):
+        hs.mutate_productive(request)
+    external["unit"] = inactive
+    assert hs.mutate_productive(request).instance_id == "d" * 64
+    with pytest.raises(PermissionError, match="Heavy active"):
+        hs.start_ollama()
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
 
 
 def test_installed_refusals(productive_install, caplog):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
-    script, argv = start
-    for args in ([], ["nan", *argv[1:]], ["0.00", *argv[1:]], [*argv, "extra"], [*argv[:-1], "other"]):
-        assert post(script, args).status_code == 409
-    assert post(stop[0], ["other"]).status_code == 409
-    with pytest.raises(PermissionError):
-        hs.start_heavy(None, hs.Intent("trial", "", "", "", script, tuple(argv)))
+    for invalid in (dict(profile_id="other"), dict(profile_bundle_id="e" * 64),
+                    dict(profile_revision="f" * 64), dict(effective={}),
+                    dict(overrides={"kv_cache_budget": 0.0})):
+        assert post("start", {**start[1], **invalid}).status_code == 409
     with profile_inventory._deployment():
         assert post(*start).status_code == 409
-    external["models"] = "private-host-token"
+    inactive = external["unit"]
+    external["unit"] = "private-host-token"
     assert post(*start).json() == {"detail": "Heavy occupancy unresolved"}
     assert "Heavy occupancy unresolved" in caplog.text and "private-host-token" not in caplog.text
-    for models in ('{"models":[{}]}', '{"models":[],"models":[]}', "{}", ""):
-        external["models"] = models
-        assert post(*start).status_code == 409
-    external.update(models='{"models":[]}', cid="e" * 64)
+    for unit in ("ActiveState=inactive\nSubState=dead\nJob=23", "ActiveState=inactive\nSubState=dead", ""):
+        external["unit"] = unit
+        assert post(*start).status_code == 424
+    external.update(unit=inactive, cid="e" * 64)
     assert post(*stop).status_code == 409
     external["cid"] = ""
     assert not calls
     external["timeout"] = True
-    assert post(*start).json()["timed_out"]
+    assert post(*start).status_code == 424
     external["timeout"] = False
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     assert len(calls) == 2
 
 
@@ -1877,10 +2127,10 @@ def test_installed_image_binding(productive_install):
             tagged = entry
     start, _ = select(pinned)
     external["repo"] = "repo@sha256:" + "e" * 64
-    assert post(*start).status_code == 409
+    assert post(*start).status_code == 424
     start, _ = select(tagged)
     external.update(image="tag-only", repo="")
-    assert post(*start).status_code == 409
+    assert post(*start).status_code == 424
     assert not calls
 
 
@@ -1888,30 +2138,35 @@ def test_installed_image_binding(productive_install):
 def test_installed_stop_across_updates(productive_install, revision_changed, image_changed):
     entries, select, post, _, external, calls = productive_install
     start, stop = select(entries[0])
-    assert post(*start).json()["returncode"] == 0
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     if revision_changed:
         external["owner"]["revision"] = "a" * 64
     if image_changed:
         external["owner"]["image"] = "sha256:" + "b" * 64
     external["missing_image"] = revision_changed and image_changed
-    assert post(*stop).json()["returncode"] == 0
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
     assert not external["cid"] and len(calls) == 2
     if external["missing_image"]:
-        assert post(*start).status_code == 409
+        assert post(*start).status_code == 424
         assert len(calls) == 2
 
 
-def test_installed_reclaim_after_update(productive_install):
+@pytest.mark.parametrize("inactive", ["created", "dead", "exited"])
+def test_installed_reclaim_after_update(productive_install, inactive):
     entries, select, post, _, external, calls = productive_install
     start, _ = select(entries[0])
-    assert post(*start).json()["returncode"] == 0
-    external["status"] = "exited"
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
+    external["status"] = inactive
     external["owner"].update(image="sha256:" + "b" * 64, revision="a" * 64)
     external["missing_image"] = True
-    assert post(*start).status_code == 409
+    assert post(*start).status_code == 424
     assert not external["removed"]
     external["missing_image"] = False
-    assert post(*start).json()["returncode"] == 0
+    external["failed_cleanup"] = True
+    assert post(*start).status_code == 424
+    assert len(calls) == 1 and not external["removed"]
+    external["failed_cleanup"] = False
+    assert post(*start).json() == dict(outcome="STARTED", instance_id="d" * 64)
     (removed, before), = external["removed"]
     # One absence check and a second pair of occupancy snapshots after removal.
     assert removed == "d" * 64 and external["surveys"] >= before + 3
@@ -1922,11 +2177,11 @@ def test_installed_substitution(productive_install, caplog):
     entries, select, post, state, external, calls = productive_install
     start, stop = select(entries[0])
     root = profile_inventory._PROFILES / "current"
-    for path in (root / "scripts" / start[0], root / "specs" / entries[0].spec,
+    for path in (root / "scripts" / entries[0].start_script, root / "specs" / entries[0].spec,
                  root / "profile-manifest.json", profile_inventory._AGENT / "current/app/__init__.py"):
         raw = path.read_bytes()
         path.write_bytes(raw + b"x")
-        assert post(*start).status_code == 409
+        assert post(*start).status_code == 424
         path.write_bytes(raw)
     assert not calls
     assert post(*start).status_code == 200
@@ -1934,15 +2189,16 @@ def test_installed_substitution(productive_install, caplog):
     assert post(*stop).status_code == 409
     external["cid"] = "d" * 64
     original = external["owner"]
-    for fault in (dict(profile="private-foreign-profile"), dict(profile=""), dict(name="other"),
+    for fault in (dict(trial="gepetto.candidate_session_id"), dict(trial="gepetto.candidate_bundle_id"),
+                  dict(profile="private-foreign-profile"), dict(profile=""), dict(name="other"),
                   dict(policy="always"), dict(paused="true")):
         external["owner"] = {**original, **fault}
         for command, status in ((stop, "running"), (start, "exited")):
             external["status"] = status
             response = post(*command)
-            assert response.status_code == 409
-            assert response.json() == {"detail": "Heavy ownership unverified"}
-    assert "Heavy ownership unverified" in caplog.text and "private-foreign-profile" not in caplog.text
+            assert response.status_code == (424 if "paused" in fault else 409)
+            assert "private-foreign-profile" not in response.text
+    assert "private-foreign-profile" not in caplog.text
     assert len(calls) == 1 and not external["removed"]
 
 
@@ -1966,13 +2222,19 @@ def test_installed_competing_calls_and_recovery(productive_install, monkeypatch)
         try:
             assert arrived.wait(15)
             assert post(*start).status_code == post(*stop).status_code == 409
+            with pytest.raises(FileExistsError):
+                hs.start_ollama()
         finally:
             resume.set()
-        assert first.result().json()["timed_out"]
+        assert first.result().status_code == 424
     assert len(calls) == 1
     assert post(*start).json()["detail"] == "Heavy active"
+    # Even if the daemon already removed it, the timed-out stop cannot report OFF.
+    response = post(*stop)
+    assert response.status_code == 424 and response.json() == {"detail": "Heavy outcome unverified"}
+    assert len(calls) == 2 and not external["cid"]
     monkeypatch.setattr(hs, "_PROCESS", runner)
-    assert post(*stop).json()["returncode"] == 0
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
     assert not external["cid"]
 
 
@@ -1982,15 +2244,476 @@ def test_installed_refuses_alias_and_uncertain_slot(productive_install):
     start, stop = select(entry)
     scripts = profile_inventory._PROFILES / "current" / "scripts"
     alias = scripts / "other_start.sh"
-    alias.write_bytes((scripts / start[0]).read_bytes())
-    assert post(alias.name, start[1]).status_code == 409
+    alias.write_bytes((scripts / entry.start_script).read_bytes())
+    assert post(*start).status_code == 424
     alias.unlink()
     config = scripts / entry.config
     saved = config.read_bytes()
     config.write_bytes(saved + b"x")
-    assert post(*start).status_code == 409
+    assert post(*start).status_code == 424
     config.write_bytes(saved)
     state.mkdir(exist_ok=True)
-    (state / "candidate_current").write_bytes(b"broken")
-    assert post(*start).status_code == 409
     assert not calls
+    assert post(*start).status_code == 200
+    (state / "candidate_current").write_bytes(b"broken")
+    assert post(*start).status_code == 424
+    external["missing_image"] = True
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
+    assert post(*stop).json() == dict(outcome="OFF", instance_id="d" * 64)
+    assert len(calls) == 2
+
+
+# Exercise the actual release in a fresh interpreter. Only EC, survey commands
+# and the simulated filesystem failure are external to the installed operation.
+_TRIAL_SETUP = r"""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from app.core import profile_inventory as inv
+from app.core._trial_deploy import _readback, _receive
+from app.platform.linux import container_inspector
+
+agent = Path.cwd().parents[1]
+inv._AGENT = agent
+inv._PROFILES = agent.parent / "profiles"
+root = agent / "config/heavy"
+pointer = root / "candidate_current"
+record = root / ".installed"
+target, release, candidates = json.load(sys.stdin)
+encode = inv._canonical
+busy = False
+"""
+
+_TRIAL_SURVEY = r"""
+def survey(cmd, **kwargs):
+    if cmd[0] == "systemctl":
+        unit = "active\nSubState=running" if busy else "inactive\nSubState=dead"
+        text = f"LoadState=loaded\nActiveState={unit}\nJob=\n"
+    elif cmd[0] == "nvidia-smi":
+        text = "pid\n"
+    else:
+        assert cmd[3] == "ps"
+        text = ""
+    return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
+
+container_inspector._survey_run = survey
+"""
+
+_TRIAL_RECEIVER = _TRIAL_SETUP + _TRIAL_SURVEY + r"""
+from app.core import resolver
+from unittest.mock import MagicMock
+
+store = MagicMock()
+store.check_before_launch.return_value.blocked = False
+resolver.CapabilityStore = lambda: store
+image = "sha256:" + "f"*64
+reference = candidates["A"]["launch"]["image"]
+def inspect(cmd, **kwargs):
+    if cmd[0] == "docker" and cmd[3] == "image":
+        assert cmd[1:3] == ["--host", "unix:///var/run/docker.sock"]
+        if cmd[-1] in (image, "sha256:"+"e"*64):
+            text = '["vllm","serve"]\nnull\n'
+        else:
+            assert cmd[-1] == reference
+            text = image + "|" + reference + "\n"
+        return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
+    return survey(cmd, **kwargs)
+container_inspector._survey_run = inspect
+
+def precheck(state, refused=False, **extra):
+    source = Path(candidates["A"]["launch"]["assets"]["inputs"]["model"]["source"])
+    def audit(event, args):
+        if event in ("open", "os.listdir", "os.scandir") and isinstance(args[0], str):
+            if Path(args[0]).is_relative_to(source):
+                raise AssertionError("asset payload access")
+        if event == "subprocess.Popen":
+            raise AssertionError("unexpected dispatch")
+    watching = True
+    sys.addaudithook(lambda event, args: watching and audit(event, args))
+    try:
+        assert resolver._precheck_trial(profile=state["display_name"], revision=state["revision"],
+                                        session=state["session"], bundle=state["bundle"], **extra) is None
+    except (PermissionError, ValueError, TypeError):
+        if not refused:
+            raise
+    else:
+        assert not refused
+    finally:
+        watching = False
+
+def drive(previous, key=None, fault="", changed=()):
+    global busy
+    raw, launch, bundle = None, None, None
+    if key:
+        candidate = candidates[key]
+        raw = candidate["raw"].encode()
+        launch = candidate["launch"].copy()
+        bundle = hashlib.sha256(raw).hexdigest()
+    order = dict(target=target, release=release, previous=previous, changed=changed,
+                 operation="assign" if key else "clear" if previous else "initialize",
+                 launch=launch, bundle=bundle)
+    if fault == "target":
+        order["target"] = dict(target, device_id="other")
+    if fault == "release":
+        order["release"] = "1"*64
+    if fault == "launch":
+        launch["revision"] = "1"*64
+    if fault == "override":
+        launch.update(budget=0.8, argv=["0.80", "512", "auto"])
+    with closing(_receive(encode(target), encode(order), raw)) as exchange:
+        challenge = next(exchange)
+        for phase in ("prepare", "commit"):
+            request = json.loads(challenge)
+            assert request["phase"] == phase and request["previous"] == previous
+            assert request["deployment"]["order"] == hashlib.sha256(encode(order)).hexdigest()
+            former = None
+            if previous and previous["session"]:
+                former = dict(session=previous["session"], generation=previous["generation"])
+            if fault == "legacy-" + phase:
+                former.update(runtime="STOPPED", router="DETACHED")
+            if fault == "wrong-" + phase:
+                former["session"] = "0" * 64
+            if phase == "prepare":
+                prepared = request
+            if phase == "commit":
+                if fault == "replay":
+                    request = prepared
+                if fault == "missing":
+                    former = None
+                if fault == "stale":
+                    request["nonce"] = "stale"
+                if fault == "changed":
+                    record.write_bytes(b"corrupt")
+                if fault == "occupied":
+                    busy = True
+            if fault == "expired":
+                with patch("time.monotonic", return_value=10**12):
+                    exchange.send(encode(dict(authorize=request, former=former)))
+                raise AssertionError("expired approval accepted")
+            if fault == "contention":
+                with inv._deployment():
+                    raise AssertionError("lost deployment exclusion")
+            try:
+                challenge = exchange.send(encode(dict(authorize=request, former=former)))
+            except StopIteration as done:
+                result = json.loads(done.value)
+                assert phase == "commit" and result == request["proposed"]
+                assert result["generation"] == pointer.read_text()
+                assert _readback(encode(target), release) == done.value
+                assert result["observed_status"] == "UNOBSERVED"
+                return result
+    raise AssertionError("unexpected exchange")
+
+def refuse(previous, key, fault, error=PermissionError, changed=()):
+    global busy
+    before = pointer.read_bytes() if pointer.exists() else None
+    try:
+        drive(previous, key, fault, changed)
+    except error:
+        pass
+    else:
+        raise AssertionError(fault)
+    busy = False
+    assert (pointer.read_bytes() if pointer.exists() else None) == before
+    assert not (root / ".writer").exists()
+
+empty = drive(None)
+refuse(empty, "plain", "override", ValueError)
+plain = drive(empty, "plain")
+precheck(plain)
+backup = record.read_bytes()
+record.unlink()
+precheck(plain, True)
+record.write_bytes(backup)
+with patch.object(inv, "_installed_profiles", wraps=inv._installed_profiles) as profiles:
+    installed = profiles()
+    profiles.return_value = (*installed[:3], encode(dict(client_id="foreign")))
+    precheck(plain, True)
+empty = drive(plain)
+refuse(empty, "A", "target", ValueError)
+refuse(empty, "A", "release")
+refuse(empty, "A", "expired")
+refuse(empty, "A", "contention", FileExistsError)
+refuse(empty, "A", "launch")
+busy = True
+refuse(empty, "A", "busy")
+refuse(empty, "A", "occupied")
+first = drive(empty, "A")
+assert first["state"] == "ASSIGNED"
+variable = "TIKTOKEN_RS_CACHE_DIR"
+os.environ.pop(variable, None)
+precheck(first, True)
+os.environ[variable] = ""
+precheck(first, True)
+os.environ[variable] = "/cache"
+observe = inv._observe_device
+def change_variable(q):
+    result = observe(q)
+    os.environ[variable] = "/changed"
+    return result
+with patch.object(inv, "_observe_device", change_variable):
+    precheck(first, True)
+assert os.environ[variable] == "/changed"
+precheck(first)
+precheck(first, True, argv=[])
+precheck(first, True, overrides={})
+precheck(dict(first, revision="0"*64), True)
+busy = True
+precheck(first, True)
+busy = False
+store.check_before_launch.return_value.blocked = True
+precheck(first, True)
+store.check_before_launch.return_value.blocked = False
+with patch.object(container_inspector, "local_image", return_value=(image, ("other@" + reference.split("@")[1],))):
+    precheck(first, True)
+with patch.object(container_inspector, "local_image", side_effect=[
+        (image, (reference,)), ("sha256:"+"e"*64, (reference,))]) as lookup:
+    precheck(first, True)
+    assert lookup.call_count == 2
+def drift(q):
+    result = observe(q)
+    record.unlink()
+    return result
+saved = record.read_bytes()
+with patch.object(inv, "_observe_device", drift):
+    precheck(first, True)
+assert not record.exists()
+record.write_bytes(saved)
+(root / ".writer").mkdir()
+precheck(first, True)
+(root / ".writer").rmdir()
+refuse(empty, "B", "old")
+refuse(first, "B", "stale")
+for phase in ("prepare", "commit"):
+    refuse(first, None, "legacy-" + phase)
+    refuse(first, None, "wrong-" + phase)
+refuse(first, None, "replay")
+refuse(first, None, "missing")
+publish = os.replace
+def interrupt(src, dest):
+    if dest == pointer:
+        raise InterruptedError
+    publish(src, dest)
+with patch.object(os, "replace", interrupt):
+    refuse(first, "B", "interrupted", InterruptedError)
+assert inv._trial_deployment(inv.TrialSummary(**first), root)["assignment"] == first
+saved = record.read_bytes()
+refuse(first, "B", "changed", ValueError)
+record.write_bytes(saved[:-1])
+refuse(first, None, "corrupt", ValueError)
+record.write_bytes(saved)
+second = drive(first, "B")
+# Undeclared byte drift is intentionally invisible under D5. A repeat scan
+# would fail here. Declaring it must invalidate the same covered file.
+member = Path(candidates["A"]["launch"]["assets"]["inputs"]["model"]["source"]) / "weights/part"
+member.write_bytes(b"bad")
+again = drive(second, "A")
+assert first["bundle"] == again["bundle"] and first["session"] != again["session"]
+precheck(first, True)
+precheck(again)
+refuse(again, "A", "withdraw", ValueError, [str(member)])
+precheck(again, True)
+assert inv._trial_deployment(inv.TrialSummary(**again), root) is None
+member.write_bytes(b"abc")
+last = drive(again, "A")
+assert last["session"] != again["session"]
+cleared = drive(last)
+assert cleared["state"] == "EMPTY" and cleared["session"] is None
+assert inv._trial_deployment(inv.TrialSummary(**last), root) is None
+assert not any(name.startswith("os_organism") for name in sys.modules)
+"""
+
+
+@pytest.fixture
+def installed_trial(productive_install, trial, local_assets):
+    _, source, files = trial
+    agent = profile_inventory._AGENT
+    active = (agent / "current").resolve()
+    release = json.loads((active / "release-manifest.json").read_bytes())["agent_payload_id"]
+    spec = yaml.safe_load(files["one.yaml"])
+    spec["profile"]["model"] = "fixture"
+    spec["profile"].update(port=8199, runtime_version="1.2.3")
+    spec["qualified"]["fixed_flags"] = ["/model", "--host 0.0.0.0", "--port 8199"]
+    image = spec["profile"]["image"]
+    model = local_assets["inputs"]["model"]
+    host = "/" + model.source.as_posix().replace(":", "").lstrip("/")
+    container = {"mounts": {"model": host + ":/model:ro"}, "env_names": ["TIKTOKEN_RS_CACHE_DIR"]}
+    upstream = local_assets["upstream"]
+    inputs = dict(model=dict(manifest=model.manifest.decode(), source=str(model.source), sources=model.sources,
+                             recipe_hex=None, directory=True, roots=[str(model.source)]))
+    candidates = {}
+    for key, revision in (("A", "b" * 64), ("B", "c" * 64)):
+        spec["metadata"]["profile_revision"] = revision
+        files["one.yaml"] = yaml.safe_dump(spec).encode()
+        (source / "one.yaml").write_bytes(files["one.yaml"])
+        settings = build._settings(upstream, image, files["one.yaml"], spec["metadata"]["composition"], container)
+        assets = dict(inputs=inputs, upstream=upstream, container=container,
+                      qualified_launch=build.content_id([("launch", settings)]))
+        launch = dict(profile="canonical", device="spark", revision=revision, expected_launch=build.content_id(files.items()),
+                      image=image, argv=["0.70", "512", "auto"], budget=None, assets=assets)
+        candidates[key] = dict(raw=_package(source, files).decode(), launch=launch)
+    plain = source.parent / "plain"
+    plain.mkdir()
+    spec["metadata"] = {"profile_revision": revision}
+    spec["qualified"]["fixed_flags"] = ["--host=0.0.0.0", "--port=8199"]
+    files = {"one.yaml": yaml.safe_dump(spec).encode(), "vllm_stop.sh": files["vllm_stop.sh"],
+             "vllm_one_start.sh": b"#!/bin/sh\nexit 0\n"}
+    for name, raw in files.items():
+        (plain / name).write_bytes(raw)
+    candidates["plain"] = dict(raw=_package(plain, files).decode(),
+                               launch=dict(launch, assets=None, expected_launch=build.content_id(files.items())))
+    target = dict(device_id="fixture-device", client_id=CLIENT_ID)
+    return agent, active, target, release, candidates
+
+
+def test_trial_variable_selection(monkeypatch):
+    from types import SimpleNamespace
+
+    class Environment:
+        def get(self, name):
+            assert name in {"FIRST", "SECOND"}
+            return name.lower()
+
+    monkeypatch.setattr(hs, "os", SimpleNamespace(environ=Environment()))
+    assert hs._trial_variables([]) == ()
+    assert hs._trial_variables(["SECOND", "FIRST"]) == ("second", "first")
+
+
+def test_installed_trial_exchange(installed_trial):
+    agent, active, target, release, candidates = installed_trial
+    profiles = profile_inventory._PROFILES
+    productive = (profiles / "current").resolve()
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", _TRIAL_RECEIVER], cwd=active, text=True,
+        input=json.dumps([target, release, candidates]), timeout=90, capture_output=True,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+    assert result.returncode == 0, result.stderr
+    assert (agent / "current").resolve() == active and (profiles / "current").resolve() == productive
+
+
+def test_trial_resource_thresholds():
+    from os_organism.EC.device_agents.app.core._trial_memory import _plan
+
+    watchdog = dict(poll_seconds=1, grace_seconds=30, consecutive_samples=5, available_floor_gib=6,
+                    free_floor_gib=2, free_available_ceiling_gib=10)
+    memory = dict(auto_reserve_gib=26, auto_kv_target_gib=20, fixed_estimate_mib=70*1024,
+                  min_kv_mib=4*1024, cgroup_slack_gib=5, cgroup_host_reserve_gib=16,
+                  admission_extra_gib=4, context_tokens=262144, max_sequences=1, watchdog=watchdog)
+
+    def plan(gmu, available=100*1024, **changes):
+        return _plan(dict(version=1, memory=dict(memory, **changes)), total_mib=100*1024,
+                     available_mib=available, explicit_gmu_millis=gmu)
+
+    auto = plan(None)
+    assert auto == plan(740) and not auto["explicit_reserve_warning"]
+    assert auto["estimated_kv_mib"] == memory["min_kv_mib"] and auto["watchdog"] == watchdog
+    assert plan(790, 88*1024)["memory_bytes"] == 84 << 30
+    for gmu, available in [(739, 100*1024), (790, 88*1024-1), (800, 100*1024), (790, 100*1024+1)]:
+        with pytest.raises(ValueError):
+            plan(gmu, available)
+    for change in (dict(auto_reserve_gib=25), dict(cgroup_host_reserve_gib=15),
+                   dict(admission_extra_gib=3), dict(watchdog=dict(watchdog, poll_seconds=False))):
+        with pytest.raises(ValueError):
+            plan(740, **change)
+
+
+def test_trial_client_installed(installed_trial, monkeypatch, tmp_path):
+    """Run the real framing and installed writer. Replace SSH and Linux probes."""
+    from os_organism.EC.device_agents.deploy import _trial as ec
+    from os_organism.EC.device_agents.deploy import _trial_ssh as wire
+
+    agent, active, target, release, candidates = installed_trial
+    encode = profile_inventory._canonical
+    (agent / "config/identity.json").write_bytes(encode(target))
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh/known_hosts").write_text("fixture host key")
+    monkeypatch.setattr(ec.binding, "production_refusal", lambda: None)
+    monkeypatch.setenv("OS_ORGANISM_SPARK_ENDPOINT", "http://spark-509a.local:8000")
+    monkeypatch.setenv("OS_ORGANISM_INSTANCE_DIR", str(tmp_path))
+    monkeypatch.setattr(ec.single_flight, "_DEFAULT_LOCKS_DIR", tmp_path / "locks")
+    machine = ec.binding.Binding("fixture", "dgx_spark", "spark-509a.local", "operator",
+                                 "operator", "operator", CLIENT_ID, "agent", target["device_id"], "test", "/uv")
+    monkeypatch.setattr(ec.binding, "list_bindings", lambda: {CLIENT_ID: machine})
+    spawn = asyncio.create_subprocess_exec
+    calls = []
+    setup = r"""
+import os, sys, subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from app.core import profile_inventory as inv
+from app.platform.linux import container_inspector
+base = inv._AGENT = Path.cwd().parents[1]
+inv._PROFILES = base.parent / "profiles"
+pwd = SimpleNamespace(getpwuid=lambda uid: SimpleNamespace(pw_name="operator"))
+os.geteuid = lambda: 1
+signal = SimpleNamespace(alarm=lambda seconds: None)
+busy = False
+""" + _TRIAL_SURVEY
+    bridge = setup + "\nimport json\nfrom contextlib import closing\n" + wire._EXCHANGE
+
+    async def local(*args, **kwargs):
+        calls.append(args)
+        assert args[-1] == wire._COMMAND and args[-2] == machine.host
+        assert "-oBatchMode=yes" in args and "-oStrictHostKeyChecking=yes" in args
+        with pytest.raises(ec.single_flight.DeployInProgressError):
+            with ec.single_flight.single_flight(machine):
+                pytest.fail("missing host exclusion")
+        kwargs["stderr"] = None
+        return await spawn(sys.executable, "-B", "-c", bridge, cwd=active,
+                           env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", local)
+    package = candidates["A"]["raw"].encode()
+    launch = candidates["A"]["launch"]
+
+    def order(previous, operation="assign"):
+        assign = operation == "assign"
+        return encode(dict(target=target, release=release, operation=operation, previous=previous, changed=[],
+                           bundle=hashlib.sha256(package).hexdigest() if assign else None,
+                           launch=launch if assign else None))
+
+    pristine = order(None, "initialize")
+    with pytest.raises((OSError, EOFError)):
+        ec.readback()
+    empty = ec.transition(pristine)
+    first = ec.transition(order(empty), package)
+    second = ec.transition(order(first), package)
+    assert first["bundle"] == second["bundle"] and first["session"] != second["session"]
+    before = len(calls)
+    with pytest.raises(PermissionError, match="predecessor"):
+        ec.transition(order(first), package)
+    assert len(calls) == before + 1
+
+    receive = wire._Channel.receive
+    lost = False
+
+    async def lose_result(stream, *args):
+        nonlocal lost
+        raw = await receive(stream, *args)
+        if lost or json.loads(raw).get("state") == "EMPTY":
+            lost = True
+            raise TimeoutError("reply lost")
+        return raw
+
+    monkeypatch.setattr(wire._Channel, "receive", lose_result)
+    before = len(calls)
+    with pytest.raises(ec.OutcomeUnknown):
+        ec.transition(order(second, "clear"))
+    assert lost and len(calls) == before + 3  # read, mutate once, recover once
+    with pytest.raises(ec.OutcomeUnknown):
+        ec.transition(pristine)
+    monkeypatch.setattr(wire._Channel, "receive", receive)
+    machine.ssh_user = machine.service_user = "another"
+    with pytest.raises(ec.OutcomeUnknown):
+        ec.readback()
+    assert len(calls) == before + 3
+    machine.ssh_user = machine.service_user = "operator"
+    final = ec.readback()
+    assert final["state"] == "EMPTY" and final["generation"] != empty["generation"]
+    assert not list((tmp_path / "locks").glob("*.pending"))

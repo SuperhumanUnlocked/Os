@@ -13,8 +13,8 @@ or stays explicitly UNKNOWN with a concrete reason:
 The three device facts come from ONE observation read: what the image was and
 what the host ran are then one instant's answer, not two.
 
-**A probe never aborts or alters a run.** Every failure becomes UNKNOWN with the
-failure as its reason.
+Failures become UNKNOWN with a reason. Trial admission additionally requires
+the pinned runtime and image before measurement.
 
 **Declared beside observed.** An observed value carries the Subject's own
 declaration next to it. A disagreement is recorded, not judged: what it means
