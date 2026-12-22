@@ -77,6 +77,7 @@ from .probes import (
     resolve_consumer,
     resolve_tokens,
     run_argv_bytes,
+    trusted_pwsh,
 )
 from .runtimes import observe_governed_runtimes, read_identity
 from .worlds import (
@@ -101,6 +102,8 @@ EXIT_PARTIAL = 5
 OWNER_RESPONSE_CAP = 8 * 1024 * 1024
 #: Verify asks rustup, rustc, six tools and vswhere; well inside five minutes.
 RUST_VERIFY_TIMEOUT_SEC = 300
+#: The provisioner's `#Requires -Version`, within the one supported major.
+VERIFY_PWSH_FLOOR = (7, 4)
 
 MODULE_DIR = Path(__file__).resolve().parent
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -220,6 +223,8 @@ def _installation(row: dict[str, Any], roots: dict[str, str]) -> tuple[dict[str,
         block["error"] = f"path token not expanded on this run: {resolved_bin}"
         return block, None
     result = probe(row, roots)
+    if result.executable is not None:
+        block["probe"].update(executable=result.executable, trust=result.trust)
     if result.ok:
         block["status"], block["version"] = "present", result.value
         return block, None
@@ -622,36 +627,58 @@ def normalize_rust_verify(
     return result
 
 
-def _trusted_pwsh(root: Path) -> tuple[str | None, str]:
-    candidates = path_candidates("pwsh")
-    if not candidates:
-        return None, "no PATH entry answers 'pwsh'"
-    first = Path(candidates[0]).resolve()
-    if first.is_relative_to(Path(root).resolve()):
-        return None, f"pwsh resolves inside the observed root ({first}); an observed tree never supplies the shell"
-    return str(candidates[0]), "first PATH entry that answers 'pwsh', outside the observed root"
+def _pwsh_for_verify() -> tuple[dict[str, Any], str | None]:
+    """The shell Verify may run in, as binding facts, and what forbids it.
+
+    Origin first (``probes.trusted_pwsh``, the regular probe's decision), then
+    the version: only an identified executable is asked for it. An untrusted
+    executable and an identified one of the wrong version are different answers.
+    """
+    decision = trusted_pwsh()
+    shell: dict[str, Any] = {
+        "shell": decision.path, "shell_origin": decision.origin, "shell_version": None, "shell_reason": decision.reason,
+    }
+    if decision.path is None:
+        return shell, decision.reason
+    ran, out, err, _rc, problem = run_argv_bytes(
+        [decision.path, "--version"], timeout=PROBE_TIMEOUT_SEC, envelope=observed_envelope())
+    text = decode_console(out).strip()
+    match = re.match(r"PowerShell ((\d+)\.(\d+)\.\d+\S*)", text)
+    if match is None:
+        said = problem if not ran else (text or decode_console(err).strip())[:120]
+        return shell, f"PowerShell version unreadable: {decision.path} is trusted but --version answered {said!r}"
+    shell["shell_version"] = match.group(1)
+    major, minor = int(match.group(2)), int(match.group(3))
+    if major != VERIFY_PWSH_FLOOR[0] or minor < VERIFY_PWSH_FLOOR[1]:
+        return shell, (f"PowerShell version insufficient: {decision.path} is trusted but {match.group(1)}; "
+                       f"Verify needs {VERIFY_PWSH_FLOOR[0]}.{VERIFY_PWSH_FLOOR[1]} or later within major "
+                       f"{VERIFY_PWSH_FLOOR[0]}")
+    return shell, None
 
 
-def capture_rust_verify(root: Path) -> tuple[OwnerResult | None, str | None]:
+def capture_rust_verify(root: Path) -> OwnerResult | None:
     """A live Verify of the observed root's provisioner, read-only by its own contract."""
     provisioner = root / RUST_PROVISIONER
     if not provisioner.is_file():
-        return None, None
-    pwsh, why = _trusted_pwsh(root)
+        return None
     observed_at = _now()
-    if pwsh is None:
-        return OwnerResult(RUST_PROVISION_OWNER, {}, observed_at, "live", failures=[why]), None
-    argv = [pwsh, "-NoProfile", "-NonInteractive", "-File", str(provisioner),
+    shell, refusal = _pwsh_for_verify()
+
+    def rejected(failure: str) -> OwnerResult:
+        return OwnerResult(RUST_PROVISION_OWNER, shell, observed_at, "live", failures=[failure])
+
+    if refusal is not None:
+        return rejected(refusal)
+    argv = [shell["shell"], "-NoProfile", "-NonInteractive", "-File", str(provisioner),
             "-RepoRoot", str(root), "-Action", "Verify"]
     ran, out, _err, rc, problem = run_argv_bytes(argv, timeout=RUST_VERIFY_TIMEOUT_SEC, envelope=observed_envelope())
     if not ran:
-        return OwnerResult(RUST_PROVISION_OWNER, {}, observed_at, "live", failures=[str(problem)]), None
+        return rejected(str(problem))
     if len(out) > OWNER_RESPONSE_CAP:
-        return OwnerResult(RUST_PROVISION_OWNER, {}, observed_at, "live",
-                           failures=[f"response of {len(out)} bytes exceeds {OWNER_RESPONSE_CAP}"]), None
+        return rejected(f"response of {len(out)} bytes exceeds {OWNER_RESPONSE_CAP}")
     result = normalize_rust_verify(decode_console(out), rc, root, observed_at, "live")
-    result.binding["shell"] = pwsh
-    return result, why
+    result.binding.update(shell)
+    return result
 
 
 def rust_subjects(result: OwnerResult) -> list[dict[str, Any]]:
@@ -1615,7 +1642,7 @@ def collect_inventory(
     owners: list[dict[str, Any]] = []
     rust = captured_rust
     if rust is None:
-        rust, _why = capture_rust_verify(root)
+        rust = capture_rust_verify(root)
     if rust is not None:
         owners.append(rust.to_dict())
         for failure in rust.failures:

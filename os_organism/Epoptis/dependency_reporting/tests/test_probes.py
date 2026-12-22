@@ -16,6 +16,7 @@ no state outside `tmp_path` is touched.
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import sys
 
@@ -126,3 +127,74 @@ class TestProgramFilesX86Root:
             "%PROGRAMFILES_X86%/vendor/tool.exe", without
         ) == "%PROGRAMFILES_X86%/vendor/tool.exe"
         assert {k: v for k, v in with_var.items() if k != probes.PROGRAMFILES_X86_TOKEN} == without
+
+
+@WINDOWS_ONLY
+class TestTrustedPwsh:
+    """F207-09. Failure mechanism: the first PATH entry named `pwsh` was started
+    whatever it was -- by the version probe and, with a script to run, by Rust
+    Verify. The trusted places are stand-ins; no case starts a shell."""
+
+    ROW = {"version_check": {"strategy": "cli_regex", "bin": "pwsh", "args": ["--version"],
+                             "regex": r"^PowerShell (\d+\.\d+\.\d+)"}}
+
+    @staticmethod
+    def _exe(directory, content=b"MZ"):
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "pwsh.exe").write_bytes(content)
+        return directory / "pwsh.exe"
+
+    @pytest.fixture
+    def places(self, tmp_path, monkeypatch):
+        msi = self._exe(tmp_path / "Program Files" / "PowerShell" / "7")
+        store = self._exe(tmp_path / "payload")
+        monkeypatch.setattr(probes, "_program_files", lambda: tmp_path / "Program Files")
+        monkeypatch.setattr(probes, "_store_pwsh", lambda: (store,))
+        started: list[list[str]] = []
+
+        def recorder(argv, timeout=probes.PROBE_TIMEOUT_SEC, envelope=None):  # noqa: ARG001
+            started.append(list(argv))
+            return True, "PowerShell 7.4.6\n", 0
+
+        monkeypatch.setattr(probes, "run_argv", recorder)
+        return tmp_path, msi, store, started
+
+    @pytest.mark.parametrize("case", ["msi", "alias"])
+    def test_the_probe_starts_the_verified_executable(self, places, monkeypatch, case):
+        """The alias itself is never what runs: the verified payload is."""
+        base, msi, store, started = places
+        expected = msi
+        first = msi.parent
+        if case == "alias":
+            expected, first = store, self._exe(base / "alias").parent
+            monkeypatch.setattr(probes, "_app_exec_target", lambda path: str(store))  # noqa: ARG005
+        monkeypatch.setenv("PATH", str(first))
+        result = probes.probe(self.ROW, {})
+        assert (result.ok, result.value, result.executable) == (True, "7.4.6", str(expected))
+        assert started == [[str(expected), "--version"]]
+
+    @pytest.mark.parametrize("case", ["windowsapps-lookalike", "alias-of-another-package", "before-a-trusted-one"])
+    def test_an_untrusted_first_entry_is_named_and_never_started(self, places, monkeypatch, case):
+        base, msi, _store, started = places
+        first = self._exe(base / "Microsoft" / "WindowsApps" / probes.PWSH_PACKAGE_FAMILY)
+        search = [str(first.parent)]
+        if case == "alias-of-another-package":
+            other = self._exe(base / "preview")
+            monkeypatch.setattr(probes, "_app_exec_target", lambda path: str(other))  # noqa: ARG005
+        if case == "before-a-trusted-one":
+            search.append(str(msi.parent))
+        monkeypatch.setenv("PATH", os.pathsep.join(search))
+        result = probes.probe(self.ROW, {})
+        assert started == []
+        assert (result.ok, result.failure_kind) == (False, probes.PROBE_SOURCE_UNAVAILABLE)
+        assert result.error.startswith("untrusted executable: ") and str(first).lower() in result.error.lower()
+
+    def test_this_host_s_alias_leads_to_the_registered_store_package(self):
+        """Non-vacuity of the two Windows readers the cases above replace: a
+        changed structure or call would turn every real shell untrusted."""
+        candidates = probes.path_candidates("pwsh")
+        if not candidates or os.lstat(candidates[0]).st_reparse_tag != stat.IO_REPARSE_TAG_APPEXECLINK:
+            pytest.skip("no execution alias answers 'pwsh' first on this host")
+        decision = probes.trusted_pwsh()
+        assert decision.origin == probes.PWSH_ORIGIN_STORE, decision.reason
+        assert decision.path in [str(exe) for exe in probes._store_pwsh()]

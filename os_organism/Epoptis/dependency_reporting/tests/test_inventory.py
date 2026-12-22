@@ -257,6 +257,41 @@ def test_a_defective_verify_answer_is_rejected_whole(case, tmp_path):
     assert any(needle in failure for failure in result.failures), result.failures
 
 
+@pytest.mark.parametrize("path,version,needle", [
+    (None, "", "untrusted executable: "),
+    ("T:/pwsh.exe", "PowerShell 7.3.12\n", "PowerShell version insufficient: "),
+    ("T:/pwsh.exe", "PowerShell 8.0.0\n", "PowerShell version insufficient: "),
+    ("T:/pwsh.exe", "", "PowerShell version unreadable: "),
+    ("T:/pwsh.exe", "PowerShell 7.4.0\n", None),
+], ids=["untrusted", "too-old", "other-major", "unreadable", "sufficient"])
+def test_verify_runs_only_in_a_trusted_and_sufficient_powershell(tmp_path, monkeypatch, path, version, needle):
+    """F207-09. Catches a Verify started in an unverified shell, and an
+    identified shell of the wrong version reported as an untrusted one."""
+    root = _root(tmp_path)
+    provisioner = root / inv.RUST_PROVISIONER
+    provisioner.write_bytes(b"# never runs\n")
+    decision = probes.PwshDecision(path, path and "store", "untrusted executable: X" if path is None else "verified")
+    monkeypatch.setattr(inv, "trusted_pwsh", lambda: decision)
+    started: list[list[str]] = []
+
+    def run(argv, timeout=probes.PROBE_TIMEOUT_SEC, envelope=None):  # noqa: ARG001
+        started.append(list(argv))
+        text = version if argv[1:] == ["--version"] else _verify_text(root)
+        return True, text.encode(), b"", 0, None
+
+    monkeypatch.setattr(inv, "run_argv_bytes", run)
+    result = inv.capture_rust_verify(root)
+    assert result.binding["shell"] == path
+    if needle is None:
+        assert result.failures == [] and len(result.items) == 9
+        assert result.binding["shell_version"] == "7.4.0"
+        assert started[1][0] == path and started[1][-1] == "Verify"
+        return
+    assert len(result.failures) == 1 and result.failures[0].startswith(needle), result.failures
+    assert result.items == [] and not any("-File" in argv for argv in started)
+    assert path is not None or started == [], "an untrusted executable is not even asked for its version"
+
+
 # ==========================================================================
 # D5: the CLI view and the snapshot
 # ==========================================================================

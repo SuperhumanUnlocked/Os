@@ -384,6 +384,7 @@ dependencies:
     prerequisite_notes:
       - "The ONLY supported automation shell (PL SYSTEM DECISION 2026-08-24, BL-133 AP-4.7, superseding the 2026-08-06 operator ruling that also held Windows PowerShell 5.1 as a tested platform); tools/lane-exec.ps1 executes its host major-version floor before verified-export delegation and refuses a host below 7; the exported executor also verifies its resolved child shell."
       - "install_location is the stable WindowsApps alias directory. The real MSIX payload path is version-stamped and therefore not recorded as a location."
+      - "The bare `pwsh` of the version check is never started as found (BL-207 F207-09): probes.trusted_pwsh first verifies that the first PATH entry leads to the installation under Program Files\\PowerShell\\7 or to the registered Store package Microsoft.PowerShell_8wekyb3d8bbwe, and starts that verified executable. Anything else is an untrusted executable and the row stays unobserved."
     aliases: ["Microsoft.PowerShell", "pwsh"]
     source_annotation: >
       E3 fact check 2026-08-16: winget show --id Microsoft.PowerShell --exact

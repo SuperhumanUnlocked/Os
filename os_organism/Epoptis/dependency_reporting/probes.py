@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Iterator
@@ -129,6 +130,10 @@ class ProbeResult:
     ok: bool
     error: str | None = None
     failure_kind: str | None = None
+    #: The verified executable that answered, and why it is trusted; only for a
+    #: binary whose origin is checked before it runs (``trusted_pwsh``).
+    executable: str | None = None
+    trust: str | None = None
 
 
 def resolve_tokens(value: str | None, roots: dict[str, str]) -> str | None:
@@ -378,11 +383,154 @@ def resolve_consumer(
     raise ValueError(f"{name}: unknown consumer mode {mode!r}")
 
 
+# --------------------------------------------------------------------------
+# trusted PowerShell (BL-207 F207-09)
+#
+# The regular `pwsh --version` probe and the inventory's Rust Verify start the
+# same shell, so one decision serves both: whose executable the first PATH
+# entry leads to, settled before anything is started. Trusted is
+#
+#   * the machine-wide MSI location, <Program Files>\PowerShell\7\pwsh.exe, with
+#     Program Files read from the machine's registry (an environment variable
+#     belongs to whoever launched this process);
+#   * the pwsh.exe of a Microsoft PowerShell package that Windows itself lists
+#     as registered for this user and as deployed from the Store. The family
+#     name carries the publisher id, a hash of the package's publisher.
+#
+# PATH decides which copy is meant, never whether it is trusted: a later
+# trusted copy does not stand in for an untrusted first one, because a bare
+# `pwsh` starts the first. What runs is always the verified payload, not the
+# PATH entry. A path that merely looks like WindowsApps proves nothing.
+# --------------------------------------------------------------------------
+
+PWSH_PACKAGE_FAMILY = "Microsoft.PowerShell_8wekyb3d8bbwe"
+PWSH_ORIGIN_MSI = "msi"
+PWSH_ORIGIN_STORE = "store"
+_PWSH_NAMES = ("pwsh", "pwsh.exe")
+_PACKAGE_ORIGIN_STORE = 3  # appmodel.h PackageOrigin_Store
+_FSCTL_GET_REPARSE_POINT = 0x000900A8
+
+
+@dataclass(frozen=True)
+class PwshDecision:
+    """``path`` is the verified executable to start, or None: then ``reason`` says why nothing may run."""
+
+    path: str | None
+    origin: str | None
+    reason: str
+
+
+def _program_files() -> Path | None:
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion") as key:
+            return Path(winreg.QueryValueEx(key, "ProgramFilesDir")[0])
+    except OSError:
+        return None
+
+
+def _store_pwsh() -> tuple[Path, ...]:
+    """The pwsh.exe of every registered Store package of the PowerShell family."""
+    import ctypes
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL("kernelbase")
+    count, length = wintypes.UINT(0), wintypes.UINT(0)
+    # The sizing call: it "fails" with ERROR_INSUFFICIENT_BUFFER when there are packages.
+    api.GetPackagesByPackageFamily(PWSH_PACKAGE_FAMILY, ctypes.byref(count), None, ctypes.byref(length), None)
+    if not count.value:
+        return ()
+    names = (wintypes.LPWSTR * count.value)()
+    buffer = ctypes.create_unicode_buffer(length.value)
+    if api.GetPackagesByPackageFamily(
+        PWSH_PACKAGE_FAMILY, ctypes.byref(count), names, ctypes.byref(length), buffer
+    ):
+        return ()
+    found: list[Path] = []
+    for name in names[: count.value]:
+        origin = ctypes.c_int(-1)
+        size = wintypes.UINT(32768)
+        path = ctypes.create_unicode_buffer(size.value)
+        if api.GetStagedPackageOrigin(name, ctypes.byref(origin)) or origin.value != _PACKAGE_ORIGIN_STORE:
+            continue
+        if api.GetPackagePathByFullName(name, ctypes.byref(size), path) == 0:
+            found.append(Path(path.value) / "pwsh.exe")
+    return tuple(found)
+
+
+def _app_exec_target(path: str) -> str | None:
+    """What a WindowsApps execution alias starts; None when ``path`` is no such alias.
+
+    The alias is a reparse point no ordinary open follows. Its data is a
+    version number and then NUL-separated strings: package family, application
+    id, target executable, type. Read only to learn which copy PATH means; the
+    target is compared with the verified ones, never started on its own word.
+    """
+    if os.lstat(path).st_reparse_tag != stat.IO_REPARSE_TAG_APPEXECLINK:
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.CreateFileW.restype = wintypes.HANDLE
+    api.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    api.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                    wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID]
+    api.CloseHandle.argtypes = [wintypes.HANDLE]
+    # No access right, all sharing, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT.
+    handle = api.CreateFileW(path, 0, 7, None, 3, 0x02200000, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        buffer, returned = ctypes.create_string_buffer(16384), wintypes.DWORD(0)
+        if not api.DeviceIoControl(handle, _FSCTL_GET_REPARSE_POINT, None, 0, buffer, len(buffer),
+                                   ctypes.byref(returned), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        api.CloseHandle(handle)
+    strings = buffer.raw[12:returned.value].decode("utf-16-le", errors="replace").split("\0")
+    if len(strings) < 3 or not strings[2]:
+        raise OSError(f"execution alias {path} names no target")
+    return strings[2]
+
+
+def trusted_pwsh(search_path: str | None = None) -> PwshDecision:
+    """The one decision which PowerShell may be started. Starts nothing."""
+    candidates = path_candidates("pwsh", search_path)
+    if not candidates:
+        return PwshDecision(None, None, "binary not found: no PATH entry answers 'pwsh'")
+    first = candidates[0]
+    if os.name != "nt":
+        return PwshDecision(None, None, f"untrusted executable: {first} (no verifiable PowerShell origin off Windows)")
+    try:
+        target = _app_exec_target(first) or first
+        program_files = _program_files()
+        known = [] if program_files is None else [
+            (program_files / "PowerShell" / "7" / "pwsh.exe", PWSH_ORIGIN_MSI,
+             "the machine-wide installation under Program Files")
+        ]
+        known += [(exe, PWSH_ORIGIN_STORE, f"registered Store package {PWSH_PACKAGE_FAMILY}")
+                  for exe in _store_pwsh()]
+        for exe, origin, why in known:
+            if exe.is_file() and os.path.samefile(target, exe):
+                return PwshDecision(str(exe), origin, f"{why}; first PATH entry {first}")
+    except OSError as exc:
+        return PwshDecision(None, None, f"untrusted executable: {first}: its origin cannot be read "
+                                        f"({type(exc).__name__}: {exc})")
+    leads = "" if target == first else f" (leads to {target})"
+    return PwshDecision(None, None, f"untrusted executable: {first}{leads} is neither the installation under "
+                                    f"Program Files\\PowerShell\\7 nor a registered Store package "
+                                    f"{PWSH_PACKAGE_FAMILY}; not started")
+
+
 def probe(row: dict[str, Any], roots: dict[str, str]) -> ProbeResult:
     """Execute one row's ``version_check`` and apply its regex."""
     check = row["version_check"]
     strategy = check["strategy"]
     pattern = check["regex"]
+    shell: PwshDecision | None = None
 
     if strategy == "file_read":
         path = Path(resolve_tokens(check["path"], roots) or "")
@@ -394,6 +542,11 @@ def probe(row: dict[str, Any], roots: dict[str, str]) -> ProbeResult:
             )
     elif strategy in ("cli_regex", "manager_query"):
         binary = resolve_tokens(check["bin"], roots) or check["bin"]
+        if binary.lower() in _PWSH_NAMES:
+            shell = trusted_pwsh()
+            if shell.path is None:
+                return ProbeResult(None, "", ok=False, error=shell.reason, failure_kind=PROBE_SOURCE_UNAVAILABLE)
+            binary = shell.path
         argv = [binary, *check.get("args", [])]
         ran, raw, _rc = run_argv(argv, envelope=observed_envelope())
         if not ran:
@@ -413,4 +566,7 @@ def probe(row: dict[str, Any], roots: dict[str, str]) -> ProbeResult:
             error=f"regex {pattern!r} did not match output starting {head!r}",
             failure_kind=PROBE_PARSE_FAILED,
         )
-    return ProbeResult(match.group(1), raw.strip(), ok=True)
+    return ProbeResult(
+        match.group(1), raw.strip(), ok=True,
+        executable=shell.path if shell else None, trust=shell.reason if shell else None,
+    )
