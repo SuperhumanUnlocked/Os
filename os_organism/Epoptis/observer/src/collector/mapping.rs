@@ -19,7 +19,8 @@
 //!
 //! | Row | Installed fact | → state |
 //! |---|---|---|
-//! | tool | `installed_probe_error` set, or `manager-failed` | UNKNOWN (the probe's error) |
+//! | tool | `installed_probe_error` set, or `manager-failed` without an installed version | UNKNOWN (the probe's error) |
+//! | tool | established, `manager-failed` upstream | as the next row, `latest` empty, the manager's reason kept |
 //! | tool | established | `comparison_declared`: CONFORMS / DRIFT / NOT_DECLARED / UNKNOWN |
 //! | host row (its own state; per root as a tool) | not established / established | UNKNOWN / OBSERVED |
 //! | package (expected installed) | no `installed_version` / a version | UNKNOWN (the Reporter's reason) / OBSERVED |
@@ -273,8 +274,17 @@ fn row_conformity(row: &Row) -> Conformity {
 }
 
 /// Why the installed fact of a tool row could not be established, if it
-/// could not: the probe failed, or the manager could not enumerate the row.
+/// could not: the probe failed, or the manager could not enumerate the row and
+/// no installed version was read.
 fn installed_failure(row: &Row) -> Option<String> {
+    let established = row.installed_probe_error.is_none()
+        && row
+            .installed_version
+            .as_deref()
+            .is_some_and(|version| !version.trim().is_empty());
+    if established {
+        return None;
+    }
     if row.observation_status == ReporterStatus::ManagerFailed {
         let cause = row
             .installed_probe_error
@@ -314,6 +324,21 @@ fn declared_state(row: &Row) -> (RowState, Option<String>) {
     }
 }
 
+/// Why the manager of a row whose installed fact stands gave no upstream
+/// answer (F207-11): kept as the row's reason, never its state.
+fn manager_reason(row: &Row) -> Option<String> {
+    let kept =
+        row.observation_status == ReporterStatus::ManagerFailed && installed_failure(row).is_none();
+    kept.then(|| {
+        format!(
+            "manager-failed: {}",
+            row.upstream_error
+                .as_deref()
+                .unwrap_or("the manager could not enumerate this row")
+        )
+    })
+}
+
 fn reason(row: &Row) -> Option<String> {
     row.upstream_error
         .clone()
@@ -331,6 +356,8 @@ fn tool_row(
     latest: Option<Fact>,
 ) -> DependencyRow {
     let (state, reason) = declared_state(row);
+    let reasons: Vec<String> = reason.into_iter().chain(manager_reason(row)).collect();
+    let reason = (!reasons.is_empty()).then(|| reasons.join("; "));
     DependencyRow {
         row_id: row.id.clone(),
         kind: RowKind::Tool,
@@ -514,7 +541,7 @@ fn host_outcome(
         } else {
             RowState::Observed
         };
-        fresh.reason = failure;
+        fresh.reason = failure.or_else(|| manager_reason(row));
         fresh.comparison_declared = None;
         let this_root = RootDeclared {
             root: env.as_str().into(),

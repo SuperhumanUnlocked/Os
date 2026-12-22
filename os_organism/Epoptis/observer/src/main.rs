@@ -33,15 +33,21 @@
 //! directory held by another live Observer exits 3; a state file operation that
 //! fails exits 1. Any other invocation prints the usage line and exits 2.
 //!
+//! `source-inventory --repo-root <main worktree> --git-exe <git>
+//! [--machine-config <path>]` reads one inventory request from stdin and
+//! writes one snapshot of the requested committed revisions to stdout
+//! (`source_reporting`): exit 0 complete, 5 with gaps, 2 with
+//! `REQUEST_INVALID` on stderr. It starts no instance and writes no file.
+//!
 //! `control --config <path> --instance <id> --action <…> [--scope …] [--mode …]
 //! [--cadence …] [--guard …]` sends one request over the instance's control pipe
 //! (`control`) and prints the answer: exit 0 for OK/QUEUED/SCHEDULED/RECOVERED,
 //! 6 BUSY, 7 REFUSED, 4 not running.
 //!
 //! The listener serves reads only; control goes over the pipe. The only child
-//! processes are the contained Reporter runs.
+//! processes are the contained Reporter runs and `source-inventory`'s Git.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -60,6 +66,7 @@ use epoptis_observer::config;
 use epoptis_observer::coordinator::{Collector, Coordinator, CoordinatorTiming, FsMutationProbe};
 use epoptis_observer::runner::Runner;
 use epoptis_observer::schedule::{self, SystemLocalClock};
+use epoptis_observer::source_reporting::{Request, RequestError, ScanContext, SourceGuard};
 use epoptis_observer::state::freshness::FreshnessPolicy;
 use epoptis_observer::state::{self, Store, StoreError};
 use epoptis_observer::timestamp::{self, Timestamp};
@@ -71,6 +78,8 @@ const EXIT_USAGE: u8 = 2;
 const EXIT_STATE_LOCKED: u8 = 3;
 const EXIT_NOT_RUNNING: u8 = 4;
 const EXIT_STOP_TIMEOUT: u8 = 5;
+/// `source-inventory` wrote a snapshot with gaps.
+const EXIT_GAPS: u8 = 5;
 const EXIT_BUSY: u8 = 6;
 const EXIT_REFUSED: u8 = 7;
 /// How long `control` waits while every control pipe instance is busy.
@@ -102,8 +111,17 @@ enum Verb {
     },
 }
 
+/// The options of `source-inventory`.
+struct Options {
+    repo_root: OsString,
+    git_exe: OsString,
+    machine_config: Option<OsString>,
+}
+
 enum Command {
     Version,
+    /// `None`: the verb with options it does not accept.
+    SourceInventory(Option<Options>),
     Instance {
         verb: Verb,
         config: PathBuf,
@@ -118,6 +136,7 @@ fn main() -> ExitCode {
             say(&format!("{NAME} {VERSION}"));
             ExitCode::SUCCESS
         }
+        Some(Command::SourceInventory(options)) => source_inventory(options),
         Some(Command::Instance {
             verb,
             config,
@@ -150,19 +169,28 @@ fn main() -> ExitCode {
                  | {NAME} rebuild-state --config <path> --instance <id> \
                  | {NAME} repair-database-schedule --config <path> --instance <id> \
                  | {NAME} set-schedule --config <path> --instance <id> --guard <world|database> \
-                 --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>"
+                 --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly> \
+                 | {NAME} {SOURCE_INVENTORY_USAGE}"
             );
             ExitCode::from(EXIT_USAGE)
         }
     }
 }
 
-/// `--version` alone; `run`/`stop`/`rebuild-state` with `--config` and
+const SOURCE_INVENTORY_USAGE: &str = "source-inventory --repo-root <path> --git-exe <path> \
+     [--machine-config <path>] (request on stdin)";
+
+/// `--version` alone; `source-inventory` with its own options; `run`/`stop`/`rebuild-state` with `--config` and
 /// `--instance`; `set-schedule` with those and `--guard`, `--environment`,
 /// `--cadence`; `control` with those two and `--action`, optionally
 /// `--scope`, `--mode`, `--cadence`, `--guard`. Each option at most once, in
 /// any order, with a non-empty value; every required one present; nothing else.
 fn parse_command(args: &[OsString]) -> Option<Command> {
+    if let Some((verb, rest)) = args.split_first()
+        && verb == "source-inventory"
+    {
+        return Some(Command::SourceInventory(parse_source_inventory(rest)));
+    }
     if let [only] = args {
         return (only == "--version").then_some(Command::Version);
     }
@@ -232,6 +260,67 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
         config,
         instance,
     })
+}
+
+/// Each option at most once with a non-empty value, `--repo-root` and
+/// `--git-exe` required, nothing else. Values keep their `OsString` form.
+fn parse_source_inventory(rest: &[OsString]) -> Option<Options> {
+    let (pairs, []) = rest.as_chunks::<2>() else {
+        return None;
+    };
+    let mut values: [Option<OsString>; 3] = [None, None, None];
+    for [name, value] in pairs {
+        let index = ["--repo-root", "--git-exe", "--machine-config"]
+            .iter()
+            .position(|known| name == known)?;
+        if value.is_empty() || values[index].replace(value.clone()).is_some() {
+            return None;
+        }
+    }
+    let [repo_root, git_exe, machine_config] = values;
+    Some(Options {
+        repo_root: repo_root?,
+        git_exe: git_exe?,
+        machine_config,
+    })
+}
+
+fn source_inventory(options: Option<Options>) -> ExitCode {
+    let collected = match options {
+        None => Err(RequestError::new(format!(
+            "usage: {NAME} {SOURCE_INVENTORY_USAGE}"
+        ))),
+        Some(options) => ScanContext::new(
+            &options.repo_root,
+            &options.git_exe,
+            options.machine_config.as_deref().map(OsStr::as_ref),
+        )
+        .and_then(|context| {
+            let request = Request::read(std::io::stdin().lock())?;
+            SourceGuard::new(context).collect(request)
+        }),
+    };
+    let snapshot = match collected {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
+    let mut out = std::io::stdout().lock();
+    // A consumer that did not get the whole document must not read success.
+    if let Err(error) = out
+        .write_all(snapshot.to_json().as_bytes())
+        .and_then(|()| out.flush())
+    {
+        eprintln!("{NAME}: cannot write the snapshot: {error}");
+        return ExitCode::from(EXIT_FAILURE);
+    }
+    if snapshot.gaps.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(EXIT_GAPS)
+    }
 }
 
 fn load_config(path: &Path, instance: &str) -> Result<config::Config, ExitCode> {

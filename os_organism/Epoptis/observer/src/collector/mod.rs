@@ -26,6 +26,7 @@ pub mod mapping;
 pub mod report;
 
 use std::fs::File;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -38,6 +39,12 @@ use crate::timestamp::Timestamp;
 
 /// The longest the import preflight (precondition 66) may take.
 const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The largest `latest.json` that is read (F207-14); real ones are below
+/// 0.5 MiB.
+const MAX_REPORT_BYTES: u64 = 8 << 20;
+/// How much of a failed run's `stderr.txt` is read for its first line.
+const MAX_STDERR_BYTES: u64 = 64 << 10;
 
 /// Everything the collector runs with.
 #[derive(Debug, Clone)]
@@ -251,8 +258,7 @@ impl ReporterCollector {
         let now = Timestamp::now();
         let selection = &running.selection;
         if exit != 0 {
-            let stderr =
-                std::fs::read_to_string(running.attempt.join("stderr.txt")).unwrap_or_default();
+            let stderr = stderr_head(&running.attempt.join("stderr.txt"));
             let first = stderr
                 .lines()
                 .find(|l| !l.trim().is_empty())
@@ -277,10 +283,10 @@ impl ReporterCollector {
             return Self::all(selection, ObserverErrorCode::LauncherChanged, &detail, now);
         }
         let path = running.attempt.join("reports").join("latest.json");
-        let bytes = match std::fs::read(&path) {
+        let bytes = match read_report(&path) {
             Ok(bytes) => bytes,
-            Err(error) => {
-                let detail = format!("exit 0 but {} unreadable: {error}", path.display());
+            Err(problem) => {
+                let detail = format!("exit 0 but {} {problem}", path.display());
                 return Self::all(selection, ObserverErrorCode::ResultRejected, &detail, now);
             }
         };
@@ -349,6 +355,33 @@ impl ReporterCollector {
         ));
         self.last_attempt = Some(running.attempt.clone());
         self.last_stats = Some(stats);
+    }
+}
+
+/// The report's bytes, or what is wrong with it. One larger than
+/// [`MAX_REPORT_BYTES`] is refused by its size, before any of it is read.
+fn read_report(path: &Path) -> Result<Vec<u8>, String> {
+    let unreadable = |error: std::io::Error| format!("unreadable: {error}");
+    let file = File::open(path).map_err(unreadable)?;
+    let size = file.metadata().map_err(unreadable)?.len();
+    if size > MAX_REPORT_BYTES {
+        return Err(format!("is {size} bytes > {MAX_REPORT_BYTES}"));
+    }
+    let mut bytes = Vec::new();
+    // A file that still grows is read no further than the size judged above.
+    file.take(size)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    Ok(bytes)
+}
+
+/// The first [`MAX_STDERR_BYTES`] of a failed run's stderr; empty when it
+/// cannot be read.
+fn stderr_head(path: &Path) -> String {
+    let mut bytes = Vec::new();
+    match File::open(path).and_then(|file| file.take(MAX_STDERR_BYTES).read_to_end(&mut bytes)) {
+        Ok(_) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(_) => String::new(),
     }
 }
 

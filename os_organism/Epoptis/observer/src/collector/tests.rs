@@ -236,6 +236,23 @@ fn a_failed_precondition_or_run_gives_every_subject_an_observer_outcome() {
             ObserverErrorCode::ResultRejected,
             "latest.json",
         ),
+        // F207-14: both files a run leaves are read within a bound.
+        (
+            "exit 0, a result of one byte too many",
+            "",
+            "open(os.path.join(A['--reports-dir'], 'latest.json'), 'wb').truncate((8 << 20) + 1)",
+            |_| {},
+            ObserverErrorCode::ResultRejected,
+            "latest.json is 8388609 bytes > 8388608",
+        ),
+        (
+            "exit 5, a flood on stderr",
+            "",
+            "sys.stderr.write('first cause\\n' + 'x' * (1 << 20) + 'TAIL'); sys.exit(5)",
+            |_| {},
+            ObserverErrorCode::CollectionFailed,
+            "reporter exit 5: first cause",
+        ),
     ];
     for (name, top, main, broken, code, needle) in cases {
         let launcher = stand_in(top, main);
@@ -1162,14 +1179,57 @@ fn row_states_follow_the_declared_comparison_only() {
             }
         }
     }
-    let (row, _) = mapped_with("caddy", |row| {
-        row["observation_status"] = json!("manager-failed");
-    });
-    assert_eq!(
-        row.state,
-        RowState::Unknown,
-        "manager-failed: installed not established"
-    );
+    // F207-11: a manager that did not answer costs the upstream side only,
+    // unless the installed fact is missing too.
+    let manager_failed = json!({"latest_observed_version": null, "comparison_upstream": "unknown",
+                                "upstream_error": "winget exited 1",
+                                "observation_status": "manager-failed"});
+    for (case, change, state, conformity, reason) in [
+        (
+            "installed",
+            json!({"comparison_declared": "conforms"}),
+            RowState::Conforms,
+            Conformity::Conforms,
+            "manager-failed: winget exited 1",
+        ),
+        (
+            "installed, declared unknown",
+            json!({"comparison_declared": "unknown", "comparison_declared_reasons": ["no anchor"]}),
+            RowState::Unknown,
+            Conformity::Unknown,
+            "no anchor; manager-failed: winget exited 1",
+        ),
+        (
+            "no installed version",
+            json!({"installed_version": null, "comparison_declared": "conforms"}),
+            RowState::Unknown,
+            Conformity::Unknown,
+            "manager-failed: winget exited 1",
+        ),
+        (
+            "probe failed",
+            json!({"installed_probe_error": "binary not found", "comparison_declared": "conforms"}),
+            RowState::Unknown,
+            Conformity::Unknown,
+            "manager-failed: binary not found",
+        ),
+    ] {
+        let (row, subject) = mapped_with("caddy", |row| {
+            merge(row, &manager_failed);
+            merge(row, &change);
+        });
+        assert_eq!(
+            (row.state, subject, row.reason.as_deref()),
+            (state, conformity, Some(reason)),
+            "manager-failed, {case}"
+        );
+        assert!(row.latest.is_none(), "manager-failed, {case}");
+        assert_eq!(
+            row.installed.is_some(),
+            case != "no installed version",
+            "manager-failed, {case}"
+        );
+    }
 
     // (case, change to the first declaration, state)
     let package = |declaration: serde_json::Value| {

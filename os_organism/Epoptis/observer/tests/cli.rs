@@ -36,7 +36,9 @@ fn every_other_invocation_exits_two_with_usage() {
          | {name} rebuild-state --config <path> --instance <id> \
          | {name} repair-database-schedule --config <path> --instance <id> \
          | {name} set-schedule --config <path> --instance <id> --guard <world|database> \
-         --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly>\n",
+         --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly> \
+         | {name} source-inventory --repo-root <path> --git-exe <path> \
+         [--machine-config <path>] (request on stdin)\n",
         name = env!("CARGO_PKG_NAME")
     );
     for arguments in [
@@ -2525,4 +2527,203 @@ fn a_paused_peer_and_an_older_peer_are_named_as_such() {
     );
     drop(running);
     drop(paused);
+}
+
+// --- source-inventory -------------------------------------------------------
+
+/// The trusted Git of this machine, by the test runner's own `PATH`.
+fn git_exe() -> std::path::PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|dir| dir.join("git.exe"))
+        .find(|exe| exe.is_file())
+        .expect("git.exe on PATH")
+}
+
+/// Git in `root` with a fixed identity and no machine configuration.
+fn git(root: &Path, arguments: &[&str]) -> String {
+    let mut command = Command::new(git_exe());
+    command.current_dir(root).args(arguments);
+    for role in ["AUTHOR", "COMMITTER"] {
+        command
+            .env(format!("GIT_{role}_NAME"), "Fixture")
+            .env(format!("GIT_{role}_EMAIL"), "fixture@example.invalid")
+            .env(format!("GIT_{role}_DATE"), "1700000000 +0000");
+    }
+    let output = command
+        .env("GIT_CONFIG_GLOBAL", "NUL")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("git starts");
+    assert!(output.status.success(), "git {arguments:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+/// `source-inventory` with `request` on stdin and nothing on its `PATH`.
+fn inventory(arguments: &[&std::ffi::OsStr], request: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_epoptis-observer"))
+        .arg("source-inventory")
+        .args(arguments)
+        .env("PATH", "")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("observer starts");
+    // A refused invocation never reads its stdin.
+    let _ = child.stdin.take().unwrap().write_all(request.as_bytes());
+    child.wait_with_output().unwrap()
+}
+
+/// Every file below `dir` with its bytes.
+fn files_below(dir: &Path, found: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        if entry.file_type().unwrap().is_dir() {
+            files_below(&entry.path(), found);
+        } else {
+            found.push((entry.path(), std::fs::read(entry.path()).unwrap()));
+        }
+    }
+    found.sort();
+}
+
+/// Request and response of the approved design (BL-207 AP-2 §4.2). It does
+/// not state the metadata of its commit, so that one id is the fixture's own.
+const DESIGN_REQUEST: &str = r#"{"schema_version":1,"repository":"Os","scope":"committed","targets":["lane_1","lane_2","production"]}"#;
+const DESIGN_COMMIT: &str = "12219fc174349c7afc7511b56770be1acfec16c5";
+const DESIGN_SNAPSHOT: &str = r#"{
+  "bindings": {
+    "lane_1": {"commit":"12219fc174349c7afc7511b56770be1acfec16c5","ref":"HEAD","tree":"7b8accbe3e4592487228f6d2664aa0cf92f1aa5b"},
+    "lane_2": {"commit":"12219fc174349c7afc7511b56770be1acfec16c5","ref":"HEAD","tree":"7b8accbe3e4592487228f6d2664aa0cf92f1aa5b"}
+  },
+  "gaps": [{"code":"CAPTURE_MISSING","path":null,"target":"production"}],
+  "inventories": {
+    "12219fc174349c7afc7511b56770be1acfec16c5": {
+      "rows": [
+        {"blob":"e0ac49d1ecfb8f96f2418b1a87e1d20e587d9d0f","class":"language","domain":"EC","domain_evidence":"os_organism/EC","evidence":".sql","label":"SQL","mode":"100644","path":"os_organism/EC/query.sql"},
+        {"blob":"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391","class":"language","domain":"Unassigned","domain_evidence":"package-root","evidence":".py","label":"Python","mode":"100644","path":"os_organism/__init__.py"}
+      ],
+      "totals": {"classes":{"language":2},"domains":{"EC":1,"Unassigned":1}}
+    }
+  },
+  "repository":"Os","rules_version":1,"schema_version":1,"scope":"committed"
+}"#;
+
+/// The design's example byte for byte (its layout whitespace aside), twice,
+/// with exit 5; exit 0 without `production`; exit 2 with an empty stdout for
+/// everything refused. No file of the repository, the lanes or the machine
+/// directory changes, and the declared instance leaves no trace.
+#[test]
+fn source_inventory_answers_the_design_example_and_leaves_nothing_behind() {
+    use std::os::windows::ffi::OsStringExt as _;
+    let base = tempfile::tempdir().unwrap();
+    let main = base.path().join("main tree");
+    std::fs::create_dir_all(main.join(r"os_organism\EC")).unwrap();
+    std::fs::write(main.join(r"os_organism\__init__.py"), "").unwrap();
+    std::fs::write(main.join(r"os_organism\EC\query.sql"), "SELECT 1;\n").unwrap();
+    git(&main, &["init", "-q"]);
+    git(&main, &["add", "-A"]);
+    git(&main, &["commit", "-q", "-m", "example"]);
+    git(&main, &["checkout", "-q", "--detach"]);
+    git(&main, &["worktree", "add", "-q", "--detach", "../lane two"]);
+    let commit = git(&main, &["rev-parse", "HEAD"]);
+    let config = base.path().join("observer.local.json");
+    let document = serde_json::json!({
+        "roots": { "production": base.path().join("current"), "lane_1": main,
+                   "lane_2": base.path().join("lane two") },
+        "production_context": { "tools_root": base.path(), "instance_root": base.path() },
+        "instances": { "lane-1": {
+            "port": free_port(), "state_dir": base.path().join("state"),
+            "launcher_root": main, "scratch_dir": base.path().join("scratch")
+        } }
+    });
+    std::fs::write(&config, document.to_string()).unwrap();
+    let exe = git_exe();
+    let [root_flag, git_flag, config_flag] =
+        ["--repo-root", "--git-exe", "--machine-config"].map(std::ffi::OsStr::new);
+    let complete = [
+        root_flag,
+        main.as_os_str(),
+        git_flag,
+        exe.as_os_str(),
+        config_flag,
+        config.as_os_str(),
+    ];
+    let mut before = Vec::new();
+    files_below(base.path(), &mut before);
+
+    let mut expected: serde_json::Value =
+        serde_json::from_str(&DESIGN_SNAPSHOT.replace(DESIGN_COMMIT, &commit)).unwrap();
+    for _ in 0..2 {
+        let output = inventory(&complete, DESIGN_REQUEST);
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("{expected}\n")
+        );
+        assert!(output.stderr.is_empty());
+    }
+    expected["gaps"] = serde_json::json!([]);
+    let output = inventory(&complete, &DESIGN_REQUEST.replace(r#","production""#, ""));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{expected}\n")
+    );
+
+    let no_unicode = std::ffi::OsString::from_wide(&[0x43, 0x3a, 0x5c, 0xd800]);
+    let capture = std::ffi::OsStr::new("--capture");
+    let evidence = std::ffi::OsStr::new("production=x.json");
+    let relative = std::ffi::OsStr::new("git.exe");
+    let inside = main.join("git.exe");
+    let newer = DESIGN_REQUEST.replace(r#"version":1"#, r#"version":2"#);
+    let refused: [(&str, Vec<&std::ffi::OsStr>, &str); 11] = [
+        ("no option", vec![], DESIGN_REQUEST),
+        ("no --git-exe", complete[..2].to_vec(), DESIGN_REQUEST),
+        ("no value", complete[..5].to_vec(), DESIGN_REQUEST),
+        (
+            "no --machine-config",
+            complete[..4].to_vec(),
+            DESIGN_REQUEST,
+        ),
+        (
+            "repeated",
+            [&complete[..], &complete[..2]].concat(),
+            DESIGN_REQUEST,
+        ),
+        (
+            "--capture",
+            [&complete[..], &[capture, evidence]].concat(),
+            DESIGN_REQUEST,
+        ),
+        (
+            "relative Git",
+            vec![root_flag, main.as_os_str(), git_flag, relative],
+            DESIGN_REQUEST,
+        ),
+        (
+            "non-Unicode Git",
+            vec![root_flag, main.as_os_str(), git_flag, &no_unicode],
+            DESIGN_REQUEST,
+        ),
+        (
+            "Git inside the repository",
+            vec![root_flag, main.as_os_str(), git_flag, inside.as_os_str()],
+            DESIGN_REQUEST,
+        ),
+        ("another version", complete.to_vec(), &newer),
+        ("no request", complete.to_vec(), ""),
+    ];
+    for (name, arguments, request) in refused {
+        let output = inventory(&arguments, request);
+        assert_eq!(output.status.code(), Some(2), "{name}: {output:?}");
+        assert!(output.stdout.is_empty(), "{name}");
+        assert!(
+            output.stderr.starts_with(b"REQUEST_INVALID: "),
+            "{name}: {output:?}"
+        );
+    }
+
+    let mut after = Vec::new();
+    files_below(base.path(), &mut after);
+    assert!(before == after, "a file below the test root changed");
 }

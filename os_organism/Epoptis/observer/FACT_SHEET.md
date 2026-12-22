@@ -2,15 +2,15 @@
 
 **Component:** `os_organism.Epoptis.observer`
 **Purpose:** Maintain durable dependency and database observations for one configured Os instance. Publish evidence without granting permission or changing the observed systems.
-**Fact Sheet Version:** v2.1.0
-**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`; Dependency collector: BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`)
+**Fact Sheet Version:** v2.2.0
+**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`; Dependency collector: BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`); Source inventory: BL-207 AP-2a (base `afc37c20e16e70dfc8b546cfee7e01d79d8cf707`)
 **Last Updated:** 2026-12-22
 **Maintainer:** PM2 (BL-205 review stream)
 **Status:** Production-Ready
 
 ## Purpose and boundary
 
-Hints, schedules and governed requests queue observations. Missing, stale or historical evidence cannot establish current conformity. No dependency repair, database intervention or operational admission. One process per configured instance. HTTP publishes snapshots, the local pipe accepts control, a session event signals stop.
+Hints, schedules and governed requests queue observations. Missing, stale or historical evidence cannot establish current conformity. No dependency repair, database intervention or operational admission. One process per configured instance. The one verb without an instance, `source-inventory`, answers from committed Git objects and keeps nothing (*Source inventory*). HTTP publishes snapshots, the local pipe accepts control, a session event signals stop.
 
 Collector contracts in `os_organism/Epoptis/dependency_reporting/FACT_SHEET.md` (*Used By*) and `os_organism/Epoptis/database_reporting/FACT_SHEET.md` (*Result contract*).
 
@@ -19,13 +19,13 @@ Collector contracts in `os_organism/Epoptis/dependency_reporting/FACT_SHEET.md` 
 
 ## Files
 
-Start with `src/main.rs` (verbs, 500 ms foreground step, 200 ms stop check), `src/runner.rs` (instance, scheduling and control), `src/state/{mod,model,batch,freshness,lock}.rs` (Store and closed types). UTC timestamps use millisecond precision (`src/timestamp.rs`).
+Start with `src/main.rs` (verbs, 500 ms foreground step, 200 ms stop check), `src/runner.rs` (instance, scheduling and control), `src/state/{mod,model,batch,freshness,lock}.rs` (Store and closed types). `src/source_reporting/` is the source inventory. UTC timestamps use millisecond precision (`src/timestamp.rs`).
 
-Tests in module `tests.rs` files and `tests/cli.rs` exercise real files, ports, pipes and the built binary. Wire fixtures in `src/collector/fixtures/` and `src/relay/fixtures/`. Cross-check database-result.json with `database_reporting/tests/test_result.py`.
+Tests in module `tests.rs` files and `tests/cli.rs` exercise real files, ports, pipes and the built binary. The source inventory tests build temporary repositories with the `git.exe` on the runner's `PATH`. Wire fixtures in `src/collector/fixtures/` and `src/relay/fixtures/`. Cross-check database-result.json with `database_reporting/tests/test_result.py`.
 
 ## Command line
 
-All instance verbs take `--config <path> --instance <id>`; options in any order, each exactly once, non-empty.
+All verbs but `source-inventory` take `--config <path> --instance <id>`; options in any order, each exactly once, non-empty.
 
 | Invocation | Behaviour | Exit |
 |---|---|---|
@@ -37,8 +37,9 @@ All instance verbs take `--config <path> --instance <id>`; options in any order,
 | `repair-database-schedule` | Replaces an unloadable `schedule_database.json` atomically by an empty database schedule: `… replaced by an empty database schedule (was <reason> <detail>; <n> bytes, fnv1a64 <hex>)`; a loadable or absent file is left (`… is LOADED\|ABSENT; nothing to repair, nothing written`). Touches nothing else (not the pause, not `current.json`). | 0 |
 | `set-schedule --guard <world\|database> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets one entry: a world's in `schedule.json`, `database` (own environment only) in `schedule_database.json`; `last_due` = latest slot before now (first due at the next slot), `catchup` on, `last_run` kept. `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
 | `set-schedule` refused | `set-schedule refused: <reason>`, nothing written: `development` ("Development is no scope"), unknown environment, a root that is `null`, a guard that is no watch-table world nor `database`, an unknown cadence; `database` for any environment but the own one, or while database schedules are disabled. | 2 |
-| any verb, invalid machine file | One `observer configuration refused: …` line (*Configuration file*); nothing started. | 1 |
-| any verb, state file operation failed | `observer state failed: <action> <path>: <error>`. | 1 |
+| `source-inventory --repo-root <main worktree> --git-exe <git.exe> [--machine-config <path>]` | One request on stdin, one snapshot on stdout (*Source inventory*). | 0 complete; 5 with gaps; 2 `REQUEST_INVALID: …` on stderr, stdout empty; 1 stdout not writable |
+| any instance verb, invalid machine file | One `observer configuration refused: …` line (*Configuration file*); nothing started. | 1 |
+| any instance verb, state file operation failed | `observer state failed: <action> <path>: <error>`. | 1 |
 | `run`, `rebuild-state`, `repair-database-schedule`, `set-schedule` while another live Observer holds the state directory | `observer state refused: <dir>: another live Observer holds it (<mutex name>)`; nothing touched. | 3 |
 | anything else (no/unknown verb or option, repeated option, missing value, empty instance, extra argument) | The usage line (every verb above) on stderr. | 2 |
 
@@ -209,9 +210,9 @@ Shared execution rules in `src/collector/`. No PowerShell. Preflight 64 missing 
 | Triggers | A hint, coverage loss/recovery, a due schedule or a manual request of any subject queues its target once. At start, every target none of whose Dependency subjects was ever collected is queued once (a `database` subject never counts); they run one after another. Nothing else collects. |
 | Invocation | `os_organism.Epoptis.dependency_reporting.report` with target --repo-root, --reports-dir under scratch attempt-<ms>/reports, --cache-dir scratch/cache. Production adds --tools-root and --instance-root. Capture stdout/stderr per attempt. Deadline 900 s. |
 | Identity | Before and after: FNV-1a 64 over `.venv\pyvenv.cfg`, `.venv\Scripts\python.exe`, the reporter directory's `*.py`/`*.yaml`/`*.ps1`, and the `RECORD` of `packaging` and `PyYAML`. Different → `LAUNCHER_CHANGED` for the target. |
-| Validation | Exit 0; `latest.json` parses against closed types (unknown keys refused, every mapped vocabulary a closed enum; a cargo `fault` is null or `{file, reason}` and excludes `not-applicable`, `state`, `cache_population` and `crates`; a crate's `requirement` key is required and null only when `not-applicable`); `run.status` `SUCCESS`; `run.observed_roots.%OS_ORGANISM_OS_ROOT%.path` = the target; `row_count` = rows; `generated_at` inside the run window. Failure → `RESULT_REJECTED`; non-zero exit → `COLLECTION_FAILED` (exit code, first stderr line); deadline → `COLLECTION_TIMED_OUT`; for every subject of the target, never a pause. |
+| Validation | Exit 0; `latest.json` parses against closed types (unknown keys refused, every mapped vocabulary a closed enum; a cargo `fault` is null or `{file, reason}` and excludes `not-applicable`, `state`, `cache_population` and `crates`; a crate's `requirement` key is required and null only when `not-applicable`); `run.status` `SUCCESS`; `run.observed_roots.%OS_ORGANISM_OS_ROOT%.path` = the target; `row_count` = rows; `generated_at` inside the run window. A `latest.json` above 8 MiB is refused unread; of `stderr.txt` the first 64 KiB are read. Failure → `RESULT_REJECTED`; non-zero exit → `COLLECTION_FAILED` (exit code, first stderr line); deadline → `COLLECTION_TIMED_OUT`; for every subject of the target, never a pause. |
 | Mapping | World subject: all three world checks `conforms` → CONFORMS, any `violates` → DRIFT, else UNKNOWN; packages (`direct_declarations`) or crates as rows. Cargo `not-applicable` → NOT_APPLICABLE. A cargo `fault` → `NOT_REPORTED` with its file and reason for that subject only; its held rows stay and every other subject is mapped. A crate without a requirement has no `declared` fact. A subject not reported → `NOT_REPORTED`. |
-| Row states | Follow the declared comparison only (`observation_status` and the upstream side never decide; an unavailable upstream, or a winget row with `NO_UPDATE_OFFERED`, leaves `latest` `null`; read the offer outcome from the report). Tool: probe error or `manager-failed` → UNKNOWN; else `conforms`→CONFORMS, `violates`→DRIFT, `no-declaration`→NOT_DECLARED (never a deviation), `unknown`→UNKNOWN. Host row: UNKNOWN when installed is not established, else OBSERVED; `per_root[].state` as a tool. Package: not expected installed → NOT_APPLICABLE; no `installed_version` → UNKNOWN; else OBSERVED. Crate: `not-applicable` → NOT_APPLICABLE; locked → OBSERVED; else UNKNOWN. |
+| Row states | Follow the declared comparison only (`observation_status` and the upstream side never decide; an unavailable upstream, or a winget row with `NO_UPDATE_OFFERED`, leaves `latest` `null`; read the offer outcome from the report). Tool: probe error, or `manager-failed` without an installed version → UNKNOWN (with one, only `latest` is missing and `reason` names the manager's failure); else `conforms`→CONFORMS, `violates`→DRIFT, `no-declaration`→NOT_DECLARED (never a deviation), `unknown`→UNKNOWN. Host row: UNKNOWN when installed is not established, else OBSERVED; `per_root[].state` as a tool. Package: not expected installed → NOT_APPLICABLE; no `installed_version` → UNKNOWN; else OBSERVED. Crate: `not-applicable` → NOT_APPLICABLE; locked → OBSERVED; else UNKNOWN. |
 | Host | `host@host` holds every host-global row once (no world, no watch-table tool, not under the target root, no unexpanded token): installed/latest from the latest run, declared verdict per root in `per_root`. Conformity: any DRIFT, else any UNKNOWN, else any CONFORMS, else NOT_DECLARED. |
 
 ### Database collector
@@ -233,6 +234,34 @@ stores); binding environment and `source_root` = the root resolved at launch; un
 `observed_at` `null`, UNKNOWN). The document itself: `database_reporting` FACT_SHEET, *Result contract*.
 
 Merge by role. Read success replaces, failed read keeps earlier evidence historical with new error (UNKNOWN without observation or after binding/file identity change). Omitted roles remain historical, UNKNOWN after rebinding. Any DRIFT dominates, all CONFORMS required for CONFORMS, else UNKNOWN. NOT_APPLICABLE clears rows.
+
+## Source inventory
+
+`source_reporting::SourceGuard::collect` lists the languages and formats of committed revisions per target (BL-207 AP-2). The verb runs it once without an instance: no state, no control traffic, no Python, no file written. Wire types in `src/source_reporting/contract.rs`, rule table in `classify.rs`.
+
+**Options.** `--repo-root` is the approved main worktree, `--git-exe` a trusted Git outside every configured root: both absolute and Unicode. `--machine-config` is the Observer's machine file, required when a target is `lane_1`, `lane_2` or `production` and ignored otherwise. Each at most once.
+
+**Request** (≤ 8 MiB, closed, a repeated key refused): `{"schema_version":1,"repository":"Os","scope":"committed","targets":[…]}` with unique `lane_1`, `lane_2`, `production`, `origin/master`; or `Os-DevInfra`, `selected` or `run`, `["export"]`.
+
+| Target | Pinned once from the main worktree |
+|---|---|
+| `lane_1` | `HEAD`, when the configured root is that worktree |
+| `lane_2` | The `HEAD` of the one linked worktree registered at the configured root (not bare, not prunable) |
+| `origin/master` | The local remote-tracking ref as recorded, only when requested |
+| `production`, `export` | Accepted, always `CAPTURE_MISSING`: this build takes no owner capture |
+
+**Snapshot.** One line of compact JSON with sorted keys and a final LF, the same bytes for the same input: `bindings` per target, `inventories` per commit (one listing for targets that share it), `gaps`. Staged, unstaged and untracked changes are not seen.
+
+| Gap | Effect |
+|---|---|
+| `ROOT_INVALID` | Machine file unusable or ambiguous (every environment), one root missing, relative or colliding, a root that is not the worktree it must be, or `--repo-root` no main worktree (every Git target). Target withheld |
+| `REF_UNAVAILABLE`, `COMMIT_UNAVAILABLE`, `READ_FAILED`, `LIMIT`, `CAPTURE_MISSING` | Target withheld; targets on another commit stay. `READ_FAILED` includes a missing object and a path that is no UTF-8 |
+| `LAYOUT` | Not exactly one of `os_organism/__init__.py` and `Gepetto/__init__.py`: rows stay, all `Unassigned` |
+| `UNSUPPORTED_ENTRY` | A symbolic link or submodule: its row stays as unknown, not followed |
+
+**Classification.** Empty files except `__init__.py` are excluded, then exact name, suffix (inner one of `*.template`), shebang within 128 bytes for names without a suffix. Anything else is unknown. A rule change needs a new `RULES_VERSION`.
+
+**Git.** One contained process at a time (`collector/job.rs`) with a fixed environment: no ambient `GIT_*`, no system or user configuration, no replace objects, optional locks or fetch. 60 s for exit and both streams together, 8 MiB per stream; beyond → tree ended, `LIMIT`.
 
 ## Read listener
 

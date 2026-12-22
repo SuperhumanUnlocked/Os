@@ -32,7 +32,7 @@ use serde_json::{Map, Value};
 const TOP_KEYS: [&str; 2] = ["instances", "roots"];
 /// Optional top-level keys: absent is the same as `null`.
 const OPTIONAL_TOP_KEYS: [&str; 1] = ["production_context"];
-const ROOT_KEYS: [&str; 3] = ["production", "lane_1", "lane_2"];
+pub(crate) const ROOT_KEYS: [&str; 3] = ["production", "lane_1", "lane_2"];
 const PRODUCTION_CONTEXT_KEYS: [&str; 2] = ["instance_root", "tools_root"];
 const INSTANCE_KEYS: [&str; 4] = ["launcher_root", "port", "scratch_dir", "state_dir"];
 /// Longest value echoed in a refusal; longer values are cut with `...`.
@@ -219,16 +219,15 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
                 ));
             }
         };
-        if !Path::new(text).is_absolute() {
+        let Some((normalized, root)) = root_path(text) else {
             return Err(refuse(
                 RefusalKind::RelativeRoot,
                 &entry,
                 &echo(value),
                 "must be an absolute path",
             ));
-        }
-        let normalized = normalize(text);
-        if let Some((other, _)) = seen.iter().find(|(_, known)| *known == normalized) {
+        };
+        if let Some(other) = same_root(&seen, &normalized) {
             return Err(refuse(
                 RefusalKind::DuplicateRoot,
                 &entry,
@@ -237,7 +236,7 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
             ));
         }
         seen.push((key, normalized));
-        resolved[slot] = Some(PathBuf::from(text));
+        resolved[slot] = Some(root);
     }
 
     let production_context = match top.get("production_context") {
@@ -454,6 +453,20 @@ pub fn parse(path: &Path, bytes: &[u8], instance: &str) -> Result<Config, Refusa
     })
 }
 
+/// One configured root's text as its identity and path; `None` when it is not
+/// absolute. Shared with the source inventory (`source_reporting`).
+pub(crate) fn root_path(text: &str) -> Option<(String, PathBuf)> {
+    let path = PathBuf::from(text);
+    path.is_absolute().then(|| (normalize(text), path))
+}
+
+/// The key among `seen` (key, identity) that names the same root.
+pub(crate) fn same_root<'a>(seen: &[(&'a str, String)], identity: &str) -> Option<&'a str> {
+    seen.iter()
+        .find(|(_, known)| known == identity)
+        .map(|(key, _)| *key)
+}
+
 /// The normalized configured roots in schema order.
 fn seen_roots(resolved: &[Option<PathBuf>; 3]) -> [Option<String>; 3] {
     resolved
@@ -462,7 +475,7 @@ fn seen_roots(resolved: &[Option<PathBuf>; 3]) -> [Option<String>; 3] {
 }
 
 /// `path` is `place` or lies inside it (normalized forms).
-fn inside(path: &str, place: &str) -> bool {
+pub(crate) fn inside(path: &str, place: &str) -> bool {
     path == place || path.starts_with(&format!("{place}\\"))
 }
 
@@ -522,7 +535,7 @@ fn echo(value: &Value) -> String {
 
 /// Windows path identity for the duplicate check: case-insensitive, either
 /// separator, no trailing separator.
-fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     text.replace('/', "\\")
         .trim_end_matches('\\')
         .to_lowercase()
