@@ -592,6 +592,7 @@ def test_composed_launch_projection_and_local_generation(mia, tmp_path):
     docker, serve = args[:image_index], args[image_index + 1:]
     assert serve[0] == (item.model_artifact if mia else "/model")
     assert serve[1] == "--host" and "serve" not in serve
+    assert serve[1:5] == ["--host", "0.0.0.0", "--port", "8199"]
     assert serve.count("--revision") == int(mia)
     assert serve[serve.index("--served-model-name") + 1] == (
         "qwen3.8-flash-next" if mia else "qwen3.8-primitive"
@@ -609,6 +610,8 @@ def test_composed_launch_projection_and_local_generation(mia, tmp_path):
     assert ("--memory" in docker) is mia and ("--memory-swap" in docker) is mia
     spec = yaml.safe_load(next(tmp_path.glob("*.yaml")).read_text(encoding="utf8"))
     assert spec["profile"]["model"] == item.model_artifact
+    assert spec["profile"]["port"] == 8199
+    assert split(" ".join(spec["qualified"]["fixed_flags"])) == serve[:-6]
     assert spec["qualified"]["kv_cache_dtype"] == ("fp8" if mia else "auto")
     assert spec["defaults"]["kv_cache_budget"] == (0.80 if mia else 0.85)
     assert spec["metadata"]["composition"] == payload["cli_flags"]["composition"]
@@ -632,6 +635,7 @@ def _trial_candidate(mia, tmp_path, *, upgrade=False):
         values.pop(derived)
     if upgrade:
         values["container_identity"] = subject.container_identity.split("@")[0] + "@sha256:" + "9" * 64
+        values["effective_launch_parameters"]["composition"]["invocation"]["mode"] = "explicit_serve"
     assets = values["effective_launch_parameters"]["composition"]["assets"]
     inputs = {}
     serving = "cache" if mia else "model"
@@ -809,12 +813,84 @@ if expected == "preview refused":
     refuse("foreign Trial", replace(intent, bundle="0"*64))
     refuse("wrong Heavy identity", replace(intent, revision="0"*64))
     refuse("stale Heavy command", replace(intent, argv=()))
+    # Rebind the verified D5 fixture to an installed generation. Only the
+    # release manifests and machine effects are synthetic here.
+    from dataclasses import asdict
+    from unittest.mock import MagicMock
+    from app.core._asset_intake import _save_installed
+    proof = pi._trial_deployment(state, root)
+    agent = pi._AGENT = base / state.generation
+    pi._PROFILES = base / "primitive/profiles_root"
+    (agent / "config").mkdir(parents=True)
+    (agent / "releases").mkdir()
+    (agent / ".deploy.lock").touch()
+    target = dict(device_id="fixture", client_id="fixture")
+    release = "a"*64
+    pi._agent_release = lambda: pi._canonical(dict(agent_payload_id=release))
+    pi._installed_profiles = lambda: (None, None, None, pi._canonical(dict(client_id="fixture")))
+    with pi._deployment() as (installed, _, check):
+        record = slot._record(state.generation)
+        record.update(device="local", deployment=dict(target=target, release=release, order="b"*64))
+        raw = pi._canonical(record)
+        generation = pi._sha(raw)
+        (installed.root / generation).write_bytes(raw)
+        installed._pointer.write_text(generation)
+        (installed.root / state.bundle).write_bytes((root / state.bundle).read_bytes())
+        proof["assignment"] = asdict(installed.summary())
+        entry = dict(assets=proof, launch=state.expected_identity, release=release, device="spark")
+        _save_installed(installed, {}, dict(target=target, approvals={generation: entry}), check)
+    pi._observe_device = lambda q: pi._Occupancy(q, True, False, False, False)
+    resolver.linux.local_image = lambda ref: ("sha256:"+"c"*64, (ref.split(":")[0]+"@"+ref.split("@")[1],))
+    explicit = state.image.endswith("9"*64)
+    resolver.linux._local = lambda *args: 'null\nnull\n' if explicit else '["vllm","serve"]\nnull\n'
+    resolver.linux._trial_memory_facts = lambda: dict(total_mib=124610, available_mib=106*1024)
+    store = MagicMock()
+    store.check_before_launch.return_value.blocked = False
+    resolver.CapabilityStore = lambda: store
+    plan = resolver._precheck_trial(profile=state.display_name, revision=state.revision,
+                                    session=state.session, bundle=state.bundle)
+    if argv[0] == "0.80":
+        assert plan["explicit_reserve_warning"] and plan["gmu_millis"] == 800
+        assert plan["memory_bytes"] == plan["memory_swap_bytes"] == 102 << 30
+    else:
+        assert plan is None
+    runner = resolver._trial_runner
+    identity = "e"*64
+    resolver.linux.named_container = MagicMock(side_effect=[None, None, None, identity])
+    resolver.linux.verify_owned = MagicMock(return_value="running")
+    runner._guarded = MagicMock(return_value=identity)
+    runner.verify_limits = MagicMock()
+    runner.subprocess = MagicMock()
+    runner.subprocess.run.return_value.stdout = (identity+"\n").encode()
+    start = resolver.TrialStart(**resolver.describe_trial()["start"])
+    assert resolver.start_trial(start).instance_id == identity
+    if plan:
+        cmd, locks, limits, owner = runner._guarded.call_args.args
+        assert len(locks) == 2 and limits == plan
+        runner.verify_limits.assert_called_once_with(identity, plan)
+        for flag in ("--memory", "--memory-swap"):
+            assert cmd[cmd.index(flag)+1] == str(102 << 30)
+    else:
+        cmd, = runner.subprocess.run.call_args.args
+        assert len(runner.subprocess.run.call_args.kwargs["pass_fds"]) == 2
+    assert cmd[:4] == ["docker", "--host", "unix:///var/run/docker.sock", "run"]
+    listener = cmd.index("--host", 4)
+    assert cmd.count("--host") == 2 and cmd.count("--port") == 1
+    assert cmd.count("serve") == int(explicit)
+    if explicit:
+        assert cmd[listener-3:listener] == ["vllm", "serve", "/model"]
+    assert cmd[listener:listener+4] == ["--host", "0.0.0.0", "--port", "8199"]
+    assert "gepetto.candidate_session_id="+state.session in cmd
+    assert "gepetto.candidate_bundle_id="+state.bundle in cmd
+    assert cmd[-6:] == ["--gpu-memory-utilization", argv[0], "--max-model-len", argv[1], "--kv-cache-dtype", argv[2]]
+    assert not observed, observed
 assert not any(n == "os_organism" or n.startswith("os_organism.") for n in sys.modules)
 print("TRIAL_OK")
 """
 
 
 def test_composed_memory_distinguishes_explicit_warning_from_admission_refusal():
+    from os_organism.EC.device_agents.app.core._trial_memory import _plan
     from os_organism.EC.registry.launch_schema import (
         CliFlagsShapeError,
         composed_memory_plan,
@@ -824,6 +900,13 @@ def test_composed_memory_distinguishes_explicit_warning_from_admission_refusal()
     policy = item.to_dict()["effective_launch_parameters"]["composition"]["resource_policy"]
     host = {"total_mib": 124610, "available_mib": 121856}
     result = composed_memory_plan(policy, **host, explicit_gmu_millis=800)
+    for gmu in (None, 800):
+        assert _plan(policy, **host, explicit_gmu_millis=gmu) == composed_memory_plan(
+            policy, **host, explicit_gmu_millis=gmu)
+    for gmu, available, reason in [(850, 121856, "cgroup cap"), (800, 106*1024-1, "available memory"),
+                                   (600, 121856, "KV budget")]:
+        with pytest.raises(ValueError, match=reason):
+            _plan(policy, total_mib=124610, available_mib=available, explicit_gmu_millis=gmu)
     assert result["explicit_reserve_warning"] is True
     assert result["memory_bytes"] == result["memory_swap_bytes"] == 102 * (1 << 30)
     assert composed_memory_plan(policy, **host, explicit_gmu_millis=None)["gmu_millis"] < 800

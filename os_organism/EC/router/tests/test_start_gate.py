@@ -39,19 +39,15 @@ CONTAINER = "vllm_real"
 # ---------------------------------------------------------------------------
 
 class _Agent:
-    """Records every exec-script call. The point of most tests here is that
-    this list stays EMPTY: the start script is destructive."""
+    """Records every productive command."""
 
-    def __init__(self, *, returncode=0, result=None):
-        self.scripts: list[dict] = []
+    def __init__(self, *, result=None):
+        self.commands: list[dict] = []
         self.timeouts: list[float] = []
-        self._result = (
-            result if result is not None
-            else {"returncode": returncode, "stdout": "", "stderr": ""}
-        )
+        self._result = result if result is not None else {"outcome": "STARTED", "instance_id": ID_A}
 
     async def post(self, agent_url, path, json_data, timeout=10.0):
-        self.scripts.append(json_data)
+        self.commands.append(json_data)
         self.timeouts.append(timeout)
         return dict(self._result)
 
@@ -130,6 +126,7 @@ def _manager(store, *, observe=None, control=ControlState.CONTROLLED,
              read_inventory=None):
     m = RuntimeManager(
         config=_config(), agent_url="http://agent:8000", registry_store=store,
+        read_ollama=AsyncMock(return_value=MagicMock(active=False)),
         lifecycle_store=RuntimeLifecycleStore(store),
         observe=observe if observe is not None else _observer(PresenceState.ABSENT),
         # ALWAYS injected. Since BL-152 AP-3B-2b the start path reads the
@@ -140,6 +137,7 @@ def _manager(store, *, observe=None, control=ControlState.CONTROLLED,
             else deployed_reader(store)
         ),
     )
+    m._evidence = AsyncMock(return_value=({"profile_bundle_id": "b" * 64, "client_id": "internal_2"}, MagicMock()))
     m._control_state = control
     return m
 
@@ -158,6 +156,8 @@ def _wire_launch(monkeypatch, agent, *, health="READY", warm=True):
                 "effective": {
                     "container_name": CONTAINER,
                     "max_context": 32768,
+                    "kv_cache_budget": 0.85, "kv_cache_dtype": "auto",
+                    "dtype": "auto", "parser": None, "quantization": None,
                 },
             },
             # The Agent resolves the name the generator derives from the
@@ -170,6 +170,7 @@ def _wire_launch(monkeypatch, agent, *, health="READY", warm=True):
         f"{_MANAGER}._resolve_via_agent",
         AsyncMock(return_value=AgentResolveResult(ok=True, payload=payload)),
     )
+    monkeypatch.setattr(f"{_MANAGER}.report_failure_to_agent", MagicMock())
     monkeypatch.setattr(f"{_MANAGER}.agent_post", agent.post)
 
     async def fake_health(**kwargs):
@@ -195,9 +196,7 @@ class TestStartRefusedBeforeAnyAgentCall:
     async def test_non_controlled_scope_is_refused(
         self, tmp_path, monkeypatch, control
     ):
-        """An unresolved scope may not be started into: the start script would
-        destroy whatever is running under that name, and we do not know what
-        that is."""
+        """An unresolved scope cannot establish vacancy."""
         agent = _Agent()
         _wire_launch(monkeypatch, agent)
         store = _store(tmp_path)
@@ -208,7 +207,7 @@ class TestStartRefusedBeforeAnyAgentCall:
             assert result["ok"] is False
             assert control.value in result["reason"]
             assert "refresh first" in result["reason"]
-            assert agent.scripts == []          # nothing was executed
+            assert agent.commands == []          # nothing was executed
             assert m._state is HeavyState.STOPPED
             assert store.get_instance(PROFILE).runtime_status == "OFF"
         finally:
@@ -277,7 +276,7 @@ class TestStartRefusedBeforeAnyAgentCall:
             result = await m.load_profile("nope")
             assert result["ok"] is False
             assert "Profile not found" in result["reason"]
-            assert agent.scripts == []
+            assert agent.commands == []
         finally:
             store.close()
 
@@ -318,6 +317,7 @@ class TestStartRefusedBeforeAnyAgentCall:
         manager.start_refusal.return_value = None
         # Permits: this case is about the busy refusal, which comes after it.
         manager.deploy_refusal = AsyncMock(return_value=None)
+        manager.device_start_refusal = AsyncMock(return_value=None)
         manager.try_begin_load.return_value = False
         heavy_module.set_runtime_manager(manager)
         try:
@@ -335,14 +335,224 @@ class TestStartRefusedBeforeAnyAgentCall:
 # M2 — the observation gate
 # ---------------------------------------------------------------------------
 
+class TestDeviceStart:
+    @pytest.mark.parametrize("fault", [
+        "client", "device", "old", "version", "operation", "bundle", "incomplete",
+        "UNKNOWN", "PENDING", "CONFLICT", "TRIAL", "OLLAMA", "productive", "malformed",
+    ])
+    async def test_no_command_on_unproven_launch(self, tmp_path, monkeypatch, fault):
+        import httpx2
+
+        from os_organism.EC.device_agents.app.core.models import RuntimeState
+        from os_organism.EC.router.core import _runtime_v2 as v2
+
+        store = _store(tmp_path)
+        try:
+            manager = _manager(store)
+            manager._evidence = v2.evidence
+            agent = _Agent()
+            _wire_launch(monkeypatch, agent)
+            info = {"client_id": "internal_2", "device_id": "device", "profile_bundle_id": "b" * 64}
+            state = RuntimeState(occupancy="FREE", ollama="INACTIVE", live_complete=True).model_dump()
+            state["trial"]["state"] = "EMPTY"
+            if fault in {"client", "device"}:
+                info[f"{fault}_id"] = "wrong"
+            elif fault == "old":
+                state = httpx2.HTTPStatusError("old", request=MagicMock(), response=MagicMock(status_code=404))
+            elif fault == "version":
+                state["version"] = 2.0
+            elif fault == "operation":
+                state["operations"]["productive"].remove("heavy.stop.expected_instance")
+            elif fault == "bundle":
+                info["profile_bundle_id"] = "a" * 64
+            elif fault == "incomplete":
+                state["live_complete"] = False
+            elif fault == "malformed":
+                state["trial"]["session_id"] = "a" * 64
+            else:
+                state["occupancy"] = fault.upper()
+            monkeypatch.setattr("os_organism.EC.profiles.reconcile.load_bindings_or_empty",
+                                lambda: {"internal_2": MagicMock(device_id="device")})
+            monkeypatch.setattr(v2, "agent_get", AsyncMock(side_effect=[info, state]))
+            result = await manager.load_profile(PROFILE)
+            assert not result["ok"] and not agent.commands
+            assert store.get_instance(PROFILE).runtime_status == "OFF"
+            if fault == "old":
+                assert "unsupported" in result["reason"]
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize("scenario", [
+        "FREE", "PENDING", "UNKNOWN", "OLLAMA", "CONFLICT",
+        "missing", "wrong_host", "ambiguous", "wrong_device", "wrong_client",
+        "no_start", "no_stop", "active",
+    ])
+    async def test_service_admission_inside_operation(self, tmp_path, monkeypatch, scenario):
+        """Use the migrated Registry, real binding reader and real desired-state writer."""
+        import json
+
+        from os_organism.EC.device_agents.app.core.models import RuntimeState
+        from os_organism.EC.device_agents.deploy import binding
+        from os_organism.EC.registry.ollama_desired_state_store import (
+            OllamaDesiredStateStore,
+        )
+        from os_organism.EC.router.api import ollama
+
+        config = _config()
+        url = config.runtime_target.agent.endpoint
+        target = {
+            "host": "127.0.0.1", "client_id": "service-client", "device_id": "device-a",
+            "agent_id": "agent-a", "device_name": "test", "target_type": "test",
+            "ssh_user": "test", "uv_bin": "/test/uv",
+        }
+        other = dict(target, host="other.invalid", client_id="other", device_id="device-b")
+        if scenario == "ambiguous":
+            other["host"] = target["host"]
+        if scenario == "wrong_host":
+            target["host"] = "unrelated.invalid"
+        path = tmp_path / "deployment_targets.yaml"
+        monkeypatch.setattr(binding, "_DEFAULT_BINDING_PATH", path)
+        if scenario != "missing":
+            path.write_text(json.dumps({"a": other, "z": target}), encoding="utf-8")
+
+        info = {"client_id": "service-client", "device_id": "device-a"}
+        if scenario == "wrong_device":
+            info["device_id"] = "device-b"
+        if scenario == "wrong_client":
+            info["client_id"] = "other"
+        occupancy = scenario if scenario in {"PENDING", "UNKNOWN", "OLLAMA", "CONFLICT"} else "FREE"
+        if scenario == "active":
+            occupancy = "OLLAMA"
+        state = RuntimeState(occupancy=occupancy, live_complete=True,
+                             ollama="ACTIVE" if occupancy == "OLLAMA" else "INACTIVE").model_dump()
+        state["trial"]["state"] = "EMPTY"
+        if scenario == "no_start":
+            state["operations"]["service"].remove("ollama.start.exclusive")
+        if scenario == "no_stop":
+            state["operations"]["service"].remove("ollama.stop")
+
+        store = _store(tmp_path)
+        try:
+            assert all(row.runtime != "ollama" for row in store.list_instances())
+            desired = OllamaDesiredStateStore(store)
+            desired.write_desired_state("ollama", "stopped")
+            monkeypatch.setattr(ollama, "_desired_state_store", desired)
+            manager = RuntimeManager(
+                config=config, agent_url=url, registry_store=store,
+                read_ollama=ollama.read_service_status, observe=_observer(PresenceState.ABSENT),
+                read_inventory=deployed_reader(store),
+            )
+            manager._control_state = ControlState.CONTROLLED
+            request = MagicMock()
+            request.app.state.runtime_manager = manager
+            request.app.state.agent_url = url
+            responses = {
+                f"{url}/info": info,
+                f"{url}/runtime/v2/state": state,
+                # OLLAMA models a daemon becoming active after an inactive status.
+                f"{url}/runtime/ollama/status": {
+                    "active": scenario == "active",
+                    "status": "active" if scenario == "active" else "inactive",
+                },
+            }
+
+            async def get(endpoint):
+                return MagicMock(**{"json.return_value": responses[endpoint]})
+
+            async def post(endpoint):
+                assert manager.is_operation_in_progress()
+                assert desired.read_desired_state() == "running"
+                return MagicMock(**{"json.return_value": {"success": True}})
+
+            client = AsyncMock()
+            client.get.side_effect = get
+            client.post.side_effect = post
+            ctx = MagicMock()
+            ctx.__aenter__.return_value = client
+            monkeypatch.setattr(ollama.httpx2, "AsyncClient", lambda **kwargs: ctx)
+
+            if scenario == "FREE":
+                await ollama.start_ollama(request)
+                client.post.assert_awaited_once_with(f"{url}/runtime/v2/ollama/start")
+                assert desired.read_desired_state() == "running"
+            else:
+                with pytest.raises(HTTPException, match="409"):
+                    await ollama.start_ollama(request)
+                assert desired.read_desired_state() == "stopped"
+                client.post.assert_not_called()
+
+            client.post.reset_mock()
+            desired.write_desired_state("ollama", "running")
+            if scenario in {"missing", "wrong_host", "ambiguous", "wrong_device", "wrong_client", "no_stop"}:
+                with pytest.raises(HTTPException, match="409"):
+                    await ollama.stop_ollama(request)
+                client.post.assert_not_called()
+                assert desired.read_desired_state() == "running"
+            else:
+                await ollama.stop_ollama(request)
+                client.post.assert_awaited_once_with(f"{url}/runtime/ollama/stop")
+                assert desired.read_desired_state() == "stopped"
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize("active", [True, None])
+    async def test_heavy_refuses_active_or_unknown_service(self, tmp_path, active):
+        store = _store(tmp_path)
+        try:
+            manager = _manager(store)
+            manager._read_ollama.return_value.active = active
+            manager._resolve_phase = AsyncMock()
+            result = await manager.load_profile(PROFILE)
+            assert not result["ok"] and "Ollama" in result["reason"]
+            manager._resolve_phase.assert_not_called()
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize("presence", [PresenceState.ALIVE, PresenceState.INDETERMINATE])
+    async def test_ollama_refuses_before_desired_state(self, tmp_path, presence, monkeypatch):
+        from os_organism.EC.router.api import ollama
+
+        store = _store(tmp_path)
+        try:
+            manager = _manager(store, observe=_observer(presence, instance_id=ID_A))
+            request = MagicMock()
+            request.app.state.runtime_manager = manager
+            request.app.state.agent_url = manager._agent_url
+            desired = MagicMock()
+            monkeypatch.setattr(ollama, "_desired_state_store", desired)
+            dispatch = AsyncMock()
+            monkeypatch.setattr(ollama, "_start_service", dispatch)
+            with pytest.raises(HTTPException) as exc:
+                await ollama.start_ollama(request)
+            assert exc.value.status_code == 409
+            assert exc.value.detail == "Heavy workload present or unverified"
+            desired.write_desired_state.assert_not_called()
+            dispatch.assert_not_called()
+            assert manager.can_start()
+        finally:
+            store.close()
+
+    async def test_service_claim_excludes_load_until_return(self, tmp_path):
+        store = _store(tmp_path)
+        try:
+            manager = _manager(store)
+
+            async def held():
+                assert not manager.can_start()
+                assert not manager.try_begin_load(PROFILE)
+
+            await manager.run_service_action(held, starting=True)
+            assert manager.can_start()
+        finally:
+            store.close()
+
+
 class TestStartObservationGate:
 
     async def test_alive_refuses_without_running_the_script(
         self, tmp_path, monkeypatch
     ):
-        """The whole point: the start script runs `docker rm -f` first, so a
-        start against a live container destroys it before the Router could
-        object. The gate is the last moment intervention is possible."""
+        """A live target blocks dispatch."""
         agent = _Agent()
         _wire_launch(monkeypatch, agent)
         store = _store(tmp_path)
@@ -352,7 +562,7 @@ class TestStartObservationGate:
             result = await m.load_profile(PROFILE)
 
             assert result["ok"] is False
-            assert agent.scripts == []                 # nothing destroyed
+            assert agent.commands == []                 # nothing destroyed
             assert "live incarnation" in result["reason"]
             assert ID_A in result["reason"]
         finally:
@@ -372,7 +582,7 @@ class TestStartObservationGate:
             result = await m.load_profile(PROFILE)
 
             assert result["ok"] is False
-            assert agent.scripts == []
+            assert agent.commands == []
             assert "could not verify" in result["reason"]
             assert "agent unreachable" in result["reason"]
         finally:
@@ -391,7 +601,7 @@ class TestStartObservationGate:
         try:
             result = await m.load_profile(PROFILE)
             assert result["ok"] is False
-            assert agent.scripts == []
+            assert agent.commands == []
         finally:
             store.close()
 
@@ -458,52 +668,43 @@ class TestStartObservationGate:
 class TestUnverifiedCleanupAborts:
 
     async def test_cleanup_leaving_unresolved_aborts(self, tmp_path, monkeypatch):
-        """_pre_start_cleanup stops an attached profile through the verified
-        WO-7a path. If that stop could not be verified the scope is UNRESOLVED,
-        and starting on top of a scope we just lost track of is exactly what
-        the gate exists to prevent."""
+        """Losing control after resolution must still prevent dispatch."""
         agent = _Agent()
         _wire_launch(monkeypatch, agent)
         store = _store(tmp_path)
         seen: list[str] = []
         m = _manager(store, observe=_observer(PresenceState.ABSENT, seen=seen))
         try:
-            m._active_profile = MagicMock(id="other-profile")
-
-            async def unverified_stop():
+            async def lose_control(profile_id):
                 m._control_state = ControlState.UNRESOLVED
                 m._control_diagnostic = "stop could not be confirmed"
-                m._active_profile = None
+                return True
 
-            monkeypatch.setattr(m, "_stop_internal", unverified_stop)
+            monkeypatch.setattr(m, "_pre_start_cleanup", lose_control)
 
             result = await m.load_profile(PROFILE)
 
             assert result["ok"] is False
             assert "UNRESOLVED" in result["reason"]
             assert "stop could not be confirmed" in result["reason"]
-            assert agent.scripts == []
+            assert agent.commands == []
             assert seen == []          # aborted BEFORE the observation
         finally:
             store.close()
 
-    async def test_verified_cleanup_proceeds(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("attached", [PROFILE, "other-profile"])
+    async def test_attachment_refuses_restart_and_switch(self, tmp_path, monkeypatch, attached):
         agent = _Agent()
         _wire_launch(monkeypatch, agent)
         store = _store(tmp_path)
         m = _manager(store, observe=_observer(
             PresenceState.ABSENT, PresenceState.ALIVE, instance_id=ID_A))
         try:
-            m._active_profile = MagicMock(id="other-profile")
-
-            async def verified_stop():
-                m._active_profile = None      # control stays CONTROLLED
-
-            monkeypatch.setattr(m, "_stop_internal", verified_stop)
-
+            m._active_profile = MagicMock(id=attached)
             result = await m.load_profile(PROFILE)
-            assert result["ok"] is True
-            assert len(agent.scripts) == 1
+            assert result["ok"] is False
+            assert m.get_attached_profile_id() == attached
+            assert agent.commands == []
         finally:
             store.close()
 
@@ -533,7 +734,7 @@ class TestIncarnationCapture:
 
             assert result["ok"] is False
             assert m._state is HeavyState.ERROR
-            assert "incarnation identity" in m._last_error
+            assert "incarnation" in m._last_error
             # No absence inferred: the row keeps what the lifecycle path wrote.
             assert store.get_instance(PROFILE).runtime_status == "ERROR"
         finally:
@@ -569,29 +770,10 @@ class TestIncarnationCapture:
             assert (await m.load_profile(PROFILE))["ok"] is True
             assert m.get_instance_id() == ID_A
 
-            # The identity check runs BEFORE the stop script, so the script
-            # call is where the refusal is observable.
-            midflight = {}
-
-            async def stop_script(agent_url, path, json_data, timeout=10.0):
-                midflight["diagnostic"] = m._control_diagnostic
-                midflight["control_state"] = m.get_control_state()
-                midflight["attached"] = m.get_attached_profile_id()
-                midflight["instance_id"] = m.get_instance_id()
-                return {"returncode": 0, "stdout": "", "stderr": ""}
-
-            monkeypatch.setattr(f"{_MANAGER}.agent_post", stop_script)
-
-            await m.stop()
-
-            # The replacement was refused as "our" child.
-            assert calls["n"] >= 3
-            assert ID_A in midflight["diagnostic"]
-            assert ID_B in midflight["diagnostic"]
-            assert "replaced" in midflight["diagnostic"]
-            assert midflight["control_state"] is ControlState.UNRESOLVED
-            assert midflight["attached"] is None
-            assert midflight["instance_id"] is None
+            assert not (await m.stop())["ok"]
+            assert len(agent.commands) == 1
+            assert m.get_control_state() is ControlState.UNRESOLVED
+            assert m.get_instance_id() is None
         finally:
             store.close()
 
@@ -613,7 +795,7 @@ class TestHappyPath:
         try:
             assert store.get_instance(PROFILE).runtime_status == "OFF"
 
-            result = await m.load_profile(PROFILE)
+            result = await m.load_profile(PROFILE, {"kv_cache_budget": 0.85})
 
             assert result == {"ok": True, "reason": None}
             assert store.get_instance(PROFILE).runtime_status == "RUNNING"
@@ -622,9 +804,16 @@ class TestHappyPath:
             assert m.get_readiness() is ReadinessState.READY
             assert m.get_attached_profile_id() == PROFILE
             assert m.get_instance_id() == ID_A
-            assert agent.scripts == [
-                {"script": f"{CONTAINER}_start.sh", "argv": ["0.85"]}
-            ]
+            from os_organism.EC.registry.launch_schema import profile_revision
+
+            assert agent.commands == [{
+                "namespace": "productive", "profile_id": PROFILE,
+                "profile_revision": profile_revision(store.get_instance(PROFILE)),
+                "profile_bundle_id": "b" * 64, "overrides": {"kv_cache_budget": 0.85},
+                "effective": {"container_name": CONTAINER, "max_context": 32768,
+                              "kv_cache_budget": 0.85, "kv_cache_dtype": "auto",
+                              "dtype": "auto", "parser": None, "quantization": None},
+            }]
         finally:
             store.close()
 
@@ -651,70 +840,22 @@ class TestHappyPath:
         finally:
             store.close()
 
-    @pytest.mark.parametrize(
-        "script_result,health,expected",
-        [
-            pytest.param(
-                {"returncode": -1, "timed_out": True, "stdout": "", "stderr": ""},
-                "READY",
-                {"ok": True, "polled": True, "reported": [], "status": "RUNNING"},
-                id="timed-out-then-ready",
-            ),
-            pytest.param(
-                {"returncode": -1, "timed_out": True, "stdout": "", "stderr": ""},
-                "CONTAINER_EXITED",
-                {"ok": False, "polled": True,
-                 "reported": ["CONTAINER_EXITED_EARLY"], "status": "ERROR"},
-                id="timed-out-then-health-path-decides",
-            ),
-            pytest.param(
-                {"returncode": -1, "stdout": "", "stderr": "boom"},
-                "READY",
-                {"ok": False, "polled": False,
-                 "reported": ["SCRIPT_FAILED"], "status": "ERROR"},
-                id="field-absent-returncode-minus-one-fails",
-            ),
-            pytest.param(
-                {"returncode": -1, "timed_out": False, "stdout": "", "stderr": "boom"},
-                "READY",
-                {"ok": False, "polled": False,
-                 "reported": ["SCRIPT_FAILED"], "status": "ERROR"},
-                id="timed-out-false-fails",
-            ),
-        ],
-    )
-    async def test_an_agent_script_timeout_defers_to_the_health_poll(
-        self, tmp_path, monkeypatch, script_result, health, expected
-    ):
-        """The Agent giving up on the script is not the script failing: it may
-        still have started the runtime, so the health poll decides."""
-        from os_organism.EC.router.core.runtime_manager import AGENT_SCRIPT_TIMEOUT_SEC
-
-        agent = _Agent(result=script_result)
-        _wire_launch(monkeypatch, agent, health=health)
-        polled: list[str] = []
-
-        async def counting_health(**kwargs):
-            polled.append(kwargs["container_name"])
-            return health, 1, 1
-
-        monkeypatch.setattr(f"{_MANAGER}.health_poll", counting_health)
-        reported: list[str] = []
-        monkeypatch.setattr(
-            f"{_MANAGER}.report_failure_to_agent",
-            lambda *args, **kwargs: reported.append(kwargs["reason"]),
-        )
+    @pytest.mark.parametrize("reply", [
+        {"outcome": "STARTED", "instance_id": "short"},
+        {"outcome": "OFF", "instance_id": ID_A},
+        {"returncode": 0},
+    ])
+    async def test_unproven_start_never_checks_health(self, tmp_path, monkeypatch, reply):
+        agent = _Agent(result=reply)
+        _wire_launch(monkeypatch, agent)
         store = _store(tmp_path)
-        m = _manager(store, observe=_observer(
-            PresenceState.ABSENT, PresenceState.ALIVE, instance_id=ID_A))
         try:
-            result = await m.load_profile(PROFILE)
-
-            assert result["ok"] is expected["ok"]
-            assert bool(polled) is expected["polled"]
-            assert reported == expected["reported"]
-            assert store.get_instance(PROFILE).runtime_status == expected["status"]
-            assert agent.timeouts == [AGENT_SCRIPT_TIMEOUT_SEC]
+            manager = _manager(store)
+            manager._health_poll = AsyncMock()
+            assert not (await manager.load_profile(PROFILE))["ok"]
+            manager._health_poll.assert_not_called()
+            assert not manager.can_stop()
+            assert manager.get_control_state() is ControlState.UNRESOLVED
         finally:
             store.close()
 
@@ -800,9 +941,7 @@ class TestNoStartPathBypassesTheGate:
         assert callers == ["load_profile"]
 
     def test_the_gate_is_called_before_the_start_phase(self):
-        """The destructive call is the start script: once it runs, a live
-        container of that name is already gone. So the observation has to come
-        first, and 'first' has to be measured in source order."""
+        """Observation precedes dispatch."""
         load = _function_named(
             self.MODULE.read_text(encoding="utf-8"), "load_profile"
         )
@@ -926,6 +1065,7 @@ class TestLoadRefusesWhatStatusAlreadyRefuses:
         manager.start_refusal.return_value = None
         manager.can_start.return_value = True
         manager.deploy_refusal = AsyncMock(return_value=None)
+        manager.device_start_refusal = AsyncMock(return_value=None)
         manager.try_begin_load.return_value = True
         manager.load_profile = AsyncMock(return_value={"ok": True, "reason": None})
 
@@ -996,7 +1136,7 @@ class TestTaskRefusalIsVisibleOnStatus:
             for field in ("state", "control_state", "readiness",
                           "active_profile_id", "instance_id"):
                 assert after[field] == before[field], field
-            assert agent.scripts == []
+            assert agent.commands == []
         finally:
             store.close()
 
@@ -1010,14 +1150,12 @@ class TestTaskRefusalIsVisibleOnStatus:
         store = _store(tmp_path)
         m = _manager(store, observe=_observer(PresenceState.ABSENT))
         try:
-            m._active_profile = MagicMock(id="other-profile")
-
-            async def unverified_stop():
+            async def lose_control(profile_id):
                 m._control_state = ControlState.UNRESOLVED
                 m._control_diagnostic = "stop could not be confirmed"
-                m._active_profile = None
+                return True
 
-            monkeypatch.setattr(m, "_stop_internal", unverified_stop)
+            monkeypatch.setattr(m, "_pre_start_cleanup", lose_control)
 
             result = await m.load_profile(PROFILE)
             status = m.get_status()
@@ -1026,7 +1164,7 @@ class TestTaskRefusalIsVisibleOnStatus:
             assert status["last_error"] == result["reason"]
             assert "UNRESOLVED" in status["last_error"]
             assert status["activity"] == RuntimeManager.REFUSAL_ACTIVITY
-            assert agent.scripts == []
+            assert agent.commands == []
         finally:
             store.close()
 

@@ -4,14 +4,16 @@ no side effects beyond reading paths.
 """
 
 import hashlib
-import json
-import ntpath
-import re
 from pathlib import Path
 
 import yaml
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel
+
+from ..app.core._asset_intake import (
+    canonical_asset_manifest as canonical_asset_manifest,
+)
+from ..app.core._asset_intake import content_id as content_id
 
 # Start scripts follow "<family>_..._start.sh"; the stop script is family-level
 # ("<family>_stop.sh"), shared by every start of that runtime family.
@@ -108,92 +110,6 @@ class ProfileManifest(BaseModel):
 # Framing: each element contributes its length as an 8-byte big-endian prefix
 # before its bytes. Without that, ("ab", "c") and ("a", "bc") would hash alike,
 # and a path/content boundary would be forgeable by renaming a file.
-
-
-def _asset_path(path: str) -> list[str]:
-    if not isinstance(path, str):
-        raise ValueError("expected relative asset path")
-    parts = path.split("/")
-    for part in parts:
-        if (not re.fullmatch(r"[a-zA-Z0-9_.-]+", part)
-                or part.endswith(".") or ntpath.isreserved(part)):
-            raise ValueError(f"unsafe asset path {path!r}")
-    return parts
-
-
-def canonical_asset_manifest(value: dict) -> tuple[str, str]:
-    """Return digest and canonical JSON for expected inputs only, excluding self identity."""
-    def closed(obj, *keys):
-        if not isinstance(obj, dict) or obj.keys() != set(keys):
-            raise ValueError(f"expected exactly {keys}")
-
-    closed(value, "version", "mount_key", "kind", "sources", "recipe_sha256", "members")
-    if type(value["version"]) is not int or value["version"] != 1:
-        raise ValueError("unsupported asset manifest version")
-    if len(_asset_path(value["mount_key"])) != 1 or value["kind"] not in (
-        "model_view", "overlay", "ple", "mtp", "config", "cache",
-    ):
-        raise ValueError("invalid asset binding")
-    sources = value["sources"]
-    if not isinstance(sources, dict) or not sources:
-        raise ValueError("missing asset sources")
-    for name, revision in sources.items():
-        _asset_path(name)
-        if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision) or revision == "0" * 40:
-            raise ValueError("expected pinned source commit")
-    digest = re.compile("sha256:[0-9a-f]{64}")
-    recipe = value["recipe_sha256"]
-    if recipe is None:
-        if len(sources) != 1:
-            raise ValueError("multi-source derivation requires recipe")
-    elif not isinstance(recipe, str) or not digest.fullmatch(recipe):
-        raise ValueError("expected pinned recipe")
-
-    members = value["members"]
-    if not isinstance(members, list) or not members:
-        raise ValueError("missing asset members")
-    prefixes = {}
-    files = set()
-    previous = ""
-    for member in members:
-        closed(member, "path", "length", "sha256")
-        path = member["path"]
-        parts = _asset_path(path)
-        if path <= previous:
-            raise ValueError("expected strictly sorted asset members")
-        previous = path
-        for i in range(1, len(parts) + 1):
-            prefix = "/".join(parts[:i])
-            if prefixes.setdefault(prefix.lower(), prefix) != prefix or prefix in files:
-                raise ValueError("aliased or overlapping asset members")
-        files.add(path)
-        if type(member["length"]) is not int or member["length"] < 0:
-            raise ValueError("invalid member length")
-        if not isinstance(member["sha256"], str) or not digest.fullmatch(member["sha256"]):
-            raise ValueError("invalid member digest")
-    content = json.dumps(value, sort_keys=True, separators=(",", ":"))
-    return "sha256:" + hashlib.sha256(content.encode()).hexdigest(), content
-
-
-def _frame(hasher, path: str, payload: bytes) -> None:
-    encoded = path.encode("utf-8")
-    hasher.update(len(encoded).to_bytes(8, "big"))
-    hasher.update(encoded)
-    hasher.update(len(payload).to_bytes(8, "big"))
-    hasher.update(payload)
-
-
-def content_id(entries) -> str:
-    """Full sha256 over (path, payload) pairs, order-independent by sorting.
-
-    ``entries`` is any iterable of ``(relative_posix_path, bytes)``. An empty
-    iterable yields the sha256 of empty input -- a real, comparable digest, so
-    an empty release has an identity rather than a null.
-    """
-    hasher = hashlib.sha256()
-    for path, payload in sorted(entries, key=lambda item: item[0]):
-        _frame(hasher, path, payload)
-    return hasher.hexdigest()
 
 
 def compute_profile_bundle_id(root) -> str:

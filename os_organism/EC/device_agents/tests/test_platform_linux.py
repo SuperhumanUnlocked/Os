@@ -3,12 +3,75 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from os_organism.EC.device_agents.app.platform.linux import service_manager
+from os_organism.EC.device_agents.app.platform.linux import (
+    container_inspector,
+    service_manager,
+)
 from os_organism.EC.device_agents.app.platform.linux.container_inspector import (
     DockerInspector,
     container_running,
     observe_heavy,
+    observe_state,
 )
+
+
+def test_trial_supervisor(monkeypatch):
+    from os_organism.EC.device_agents.app.platform.linux import _trial_runner as runner
+
+    policy = dict(poll_seconds=1, grace_seconds=2, consecutive_samples=5, available_floor_gib=6,
+                  free_floor_gib=2, free_available_ceiling_gib=10)
+    identity = "a" * 64
+    owner = dict(name="vllm_one", profile="one", trial=("b"*64, "c"*64))
+    raw = (identity + "\n").encode()
+    for module in ("time", "os", "socket", "subprocess", "docker"):
+        monkeypatch.setattr(runner, module, MagicMock())
+    runner.subprocess.run.return_value.stdout = raw
+    runner.time.monotonic.side_effect = range(20)
+    runner.docker._container_names.return_value = {identity: owner["name"]}
+    runner.docker.verify_owned.return_value = "running"
+    gib = 1 << 20
+    readings = [(10*gib, gib)] + [(5*gib, 2*gib)]*4 + [(6*gib, gib)]*5
+    monkeypatch.setattr(runner, "_memory", MagicMock(side_effect=readings))
+    limits = dict(memory_bytes=123, memory_swap_bytes=123, watchdog=policy)
+    runner.docker._local.return_value = "123|123\n"
+    with pytest.raises(RuntimeError, match="protection tripped"):
+        runner._supervise(["docker"], [7, 8], limits, owner)
+    assert runner.time.sleep.call_count == 10
+    runner.subprocess.run.assert_called_once_with(["docker"], pass_fds=[7, 8], capture_output=True, check=True)
+    assert [call.args[0] for call in runner.os.close.call_args_list] == [7, 8, 1]
+    runner.os.write.assert_called_once_with(1, raw)
+    guard = runner.socket.socket.return_value.__enter__.return_value
+    guard.bind.assert_called_once_with(runner._address(identity))
+    runner.docker.verify_owned.assert_called_with(identity, **owner)
+    runner.docker._local.assert_called_with("stop", identity, timeout=120)
+    runner.docker._local.return_value = "123|124\n"
+    with pytest.raises(ValueError, match="caps"):
+        runner.verify_limits(identity, limits)
+    runner.docker._local.return_value = "123|123\n"
+    runner.verify_limits(identity, limits)
+    guard.connect.assert_called_with(runner._address(identity))
+
+
+def test_trial_image_command_and_memory(monkeypatch):
+    from io import StringIO
+
+    for entry, cmd, mode in [('["vllm","serve"]', "null", "image_entrypoint"),
+                             ("null", "[]", "explicit_serve")]:
+        monkeypatch.setattr(container_inspector, "_local", lambda *args: f"{entry}\n{cmd}\n")
+        container_inspector._trial_invocation("image", mode)
+        with pytest.raises(PermissionError):
+            container_inspector._trial_invocation("image", "explicit_serve" if mode == "image_entrypoint"
+                                                 else "image_entrypoint")
+        cmd = '["serve"]'
+        with pytest.raises(PermissionError):
+            container_inspector._trial_invocation("image", mode)
+    facts = "MemTotal: 4097 kB\nMemAvailable: 3072 kB\n"
+    monkeypatch.setattr(container_inspector, "open", lambda *args, **kwargs: StringIO(facts), raising=False)
+    assert container_inspector._trial_memory_facts() == dict(total_mib=4, available_mib=3)
+    facts += "MemAvailable: 4096 kB\n"
+    with pytest.raises(ValueError):
+        container_inspector._trial_memory_facts()
+
 
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
 
@@ -26,17 +89,6 @@ def test_stdlib_platform_not_shadowed():
 
 
 # === service_manager: exact command construction + returncode passthrough ===
-
-def test_start_service_command_and_kwargs():
-    fake = MagicMock(return_value=MagicMock(returncode=0))
-    result = service_manager.start_service("ollama", runner=fake)
-    args, kwargs = fake.call_args
-    assert args[0] == ["sudo", "systemctl", "start", "ollama"]
-    assert kwargs["capture_output"] is True
-    assert kwargs["text"] is True
-    assert kwargs["timeout"] == service_manager.ACTION_TIMEOUT_SEC
-    assert result.returncode == 0
-
 
 def test_stop_service_command_and_kwargs():
     fake = MagicMock(return_value=MagicMock(returncode=0))
@@ -70,9 +122,9 @@ def _runner_for(mapping):
 def test_heavy_local_vacancy_and_refusals():
     identity = b"a" * 64
     other = b"b" * 64
-    unit = b"LoadState=not-found\nActiveState=inactive\nSubState=dead\n"
+    unit = b"LoadState=not-found\nActiveState=inactive\nSubState=dead\nJob=\n"
     exited = identity + b"|exited\n"
-    stopped = identity + b"|exited|false|false|false|no|runc|false|exposed|labels++\n"
+    stopped = identity + b"|exited|false|false|false|0|false|no|runc|false|exposed|labels++\n"
 
     def survey(*answers, client=lambda *_: False):
         commands = []
@@ -95,7 +147,7 @@ def test_heavy_local_vacancy_and_refusals():
     assert survey(exited, restartable, unit, b"pid\n", exited) == ((False, False, True), 5)
     for row in (b"paused|true|true|false", b"restarting|true|false|true"):
         listed = identity + b"|" + row.split(b"|")[0] + b"\n"
-        busy = restartable.replace(b"exited|false|false|false", row)
+        busy = restartable.replace(b"exited|false|false|false|0", row + b"|31")
         assert survey(listed, busy, unit, b"pid\n", listed) == ((True, False, True), 5)
     for state in (b"paused", b"restarting"):
         assert survey(identity + b"|" + state + b"\n", stopped.replace(b"exited", state)) == (None, 2)
@@ -110,38 +162,113 @@ def test_heavy_local_vacancy_and_refusals():
     assert survey(b"", unit.replace(b"inactive", b"active")) == (None, 2)
     assert survey(b"", unit, b"pid\n4312\n") == (None, 3)
     assert survey(b"", unit, b"") == (None, 3)
-    loaded = b"LoadState=loaded\nActiveState=active\nSubState=running\n"
-    models = b'{"models":[{"name":"local","size_vram":1024}]}'
-    clients = b"pid\n4312\n4321\n"
-    assert survey(b"", loaded, models, clients, b"",
-                  client=lambda pid, active: active and pid in {"4312", "4321"}) == ((False, False, False), 5)
-    assert survey(b"", loaded, models, clients, client=lambda pid, _: pid == "4312") == (None, 4)
+    for state, dead in ((b"created", b"false"), (b"dead", b"true"), (b"exited", b"false")):
+        listed = exited.replace(b"exited", state)
+        row = stopped.replace(b"exited", state).replace(b"|0|false|", b"|0|" + dead + b"|")
+        assert survey(listed, row, unit, b"pid\n", listed)[0] == (False, False, False)
+        assert survey(listed, row.replace(b"|0|", b"|42|")) == (None, 2)
+        assert survey(listed, row.replace(b"|0|" + dead, b"|0|unknown")) == (None, 2)
+    isolated = identity + b"|running\n"
+    mount = identity + b"|running|true|false|false|31|false|no|runc|false|isolated|labels\n"
+    assert survey(isolated, mount, unit, b"pid\n4312\n", isolated,
+                  client=lambda pid: pid == "4312")[0] == (False, False, False)
+    for bad in (b"LoadState=loaded\nActiveState=active\nSubState=running\nJob=\n",
+                unit.replace(b"Job=", b"Job=19"), unit.replace(b"Job=\n", b"")):
+        assert survey(b"", bad) == (None, 2)
+
+
+def test_state_physical_evidence():
+    first, other = "a" * 64, "b" * 64
+    session, bundle = "c" * 64, "d" * 64
+    quiet = "LoadState=loaded\nActiveState=inactive\nSubState=dead\nJob=\n"
+    active = quiet.replace("inactive", "active").replace("dead", "running")
+    running = first + "|running\n"
+    row = first + '|running|true|false|false|42|false|no|runc|false|exposed|labels+|/vllm_one|"canonical"|||\n'
+    candidate = row.replace("labels+", "labels+++").replace("|||", f'||"{session}"|"{bundle}"')
+    observed = f"true|{first}|sha256:{other}\n"
+
+    def state(listing="", inspected="", *, proof=observed, unit=quiet, final=None,
+              second=None, gpu="pid\n", second_unit=None):
+        answers = iter((listing, final if final is not None else listing))
+        units = iter((unit, second_unit if second_unit is not None else unit))
+        rows = iter((inspected, second if second is not None else inspected))
+
+        def run(cmd, *, timeout):
+            assert 0 < timeout <= 8
+            if cmd[0] == "systemctl":
+                text = next(units)
+            elif cmd[0] == "nvidia-smi":
+                text = gpu
+            elif cmd[3] == "ps":
+                text = next(answers)
+            elif "DeviceRequests" in cmd[cmd.index("--format") + 1]:
+                text = next(rows)
+            else:
+                assert cmd[1:4] == ["--host", "unix:///var/run/docker.sock", "inspect"]
+                text = proof
+            if text is None:
+                raise TimeoutError("private-host-token")
+            return _cp(stdout=text.encode(), stderr=b"")
+
+        return observe_state(runner=run, client=lambda pid: pid == "123")
+
+    assert state(gpu="pid\n123\n").occupancy == "FREE"
+    assert state(gpu="pid\n999\n").occupancy == "UNKNOWN"
+    assert state(unit=active, gpu=None).occupancy == "OLLAMA"
+    assert state(unit=quiet.replace("Job=", "Job=7")).occupancy == "PENDING"
+    assert state(second_unit=active).occupancy == "UNKNOWN"
+    assert state(final=running).occupancy == "UNKNOWN"
+    assert state(running, row.replace("labels+", "labels").replace('"canonical"', "")).occupancy == "CONFLICT"
+    result = state(running, row)
+    assert result.occupancy == "PRODUCTIVE" and result.live_complete
+    assert result.live[0].model_dump() == dict(namespace="productive", container_name="vllm_one",
+                                               profile_id="canonical", instance_id=first,
+                                               session_id=None, bundle_id=None)
+    assert state(running, row, unit=active).occupancy == "CONFLICT"
+    result = state(running, candidate)
+    assert result.occupancy == "TRIAL" and result.live[0].namespace == "trial"
+    assert (result.live[0].session_id, result.live[0].bundle_id) == (session, bundle)
+    for partial in (candidate.replace(session, ""), candidate.replace(bundle, ""),
+                    candidate.replace(f'"{session}"', "").replace("labels+++", "labels++"),
+                    row.replace("canonical", "/private-host-token")):
+        result = state(running, partial)
+        assert result.occupancy == "UNKNOWN" and not result.live and not result.live_complete
+        assert "private-host-token" not in result.model_dump_json()
+    for replaced in (state(running, row, proof=observed.replace(first, other)),
+                     state(running, row, final=running.replace(first, other)),
+                     state(running, row, proof="false||\n")):
+        assert replaced.occupancy == "UNKNOWN" and not replaced.live
+    for incomplete in (state(running, candidate, unit=None),
+                       state(running + other + "|running\n", candidate)):
+        assert incomplete.occupancy == "UNKNOWN" and incomplete.live[0].instance_id == first
+        assert "private-host-token" not in incomplete.model_dump_json()
+    stopped = running.replace("running", "exited")
+    inactive = row.replace("running|true|false|false|42", "exited|false|false|false|0")
+    restart = inactive.replace("|no|", "|always|")
+    assert state(stopped, inactive).occupancy == "FREE"
+    assert state(stopped, restart).occupancy == "PENDING"
+    restarting = restart.replace("exited|false|false|false", "restarting|true|false|true")
+    assert state(first + "|restarting\n", restarting).occupancy == "PENDING"
+    assert state(stopped, inactive, second=restart).occupancy == "UNKNOWN"
+    assert state(stopped, inactive.replace("|0|", "|42|")).occupancy == "UNKNOWN"
 
 
 def test_gpu_client_attribution(monkeypatch):
-    import io
     from types import SimpleNamespace
 
     from os_organism.EC.device_agents.app.platform.linux import (
         container_inspector as inspector,
     )
 
-    exe = "/usr/local/bin/ollama"
-    group = b"0::/system.slice/ollama.service\n"
+    exe = "/usr/bin/ffmpeg"
     trusted = SimpleNamespace(st_uid=0, st_mode=0o755, st_dev=1, st_ino=2)
     monkeypatch.setattr(inspector, "os", SimpleNamespace(
         readlink=lambda path: exe, stat=lambda path: trusted,
         path=SimpleNamespace(samestat=lambda left, right: left is right),
     ))
-    monkeypatch.setattr(inspector, "open", lambda *args: io.BytesIO(group), raising=False)
-    assert inspector._known_client("4312", True)
-    assert not inspector._known_client("4312", False)
-    group = b"0::/user.slice/unrelated\n"
-    assert not inspector._known_client("4312", True)
-    exe = "/usr/bin/ffmpeg"
-    assert inspector._known_client("4312", False)
+    assert inspector._known_client("4312")
     exe = "/tmp/ffmpeg"
-    assert not inspector._known_client("4312", True)
+    assert not inspector._known_client("4312")
 
 
 def test_inspect_running_container():
@@ -308,7 +435,9 @@ def test_scoped_docker_mediation(tmp_path):
         env = {"PATH": ".", "STATUS": str(status), "MSYS2_ARG_CONV_EXCL": "*"}
         if os.name == "nt":
             env["SystemRoot"] = os.environ["SystemRoot"]
-        return subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, timeout=10).returncode
+        result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, timeout=10)
+        assert not result.stdout
+        return result.returncode
 
     calls = tmp_path / "calls"
     owned = "c" * 64
@@ -322,8 +451,9 @@ def test_scoped_docker_mediation(tmp_path):
     assert run(start.replace('"$1"', 'other', 1), **binding) == 125
     assert run(start.replace("legacy:tag", "wrong"), **binding) == 125
     assert len(calls.read_text().splitlines()) == 3
+    assert run(start.replace("--detach ", ""), **binding) == 125
     assert run(start, status=1, **binding) == 1
-    assert run(start, **binding) == 0
+    assert run("echo " + "d" * 64 + "\n" + start, **binding) == 0
     assert len(calls.read_text().splitlines()) == 5
     last = calls.read_text().splitlines()[-1]
     assert "--pull=never" in last and "legacy:tag" not in last and last.endswith(binding["pinned"] + " serve")

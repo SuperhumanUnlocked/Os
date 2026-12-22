@@ -1469,6 +1469,8 @@ class CatalogExecutionEngine:
                 # take.
                 client_timeout=float(generation_seconds),
                 memoize=False,
+                # Inspect reads retry state before generate. Initialize the served vLLM client now.
+                **({"lazy_init": False} if model_name.startswith("vllm/") else {}),
             )
             # Identity travels on the log, not beside it: recovery reads these
             # back out of the durable log and re-checks them, and a log that

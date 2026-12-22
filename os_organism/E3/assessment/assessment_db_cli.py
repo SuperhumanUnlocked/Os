@@ -5,7 +5,7 @@
         --endpoint URL --scope EVIDENCE_SCOPE --intent NEW|UPDATE|REQUALIFY \\
         [--runner-mode NORMAL|CALIBRATION [--stages NAME[,NAME...] | --tasks ID[,ID...]|@FILE]
          [--reasoning-effort xhigh|medium|low] [--preserve-thinking true|false] [--max-tokens N]] \\
-        [--baseline BENCHMARK] [--agent-url URL --workload NAME] [--api-key-env VAR] \\
+        [--baseline BENCHMARK] [--agent-url URL --workload NAME [--trial TRIAL.json]] [--api-key-env VAR] \\
         [--judge SPEC --judge-model ID | --no-judge] \\
         [--disposition VALUE [--disposition-rationale TEXT]] [--no-prompt] [--db PATH]
     python -m os_organism.E3.assessment.assessment_db_cli judge --scope EVIDENCE_SCOPE --judge SPEC \\
@@ -725,7 +725,7 @@ def _qualify(args) -> int:
     try:
         summary = run_method_v2(subject=ready, endpoint=args.endpoint, evidence_scope=args.scope,
                                 assessment_intent=args.intent, runner_mode=RunnerMode(args.runner_mode),
-                                api_key=api_key, device_agent=agent, oracle=oracle,
+                                api_key=api_key, device_agent=agent, oracle=oracle, trial_file=args.trial,
                                 stages=None if tasks is not None else stages, tasks=tasks, overrides=overrides,
                                 announce=lambda line: print(line, file=sys.stderr, flush=True), baseline=baseline)
     except Exception as error:
@@ -779,6 +779,7 @@ def build_parser() -> argparse.ArgumentParser:
                          help="CALIBRATION override: chat_template_kwargs.preserve_thinking per request")
     qualify.add_argument("--max-tokens", type=int, default=None, metavar="N",
                          help="CALIBRATION override: the request's max_tokens, fitted to the Subject's max_model_len")
+    qualify.add_argument("--trial", type=Path, help="saved candidate and intended Trial execution pins")
     qualify.add_argument("--agent-url", default=None, help="device agent base URL (with --workload)")
     qualify.add_argument("--workload", default=None, help="the Subject's workload name on that agent")
     qualify.add_argument("--api-key-env", default=None,
@@ -923,6 +924,13 @@ def source_targets(args) -> list[Path]:
 
 def candidate_paths(store: Path) -> tuple[Path, Path]:
     return store.parent / "candidates", store.parent / "trial-candidates.v1.json"
+
+
+def _select_trial(profile: str, expected_root: Path) -> bytes:
+    """Resolve the child store on demand, independently of the EC parent's root."""
+    from .candidates import _select
+
+    return _select(profile, expected_root, store=canonical_db_path())
 
 
 def _refresh_candidates(args) -> int:

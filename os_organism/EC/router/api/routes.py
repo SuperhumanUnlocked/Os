@@ -14,6 +14,14 @@ from .models import HealthResponse, OsReleaseResponse
 router = APIRouter(prefix="/api", tags=["router"])
 
 
+def assessment_snapshot():
+    """Resolve both instance paths on demand through the Router persistence edge."""
+    from os_organism.EC.bootstrap.spawn import instance_window_name
+    from os_organism.persistence.state_root import logs_dir, store_dir
+
+    return store_dir("assessment") / "trial-candidates.v1.json", instance_window_name(logs_dir())
+
+
 @router.get("/release", response_model=OsReleaseResponse)
 def get_os_release(response: Response) -> OsReleaseResponse:
     """Project the executing code, never configured state or production admission.

@@ -1,6 +1,7 @@
-"""Local Trial intentions. The only output is a replaceable display snapshot."""
+"""Local Trial intentions for display and the private read-only EC projection."""
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
 from contextlib import closing
@@ -74,7 +75,7 @@ def _nonsecret(value, depth=0):
         _require(value.isprintable() and not re.search(r"(?:\bhf_[a-z0-9]{12}|\bsk-|Bearer\s|://[^/]*@)", value, re.I))
 
 
-def _candidate(data: bytes) -> tuple[dict, dict, str]:
+def _candidate(data: bytes) -> tuple[dict, dict, str, dict, str]:
     item = load_launch_json(data.decode("utf-8"))
     _nonsecret(item)
     canonical_json(item)  # also refuses overflow to infinity
@@ -115,10 +116,10 @@ def _candidate(data: bytes) -> tuple[dict, dict, str]:
     row = {key: fields[key] for key in ("device", "runtime", "runtime_profile_id", "runtime_version")}
     row.update(display_name=payload["model_display_name"], profile_revision=profile_revision(plan.candidate),
                status=_UNKNOWN)
-    return row, fields, observed_pin
+    return row, fields, observed_pin, payload, image
 
 
-def _verdict(run, fields: dict, image: str, revision: str) -> str:
+def _verdict(run, fields: dict, image: str, revision: str, placement: dict) -> str:
     if (run["disposition"] == "DELETE" or run["assessment_intent"] not in {"NEW", "REQUALIFY"}
             or run["method_revision"] != METHOD_REVISION or run["method_plan_identity"] != plan_identity()):
         return _UNKNOWN
@@ -129,21 +130,18 @@ def _verdict(run, fields: dict, image: str, revision: str) -> str:
     if canonical_json({key: actual[key] for key in fields}) != canonical_json(fields):
         return _UNKNOWN
     snapshot = InstrumentSnapshot.from_payload(load_launch_json(run["payload_json"]))
+    from . import trial
+    try:
+        binding = trial.verify(snapshot.payload, subject, run["run_identity"])
+        if (binding["profile_revision"] != revision or binding["container"] != placement["container_name"]
+                or binding["port"] != placement["port"] or binding["client_id"] != placement["client_id"]):
+            return _UNKNOWN
+    except (ValueError, KeyError, TypeError, RuntimeError, AttributeError):
+        return _UNKNOWN
     conditions = snapshot.payload.get("run_conditions") or {}
-    # The Subject does not bind host placement. Its readiness references must
-    # identify the exact generated profile as well as the observed Subject.
     if (snapshot.snapshot_id != run["snapshot_id"] or conditions.get("runner_mode") != "NORMAL"
-            or not isinstance(conditions.get("readiness_evidence"), list)
-            or not (conditions.get("frozen_confirmation") is True or (
-                conditions.get("calibration_completed") is True and conditions.get("calibration_evidence")))
-            or f"profile_revision:{revision}" not in conditions.get("readiness_evidence", [])
             or conditions.get("overrides")):
         return _UNKNOWN
-    for key, expected in (("container_image_id", image), ("runtime_version", fields["runtime_version"])):
-        fact = snapshot.payload.get("subject", {}).get(key, {})
-        if (fact.get("status") != "OBSERVED" or not fact.get("source") or fact.get("value") != expected
-                or fact.get("declared") != expected or fact.get("equal_to_declared") is not True):
-            return _UNKNOWN
     if all(run[key] == value for key, value in db.QUALIFYING_OUTCOME.items()):
         return "qualified"
     if run["role_qualification"] == "NOT_QUALIFIED" and run["termination_reason"] in {
@@ -171,10 +169,51 @@ def _outcomes(store: Path, candidates: dict) -> None:
             key = load_launch_json(run["subject_json"])["runtime_profile_id"].casefold()
             candidate = pending.pop(key, None)
             if candidate and run["peers"] == 1:
-                row, fields, image = candidate
-                row["status"] = _verdict(run, fields, image, row["profile_revision"])
+                row, fields, image, placement = candidate
+                row["status"] = _verdict(run, fields, image, row["profile_revision"], placement)
             if not pending:
                 break
+
+
+def _validated(inputs):
+    candidates = {}
+    projections = {}
+    names = set()
+    for data in inputs.values():
+        row, fields, image, payload, expected = _candidate(data)
+        key = row["runtime_profile_id"].casefold()
+        label = (row["device"].casefold(), row["runtime"], row["display_name"].casefold())
+        _require(key not in candidates and label not in names)
+        candidates[key] = row, fields, image, payload
+        projections[row["runtime_profile_id"]] = dict(
+            payload=payload, image=expected, revision=row["profile_revision"],
+            device_id=fields["hardware_provenance"]["device_id"])
+        names.add(label)
+    return candidates, projections
+
+
+def _select(profile: str, expected_root: Path, *, store: Path) -> bytes:
+    """Read the complete canonical set without opening the DB or the display."""
+    from .assessment_db_cli import candidate_paths
+
+    _require(store.parent == expected_root)
+    folder, _ = candidate_paths(store)
+    targets = [store, folder]
+    db.require_release_source(targets)
+    db.admit_paths(targets)
+    _check_path(store.parent)
+    _check_path(store)
+    inputs = _inputs(folder)
+    _, projections = _validated(inputs)
+    selected = projections[profile]
+    # A different sibling can invalidate uniqueness. Bind the entire set,
+    # including fields outside the generator's revision.
+    selected["set_digest"] = hashlib.sha256(canonical_json({
+        path.name: hashlib.sha256(raw).hexdigest() for path, raw in inputs.items()
+    })).hexdigest()
+    result = canonical_json(selected)
+    _require(len(result) <= 256 * 1024 and _inputs(folder) == inputs)
+    return result
 
 
 def refresh(store: Path) -> None:
@@ -188,15 +227,7 @@ def refresh(store: Path) -> None:
         _check_path(path)
     try:
         inputs = _inputs(folder)
-        candidates = {}
-        names = set()
-        for data in inputs.values():
-            row, fields, image = _candidate(data)
-            key = row["runtime_profile_id"].casefold()
-            label = (row["device"].casefold(), row["runtime"], row["display_name"].casefold())
-            _require(key not in candidates and label not in names)
-            candidates[key] = row, fields, image
-            names.add(label)
+        candidates, _ = _validated(inputs)
         _outcomes(store, candidates)
         result = {"schema_version": 1, "instance": instance_window_name(logs_dir()),
                   "candidates": [candidates[key][0] for key in sorted(candidates)]}

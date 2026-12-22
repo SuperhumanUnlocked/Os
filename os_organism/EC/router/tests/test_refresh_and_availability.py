@@ -87,12 +87,14 @@ def _config():
 
 
 def _manager(store, *, observe=None, lifecycle=None):
-    return RuntimeManager(
+    manager = RuntimeManager(
         config=_config(), agent_url="http://agent:8000", registry_store=store,
         lifecycle_store=lifecycle if lifecycle is not None
         else RuntimeLifecycleStore(store),
         observe=observe if observe is not None else _observer({}),
     )
+    manager._evidence = AsyncMock(return_value=({}, MagicMock()))
+    return manager
 
 
 def _patch_readiness(monkeypatch, health="READY", warm=True, record=None):
@@ -531,9 +533,9 @@ class TestRefreshEndpoint:
     def test_response_model_is_published_from_the_ui_dto_package(self):
         """AP-3 moved it out of `api/heavy.py`: the control facts it carries are
         UI contract, and the published UI contract has one home."""
+        import os_organism.EC.router.dtos.ui as ui_package
         from os_organism.EC.router.dtos.ui import HeavyRefreshResponse as Exported
         from os_organism.EC.router.dtos.ui import runtime as runtime_module
-        import os_organism.EC.router.dtos.ui as ui_package
 
         assert heavy_module.HeavyRefreshResponse is Exported
         assert Exported is runtime_module.HeavyRefreshResponse
@@ -592,21 +594,21 @@ class TestCommandAvailability:
     # can_stop — a target resolves in ANY control state
 
     @pytest.mark.parametrize("control,attached,status,expected", [
-        (ControlState.CONTROLLED,  False, "RUNNING", True),
-        (ControlState.UNRESOLVED,  False, "RUNNING", True),
-        (ControlState.RECONCILING, False, "RUNNING", True),
+        (ControlState.CONTROLLED,  False, "RUNNING", False),
+        (ControlState.UNRESOLVED,  False, "RUNNING", False),
+        (ControlState.RECONCILING, False, "RUNNING", False),
         (ControlState.CONTROLLED,  False, "OFF",     False),
         (ControlState.CONTROLLED,  False, "ERROR",   False),
         (ControlState.UNRESOLVED,  True,  "OFF",     True),
     ], ids=[
-        "can_stop_with_a_persisted_target-CONTROLLED",
-        "can_stop_with_a_persisted_target-UNRESOLVED",
-        "can_stop_with_a_persisted_target-RECONCILING",
+        "cannot_stop_with_only_a_persisted_target-CONTROLLED",
+        "cannot_stop_with_only_a_persisted_target-UNRESOLVED",
+        "cannot_stop_with_only_a_persisted_target-RECONCILING",
         "cannot_stop_without_a_target-OFF",
         "cannot_stop_without_a_target-ERROR",
         "can_stop_with_an_attached_profile",
     ])
-    def test_can_stop_with_a_persisted_target(self, tmp_path, control, attached,
+    def test_cannot_stop_with_only_a_persisted_target(self, tmp_path, control, attached,
                                               status, expected):
         """UNRESOLVED is exactly when an operator most needs to stop something;
         refusing then would strand the runtime the Router lost track of."""
@@ -644,6 +646,7 @@ class TestCommandAvailability:
                            rows=[("vllm-x", "LOADING", {})],
                            state=state)
         try:
+            m._load_task = m._active_task
             assert m.can_stop() is True
             # The other two are unchanged by this finding.
             assert m.can_start() is False
@@ -680,7 +683,9 @@ class TestCommandAvailability:
                 store.get_instance("vllm-x").runtime_status,
             )
             for _ in range(3):
-                m.can_start(); m.can_stop(); m.can_refresh()
+                m.can_start()
+                m.can_stop()
+                m.can_refresh()
             after = (
                 m.get_control_state(), m.get_readiness(), m._state,
                 m.get_attached_profile_id(), m.get_instance_id(),
@@ -892,10 +897,8 @@ class TestHealthProgressIsClearedWithTheAttach:
             self._with_progress(m)
             m._observe = _observer({}, default=PresenceState.ABSENT)
 
-            async def _script(*a, **kw):
-                return {"returncode": 0, "stdout": "", "stderr": ""}
-
-            m._run_stop_script = _script
+            monkeypatch.setattr("os_organism.EC.router.core.runtime_manager.agent_post",
+                                AsyncMock(return_value={"outcome": "OFF", "instance_id": ID_A}))
             result = await m.stop()
 
             assert result["ok"] is True

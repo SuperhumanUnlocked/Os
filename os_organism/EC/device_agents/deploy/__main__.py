@@ -131,12 +131,41 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
     return ops.bootstrap(binding, manifest, args.bundle)
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def _trial_command(args):
+    from ._trial_cli import run
+
+    return run(args)
+
+
+class _TrialParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.exit(2, "invalid trial arguments. See trial assign, clear or readback --help.\n")
+
+
+def _build_parser(parser_type=argparse.ArgumentParser) -> argparse.ArgumentParser:
+    parser = parser_type(
         prog="python -m os_organism.EC.device_agents.deploy",
         description="Device-agent deploy pipeline.",
     )
     subs = parser.add_subparsers(dest="command", required=True)
+
+    trial = subs.add_parser("trial", allow_abbrev=False, help="Assign, clear or read one installed Trial. Never launch.")
+    actions = trial.add_subparsers(dest="action", required=True)
+    for name in ("assign", "clear", "readback"):
+        action = actions.add_parser(name, allow_abbrev=False)
+        action.add_argument("--target", required=True, help="Provisioned deployment name.")
+        action.set_defaults(func=_trial_command)
+        if name == "readback":
+            continue
+        action.add_argument("--changed", action="append", default=[], help="Withdraw a Device path (repeatable).")
+        action.add_argument("--session", required=name == "clear", help="Current session if assigned.")
+        prior = action.add_mutually_exclusive_group(required=True)
+        prior.add_argument("--generation", help="Exact current generation from readback.")
+        if name == "assign":
+            prior.add_argument("--initialize", action="store_true", help="Only for a pristine Device.")
+            action.add_argument("--profile", required=True)
+            action.add_argument("--approval", required=True, help="Independent EC approval JSON file.")
+            action.add_argument("--sha256", required=True, help="Approved SHA256 of the exact file bytes.")
 
     p_build = subs.add_parser("build", help="Build a bundle (tar.gz) from a generated release.")
     p_build.add_argument("--kind", choices=("full", "profiles"), default="full",
@@ -220,11 +249,28 @@ def main(argv: list[str] | None = None) -> int:
     nothing was built or copied and the device was never addressed; retry
     once that run ends. 12 is the device's own answer, 17 this host's).
 
+    Trial uses 16 for unresolved completion, 17 for host contention and
+    18 for confirmed initialization without confirmed assignment.
+
     Nothing reaches the shell as a traceback: a remote leg that times out or
     cannot spawn is a classified outcome, and an unexpected fault is still
     reported as one line naming its type rather than forty naming its frames.
     """
-    parser = _build_parser()
+    argv = sys.argv[1:] if argv is None else argv
+    trial = bool(argv and argv[0] == "trial")
+    if trial:
+        try:
+            if production_refusal():
+                print("trial refused: active marked Production required", file=sys.stderr)
+                return EXIT_PRECONDITION
+        except Exception:
+            print("trial refused: cannot verify Production", file=sys.stderr)
+            return EXIT_PRECONDITION
+        options = [arg.partition("=")[0] for arg in argv if arg.startswith("--") and arg.partition("=")[0] != "--changed"]
+        if len(options) != len(set(options)):
+            print("trial refused: only --changed may repeat", file=sys.stderr)
+            return 2
+    parser = _build_parser(_TrialParser if trial else argparse.ArgumentParser)
     args = parser.parse_args(argv)
     validate = getattr(args, "_validate", None)
     if validate is not None:
@@ -235,6 +281,9 @@ def main(argv: list[str] | None = None) -> int:
         print("interrupted", file=sys.stderr)
         return 130
     except Exception as e:  # noqa: BLE001 - the CLI boundary reports, never dumps
+        if trial:
+            print("trial failed: check the release and use original-target readback", file=sys.stderr)
+            return 1
         print(f"deploy failed: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
 

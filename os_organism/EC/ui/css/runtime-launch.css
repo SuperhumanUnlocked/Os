@@ -50,8 +50,7 @@
  * (on top of the card's own elev-1). */
 .runtime-card.recovery-unknown { box-shadow: inset 3px 0 0 var(--os-status-degraded), var(--os-elev-1); }
 
-/* The command row is first in the markup (it stays visible with the accordion
- * collapsed) and sits under the header on screen. */
+/* Keep controls below the selectors. */
 .runtime-buttons {
   display: flex;
   flex-wrap: wrap;
@@ -75,23 +74,16 @@
   box-shadow: inset 0 0 0 1px var(--os-color-warning);
 }
 
-/* --- card header (accordion) ----------------------------------------------------------- */
+/* --- card header ----------------------------------------------------------- */
 
-.runtime-card-details > summary.runtime-header {
+.runtime-card-details > .runtime-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--os-space-2) var(--os-space-3);
-  list-style: none;
-  cursor: pointer;
-  user-select: none;                /* a click-to-toggle summary (FACT_SHEET rule) */
 }
-.runtime-card-details > summary::-webkit-details-marker { display: none; }
-.runtime-card-details > summary.runtime-header:focus-visible {
-  outline: var(--os-focus-ring);
-  outline-offset: var(--os-focus-offset);
-  border-radius: var(--os-radius-control);
-}
+.param-group > summary { display: list-item; list-style: disclosure-closed inside; }
+.param-group[open] > summary { list-style-type: disclosure-open; }
 .runtime-name {
   font-size: var(--os-font-size-card-title);
   font-weight: var(--os-font-weight-semibold);
@@ -162,6 +154,9 @@
 /* The deploy axis: state badge · reason code · field, then the next action.
  * The "·" separator is a text node so a copied selection keeps it: it MUST
  * stay selectable (no user-select: none here, FACT_SHEET §7). */
+/* Shared strip and subsection layouts otherwise override native hiding. */
+.runtime-body .deploy-axis[hidden],
+.runtime-body .runtime-section[hidden],
 .deploy-axis:empty { display: none; }
 .deploy-axis .deploy-sep { color: var(--os-color-text-muted); }
 .deploy-axis .deploy-action { flex-basis: 100%; }

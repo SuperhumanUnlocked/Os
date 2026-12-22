@@ -1100,6 +1100,8 @@ class InspectExecutionEngine:
                 # it may take.
                 client_timeout=float(generation_seconds),
                 memoize=False,
+                # Inspect reads retry state before generate. Initialize the served vLLM client now.
+                **({"lazy_init": False} if model_name.startswith("vllm/") else {}),
             )
             sample = Sample(
                 id=task.task_identity,

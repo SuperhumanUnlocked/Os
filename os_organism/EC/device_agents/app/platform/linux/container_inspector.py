@@ -49,13 +49,18 @@ import os
 import re
 import selectors
 import subprocess
-import sys
 import time
 from typing import Optional, Tuple
 
 from pydantic import BaseModel, Field
 
-from ...core.models import PresenceState, RuntimeObservation, new_observation
+from ...core.models import (
+    LiveHeavy,
+    PresenceState,
+    RuntimeObservation,
+    RuntimeState,
+    new_observation,
+)
 
 logger = logging.getLogger("spark-agent.docker_inspector")
 
@@ -77,18 +82,20 @@ _MAX_OUTPUT = 32768
 _LIST = ("ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.State}}")
 _HEAVY_FORMAT = (
     "{{.Id}}|{{.State.Status}}|{{.State.Running}}|{{.State.Paused}}|{{.State.Restarting}}|"
-    "{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Runtime}}|{{.HostConfig.Privileged}}|"
+    "{{.State.Pid}}|{{.State.Dead}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.Runtime}}|{{.HostConfig.Privileged}}|"
     "{{if or .HostConfig.DeviceRequests .HostConfig.Devices .HostConfig.DeviceCgroupRules "
     ".HostConfig.CapAdd}}exposed{{else}}isolated{{end}}|"
     'labels{{range $k, $v := .Config.Labels}}{{if or (eq $k "gepetto.profile_id") '
-    '(eq $k "gepetto.profile_revision")}}+{{end}}{{end}}'
+    '(eq $k "gepetto.profile_revision") (eq $k "gepetto.candidate_session_id") '
+    '(eq $k "gepetto.candidate_bundle_id")}}+{{end}}{{end}}'
 )
 
 
-def _survey_run(argv, *, timeout):
+def _survey_run(argv, *, timeout, pass_fds=()):
     """Bound bytes at the pipe, before buffering. Even a warning refuses."""
     deadline = time.monotonic() + timeout
     with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          pass_fds=pass_fds,
                           env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C"}) as child:
         try:
             data = bytearray()
@@ -114,85 +121,69 @@ def _survey_run(argv, *, timeout):
             raise
 
 
+_INACTIVE = {"created", "dead", "exited"}
+
+
 def _workloads(text):
     states = {}
     for line in text.splitlines():
         identity, state = line.split("|")
         if (not re.fullmatch("[0-9a-f]{64}", identity) or identity in states
-                or len(states) >= _MAX_CONTAINERS or state not in {"running", "paused", "restarting", "exited"}):
+                or len(states) >= _MAX_CONTAINERS or state not in _INACTIVE | {"running", "paused", "restarting"}):
             raise ValueError("unresolved workload")
         states[identity] = state
     return states
+
+
+def _consistent(state, running, paused, restarting, pid, dead):
+    if state in _INACTIVE:
+        return (running, paused, restarting, pid, dead) == (
+            "false", "false", "false", "0", "true" if state == "dead" else "false")
+    return (state in {"running", "paused", "restarting"} and running == "true" and dead == "false"
+            and paused == ("true" if state == "paused" else "false")
+            and restarting == ("true" if state == "restarting" else "false")
+            and re.fullmatch("[1-9][0-9]{0,9}", pid) is not None)
 
 
 def _classify(states, text):
     remaining = states.copy()
     active = conflicting = restartable = False
     for line in text.splitlines():
-        identity, state, running, paused, restarting, policy, runtime, privileged, access, labels = line.split("|")
+        (identity, state, running, paused, restarting, pid, dead,
+         policy, runtime, privileged, access, labels) = line.split("|")
         if (remaining.pop(identity) != state
-                or running != ("false" if state == "exited" else "true")
-                or paused != ("true" if state == "paused" else "false")
-                or restarting != ("true" if state == "restarting" else "false")
+                or not _consistent(state, running, paused, restarting, pid, dead)
                 or policy not in {"no", "always", "on-failure", "unless-stopped"}
                 or (state == "restarting" and policy == "no")
                 or not re.fullmatch("[a-zA-Z0-9_.-]+", runtime)
                 or privileged not in {"true", "false"} or access not in {"exposed", "isolated"}
-                or labels not in {"labels", "labels+", "labels++"}):
+                or not re.fullmatch(r"labels\+{0,4}", labels)):
             raise ValueError("unstable workload")
         # Generated productive and Trial launches request GPUs and bind profile
         # labels. A data mount alone says nothing about Heavy activity.
         # Keep unclassified device access and privileged runtimes exclusive.
         if (runtime, privileged, access, labels) == ("runc", "false", "isolated", "labels"):
             continue
-        active |= state != "exited"
+        active |= state not in _INACTIVE
         restartable |= policy != "no"
-        conflicting |= labels == "labels" and (state != "exited" or policy != "no")
+        conflicting |= labels == "labels" and (state not in _INACTIVE or policy != "no")
     if remaining:
         raise ValueError("incomplete workload inspection")
     return active, conflicting, restartable
 
 
-# Run the loopback read in the same bounded pipe/deadline as the CLI probes.
-# No proxy, redirect, environment credentials or unbounded trickle response.
-_LOADED = """import http.client, sys
-c = http.client.HTTPConnection("127.0.0.1", 11434, timeout=3)
-c.request("GET", "/api/ps")
-r = c.getresponse()
-body = r.read(32769)
-if r.status != 200 or len(body) > 32768 or r.length:
-    sys.exit(1)
-sys.stdout.buffer.write(body)"""
-
-
-def _unique_object(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("duplicate field")
-    return obj
-
-
-def _known_client(pid, ollama):
-    # Match a trusted host executable, never a process title or caller label.
-    # Bracket cgroup attribution with executable identity to reject PID churn.
+def _known_client(pid):
+    # Never need cross-user access to Ollama. An active unit already vetoes.
     proc = f"/proc/{pid}"
     executable = os.readlink(proc + "/exe")
-    if ollama and executable in ("/usr/local/bin/ollama", "/usr/bin/ollama"):
-        with open(proc + "/cgroup", "rb") as groups:
-            if groups.read(4097) != b"0::/system.slice/ollama.service\n":
-                return False
-    elif executable != "/usr/bin/ffmpeg":
+    if executable != "/usr/bin/ffmpeg":
         return False
     info = os.stat(executable)
     return (info.st_uid == 0 and not info.st_mode & 0o022
             and os.path.samestat(info, os.stat(proc + "/exe")))
 
 
-def observe_heavy(*, runner=None, client=_known_client):
-    """Local daemon plus the host's optional Ollama unit and GPU compute clients.
-
-    The caller owns Device exclusion. A snapshot cannot fence outside writers.
-    """
+def _reader(runner):
     run = _survey_run if runner is None else runner
     deadline = time.monotonic() + DEFAULT_DOCKER_TIMEOUT_SEC
 
@@ -204,47 +195,168 @@ def observe_heavy(*, runner=None, client=_known_client):
         data = result.stdout
         if (time.monotonic() >= deadline or type(result.returncode) is not int or result.returncode != 0
                 or result.stderr != b"" or not isinstance(data, bytes) or len(data) > _MAX_OUTPUT
-                or (argv[0] != sys.executable and ((data and not data.endswith(b"\n"))
-                    or re.search(rb"[^\x20-\x7e\n]", data)))):
+                or (data and not data.endswith(b"\n")) or re.search(rb"[^\x20-\x7e\n]", data)):
             raise ValueError("survey unavailable")
         return data.decode("ascii")
 
+    return read
+
+
+def _unit(read):
+    lines = read("systemctl", "show", "--all", "--property=LoadState,ActiveState,SubState,Job",
+                 "ollama.service").splitlines()
+    fields = dict(line.split("=", 1) for line in lines)
+    if len(lines) != 4 or fields.keys() != {"LoadState", "ActiveState", "SubState", "Job"}:
+        return "UNKNOWN"
+    loaded, active, sub, job = (fields[key] for key in ("LoadState", "ActiveState", "SubState", "Job"))
+    if not job and (active, sub) == ("inactive", "dead"):
+        return {"loaded": "INACTIVE", "not-found": "ABSENT"}.get(loaded, "UNKNOWN")
+    if loaded == "loaded":
+        if job or active in {"activating", "deactivating", "reloading"} or sub == "auto-restart":
+            return "PENDING"
+        if (active, sub) == ("active", "running"):
+            return "ACTIVE"
+    return "UNKNOWN"
+
+
+def _gpu_clear(read, client):
+    header, *clients = read("nvidia-smi", "--query-compute-apps=pid", "--format=csv,nounits").splitlines()
+    return (header == "pid" and len(clients) <= 128
+            and all(re.fullmatch("[1-9][0-9]{0,9}", pid) and client(pid) is True for pid in set(clients)))
+
+
+def observe_heavy(*, runner=None, client=_known_client):
+    """Admission always takes a new reading under Device exclusion."""
+    read = _reader(runner)
     try:
         states = _workloads(read(*_LOCAL_DOCKER, *_LIST))
         flags = (False, False, False)
         if states:
             flags = _classify(states, read(*_LOCAL_DOCKER, "inspect", "--type", "container",
                                            "--format", _HEAVY_FORMAT, *sorted(states)))
-        unit = read("systemctl", "show", "--property=LoadState,ActiveState,SubState", "ollama.service")
-        lines = unit.splitlines()
-        ollama = len(lines) == 3 and set(lines) == {"LoadState=loaded", "ActiveState=active", "SubState=running"}
-        if ollama:
-            if os.getenv("OLLAMA_BASE_URL", "http://localhost:11434") not in (
-                    "http://localhost:11434", "http://127.0.0.1:11434"):
-                return None
-            body = read(sys.executable, "-I", "-c", _LOADED)
-            payload = json.loads(body, object_pairs_hook=_unique_object)
-            if (not isinstance(payload, dict) or set(payload) != {"models"}
-                    or not isinstance(payload["models"], list)
-                    or any(not isinstance(model, dict) or not isinstance(model.get("name"), str)
-                           or not model["name"].strip() for model in payload["models"])):
-                return None
-        elif (len(lines) != 3 or set(lines) not in (
-                {"LoadState=loaded", "ActiveState=inactive", "SubState=dead"},
-                {"LoadState=not-found", "ActiveState=inactive", "SubState=dead"})):
+        if _unit(read) not in {"INACTIVE", "ABSENT"} or not _gpu_clear(read, client):
             return None
-        header, *clients = read("nvidia-smi", "--query-compute-apps=pid", "--format=csv,nounits").splitlines()
-        if header != "pid" or len(clients) > 128:
-            return None
-        for pid in set(clients):
-            if not re.fullmatch("[1-9][0-9]{0,9}", pid) or client(pid, ollama) is not True:
-                return None
         if _workloads(read(*_LOCAL_DOCKER, *_LIST)) != states:
             return None
         return flags
     except Exception:
         # Raw CLI output and exceptions may contain host or credential details.
         return None
+
+
+# The leading fields are exactly the admission inspection. JSON quoting
+# keeps label data from manufacturing another record. Missing and empty
+# Trial keys differ: an empty value encodes as two quotes, not an empty field.
+_STATE_FORMAT = _HEAVY_FORMAT + "|{{.Name}}" + "".join(
+    '|{{range $k, $v := .Config.Labels}}{{if eq $k "gepetto.' + key + '"}}{{json $v}}{{end}}{{end}}'
+    for key in ("profile_id", "profile_revision", "candidate_session_id", "candidate_bundle_id")
+)
+
+
+def _live_identity(read, identity, fields):
+    name, profile, revision, session, bundle = fields
+    if not name.startswith("/") or not profile:
+        raise ValueError("missing identity")
+    if revision and not re.fullmatch("[0-9a-f]{64}", json.loads(revision)):
+        raise ValueError("invalid revision")
+    trial = bool(session or bundle)
+    if trial:
+        session, bundle = json.loads(session), json.loads(bundle)
+        if not all(re.fullmatch("[0-9a-f]{64}", v) for v in (session, bundle)):
+            raise ValueError("partial Trial")
+    candidate = LiveHeavy(namespace="trial" if trial else "productive", container_name=name[1:],
+                          profile_id=json.loads(profile), instance_id=identity,
+                          session_id=session or None, bundle_id=bundle or None)
+
+    def inspect(argv, **kwargs):
+        # Keep the BL-143 proof on the fixed daemon and inside the same budget.
+        return subprocess.CompletedProcess(argv, 0, read(*_LOCAL_DOCKER, *argv[1:]), "")
+
+    observed = observe_container(candidate.container_name, runner=inspect)
+    if observed.presence != PresenceState.ALIVE or observed.instance_id != identity:
+        raise ValueError("incarnation changed")
+    return candidate
+
+
+def _records(read, states):
+    rows = {}
+    if not states:
+        return rows
+    text = read(*_LOCAL_DOCKER, "inspect", "--type", "container", "--format", _STATE_FORMAT, *sorted(states))
+    for row in text.splitlines():
+        identity = row.partition("|")[0]
+        if identity not in states or identity in rows:
+            raise ValueError("ambiguous workload")
+        rows[identity] = row.split("|")
+    return rows
+
+
+def _physical(read, states, rows, result):
+    complete = len(rows) == len(states)
+    conflict = pending = False
+    for identity, fields in rows.items():
+        try:
+            state = states[identity]
+            if state == "restarting" and fields[1:5] == ["restarting", "true", "false", "true"]:
+                # During restart backoff Docker may have no current PID.
+                # Keep the admission classifier strict and never infer a live ID.
+                pending = True
+            active, foreign, restart = _classify({identity: state}, "|".join(fields[:12]))
+            conflict |= foreign
+            pending |= restart
+            if len(fields) != 17 or fields[11].count("+") != sum(bool(v) for v in fields[13:]):
+                raise ValueError("unverified label set")
+            if not active or foreign or state == "restarting":
+                continue
+            result.live.append(_live_identity(read, identity, fields[12:]))
+        except Exception:
+            # Preserve other independently bound identities.
+            complete = False
+    result.live_complete = complete
+    return conflict, pending
+
+
+def observe_state(*, runner=None, client=_known_client):
+    """Bounded advisory evidence. Never return process output or a cached admission."""
+    result = RuntimeState()
+    read = _reader(runner)
+    try:
+        states = _workloads(read(*_LOCAL_DOCKER, *_LIST))
+        rows = _records(read, states)
+        conflict, pending = _physical(read, states, rows, result)
+    except Exception:
+        states = None
+    try:
+        result.ollama = _unit(read)
+        if states is None:
+            return result
+        quiet = result.ollama in {"INACTIVE", "ABSENT"}
+        vacant = (quiet and result.live_complete and not result.live and not conflict and not pending
+                  and _gpu_clear(read, client))
+        if vacant and rows != _records(read, states):
+            result.live_complete = False
+            return result
+        final = _workloads(read(*_LOCAL_DOCKER, *_LIST))
+        if states != final:
+            result.live = [item for item in result.live if final.get(item.instance_id) == states[item.instance_id]]
+            result.live_complete = False
+            return result
+        if result.ollama != _unit(read):
+            result.ollama = "UNKNOWN"
+        if conflict or len(result.live) + (result.ollama == "ACTIVE") > 1:
+            result.occupancy = "CONFLICT"
+        elif pending or result.ollama == "PENDING":
+            result.occupancy = "PENDING"
+        elif result.live_complete and result.ollama != "UNKNOWN":
+            if result.live:
+                result.occupancy = "TRIAL" if result.live[0].namespace == "trial" else "PRODUCTIVE"
+            elif result.ollama == "ACTIVE":
+                result.occupancy = "OLLAMA"
+            elif vacant:
+                result.occupancy = "FREE"
+    except Exception:
+        result.live_complete = False
+    return result
 
 
 def container_running(name, runner=subprocess.run, timeout=CONTAINER_STATUS_TIMEOUT_SEC):
@@ -739,12 +851,37 @@ class DockerInspector:
         return decoded
 
 
-def _local(*argv):
-    result = _survey_run([*_LOCAL_DOCKER, *argv], timeout=DEFAULT_DOCKER_TIMEOUT_SEC)
+def _local(*argv, timeout=DEFAULT_DOCKER_TIMEOUT_SEC, **options):
+    result = _survey_run([*_LOCAL_DOCKER, *argv], timeout=timeout, **options)
     if (type(result.returncode) is not int or result.returncode != 0
             or result.stderr != b"" or len(result.stdout) > _MAX_OUTPUT):
         raise PermissionError("local Docker evidence unavailable")
     return result.stdout.decode("ascii")
+
+
+def _trial_memory_facts():
+    facts = {}
+    with open("/proc/meminfo", encoding="ascii") as source:
+        for line in source:
+            key, _, value = line.partition(":")
+            if key in ("MemTotal", "MemAvailable"):
+                if key in facts or not re.fullmatch(r"\s*[0-9]+\s+kB\s*", value):
+                    raise ValueError("invalid Linux memory reading")
+                facts[key] = int(value.split()[0]) // 1024
+    if len(facts) != 2:
+        raise ValueError("missing Linux memory reading")
+    return dict(total_mib=facts["MemTotal"], available_mib=facts["MemAvailable"])
+
+
+def _trial_invocation(image, mode):
+    # Inspect the immutable local ID. The generated arguments replace CMD.
+    fmt = "{{json .Config.Entrypoint}}\n{{json .Config.Cmd}}"
+    entry, cmd = map(json.loads, _local("image", "inspect", "--format", fmt, image).splitlines())
+    if (cmd not in (None, []) or
+            not (mode == "image_entrypoint" and entry in (["vllm", "serve"], ["/usr/local/bin/vllm", "serve"])
+                 or mode == "explicit_serve" and entry in (None, []))):
+        raise PermissionError("incompatible Trial image invocation")
+    return entry, cmd
 
 
 def local_image(reference):
@@ -761,21 +898,22 @@ def local_image(reference):
     return image, tuple(digests.split())
 
 
-def named_container(name):
+def _container_names():
     output = _local("ps", "--all", "--no-trunc", "--format", "{{.ID}}|{{.Names}}")
-    found = []
+    names = {}
     if output and not output.endswith("\n"):
         raise ValueError("incomplete name survey")
     for line in output.splitlines():
         identity, actual = line.split("|")
-        if not re.fullmatch("[0-9a-f]{64}", identity) or not actual:
+        if (not re.fullmatch("[0-9a-f]{64}", identity) or not actual
+                or identity in names or actual in names.values() or len(names) >= _MAX_CONTAINERS):
             raise ValueError("invalid name survey")
-        if actual == name:
-            found.append(identity)
-    if not found:
-        return None
-    identity, = found
-    return identity
+        names[identity] = actual
+    return names
+
+
+def named_container(name):
+    return next((cid for cid, actual in _container_names().items() if actual == name), None)
 
 
 def removal_confirmed(identity, name):
@@ -785,30 +923,111 @@ def removal_confirmed(identity, name):
     return identity not in _workloads(states) and named_container(name) is None
 
 
-def verify_owned(identity, name, profile, *, exited_only=False):
+class OwnershipConflict(PermissionError):
+    """Positive evidence of a different target or owner."""
+
+
+def verify_owned(identity, name, profile, *, inactive_only=False, launched=None, trial=None, revision=None):
+    # Range over keys: even an empty Trial label is a namespace conflict.
     fmt = ('{{.Id}}|{{.Name}}|{{index .Config.Labels "gepetto.profile_id"}}|'
+           'productive{{range $k, $v := .Config.Labels}}{{if or (eq $k "gepetto.candidate_session_id") '
+           '(eq $k "gepetto.candidate_bundle_id")}}+{{end}}{{end}}|'
            '{{.HostConfig.RestartPolicy.Name}}|{{.State.Status}}|{{.State.Running}}|'
-           '{{.State.Paused}}|{{.State.Restarting}}')
+           '{{.State.Paused}}|{{.State.Restarting}}|{{.State.Pid}}|{{.State.Dead}}')
+    if trial is not None:
+        fmt += ('|{{json (index .Config.Labels "gepetto.candidate_session_id")}}'
+                '|{{json (index .Config.Labels "gepetto.candidate_bundle_id")}}')
+    if launched is not None:
+        fmt += '|{{.Image}}|{{index .Config.Labels "gepetto.profile_revision"}}'
+    elif revision is not None:
+        fmt += '|{{index .Config.Labels "gepetto.profile_revision"}}'
     result = _local("inspect", "--type", "container", "--format", fmt, identity)
-    prefix = f"{identity}|/{name}|{profile}|no|"
-    allowed = ("exited|false|false|false",)
-    if not exited_only:
-        allowed += ("running|true|false|false", "paused|true|true|false")
-    if result not in {prefix + status + "\n" for status in allowed}:
-        raise PermissionError("unproven container ownership")
+    if not result.endswith("\n") or result.count("\n") != 1:
+        raise ValueError("incomplete ownership evidence")
+    fields = result[:-1].split("|")
+    width = 11 + 2 * (trial is not None) + (2 if launched is not None else int(revision is not None))
+    if len(fields) != width or not re.fullmatch("[0-9a-f]{64}", fields[0]):
+        raise ValueError("invalid ownership evidence")
+    # The template adds one plus for each candidate key, regardless of its value.
+    marker = "productive" if trial is None else "productive++"
+    if fields[:5] != [identity, "/" + name, profile, marker, "no"]:
+        raise OwnershipConflict
+    if trial is not None and fields[11:13] != [json.dumps(value) for value in trial]:
+        raise OwnershipConflict
+    if revision is not None and fields[-1] != revision:
+        raise OwnershipConflict
+    state = fields[5]
+    if not _consistent(state, *fields[6:11]):
+        raise ValueError("inconsistent lifecycle")
+    if state == "restarting" or (inactive_only and state not in _INACTIVE):
+        raise OwnershipConflict
+    if launched is not None and (state != "running" or tuple(fields[-2:]) != launched):
+        raise ValueError("launch unverified")
+    return state
 
 
-def remove_exited(identity, name):
+def stop_trial(identity, profile, session, bundle, check):
+    # A successor may already hold the old name. Only the requested ID matters.
+    name = _container_names().get(identity)
+    if name is None:
+        return
+    if not re.fullmatch(r"(vllm|trt)_[A-Za-z0-9_.-]{1,250}", name):
+        raise OwnershipConflict
+
+    def verify():
+        state = verify_owned(identity, name, profile, trial=(session, bundle))
+        check()
+        names = _container_names()
+        # Docker accepts names as well as IDs. Refuse a competing ID-shaped name.
+        if names.get(identity) != name or identity in names.values():
+            raise OwnershipConflict
+        return state
+
+    if verify() not in _INACTIVE:
+        if _local("stop", identity, timeout=120, pass_fds=check.pass_fds) != identity + "\n":
+            raise ValueError("stop unverified")
+        if identity not in _container_names():
+            return
+        if verify() not in _INACTIVE:
+            raise ValueError("stop incomplete")
+    if (_local("rm", identity, pass_fds=check.pass_fds) != identity + "\n"
+            or identity in _container_names()):
+        raise ValueError("removal unverified")
+
+
+def inactive_trial(name, summary):
+    """Return only a reclaimable full ID, or None for a vacant name."""
+    identity = named_container(name)
+    if identity is not None:
+        if (not re.fullmatch(r"(vllm|trt)_[A-Za-z0-9_.-]{1,250}", name)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}", summary.display_name)):
+            raise OwnershipConflict
+        verify_owned(identity, name, summary.display_name, inactive_only=True,
+                     trial=(summary.session, summary.bundle), revision=summary.revision)
+        names = _container_names()
+        if names.get(identity) != name or identity in names.values():
+            raise OwnershipConflict
+    return identity
+
+
+def remove_inactive(identity, name, check):
+    check()
     # Non-forced removal also refuses if the container has become live.
-    if _local("rm", identity) != identity + "\n" or not removal_confirmed(identity, name):
+    if (_local("rm", identity, pass_fds=check.pass_fds) != identity + "\n"
+            or not removal_confirmed(identity, name)):
         raise PermissionError("name reuse refused")
 
 
 # A function scoped to one bash invocation. The generated start's cleanup is
-# inert: only an inspected exited ID may be removed, and Docker arbitrates
+# inert: only an inspected inactive ID may be removed, and Docker arbitrates
 # the name atomically. Never remove an intervening arrival. A fatal exit in
 # the main shell cannot be hidden by the generated '|| true' in either family.
+# Only detached Docker stdout may reach the Agent. Allocate a fresh fd so
+# neither inherited lock is clobbered. Script logs never enter this channel.
 _START = r"""
+exec {receipt}>&1 || exit 125
+exec >/dev/null
+readonly receipt
 docker() {
     case "$1" in
         rm) [[ $# == 3 && $2 == -f && $3 == "$wanted" ]] || exit 125 ;;
@@ -816,20 +1035,25 @@ docker() {
         run)
             shift
             [[ $1 == --name && $2 == "$wanted" ]] || exit 125
+            local detached=no
             local -a options=()
             while (( $# )); do
                 case "$1" in
-                    --detach|--ipc=host) options+=("$1"); shift ;;
-                    --name|--gpus|--network|--ulimit|--label|--env|--volume)
+                    --detach) detached=yes; options+=("$1"); shift ;;
+                    --ipc=host) options+=("$1"); shift ;;
+                    --label)
+                        [[ $# -ge 2 && $2 != gepetto.candidate_* ]] || exit 125
+                        options+=("$1" "$2"); shift 2 ;;
+                    --name|--gpus|--network|--ulimit|--env|--volume)
                         [[ $# -ge 2 ]] || exit 125
                         options+=("$1" "$2"); shift 2 ;;
                     *) break ;;
                 esac
             done
-            [[ $1 == "$reference" ]] || exit 125
+            [[ $detached == yes && $1 == "$reference" ]] || exit 125
             shift
             command docker --host unix:///var/run/docker.sock run --pull=never \
-                "${options[@]}" "$pinned" "$@" || exit $?
+                "${options[@]}" "${trial_labels[@]}" "$pinned" "$@" >&"$receipt" || exit $?
             ;;
         *) exit 125 ;;
     esac
@@ -850,7 +1074,7 @@ readonly -f docker
 """
 
 
-def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=None):
+def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=None, trial=None):
     import shlex
 
     bindings = {"wanted": name}
@@ -859,5 +1083,13 @@ def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=Non
     else:
         bindings.update(reference=reference, pinned=pinned)
     prefix = "".join(f"readonly {key}={shlex.quote(value)}\n" for key, value in bindings.items())
+    if owned is None:
+        labels = [] if trial is None else trial_labels(*trial)
+        prefix += f"readonly -a trial_labels=({shlex.join(labels)})\n"
     code = prefix + (_STOP if owned else _START) + 'source "$0" "$@"'
     return ["/bin/bash", "--noprofile", "--norc", "-c", code, str(path), *argv]
+
+
+def trial_labels(session, bundle):
+    return ["--label", f"gepetto.candidate_session_id={session}",
+            "--label", f"gepetto.candidate_bundle_id={bundle}"]

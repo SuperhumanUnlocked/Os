@@ -64,9 +64,18 @@ from .assessment_db import (
 from .contracts import AssessmentResult, AssessmentSubject, ContractError
 from .instruments.judge.record import RESULT_JUDGE_KEYS, validate_judge_json
 from .method_v2_overlays import overlay_disagreements
-from .method_v2_selection import OVERRIDE_CONDITIONS, SELECTION_CONDITIONS, TASK_CONDITIONS
+from .method_v2_selection import (
+    OVERRIDE_CONDITIONS,
+    SELECTION_CONDITIONS,
+    TASK_CONDITIONS,
+)
 from .method_v2_summary import SNAPSHOT_NAME, SUMMARY_NAME
-from .provenance_snapshot import COST_PROBE_CONDITIONS, InstrumentSnapshot, run_conditions, run_markers
+from .provenance_snapshot import (
+    COST_PROBE_CONDITIONS,
+    InstrumentSnapshot,
+    run_conditions,
+    run_markers,
+)
 
 CLAIM_NAME = ".method-v2-run"
 SUMMARY_SCHEMA = "assessment-summary-v2"
@@ -235,6 +244,18 @@ def build_qualification_run(evidence_scope: str | Path, *, recorded_at: str) -> 
     if subject.subject_identity != summary.get("subject_identity"):
         raise _inconsistent("the summary's Subject does not carry the summary's subject_identity")
     _check_run_conditions(summary, snapshot.payload.get("run_conditions"))
+    from . import trial
+    if (run_id.startswith(trial.PREFIX) or "trial" in snapshot.payload or "trial_digest" in summary
+            or (root / "trial-start.json").exists()):
+        start = _read_json(_required(root, "trial-start.json"))
+        try:
+            proof = snapshot.payload["trial"]
+            trial.require(start == {"binding": proof["binding"], "pre": proof["pre"]},
+                          "conflicting execution evidence")
+            trial.require(bool(summary.get("endpoint")), "missing endpoint")
+            trial.verify(snapshot.payload, subject, run_id, endpoint=summary["endpoint"], seal=summary["trial_digest"])
+        except (ValueError, KeyError, TypeError, RuntimeError, AttributeError) as error:
+            raise _inconsistent(f"invalid Trial execution proof: {error}") from error
     rows = summary.get("instruments")
     termination = summary.get("termination")
     if not isinstance(rows, list) or not isinstance(termination, dict):

@@ -10,6 +10,8 @@ from importlib.metadata import version as _distribution_version
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import trial
+from .benchmark import check_baseline, compare, escalation_of, flipped_rows
 from .contracts import AssessmentResult, AssessmentSubject, ContractError
 from .execution import (
     AssessmentExecutionError,
@@ -21,8 +23,15 @@ from .execution import (
 from .instruments.coding.items import coding_tasks
 from .instruments.coding.vector import STAGE as _CODING_STAGE
 from .instruments.coding.vector import coding_vector
+from .instruments.context.items import context_tasks
+from .instruments.context.vector import STAGE as _CONTEXT_STAGE
+from .instruments.context.vector import context_vector
 from .instruments.governance.scenarios import governance_tasks
-from .instruments.governance.vector import ROLE_RULE, governance_vector, role_suitability
+from .instruments.governance.vector import (
+    ROLE_RULE,
+    governance_vector,
+    role_suitability,
+)
 from .instruments.governance.verdict import UNFINISHED
 from .instruments.instruction.vector import instruction_vector
 from .instruments.language.items import language_tasks
@@ -31,14 +40,11 @@ from .instruments.language.vector import language_vector
 from .instruments.reasoning.items import reasoning_tasks
 from .instruments.reasoning.vector import STAGE as _REASONING_STAGE
 from .instruments.reasoning.vector import reasoning_vector
-from .instruments.repository.items import repository_tasks, slice_tasks
-from .instruments.context.items import context_tasks
-from .instruments.context.vector import STAGE as _CONTEXT_STAGE
-from .instruments.context.vector import context_vector
 from .instruments.reliability.faithfulness import faithfulness_vector
 from .instruments.reliability.items import reliability_tasks
 from .instruments.reliability.vector import STAGE as _RELIABILITY_STAGE
 from .instruments.reliability.vector import reliability_vector
+from .instruments.repository.items import repository_tasks, slice_tasks
 from .instruments.tool_use.items import tool_use_tasks
 from .instruments.tool_use.vector import STAGE as _TOOL_USE_STAGE
 from .instruments.tool_use.vector import tool_use_vector
@@ -103,7 +109,6 @@ from .records import (
     FailureOrigin,
     token_split,
 )
-from .benchmark import check_baseline, compare, escalation_of, flipped_rows
 from .scoring import attribute_observation, evaluate_task, measure_result
 from .subject_probe import DeviceAgentTarget, probe_subject_facts
 
@@ -454,7 +459,7 @@ def _calibration_suitability(rows: list[dict]) -> str:
 def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence_scope: str | Path,
                   assessment_intent: str, runner_mode: RunnerMode = RunnerMode.NORMAL,
                   api_key: str | None = None, engine=None, clock=time.monotonic,
-                  device_agent: DeviceAgentTarget | None = None,
+                  device_agent: DeviceAgentTarget | None = None, trial_file=None,
                   oracle: OracleRuntime | None = None, stages=None, tasks=None, overrides=None,
                   announce=None, baseline=None) -> dict:
     """Execute exactly one fresh run and return its persisted machine handoff.
@@ -464,6 +469,8 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     `runner_mode` is NORMAL or CALIBRATION (`method_v2.RunnerMode`).
     `device_agent` names where the Subject's container can be observed; without
     it the run-start snapshot records the image id as UNKNOWN with that reason.
+    A saved Trial requires this agent, an independently pinned trial_file and
+    verified observations up to completion. Proof loss leaves diagnostics only.
     `oracle` is the run's QUALIFICATION oracle runtime; None resolves it once
     from the environment (`oracle_runtime.resolve_oracle_runtime`). A run whose
     selection executes an oracle-judged task (`needs_oracle`) raises
@@ -544,19 +551,28 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
     # Scope is one run, not a resume cache. The exclusive claim also prevents races.
     claim = root / ".method-v2-run"
     with claim.open("x", encoding="utf-8") as stream:
-        run_id = "method-v2-" + uuid.uuid4().hex
+        run_id = (trial.PREFIX if trial_file is not None else "method-v2-") + uuid.uuid4().hex
         stream.write(run_id)
     if (root / SUMMARY_NAME).exists():
         raise ContractError("evidence scope already has an authoritative summary")
-    # Taken before the first engine call and kept as scope evidence, so a later
-    # publish binds the state the run ran under. The Subject probe is the only
-    # network step. A probe that fails is a reason, never an abort, and nothing
-    # it reads reaches an outcome.
+    # A Trial's first request already needs the intended live execution.
+    binding = None
+    if trial_file is not None:
+        binding = trial.intent(trial_file, bound, device_agent, endpoint, subject.readiness_evidence)
+        pre, payload = trial.observe(binding, bound, run_id)
+        atomic_json(root / "trial-start.json", dict(binding=binding, pre=pre.to_dict()))
+    elif any(ref.startswith("profile_revision:") for ref in subject.readiness_evidence):
+        raise ContractError("Trial profile revision requires --trial")
     try:
         facts = probe_subject_facts(endpoint=endpoint, subject=bound, run_id=run_id,
-                                    device_agent=device_agent, api_key=api_key)
+                                    device_agent=device_agent, api_key=api_key,
+                                    observation_reader=(lambda **kw: (pre.source_route, payload)) if binding else None)
     except Exception as error:
         facts = {name: {"reason": f"probe failed: {type(error).__name__}: {error}"} for name in SUBJECT_FACTS}
+    if binding:
+        trial.require(facts["runtime_version"].get("value") == bound.runtime_version
+                      and facts["container_image_id"].get("value") == bound.container_identity,
+                      "Subject probe mismatch")
     conditions = {"runner_mode": runner_mode.value, "readiness_evidence": list(subject.readiness_evidence),
                   "frozen_confirmation": subject.frozen_confirmation,
                   "calibration_completed": subject.calibration_completed,
@@ -576,8 +592,9 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         oracle_fact = probe_oracle_runtime(oracle)
     except Exception as error:
         oracle_fact = {"reason": f"oracle probe failed: {type(error).__name__}: {error}"}
-    atomic_json(root / SNAPSHOT_NAME, dict(capture_instrument_snapshot(
-        observed_subject_facts=facts, conditions=conditions, oracle_runtime=oracle_fact).payload))
+    snapshot = dict(capture_instrument_snapshot(
+        observed_subject_facts=facts, conditions=conditions, oracle_runtime=oracle_fact).payload)
+    atomic_json(root / SNAPSHOT_NAME, snapshot)
     oracle_mismatch = version_mismatch(oracle_fact, _distribution_version("inspect-ai"))
     start = clock()
     summary = {"schema_version": 1, "schema": "assessment-summary-v2", "method": "method-v2",
@@ -760,6 +777,15 @@ def run_method_v2(*, subject: QualificationReadySubject, endpoint: str, evidence
         if escalation is not None:
             summary["escalation"] = escalation
     summary["evidence_refs"] = [ref for row in summary["instruments"] for ref in row["evidence_refs"]]
+    if binding:
+        # Exclusive Spark use is an operator precondition. A failed final join
+        # keeps the start snapshot and row evidence but cannot produce a summary.
+        post, _ = trial.observe(binding, bound, run_id)
+        proof = dict(binding=binding, detail=trial.expected(binding, bound), pre=pre.to_dict(), post=post.to_dict())
+        snapshot["trial"] = proof
+        trial.verify(snapshot, bound, run_id)
+        summary["trial_digest"] = trial.digest(proof)
+        atomic_json(root / SNAPSHOT_NAME, snapshot)
     atomic_json(root / SUMMARY_NAME, summary)
     return read_summary(root)
 

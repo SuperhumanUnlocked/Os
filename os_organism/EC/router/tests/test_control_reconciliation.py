@@ -633,7 +633,7 @@ class TestActiveTaskLifecycle:
         m._control_state = ControlState.CONTROLLED
         gate_calls = []
 
-        async def refusing_gate(profile_id):
+        async def refusing_gate(profile_id, reference):
             gate_calls.append(profile_id)
             return {"ok": False, "reason": "stale"}
 

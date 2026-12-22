@@ -45,6 +45,7 @@ from .api import (
     set_profiles_runtime_manager,
     set_runtime_manager,
 )
+from .api.ollama import read_service_status
 from .api.routes import release_label
 from .config import RuntimesConfig, load_config
 from .config.runtimes_loader import load_from_registry
@@ -170,10 +171,17 @@ async def lifespan(app: FastAPI):
         runtimes_config, agent_url,
         registry_store=registry_store,
         lifecycle_store=lifecycle_store,
+        read_ollama=read_service_status,
     )
 
     # Store agent_url on app.state for Ollama lifecycle endpoints
     app.state.agent_url = agent_url
+    app.state.runtime_manager = _runtime_manager
+
+    from .api.profiles import trial_projection
+    from .core._trial import TrialControl
+
+    _runtime_manager.trial = TrialControl(_runtime_manager, trial_projection)
 
     set_runtime_manager(_runtime_manager)
     # The Profiles API needs the manager too: POST /api/profiles/deploy holds
@@ -218,7 +226,7 @@ async def lifespan(app: FastAPI):
         )
         # Settle scope-global control from those results: attach exactly one
         # verified-live runtime, or record why the scope stayed unresolved.
-        control_state = _runtime_manager.reconcile_control(reconcile_results)
+        control_state = await _runtime_manager.reconnect(reconcile_results)
         # Readiness is a separate axis and never gates the attach above. It is
         # asked only of a runtime we already know we control, and it is bounded
         # so a slow or dead endpoint costs startup seconds, not minutes.

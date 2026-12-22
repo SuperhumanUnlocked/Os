@@ -1,6 +1,6 @@
 """S2 Ollama lifecycle endpoints:
   - POST /api/ollama/start  -> persist desired='running' (S2-owned), then
-                               Agent2 /runtime/ollama/start
+                               Agent2 /runtime/v2/ollama/start
   - POST /api/ollama/stop   -> Agent2 /runtime/ollama/stop, then persist
                                desired='stopped' (S2-owned)
   - GET  /api/ollama/status  -> Agent2 /runtime/ollama/status (pure proxy)
@@ -47,6 +47,12 @@ def desired_store():
 def _mock_request(agent_url="http://192.168.50.151:8000"):
     req = MagicMock()
     req.app.state.agent_url = agent_url
+
+    async def exclusive(action, *, starting):
+        return await action()
+
+    req.app.state.runtime_manager.run_service_action = exclusive
+    req.app.state.runtime_manager.service_refusal = AsyncMock(return_value=None)
     return req
 
 
@@ -186,7 +192,7 @@ async def test_start_reports_success_only_when_agent_confirms(
     _assert_reply(expected, result, error, "started")
     desired_store.write_desired_state.assert_called_once_with("ollama", "running")
     client.post.assert_called_once_with(
-        "http://192.168.50.151:8000/runtime/ollama/start"
+        "http://192.168.50.151:8000/runtime/v2/ollama/start"
     )
     names = [c[0] for c in order.mock_calls if c[0] in ("persist", "agent_post")]
     assert names == ["persist", "agent_post"]
@@ -261,13 +267,14 @@ async def test_stop_persist_failure_returns_200_with_warning(desired_store):
     "agent_data",
     [
         {"active": True},
+        {"active": False, "status": "inactive"},
         {"active": True, "extras": "noise", "diagnostics": {"uptime": 42}},
     ],
-    ids=["ollama_status_strict_active", "ollama_status_extras_filtered"],
+    ids=["ollama_status_strict_active", "confirmed_inactive", "ollama_status_extras_filtered"],
 )
 @pytest.mark.asyncio
 async def test_ollama_status_strict_active(agent_data):
-    """GET /api/ollama/status -> DTO with active=True; Agent2 extras are
+    """GET /api/ollama/status -> DTO with verified status. Agent2 extras are
     dropped -- outbound is strict {active: bool}."""
     req = _mock_request()
     mock_resp = _mock_httpx_response(200, json_data=agent_data)
@@ -279,8 +286,8 @@ async def test_ollama_status_strict_active(agent_data):
         MockClient.return_value.__aenter__.return_value = mock_client
         result = await ollama_status(req)
 
-    assert result.active is True
-    assert result.model_dump() == {"active": True}
+    assert result.active is agent_data["active"]
+    assert result.model_dump() == {"active": agent_data["active"]}
     mock_client.get.assert_called_once_with(
         "http://192.168.50.151:8000/runtime/ollama/status"
     )
@@ -291,6 +298,8 @@ async def test_ollama_status_strict_active(agent_data):
     [
         {"foo": "bar"},
         {"active": "yes"},
+        {"active": False, "status": "activating"},
+        {"active": False},
         [],
     ],
 )

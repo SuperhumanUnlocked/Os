@@ -8,7 +8,7 @@
 // second answer to a question the Router already answers.
 //
 // The Router now publishes `can_start` / `can_stop` / `can_refresh` on
-// RuntimeStatusUiDTO. Those flags are the ONLY input here. No state name is
+// RuntimeStatusUiDTO. Those flags govern Heavy. Ollama has independent service status. No state name is
 // consulted, so a state the UI has never heard of — HeavyState.RUNNING was
 // exactly that — cannot silently read as "startable" again.
 //
@@ -61,20 +61,23 @@ export const RuntimeControlGating = {
     const h = heavy || {};
 
     // Fail closed on every unknown: an absent flag is not permission.
+    const service = opts.runtime === 'ollama';
     const can = {
-      start: h.canStart === true,
-      stop: h.canStop === true,
-      refresh: h.canRefresh === true,
+      start: (!opts.trial || opts.trialStart === true) && !opts.trialBusy
+        && h.canStart === true && (!opts.runtime || opts.ollamaActive === false),
+      stop: opts.trialBusy ? opts.trialStop === true : service ? opts.ollamaActive === true : h.canStop === true,
+      refresh: service || h.canRefresh === true,
     };
 
-    const refusedByDeploy = { start: deployRefused, stop: false, refresh: false };
+    const refusedByDeploy = { start: !opts.trial && deployRefused, stop: false, refresh: false };
 
     const decide = (name, label) => {
       const inFlight = !!(busy && busy.has(name));
       return {
         // Order matters only for readability — all of these are refusals, so
         // no combination of them can enable a control the backend refused.
-        disabled: !can[name] || stale || inFlight || refusedByDeploy[name],
+        disabled: !can[name] || stale || inFlight || refusedByDeploy[name]
+          || (service && busy?.size > 0),
         label: inFlight ? RCG_BUSY_LABEL : label,
       };
     };
@@ -133,7 +136,7 @@ export const RuntimeControlGating = {
       stop: decide('stop', 'Stop'),
       refresh: decide('refresh', 'Refresh'),
       redeploy: {
-        disabled: stale || anyInFlight || bundleRefused,
+        disabled: Boolean(opts.trial || opts.trialBusy) || stale || anyInFlight || bundleRefused,
         label: redeployBusy ? RCG_BUSY_LABEL : 'Redeploy client bundle',
       },
     };
@@ -154,6 +157,11 @@ export const RuntimeControlGating = {
     // Named before the control state, because when it applies it is the reason
     // Start is refused and the scope has nothing to do with it. Stop and
     // Refresh stay available, and the sentence says so.
+    if (opts.trialBusy) return 'Trial control is bound to the observed instance or pending start.';
+    if (opts.trial) return opts.trialStart ? 'Start this assigned Trial.' : 'Refresh and select the current assignment.';
+    if (opts.runtime && opts.ollamaActive == null) return 'Ollama status unknown. Refresh before starting.';
+    if (opts.ollamaActive === true) return 'Ollama is active. Stop it before starting another runtime.';
+    if (opts.runtime === 'ollama' && heavy?.canStart !== true) return 'The Heavy slot is busy or unverified.';
     if (opts.deployRefused === true) {
       return 'This profile is not confirmed on its device, so Start is refused. '
         + 'Stop and Refresh stay available.';
