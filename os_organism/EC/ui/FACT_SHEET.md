@@ -45,7 +45,7 @@ Paths relative to `os_organism/EC/ui/` except repository paths starting with `os
 | Runtime view | `js/views/runtime/runtime-view.js` `createRuntimeView` | runtimeStore, heavyClient, accessClient, runtimeClient, controlGating, loadSpecs, navigate, config, platform |
 | Epoptis Observer view | `js/views/guards/guards-view.js` `createGuardsView` | observerClient (built by `entry.js` over `host.location` / `host.fetch`), accessClient, platform |
 | Home view | `js/views/home/home-view.js` `createHomeView` | navigate, config |
-| Chat session | `js/views/chat/chat-session.js` | m2Client, storage, slotId, makeCid, canSend |
+| Chat session | `js/views/chat/chat-session.js` | m2Client, heavyClient, currentTrial, storage, slotId, makeCid, canSend |
 | Status summary | `js/app/status-summary.js` `createStatusSummary` | runtimeStore, accessClient, platform, config |
 | Navigation | `js/app/navigation.js` | storage, initialId |
 
@@ -163,7 +163,7 @@ Only confirmed availability from the running Access service clears the warning. 
 | Client slots | `_loadClientSlots` requires bound, visible, `internal_` IDs. Distinguish unavailable from empty. `_stabilizeSlotSelection` preserves slot ID. `_refreshClients` fences activation and sequence, adds no timer. |
 | Selection | Repaint cached detail only. Never write preferences or trigger commands by switching clients. Maintain profiles, overrides, deploy and readiness for every eligible slot. `_updateProfileDropdowns` guards rebuilds by signature. Empty listing stays disabled through button repaint. |
 | Client heading | Plain heading. Only advanced settings fold. The former client closure preference is ignored and preserved. |
-| Assessment | On activation and explicit listing refresh, group projected candidates by Device under each Heavy runtime. Selection is transient and revision-bound. Missing or changed rows never fall back to a productive namesake. Refresh clients, select the currently assigned row and press Start. The Trial panel shows physical identity separately from assignment. Cancel acts on the pending operation. At READY use Send to Trial, refresh or stop the displayed instance. Recheck the assignment before a restart and reselect after a session change. No Trial preferences, productive preview, assignment, deployment or adoption. |
+| Assessment | On activation and explicit listing refresh, group projected candidates by Device under each Heavy runtime. Selection is transient and revision-bound. Missing or changed rows never fall back to a productive namesake. Refresh clients, select the currently assigned row and press Start. The Trial panel shows physical identity separately from assignment. Cancel acts on the pending operation. Pending verification shows the selected assignment. At READY open standard Chat, refresh or stop the displayed instance. Recheck the assignment before a restart and reselect after a session change. No Trial preferences, productive preview, assignment, deployment or adoption. |
 | Ollama | Refresh requests the service status. Confirmed active enables its own Stop. Start requires confirmed inactive and Heavy admission. Unknown service state refuses Start while preserving Heavy Stop. |
 | Heavy controls | Require explicit `can_start`, `can_stop`, `can_refresh` for respective controls. Stale/busy gates can only restrict. `_isDeployRefused` additionally blocks Start only for a present, non-null state other than `DEPLOYED`. No deploy veto for Ollama or older DTOs without state. |
 | Deploy evidence | `DEPLOY_REASON_ACTIONS` keys next action and bundle class on reason code. `CONTROL_READINESS_TEXT` keys on control/readiness pair. Show unknown codes raw. Keep status text selectable including the separator. `activeProfileLabel` / `activeProfileTitle` omit absent name or runtime release. |
@@ -211,9 +211,13 @@ Only confirmed availability from the running Access service clears the warning. 
 
 **Ownership.** App-scoped `js/views/chat/chat-session.js` owns history, pending state and reconciliation for `CHAT_SLOT_ID = internal_2`. Navigation, New Chat and disposal never cancel execution. New Chat clears history but leaves an in-flight recovery key. Re-entry reads state without replay.
 
+**Trial delivery.** The store resolves a controlled, profile-free RUNNING instance with READY readiness through the private Trial read. It retains the verified target only for that attachment. The usual header and Response length control share the same ChatSession and bounded conversation across runtime changes. A Trial send binds the model, Device, client, profile, session, bundle and full instance through the reply. Only the in-memory send stays pending. Trial never writes a productive recovery key or calls M². A reload preserves stored text but cannot recover a Trial reply. Profile default retains the Trial cap of 512. The launcher owns no conversation.
+
+**Productive delivery.** M² retains only the safe error code for recovery. Chat renders a local label once per failed send, including recovered timeouts, without upstream bodies. Failed user turns stay in context until New Chat or ordinary truncation.
+
 | Phase | Contract |
 |---|---|
-| Admission | `beginSend` requires nonblank text, no stored pending send, `isChatReady` and a model. A present Heavy state outside STOPPED/OFF/UNKNOWN must be READY. Otherwise require active Ollama (`factories.js`). |
+| Admission | `beginSend` requires nonblank text, no stored pending send, `isChatReady` and a model. For productive Chat a present Heavy state outside STOPPED/OFF/UNKNOWN must be READY. Otherwise require active Ollama (`factories.js`). |
 | Correlation | `entry.js` injects `makeCid` → `M2Client._generateCorrelationId` (canonical lowercase UUIDv4). Reject absent or already executed IDs. Save the slot key before POST (§3, best effort). Pass the same body `correlation_id` and `client_slot`. Only M² chooses the route. |
 | Send | One execute per ID in the session. Failed request retains pending state because M² may still capture a result. Never retry POST for recovery. |
 | Resume | `chat-view.js` resumes on activation and every 2 s while active, pending and outside sending. `resumePending` shares one GET `/ui/execute/result/{correlation_id}?client_slot=…` via `getExecuteResult`. Pending → wait. First failed read → retry GET. Second consecutive failure → unknown. |
@@ -223,7 +227,7 @@ Only confirmed availability from the running Access service clears the warning. 
 - **Response length** select (`MAX_TOKEN_OPTIONS`, label "Response length"): **"Profile default" sends
   no `max_tokens`** (the model profile's qualified length applies); 2k / 4k / 8k / 16k send
   `max_tokens` 2048 / 4096 / 8192 / 16384 (`M2Client.execute`: `max_tokens` only when set).
-- **History sent with `/execute`**: `{role, content}` only, at most the last 50 messages, then reduced
+- **History sent with `/execute` or private Trial Chat**: `{role, content}` only, at most the last 50 messages, then reduced
   toward 100 000 characters while more than one message remains. The session is the one truncation
   owner; the view renders what it holds.
 

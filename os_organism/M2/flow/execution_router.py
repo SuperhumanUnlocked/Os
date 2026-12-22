@@ -334,9 +334,11 @@ async def forward_to_s2(
             return resp.json()
         else:
             return {
-                "error": "s2_error",
+                # Capture retains the code alone. Keep the S2 timeout visible
+                # while preserving the gateway status for an upstream non-200.
+                "error": "s2_timeout" if resp.status_code == 504 else "s2_error",
                 "error_category": "upstream_error",
-                "detail": f"S2 returned HTTP {resp.status_code}: {resp.text[:500]}",
+                "detail": f"S2 returned HTTP {resp.status_code}",
             }
     except httpx2.TimeoutException:
         return {
@@ -344,11 +346,11 @@ async def forward_to_s2(
             "error_category": "timeout",
             "detail": f"S2 /api/heavy/chat timed out after {S2_FORWARD_TIMEOUT}s",
         }
-    except Exception as e:
+    except Exception:
         return {
             "error": "s2_unreachable",
             "error_category": "unreachable",
-            "detail": str(e)[:500],
+            "detail": "Chat service unreachable",
         }
 
 
@@ -391,9 +393,11 @@ async def forward_to_s2_ollama(
             return resp.json()
         else:
             return {
-                "error": "s2_ollama_error",
+                # Capture retains the code alone. Keep the S2 timeout visible
+                # while preserving the gateway status for an upstream non-200.
+                "error": "s2_ollama_timeout" if resp.status_code == 504 else "s2_ollama_error",
                 "error_category": "upstream_error",
-                "detail": f"S2 Ollama returned HTTP {resp.status_code}: {resp.text[:500]}",
+                "detail": f"S2 Ollama returned HTTP {resp.status_code}",
             }
     except httpx2.TimeoutException:
         return {
@@ -401,9 +405,9 @@ async def forward_to_s2_ollama(
             "error_category": "timeout",
             "detail": f"S2 Ollama /api/ollama/chat timed out after {S2_FORWARD_TIMEOUT}s",
         }
-    except Exception as e:
+    except Exception:
         return {
             "error": "s2_ollama_unreachable",
             "error_category": "unreachable",
-            "detail": str(e)[:500],
+            "detail": "Chat service unreachable",
         }

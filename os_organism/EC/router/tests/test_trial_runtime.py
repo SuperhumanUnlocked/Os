@@ -1,5 +1,6 @@
 """In-process Launcher API -> RuntimeManager -> installed generation -> fake daemon."""
 
+import asyncio
 import hashlib
 import json
 import time
@@ -123,7 +124,7 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
     monkeypatch.setattr(resolver._trial_runner, "subprocess", SimpleNamespace(run=dispatch))
     monkeypatch.setattr(reconcile, "load_bindings_or_empty",
                         lambda: {"fixture": SimpleNamespace(host="spark.invalid", **target)})
-    posts, messages = [], []
+    posts, messages, payloads = [], [], []
     fault = None
 
     async def get(url, path, **kwargs):
@@ -140,6 +141,9 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
         response = agent.post(path, json=body)
         response.raise_for_status()
         if path.endswith("/start"):
+            pending = await manager.trial.status()
+            assert pending["assignment_detail"].candidate_session_id == body["candidate_session_id"]
+            assert pending["pending"] and not pending["ready"]
             if fault == "cancel":
                 await heavy.trial_cancel(manager.trial.pending)
             if fault == "lost":
@@ -151,6 +155,7 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
 
         def __init__(self, host, port, timeout):
             assert (host, port) == ("spark.invalid", 8199)
+            self.sock = MagicMock()
 
         def connect(self):
             if fault == "replacement":
@@ -160,7 +165,8 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
             assert self.auto_open is False
             messages.append(path)
             if method == "POST":
-                assert json.loads(args[0])["model"] == model
+                payloads.append(json.loads(args[0]))
+                assert payloads[-1]["model"] == model
                 self.data = dict(choices=[dict(message=dict(content="Hello"))])
             else:
                 self.data = dict(data=[dict(id=model)])
@@ -221,6 +227,10 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
         assert state["ready"], (state, posts, calls)
         instance = state["live"]
         assert instance["expected_instance_id"] == CID
+        turn = dict(role="user", content="Test")
+        chat = dict(instance=instance, model=model, messages=[dict(role="user", content="failed"), turn],
+                    max_tokens=4096)
+        assert status()["model"] == model
         assert posts[0]["candidate_session_id"] == current["session"] == instance["candidate_session_id"]
         assert messages == ["/v1/models", "/v1/chat/completions"]
         if reuse:
@@ -287,7 +297,7 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
             assert [c[3:] for c in calls if c[3] in ("stop", "rm")] == [["rm", CID]] * removals
             assert daemon["removed"][-1][1] < daemon["surveys"]
             assert ui.post(PATH+"/stop", json=instance).status_code == 409
-            assert ui.post(PATH+"/chat", json=dict(instance=instance, prompt="old")).status_code == 409
+            assert ui.post(PATH+"/chat", json=chat).status_code == 409
             old = control.Instance(**instance)
             assert agent.post("/runtime/v2/heavy/stop", json=old.stop()).json() == {
                 "outcome": "OFF", "instance_id": CID}
@@ -295,8 +305,16 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
             return
         manager.trial.ready = None
         assert ui.post("/api/heavy/refresh").is_success and status()["ready"]
-        chat = dict(instance=instance, prompt="Test")
-        assert ui.post(PATH+"/chat", json=chat).json() == dict(instance=instance, content="Hello")
+        assert len(posts) == 1
+        for damage in (dict(messages=[turn]*51), dict(messages=[dict(role="system", content="x")]),
+                       dict(max_tokens=16385), dict(messages=[dict(role="assistant", content="a"*99999), turn])):
+            assert ui.post(PATH+"/chat", json=chat | damage).status_code == 422
+        for key in instance:
+            changed = instance | {key: "f"*64}
+            assert ui.post(PATH+"/chat", json=chat | dict(instance=changed)).status_code == 409
+        assert ui.post(PATH+"/chat", json=chat | dict(model="substitute")).status_code == 409
+        assert ui.post(PATH+"/chat", json=chat).json() == dict(instance=instance, model=model, content="Hello")
+        assert payloads[-1] == dict(model=model, messages=chat["messages"], max_tokens=4096, temperature=0)
         fault = "replacement"
         count = len(messages)
         assert ui.post(PATH+"/chat", json=chat).status_code == 409
@@ -317,3 +335,147 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
         assert ui.post(PATH+"/stop", json=instance).json()["outcome"] == "OFF"
         assert not manager.can_start()
         assert not daemon["cid"] and len(posts) == 6
+
+
+@pytest.fixture
+def trial_control():
+    health = SimpleNamespace(timeout_sec=60, backoff_sec=[5, 10])
+    manager = SimpleNamespace(_agent_url=URL, _host_exiting=False,
+                              config=SimpleNamespace(runtimes=SimpleNamespace(heavy=SimpleNamespace(
+                                  health_defaults=health))))
+    return control.TrialControl(manager, lambda: [])
+
+
+@pytest.mark.parametrize("outcome", ["late", "deadline", "warmup", "cancel", "shutdown", "mismatch", "refresh"])
+async def test_trial_probe_budget(monkeypatch, outcome, trial_control):
+    manager = trial_control.manager
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    elapsed = 0
+    calls = []
+    entered = asyncio.Event()
+
+    async def advance(delay):
+        nonlocal elapsed
+        assert delay > 0
+        elapsed += delay
+        if elapsed > 1199:
+            await asyncio.Event().wait()
+
+    async def exchange(instance, *, deadline, warmup=False, expected=None):
+        calls.append((elapsed, warmup))
+        if outcome in ("cancel", "shutdown"):
+            entered.set()
+            await asyncio.Event().wait()
+        if outcome == "mismatch":
+            raise control.v2.Refusal("sensitive")
+        if outcome == "warmup" and warmup:
+            raise TimeoutError("sensitive")
+        if outcome in ("deadline", "refresh") or (outcome == "late" and elapsed < 921):
+            raise ConnectionRefusedError
+        return {"model": "verified"}
+
+    monkeypatch.setattr(trial_control, "exchange", exchange)
+    monkeypatch.setattr(loop, "time", lambda: clock() + elapsed)
+    monkeypatch.setattr(control.asyncio, "sleep", advance)
+    operation = asyncio.create_task(trial_control.probe(CID, starting=outcome != "refresh"))
+    if outcome in ("cancel", "shutdown"):
+        await entered.wait()
+        trial_control.cancelled = outcome == "cancel"
+        manager._host_exiting = outcome == "shutdown"
+        trial_control.cancel_signal.set()
+        await operation
+        assert not trial_control.ready and len(calls) == 1
+    elif outcome == "late":
+        await operation
+        assert trial_control.ready == CID and 921 <= elapsed < 1200
+        assert calls[-2:] == [(elapsed, False), (elapsed, True)]
+    else:
+        expected = {"deadline": "deadline", "warmup": "warmup failed", "mismatch": "binding",
+                    "refresh": "probe exhausted"}[outcome]
+        with pytest.raises(control.ProbeFailure, match=expected) as error:
+            await operation
+        assert not trial_control.ready and "sensitive" not in str(error.value)
+        if outcome == "deadline":
+            assert 1199 < elapsed <= 1200
+        else:
+            assert len(calls) == (2 if outcome == "warmup" else 1)
+
+
+@pytest.mark.parametrize("fault", ["recover", "replacement", "refresh", "write", "after_post", "invalid", "denied"])
+async def test_trial_warmup_dispatch_boundary(monkeypatch, trial_control, fault):
+    # Exercise real exchange, including the verification on the connected socket.
+    requests, waits = [], []
+    detail = dict(model="verified", port=8199)
+    connected = False
+
+    async def backoff(delay):
+        assert delay > 0 and len(waits) < 4
+        waits.append(delay)
+
+    async def verify(instance):
+        assert instance == CID
+        if fault == "denied":
+            raise control.httpx2.HTTPStatusError("private", request=MagicMock(),
+                                                 response=SimpleNamespace(status_code=403)) from OSError()
+        if fault == "invalid":
+            raise ValueError("invalid format") from OSError()
+        if fault == "recover" and not requests:
+            if not waits:
+                raise control.httpx2.ConnectError("private") from RuntimeError("lower transport")
+            if len(waits) == 1:
+                raise control.v2.Refusal("evidence") from control.httpx2.ReadTimeout("private")
+        if fault == "after_post" and "POST" in requests:
+            raise control.httpx2.ReadTimeout("private")
+        if fault in ("recover", "replacement", "refresh") and requests == ["GET"]:
+            if connected and len(waits) == (2 if fault == "recover" else 0):
+                raise control.httpx2.ConnectError("private") from RuntimeError("lower transport")
+            if fault == "replacement" and waits:
+                return detail | {"port": 8200}
+        return detail
+
+    class Connection:
+        status = 200
+
+        def __init__(self, host, port, timeout):
+            self.sock = MagicMock()
+
+        def connect(self):
+            nonlocal connected
+            connected = True
+
+        def request(self, method, *args):
+            requests.append(method)
+            if method == "POST" and fault == "write":
+                raise ConnectionResetError("possibly sent")
+
+        def getresponse(self):
+            return self
+
+        def read(self, size):
+            if requests[-1] == "GET":
+                return b'{"data":[{"id":"verified"}]}'
+            return b'{"choices":[{"message":{"content":"ok"}}]}'
+
+        def close(self):
+            nonlocal connected
+            connected = False
+
+    monkeypatch.setattr(trial_control, "verify", verify)
+    monkeypatch.setattr(control.http.client, "HTTPConnection", Connection)
+    monkeypatch.setattr(control.asyncio, "sleep", backoff)
+    probe = trial_control.probe(CID, starting=fault != "refresh")
+    if fault == "recover":
+        await probe
+        assert trial_control.ready == CID
+        assert requests == ["GET", "GET", "POST"] and waits == [5, 10, 10]
+    else:
+        warmup = fault in ("write", "after_post", "refresh")
+        with pytest.raises(control.ProbeFailure, match="warmup failed" if warmup else "binding"):
+            await probe
+        assert trial_control.ready is None
+        assert waits == ([5] if fault == "replacement" else [])
+        if fault in ("invalid", "denied"):
+            assert not requests
+        else:
+            assert requests == (["GET", "POST"] if fault in ("write", "after_post") else ["GET"])

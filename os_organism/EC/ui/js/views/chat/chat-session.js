@@ -19,7 +19,7 @@
 // in memory only, as an arrival the view renders once and acknowledges. A
 // reload has no arrivals and renders the stored text, exactly as today.
 
-import { toChatEntries } from './chat-result.js';
+import { chatFailure, toChatEntries } from './chat-result.js';
 
 export const CHAT_STORAGE_KEY = 'gepetto.chat.unified';
 export const CHAT_PENDING_KEY = 'gepetto.chat.pending';
@@ -38,6 +38,8 @@ export const CHAT_ARRIVALS_LIMIT = 20;
  * @param {{execute: Function, getExecuteResult: Function}} options.m2Client
  *   M2Client port: execute(message, modelId, {runtime, maxTokens, messages,
  *   correlationId, clientSlot}) and getExecuteResult(correlationId, clientSlot)
+ * @param {object} [options.heavyClient] private Trial transport
+ * @param {Function} [options.currentTrial] verified target for this readiness episode
  * @param {{getItem: Function, setItem: Function, removeItem: Function}} options.storage
  * @param {string} options.slotId          bound client slot (result-store key half)
  * @param {() => string} options.makeCid   mints the body correlation id
@@ -47,7 +49,7 @@ export const CHAT_ARRIVALS_LIMIT = 20;
  * @returns {{
  *   getSnapshot(): object,
  *   subscribe(listener: (snapshot: object) => void): () => void,
- *   beginSend(command: {message: string, modelId: string, runtime: string, maxTokens?: number}): Promise<string>,
+ *   beginSend(command: {message: string, modelId: string, runtime: string, maxTokens?: number, trial?: object}): Promise<string>,
  *   reconcileResult(input: {correlationId: string, result: object, kind?: string,
  *                           rehydrated?: boolean, createdAt?: number}): string,
  *   resumePending(): Promise<string>,
@@ -64,11 +66,14 @@ export const CHAT_ARRIVALS_LIMIT = 20;
  *   is the consumer's own bookkeeping, called from inside its listener).
  */
 export function createChatSession({
-  m2Client, storage, slotId, makeCid,
+  m2Client, storage, slotId, makeCid, heavyClient, currentTrial = () => null,
   canSend = () => true, toEntries = toChatEntries, now = () => Date.now(),
 }) {
   const listeners = new Set();
   const executedCids = new Set();
+  // Trial has no M2 capture row. Keep its in-flight key in memory only.
+  let trialPending = null;
+  let diagnosed = null;
   let messages = _loadMessages();
   let status = _readPending() ? 'awaiting' : 'idle';
   let reason = null;
@@ -134,6 +139,7 @@ export function createChatSession({
   }
 
   function _readPending() {
+    if (trialPending) return trialPending;
     const entry = _readPendingMap()[slotId];
     return entry && entry.correlation_id ? entry : null;
   }
@@ -147,6 +153,10 @@ export function createChatSession({
   // Clears this slot's entry only when it still names one of `cids`, so a
   // stale settle can never drop a newer send's recovery key.
   function _clearPending(...cids) {
+    if (trialPending && cids.includes(trialPending.correlation_id)) {
+      trialPending = null;
+      return;
+    }
     const map = _readPendingMap();
     const entry = map[slotId];
     if (!entry || !cids.includes(entry.correlation_id)) return;
@@ -210,26 +220,43 @@ export function createChatSession({
     return Promise.resolve('blocked');
   }
 
+  async function sendTrial(target, maxTokens) {
+    const { instance, model } = target;
+    if (currentTrial() !== target) throw new Error('Trial changed');
+    const answer = await heavyClient.trial('chat', {
+      instance, model, messages: _history(), max_tokens: maxTokens ?? null,
+    });
+    if (currentTrial() !== target || answer?.model !== model || typeof answer.content !== 'string'
+        || !Object.keys(instance).every(k => answer.instance?.[k] === instance[k])) {
+      throw new Error('Unverified Trial reply');
+    }
+    return { model, content: answer.content };
+  }
+
   function beginSend(command) {
     const text = command && typeof command.message === 'string' ? command.message.trim() : '';
     if (!text) return _block('empty');
     if (_readPending()) return _block('pending');
-    if (!canSend()) return _block('not_ready');
+    const trial = command.trial || null;
+    if (!canSend() || (currentTrial() || null) !== trial) return _block('not_ready');
+    if (trial && (trial.instance.client_id !== slotId || command.modelId !== trial.model
+        || trial.runtime !== command.runtime || !heavyClient?.trial)) return _block('not_ready');
     if (!command.modelId) return _block('no_model');
     const correlationId = makeCid();
     if (!correlationId || executedCids.has(correlationId)) return _block('duplicate_cid');
 
     messages.push({ role: 'user', content: String(text) });
     _saveMessages();
-    // Recovery key BEFORE the request: a reload mid-flight rehydrates it.
-    _setPending(correlationId, now());
+    // Only productive requests have a durable result to recover.
+    if (trial) trialPending = { correlation_id: correlationId, ts: now() };
+    else _setPending(correlationId, now());
     executedCids.add(correlationId);
     _set('sending');
     _emit();
 
     let request;
     try {
-      request = m2Client.execute(text, command.modelId, {
+      request = trial ? sendTrial(trial, command.maxTokens) : m2Client.execute(text, command.modelId, {
         runtime: command.runtime,
         maxTokens: command.maxTokens,
         messages: _history(),
@@ -242,12 +269,14 @@ export function createChatSession({
     return Promise.resolve(request).then(
       (result) => reconcileResult({ correlationId, result }),
       (e) => {
-        // The server may still be capturing the result: keep the pending
-        // entry so resumePending() can recover it.
-        _notice(e && e.status === 503
-          ? '⚠️ M2 service unavailable. Check that services are running.'
-          : `❌ Error: ${e && e.message}`);
-        _set('retry_recoverable', null, { message: e && e.message, status: e && e.status });
+        if (trial) return reconcileResult({ correlationId, result: { error: 'trial_unverified' } });
+        // M2 may still capture a late answer. Do not print its failure twice.
+        const text = chatFailure(e?.code, e?.status);
+        _notice(text);
+        diagnosed = correlationId;
+        _set('retry_recoverable', null, {
+          message: e?.status === 503 ? 'M2 service unavailable' : text, status: e?.status,
+        });
         _emit();
         return 'retry_recoverable';
       },
@@ -280,9 +309,10 @@ export function createChatSession({
         messages.push(_sanitize(entry.message));
         persisted = true;
       } else if (entry.type === 'system') {
-        _notice(entry.text);
+        if (!r.error || diagnosed !== correlationId) _notice(entry.text);
       }
     });
+    if (diagnosed === correlationId) diagnosed = null;
     if (persisted) _saveMessages();
     _arrive(key || correlationId, r, entries, rehydrated ? 'recovered' : 'live',
       typeof createdAt === 'number' && Number.isFinite(createdAt) ? createdAt : now());
@@ -305,13 +335,15 @@ export function createChatSession({
     const pending = _readPending();
     if (pending) _clearPending(pending.correlation_id);
     resumeFailures = 0;
-    _notice(text);
+    if (diagnosed !== pending?.correlation_id) _notice(text);
+    diagnosed = null;
     _set('unknown', resolution);
     _emit();
     return resolution;
   }
 
   async function _resume() {
+    if (trialPending) return 'pending';
     const pending = _readPending();
     if (!pending) return 'none';
     const cid = pending.correlation_id;
@@ -357,6 +389,7 @@ export function createChatSession({
   }
 
   function clearChat() {
+    diagnosed = null;
     // New Chat empties history only; an in-flight send keeps its pending entry
     // and its late result still attaches.
     messages = [];

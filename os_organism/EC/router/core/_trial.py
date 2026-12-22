@@ -4,9 +4,13 @@ import asyncio
 import http.client
 import json
 import secrets
+import socket
+from http.client import IncompleteRead
+from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+import httpx2
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..config.runtimes_schema import ControlState, HeavyState
 from . import _runtime_v2 as v2
@@ -46,10 +50,49 @@ class Selection(Target):
                                               self.profile_revision)
 
 
+class Turn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=100000)
+
+
 class Message(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     instance: Instance
-    prompt: str = Field(min_length=1, max_length=32768)
+    model: str = Field(min_length=1)
+    messages: list[Turn] = Field(min_length=1, max_length=50)
+    max_tokens: int | None = Field(default=None, ge=1, le=16384)
+
+    @model_validator(mode="after")
+    def check_history(self):
+        last = self.messages[-1]
+        if (last.role != "user" or not last.content.strip() or len(last.content) > 32768
+                or sum(len(turn.content) for turn in self.messages) > 100000):
+            raise ValueError("Invalid Trial conversation")
+        return self
+
+
+class ProbeFailure(v2.Refusal):
+    """Fixed operator text only. Never include an upstream body."""
+
+
+class _WarmupNotSent(Exception):
+    """Transient setup failure before the request was handed to a thread."""
+
+
+COLD_SECONDS = 1200
+_RETRY_STATUS = (408, 429, 500, 502, 503, 504)
+
+
+def _transient(error):
+    # Only unwrap the v2 evidence reader. A direct httpx2 exception already
+    # carries the transport classification, even when chained from httpcore2.
+    if isinstance(error, v2.Refusal):
+        error = error.__cause__
+    if isinstance(error, httpx2.HTTPStatusError):
+        return error.response.status_code in _RETRY_STATUS
+    return isinstance(error, (OSError, IncompleteRead, httpx2.TimeoutException, httpx2.NetworkError,
+                              httpx2.RemoteProtocolError))
 
 
 def _request(connection, payload):
@@ -63,8 +106,10 @@ def _request(connection, payload):
                            {"Content-Type": "application/json"})
     response = connection.getresponse()
     raw = response.read(1048577)
-    if response.status != 200 or len(raw) > 1048576:
+    if response.status in _RETRY_STATUS:
         raise OSError("Trial endpoint unavailable")
+    if response.status != 200 or len(raw) > 1048576:
+        raise v2.Refusal("Trial response refused")
     return json.loads(raw)
 
 
@@ -78,6 +123,8 @@ class TrialControl:
         self.cancelled = False
         self.problem = None
         self.task = None
+        self.cancel_signal = asyncio.Event()
+        self.verified = None
 
     async def observe(self):
         if self.url != self.manager.config.runtime_target.agent.endpoint:
@@ -121,9 +168,13 @@ class TrialControl:
             raise v2.Refusal("Trial assignment no longer matches execution")
         return detail
 
+    def pending_status(self):
+        return dict(pending=self.pending, client_id=self.selection.client_id, ready=False,
+                    assignment="ASSIGNED", assignment_detail=self.selection)
+
     async def status(self):
         if self.pending:
-            return dict(pending=self.pending, client_id=self.pending_client, ready=False)
+            return self.pending_status()
         before = self.ready
         target, state, live = await self.observe()
         result = dict(**target, occupancy=state.occupancy, assignment=state.trial.state,
@@ -134,67 +185,143 @@ class TrialControl:
                 selection, detail = await self.describe(target, state)
                 result["assignment_detail"] = selection
                 if live and self.ready == live and state.occupancy == "TRIAL":
-                    result["ready"] = (await self.verify(live)) == detail
+                    result["ready"] = self.verified == detail == await self.verify(live)
+                    if result["ready"]:
+                        result["model"] = detail["model"]
                 if state.occupancy == "FREE" and not self.problem and self.manager.can_start():
                     state.require("trial", "heavy.start.bound")
                     if any(selection.matches(row) for row in self.projection()):
                         result["selection"] = selection
             except Exception:
-                result["problem"] = "Trial projection, binding or support unavailable"
+                result["problem"] = self.problem or "Trial projection, binding or support unavailable"
         if self.pending:
-            return dict(pending=self.pending, client_id=self.pending_client, ready=False)
+            return self.pending_status()
         if before and before == self.ready and not result["ready"] and not self.manager.is_operation_in_progress():
             self.ready = None
             self.manager._unresolved("Trial evidence changed. Refresh required.")
         return result
 
-    async def exchange(self, instance, prompt=None, *, warmup=False):
-        detail = await self.verify(instance)
-        host = urlsplit(self.url).hostname
-        connection = http.client.HTTPConnection(host, detail["port"], timeout=10 if prompt is None else 120)
+    async def exchange(self, instance, *, message=None, warmup=False, deadline=None, expected=None):
+        connection = connected = None
+        dispatched = False
         try:
+            detail = await self.verify(instance)
+            if expected is not None and expected != detail:
+                raise v2.Refusal("Trial evidence changed")
+            payload = None
+            if warmup:
+                payload = dict(model=detail["model"], messages=[dict(role="user", content="Hello")],
+                               max_tokens=1, temperature=0)
+            elif message is not None:
+                if message.model != detail["model"]:
+                    raise v2.Refusal("Trial model changed")
+                payload = dict(model=message.model, messages=[turn.model_dump() for turn in message.messages],
+                               max_tokens=message.max_tokens or 512, temperature=0)
+
+            def remaining():
+                limit = 120 if payload else 10
+                if deadline is None:
+                    return limit
+                left = deadline - asyncio.get_running_loop().time()
+                if left <= 0:
+                    raise TimeoutError
+                return min(limit, left)
+
+            host = urlsplit(self.url).hostname
+            connection = http.client.HTTPConnection(host, detail["port"], timeout=remaining())
             await asyncio.to_thread(connection.connect)
+            connected = connection.sock
             if await self.verify(instance) != detail or self.cancelled or self.manager._host_exiting:
                 raise v2.Refusal("Trial request abandoned")
-            payload = None if prompt is None else dict(
-                model=detail["model"], messages=[dict(role="user", content=prompt)],
-                max_tokens=1 if warmup else 512, temperature=0)
+            if deadline is not None:
+                connected.settimeout(remaining())
+            # Once scheduled, even a failed write may have reached the server.
+            dispatched = True
             data = await asyncio.to_thread(_request, connection, payload)
+        except asyncio.CancelledError:
+            # Wake an outstanding thread read when the deadline or cancel wins.
+            if connected is not None:
+                try:
+                    connected.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            raise
+        except Exception as exc:
+            if warmup and not dispatched and _transient(exc):
+                raise _WarmupNotSent from exc
+            raise
         finally:
-            connection.close()
+            if connection is not None:
+                connection.close()
         if await self.verify(instance) != detail:
             raise v2.Refusal("Trial changed during use")
-        if prompt is None:
+        if payload is None:
             if not any(item["id"] == detail["model"] for item in data["data"]):
                 raise v2.Refusal("Model identity mismatch")
-            return
-        message = data["choices"][0]["message"]
-        if not any(isinstance(message.get(k), str) for k in ("content", "reasoning_content", "reasoning")):
+            return detail
+        if data.get("model", detail["model"]) != detail["model"]:
+            raise v2.Refusal("Trial response model changed")
+        reply = data["choices"][0]["message"]
+        if not any(isinstance(reply.get(k), str) for k in ("content", "reasoning_content", "reasoning")):
             raise v2.Refusal("Trial response incomplete")
-        return message.get("content") or ""
+        return reply.get("content") or ""
+
+    async def _check(self, instance, starting, deadline):
+        delays = self.manager.config.runtimes.heavy.health_defaults.backoff_sec
+        attempt = 0
+        expected = None
+        while True:
+            if asyncio.get_running_loop().time() >= deadline:
+                raise TimeoutError
+            try:
+                expected = await self.exchange(instance, deadline=deadline, expected=expected)
+            except Exception as exc:
+                if not _transient(exc):
+                    raise ProbeFailure("Trial model or binding verification failed.") from exc
+                if not starting:
+                    raise ProbeFailure("Trial health probe exhausted.") from exc
+            else:
+                try:
+                    await self.exchange(instance, warmup=True, deadline=deadline, expected=expected)
+                    return expected
+                except _WarmupNotSent as exc:
+                    if not starting:
+                        raise ProbeFailure("Trial warmup failed.") from exc
+                except Exception as exc:
+                    raise ProbeFailure("Trial warmup failed.") from exc
+
+            # Both retry paths repeat the model read. A successful read pins
+            # the full description through later attempts, including warmup.
+            delay = delays[min(attempt, len(delays) - 1)] if delays else 5
+            attempt += 1
+            left = deadline - asyncio.get_running_loop().time()
+            if left <= 0:
+                raise TimeoutError
+            await asyncio.sleep(min(max(1, delay), left))
 
     async def probe(self, instance, *, starting):
-        config = self.manager.config.runtimes.heavy.health_defaults
-        async with asyncio.timeout(config.timeout_sec if starting else 30):
-            for delay in ([0, *config.backoff_sec] if starting else [0]):
-                if delay:
-                    try:
-                        await asyncio.wait_for(self.cancel_signal.wait(), delay)
-                    except TimeoutError:
-                        pass
+        if self.cancelled or self.manager._host_exiting:
+            return
+        deadline = asyncio.get_running_loop().time() + (COLD_SECONDS if starting else 30)
+        # One absolute deadline includes Agent reads, backoff, socket I/O and warmup.
+        check = asyncio.create_task(self._check(instance, starting, deadline))
+        cancel = asyncio.create_task(self.cancel_signal.wait())
+        try:
+            async with asyncio.timeout_at(deadline):
+                await asyncio.wait((check, cancel), return_when=asyncio.FIRST_COMPLETED)
                 if self.cancelled or self.manager._host_exiting:
                     return
-                try:
-                    await self.exchange(instance)
-                    break
-                except OSError:
-                    continue
-            else:
-                raise v2.Refusal("Trial health unconfirmed")
-            await self.exchange(instance, "Hello", warmup=True)
-            if not self.cancelled and not self.manager._host_exiting:
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise TimeoutError
+                self.verified = check.result()
                 self.ready = instance
                 self.manager._readiness = ReadinessState.READY
+        except TimeoutError as exc:
+            raise ProbeFailure("Trial readiness deadline reached.") from exc
+        finally:
+            check.cancel()
+            cancel.cancel()
+            await asyncio.gather(check, cancel, return_exceptions=True)
 
     def attach(self, instance):
         m = self.manager
@@ -208,6 +335,7 @@ class TrialControl:
 
     async def reconnect(self):
         self.ready = None
+        self.cancel_signal.clear()
         self.problem = None
         target, state, live = await self.observe()
         if state.occupancy in {"UNKNOWN", "CONFLICT", "PENDING"}:
@@ -221,6 +349,8 @@ class TrialControl:
         self.attach(live)
         try:
             await self.probe(live, starting=False)
+        except ProbeFailure as exc:
+            self.problem = str(exc) + " Refresh required."
         except Exception:
             self.problem = "Trial attached. Readiness unverified."
         return self.manager._control_state
@@ -230,7 +360,7 @@ class TrialControl:
         if self.pending or self.problem or not m.can_start() or m._host_exiting or m._operation_lock.locked():
             raise v2.Refusal("Refresh required or operation in progress")
         self.pending = secrets.token_hex(32)
-        self.pending_client = selection.client_id
+        self.selection = selection
         self.cancel_signal = asyncio.Event()
         self.cancelled = False
         self.task = asyncio.create_task(self.load(selection))
@@ -262,9 +392,10 @@ class TrialControl:
                 self.attach(instance)
                 if not self.cancelled:
                     await self.probe(instance, starting=True)
-        except Exception:
+        except Exception as exc:
             self.ready = None
-            self.problem = "Trial start or readiness unverified. Refresh before another action."
+            cause = str(exc) if isinstance(exc, ProbeFailure) else "Trial start unverified."
+            self.problem = cause + " Refresh before another action."
             m._unresolved(self.problem)
         finally:
             try:
@@ -300,10 +431,13 @@ class TrialControl:
         return answer
 
     async def chat(self, message):
-        if self.ready != message.instance:
+        if self.ready != message.instance or not self.verified or message.model != self.verified["model"]:
             raise v2.Refusal("Trial is not ready")
         try:
-            return dict(instance=message.instance, content=await self.exchange(message.instance, message.prompt))
+            content = await self.exchange(message.instance, message=message, expected=self.verified)
+            if self.ready != message.instance or self.manager._host_exiting:
+                raise v2.Refusal("Trial changed during use")
+            return dict(instance=message.instance, model=message.model, content=content)
         except Exception:
             self.ready = None
             self.problem = "Trial use unverified. Refresh required."

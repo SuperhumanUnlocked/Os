@@ -493,8 +493,16 @@ export function createChatView({
 
   function _deriveStatus(snap) {
     // (retired AP-9a) panels/chat-view.js:387-413.
+    if (snap.trial) {
+      const trial = snap.trial;
+      const ready = trial.instance.client_id === slotId && snap.statusQuality === 'LIVE';
+      return { state: ready ? 'READY' : 'STOPPED', active_runtime: trial.runtime, trial };
+    }
     const heavy = snap.heavy;
     const heavyActive = heavy && heavy.state && !['STOPPED', 'OFF', 'UNKNOWN'].includes(heavy.state);
+    if (heavy?.state === 'RUNNING' && !heavy.activeProfileId && !heavy.activeRuntime) {
+      return { state: 'CHECKING' };
+    }
     if (heavyActive) {
       return {
         state: heavy.state,
@@ -536,7 +544,7 @@ export function createChatView({
       (pr) => pr.client_id === slotId && pr.runtime_status === 'RUNNING',
     );
     activeProfiles = running;
-    multipleProfilesActive = running.length > 1;
+    multipleProfilesActive = !snap.trial && running.length > 1;
     // A state change is the header's to show (F185-61): the per-transition
     // notices of (retired AP-9a) panels/chat-view.js:420-437 are retired.
     lastStatus = _deriveStatus(snap);
@@ -563,7 +571,7 @@ export function createChatView({
     if (isOllama) {
       activeProfile = _selectedOllamaModel() || 'Ollama';
     } else {
-      activeProfile = lastStatus?.active_profile_id;
+      activeProfile = lastStatus?.trial?.model || lastStatus?.active_profile_id;
       healthChecks = lastStatus?.health_checks;
     }
 
@@ -617,11 +625,13 @@ export function createChatView({
     // A send in flight shows on the button (busy), without moving anything.
     el.send.setAttribute('aria-busy', isReady && chatSession.getSnapshot().pending ? 'true' : 'false');
 
-    el.maxTokens.style.display = isReady && _workerReady() ? '' : 'none';
+    el.maxTokens.style.display = isReady && (lastStatus?.trial || _workerReady()) ? '' : 'none';
     el.budget.style.display = el.maxTokens.style.display;
 
     let runtimeType = null;
-    if (isOllama) {
+    if (lastStatus?.trial) {
+      runtimeType = lastStatus.trial.runtime;
+    } else if (isOllama) {
       runtimeType = 'ollama';
     } else if (state !== 'OFF' && state !== 'STOPPED') {
       const pid = lastStatus?.active_profile_id || '';
@@ -1043,6 +1053,10 @@ export function createChatView({
       showSystemMessage('⚠️ No runtime ready. Start one in RuntimeLaunch.');
       return;
     }
+    if (lastStatus.trial && message.length > 32768) {
+      showSystemMessage('Trial messages are limited to 32,768 characters.');
+      return;
+    }
     if (multipleProfilesActive) {
       const ids = activeProfiles.filter((pr) => pr.runtime_status === 'RUNNING').map((pr) => pr.profile_id).join(', ');
       showSystemMessage(
@@ -1050,8 +1064,11 @@ export function createChatView({
       );
     }
 
+    const intent = lastStatus;
     let modelId;
-    if (lastStatus?.active_runtime === 'ollama') {
+    if (intent.trial) {
+      modelId = intent.trial.model;
+    } else if (intent.active_runtime === 'ollama') {
       const models = (_storeSnapshot().ollama || {}).models || [];
       const first = models[0] ? (models[0].id || models[0].display) : null;
       modelId = _selectedOllamaModel() || first || 'Ollama';
@@ -1060,7 +1077,9 @@ export function createChatView({
       if (!dto && lastStatus?.active_profile_id && typeof runtimeStore.ensureProfiles === 'function') {
         await runtimeStore.ensureProfiles();
         // Navigated away or disposed meanwhile: send nothing, keep the draft.
-        if (!_active()) return;
+        if (!_active() || lastStatus.trial || lastStatus.state !== 'READY'
+            || lastStatus.active_runtime !== intent.active_runtime
+            || lastStatus.active_profile_id !== intent.active_profile_id) return;
         dto = _activeProfileDto();
       }
       modelId = dto?.model_id;
@@ -1071,7 +1090,8 @@ export function createChatView({
     }
 
     const settled = chatSession.beginSend({
-      message, modelId, runtime: lastStatus?.active_runtime, maxTokens: _selectedMaxTokens(),
+      message, modelId, runtime: intent.active_runtime, maxTokens: _selectedMaxTokens(),
+      trial: intent.trial,
     });
     // The draft is consumed only by a send the session accepted.
     if (chatSession.getSnapshot().status === 'sending') el.input.value = '';

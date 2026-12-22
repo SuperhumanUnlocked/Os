@@ -27,12 +27,12 @@ function _message(content, correlationId, kind) {
  * @param {string} [options.correlationId] dedupe key stored on the message
  * @param {string} [options.kind]          explicit render class (rehydrate passes
  *                                         the captured `result.kind`; live passes none)
- * @param {boolean} [options.rehydrated]   rehydrate path: the error line ignores `detail`
+ * Both paths use the captured code alone. Upstream text may contain prompt data.
  * @returns {Array<{type: 'message', render: 'worker'|'chat', message: object, result: object}
  *                 |{type: 'system', text: string}>}
  *   Only `message` entries are persisted; `system` entries are ephemeral.
  */
-export function toChatEntries(result, { correlationId = null, kind = null, rehydrated = false } = {}) {
+export function toChatEntries(result, { correlationId = null, kind = null } = {}) {
   const r = result && typeof result === 'object' ? result : {};
 
   if (r.termination) {
@@ -43,8 +43,7 @@ export function toChatEntries(result, { correlationId = null, kind = null, rehyd
   }
 
   if (r.error) {
-    const detail = rehydrated ? 'Unknown error' : (r.detail || 'Unknown error');
-    return [{ type: 'system', text: `❌ ${r.error}: ${detail}` }];
+    return [{ type: 'system', text: chatFailure(r.error) }];
   }
 
   const entries = [];
@@ -60,4 +59,21 @@ export function toChatEntries(result, { correlationId = null, kind = null, rehyd
     message: _message(r.content || r.final_answer || '(empty response)', correlationId, kind || 'chat'),
   });
   return entries;
+}
+
+// Only local labels reach Chat. Recovery stores the error code but no reason.
+export function chatFailure(code, status) {
+  switch (code) {
+    case 's2_ollama_timeout': return '❌ Ollama chat timed out (HTTP 504).';
+    case 's2_timeout': return '❌ Heavy chat timed out (HTTP 504).';
+    case 's2_ollama_error': return '❌ Ollama rejected the chat request.';
+    case 's2_error': return '❌ Heavy chat request failed.';
+    case 's2_ollama_unreachable': return '❌ Ollama chat is unreachable.';
+    case 's2_unreachable': return '❌ Heavy chat is unreachable.';
+    case 'trial_unverified': return '❌ Trial reply unverified. Refresh in Runtime Launcher.';
+    default:
+      if (status === 503) return '⚠️ M2 service unavailable. Check that services are running.';
+      if (status === 504) return '❌ Chat timed out (HTTP 504).';
+      return '❌ Chat request failed.';
+  }
 }

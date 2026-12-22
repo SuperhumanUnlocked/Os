@@ -499,6 +499,7 @@ export class RuntimeStatusStore {
       profiles: this._profiles.slice(),
       runtimeStates,
       heavy: { ...this._heavy },
+      trial: this._trial || null,
       ollama: { active: this._ollama.active, models: this._ollama.models.slice() },
       effectiveRuntime: { ...this._effectiveRuntime },
       statusQuality: this._statusQuality,
@@ -828,6 +829,7 @@ export class RuntimeStatusStore {
    * state, then, if active, writes the owning slot+runtime as the live truth.
    */
   _applyHeavy(status) {
+    this._updateTrial(status);
     // Reset heavy runtimes to OFF before re-attributing (a stop must not leave
     // a stale READY on the previously-owning runtime).
     for (const { slot_id: slot } of this._slots) {
@@ -1096,6 +1098,37 @@ export class RuntimeStatusStore {
   // ==========================================================================
   // Internal — soft request + race guard
   // ==========================================================================
+
+  // Resolve once per attached READY incarnation. Productive status polling
+  // must not become a device survey. A stale response cannot revive an old edge.
+  _updateTrial(status) {
+    const id = status?.state === 'RUNNING' && status.control_state === 'CONTROLLED'
+      && status.readiness === 'READY' && !status.active_profile_id && !status.active_runtime
+      && status.instance_id;
+    if (!id || !this._heavyClient.trial) {
+      this._trialRead = this._trial = null;
+      return;
+    }
+    if (this._trialRead?.id === id) return;
+    this._trial = null;
+    const read = this._trialRead = { id };
+    this._safe(() => this._heavyClient.trial(), 15000).then(({ value }) => {
+      if (read !== this._trialRead) return;
+      const live = value?.live;
+      const assignment = value?.assignment_detail;
+      if (value?.ready !== true || value.pending || value.occupancy !== 'TRIAL' || !value.model
+          || live?.expected_instance_id !== id || live.client_id !== value.client_id
+          || live.device_id !== value.device_id || !assignment?.runtime
+          || !['device_id', 'client_id', 'profile_id', 'candidate_session_id', 'candidate_bundle_id']
+            .every(k => live[k] && live[k] === assignment[k])) {
+        this._trialRead = null;
+        return;
+      }
+      this._trial = Object.freeze({ instance: Object.freeze({ ...live }),
+        model: value.model, runtime: assignment.runtime });
+      this._notify();
+    });
+  }
 
   /**
    * Await a request but never throw: resolves to {ok:true,value} on success,

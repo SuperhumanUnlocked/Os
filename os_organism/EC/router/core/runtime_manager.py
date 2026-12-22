@@ -1924,6 +1924,8 @@ class RuntimeManager:
         Surviving Heavy is re-acquired on the next start by BL-143 observation.
         """
         self._host_exiting = True
+        if self.trial is not None:
+            self.trial.cancel_signal.set()
         task = self._active_task
         if task is not None and not task.done():
             try:

@@ -68,28 +68,12 @@ export class M2Client extends OsApiClient {
 
     const response = await this.request('POST', '/execute', body);
 
-    if (response.status === 503) {
-      const data = await response.json().catch(() => ({}));
-      const echoed = response.headers.get('X-Correlation-Id');
-      console.warn(`[M2Client] /execute 503 (corr=${echoed || correlationId})`, data);
-      const error = new Error(data.reason || 'M2 service unavailable');
-      error.status = 503;
-      error.detail = data;
-      throw error;
-    }
-
     if (!response.ok) {
-      // Typed contract 400s (CORRELATION_REQUIRED/INVALID/MISMATCH) and every
-      // other error surface here: message + status + detail for the caller's
-      // error display. The echoed correlation is logged for manual log-join.
-      const data = await response.json().catch(() => ({}));
-      const echoed = response.headers.get('X-Correlation-Id');
-      console.warn(
-        `[M2Client] /execute failed status=${response.status} (corr=${echoed || correlationId})`, data,
-      );
-      const error = new Error(data.reason || data.error || 'Execution failed');
+      const data = await response.json().catch(() => null);
+      // No upstream text in exceptions or logs. Only trust a matching envelope.
+      const error = new Error(response.status === 503 ? 'M2 service unavailable' : 'Execution failed');
       error.status = response.status;
-      error.detail = data;
+      if (data?.correlation_id === correlationId && data.kind === 'error') error.code = data.error;
       throw error;
     }
 

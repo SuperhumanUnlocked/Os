@@ -73,6 +73,8 @@ export function createOsApp({
 
   const chatSession = createChatSession({
     m2Client: services.m2Client, storage, slotId, makeCid,
+    heavyClient: services.heavyClient,
+    currentTrial: () => runtimeStore.getSnapshot().trial,
     ...(typeof canSend === 'function' ? { canSend } : {}),
   });
 

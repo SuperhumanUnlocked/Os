@@ -111,6 +111,8 @@ export function isChatReady(snapshot) {
   if (!snapshot) return false;
   const heavy = snapshot.heavy;
   const heavyActive = heavy && heavy.state && !['STOPPED', 'OFF', 'UNKNOWN'].includes(heavy.state);
+  if (snapshot.trial) return snapshot.statusQuality === 'LIVE'
+    && snapshot.trial.instance.client_id === CHAT_SLOT_ID;
   if (heavyActive) return heavy.state === 'READY';
   return Boolean(snapshot.ollama && snapshot.ollama.active);
 }

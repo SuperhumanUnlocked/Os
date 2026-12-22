@@ -1395,7 +1395,7 @@ test('runtime view: Refresh reads the control/readiness pair and reports a faile
   assert.strictEqual(f.feedback().title, 'CONTROLLED / readiness INDETERMINATE');
 });
 
-test('assigned Trial starts, chats and stops only by the displayed incarnation', async () => {
+test('assigned Trial starts and stops only by the displayed incarnation', async () => {
   const f = await rt2Fixture();
   const row = { runtime: 'vllm', device: 'spark', runtime_profile_id: 'vllm-a',
     profile_revision: 'a'.repeat(64), display_name: 'Alpha', runtime_version: '1.0', status: 'unqualified' };
@@ -1405,14 +1405,15 @@ test('assigned Trial starts, chats and stops only by the displayed incarnation',
     device: row.device, profile_revision: row.profile_revision, expected_launch: 'd'.repeat(64) };
   const live = { ...target, expected_instance_id: 'e'.repeat(64) };
   const calls = [];
-  let running = false;
+  let running = false, verifying = false;
   f.runtimeClient.getAssessmentCandidates = async () => [row];
   f.heavy.trial = async (action, body) => {
+    if (!action && verifying) return { client_id: target.client_id, pending: 'operation',
+      assignment_detail: selection, ready: false };
     if (!action) return { client_id: target.client_id, selection: running ? null : selection,
       can_stop: true, ready: running, live: running ? live : null };
     calls.push([action, body]);
-    if (action === 'chat') return { instance: live, content: 'Hello' };
-    running = action === 'start';
+    verifying = running = action === 'start';
     return running ? { pending: 'operation' } : { outcome: 'OFF' };
   };
   await f.activate();
@@ -1423,20 +1424,21 @@ test('assigned Trial starts, chats and stops only by the displayed incarnation',
   f.click('btn-start-internal_2-vllm');
   await rtSettle();
   assert.deepEqual(calls, [['start', selection]]);
-  assert.equal(rtByClass(f.root, 'state-text')[0].textContent, 'Trial READY');
-  const send = f.byId('trial-send-internal_2');
-  send.parentNode.childNodes[0].value = 'Test';
-  f.click(send.id);
+  assert.ok(rtByClass(f.root, 'os-callout').some(n => /Assigned · vllm-a.*verification pending/.test(n.textContent)));
+  assert.equal(f.byId('btn-stop-internal_2-vllm').textContent, 'Cancel Trial');
+  verifying = false;
+  f.timers.flush(1500);
   await rtSettle();
-  assert.equal(send.parentNode.childNodes[2].textContent, 'Hello');
+  assert.equal(rtByClass(f.root, 'state-text')[0].textContent, 'Trial READY');
+  assert.ok(!f.byId('trial-send-internal_2'));
   f.click('btn-stop-internal_2-vllm');
   await rtSettle();
-  assert.deepEqual(calls.slice(1), [['chat', { instance: live, prompt: 'Test' }], ['stop', live]]);
+  assert.deepEqual(calls.slice(1), [['stop', live]]);
   selection.candidate_session_id = 'f'.repeat(64);
   f.click('runtime-refresh-clients');
   await rtSettle();
   f.click('btn-start-internal_2-vllm');
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 2);
 });
 
 test('Assessment namesake stays display-only across replacement and offline reads', async () => {
