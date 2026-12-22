@@ -70,11 +70,13 @@ EXCLUDED_DIR_PARTS = (
 
 #: The Reporter's own directory below the code package.
 _SELF_DIR = ("Epoptis", "dependency_reporting")
-#: Files that can consume a dependency: scripts, configs and Python, compared
-#: case-insensitively. Documentation (Markdown) is not one: a mention in prose
+#: Files that can consume a dependency: scripts, configs, Python and JavaScript
+#: (the UI's Node tests), compared case-insensitively. Documentation (Markdown) is not one: a mention in prose
 #: breaks nothing when the dependency is missing, and a document edit must not
 #: change a consumer fact (BL-205 PL ruling 5).
-SCANNED_SUFFIXES = (".ps1", ".cmd", ".bat", ".sh", ".py", ".toml", ".yaml", ".yml", ".json", ".vbs")
+SCANNED_SUFFIXES = (
+    ".ps1", ".cmd", ".bat", ".sh", ".py", ".js", ".mjs", ".cjs", ".toml", ".yaml", ".yml", ".json", ".vbs",
+)
 
 
 @dataclass

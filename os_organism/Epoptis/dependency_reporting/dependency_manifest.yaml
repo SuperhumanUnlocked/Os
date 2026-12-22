@@ -1303,7 +1303,7 @@ dependencies:
     declared_constraints: []
     version_check:
       strategy: manager_query
-      bin: powershell.exe
+      bin: "%SYSTEMROOT%/System32/WindowsPowerShell/v1.0/powershell.exe"
       args: ["-NoProfile", "-Command", "(Get-AppxPackage -Name Microsoft.WindowsTerminal).Version"]
       regex: '^(\d+\.\d+\.\d+\.\d+)$'
     latest_source: null
@@ -1312,6 +1312,7 @@ dependencies:
       - "Presence and version only. Optional at bootstrap: os_organism/setup.ps1 downgrades absence to an Info, not a warning."
       - "Consumed by os_organism/EC/bootstrap/spawn.py, which builds a five-pane wt.exe command string and dispatches it through cmd /c to survive semicolon parsing."
       - "wt.exe exposes no version flag, so the package manager is the only version surface — hence manager_query rather than cli_regex."
+      - "The query runs in the Windows PowerShell of the system directory, by its fixed path (BL-207 F207-12): a bare powershell.exe would start whatever copy PATH names first."
     aliases: ["Microsoft.WindowsTerminal", "wt", "wt.exe"]
     source_annotation: >
       acquisition_kind is recorded as os on observed evidence: the package

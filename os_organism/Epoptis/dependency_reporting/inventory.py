@@ -19,7 +19,8 @@ What one snapshot holds (``InventorySnapshot`` v1):
   declaration, consumers; ``update`` only from a captured regular report of
   the same binding, marked historical; ``update.offer`` is the winget outcome
   UPDATE_AVAILABLE, NO_UPDATE_OFFERED or UNKNOWN, null for other sources); the
-  host consumers of G8 (ssh, scp, wsl), each resolved by its own consumer's mode; and the native prerequisites
+  host consumers of G8 (ssh through PATH and at its fixed path, scp, wsl), each resolved by its own consumer's
+  mode; and the native prerequisites
   of G9 as ``tools/Invoke-RustProvision.ps1 -Action Verify`` reports them.
 * ``links`` — the manifest's manager_ref edges; the Node.js chain carries
   whether its installation's ownership was verified (OD1). Then the package
@@ -66,6 +67,7 @@ from .package_links import (
     read_uv_sources,
 )
 from .probes import (
+    CONSUMER_FIXED,
     CONSUMER_PATH,
     PROBE_PARSE_FAILED,
     PROBE_TIMEOUT_SEC,
@@ -387,6 +389,14 @@ HOST_CONSUMERS: tuple[HostConsumer, ...] = (
         "conditional: device deploy and bootstrap (ops.py::_ssh_argv)",
         "the ssh client a bare `ssh` starts and its identity (`ssh -V`); no connection is made",
         ("-V",), r"^(OpenSSH_[^,\s]+)",
+    ),
+    HostConsumer(
+        "ssh-fixed", "ssh.exe", CONSUMER_FIXED, "os_organism/EC/device_agents/deploy/_trial_ssh.py",
+        '/ "System32/OpenSSH/ssh.exe"',
+        "conditional: device Trial channel (_trial_ssh.py::_argv)",
+        "the Windows OpenSSH client the Trial channel starts by its fixed system path, and its identity "
+        "(`ssh -V`); PATH is not consulted and no connection is made",
+        ("-V",), r"^(OpenSSH_[^,\s]+)", fixed=r"%SYSTEMROOT%\System32\OpenSSH\ssh.exe",
     ),
     HostConsumer(
         "scp", "scp", CONSUMER_PATH, "os_organism/EC/device_agents/deploy/ops.py", 'argv = ["scp"]',

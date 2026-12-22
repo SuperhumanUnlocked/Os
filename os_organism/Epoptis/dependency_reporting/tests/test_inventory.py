@@ -134,11 +134,34 @@ def test_path_consumers_resolve_separately_and_in_path_order(tmp_path):
 
 
 def test_a_fixed_path_consumer_never_falls_back_to_path(tmp_path, monkeypatch):
-    """An absent declared path is absence, even when PATH has the name."""
+    """An absent declared path is absence, even when PATH has the name.
+
+    Asked of the Trial channel's ssh in this tree (F207-04). Also catches its
+    call site moving away from the one the inventory locates, which would read
+    as a tree without that consumer.
+    """
     elsewhere = _exe(tmp_path / "onpath", "ssh")
     monkeypatch.setenv("PATH", str(elsewhere.parent))
-    result = probes.resolve_consumer("ssh", probes.CONSUMER_FIXED, fixed=str(tmp_path / "missing" / "ssh.exe"))
-    assert result.resolved is None and "PATH is not consulted" in result.reason
+    spec = next(s for s in inv.HOST_CONSUMERS if s.subject == "ssh-fixed")
+    gaps: list[inv.Gap] = []
+    subject = inv.host_consumer_subject(spec, REPO_ROOT, "os_organism", {"%SYSTEMROOT%": str(tmp_path)}, gaps)
+    assert subject["consumer"]["occurrences"] == 1
+    installation = subject["installation"]
+    assert (installation["status"], installation["resolution"]["mode"]) == ("absent", probes.CONSUMER_FIXED)
+    assert "PATH is not consulted" in installation["resolution"]["reason"]
+
+
+def test_the_windows_terminal_query_never_starts_a_path_powershell(tmp_path, monkeypatch):
+    """F207-12: a `powershell.exe` first on PATH was started, whatever it was.
+
+    The system copy is absent here, so nothing starts and the error names it.
+    """
+    planted = _exe(tmp_path / "onpath", "powershell")
+    monkeypatch.setenv("PATH", str(planted.parent))
+    row = load_manifest(REAL_MANIFEST).by_id["windows-terminal"]
+    result = probes.probe(row, {"%SYSTEMROOT%": str(tmp_path / "Windows")})
+    assert result.failure_kind == probes.PROBE_SOURCE_UNAVAILABLE
+    assert result.error.startswith(f"binary not found: {tmp_path / 'Windows'}")
 
 
 def test_wsl_utf16_output_is_decoded():
