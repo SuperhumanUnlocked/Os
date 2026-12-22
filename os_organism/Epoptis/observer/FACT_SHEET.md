@@ -2,8 +2,8 @@
 
 **Component:** `os_organism.Epoptis.observer`
 **Purpose:** Maintain durable dependency and database observations for one configured Os instance. Publish evidence without granting permission or changing the observed systems.
-**Fact Sheet Version:** v2.2.0
-**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`; Dependency collector: BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`); Source inventory: BL-207 AP-2a (base `afc37c20e16e70dfc8b546cfee7e01d79d8cf707`)
+**Fact Sheet Version:** v2.3.0
+**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`; Dependency collector: BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`); Source inventory: BL-207 AP-2b (base `c682fca3b0b3e3a704b4bcda714a94cc4a50185b`)
 **Last Updated:** 2026-12-22
 **Maintainer:** PM2 (BL-205 review stream)
 **Status:** Production-Ready
@@ -21,7 +21,7 @@ Collector contracts in `os_organism/Epoptis/dependency_reporting/FACT_SHEET.md` 
 
 Start with `src/main.rs` (verbs, 500 ms foreground step, 200 ms stop check), `src/runner.rs` (instance, scheduling and control), `src/state/{mod,model,batch,freshness,lock}.rs` (Store and closed types). `src/source_reporting/` is the source inventory. UTC timestamps use millisecond precision (`src/timestamp.rs`).
 
-Tests in module `tests.rs` files and `tests/cli.rs` exercise real files, ports, pipes and the built binary. The source inventory tests build temporary repositories with the `git.exe` on the runner's `PATH`. Wire fixtures in `src/collector/fixtures/` and `src/relay/fixtures/`. Cross-check database-result.json with `database_reporting/tests/test_result.py`.
+Tests in module `tests.rs` files and `tests/cli.rs` exercise real files, ports, pipes and the built binary. The source inventory tests build temporary repositories with the `git.exe` on the runner's `PATH`. Wire fixtures in `src/collector/fixtures/` and `src/relay/fixtures/`. Cross-check database-result.json with `database_reporting/tests/test_result.py`. The vectors in `../source_reporting/fixtures/` (release line, domains) are shared: `src/source_reporting/tests/captures.rs` reads them, `source_reporting/tests/test_source_inputs.py` holds the Python owners to them. A changed vector needs both.
 
 ## Command line
 
@@ -37,7 +37,7 @@ All verbs but `source-inventory` take `--config <path> --instance <id>`; options
 | `repair-database-schedule` | Replaces an unloadable `schedule_database.json` atomically by an empty database schedule: `… replaced by an empty database schedule (was <reason> <detail>; <n> bytes, fnv1a64 <hex>)`; a loadable or absent file is left (`… is LOADED\|ABSENT; nothing to repair, nothing written`). Touches nothing else (not the pause, not `current.json`). | 0 |
 | `set-schedule --guard <world\|database> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets one entry: a world's in `schedule.json`, `database` (own environment only) in `schedule_database.json`; `last_due` = latest slot before now (first due at the next slot), `catchup` on, `last_run` kept. `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
 | `set-schedule` refused | `set-schedule refused: <reason>`, nothing written: `development` ("Development is no scope"), unknown environment, a root that is `null`, a guard that is no watch-table world nor `database`, an unknown cadence; `database` for any environment but the own one, or while database schedules are disabled. | 2 |
-| `source-inventory --repo-root <main worktree> --git-exe <git.exe> [--machine-config <path>]` | One request on stdin, one snapshot on stdout (*Source inventory*). | 0 complete; 5 with gaps; 2 `REQUEST_INVALID: …` on stderr, stdout empty; 1 stdout not writable |
+| `source-inventory --repo-root <main worktree> --git-exe <git.exe> [--machine-config <path>] [--capture <production\|export>=<file>]...` | One request on stdin, one snapshot on stdout (*Source inventory*). | 0 complete; 5 with gaps; 2 `REQUEST_INVALID: …` on stderr, stdout empty; 1 stdout not writable |
 | any instance verb, invalid machine file | One `observer configuration refused: …` line (*Configuration file*); nothing started. | 1 |
 | any instance verb, state file operation failed | `observer state failed: <action> <path>: <error>`. | 1 |
 | `run`, `rebuild-state`, `repair-database-schedule`, `set-schedule` while another live Observer holds the state directory | `observer state refused: <dir>: another live Observer holds it (<mutex name>)`; nothing touched. | 3 |
@@ -199,7 +199,7 @@ Only database@own in schedule_database.json may become due. Advance without requ
 
 ## Collector (Reporter bridge)
 
-Shared execution rules in `src/collector/`. No PowerShell. Preflight 64 missing .venv, 65 missing interpreter, 66 failed import (≤120 s). Fail target without pause. Use launcher-root cwd and interpreter. See Dependency Reporting *Child envelope* and `launcher.rs`, pinned by `collector::tests::the_direct_start_matches_the_launcher_script`.
+Shared execution rules in `src/collector/`. No PowerShell. Preflight 64 missing .venv, 65 missing interpreter, 66 failed import (≤120 s; the last line of at most the last 64 KiB of its stderr is quoted). Fail target without pause. Use launcher-root cwd and interpreter. See Dependency Reporting *Child envelope* and `launcher.rs`, pinned by `collector::tests::the_direct_start_matches_the_launcher_script`.
 
 - `job.rs` creates suspended in a kill-on-close Job Object, verifies membership before resume and inherits only standard handles in its own process group. Job-list access denied permits suspended creation then assignment (abrupt death in that gap can strand the suspended child). Track descendants including escaped packaged processes on polls. Deadline/shutdown end tracked tree. Abrupt death covers only job members.
 - Deliver on next poll so observations cannot postdate the coordinator tick’s commit time. Stop before delivery → ATTEMPT_INTERRUPTED. After commit retain last attempt and cache. Collect lines include PID, outcome, elapsed time, CPU, peak cores (2 s window), memory and escaped descendants.
@@ -225,7 +225,7 @@ Shared execution rules in `src/collector/`. No PowerShell. Preflight 64 missing 
 | Binding | The Reporter envelope **minus every ambient `GEPETTO_*` and `OS_ORGANISM_*` variable** (`STRIPPED_PREFIXES`), plus `OS_ORGANISM_ROOT=<own root>\os_organism` and `OS_ORGANISM_INSTANCE_DIR` = production's `production_context.instance_root`, a lane's `<root>\os_organism\config`. Nothing ambient can choose another bundle or state root. |
 | Own root | Resolved at launch (links followed, `\\?\` stripped) and checked against the root the collector reports. Production's `current` is resolved again at evaluation; another directory → `RESULT_REJECTED` "the production root switched during the run". A development root bound through a link → not started, `COLLECTION_FAILED`. |
 | Deadline | 120 s, then terminate tree and record COLLECTION_TIMED_OUT. |
-| Result | `database-result.json`, read for every exit: > 256 KiB → `RESULT_REJECTED` unread; `report::database::parse` (below); exit must match status (0 EVALUATED, 3 REFUSED, 4 FAILED) else `RESULT_REJECTED`; no document: exit 0/3/4 → `RESULT_REJECTED`, other → `COLLECTION_FAILED`. **Identity:** FNV-1a 64 over `.venv\pyvenv.cfg`, the interpreter and every `*.py` directly in `os_organism\Epoptis\database_reporting` and `os_organism\persistence`, before and after → `LAUNCHER_CHANGED`. Delivered on the next poll (as the Reporter's), published through the one Store (per-role merge). |
+| Result | `database-result.json`, read for every exit: > 256 KiB → `RESULT_REJECTED` unread; `report::database::parse` (below); exit must match status (0 EVALUATED, 3 REFUSED, 4 FAILED) else `RESULT_REJECTED`; no document: exit 0/3/4 → `RESULT_REJECTED`, other → `COLLECTION_FAILED`, with the last line of at most the last 64 KiB of `stderr.txt`. **Identity:** FNV-1a 64 over `.venv\pyvenv.cfg`, the interpreter and every `*.py` directly in `os_organism\Epoptis\database_reporting` and `os_organism\persistence`, before and after → `LAUNCHER_CHANGED`. Delivered on the next poll (as the Reporter's), published through the one Store (per-role merge). |
 
 ### Database Guard result
 
@@ -239,7 +239,7 @@ Merge by role. Read success replaces, failed read keeps earlier evidence histori
 
 `source_reporting::SourceGuard::collect` lists the languages and formats of committed revisions per target (BL-207 AP-2). The verb runs it once without an instance: no state, no control traffic, no Python, no file written. Wire types in `src/source_reporting/contract.rs`, rule table in `classify.rs`.
 
-**Options.** `--repo-root` is the approved main worktree, `--git-exe` a trusted Git outside every configured root: both absolute and Unicode. `--machine-config` is the Observer's machine file, required when a target is `lane_1`, `lane_2` or `production` and ignored otherwise. Each at most once.
+**Options.** `--repo-root` is the approved main worktree, `--git-exe` a trusted Git outside every configured root: both absolute and Unicode. `--machine-config` is the Observer's machine file, required when a target is `lane_1`, `lane_2` or `production` and ignored otherwise. Each at most once. `--capture <target>=<file>` (split at the first `=`) names owner evidence for `production` or `export`; another target or an empty part is exit 2, a capture for a target the request does not name is ignored, two for one target are `CAPTURE_INVALID`.
 
 **Request** (≤ 8 MiB, closed, a repeated key refused): `{"schema_version":1,"repository":"Os","scope":"committed","targets":[…]}` with unique `lane_1`, `lane_2`, `production`, `origin/master`; or `Os-DevInfra`, `selected` or `run`, `["export"]`.
 
@@ -248,14 +248,26 @@ Merge by role. Read success replaces, failed read keeps earlier evidence histori
 | `lane_1` | `HEAD`, when the configured root is that worktree |
 | `lane_2` | The `HEAD` of the one linked worktree registered at the configured root (not bare, not prunable) |
 | `origin/master` | The local remote-tracking ref as recorded, only when requested |
-| `production`, `export` | Accepted, always `CAPTURE_MISSING`: this build takes no owner capture |
+| `production` | The commit its release capture proves, read from the Product's Git |
+| `export` | The revision and the file list of its export capture. Nothing is read from Git except that `--repo-root` is a main worktree |
 
-**Snapshot.** One line of compact JSON with sorted keys and a final LF, the same bytes for the same input: `bindings` per target, `inventories` per commit (one listing for targets that share it), `gaps`. Staged, unstaged and untracked changes are not seen.
+**Captures.** The caller runs the owner's tool, writes one UTF-8 JSON file (≤ 8 MiB, closed, a repeated key refused at every level) and keeps it: the same file gives the same answer later. The Guard starts no owner tool and touches no path a capture names. Paths are absolute and compared by spelling, case and separators aside. Common fields: `v` 1, `target`, `observed_at` (`YYYY-MM-DDTHH:MM:SS.mmmZ`), `call` `{exit, stdout}` with the owner's own output.
+
+| | `production` | `export` |
+|---|---|---|
+| Owner call | `current\.venv\Scripts\python.exe -B -m os_organism.persistence release-identity` in `current`, with `OS_ORGANISM_INSTANCE_DIR` = the production instance. Without it the owner answers `production=False` | `python -I -B <export>\os_devinfra\revisions.py resolve --repo-root <main>` of the verified export, `--require-run` for scope `run` |
+| Own fields | `current`; `before`, `after`: where it led around the call | `repo_root`, `executing_export`, `require_run`; `marker`: the export's `.gepetto-export.json`, unchanged around the call; `headers`: path → the first 128 bytes (all of a shorter file) as an array of integers, for exactly the nonempty files that no name or suffix rule decides |
+| Accepted | Exit 0; the one line `release \| OK \| tag=… \| commit=… \| rehearsal=False \| root=… \| production=True` with at most one line end; `current` = the configured root; `before` = `after` = the reported root | Exit 0; `repo_root` = `--repo-root`; `require_run` only and always for scope `run`; `executing_export` = `export` = `<main>\.git\gepetto-devinfra\<revision>`; marker revision and identity = the binding's; no binaries |
+
+**Snapshot.** One line of compact JSON with sorted keys and a final LF, the same bytes for the same input: `bindings` per target, `inventories` per commit (one listing for targets that share it), `gaps`. A binding's `ref` is the Git name or the SHA-256 of the capture's bytes; a captured one also has `observed_at`, and `tag` (production) or `export_identity` (export). Export rows are all in domain `DevInfra`. Staged, unstaged and untracked changes are not seen.
 
 | Gap | Effect |
 |---|---|
-| `ROOT_INVALID` | Machine file unusable or ambiguous (every environment), one root missing, relative or colliding, a root that is not the worktree it must be, or `--repo-root` no main worktree (every Git target). Target withheld |
-| `REF_UNAVAILABLE`, `COMMIT_UNAVAILABLE`, `READ_FAILED`, `LIMIT`, `CAPTURE_MISSING` | Target withheld; targets on another commit stay. `READ_FAILED` includes a missing object and a path that is no UTF-8 |
+| `ROOT_INVALID` | Machine file unusable or ambiguous (every environment), one root missing, relative or colliding, a root that is not the worktree it must be, or `--repo-root` no main worktree (every target). Target withheld |
+| `REF_UNAVAILABLE`, `COMMIT_UNAVAILABLE`, `READ_FAILED`, `LIMIT` | Target withheld; targets on another commit stay. `READ_FAILED` includes a missing object, a path that is no UTF-8, and an unreadable or unhashable capture; `LIMIT` a capture above 8 MiB; `COMMIT_UNAVAILABLE` a released commit the Product's Git does not have |
+| `CAPTURE_MISSING` | No capture given, or its file does not exist. Target withheld |
+| `CAPTURE_INVALID` | Not the closed form, a value or path against its rule, missing or extra headers, or no proof of an active release (development checkout, inactive release, rehearsal, switched pointer). Target withheld |
+| `EXPORT_INVALID` | A well-formed export capture with a failed resolution or facts that do not agree. Target withheld |
 | `LAYOUT` | Not exactly one of `os_organism/__init__.py` and `Gepetto/__init__.py`: rows stay, all `Unassigned` |
 | `UNSUPPORTED_ENTRY` | A symbolic link or submodule: its row stays as unknown, not followed |
 

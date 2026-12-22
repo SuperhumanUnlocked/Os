@@ -14,7 +14,7 @@ tokio = { version = "1.54.1", default-features = false, features = ["rt", "macro
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json"] }
 tower = { version = "0.5.3", default-features = false }
 notify = { version = "9.0.0", default-features = false }
-windows-sys = { version = "0.61.2", default-features = false, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Storage_FileSystem", "Win32_Security"] }
+windows-sys = { version = "0.61.2", default-features = false, features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Storage_FileSystem", "Win32_Security", "Win32_Security_Cryptography"] }
 sysinfo = { version = "0.40.4", default-features = false, features = ["system"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

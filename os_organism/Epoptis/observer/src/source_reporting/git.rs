@@ -162,6 +162,7 @@ impl<'a> Git<'a> {
             (Target::Environment(RootKey::Lane2), Some(root)) => {
                 Ok((self.worktree_head(root)?, HEAD))
             }
+            // Bound by an owner's evidence, never by a reference.
             _ => Err(Fault::whole(GapCode::CaptureMissing)),
         }
     }

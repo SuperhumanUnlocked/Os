@@ -1,0 +1,13 @@
+[
+  {"path": "os_organism/MK/a.py", "domain": "MK"},
+  {"path": "os_organism/M2/a/b.py", "domain": "M2"},
+  {"path": "os_organism/EC/a.py", "domain": "EC"},
+  {"path": "os_organism/Epoptis/a/b.py", "domain": "Epoptis"},
+  {"path": "os_organism/E3/a.py", "domain": "E3"},
+  {"path": "os_organism/CORDIS/a.py", "domain": "CORDIS"},
+  {"path": "os_organism/Kalliope/a.py", "domain": "Kalliope"},
+  {"path": "os_organism/persistence/a.py", "domain": "Shared"},
+  {"path": "os_organism/config/a.py", "domain": "Shared"},
+  {"path": "os_organism/elsewhere/a.py", "domain": "Unassigned"},
+  {"path": "os_organism/a.py", "domain": "Unassigned"}
+]

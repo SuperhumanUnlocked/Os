@@ -1,0 +1,42 @@
+[
+  {
+    "name": "active, manifest v2",
+    "package": "os_organism",
+    "rehearsal": false,
+    "current": true,
+    "stdout": "release | OK | tag=v2.1.0 rc 1 | commit=1111111111111111111111111111111111111111 | rehearsal=False | root=<root> | production=True\n",
+    "accepted": {"tag": "v2.1.0 rc 1", "commit": "1111111111111111111111111111111111111111"}
+  },
+  {
+    "name": "active, manifest v1",
+    "package": "Gepetto",
+    "rehearsal": false,
+    "current": true,
+    "stdout": "release | OK | tag=v1.0.0 | commit=2222222222222222222222222222222222222222 | rehearsal=False | root=<root> | production=True\n",
+    "accepted": {"tag": "v1.0.0", "commit": "2222222222222222222222222222222222222222"}
+  },
+  {
+    "name": "inactive, the pointer names another release",
+    "package": "os_organism",
+    "rehearsal": false,
+    "current": false,
+    "stdout": "release | OK | tag=v2.0.0 | commit=3333333333333333333333333333333333333333 | rehearsal=False | root=<root> | production=False\n",
+    "accepted": null
+  },
+  {
+    "name": "rehearsal at the pointer",
+    "package": "os_organism",
+    "rehearsal": true,
+    "current": true,
+    "stdout": "release | OK | tag=v2.0.0 | commit=4444444444444444444444444444444444444444 | rehearsal=True | root=<root> | production=False\n",
+    "accepted": null
+  },
+  {
+    "name": "development checkout",
+    "package": null,
+    "rehearsal": false,
+    "current": true,
+    "stdout": "release | DEV | no release.json beside the executing code\n",
+    "accepted": null
+  }
+]

@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::job::Job;
-use super::{launcher, mapping, preflight, quote, report};
+use super::{launcher, mapping, preflight, quote, report, stderr_last_line};
 use crate::change::RootKey;
 use crate::change::identity::{FNV_OFFSET, file_identity, fnv1a};
 use crate::coordinator::Collector;
@@ -380,15 +380,7 @@ impl DatabaseCollector {
         let size = match std::fs::metadata(&path) {
             Ok(meta) => meta.len(),
             Err(_) => {
-                let stderr =
-                    std::fs::read_to_string(running.attempt.join("stderr.txt")).unwrap_or_default();
-                let last = stderr
-                    .lines()
-                    .rev()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
+                let last = stderr_last_line(&running.attempt.join("stderr.txt"));
                 let code = if [EXIT_EVALUATED, EXIT_REFUSED, EXIT_FAILED].contains(&exit) {
                     ObserverErrorCode::ResultRejected
                 } else {

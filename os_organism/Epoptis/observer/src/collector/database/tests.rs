@@ -372,7 +372,8 @@ fn every_exit_is_read_with_its_document_or_rejected() {
         ),
         (
             "a crash",
-            "sys.stderr.write('boom\\n')\nsys.exit(1)",
+            // F207-14: the cause is the last line, however much precedes it.
+            "sys.stderr.write('x' * (1 << 20) + '\\nboom\\n')\nsys.exit(1)",
             Some(ObserverErrorCode::CollectionFailed),
             "exit 1, no database-result.json: boom",
         ),

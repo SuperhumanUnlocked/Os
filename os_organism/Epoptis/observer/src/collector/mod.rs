@@ -26,7 +26,7 @@ pub mod mapping;
 pub mod report;
 
 use std::fs::File;
-use std::io::Read as _;
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -385,6 +385,27 @@ fn stderr_head(path: &Path) -> String {
     }
 }
 
+/// The last line with text in the last [`MAX_STDERR_BYTES`] of `path`, trimmed;
+/// empty when there is none or the file cannot be read.
+fn stderr_last_line(path: &Path) -> String {
+    let tail = || -> std::io::Result<Vec<u8>> {
+        let mut file = File::open(path)?;
+        let size = file.metadata()?.len();
+        file.seek(SeekFrom::Start(size.saturating_sub(MAX_STDERR_BYTES)))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_STDERR_BYTES).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let text = tail().unwrap_or_default();
+    String::from_utf8_lossy(&text)
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
 /// The launcher's checks 64, 65 and 66 for `module`, in its order (shared by
 /// the Reporter and the database collector); the interpreter.
 fn preflight(
@@ -424,15 +445,7 @@ fn preflight(
     match code {
         Some(0) => Ok(python),
         Some(code) => {
-            let text =
-                std::fs::read_to_string(attempt.join("preflight-stderr.txt")).unwrap_or_default();
-            let last = text
-                .lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            let last = stderr_last_line(&attempt.join("preflight-stderr.txt"));
             Err(format!(
                 "precondition 66 (launcher FAIL-CLOSED 66): {} cannot run {} (exit {code}){}",
                 python.display(),

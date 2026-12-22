@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use super::git::{Entry, Git, Limits, execute};
 use super::*;
 
+mod captures;
+
 /// The Git of this machine, by the test runner's own `PATH`.
 fn git_exe() -> PathBuf {
     std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))

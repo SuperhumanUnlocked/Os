@@ -10,11 +10,14 @@
 //! ([`git`]); staged, unstaged and untracked changes do not exist for it.
 //! Nothing is written, no instance is started and no state is kept.
 //!
-//! `production` and `export` need an owner's capture. This build takes none,
-//! so both answer `CAPTURE_MISSING`.
+//! `production` and `export` are bound by an owner's capture ([`evidence`]),
+//! which the caller took beforehand: the Guard starts no owner tool. The
+//! release's commit is then read from the Product's Git like any other; the
+//! export is listed from its capture alone.
 
 mod classify;
 mod contract;
+mod evidence;
 mod git;
 mod roots;
 
@@ -22,22 +25,25 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use self::classify::Layout;
 pub use self::classify::{Class, Domain, Label};
 pub use self::contract::{
-    Binding, Gap, GapCode, Inventory, Oid, Repository, Request, RequestError, Row, Scope, Snapshot,
-    Target, Totals,
+    Binding, Digest, Gap, GapCode, Inventory, Oid, Repository, Request, RequestError, Row, Scope,
+    Snapshot, Target, Totals,
 };
+use self::evidence::{Capture, Pin};
 use self::git::{Entry, Fault, Git, Limits};
 use crate::change::RootKey;
 use crate::config::{inside, normalize};
 
-/// What the caller vouches for: where the repository, Git and the machine
-/// file are. None of it comes from a request.
+/// What the caller vouches for: where the repository, Git, the machine file
+/// and the captures are. None of it comes from a request.
 #[derive(Debug, Clone)]
 pub struct ScanContext {
     repo_root: PathBuf,
     git_exe: String,
     machine_config: Option<PathBuf>,
+    captures: Vec<(Target, PathBuf)>,
     limits: Limits,
 }
 
@@ -62,10 +68,32 @@ impl ScanContext {
             repo_root: absolute("--repo-root", repo_root)?.into(),
             git_exe: absolute("--git-exe", git_exe)?,
             machine_config: machine_config.map(Path::to_path_buf),
+            captures: Vec::new(),
             limits: Limits::RULED,
         };
         context.git_outside(&context.repo_root)?;
         Ok(context)
+    }
+
+    /// Add the capture `file` for `target`, `production` or `export`. It is
+    /// read when a request names the target, and ignored otherwise.
+    pub fn with_capture(mut self, target: &str, file: PathBuf) -> Result<Self, RequestError> {
+        let target = [Target::Environment(RootKey::Production), Target::Export]
+            .into_iter()
+            .find(|owned| owned.as_str() == target)
+            .ok_or_else(|| RequestError::new("--capture is for production or export"))?;
+        self.captures.push((target, file));
+        Ok(self)
+    }
+
+    fn capture(&self, target: Target) -> Result<Capture, GapCode> {
+        let files: Vec<PathBuf> = self
+            .captures
+            .iter()
+            .filter(|(known, _)| *known == target)
+            .map(|(_, file)| file.clone())
+            .collect();
+        Capture::read(&files)
     }
 
     fn git_outside(&self, root: &Path) -> Result<(), RequestError> {
@@ -87,6 +115,16 @@ fn physical(path: &Path) -> String {
         Some(drive) if drive.as_bytes().get(1) == Some(&b':') => drive,
         _ => &text,
     })
+}
+
+/// How a target that is still in the running gets its revision.
+enum Source<'a> {
+    /// From a reference; an environment's by its configured root.
+    Reference(Option<&'a Path>),
+    /// From the release owner's evidence.
+    Release(Pin),
+    /// From the DevInfra owner's evidence, its files included.
+    Export(Capture),
 }
 
 /// The native Guard over one [`ScanContext`].
@@ -114,26 +152,25 @@ impl SourceGuard {
                 .map(|(_, root)| root.as_path())
         };
 
-        // Every target either stays for Git or has its gap here.
-        let mut pending: Vec<(Target, Option<&Path>)> = Vec::new();
+        // Every target either has a source to pin it or has its gap here.
+        let mut pending: Vec<(Target, Source)> = Vec::new();
         for target in request.targets() {
-            let refused = match target {
-                Target::Export => Some(GapCode::CaptureMissing),
-                Target::OriginMaster => {
-                    pending.push((*target, None));
-                    None
-                }
-                Target::Environment(key) => match (key, root(*key)) {
-                    (_, None) => Some(GapCode::RootInvalid),
-                    (RootKey::Production, Some(_)) => Some(GapCode::CaptureMissing),
-                    (_, Some(path)) => {
-                        pending.push((*target, Some(path)));
-                        None
-                    }
+            let source = match target {
+                Target::OriginMaster => Ok(Source::Reference(None)),
+                Target::Export => self.context.capture(*target).map(Source::Export),
+                Target::Environment(key) => match root(*key) {
+                    None => Err(GapCode::RootInvalid),
+                    Some(path) if *key == RootKey::Production => self
+                        .context
+                        .capture(*target)
+                        .and_then(|capture| evidence::bind_release(&capture, path))
+                        .map(Source::Release),
+                    Some(path) => Ok(Source::Reference(Some(path))),
                 },
             };
-            if let Some(code) = refused {
-                snapshot.gap(*target, Fault::whole(code));
+            match source {
+                Ok(source) => pending.push((*target, source)),
+                Err(code) => snapshot.gap(*target, Fault::whole(code)),
             }
         }
         if pending.is_empty() {
@@ -147,13 +184,38 @@ impl SourceGuard {
         }
 
         // Each reference is resolved once; targets on one commit share it.
-        let mut revisions: BTreeMap<Oid, Vec<(Target, &'static str)>> = BTreeMap::new();
-        for (target, configured) in pending {
-            match git.resolve_ref(target, configured) {
-                Ok((commit, reference)) => revisions
-                    .entry(commit)
+        let mut revisions: BTreeMap<Oid, Vec<(Target, Pin)>> = BTreeMap::new();
+        for (target, source) in pending {
+            let pin = match source {
+                Source::Release(pin) => Ok(pin),
+                Source::Reference(configured) => {
+                    git.resolve_ref(target, configured)
+                        .map(|(commit, reference)| Pin {
+                            commit,
+                            reference: reference.into(),
+                            export_identity: None,
+                            observed_at: None,
+                            tag: None,
+                        })
+                }
+                Source::Export(capture) => {
+                    match self.export(&capture, request.scope()) {
+                        Ok((pin, tree, inventory)) => {
+                            snapshot.inventories.insert(pin.commit.clone(), inventory);
+                            snapshot
+                                .bindings
+                                .insert(target.as_str(), Binding::new(pin, tree));
+                        }
+                        Err(code) => snapshot.gap(target, Fault::whole(code)),
+                    }
+                    continue;
+                }
+            };
+            match pin {
+                Ok(pin) => revisions
+                    .entry(pin.commit.clone())
                     .or_default()
-                    .push((target, reference)),
+                    .push((target, pin)),
                 Err(fault) => snapshot.gap(target, fault),
             }
         }
@@ -161,18 +223,13 @@ impl SourceGuard {
         for (commit, targets) in revisions {
             match self.revision(git, &commit, &mut headers) {
                 Ok((tree, inventory, notes)) => {
-                    for (target, reference) in targets {
+                    for (target, pin) in targets {
                         for note in &notes {
                             snapshot.gap(target, note.clone());
                         }
-                        snapshot.bindings.insert(
-                            target.as_str(),
-                            Binding {
-                                commit: commit.clone(),
-                                reference: reference.into(),
-                                tree: tree.clone(),
-                            },
-                        );
+                        snapshot
+                            .bindings
+                            .insert(target.as_str(), Binding::new(pin, tree.clone()));
                     }
                     snapshot.inventories.insert(commit, inventory);
                 }
@@ -186,6 +243,23 @@ impl SourceGuard {
             }
         }
         Ok(snapshot.sorted())
+    }
+
+    /// The export of `capture`: from its bytes alone, once `--repo-root` is
+    /// known to be a main worktree.
+    fn export(&self, capture: &Capture, scope: Scope) -> Result<(Pin, Oid, Inventory), GapCode> {
+        let root = &self.context.repo_root;
+        let (pin, tree, entries) = evidence::bind_export(
+            capture,
+            &[normalize(&root.to_string_lossy()), physical(root)],
+            &physical(&root.join(".git")),
+            scope,
+        )?;
+        let rows = entries
+            .iter()
+            .map(|entry| classify::classify(entry, Some(Layout::DevInfra)))
+            .collect();
+        Ok((pin, tree, Inventory::of(rows)))
     }
 
     /// The usable configured roots when the request names an environment.

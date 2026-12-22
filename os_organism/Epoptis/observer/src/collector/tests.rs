@@ -190,11 +190,12 @@ fn a_failed_precondition_or_run_gives_every_subject_an_observer_outcome() {
         ),
         (
             "import fails",
-            "raise ImportError('stand-in broken')",
+            // F207-14: the cause is the last line, however much precedes it.
+            "sys.stderr.write('x' * (1 << 20) + '\\n')\nraise ImportError('stand-in broken')",
             "sys.exit(0)",
             |_| {},
             ObserverErrorCode::CollectionFailed,
-            "precondition 66",
+            "cannot run os_organism.Epoptis.dependency_reporting.report (exit 1): ImportError: stand-in broken",
         ),
         (
             "exit 1",
@@ -280,6 +281,27 @@ fn a_failed_precondition_or_run_gives_every_subject_an_observer_outcome() {
             details(&outcomes)
         );
     }
+}
+
+/// F207-14: of a failed child's stderr only the end is read, and its last line
+/// with text is the diagnostic.
+#[test]
+fn the_last_stderr_line_is_read_within_a_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stderr.txt");
+    assert_eq!(stderr_last_line(&path), "", "no file");
+    let flood = "x".repeat(1 << 20);
+    for (text, expected) in [
+        ("first\r\n  the cause \r\n \r\n".to_string(), "the cause"),
+        (format!("first\n{flood}\nthe cause\n"), "the cause"),
+        (" \n".to_string(), ""),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(stderr_last_line(&path), expected);
+    }
+    std::fs::write(&path, format!("HEAD{flood}TAIL")).unwrap();
+    let line = stderr_last_line(&path);
+    assert!(line.len() == 64 << 10 && line.ends_with("TAIL"));
 }
 
 /// The Reporter runs with the Observer's environment minus the launcher's

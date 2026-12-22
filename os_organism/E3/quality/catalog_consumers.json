@@ -8686,6 +8686,21 @@
     "os_organism/persistence/tests/test_state_admission.py"
    ]
   },
+  "os_organism/Epoptis/source_reporting/__init__.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "os_organism/Epoptis/source_reporting/tests/__init__.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
+  "os_organism/Epoptis/source_reporting/tests/test_source_inputs.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "os_organism/Epoptis/test_justification/__init__.py": {
    "production": [
     "os_organism/Epoptis/test_justification/history.py",
@@ -10977,6 +10992,7 @@
     "os_organism/Epoptis/dependency_reporting/tests/test_runtime_context.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_test_justification.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py",
+    "os_organism/Epoptis/source_reporting/tests/test_source_inputs.py",
     "os_organism/M2/flow/stores/tests/test_pending_retention.py",
     "os_organism/M2/flow/stores/tests/test_sqlite_pending_store.py",
     "os_organism/M2/flow/stores/tests/test_sqlite_result_store.py",
@@ -11397,6 +11413,7 @@
     "os_organism/Epoptis/database_reporting/tests/test_conformity.py",
     "os_organism/Epoptis/database_reporting/tests/test_inventory.py",
     "os_organism/Epoptis/database_reporting/tests/test_result.py",
+    "os_organism/Epoptis/source_reporting/tests/test_source_inputs.py",
     "os_organism/M2/flow/tests/test_bl084_ap3_move_flow.py",
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
@@ -11556,6 +11573,7 @@
     "os_organism/EC/bootstrap/tests/test_release_stop.py",
     "os_organism/EC/bootstrap/tests/test_spawn.py",
     "os_organism/EC/registry/tests/test_migration_013.py",
+    "os_organism/Epoptis/source_reporting/tests/test_source_inputs.py",
     "os_organism/MK/governance/tests/test_migration_007_rehearsal.py",
     "os_organism/MK/governance/tests/test_persistence_integration.py",
     "os_organism/persistence/tests/test_baseline.py",
@@ -12007,6 +12025,7 @@
     "os_organism/EC/router/tests/test_client_deploy.py",
     "os_organism/EC/workerbee/tests/test_http_adapter.py",
     "os_organism/Epoptis/database_reporting/tests/test_inventory.py",
+    "os_organism/Epoptis/source_reporting/tests/test_source_inputs.py",
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
     "os_organism/M2/tests/test_dynamic_endpoint.py",
@@ -12066,6 +12085,7 @@
     "os_organism/E3/comms_harness/tests/test_run_battery.py",
     "os_organism/E3/devtools/tests/test_release_activate.py",
     "os_organism/EC/file_service/tests/test_persistence_bootstrap.py",
+    "os_organism/Epoptis/source_reporting/tests/test_source_inputs.py",
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
     "os_organism/M2/tests/test_execution_router.py",
@@ -12243,6 +12263,7 @@
     "os_organism/E3/comms_harness/tests/test_run_battery.py",
     "os_organism/E3/devtools/tests/test_release_activate.py",
     "os_organism/EC/file_service/tests/test_persistence_bootstrap.py",
+    "os_organism/Epoptis/source_reporting/tests/test_source_inputs.py",
     "os_organism/M2/identity/tests/test_session_request_store.py",
     "os_organism/M2/tests/test_bl063_ap5_caller_gate.py",
     "os_organism/M2/tests/test_execution_router.py",
@@ -13374,6 +13395,7 @@
      "os_organism/Epoptis/dependency_reporting/tests/test_runtime_context.py",
      "os_organism/Epoptis/dependency_reporting/tests/test_test_justification.py",
      "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py",
+     "os_organism/Epoptis/source_reporting/tests/test_source_inputs.py",
      "os_organism/M2/flow/stores/tests/conftest.py",
      "os_organism/M2/flow/stores/tests/test_pending_retention.py",
      "os_organism/M2/flow/stores/tests/test_sqlite_pending_store.py",

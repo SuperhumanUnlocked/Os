@@ -152,9 +152,14 @@ const INTERPRETERS: [(&str, Label); 7] = [
     ("pwsh", Label::PowerShell),
 ];
 
-/// The package directory of a Product tree, or the DevInfra repository.
+/// What decides a path's domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Layout(&'static str);
+pub(super) enum Layout {
+    /// A Product tree with its code in this package directory.
+    Product(&'static str),
+    /// The DevInfra repository: one domain.
+    DevInfra,
+}
 
 /// The Product layout of a complete tree: exactly one of the two package
 /// markers, as a regular file.
@@ -164,8 +169,8 @@ pub(super) fn layout(entries: &[Entry]) -> Option<Layout> {
         entries.iter().any(|e| e.is_file() && e.path == marker)
     };
     match (has("Gepetto"), has("os_organism")) {
-        (true, false) => Some(Layout("Gepetto")),
-        (false, true) => Some(Layout("os_organism")),
+        (true, false) => Some(Layout::Product("Gepetto")),
+        (false, true) => Some(Layout::Product("os_organism")),
         _ => None,
     }
 }
@@ -186,8 +191,10 @@ const DOMAINS: [(&str, Domain); 9] = [
 
 fn domain(path: &str, layout: Option<Layout>) -> (Domain, String) {
     let unassigned = |why: &str| (Domain::Unassigned, why.to_string());
-    let Some(Layout(package)) = layout else {
-        return unassigned("no-layout");
+    let package = match layout {
+        Some(Layout::Product(package)) => package,
+        Some(Layout::DevInfra) => return (Domain::DevInfra, "repository".into()),
+        None => return unassigned("no-layout"),
     };
     let Some(inner) = path
         .strip_prefix(package)
@@ -280,7 +287,7 @@ fn shebang(header: &[u8]) -> Option<(&'static str, Label)> {
     })
 }
 
-/// The row of `entry` in a Product tree of `layout`.
+/// The row of `entry` in a tree of `layout`.
 pub(super) fn classify(entry: &Entry, layout: Option<Layout>) -> Row {
     let (class, label, evidence) =
         by_name(entry).unwrap_or_else(|| match entry.header.as_deref().and_then(shebang) {

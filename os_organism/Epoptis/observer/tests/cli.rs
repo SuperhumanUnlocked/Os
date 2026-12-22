@@ -38,7 +38,7 @@ fn every_other_invocation_exits_two_with_usage() {
          | {name} set-schedule --config <path> --instance <id> --guard <world|database> \
          --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly> \
          | {name} source-inventory --repo-root <path> --git-exe <path> \
-         [--machine-config <path>] (request on stdin)\n",
+         [--machine-config <path>] [--capture <production|export>=<file>]... (request on stdin)\n",
         name = env!("CARGO_PKG_NAME")
     );
     for arguments in [
@@ -2609,8 +2609,8 @@ const DESIGN_SNAPSHOT: &str = r#"{
 }"#;
 
 /// The design's example byte for byte (its layout whitespace aside), twice,
-/// with exit 5; exit 0 without `production`; exit 2 with an empty stdout for
-/// everything refused. No file of the repository, the lanes or the machine
+/// with exit 5; exit 0 without `production` and with its capture; exit 2 with
+/// an empty stdout for everything refused. No file of the repository, the lanes or the machine
 /// directory changes, and the declared instance leaves no trace.
 #[test]
 fn source_inventory_answers_the_design_example_and_leaves_nothing_behind() {
@@ -2637,6 +2637,20 @@ fn source_inventory_answers_the_design_example_and_leaves_nothing_behind() {
         } }
     });
     std::fs::write(&config, document.to_string()).unwrap();
+    let release = base.path().join("releases").join("v2");
+    let line = format!(
+        "release | OK | tag=v2 | commit={commit} | rehearsal=False | root={} | production=True\r\n",
+        release.display()
+    );
+    let evidence = serde_json::json!({
+        "v": 1, "target": "production", "observed_at": "2026-12-22T10:11:12.345Z",
+        "call": { "exit": 0, "stdout": line },
+        "current": base.path().join("current"), "before": release, "after": release
+    });
+    let captured = base.path().join("a=b.json");
+    std::fs::write(&captured, evidence.to_string()).unwrap();
+    let mut evidence = std::ffi::OsString::from("production=");
+    evidence.push(&captured);
     let exe = git_exe();
     let [root_flag, git_flag, config_flag] =
         ["--repo-root", "--git-exe", "--machine-config"].map(std::ffi::OsStr::new);
@@ -2670,13 +2684,31 @@ fn source_inventory_answers_the_design_example_and_leaves_nothing_behind() {
         format!("{expected}\n")
     );
 
-    let no_unicode = std::ffi::OsString::from_wide(&[0x43, 0x3a, 0x5c, 0xd800]);
+    // With the owner's evidence, production is one more binding of the commit.
     let capture = std::ffi::OsStr::new("--capture");
-    let evidence = std::ffi::OsStr::new("production=x.json");
+    let proven = [&complete[..], &[capture, evidence.as_os_str()]].concat();
+    let output = inventory(&proven, DESIGN_REQUEST);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let found: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let production = &found["bindings"]["production"];
+    assert_eq!(production["commit"], commit);
+    assert_eq!(production["tag"], "v2");
+    assert_eq!(production["observed_at"], "2026-12-22T10:11:12.345Z");
+    assert!(
+        production["ref"]
+            .as_str()
+            .is_some_and(|digest| digest.starts_with("sha256:"))
+    );
+    assert_eq!(found["inventories"], expected["inventories"]);
+    assert_eq!(inventory(&proven, DESIGN_REQUEST).stdout, output.stdout);
+
+    let no_unicode = std::ffi::OsString::from_wide(&[0x43, 0x3a, 0x5c, 0xd800]);
+    let [of_a_lane, no_file, no_target] =
+        ["lane_1=x.json", "production=", "x.json"].map(std::ffi::OsStr::new);
     let relative = std::ffi::OsStr::new("git.exe");
     let inside = main.join("git.exe");
     let newer = DESIGN_REQUEST.replace(r#"version":1"#, r#"version":2"#);
-    let refused: [(&str, Vec<&std::ffi::OsStr>, &str); 11] = [
+    let refused: [(&str, Vec<&std::ffi::OsStr>, &str); 13] = [
         ("no option", vec![], DESIGN_REQUEST),
         ("no --git-exe", complete[..2].to_vec(), DESIGN_REQUEST),
         ("no value", complete[..5].to_vec(), DESIGN_REQUEST),
@@ -2691,8 +2723,18 @@ fn source_inventory_answers_the_design_example_and_leaves_nothing_behind() {
             DESIGN_REQUEST,
         ),
         (
-            "--capture",
-            [&complete[..], &[capture, evidence]].concat(),
+            "a capture of a lane",
+            [&complete[..], &[capture, of_a_lane]].concat(),
+            DESIGN_REQUEST,
+        ),
+        (
+            "a capture without a file",
+            [&complete[..], &[capture, no_file]].concat(),
+            DESIGN_REQUEST,
+        ),
+        (
+            "a capture without a target",
+            [&complete[..], &[capture, no_target]].concat(),
             DESIGN_REQUEST,
         ),
         (

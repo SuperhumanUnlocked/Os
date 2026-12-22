@@ -34,8 +34,9 @@
 //! fails exits 1. Any other invocation prints the usage line and exits 2.
 //!
 //! `source-inventory --repo-root <main worktree> --git-exe <git>
-//! [--machine-config <path>]` reads one inventory request from stdin and
-//! writes one snapshot of the requested committed revisions to stdout
+//! [--machine-config <path>] [--capture <target>=<file>]...` reads one
+//! inventory request from stdin and writes one snapshot of the requested
+//! committed revisions to stdout
 //! (`source_reporting`): exit 0 complete, 5 with gaps, 2 with
 //! `REQUEST_INVALID` on stderr. It starts no instance and writes no file.
 //!
@@ -49,6 +50,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
+use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -116,6 +118,8 @@ struct Options {
     repo_root: OsString,
     git_exe: OsString,
     machine_config: Option<OsString>,
+    /// Target and file of each `--capture`, in order.
+    captures: Vec<(String, PathBuf)>,
 }
 
 enum Command {
@@ -178,7 +182,7 @@ fn main() -> ExitCode {
 }
 
 const SOURCE_INVENTORY_USAGE: &str = "source-inventory --repo-root <path> --git-exe <path> \
-     [--machine-config <path>] (request on stdin)";
+     [--machine-config <path>] [--capture <production|export>=<file>]... (request on stdin)";
 
 /// `--version` alone; `source-inventory` with its own options; `run`/`stop`/`rebuild-state` with `--config` and
 /// `--instance`; `set-schedule` with those and `--guard`, `--environment`,
@@ -262,14 +266,20 @@ fn parse_command(args: &[OsString]) -> Option<Command> {
     })
 }
 
-/// Each option at most once with a non-empty value, `--repo-root` and
-/// `--git-exe` required, nothing else. Values keep their `OsString` form.
+/// `--capture <target>=<file>` any number of times, every other option at most
+/// once, each with a non-empty value; `--repo-root` and `--git-exe` required,
+/// nothing else. Paths keep their `OsString` form.
 fn parse_source_inventory(rest: &[OsString]) -> Option<Options> {
     let (pairs, []) = rest.as_chunks::<2>() else {
         return None;
     };
     let mut values: [Option<OsString>; 3] = [None, None, None];
+    let mut captures = Vec::new();
     for [name, value] in pairs {
+        if name == "--capture" {
+            captures.push(split_capture(value)?);
+            continue;
+        }
         let index = ["--repo-root", "--git-exe", "--machine-config"]
             .iter()
             .position(|known| name == known)?;
@@ -282,7 +292,17 @@ fn parse_source_inventory(rest: &[OsString]) -> Option<Options> {
         repo_root: repo_root?,
         git_exe: git_exe?,
         machine_config,
+        captures,
     })
+}
+
+/// `<target>=<file>` at its first `=`, neither part empty.
+fn split_capture(value: &OsStr) -> Option<(String, PathBuf)> {
+    let wide: Vec<u16> = value.encode_wide().collect();
+    let at = wide.iter().position(|unit| *unit == u16::from(b'='))?;
+    let target = String::from_utf16(&wide[..at]).ok()?;
+    let file = OsString::from_wide(&wide[at + 1..]);
+    (!target.is_empty() && !file.is_empty()).then(|| (target, file.into()))
 }
 
 fn source_inventory(options: Option<Options>) -> ExitCode {
@@ -296,6 +316,12 @@ fn source_inventory(options: Option<Options>) -> ExitCode {
             options.machine_config.as_deref().map(OsStr::as_ref),
         )
         .and_then(|context| {
+            let context = options
+                .captures
+                .into_iter()
+                .try_fold(context, |context, (target, file)| {
+                    context.with_capture(&target, file)
+                })?;
             let request = Request::read(std::io::stdin().lock())?;
             SourceGuard::new(context).collect(request)
         }),

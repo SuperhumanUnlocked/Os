@@ -12,13 +12,15 @@ use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::classify::{Class, Domain, Label};
+use super::evidence::Pin;
 use super::git::Fault;
 use crate::change::RootKey;
+use crate::timestamp::Timestamp;
 
 const SCHEMA_VERSION: u32 = 1;
 /// The version of the rule table in `classify`.
 const RULES_VERSION: u32 = 1;
-/// The largest request, and the largest machine file, that is read.
+/// The largest request, machine file and capture that is read.
 pub(super) const MAX_INPUT_BYTES: u64 = 8 << 20;
 
 /// Declare a closed vocabulary: its wire spellings, ordered by them.
@@ -208,6 +210,17 @@ impl Request {
     pub fn targets(&self) -> &[Target] {
         &self.targets
     }
+
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+}
+
+fn lower_hex(text: &str, length: usize) -> bool {
+    text.len() == length
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// A Git object id: 40 lowercase hexadecimal characters.
@@ -217,15 +230,47 @@ pub struct Oid(String);
 
 impl Oid {
     pub fn parse(text: &str) -> Option<Self> {
-        let valid = text.len() == 40
-            && text
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        valid.then(|| Self(text.to_string()))
+        lower_hex(text, 40).then(|| Self(text.to_string()))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for Oid {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::parse(&String::deserialize(deserializer)?)
+            .ok_or_else(|| D::Error::custom("not an object id"))
+    }
+}
+
+/// A SHA-256 digest: `sha256:` and 64 lowercase hexadecimal characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Digest(String);
+
+impl Digest {
+    pub fn parse(text: &str) -> Option<Self> {
+        text.strip_prefix("sha256:")
+            .is_some_and(|hex| lower_hex(hex, 64))
+            .then(|| Self(text.to_string()))
+    }
+
+    pub(super) fn of(hash: [u8; 32]) -> Self {
+        let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        Self(format!("sha256:{hex}"))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for Digest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::parse(&String::deserialize(deserializer)?)
+            .ok_or_else(|| D::Error::custom("not a SHA-256 digest"))
     }
 }
 
@@ -254,12 +299,36 @@ pub struct Gap {
     pub target: &'static str,
 }
 
+/// Where a target's revision comes from. `reference` is the Git name it was
+/// read from, or the digest of the capture that proves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Binding {
     pub commit: Oid,
+    /// Of `export` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub export_identity: Option<Digest>,
+    /// When the capture was taken; none without a capture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<Timestamp>,
     #[serde(rename = "ref")]
     pub reference: String,
+    /// Of `production` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     pub tree: Oid,
+}
+
+impl Binding {
+    pub(super) fn new(pin: Pin, tree: Oid) -> Self {
+        Self {
+            commit: pin.commit,
+            export_identity: pin.export_identity,
+            observed_at: pin.observed_at,
+            reference: pin.reference,
+            tag: pin.tag,
+            tree,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
