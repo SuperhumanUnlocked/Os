@@ -368,6 +368,7 @@
   },
   "os_organism/E3/assessment/assessment_db_cli.py": {
    "production": [
+    "os_organism/E3/assessment/_trial_input.py",
     "os_organism/E3/assessment/candidates.py"
    ],
    "providers": [],
@@ -402,7 +403,6 @@
   },
   "os_organism/E3/assessment/candidates.py": {
    "production": [
-    "os_organism/E3/assessment/_trial_input.py",
     "os_organism/E3/assessment/assessment_db_cli.py",
     "os_organism/E3/assessment/trial.py"
    ],

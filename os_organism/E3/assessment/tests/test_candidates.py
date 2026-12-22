@@ -168,7 +168,7 @@ def test_private_selection_refuses_ambiguity_source_and_drift(local, monkeypatch
     duplicate.write_bytes(path.read_bytes())
     output.write_bytes(b"stale")
     with pytest.raises(ValueError):
-        candidates._select("primitive", folder.parent)
+        cli._select_trial("primitive", folder.parent)
     duplicate.unlink()
     with monkeypatch.context() as patch:
         def guard(targets):
@@ -177,7 +177,7 @@ def test_private_selection_refuses_ambiguity_source_and_drift(local, monkeypatch
 
         patch.setattr(db, "require_release_source", guard)
         with pytest.raises(db.SourceOriginError):
-            candidates._select("primitive", folder.parent)
+            cli._select_trial("primitive", folder.parent)
     original = candidates._validated
 
     def drift(inputs):
@@ -187,7 +187,7 @@ def test_private_selection_refuses_ambiguity_source_and_drift(local, monkeypatch
 
     monkeypatch.setattr(candidates, "_validated", drift)
     with pytest.raises(ValueError):
-        candidates._select("primitive", folder.parent)
+        cli._select_trial("primitive", folder.parent)
     assert output.read_bytes() == b"stale" and not cli.canonical_db_path().exists()
 
 
@@ -200,7 +200,6 @@ def test_saved_trial_command(local, tmp_path, monkeypatch, shape):
 
     import yaml
 
-    from os_organism.E3.assessment import candidates
     from os_organism.E3.assessment.tests.test_ec_projection import SUBJECT
     from os_organism.EC.device_agents.app.core import profile_inventory as inv
     from os_organism.EC.device_agents.app.core import resolver
@@ -239,7 +238,7 @@ def test_saved_trial_command(local, tmp_path, monkeypatch, shape):
 
     (folder / "one.json").write_text(json.dumps(item))
     output.write_bytes(b"ignore this display")
-    selected = json.loads(candidates._select(shape, folder.parent))
+    selected = json.loads(cli._select_trial(shape, folder.parent))
     target = dict(device_id=fields["hardware_provenance"]["device_id"], client_id=PLACEMENT["client_id"])
     auth = SimpleNamespace(machine=SimpleNamespace(name="fixture", ssh_user="test", host="fixture"),
                            target=target, release="d" * 64,
@@ -300,6 +299,14 @@ def test_saved_trial_command(local, tmp_path, monkeypatch, shape):
         row = preparation.plan_intake(selected["payload"], created_via="assessment", now="1970-01-01T00:00:00+00:00")
         _, manifests = preparation._assets(approval, selected["payload"]["cli_flags"])
         approval["expected_launch"] = preparation._generate(row.candidate, manifests)[0]
+    else:
+        # A matching candidate in both locations cannot authorize a different parent root.
+        other = tmp_path / "other" / "assessment"
+        (other / "candidates").mkdir(parents=True)
+        (other / "candidates" / "one.json").write_bytes((folder / "one.json").read_bytes())
+        with monkeypatch.context() as patch:
+            patch.setattr(preparation, "store_dir", lambda name: other)
+            assert invoke() == 1 and not captured
     assert invoke() == 0
     assert len(captured) == 1 and output.read_bytes() == b"ignore this display"
     assert not cli.canonical_db_path().exists()

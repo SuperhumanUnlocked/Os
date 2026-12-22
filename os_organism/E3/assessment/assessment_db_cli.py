@@ -926,6 +926,13 @@ def candidate_paths(store: Path) -> tuple[Path, Path]:
     return store.parent / "candidates", store.parent / "trial-candidates.v1.json"
 
 
+def _select_trial(profile: str, expected_root: Path) -> bytes:
+    """Resolve the child store on demand, independently of the EC parent's root."""
+    from .candidates import _select
+
+    return _select(profile, expected_root, store=canonical_db_path())
+
+
 def _refresh_candidates(args) -> int:
     try:
         if args.db != canonical_db_path():

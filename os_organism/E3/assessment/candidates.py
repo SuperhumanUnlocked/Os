@@ -192,13 +192,12 @@ def _validated(inputs):
     return candidates, projections
 
 
-def _select(profile: str, expected_root: Path) -> bytes:
+def _select(profile: str, expected_root: Path, *, store: Path) -> bytes:
     """Read the complete canonical set without opening the DB or the display."""
-    from .assessment_db_cli import candidate_paths, canonical_db_path
+    from .assessment_db_cli import candidate_paths
 
-    store = canonical_db_path()
-    folder, _ = candidate_paths(store)
     _require(store.parent == expected_root)
+    folder, _ = candidate_paths(store)
     targets = [store, folder]
     db.require_release_source(targets)
     db.admit_paths(targets)
