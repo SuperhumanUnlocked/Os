@@ -527,12 +527,25 @@ def test_worlds_are_attributed_per_root_and_an_absent_project_is_not_a_malformed
     assert malformed["installation"]["status"] == "failed" and gaps[-1].code == "world-unreadable"
 
 
-def _oracle_payload(*, version="0.3.297", failures=(), names=("inspect_ai",)):
+PIN = "python@sha256:" + "a" * 64
+
+
+def _sandbox(server="present", image="present", digests=(PIN,)):
+    down = None if server == "present" else "Cannot connect to the Docker daemon"
+    held = image == "present"
+    return {"client": {"status": "present", "version": "29.0.1", "reason": None},
+            "server": {"status": server, "version": "29.0.2" if down is None else None, "reason": down},
+            "image": {"declared": PIN, "status": image, "image_id": "sha256:" + "b" * 64 if held else None,
+                      "repo_digests": list(digests) if held else None, "reason": None if held else "why"}}
+
+
+def _oracle_payload(*, version="0.3.297", failures=(), names=("inspect_ai",), sandbox=None):
     return json.dumps({
         "schema_version": 1, "owner": inv.ASSESSMENT_ORACLE_OWNER, "observed_at": "2026-12-21T00:00:00+00:00",
         "binding": {"profile": "oracle-required", "runtime": {"distro": "U", "python": "/p"}, "sources": {},
                     "expected": {"python_version": "3.12.3", "inspect_ai_version": "0.3.297", "source": "pins"}},
         "applicability": "applicable", "guest": {}, "failures": list(failures),
+        "sandbox": None if failures else sandbox or _sandbox(),
         "environment": None if failures else {"python_version": "3.12.3"},
         "items": [] if failures else [{"name": n, "version": version, "requires_dist": []} for n in names],
     })
@@ -557,6 +570,81 @@ def test_oracle_evidence_is_held_against_the_e3_pins(kwargs, expect):
     by_id = {s["id"]: s for s in subjects}
     if expect == "gap":
         assert by_id["oracle:interpreter"]["installation"]["status"] == "failed"
-        assert [g.code for g in gaps] == ["oracle-unobserved"]
+        assert [g.code for g in gaps] == ["oracle-unobserved"] + ["sandbox-unobserved"] * 3
     else:
         assert by_id["oracle:dist:inspect-ai"]["installation"]["comparison_declared"] == expect and not gaps
+
+
+@pytest.mark.parametrize(
+    ("sandbox", "daemon", "image", "comparison"),
+    [
+        (_sandbox(), "present", "present", "conforms"),
+        (_sandbox(digests=("mirror/python@sha256:" + "a" * 64,)), "present", "present", "violates: wrong repository"),
+        (_sandbox(digests=("python@sha256:" + "c" * 64,)), "present", "present", "violates: digest mismatch"),
+        (_sandbox(image="absent"), "present", "absent", None),
+        (_sandbox(server="unreachable", image="not-observed"), "blocked", "not-observed", None),
+        (_sandbox(server="unreachable"), None, None, "rejected"),
+        (_sandbox(server="unreachable", image="absent"), None, None, "rejected"),
+    ],
+    ids=["pinned", "wrong-repository", "digest-mismatch", "missing", "daemon-unreachable", "held-without-daemon",
+         "absent-without-daemon"],
+)
+def test_the_sandbox_image_is_held_against_its_pin_only_by_an_answering_daemon(sandbox, daemon, image, comparison):
+    """Catches an image ID or foreign repository taken for the pin, and an unreachable daemon read as image evidence."""
+    payload = _oracle_payload(sandbox=sandbox)
+    evidence = inv.Evidence("o.json", inv.ASSESSMENT_ORACLE_OWNER, {}, "2026-12-21T00:00:00+00:00", payload,
+                            hashlib.sha256(payload.encode()).hexdigest(), {})
+    gaps: list[inv.Gap] = []
+    result, subjects = inv.normalize_oracle(evidence, gaps)
+    if comparison == "rejected":
+        assert result.failures and not subjects
+        return
+    by_id = {s["id"]: s["installation"] for s in subjects}
+    assert by_id["oracle:docker-daemon"]["status"] == daemon
+    held = by_id["oracle:sandbox-image"]
+    assert (held["status"], held["comparison_declared"]) == (image, comparison)
+    # Absence is a result; an unasked image is a gap.
+    assert [g.subject for g in gaps] == (["oracle:sandbox-image"] if image == "not-observed" else [])
+
+
+def _judge_payload(judge, status="present", **changes):
+    def item(tool, executable):
+        selected = tool == judge
+        return {"tool": tool, "executable": executable, "selected": selected, "path": "C:/x" if selected else None,
+                "source": "PATH" if selected else None, "status": status if selected else "unselected",
+                "version": "2.1.292" if selected and status == "present" else None, "reason": None}
+
+    items = [item("claude-code", "claude"), item("codex", "codex")]
+    return {"schema_version": 1, "owner": inv.ASSESSMENT_JUDGE_OWNER, "observed_at": "2026-12-21T00:00:00+00:00",
+            "binding": {"judge": judge}, "items": items, "failures": [],
+            "applicability": "applicable" if any(i["selected"] for i in items) else "inapplicable: x"} | changes
+
+
+@pytest.mark.parametrize(
+    ("payload", "expect", "gapped"),
+    [
+        (_judge_payload("codex"), {"claude-code": "not-observed", "codex": "present"}, []),
+        (_judge_payload("claude-code", "missing"), {"claude-code": "absent", "codex": "not-observed"}, []),
+        (_judge_payload("claude-code", "inaccessible"), {"claude-code": "blocked", "codex": "not-observed"},
+         ["judge:claude-code"]),
+        (_judge_payload("claude-code", "unverified"), {"claude-code": "failed", "codex": "not-observed"},
+         ["judge:claude-code"]),
+        (_judge_payload("none"), {"claude-code": "not-observed", "codex": "not-observed"}, []),
+        (_judge_payload("codex", binding={"judge": "claude-code"}), None, None),
+    ],
+    ids=["present", "missing", "inaccessible", "unverified", "unjudged", "contradiction"],
+)
+def test_a_judge_cli_applies_only_to_the_run_that_selects_it(payload, expect, gapped):
+    """Catches an unselected CLI reported as a requirement and an unidentified one reported as present or absent."""
+    text = json.dumps(payload)
+    evidence = inv.Evidence("j.json", inv.ASSESSMENT_JUDGE_OWNER, {}, "2026-12-21T00:00:00+00:00", text,
+                            hashlib.sha256(text.encode()).hexdigest(), {})
+    gaps: list[inv.Gap] = []
+    result, subjects = inv.normalize_judge(evidence, gaps)
+    if expect is None:
+        assert result.failures and not subjects
+        return
+    assert {s["id"].removeprefix("judge:"): s["installation"]["status"] for s in subjects} == expect
+    assert [g.subject for g in gaps] == gapped
+    assert [s["id"] for s in subjects if s["applicability"].startswith("applicable")] == [
+        f"judge:{tool}" for tool in expect if tool == payload["binding"]["judge"]]

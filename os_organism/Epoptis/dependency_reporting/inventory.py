@@ -834,13 +834,14 @@ def environment_subjects(
 
 # ==========================================================================
 # owner evidence of the other environments: DevInfra checkout and export,
-# Assessment Oracle (AP-1b E1, F207-07/08)
+# Assessment Oracle and judge (AP-1b E1, AP-1c, F207-06/07/08)
 # ==========================================================================
 
 DEVINFRA_CHECKOUT_OWNER = "devinfra-checkout"
 DEVINFRA_EXPORT_OWNER = "devinfra-export"
-#: E3/assessment/dependency_evidence.py OWNER, restated: Epoptis imports no E³ code.
+#: E3/assessment/dependency_evidence.py OWNER and JUDGE_OWNER, restated: Epoptis imports no E³ code.
 ASSESSMENT_ORACLE_OWNER = "assessment-oracle"
+ASSESSMENT_JUDGE_OWNER = "assessment-judge"
 #: F207-08: every asset of the bound tools/bin/manifest.toml is an activation
 #: prerequisite (revisions._activate verifies them all).
 EXPECTED_DEVINFRA_ASSETS = ("gitleaks", "osv-scanner", "lychee", "scc", "posix_sh")
@@ -851,8 +852,16 @@ _CHECKOUT_KEYS = frozenset({"schema_version", "root", "revision", "origin", "wor
 _EXPORT_KEYS = frozenset({"schema_version", "product_root", "pythonpath", "executing_export", "layouts_found",
                           "verifier", "interpreter", "run_requested", "resolutions", "asset_manifest"})
 _ORACLE_KEYS = frozenset({"schema_version", "owner", "binding", "observed_at", "applicability", "environment",
-                          "guest", "items", "failures"})
+                          "guest", "sandbox", "items", "failures"})
 _ORACLE_BINDING_KEYS = frozenset({"profile", "runtime", "sources", "expected"})
+_JUDGE_KEYS = frozenset({"schema_version", "owner", "binding", "observed_at", "applicability", "items", "failures"})
+_JUDGE_ITEM_KEYS = frozenset({"tool", "executable", "selected", "path", "source", "status", "version", "reason"})
+#: The owner's statuses as installation statuses. A stated absence or an
+#: unreachable daemon is a result; every other shortfall carries a gap.
+_JUDGE_STATUSES = {"unselected": "not-observed", "present": "present", "missing": "absent",
+                   "inaccessible": "blocked", "unverified": "failed"}
+_DOCKER_STATUSES = {"present": "present", "absent": "absent", "unreachable": "blocked", "unverified": "failed",
+                    "not-observed": "not-observed"}
 
 
 def _resolved(value: Any) -> Path | None:
@@ -1135,10 +1144,14 @@ def normalize_oracle(evidence: Evidence, gaps: list[Gap]) -> tuple[OwnerResult, 
     if len(names) != len(items) or len(set(names)) != len(names):
         result.failures.append("a distribution is named twice or malformed: the answer is ambiguous")
         return result, []
+    inapplicable = str(data["applicability"]).startswith("inapplicable")
+    problem = _sandbox_problem(data["sandbox"], inapplicable)
+    if problem is not None:
+        result.failures.append(problem)
+        return result, []
     result.binding = {**result.binding, "oracle": binding}
     runtime, expected = binding["runtime"], binding["expected"]
     environment = f"oracle:{runtime.get('distro')}:{runtime.get('python')}"
-    inapplicable = str(data["applicability"]).startswith("inapplicable")
     observed = data["environment"]
     interpreter_id = "oracle:interpreter"
     python_version = observed.get("python_version") if isinstance(observed, dict) else None
@@ -1181,7 +1194,135 @@ def normalize_oracle(evidence: Evidence, gaps: list[Gap]) -> tuple[OwnerResult, 
             "update": None,
             "provenance": {"installation": "importlib.metadata under the configured guest interpreter"},
         })
+    subjects.extend(_sandbox_subjects(data, evidence, environment, inapplicable, gaps))
     result.items = [{"item": n} for n in names]
+    return result, subjects
+
+
+def _sandbox_problem(sandbox: Any, inapplicable: bool) -> str | None:
+    """Why the answer's `sandbox` is not readable; None is a guest that was asked nothing."""
+    if sandbox is None:
+        return None
+    if inapplicable:
+        return "an inapplicable profile answered sandbox evidence"
+    if not isinstance(sandbox, dict) or set(sandbox) != {"client", "server", "image"}:
+        return "sandbox malformed"
+    for name, keys in (("client", {"status", "version", "reason"}), ("server", {"status", "version", "reason"}),
+                       ("image", {"declared", "status", "image_id", "repo_digests", "reason"})):
+        part = sandbox[name]
+        if not isinstance(part, dict) or set(part) != keys or part["status"] not in _DOCKER_STATUSES:
+            return f"sandbox {name} malformed"
+        identified = part["image_id"] and isinstance(part["repo_digests"], list) if name == "image" \
+            else isinstance(part["version"], str)
+        if bool(identified) != (part["status"] == "present"):
+            return f"sandbox {name} is {part['status']} but {'carries' if identified else 'lacks'} an identity"
+    if sandbox["image"]["status"] in ("present", "absent") and sandbox["server"]["status"] != "present":
+        return "image evidence without a daemon that answered"
+    return None
+
+
+def _image_comparison(declared: Any, digests: list[Any]) -> str:
+    """The pinned `<repo>@<digest>` against RepoDigests; the image ID never stands in for a digest."""
+    if declared in digests:
+        return "conforms"
+    repository, _, digest = str(declared).partition("@")
+    held = [str(d).partition("@") for d in digests]
+    if any(d == digest for _r, _at, d in held):
+        return "violates: wrong repository"
+    if any(r == repository for r, _at, _d in held):
+        return "violates: digest mismatch"
+    return "violates: neither the repository nor the digest is held"
+
+
+def _sandbox_subjects(data: dict[str, Any], evidence: Evidence, environment: str, inapplicable: bool,
+                      gaps: list[Gap]) -> list[dict[str, Any]]:
+    """The guest's Docker client, daemon and sandbox image (F207-07), each on its own evidence."""
+    unasked = {"status": "not-observed", "version": None, "image_id": None, "repo_digests": None, "declared": None,
+               "reason": "the profile runs no sandbox" if inapplicable else "the guest was asked nothing"}
+    sandbox = data["sandbox"] or {"client": unasked, "server": unasked, "image": unasked}
+    subjects = []
+    for name, subject_id, kind in (("client", "oracle:docker-client", "oracle-docker"),
+                                   ("server", "oracle:docker-daemon", "oracle-docker"),
+                                   ("image", "oracle:sandbox-image", "oracle-sandbox-image")):
+        part = sandbox[name]
+        status = _DOCKER_STATUSES[part["status"]]
+        installation = {"status": status, "owner_status": part["status"], "reason": part["reason"],
+                        "observed_at": evidence.captured_at}
+        declaration = None
+        if name == "image":
+            installation |= {"image_id": part["image_id"], "repo_digests": part["repo_digests"],
+                             "comparison_declared": _image_comparison(part["declared"], part["repo_digests"])
+                             if status == "present" else None}
+            if part["declared"] is not None:
+                declaration = {"image": part["declared"],
+                               "source": "E3/assessment/instruments/sandbox/compose.yaml image"}
+        else:
+            installation["version"] = part["version"]
+        if status in ("failed", "not-observed") and not inapplicable:
+            gaps.append(Gap("sandbox-unobserved", f"{name}: {part['reason']}", subject_id, environment))
+        subjects.append({
+            "id": subject_id, "kind": kind, "environment": environment, "applicability": data["applicability"],
+            "consumer": {"owner": "E3/assessment/oracle_runtime.py::OracleRuntime.tool_command"},
+            "evidence": {"owner": ASSESSMENT_ORACLE_OWNER, "payload_sha256": evidence.digest},
+            "declaration": declaration, "lock": None, "installation": installation, "update": None,
+            "provenance": {"installation": f"{ASSESSMENT_ORACLE_OWNER} capture {evidence.captured_at} (historical)"},
+        })
+    return subjects
+
+
+def normalize_judge(evidence: Evidence, gaps: list[Gap]) -> tuple[OwnerResult, list[dict[str, Any]]]:
+    """The agent CLI the run's judge selection starts (F207-06); an unselected one is inapplicable."""
+    result = OwnerResult(ASSESSMENT_JUDGE_OWNER, dict(evidence.binding), evidence.captured_at, "captured")
+    data, problem = _payload_json(evidence, _JUDGE_KEYS)
+    if data is None:
+        result.failures.append(str(problem))
+        return result, []
+    binding, items = data["binding"], data["items"]
+    if data["owner"] != ASSESSMENT_JUDGE_OWNER or not isinstance(binding, dict) or set(binding) != {"judge"}:
+        result.failures.append("not an assessment-judge answer of schema 1")
+    elif _iso(data["observed_at"]) != _iso(evidence.captured_at):
+        result.failures.append(f"captured_at differs from the answer's own observed_at {data['observed_at']!r}")
+    elif data["failures"] != [] or not isinstance(items, list) or not items or not all(
+            isinstance(i, dict) and set(i) == _JUDGE_ITEM_KEYS and isinstance(i["tool"], str)
+            and i["status"] in _JUDGE_STATUSES for i in items):
+        result.failures.append("items or failures malformed")
+    elif len({i["tool"] for i in items}) != len(items):
+        result.failures.append("a judge tool is named twice: the answer is ambiguous")
+    else:
+        for item in items:
+            selected = item["tool"] == binding["judge"]
+            if item["selected"] is not selected or (item["status"] == "unselected") is selected \
+                    or isinstance(item["version"], str) != (item["status"] == "present"):
+                result.failures.append(f"{item['tool']}: status {item['status']} contradicts the selection "
+                                       f"{binding['judge']!r} or its version {item['version']!r}")
+        if str(data["applicability"]).startswith("inapplicable") is any(i["selected"] is True for i in items):
+            result.failures.append("applicability contradicts the selection")
+    if result.failures:
+        return result, []
+    result.binding = {**result.binding, "judge": binding["judge"]}
+    subjects = []
+    for item in items:
+        subject_id = f"judge:{item['tool']}"
+        status = _JUDGE_STATUSES[item["status"]]
+        if status in ("failed", "blocked"):
+            gaps.append(Gap("judge-cli-unverified", f"{item['status']}: {item['reason']}", subject_id, "host"))
+        subjects.append({
+            "id": subject_id, "kind": "judge-cli", "environment": "host",
+            "applicability": f"applicable: the run's judge is agent-cli:{item['tool']}" if item["selected"]
+            else f"inapplicable: the run's judge selection is {binding['judge']}",
+            "consumer": {"owner": "E3/assessment/instruments/judge/agent_cli.py::select_executable",
+                         "executable": item["executable"]},
+            "evidence": {"owner": ASSESSMENT_JUDGE_OWNER, "payload_sha256": evidence.digest},
+            "declaration": None, "lock": None,
+            "installation": {"status": status, "owner_status": item["status"], "version": item["version"],
+                             "path": item["path"], "source": item["source"], "reason": item["reason"],
+                             "note": "resolved through the capture's PATH; the judge resolves through its own "
+                                     "launch PATH" if item["source"] == "PATH" else None,
+                             "observed_at": evidence.captured_at},
+            "update": None,
+            "provenance": {"installation": f"{ASSESSMENT_JUDGE_OWNER} capture {evidence.captured_at} (historical)"},
+        })
+    result.items = [{"item": i["tool"]} for i in items]
     return result, subjects
 
 
@@ -1191,6 +1332,7 @@ _OWNER_PLACEHOLDERS = {
     DEVINFRA_CHECKOUT_OWNER: (f"{DEVINFRA_CHECKOUT_OWNER}:world", "uv-world"),
     DEVINFRA_EXPORT_OWNER: (DEVINFRA_EXPORT_OWNER, "devinfra-export"),
     ASSESSMENT_ORACLE_OWNER: ("oracle:interpreter", "oracle-interpreter"),
+    ASSESSMENT_JUDGE_OWNER: ("judge", "judge-cli"),
 }
 _DEVINFRA_OWNERS = frozenset({DEVINFRA_CHECKOUT_OWNER, DEVINFRA_EXPORT_OWNER})
 
@@ -1228,7 +1370,8 @@ def devinfra_link(subjects: dict[str, dict[str, Any]], gaps: list[Gap]) -> list[
 
 _ENVELOPE_KEYS = frozenset({"owner", "binding", "captured_at", "payload_sha256", "payload"})
 _SUPPORTED_OWNERS = {RUST_PROVISION_OWNER: {"exit_code"}, DEPENDENCY_REPORT_OWNER: set(),
-                     DEVINFRA_CHECKOUT_OWNER: set(), DEVINFRA_EXPORT_OWNER: set(), ASSESSMENT_ORACLE_OWNER: set()}
+                     DEVINFRA_CHECKOUT_OWNER: set(), DEVINFRA_EXPORT_OWNER: set(), ASSESSMENT_ORACLE_OWNER: set(),
+                     ASSESSMENT_JUDGE_OWNER: set()}
 #: Owners whose evidence describes another checkout than the observed root.
 #: Their binding names that checkout and its revision, never the observed one.
 _FOREIGN_BINDING_OWNERS = frozenset({DEVINFRA_CHECKOUT_OWNER})
@@ -1419,8 +1562,10 @@ def collect_inventory(
                 owner_result, produced = normalize_devinfra_checkout(evidence, gaps)
             elif evidence.owner == DEVINFRA_EXPORT_OWNER:
                 owner_result, produced = normalize_devinfra_export(evidence, root, gaps)
-            else:
+            elif evidence.owner == ASSESSMENT_ORACLE_OWNER:
                 owner_result, produced = normalize_oracle(evidence, gaps)
+            else:
+                owner_result, produced = normalize_judge(evidence, gaps)
             owner_results[evidence.owner] = owner_result
             for failure in owner_result.failures:
                 gaps.append(Gap("owner-response-rejected", f"{evidence.owner}: {failure}", scope="evidence"))
@@ -1498,7 +1643,7 @@ def collect_inventory(
 
 
 # ==========================================================================
-# owner captures (AP-1b): the evidence the inventory itself never takes
+# owner captures (AP-1b/c): the evidence the inventory itself never takes
 # ==========================================================================
 #
 #   python -m os_organism.Epoptis.dependency_reporting.inventory capture <owner> ... --out FILE
@@ -1622,7 +1767,7 @@ def capture_devinfra_export(root: Path, import_path: list[str] | None = None) ->
     return {"repo_root": str(root), "revision": revision}, json.dumps(payload, sort_keys=True)
 
 
-def capture_assessment_oracle(root: Path, profile: str, start_guest: bool = False) -> tuple[dict[str, Any], str, str]:
+def capture_assessment(root: Path, arguments: list[str]) -> tuple[dict[str, Any], str, str]:
     """The Assessment handoff: E³'s owner module under the Assessment interpreter of this root."""
     import subprocess
 
@@ -1636,9 +1781,7 @@ def capture_assessment_oracle(root: Path, profile: str, start_guest: bool = Fals
         python = root / package / "E3" / "assessment" / ".venv" / "bin" / "python"
     if not python.is_file():
         raise CaptureError(f"no Assessment interpreter under {root / package / 'E3' / 'assessment' / '.venv'}")
-    argv = [str(python), "-B", "-m", f"{package}.E3.assessment.dependency_evidence", "--profile", profile]
-    if start_guest:
-        argv.append("--start-guest")
+    argv = [str(python), "-B", "-m", f"{package}.E3.assessment.dependency_evidence", *arguments]
     # The envelope's environment (oracle overrides kept, PYTHONPATH replaced by this root).
     env = {**observed_envelope().environment(), "PYTHONPATH": str(root)}
     try:
@@ -1685,7 +1828,10 @@ def main(argv: list[str] | None = None) -> int:
     oracle.add_argument("--profile", required=True)
     oracle.add_argument("--start-guest", action="store_true",
                         help="A guest start is expressly authorized for this capture.")
-    for sub in (checkout, export, oracle):
+    judge = owners.add_parser(ASSESSMENT_JUDGE_OWNER)
+    judge.add_argument("--repo-root", type=Path, required=True)
+    judge.add_argument("--judge", required=True, help="The run's --judge selection, or 'none' for an unjudged run.")
+    for sub in (checkout, export, oracle, judge):
         sub.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
@@ -1698,7 +1844,11 @@ def main(argv: list[str] | None = None) -> int:
             binding, payload = capture_devinfra_export(args.repo_root)
             write_envelope(args.out, args.owner, binding, payload, started, (args.repo_root,))
         else:
-            binding, payload, started = capture_assessment_oracle(args.repo_root, args.profile, args.start_guest)
+            if args.owner == ASSESSMENT_ORACLE_OWNER:
+                arguments = ["--profile", args.profile, *(["--start-guest"] if args.start_guest else [])]
+            else:
+                arguments = ["--judge", args.judge]
+            binding, payload, started = capture_assessment(args.repo_root, arguments)
             write_envelope(args.out, args.owner, binding, payload, started, (args.repo_root,))
     except CaptureError as exc:
         print(f"CAPTURE REFUSED: {exc}", file=sys.stderr)

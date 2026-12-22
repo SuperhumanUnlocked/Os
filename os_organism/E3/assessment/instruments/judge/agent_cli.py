@@ -79,6 +79,11 @@ def _version(run: CliRun) -> str | None:
     return match.group(0) if match else None
 
 
+def select_executable(name: str, override: str | None = None) -> str | None:
+    """The one selection of an agent CLI, for judging and for its dependency evidence."""
+    return override or shutil.which(name)
+
+
 class _AgentCliProvider:
     TOOL: str
     EXECUTABLE: str
@@ -116,7 +121,7 @@ class _AgentCliProvider:
         requested = self._subject(rubric, version=UNSPECIFIED, model=self._model)
         if rubric.defect is not None:
             return JudgeFault(JUDGE_RUBRIC_INVALID, rubric.defect, requested)
-        executable = self._executable or shutil.which(self.EXECUTABLE)
+        executable = select_executable(self.EXECUTABLE, self._executable)
         if executable is None:
             return JudgeFault(JUDGE_UNAVAILABLE, "EXECUTABLE_MISSING", requested)
         prompt = build_prompt(rubric, evidence).encode("utf-8")
