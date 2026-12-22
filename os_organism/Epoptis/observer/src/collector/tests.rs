@@ -545,6 +545,178 @@ fn an_invalid_result_is_rejected_whole() {
         let error = parse(text.as_bytes(), &expected).expect_err(name);
         assert!(error.contains(needle), "{name}: {error}");
     }
+
+    // The cargo contract, from the producer's own faulted and read projects.
+    use serde_json::{Value, json};
+    let cargo = |change: &dyn Fn(&mut Value, &mut Value)| {
+        let mut raw: Value = serde_json::from_str(
+            &CARGO_FIXTURE
+                .replace("__GENERATED_AT__", &at)
+                .replace("__ROOT__", r"D:\\Prod\\current"),
+        )
+        .unwrap();
+        let rows = raw["observations"].as_array_mut().unwrap();
+        let take = |rows: &mut Vec<Value>, id: &str| {
+            let row = rows.iter_mut().find(|row| row["id"] == id).unwrap();
+            row["cargo_state"].take()
+        };
+        let mut faulted = take(rows, "cargo-world-seed");
+        let mut read = take(rows, "cargo-world-observer");
+        change(&mut faulted, &mut read);
+        for row in rows {
+            match row["id"].as_str().unwrap() {
+                "cargo-world-seed" => row["cargo_state"] = faulted.take(),
+                "cargo-world-observer" => row["cargo_state"] = read.take(),
+                _ => {}
+            }
+        }
+        parse(raw.to_string().as_bytes(), &expected)
+    };
+    assert!(cargo(&|_, _| {}).is_ok(), "{:?}", cargo(&|_, _| {}).err());
+    type Change = fn(&mut Value, &mut Value);
+    let beside = "a cargo fault beside";
+    let cases: [(&str, Change, &str); 11] = [
+        (
+            "text fault",
+            |f, _| f["fault"] = json!("broken"),
+            "CargoFault",
+        ),
+        (
+            "unknown fault field",
+            |f, _| f["fault"]["line"] = json!(1),
+            "unknown field",
+        ),
+        (
+            "fault without a reason",
+            |f, _| f["fault"] = json!({"file": "Cargo.lock"}),
+            "missing field `reason`",
+        ),
+        (
+            "fault reason not text",
+            |f, _| f["fault"]["reason"] = json!(null),
+            "invalid type",
+        ),
+        (
+            "fault, inapplicable",
+            |f, _| f["applicability"] = json!("not-applicable"),
+            beside,
+        ),
+        ("fault, state", |f, _| f["state"] = json!({}), beside),
+        (
+            "fault, cache",
+            |f, _| f["cache_population"] = json!({}),
+            beside,
+        ),
+        ("fault, crates", |f, _| f["crates"] = json!([]), beside),
+        (
+            "no requirement key",
+            |_, r| {
+                r["crates"][1]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("requirement");
+            },
+            "missing field `requirement`",
+        ),
+        (
+            "requirement not text",
+            |_, r| r["crates"][1]["requirement"] = json!(1),
+            "invalid type",
+        ),
+        (
+            "a compared crate without a requirement",
+            |_, r| r["crates"][0]["requirement"] = json!(null),
+            "crate serde is compared but declares no requirement",
+        ),
+    ];
+    for (name, change, needle) in cases {
+        let error = cargo(&change).expect_err(name);
+        assert!(error.contains(needle), "{name}: {error}");
+    }
+}
+
+/// A report the Python producer generated (BL-207 AP-1d: `generate_report`
+/// over a project without its `Cargo.lock`, one with path and git
+/// declarations with and without a version, and a winget row answered by a
+/// recorded listing that offers nothing for it).
+const CARGO_FIXTURE: &str = include_str!("fixtures/report-cargo.json");
+
+/// One unreadable Cargo project leaves only its own subject unobserved, with
+/// the file and reason; the other project and the host row are mapped, and a
+/// declaration without a version yields no declared fact.
+#[test]
+fn a_cargo_fault_and_versionless_crates_leave_their_peers_observed() {
+    let started = Timestamp::now();
+    let doc = parse(
+        CARGO_FIXTURE
+            .replace("__GENERATED_AT__", &iso(started))
+            .replace("__ROOT__", r"D:\\Prod\\current")
+            .as_bytes(),
+        &Expected {
+            root: r"D:\Prod\current",
+            started,
+            finished: started.plus(Duration::from_secs(1)),
+        },
+    )
+    .unwrap();
+    let key = |guard: &str| SubjectKey {
+        guard: guard.into(),
+        physical_id: "production".into(),
+    };
+    let mapped = outcomes(
+        &doc,
+        RootKey::Production,
+        Path::new(r"D:\Prod\current"),
+        &[
+            key("cargo-world-seed"),
+            key("cargo-world-observer"),
+            host_key(),
+        ],
+        None,
+        started,
+    );
+    let Outcome::Unobserved(error) = &mapped[0].1 else {
+        panic!("{:?}", mapped[0].1)
+    };
+    assert_eq!(error.code, ObserverErrorCode::NotReported);
+    assert!(
+        error
+            .detail
+            .contains("cargo-world-seed: Cargo project not read: [Cargo.lock] file not found"),
+        "{error:?}"
+    );
+    let Outcome::Observed(facts) = &mapped[1].1 else {
+        panic!("{:?}", mapped[1].1)
+    };
+    let crates: Vec<_> = facts
+        .rows
+        .iter()
+        .map(|r| {
+            (
+                r.name.as_str(),
+                r.declared.as_ref().map(|f| f.value.as_str()),
+                r.state,
+                r.reason.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        crates,
+        [
+            ("serde", Some("1.0.229"), RowState::Observed, false),
+            ("local-util", None, RowState::NotApplicable, true),
+            ("forked", None, RowState::NotApplicable, true),
+            ("pinned", Some("0.3"), RowState::NotApplicable, true),
+        ]
+    );
+    let Outcome::Observed(host) = &mapped[2].1 else {
+        panic!("{:?}", mapped[2].1)
+    };
+    let git = host.rows.iter().find(|r| r.row_id == "git").unwrap();
+    assert_eq!(
+        (git.state, git.reason.as_deref()),
+        (RowState::Observed, None)
+    );
 }
 
 fn production() -> RootSet {
@@ -568,8 +740,21 @@ fn one_commit_holds_every_state_and_host_rows_stay_once() {
     let at = iso(started);
     // The rows observed at this run's start: the fixture's own observation
     // times (2026-11-22) passed the 8-day upstream expiry on 2026-11-30.
+    let mut text: serde_json::Value =
+        serde_json::from_str(&observed_at(&fixture(r"D:\Prod\current", &at), &at)).unwrap();
+    // A healthy winget-managed host row for which winget lists no offer.
+    let uv = text["observations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["id"] == "uv")
+        .unwrap();
+    uv["latest_observed_version"] = serde_json::Value::Null;
+    uv["comparison_upstream"] = "unknown".into();
+    uv["observation_status"] = "source-unavailable".into();
+    uv["upstream_note"] = "NO_UPDATE_OFFERED".into();
     let doc = parse(
-        observed_at(&fixture(r"D:\Prod\current", &at), &at).as_bytes(),
+        text.to_string().as_bytes(),
         &Expected {
             root: r"D:\Prod\current",
             started,
@@ -712,6 +897,24 @@ fn one_commit_holds_every_state_and_host_rows_stay_once() {
             RowState::NotDeclared
         ),
         "an unavailable upstream is no UNKNOWN"
+    );
+    let uv = host.rows.iter().find(|r| r.row_id == "uv").unwrap();
+    assert_eq!(
+        (
+            uv.state,
+            uv.reason.as_deref(),
+            uv.installed.is_some(),
+            uv.latest.is_none(),
+            uv.comparison_upstream
+        ),
+        (
+            RowState::Observed,
+            None,
+            true,
+            true,
+            Some(UpstreamComparison::Unknown)
+        ),
+        "no offer is neither a failure nor a latest version"
     );
 
     // The same rows seen again from lane_1: still once, two roots' verdicts.

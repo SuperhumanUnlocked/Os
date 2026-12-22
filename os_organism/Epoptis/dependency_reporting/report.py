@@ -67,7 +67,6 @@ from .adapters import (
     STATUS_MANAGER_FAILED,
     STATUS_OK,
     AdapterSet,
-    manager_subtree,
 )
 from .cache import ResponseCache
 from .capabilities import REGISTRY as CAPABILITY_REGISTRY
@@ -159,8 +158,8 @@ DEFERRED = (
 
 COVERED = (
     "All manifest rows: resolved location, installed version via typed version_check, declared constraints joined live.",
-    "Upstream: winget (one enumeration), GitHub Releases (stable only), npm dist-tags asked of the row's own "
-    "verified npm. A bundled row (npm inside Node.js) has no channel of its own: it names its parent row instead.",
+    "Upstream: winget (one enumeration of offers; a package it lists no offer for is NO_UPDATE_OFFERED, never "
+    "current), GitHub Releases (stable only), npm dist-tags asked of the row's own verified npm. A bundled row (npm inside Node.js) has no channel of its own: it names its parent row instead.",
     "Host tools: Node.js and its bundled npm, read at the setup-managed %PROGRAMFILES%/nodejs installation, never "
     "through a PATH shim; the chain winget -> node -> npm -> git-mcp-server follows manager_ref.",
     "Upstream for DIRECT declarations of every uv project ({per_world}): the PEP 691 simple API of the "
@@ -391,22 +390,10 @@ def _build_report(
 
     consumer_facts = scan_consumers(manifest.rows, root, package)
 
-    # A manager that cannot enumerate poisons its whole subtree. Resolve that
-    # first so no child is probed against an upstream we already know is blind.
-    cascaded: set[str] = set()
     discovery_errors: list[str] = []
-    for row in manifest.rows:
-        if row["id"] == "winget" and adapters.winget.enumeration_failed:
-            subtree = manager_subtree(manifest.rows, "winget")
-            cascaded |= subtree
-            discovery_errors.append(
-                f"winget could not enumerate ({adapters.winget.enumeration_error}); "
-                f"observation_status 'manager-failed' applied to its subtree: {sorted(subtree)}"
-            )
-
     observations = [
         observe_row(
-            row, manifest, adapters, roots, root, consumer_facts[row["id"]], cascaded, observer, package_caps
+            row, manifest, adapters, roots, root, consumer_facts[row["id"]], observer, package_caps
         ).to_dict()
         for row in manifest.rows
     ]
@@ -439,8 +426,8 @@ def _build_report(
         if not c["resolved"]
     ]
     # A non-ok status is only a discovery *error* when something actually went
-    # wrong. Rows with no upstream channel at all carry no error text, and are
-    # correctly absent from this list.
+    # wrong. Rows with no upstream channel at all, and rows winget validly
+    # offers nothing for, carry no error text and are correctly absent here.
     for o in observations:
         if o["observation_status"] != STATUS_OK and o["upstream_error"]:
             discovery_errors.append(f"{o['id']}: {o['observation_status']} — {o['upstream_error']}")

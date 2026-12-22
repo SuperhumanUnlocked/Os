@@ -7,14 +7,14 @@ import hashlib
 import pytest
 
 from os_organism.Epoptis.dependency_reporting.adapters import (
-    STATUS_MANAGER_FAILED,
-    STATUS_OK,
     STATUS_PARSE_FAILED,
     STATUS_SOURCE_UNAVAILABLE,
 )
 from os_organism.Epoptis.dependency_reporting.constraints import (
     DeclaredConstraint,
+    constraint_state,
     evaluate_declared,
+    resolve_all,
 )
 from os_organism.Epoptis.dependency_reporting.consumers import OBSERVED, UNKNOWN
 from os_organism.Epoptis.dependency_reporting.consumers import scan as scan_consumers
@@ -207,29 +207,21 @@ def test_comparison_cap_rules(rule, run_rule):
     run_rule(rule)
 
 
-def _rule_manager_failure_outranks_everything():
-    """A row nobody asked cannot be described by what the asking would have hit."""
-    assert resolve_observation_status(True, STATUS_PARSE_FAILED, STATUS_OK) == STATUS_MANAGER_FAILED
-    assert resolve_observation_status(True, None, STATUS_SOURCE_UNAVAILABLE) == STATUS_MANAGER_FAILED
-
-
 def _rule_local_probe_failure_outranks_the_upstream_one():
     """The row's own reading is the primary observation; both errors survive as fields."""
-    assert resolve_observation_status(False, STATUS_PARSE_FAILED, STATUS_SOURCE_UNAVAILABLE) == STATUS_PARSE_FAILED
+    assert resolve_observation_status(STATUS_PARSE_FAILED, STATUS_SOURCE_UNAVAILABLE) == STATUS_PARSE_FAILED
 
 
 def _rule_upstream_status_is_reported_when_the_local_side_succeeded():
-    assert resolve_observation_status(False, None, STATUS_SOURCE_UNAVAILABLE) == STATUS_SOURCE_UNAVAILABLE
-    assert resolve_observation_status(False, None, STATUS_PARSE_FAILED) == STATUS_PARSE_FAILED
+    assert resolve_observation_status(None, STATUS_SOURCE_UNAVAILABLE) == STATUS_SOURCE_UNAVAILABLE
+    assert resolve_observation_status(None, STATUS_PARSE_FAILED) == STATUS_PARSE_FAILED
 
 
 @pytest.mark.tier_b
 @pytest.mark.parametrize("rule", [
-    _rule_manager_failure_outranks_everything,
     _rule_local_probe_failure_outranks_the_upstream_one,
     _rule_upstream_status_is_reported_when_the_local_side_succeeded,
 ], ids=[
-    'manager_failure_outranks_everything',
     'local_probe_failure_outranks_the_upstream_one',
     'upstream_status_is_reported_when_the_local_side_succeeded',
 ])
@@ -294,6 +286,34 @@ def _rule_unknown_when_installed_missing():
 ])
 def test_declared_constraint_rules(rule, run_rule):
     run_rule(rule)
+
+
+@pytest.mark.parametrize(
+    ("entries", "states", "verdict"),
+    [
+        ([], [], "no-declaration"),
+        ([{"source": "gone.txt", "anchor": {"whole_file": True}, "field": "version pin"}],
+         ["unresolved-anchor"], "no-declaration"),
+        ([{"source": "setup.txt", "anchor": {"text": "#Requires -Version"}, "field": "floor"},
+          {"source": "launch.txt", "anchor": {"text": "Major -lt"}, "field": "major floor"}],
+         ["recorded-not-evaluated"] * 2, "no-declaration"),
+        ([{"source": "setup.txt", "field": "whole block"}], ["whole-file-reference"], "no-declaration"),
+        ([{"source": "wrong.txt", "anchor": {"whole_file": True}, "field": "version pin"}], ["exact-pin"], "violates"),
+        ([{"source": "right.txt", "anchor": {"whole_file": True}, "field": "version pin"}], ["exact-pin"], "conforms"),
+    ],
+    ids=["none", "unresolved-anchor", "independent-floors", "unanchored", "wrong-pin", "correct-pin"],
+)
+def test_a_missing_declaration_an_unresolved_anchor_and_a_floor_read_apart(tmp_path, entries, states, verdict):
+    """Catches a broken anchor or a recorded floor reported as if the row declared nothing (or only a range)."""
+    for name, text in {"setup.txt": "#Requires -Version 7.4\n", "launch.txt": "if (Major -lt 7) {\n",
+                       "wrong.txt": "7.5.0\n", "right.txt": "7.6.1\n"}.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    constraints = resolve_all({"declared_constraints": entries}, tmp_path)
+    assert [constraint_state(c) for c in constraints] == states
+    found, reasons = evaluate_declared("7.6.1", constraints)
+    assert found == verdict
+    if verdict == "no-declaration":
+        assert [r.split(" ", 1)[0] for r in reasons] == [e["source"] for e in entries], "one reason per constraint"
 
 
 @pytest.mark.parametrize(

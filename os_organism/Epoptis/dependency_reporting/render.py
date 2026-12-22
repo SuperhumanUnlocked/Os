@@ -51,6 +51,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .adapters import NO_UPDATE_OFFERED, winget_offer
+from .constraints import DECLARED_EXACT_PIN, DeclaredConstraint, constraint_state
 from .declarations import (
     capped_declarations,
     declaration_is_ceiling,
@@ -83,10 +85,50 @@ def _mark(table: dict[str, str], value: str) -> str:
 
 
 def _upstream_cell(obs: dict[str, Any]) -> str:
-    """The comparison mark, carrying its status whenever it is not ``ok``."""
+    """The comparison mark, carrying its status whenever it is not ``ok``.
+
+    A winget row also names its offer outcome; a valid absence replaces the
+    status, which would otherwise read as a source that did not answer.
+    """
     mark = _mark(_AXIS_MARK, obs["comparison_upstream"])
     reason = _mark(_STATUS_MARK, obs["observation_status"])
-    return f"{mark} ({reason})" if reason else mark
+    offer = winget_offer(obs["upstream_note"])
+    if offer == NO_UPDATE_OFFERED:
+        reason = ""
+    stated = ": ".join(part for part in (offer, reason) if part)
+    return f"{mark} ({stated})" if stated else mark
+
+
+def _declared_cell(obs: dict[str, Any]) -> str:
+    """The declared verdict; without one, what the row's constraints are instead."""
+    verdict = obs["comparison_declared"]
+    states = sorted({constraint_state(DeclaredConstraint(**c)) for c in obs["declared_constraints"]})
+    if verdict == "no-declaration" and states:
+        return ", ".join(states)
+    return _mark(_DECLARED_MARK, verdict)
+
+
+def _unjudged_section(observations: list[dict[str, Any]]) -> list[str]:
+    """Every declared constraint that is not an exact pin, by source and field."""
+    out: list[str] = []
+    for o in sorted(observations, key=lambda x: x["id"]):
+        for entry in o["declared_constraints"]:
+            state = constraint_state(DeclaredConstraint(**entry))
+            if state == DECLARED_EXACT_PIN:
+                continue
+            value = " ".join((entry["value"] or "").split())
+            shown = value if len(value) <= _VALUE_WIDTH else f"{value[:_VALUE_WIDTH]}…"
+            stated = f"`{shown}`" if shown else entry["note"] or "—"
+            cells = (f"`{o['id']}`", entry["source"], entry["field"], state, stated)
+            out.append("| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |")
+    if not out:
+        return []
+    return ["### Declared constraints without a verdict — floors and ranges are recorded, never evaluated", "",
+            "| id | source | field | state | value or reason |", "|---|---|---|---|---|", *out, ""]
+
+
+# A cited block (a Cargo dependency table) is one value; latest.json holds it whole.
+_VALUE_WIDTH = 80
 
 _DECLARED_MARK = {
     "conforms": "conforms",
@@ -681,7 +723,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     out.append("|---|---|---|---|---|---|---|---|---|")
     for o in sorted(obs, key=lambda x: x["id"]):
         up = _upstream_cell(o)
-        dec = _mark(_DECLARED_MARK, o["comparison_declared"])
+        dec = _declared_cell(o)
         out.append(
             f"| `{o['id']}` | {o['version_scheme']} | `{o['installed_version'] or '—'}` | "
             f"`{o['latest_observed_version'] or '—'}` | {up} | {o['distance'] or '—'} | {dec} | "
@@ -698,8 +740,18 @@ def render_markdown(report: dict[str, Any]) -> str:
                 out.append(f"- **`{o['id']}`** — {reason}")
         out.append("")
 
+    out.extend(_unjudged_section(obs))
+
+    unoffered = [o["id"] for o in obs if winget_offer(o["upstream_note"]) == NO_UPDATE_OFFERED]
+    if unoffered:
+        out.append(
+            f"**{NO_UPDATE_OFFERED}** ({', '.join(f'`{i}`' for i in sorted(unoffered))}): `winget upgrade` lists no "
+            "offer for the package. That describes the listing only; whether a newer release exists is undetermined."
+        )
+        out.append("")
+
     # --- incomplete observations -----------------------------------------
-    incomplete = [o for o in obs if o["observation_status"] != "ok"]
+    incomplete = [o for o in obs if o["observation_status"] != "ok" and o["id"] not in unoffered]
     if incomplete:
         out.append("### Incomplete observations — every one states its reason")
         out.append("")

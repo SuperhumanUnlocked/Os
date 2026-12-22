@@ -2,9 +2,9 @@
 
 **Component:** `os_organism.Epoptis.observer`
 **Purpose:** Maintain durable dependency and database observations for one configured Os instance. Publish evidence without granting permission or changing the observed systems.
-**Fact Sheet Version:** v2.0.0
-**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`
-**Last Updated:** 2026-12-14
+**Fact Sheet Version:** v2.1.0
+**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`; Dependency collector: BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`)
+**Last Updated:** 2026-12-22
 **Maintainer:** PM2 (BL-205 review stream)
 **Status:** Production-Ready
 
@@ -209,9 +209,9 @@ Shared execution rules in `src/collector/`. No PowerShell. Preflight 64 missing 
 | Triggers | A hint, coverage loss/recovery, a due schedule or a manual request of any subject queues its target once. At start, every target none of whose Dependency subjects was ever collected is queued once (a `database` subject never counts); they run one after another. Nothing else collects. |
 | Invocation | `os_organism.Epoptis.dependency_reporting.report` with target --repo-root, --reports-dir under scratch attempt-<ms>/reports, --cache-dir scratch/cache. Production adds --tools-root and --instance-root. Capture stdout/stderr per attempt. Deadline 900 s. |
 | Identity | Before and after: FNV-1a 64 over `.venv\pyvenv.cfg`, `.venv\Scripts\python.exe`, the reporter directory's `*.py`/`*.yaml`/`*.ps1`, and the `RECORD` of `packaging` and `PyYAML`. Different → `LAUNCHER_CHANGED` for the target. |
-| Validation | Exit 0; `latest.json` parses against closed types (unknown keys refused, every mapped vocabulary a closed enum); `run.status` `SUCCESS`; `run.observed_roots.%OS_ORGANISM_OS_ROOT%.path` = the target; `row_count` = rows; `generated_at` inside the run window. Failure → `RESULT_REJECTED`; non-zero exit → `COLLECTION_FAILED` (exit code, first stderr line); deadline → `COLLECTION_TIMED_OUT`; for every subject of the target, never a pause. |
-| Mapping | World subject: all three world checks `conforms` → CONFORMS, any `violates` → DRIFT, else UNKNOWN; packages (`direct_declarations`) or crates as rows. Cargo `not-applicable` → NOT_APPLICABLE. A subject not reported → `NOT_REPORTED`. |
-| Row states | Follow the declared comparison only (`observation_status` and the upstream side never decide; an unavailable upstream leaves `latest` `null`). Tool: probe error or `manager-failed` → UNKNOWN; else `conforms`→CONFORMS, `violates`→DRIFT, `no-declaration`→NOT_DECLARED (never a deviation), `unknown`→UNKNOWN. Host row: UNKNOWN when installed is not established, else OBSERVED; `per_root[].state` as a tool. Package: not expected installed → NOT_APPLICABLE; no `installed_version` → UNKNOWN; else OBSERVED. Crate: `not-applicable` → NOT_APPLICABLE; locked → OBSERVED; else UNKNOWN. |
+| Validation | Exit 0; `latest.json` parses against closed types (unknown keys refused, every mapped vocabulary a closed enum; a cargo `fault` is null or `{file, reason}` and excludes `not-applicable`, `state`, `cache_population` and `crates`; a crate's `requirement` key is required and null only when `not-applicable`); `run.status` `SUCCESS`; `run.observed_roots.%OS_ORGANISM_OS_ROOT%.path` = the target; `row_count` = rows; `generated_at` inside the run window. Failure → `RESULT_REJECTED`; non-zero exit → `COLLECTION_FAILED` (exit code, first stderr line); deadline → `COLLECTION_TIMED_OUT`; for every subject of the target, never a pause. |
+| Mapping | World subject: all three world checks `conforms` → CONFORMS, any `violates` → DRIFT, else UNKNOWN; packages (`direct_declarations`) or crates as rows. Cargo `not-applicable` → NOT_APPLICABLE. A cargo `fault` → `NOT_REPORTED` with its file and reason for that subject only; its held rows stay and every other subject is mapped. A crate without a requirement has no `declared` fact. A subject not reported → `NOT_REPORTED`. |
+| Row states | Follow the declared comparison only (`observation_status` and the upstream side never decide; an unavailable upstream, or a winget row with `NO_UPDATE_OFFERED`, leaves `latest` `null`; read the offer outcome from the report). Tool: probe error or `manager-failed` → UNKNOWN; else `conforms`→CONFORMS, `violates`→DRIFT, `no-declaration`→NOT_DECLARED (never a deviation), `unknown`→UNKNOWN. Host row: UNKNOWN when installed is not established, else OBSERVED; `per_root[].state` as a tool. Package: not expected installed → NOT_APPLICABLE; no `installed_version` → UNKNOWN; else OBSERVED. Crate: `not-applicable` → NOT_APPLICABLE; locked → OBSERVED; else UNKNOWN. |
 | Host | `host@host` holds every host-global row once (no world, no watch-table tool, not under the target root, no unexpanded token): installed/latest from the latest run, declared verdict per root in `per_root`. Conformity: any DRIFT, else any UNKNOWN, else any CONFORMS, else NOT_DECLARED. |
 
 ### Database collector

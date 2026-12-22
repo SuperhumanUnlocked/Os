@@ -17,8 +17,9 @@ What one snapshot holds (``InventorySnapshot`` v1):
   binding every evidence input was checked against.
 * ``subjects`` — every manifest row's local observation (installation,
   declaration, consumers; ``update`` only from a captured regular report of
-  the same binding, marked historical); the host consumers of G8 (ssh, scp,
-  wsl), each resolved by its own consumer's mode; and the native prerequisites
+  the same binding, marked historical; ``update.offer`` is the winget outcome
+  UPDATE_AVAILABLE, NO_UPDATE_OFFERED or UNKNOWN, null for other sources); the
+  host consumers of G8 (ssh, scp, wsl), each resolved by its own consumer's mode; and the native prerequisites
   of G9 as ``tools/Invoke-RustProvision.ps1 -Action Verify`` reports them.
 * ``links`` — the manifest's manager_ref edges; the Node.js chain carries
   whether its installation's ownership was verified (OD1).
@@ -49,10 +50,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .adapters import BUNDLED_KIND, CARGO_WORLD_CLASS
+from .adapters import BUNDLED_KIND, CARGO_WORLD_CLASS, OFFER_UNKNOWN, winget_offer
 from .cargo_world import CargoOrigin, CargoWorldError
 from .cargo_world import observe as observe_cargo_world
-from .constraints import cited_path, evaluate_declared, resolve_all
+from .constraints import cited_path, constraint_state, evaluate_declared, resolve_all
 from .consumers import scan as scan_consumers
 from .declarations import enumerate_declarations
 from .manifest import Manifest, load_manifest
@@ -256,7 +257,8 @@ def manifest_subjects(
                 "evidence": {"manifest": f"{manifest.path.name}#{row['id']}"},
                 "declaration": {
                     "constraints": [
-                        {"source": c.source, "field": c.field, "value": c.value, "resolved": c.resolved, "note": c.note}
+                        {"source": c.source, "field": c.field, "value": c.value, "resolved": c.resolved, "note": c.note,
+                         "state": constraint_state(c)}
                         for c in declared
                     ],
                     "comparison_declared": verdict,
@@ -264,7 +266,11 @@ def manifest_subjects(
                 },
                 "lock": None,
                 "installation": installation,
-                "update": {"status": "not-observed", "reason": "offline inventory: no upstream is queried"},
+                "update": {
+                    "status": "not-observed",
+                    "reason": "offline inventory: no upstream is queried",
+                    "offer": OFFER_UNKNOWN if str(row["latest_source"]).startswith("winget:") else None,
+                },
                 "provenance": {
                     "installation": "live probe (probes.probe)",
                     "declaration": "repository files read on this run",
@@ -1469,6 +1475,8 @@ def apply_captured_report(
             "comparison_upstream": observation.get("comparison_upstream"),
             "observation_status": observation.get("observation_status"),
             "upstream_note": observation.get("upstream_note"),
+            "upstream_error": observation.get("upstream_error"),
+            "offer": winget_offer(observation.get("upstream_note")),
         }
     return None
 

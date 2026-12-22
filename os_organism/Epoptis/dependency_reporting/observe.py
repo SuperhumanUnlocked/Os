@@ -44,11 +44,11 @@ from packaging.version import InvalidVersion, Version
 
 from .adapters import (
     CARGO_WORLD_CLASS,
-    STATUS_MANAGER_FAILED,
     STATUS_OK,
+    UPDATE_AVAILABLE,
     AdapterSet,
-    UpstreamResult,
     crate_version_key,
+    winget_offer,
 )
 from .cargo_world import CargoOrigin, CargoWorldError
 from .cargo_world import observe as observe_cargo_world
@@ -449,25 +449,17 @@ def evaluate_integrity(row: dict[str, Any], resolved_location: str | None) -> tu
     return "sha_mismatch", conflicts
 
 
-def resolve_observation_status(cascaded: bool, probe_failure: str | None, upstream_status: str) -> str:
+def resolve_observation_status(probe_failure: str | None, upstream_status: str) -> str:
     """Collapse the row's two observation sides into one typed status.
 
-    Precedence is fixed, and the order is the order of causation:
-
-    1. ``manager-failed`` — the manager could not enumerate, so this row was
-       never asked. Nothing further about its upstream is knowable, and the
-       systemic cause is the one an operator must fix first.
-    2. the local probe's failure kind — the row's own installed reading is the
-       primary observation; if that could not be taken, that is the most
-       specific thing wrong with this row.
-    3. the upstream status — reported when the local side succeeded.
+    The local probe's failure kind leads: the row's own installed reading is
+    the primary observation. The upstream status is reported when the local
+    side succeeded.
 
     Only one value is carried, but nothing is lost: ``installed_probe_error``
     and ``upstream_error`` remain separate fields, so a row that failed on both
     sides still shows both. The status says which cause leads.
     """
-    if cascaded:
-        return STATUS_MANAGER_FAILED
     if probe_failure:
         return probe_failure
     return upstream_status
@@ -480,7 +472,6 @@ def observe_row(
     roots: dict[str, str],
     repo_root: Path,
     consumer_facts: ConsumerFacts,
-    cascaded: set[str],
     world_observer: Any = None,
     package_caps: frozenset[str] | None = None,
 ) -> Observation:
@@ -496,25 +487,16 @@ def observe_row(
     declared = resolve_all(row, repo_root, _package_root(roots))
     declared_verdict, declared_reasons = evaluate_declared(installed, declared)
 
-    is_cascaded = row["id"] in cascaded
-    if is_cascaded:
-        # No upstream call is made at all. The comparison is unknown — we did
-        # not ask — and observation_status carries the reason, with manager_ref
-        # naming the row to look at next.
-        upstream = UpstreamResult(
-            status=STATUS_MANAGER_FAILED,
-            error=f"manager {row.get('manager_ref')!r} could not enumerate; this row was never asked",
-            source_note="manager-failed",
+    upstream = adapters.lookup(row, installed, roots)
+    comparison_upstream, distance = UNKNOWN, None
+    if upstream.status == STATUS_OK:
+        comparison_upstream, distance = compare_upstream(
+            installed, upstream.latest_version, row["version_scheme"], caps
         )
-        comparison_upstream, distance = UNKNOWN, None
-    else:
-        upstream = adapters.lookup(row, installed, roots)
-        if upstream.status == STATUS_OK:
-            comparison_upstream, distance = compare_upstream(
-                installed, upstream.latest_version, row["version_scheme"], caps
-            )
-        else:
-            comparison_upstream, distance = UNKNOWN, None
+        if comparison_upstream == EQUAL and winget_offer(upstream.source_note) == UPDATE_AVAILABLE:
+            # The offer differs only in a component the probe does not read
+            # (Git 2.55.0.2 -> 2.55.0.3); that is not equality.
+            comparison_upstream = INCOMPARABLE
 
     # The version_check artifact path is what integrity hashes, not the
     # directory the row installs into.
@@ -599,7 +581,7 @@ def observe_row(
         on_boot_path=consumer_facts.on_boot_path,
         on_deploy_path=consumer_facts.on_deploy_path,
         on_pm_access_path=consumer_facts.on_pm_access_path,
-        observation_status=resolve_observation_status(is_cascaded, probe_result.failure_kind, upstream.status),
+        observation_status=resolve_observation_status(probe_result.failure_kind, upstream.status),
         upstream_note=upstream.source_note,
         upstream_error=upstream.error,
         cache_age_seconds=upstream.cache_age_seconds,

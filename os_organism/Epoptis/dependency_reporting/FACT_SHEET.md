@@ -2,8 +2,8 @@
 
 **Component:** `os_organism.Epoptis.dependency_reporting`
 **Purpose:** Report declared, installed and upstream dependency evidence independently. No recommendations, reconciliation, deletion, installation or lock changes.
-**Fact Sheet Version:** v2.3.0
-**Describes Code Version:** Lane 1 BL-207 AP-1c (base `c8022110d396de13702ab8a1af802885583209ba`)
+**Fact Sheet Version:** v2.4.0
+**Describes Code Version:** Lane 1 BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`)
 **Last Updated:** 2026-12-22
 **Maintainer:** PM1 (BL-207)
 **Status:** Production-Ready
@@ -198,6 +198,19 @@ A capability with no consumer import edge is **not probed** (`probe_performed: f
 | Transitive packages | no — resolved, not independently upgradable |
 | Toolchain rows | yes, per row adapter (`latest_source`) |
 
+### WinGet offers
+One `winget upgrade` enumeration serves every row whose `latest_source` is `winget:<ID>` (cache key `winget:upgrade:v2`). It answers whether winget offers an update, never whether the package is current. No `winget list`, `winget show` or vendor lookup. The outcome is read from `upstream_note` by `adapters.winget_offer`; the report has no key for it. `latest.md` and the inventory (`update.offer`) show it.
+
+| Outcome | When | Row in `latest.json` |
+|---|---|---|
+| `UPDATE_AVAILABLE` | the ID is listed once, winget's installed version matches the probed one (at the shorter one's precision) and the offered version is newer | the offered version, `ok`, compared as before; `incomparable` instead of `equal` when they differ only in a component the probe does not read |
+| `NO_UPDATE_OFFERED` | installed version known, listing complete, ID not in it | no latest version or distance, `unknown` / `source-unavailable`, `upstream_note` `NO_UPDATE_OFFERED`, no `upstream_error`. No discovery error and not listed as incomplete; `observation_status_counts` still counts it |
+| `UNKNOWN` | installed version missing; listed twice, for another installed version or with an unusable offer; absent while winget states it withheld packages; or the enumeration failed | no latest version; the reason in `upstream_note` or `upstream_error`. A missing installed version adds no winget error: the probe's own failure stands |
+
+**Acceptance of a listing.** Exit 0, every line recognised, every row inside the header's columns and untruncated, and winget's count (or its empty notice) agreeing with the rows. A failed start or non-zero exit is `manager-failed`, anything else `parse-failed`; neither is cached. English output only. The table layout is verified against a real response (winget 1.30, exit 0, 2026-12-22); the empty, explicit-targeting and withheld-package notices are not. An empty listing with a non-zero exit is refused until real evidence supports it.
+
+**Failure scope.** A winget failure reaches only rows that ask winget. Rows merely acquired through it (npm, `git-mcp-server`, `caddy`) keep their own probe and upstream answer.
+
 ### Rust rows
 Nine ordinary rows on the existing mechanism. Classes `cargo-world`, `cargo-tool`; acquisition kinds `rustup`, `cargo`.
 
@@ -224,11 +237,11 @@ anchors report `violates`, or the probe reports `binary not found`.
 - **`Observation.crate_facts`** (tool rows only): `{version, license, yanked, reason}` for the **installed** version; `reason` says why a fact is missing (not in the index, or the API failed).
 - **License and yanked are value-neutral:** they change no `observation_status`, comparison, coverage entry or refusal. A failed license call leaves the version answer intact.
 
-Cargo worlds are manager-delegated. Read `cargo_state` in `latest.json` for applicability, faults and state. An absent project is not applicable. A malformed project is a discovery error.
+Cargo worlds are manager-delegated. Read `cargo_state` in `latest.json` for applicability, faults and state. An absent project is not applicable. A malformed project is a discovery error: `fault` is `{file, reason}` and `state`, `cache_population` and `crates` are null. `fault` is null otherwise. The Observer refuses any other combination.
 
 | Key | Content |
 |---|---|
-| `crates` | every cargo-world row except the seed (`observe.SEED_ROWS`; `None` there — no request). One entry per direct dependency: `name`, `alias`, `kind`, `target`, `requirement`, `locked`, `locked_all`, `latest`, `comparison`, `distance`, `license`, `yanked`, `prereleases_seen`, `status`, `reason`. `status` `ok`; `not-applicable` for path/git/workspace/other-registry deps; `unknown` with reason when unlocked or lookup failed (a discovery error for that entry only). A name locked several times is represented by the **highest** version, all in `locked_all` (which one the edge selects needs Cargo's resolver) |
+| `crates` | every cargo-world row except the seed (`observe.SEED_ROWS`; `None` there — no request). One entry per direct dependency: `name`, `alias`, `kind`, `target`, `requirement`, `locked`, `locked_all`, `latest`, `comparison`, `distance`, `license`, `yanked`, `prereleases_seen`, `status`, `reason`. `requirement` is null for a path, git or workspace declaration without a version (always `not-applicable`); a registry dependency without one is a fault. `status` `ok`; `not-applicable` for path/git/workspace/other-registry deps; `unknown` with reason when unlocked or lookup failed (a discovery error for that entry only). A name locked several times is represented by the **highest** version, all in `locked_all` (which one the edge selects needs Cargo's resolver) |
 | `cache_population` | seed row only: per locked crates.io package, whether `<name>-<version>.crate` exists in `%USERPROFILE%/.cargo/registry/cache/index.crates.io-*`. `observed` with `present`, `absent`, `absent_packages`, `locked_crates_io`, `not_looked_up`; `unknown` when no cache directory exists. File existence only; other platforms' packages read `absent`; `CARGO_HOME` is not consulted |
 
 **`cargo_world.observe(root, origin)`** reads `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` with `Path.read_bytes` + `tomllib` and returns `CargoWorldState` (package name, toolchain declaration, file sha256s, lock version, every direct dependency across normal/dev/build and `[target.<spec>.*]` tables, every `[[package]]` as a full-tuple `LockedPackage`). Values stay verbatim strings. Any missing/unreadable/non-UTF-8/invalid/wrong-shape file raises `CargoWorldError(file, reason)` (checked
@@ -246,7 +259,7 @@ A second view of the same observation code (`probes.probe`, `constraints.resolve
 |---|---|
 | `schema_version` | `1` |
 | `scope` | `repository` (root, origin kind and reason, package, `revision` = checkout `HEAD` via `git rev-parse` or the release manifest's `commit`, `release` identity `tag`/`commit`/`tree_digest`), `environment`, `profile` (system, machine, host name), `observed_at`, `binding` (`repo_root`, `revision`) |
-| `subjects` | `row:<id>` per manifest row (installation from the row's own probe, declaration, consumers; `update` `not-observed` unless a captured report supplies it, then `historical: true`); `host:ssh`, `host:scp`, `host:wsl` (G8); `rust-provision:<item>` per Verify item (G9); `world:<world_id>` per uv-world row and `world:<row id>` per cargo-world row (AP-1b); `devinfra-checkout:world`, `devinfra-export`, `devinfra-asset:<name>`, `oracle:interpreter`, `oracle:dist:<name>`, `oracle:docker-client`, `oracle:docker-daemon`, `oracle:sandbox-image`, `judge:<tool>` (AP-1c) from owner evidence, or one `not-observed` placeholder per owner. Installation status `present | absent | blocked | failed | not-observed` |
+| `subjects` | `row:<id>` per manifest row (installation from the row's own probe, declaration, consumers; each constraint with its `state`; `update` `not-observed` unless a captured report supplies it, then `historical: true`; `update.offer` the WinGet outcome, `UNKNOWN` for a winget row without a captured report, null for other sources); `host:ssh`, `host:scp`, `host:wsl` (G8); `rust-provision:<item>` per Verify item (G9); `world:<world_id>` per uv-world row and `world:<row id>` per cargo-world row (AP-1b); `devinfra-checkout:world`, `devinfra-export`, `devinfra-asset:<name>`, `oracle:interpreter`, `oracle:dist:<name>`, `oracle:docker-client`, `oracle:docker-daemon`, `oracle:sandbox-image`, `judge:<tool>` (AP-1c) from owner evidence, or one `not-observed` placeholder per owner. Installation status `present | absent | blocked | failed | not-observed` |
 | `links` | every `manager_ref` edge (`managed-by`, or `bundled-in` for a bundled row) with `installation_verified` for the Node.js chain; `exported-from-source` from `devinfra-export` to `devinfra-checkout:world` with `source_root_agrees`, `revision_agrees` and both revisions |
 | `owners` | per owner capture: `owner`, `binding`, `observed_at`, `capture` (`live`/`captured`), `item_count`, `failures` |
 | `evidence` | per `--evidence` file: path, owner, binding, capture time, payload digest, accepted, reason |
@@ -291,8 +304,9 @@ Not consumers: `tools/release/materialize.ps1`, `tools/release/release-common.ps
 
 - **Provenance anchor:** how a `declared_constraints` entry cites where a constraint is declared. Never a line number. `anchor: {key: "<dotted.path>"}` (TOML/JSON), `anchor: {text: "<verbatim>"}` (must match exactly one line; snippet excludes the declared value), `anchor: {whole_file: true}`, or no anchor when the fact is the file's existence. `expected_sha.provenance` is an anchor too, located by `artifact_name`.
 - **Anchor verdicts:** `verified | unanchored | failed`. `unanchored` (whole-file citation or a source outside the repository) is not a failure; only `failed` is red.
-- **observation_status:** `ok | source-unavailable | manager-failed | parse-failed`. Any `unknown` comparison MUST carry a non-ok status.
+- **observation_status:** `ok | source-unavailable | manager-failed | parse-failed`. A failed local probe leads, then the upstream status. `manager-failed`: the manager whose listing this lookup reads could not enumerate. Any `unknown` comparison MUST carry a non-ok status.
 - **comparison_declared / comparison_upstream:** the two comparison axes, separate per row.
+- **Constraint state** (`constraints.constraint_state`, per source and field): `exact-pin` (the only kind compared), `recorded-not-evaluated` (floor or range), `unresolved-anchor`, `whole-file-reference`. A row without constraints has none. Under `no-declaration`, `latest.md`, the inventory and `comparison_declared_reasons` name each one instead of a blanket "ranges only".
 - **Declaration-capped row:** the latest published version does not satisfy the declared specifier; distinct from plain `behind`, where a lock refresh suffices.
 - **`bundled`** (acquisition kind): delivered inside the installation of the row its `manager_ref` names; no upstream of its own (npm in Node.js).
 - **unmanaged_reason:** required exactly when `manager_ref` is null — `os-delivered | external-manager-no-row | manual-vendor-drop | unmanaged-finding`.

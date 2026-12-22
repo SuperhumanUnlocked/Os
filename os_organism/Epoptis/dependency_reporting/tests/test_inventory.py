@@ -326,6 +326,10 @@ def test_a_partial_snapshot_exits_5_with_scoped_gaps_and_no_substitute(offline_i
     assert code == inv.EXIT_PARTIAL and snapshot["completeness"]["status"] == "partial"
     codes = {g["code"] for g in snapshot["gaps"]}
     assert {"revision-unresolved", "evidence-rejected"} <= codes
+    # A skipped upstream query is an unknown offer of the winget row, never a manager failure.
+    updates = {s["row_id"]: s["update"] for s in snapshot["subjects"] if s["kind"] == "manifest-row"}
+    assert (updates["mgr"]["offer"], updates["child"]["offer"]) == (None, "UNKNOWN")
+    assert updates["child"]["status"] == "not-observed"
     assert snapshot["evidence"][0]["accepted"] is False and "another binding" in snapshot["evidence"][0]["reason"]
     assert not any(s["id"].startswith(inv.RUST_PROVISION_OWNER + ":") for s in snapshot["subjects"])
     json.dumps(snapshot)  # one JSON object, nothing unserialisable
@@ -355,15 +359,22 @@ def test_a_captured_report_of_the_same_binding_supplies_historical_updates(tmp_p
     report = {"run": {"bl": "BL-121", "ap": "AP-4c", "generated_at": captured_at,
                       "observed_roots": {"%OS_ORGANISM_OS_ROOT%": {"path": str(tmp_path)}}},
               "observations": [{"id": "node", "latest_observed_version": "26.16.0", "comparison_upstream": "behind",
-                                "observation_status": "ok"}]}
+                                "observation_status": "ok"},
+                               {"id": "git", "observation_status": "source-unavailable",
+                                "upstream_note": "NO_UPDATE_OFFERED", "upstream_error": None},
+                               {"id": "uv", "observation_status": "manager-failed", "upstream_note": "winget",
+                                "upstream_error": "winget enumeration failed: exited 1"}]}
     path = _envelope(tmp_path / "r.json", owner=inv.DEPENDENCY_REPORT_OWNER, binding=binding,
                      payload=json.dumps(report), captured_at=captured_at)
     evidence, problem = inv.load_evidence(path, binding)
     assert problem is None
-    subjects = {"row:node": {"update": None}}
+    subjects = {f"row:{i}": {"update": None} for i in ("node", "git", "uv")}
     assert inv.apply_captured_report(evidence, tmp_path, subjects) is None
     update = subjects["row:node"]["update"]
     assert (update["historical"], update["latest_observed_version"]) == (True, "26.16.0")
+    git, uv = subjects["row:git"]["update"], subjects["row:uv"]["update"]
+    assert (update["offer"], git["offer"], git["upstream_error"]) == (None, "NO_UPDATE_OFFERED", None)
+    assert uv["offer"] == "UNKNOWN" and "exited 1" in uv["upstream_error"], "a failed query keeps its reason"
 
     elsewhere = tmp_path / "other"
     assert "not " in inv.apply_captured_report(evidence, elsewhere, {"row:node": {}})

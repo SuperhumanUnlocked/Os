@@ -8,6 +8,7 @@
 //! | `comparison_declared` `conforms` / `violates` / `unknown` / `no-declaration` | CONFORMS / DRIFT / UNKNOWN / NOT_DECLARED (never a deviation) |
 //! | `comparison_upstream` | carried verbatim; never DRIFT, never UNKNOWN |
 //! | cargo `not-applicable` | NOT_APPLICABLE |
+//! | cargo `fault` | unobserved, with the file and reason; what was held stays |
 //! | a package not expected in the environment | that row NOT_APPLICABLE |
 //!
 //! **Row states.** A row's state follows its declared comparison
@@ -125,6 +126,15 @@ fn subject_outcome(row: &Row, now: Timestamp) -> Outcome {
     {
         return Outcome::NotApplicable;
     }
+    if let Some(fault) = row.cargo_state.as_ref().and_then(|c| c.fault.as_ref()) {
+        return unobserved(
+            format!(
+                "{}: Cargo project not read: [{}] {}",
+                row.id, fault.file, fault.reason
+            ),
+            now,
+        );
+    }
     let at = super::report::iso_utc(&row.observed_at).unwrap_or(now);
     let installed = installed(row, at);
     let declared = declared(row, at);
@@ -174,7 +184,7 @@ fn subject_outcome(row: &Row, now: Timestamp) -> Outcome {
                         at,
                     ),
                     declared: fact(
-                        Some(&krate.requirement),
+                        krate.requirement.as_deref(),
                         SourceKind::Declaration,
                         "Cargo.toml",
                         at,

@@ -81,7 +81,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 # --------------------------------------------------------------------------
 # observation_status — one fixture per value, end to end
 #
-# manager-failed is proven above against the real manifest. The remaining three
+# manager-failed is proven with the winget lookups below. The remaining three
 # are proven on a single-row fixture manifest, so each test isolates exactly the
 # condition it names instead of depending on what the host happens to have
 # installed.
@@ -314,6 +314,172 @@ def test_release_selection_rules(rule, run_rule):
 
 
 # --------------------------------------------------------------------------
+# winget offers: what one `winget upgrade` listing can and cannot support
+# --------------------------------------------------------------------------
+
+_COUNT = "{} upgrades available."
+_EMPTY = "No installed package found matching input criteria."
+_EXPLICIT = "The following packages have an upgrade available, but require explicit targeting for upgrade:"
+_OTHER = ("Other App 26.8.3.1", "Vendor.Other", "26.8.3.1", "26.8.4.1")
+_CHILD = ("Child", "Vendor.Child", "1.0.0", "1.1.0")
+
+
+def _table(*rows: tuple[str, str, str, str]) -> str:
+    """The layout of a real response (winget 1.30, captured 2026-12-22, exit 0): padded columns, dashes, rows."""
+    cells = [("Name", "Id", "Version", "Available", "Source"), *((*r, "winget") for r in rows)]
+    widths = [max(len(c[i]) for c in cells) + 1 for i in range(5)]
+    lines = ["".join(v.ljust(w) for v, w in zip(c, widths, strict=True)).rstrip() for c in cells]
+    return "\n".join([lines[0], "-" * (sum(widths) - 1), *lines[1:]]) + "\n"
+
+
+def _listing(*rows: tuple[str, str, str, str]) -> str:
+    return _table(*rows) + _COUNT.format(len(rows)) + "\n"
+
+
+def _winget(monkeypatch, text, rc=0, ran=True) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def answer(argv, timeout=0, envelope=None):  # noqa: ARG001
+        calls.append(list(argv))
+        return ran, text, rc
+
+    monkeypatch.setattr(ad, "run_argv", answer)
+    return calls
+
+
+_OFFERS = {
+    # case: (text, exit code, probed version, outcome, latest, part of the error)
+    "offered": (_listing(_OTHER, _CHILD), 0, "1.0.0", "UPDATE_AVAILABLE", "1.1.0", None),
+    "offered under explicit targeting": (f"{_EMPTY}\n{_EXPLICIT}\n{_table(_CHILD)}", 0, "1.0.0",
+                                         "UPDATE_AVAILABLE", "1.1.0", None),
+    "absent": (_listing(_OTHER), 0, "1.0.0", "NO_UPDATE_OFFERED", None, None),
+    "empty": (f"{_EMPTY}\n", 0, "1.0.0", "NO_UPDATE_OFFERED", None, None),
+    "no installed version, offered": (_listing(_CHILD), 0, None, "UNKNOWN", None, None),
+    "no installed version, absent": (_listing(_OTHER), 0, None, "UNKNOWN", None, None),
+    "absent beside withheld packages": (
+        _listing(_OTHER) + "1 package(s) have pins that prevent upgrade. Use the 'winget pin' command.\n", 0, "1.0.0",
+        "UNKNOWN", None, "incomplete"),
+    "another installation": (_listing(("Child", "Vendor.Child", "0.9.0", "1.1.0")), 0, "1.0.0", "UNKNOWN", None,
+                             "the probe read 1.0.0"),
+    "winget cannot tell the version": (_listing(("Child", "Vendor.Child", "Unknown", "1.1.0")), 0, "1.0.0",
+                                       "UNKNOWN", None, "cannot be matched"),
+    "not newer": (_listing(("Child", "Vendor.Child", "1.0.0", "1.0.0")), 0, "1.0.0", "UNKNOWN", None, "not newer"),
+    "listed twice": (_listing(_CHILD, _CHILD), 0, "1.0.0", "UNKNOWN", None, "ambiguous"),
+}
+_UNUSABLE = {
+    # case: (text, exit code, started, status, part of the error)
+    "non-zero exit with a complete table": (_listing(_OTHER), 1, True, ad.STATUS_MANAGER_FAILED, "exited 1"),
+    "non-zero exit with the empty notice": (f"{_EMPTY}\n", 1, True, ad.STATUS_MANAGER_FAILED, "exited 1"),
+    "not started": ("binary not found: winget", -1, False, ad.STATUS_MANAGER_FAILED, "binary not found"),
+    "cut before the count": (_table(_OTHER), 0, True, ad.STATUS_PARSE_FAILED, "ends without"),
+    "fewer rows than counted": (_table(_OTHER) + _COUNT.format(2), 0, True, ad.STATUS_PARSE_FAILED, "counts 2"),
+    "truncated id": (_listing(("Child", "Vendor.Ch…", "1.0.0", "1.1.0")), 0, True, ad.STATUS_PARSE_FAILED, "truncated"),
+    "shifted row": (_listing(_OTHER).replace("Other App", "Other Ap"), 0, True, ad.STATUS_PARSE_FAILED, "does not fit"),
+    "a source did not answer": ("Failed when searching source: winget\n" + _listing(_OTHER), 0, True,
+                                ad.STATUS_PARSE_FAILED, "unrecognised line"),
+    "no output": ("", 0, True, ad.STATUS_PARSE_FAILED, "ends without"),
+}
+
+
+@pytest.mark.parametrize("case", list(_OFFERS))
+def test_a_valid_listing_yields_an_offer_an_absence_or_a_stated_unknown(case, tmp_path, monkeypatch):
+    """Catches absence read as equality, and an offer or absence stated without a matching installation.
+
+    The listing is asked once and shared, then served from the cache; a v1
+    entry (stored unvalidated) is never read.
+    """
+    text, rc, installed, outcome, latest, error = _OFFERS[case]
+    calls = _winget(monkeypatch, text, rc)
+    ResponseCache(tmp_path).put("winget:upgrade:v1", {"Vendor.Child": {"version": "1.0.0", "available": "9.9.9"}})
+    for _run in range(2):
+        adapter = ad.WingetAdapter(ResponseCache(tmp_path))
+        for _row in range(2):
+            result = adapter.lookup("Vendor.Child", installed)
+            assert (ad.winget_offer(result.source_note), result.latest_version) == (outcome, latest)
+            assert result.status == (ad.STATUS_OK if latest else ad.STATUS_SOURCE_UNAVAILABLE)
+            assert (result.error is None) if error is None else (error in result.error)
+    assert len(calls) == 1 and result.cache_age_seconds is not None
+
+
+@pytest.mark.parametrize("case", list(_UNUSABLE))
+def test_an_unusable_listing_is_a_failure_and_is_never_cached(case, tmp_path, monkeypatch):
+    """Catches a failed or partial listing whose missing rows would read as "no offer" for a day."""
+    text, rc, ran, status, error = _UNUSABLE[case]
+    calls = _winget(monkeypatch, text, rc, ran)
+    for _run in range(2):
+        result = ad.WingetAdapter(ResponseCache(tmp_path)).lookup("Vendor.Child", "1.0.0")
+        assert (result.status, result.latest_version) == (status, None) and error in result.error
+        assert ad.winget_offer(result.source_note) == "UNKNOWN"
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "comparison", "error", "cell"),
+    [
+        ((_listing(_OTHER), 0), "source-unavailable", "unknown", None, "? (NO_UPDATE_OFFERED)"),
+        ((_listing(_CHILD), 0), "ok", "behind", None, "BEHIND (UPDATE_AVAILABLE)"),
+        ((_listing(("Child", "Vendor.Child", "1.0.0.2", "1.0.0.3")), 0), "ok", "incomparable", None,
+         "n/c (UPDATE_AVAILABLE)"),
+        (("network down", 1), "manager-failed", "unknown", "exited 1", "? (UNKNOWN: mgr blind)"),
+    ],
+    ids=["no-offer", "offer", "offer-below-the-probes-precision", "failed"],
+)
+def test_a_winget_answer_reaches_only_the_rows_that_ask_winget(
+    good_doc, manifest_factory, tmp_path, monkeypatch, answer, status, comparison, error, cell
+):
+    """A winget failure stays with winget lookups; children of the winget row asked elsewhere keep their answer.
+
+    Catches the ancestry cascade (npm and GitHub rows never asked), a valid
+    absence counted as an error or incomplete, and a false equality.
+    """
+    from os_organism.Epoptis.dependency_reporting import (
+        capabilities,
+        probes,
+        runtimes,
+        worlds,
+    )
+    from os_organism.Epoptis.dependency_reporting.render import render_markdown
+
+    def child(argv, timeout=0, envelope=None):  # noqa: ARG001
+        if argv[:2] == ["winget", "upgrade"]:
+            return True, *answer
+        if "view" in argv:
+            return True, json.dumps({"dist-tags": {"latest": "1.2.0"}}), 0
+        return False, f"binary not found: {argv[0]}", -1
+
+    for module in (probes, ad, worlds, capabilities, runtimes):
+        if getattr(module, "run_argv", None) is not None:
+            monkeypatch.setattr(module, "run_argv", child)
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "version.txt").write_text("1.0.0\n", encoding="utf-8")
+    manager, row = good_doc["dependencies"]
+    row["version_check"] = {"strategy": "file_read", "path": "%OS_ORGANISM_OS_ROOT%/version.txt",
+                            "regex": r"^(\d+\.\d+\.\d+)"}
+    manager["id"] = row["manager_ref"] = "winget"
+    good_doc["dependencies"] = [
+        manager, row, {**row, "id": "by-npm", "manager_ref": "child", "latest_source": "npm:pkg"},
+        {**row, "id": "by-github", "latest_source": "github:o/r"}]
+    adapters = ad.AdapterSet.build(ResponseCache(tmp_path / "cache"))
+    monkeypatch.setattr(adapters.github, "lookup",
+                        lambda _repo: ad.UpstreamResult(latest_version="1.0.0", status=ad.STATUS_OK))
+    report = generate_report(manifest_path=manifest_factory(good_doc), repo_root=repo, adapters=adapters,
+                             cache_dir=tmp_path / "cache", world_observer=NullWorldObserver())
+    rows = {o["id"]: o for o in report["observations"]}
+    assert (rows["by-npm"]["comparison_upstream"], rows["by-github"]["comparison_upstream"]) == ("behind", "equal")
+    held = rows["child"]
+    assert (held["installed_version"], held["observation_status"], held["comparison_upstream"]) == (
+        "1.0.0", status, comparison)
+    assert report["run"]["manager_failed_rows"] == (["child"] if error else [])
+    errors = [e for e in report["coverage"]["discovery_errors"] if e.startswith(("child", "by-", "winget"))]
+    assert len(errors) == (1 if error else 0) and all(error in e for e in errors)
+    text = render_markdown(report)
+    assert f"| {cell} |" in next(line for line in text.splitlines() if line.startswith("| `child` |"))
+    incomplete = text.partition("### Incomplete observations")[2].partition("\n## ")[0]
+    assert ("`child`" in incomplete) is bool(error)
+
+
+# --------------------------------------------------------------------------
 # Rust rows through the real reporter path
 # --------------------------------------------------------------------------
 
@@ -433,6 +599,7 @@ def test_cargo_world_crates_and_tool_facts_each_stand_alone(good_doc, manifest_f
     assert (toml["status"], toml["comparison"], toml["locked"]) == ("unknown", "unknown", "1.2.1+spec-1.1.0")
     assert "offline" in toml["reason"]
     assert (local["status"], local["locked"]) == ("not-applicable", None)
+    assert local["requirement"] is None, "the key stays, the missing version is not invented"
     errors = report["coverage"]["discovery_errors"]
     assert [e for e in errors if e.startswith("cargo-world-fixture")] == [
         f"cargo-world-fixture → toml: upstream not observed — {toml['reason']}"
@@ -467,7 +634,13 @@ def test_an_unreadable_cargo_world_is_stated_never_an_empty_world(
 
     assert cargo["applicability"] == applicability and cargo["state"] is None
     assert reason_part in cargo["reason"]
-    assert (cargo["fault"] or {}).get("file") == fault_file
+    if fault_file is None:
+        assert cargo["fault"] is None
+    else:
+        # The shape and exclusions observer/src/collector/report.rs enforces.
+        assert set(cargo["fault"]) == {"file", "reason"} and cargo["fault"]["file"] == fault_file
+        assert reason_part in cargo["fault"]["reason"]
+        assert cargo["cache_population"] is None and cargo["crates"] is None
     errors = [e for e in report["coverage"]["discovery_errors"] if e.startswith("cargo-world-fixture: Cargo project")]
     assert bool(errors) is is_discovery_error
 

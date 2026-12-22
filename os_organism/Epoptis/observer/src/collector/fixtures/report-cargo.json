@@ -1,0 +1,598 @@
+{
+ "run": {
+  "bl": "BL-121",
+  "ap": "AP-4c",
+  "generated_at": "__GENERATED_AT__",
+  "manifest_path": "D:\\Temp\\epoptis-fixture\\dependency_manifest.yaml",
+  "repo_root_token": "%OS_ORGANISM_OS_ROOT%",
+  "observed_roots": {
+   "%OS_ORGANISM_OS_ROOT%": {
+    "path": "__ROOT__",
+    "source": "--repo-root",
+    "exists": true
+   },
+   "%OS_ORGANISM_PACKAGE_ROOT%": {
+    "path": "__ROOT__\\os_organism",
+    "source": "no release manifest: a checkout of this code",
+    "exists": true
+   },
+   "%OS_ORGANISM_TOOLS_ROOT%": {
+    "path": null,
+    "source": "not given",
+    "exists": false
+   },
+   "%OS_ORGANISM_INSTANCE_ROOT%": {
+    "path": null,
+    "source": "not given",
+    "exists": false,
+    "files": {
+     "runtime.local.json": false,
+     "client_topology.local.json": false
+    }
+   }
+  },
+  "world_origins": {},
+  "child_envelope": {
+   "cwd": "D:\\Temp\\epoptis-fixture\\cache\\child-cwd",
+   "uv_cache_dir": "D:\\Temp\\epoptis-fixture\\cache\\uv-cache",
+   "set": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+   },
+   "removed": [
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "VIRTUAL_ENV",
+    "UV_PROJECT*"
+   ]
+  },
+  "host": "host-a",
+  "python": "3.14.10",
+  "status": "SUCCESS",
+  "row_count": 5,
+  "observation_status_counts": {
+   "ok": 3,
+   "source-unavailable": 2,
+   "parse-failed": 0,
+   "manager-failed": 0
+  },
+  "manager_failed_rows": [],
+  "world_checks": {},
+  "direct_declaration_counts": {},
+  "governed_runtimes": [],
+  "embedded_capability_conformity": {
+   "sqlite": {}
+  },
+  "watchlist_count": 0
+ },
+ "observations": [
+  {
+   "id": "git",
+   "row_class": "toolchain",
+   "manager_ref": "winget",
+   "unmanaged_reason": null,
+   "acquisition_kind": "winget",
+   "version_scheme": "semver",
+   "resolved_location": "C:\\Program Files/Git",
+   "location_exists": true,
+   "installed_version": "2.55.0",
+   "installed_probe_error": null,
+   "declared_constraints": [],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "unknown",
+   "prereleases_seen": [],
+   "comparison_upstream": "unknown",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 1,
+   "consumer_edges": [
+    "os_organism/Epoptis/observer/Cargo.toml"
+   ],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "source-unavailable",
+   "upstream_note": "NO_UPDATE_OFFERED",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-12-22T18:05:42.802186+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "rust-toolchain",
+   "row_class": "toolchain",
+   "manager_ref": null,
+   "unmanaged_reason": "external-manager-no-row",
+   "acquisition_kind": "rustup",
+   "version_scheme": "semver",
+   "resolved_location": "C:\\Users\\operator/.rustup/toolchains/1.100.0-x86_64-pc-windows-msvc",
+   "location_exists": false,
+   "installed_version": "1.100.0",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "tools/rust/tool-pins.toml",
+     "field": "[toolchain] version pin (single owner of the Rust pins)",
+     "value": null,
+     "resolved": false,
+     "note": "cited file does not exist"
+    },
+    {
+     "source": "os_organism/Epoptis/observer/rust-toolchain.toml",
+     "field": "[toolchain] channel pin, Observer",
+     "value": "1.100.0",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "tools/rust/seed/rust-toolchain.toml",
+     "field": "[toolchain] channel pin, seed",
+     "value": null,
+     "resolved": false,
+     "note": "cited file does not exist"
+    }
+   ],
+   "latest_observed_version": "1.100.0",
+   "latest_release_date": "2026-11-12",
+   "release_channel": "stable",
+   "prereleases_seen": [],
+   "comparison_upstream": "equal",
+   "comparison_declared": "conforms",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "static.rust-lang.org channel-rust-stable.toml [pkg.rust] version",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-12-22T18:05:42.804119+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  },
+  {
+   "id": "cargo-world-observer",
+   "row_class": "cargo-world",
+   "manager_ref": "rust-toolchain",
+   "unmanaged_reason": null,
+   "acquisition_kind": "cargo",
+   "version_scheme": "none",
+   "resolved_location": "__ROOT__\\os_organism/Epoptis/observer",
+   "location_exists": true,
+   "installed_version": "1.100.0",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "os_organism/Epoptis/observer/Cargo.toml",
+     "field": "[dependencies] and their features",
+     "value": null,
+     "resolved": false,
+     "note": "whole-file reference; no single value to read"
+    },
+    {
+     "source": "os_organism/Epoptis/observer/Cargo.lock",
+     "field": "lockfile format version",
+     "value": "4",
+     "resolved": true,
+     "note": null
+    },
+    {
+     "source": "os_organism/Epoptis/observer/rust-toolchain.toml",
+     "field": "[toolchain] channel pin",
+     "value": "1.100.0",
+     "resolved": true,
+     "note": null
+    }
+   ],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "n/a",
+   "prereleases_seen": [],
+   "comparison_upstream": "manager-delegated",
+   "comparison_declared": "conforms",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "cargo project: no upstream release channel exists for a locked project (by design). Its declarations are observed separately — see cargo_state.",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-12-22T18:05:42.806187+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": {
+    "applicability": "applicable",
+    "reason": null,
+    "fault": null,
+    "state": {
+     "root": "__ROOT__\\os_organism\\Epoptis\\observer",
+     "origin": {
+      "kind": "dev-checkout",
+      "evidence": {
+       "reason": "__ROOT__\\.git and no release.json: a development checkout, synced with its default groups",
+       "origin_root": "__ROOT__",
+       "release_manifest": null,
+       "vcs_marker": "__ROOT__\\.git"
+      }
+     },
+     "package_name": "demo",
+     "toolchain": {
+      "declared": {
+       "channel": "1.100.0",
+       "profile": null,
+       "components": [],
+       "targets": []
+      },
+      "sha256": "5d8f08ad41b14f5fbf928013bac5a3e9e2f807143e329cfcd87b2ef52ed57afc"
+     },
+     "manifest_sha256": "b26c54997317b75231b7d74047807297f2b6171d6b4c90d304484005f22313fa",
+     "lock": {
+      "sha256": "49fc82e68d6c671307f5c74f2a9b743485f6ca6c6894c53a53a3cd7271f3371b",
+      "version": 4
+     },
+     "direct": [
+      {
+       "name": "serde",
+       "alias": null,
+       "requirement": "1.0.229",
+       "kind": "normal",
+       "features": [],
+       "default_features": true,
+       "optional": false,
+       "target": null,
+       "source_kind": "registry",
+       "source_location": null,
+       "git_reference": []
+      },
+      {
+       "name": "local-util",
+       "alias": null,
+       "requirement": null,
+       "kind": "normal",
+       "features": [],
+       "default_features": true,
+       "optional": false,
+       "target": null,
+       "source_kind": "path",
+       "source_location": "../util",
+       "git_reference": []
+      },
+      {
+       "name": "forked",
+       "alias": null,
+       "requirement": null,
+       "kind": "normal",
+       "features": [],
+       "default_features": true,
+       "optional": false,
+       "target": null,
+       "source_kind": "git",
+       "source_location": "https://example.invalid/forked.git",
+       "git_reference": []
+      },
+      {
+       "name": "pinned",
+       "alias": null,
+       "requirement": "0.3",
+       "kind": "normal",
+       "features": [],
+       "default_features": true,
+       "optional": false,
+       "target": null,
+       "source_kind": "path",
+       "source_location": "../pinned",
+       "git_reference": []
+      }
+     ],
+     "locked": [
+      {
+       "name": "demo",
+       "version": "0.0.0",
+       "source": null,
+       "checksum": null,
+       "source_kind": "local"
+      },
+      {
+       "name": "serde",
+       "version": "1.0.229",
+       "source": "registry+https://github.com/rust-lang/crates.io-index",
+       "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "source_kind": "registry"
+      }
+     ]
+    },
+    "cache_population": null,
+    "crates": [
+     {
+      "name": "serde",
+      "alias": null,
+      "kind": "normal",
+      "target": null,
+      "requirement": "1.0.229",
+      "locked": "1.0.229",
+      "locked_all": [
+       "1.0.229"
+      ],
+      "latest": "1.0.229",
+      "comparison": "equal",
+      "distance": null,
+      "license": "MIT OR Apache-2.0",
+      "yanked": false,
+      "prereleases_seen": [],
+      "status": "ok",
+      "reason": null
+     },
+     {
+      "name": "local-util",
+      "alias": null,
+      "kind": "normal",
+      "target": null,
+      "requirement": null,
+      "locked": null,
+      "locked_all": [],
+      "latest": null,
+      "comparison": null,
+      "distance": null,
+      "license": null,
+      "yanked": null,
+      "prereleases_seen": [],
+      "status": "not-applicable",
+      "reason": "path dependency (../util): not a crates.io registry crate"
+     },
+     {
+      "name": "forked",
+      "alias": null,
+      "kind": "normal",
+      "target": null,
+      "requirement": null,
+      "locked": null,
+      "locked_all": [],
+      "latest": null,
+      "comparison": null,
+      "distance": null,
+      "license": null,
+      "yanked": null,
+      "prereleases_seen": [],
+      "status": "not-applicable",
+      "reason": "git dependency (https://example.invalid/forked.git): not a crates.io registry crate"
+     },
+     {
+      "name": "pinned",
+      "alias": null,
+      "kind": "normal",
+      "target": null,
+      "requirement": "0.3",
+      "locked": null,
+      "locked_all": [],
+      "latest": null,
+      "comparison": null,
+      "distance": null,
+      "license": null,
+      "yanked": null,
+      "prereleases_seen": [],
+      "status": "not-applicable",
+      "reason": "path dependency (../pinned): not a crates.io registry crate"
+     }
+    ]
+   },
+   "crate_facts": null
+  },
+  {
+   "id": "cargo-world-seed",
+   "row_class": "cargo-world",
+   "manager_ref": "rust-toolchain",
+   "unmanaged_reason": null,
+   "acquisition_kind": "cargo",
+   "version_scheme": "none",
+   "resolved_location": "__ROOT__/tools/rust/seed",
+   "location_exists": true,
+   "installed_version": "1.100.0",
+   "installed_probe_error": null,
+   "declared_constraints": [
+    {
+     "source": "tools/rust/seed/Cargo.toml",
+     "field": "[dependencies] and their features",
+     "value": null,
+     "resolved": false,
+     "note": "whole-file reference; no single value to read"
+    },
+    {
+     "source": "tools/rust/seed/Cargo.lock",
+     "field": "lockfile format version",
+     "value": null,
+     "resolved": false,
+     "note": "cited file does not exist"
+    },
+    {
+     "source": "tools/rust/seed/rust-toolchain.toml",
+     "field": "[toolchain] channel pin",
+     "value": null,
+     "resolved": false,
+     "note": "cited file does not exist"
+    }
+   ],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "n/a",
+   "prereleases_seen": [],
+   "comparison_upstream": "manager-delegated",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [
+    "tools/rust/seed/Cargo.toml [dependencies] and their features: names a whole file, no single value",
+    "tools/rust/seed/Cargo.lock lockfile format version: the anchor did not resolve",
+    "tools/rust/seed/rust-toolchain.toml [toolchain] channel pin: the anchor did not resolve"
+   ],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "ok",
+   "upstream_note": "cargo project: no upstream release channel exists for a locked project (by design). Its declarations are observed separately — see cargo_state.",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-12-22T18:05:42.818639+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": {
+    "applicability": "applicable",
+    "reason": "[Cargo.lock] file not found: __ROOT__\\tools\\rust\\seed\\Cargo.lock",
+    "fault": {
+     "file": "Cargo.lock",
+     "reason": "file not found: __ROOT__\\tools\\rust\\seed\\Cargo.lock"
+    },
+    "state": null,
+    "cache_population": null,
+    "crates": null
+   },
+   "crate_facts": null
+  },
+  {
+   "id": "winget",
+   "row_class": "machine-layer",
+   "manager_ref": null,
+   "unmanaged_reason": "os-delivered",
+   "acquisition_kind": "os",
+   "version_scheme": "os-build",
+   "resolved_location": "C:\\Users\\operator/AppData/Local/Microsoft/WindowsApps",
+   "location_exists": false,
+   "installed_version": null,
+   "installed_probe_error": "binary not found: winget",
+   "declared_constraints": [],
+   "latest_observed_version": null,
+   "latest_release_date": null,
+   "release_channel": "n/a",
+   "prereleases_seen": [],
+   "comparison_upstream": "unknown",
+   "comparison_declared": "no-declaration",
+   "comparison_declared_reasons": [],
+   "distance": null,
+   "integrity": "not_applicable",
+   "conflicting_sources": [
+    "installed-version probe failed: binary not found: winget"
+   ],
+   "consumer_count": 0,
+   "consumer_edges": [],
+   "on_boot_path": "unknown",
+   "on_deploy_path": "unknown",
+   "on_pm_access_path": "unknown",
+   "observation_status": "source-unavailable",
+   "upstream_note": "os-delivered: no upstream release channel exists to query (by design, not a failure)",
+   "upstream_error": null,
+   "cache_age_seconds": null,
+   "observed_at": "2026-12-22T18:05:42.819652+00:00",
+   "world_state": null,
+   "direct_declarations": null,
+   "cargo_state": null,
+   "crate_facts": null
+  }
+ ],
+ "runtime_context": {
+  "governed_runtimes": [],
+  "host_inventory": [],
+  "embedded_capabilities": [
+   {
+    "capability_id": "sqlite",
+    "title": "SQLite, bundled in the CPython runtime behind the sqlite3 module",
+    "management_class": "runtime-bundled",
+    "provider_kind": "python-runtime",
+    "provider_module": "sqlite3",
+    "version_scheme": "semver",
+    "version_source": "sqlite3.sqlite_version",
+    "registry_note": "Registered because the repository proves the dependency: productive sqlite3 consumers in Persistence, MK Governance, M2 and Registry, and every framework DB open calls require_sqlite_floor(), which refuses below the floor. The floor is read from the single definition named in floor_source, never from this entry and never from a call site.",
+    "evidence": {
+     "status": "none-found",
+     "consumer_count": 0,
+     "consumer_files": [],
+     "consumer_sites": [],
+     "contract_sites": [],
+     "declared_floor": null,
+     "floor_status": "canonical-floor-source-unreadable",
+     "floor_provenance": {
+      "path": "os_organism/persistence/_db.py",
+      "symbol": "SQLITE_MIN_VERSION",
+      "line": null,
+      "detail": "canonical floor source os_organism/persistence/_db.py does not exist"
+     },
+     "scanned_suffixes": [
+      ".py"
+     ],
+     "search_limit": "positive evidence only: files under the repository root with these suffixes, minus caches, vendored trees and the reporter itself. A capability absent from this list was not seen by these criteria — that is not a claim that nothing uses it."
+    },
+    "runtime_observations": [],
+    "probe_performed": false,
+    "probe_skipped_reason": "no positive consumer evidence in the repository; a runtime-bundled capability is observed only where the code proves it is used"
+   }
+  ]
+ },
+ "watchlist": [],
+ "coverage": {
+  "covered_surfaces": [
+   "All manifest rows: resolved location, installed version via typed version_check, declared constraints joined live.",
+   "Upstream: winget (one enumeration of offers; a package it lists no offer for is NO_UPDATE_OFFERED, never current), GitHub Releases (stable only), npm dist-tags asked of the row's own verified npm. A bundled row (npm inside Node.js) has no channel of its own: it names its parent row instead.",
+   "Host tools: Node.js and its bundled npm, read at the setup-managed %PROGRAMFILES%/nodejs installation, never through a PATH shim; the chain winget -> node -> npm -> git-mcp-server follows manager_ref.",
+   "Upstream for DIRECT declarations of every uv project (): the PEP 691 simple API of the default index, stable releases only, fully yanked releases and prereleases recorded and never compared. Compared under version_scheme pep440, whose caps are declared in the manifest like every other scheme.",
+   "upstream_liveness per direct declaration: the upload date of the newest stable release, the dates of the five most recent, and the withdrawal markers the index itself states (PEP 792 project status, PEP 592 yanks at or above the installed version, with the publisher's own reason). Dates come from PEP 700 upload-time on the same PEP 691 response — no second endpoint, no second cache.",
+   "Declaration-capped rows: where a row is behind upstream and its own declared specifier excludes the latest published version, both views say so. Derived at render time from the declared specifier and the latest observed version; no verdict field was added to the record.",
+   "uv projects, three independent local checks each: lock currency (uv export --locked), environment population against a uv-native projection of the frozen lock (uv tree --frozen --format json, markers resolved for the environment's own interpreter and the dependency groups its evidenced origin was synced with: default groups for a checkout with .git, --no-dev for a release whose manifest-v1 release.json names the observed uv.lock, no projection at all when nothing or something contradictory evidences the origin), and interpreter conformity (.python-version against the interpreter that actually runs the environment, with pyvenv.cfg as corroboration).",
+   "Integrity: governed expected_sha digests for vendor-binary rows.",
+   "Consumer edges: repository-wide grep over scripts, configs and Python, excluding documentation, caches and vendored trees.",
+   "Governed runtimes, one per uv project: the interpreter that project's own environment runs, asked directly, carrying its declarations as key-addressed provenance — .python-version as a whole file, [project] requires-python and [tool.uv] required-version as TOML key paths. No line-number anchor and no version literal originates in this reporter; every value was read from the file on this run.",
+   "Embedded runtime capabilities, gated on positive repository evidence: SQLite through sqlite3.sqlite_version, read INSIDE each governed interpreter and compared against the floor the consuming code itself declares. The floor is extracted from that code, so it moves when the code moves.",
+   "Host interpreter rows, restated as bootstrap inventory and verified rather than labelled: each one's probe binary is resolved and compared against every governed interpreter, and a row that turned out to be one would be reported as a contradiction.",
+   "Rust: the toolchain's rustc read inside its toolchain directory, never through the rustup proxy; the six governed cargo tools by their own --version; both anchored on tools/rust/tool-pins.toml. Each Cargo project's three declaration files read into cargo_state (toolchain request, direct dependencies, locked packages, file digests); for the seed, which locked crates.io packages have a .crate in the user registry cache, by file existence.",
+   "Rust upstream: latest stable Rust from static.rust-lang.org channel-rust-stable.toml; for the cargo tools and the Observer's direct crates, the latest stable unyanked version from the crates.io sparse index (prereleases and yanked versions recorded, never compared), and license and yanked of the installed or locked version (license from the crates.io API, at most one request per second). License and yanked are value-neutral facts. The seed is never compared with upstream."
+  ],
+  "explicitly_deferred": [
+   "R1 — LLM runtimes and models (Ollama, HuggingFace CLI, vLLM/TRT-LLM): out of scope by operator ruling.",
+   "R2 — Spark device state (targets/dgx_spark scripts and specs, on-target activate.sh): out of scope by operator ruling.",
+   "External-client configuration under %USERPROFILE% and %APPDATA% (Claude Desktop, Codex): not readable from the engineering root; last captured by the BL-121 AP-1 operator checklist and NOT refreshed by this run — treat that data as of its own capture date, not this report's.",
+   "Upstream versions for TRANSITIVE packages in either uv project: not observed, and deliberately not reported as unknown either. A transitive package is chosen by the resolver to satisfy a direct declaration and pinned by uv.lock; nobody can upgrade it on its own, so a behind/ahead verdict on it would be unactionable, and 100+ such rows would bury the 0 that are actionable. Their presence and installed version ARE observed — see world_state.",
+   "Whether anything ought to be adopted, and any judgement about maintenance — stale, abandoned, replace, a score, or how long a gap has stood: not computed anywhere. The report states installed, latest observed, and the date that release was published. What follows from those is the reader's call.",
+   "Any comparison of this run against an earlier one: impossible by construction. The reporter is stateless and keeps exactly two artifacts, latest.json and latest.md, each replaced whole. The timestamped report series was removed in AP-4d-ADD because nothing ever read it; files already on disk from it are left untouched.",
+   "Environment state remains a local observation: the uv calls that read an environment still carry --offline and the AP-4c verb allowlist is unchanged. The upstream axis reaches the index over HTTP through the adapter layer, never through uv.",
+   "Runtime-bundled capabilities with no positive consumer evidence: not enumerated at all, and deliberately not listed as absent either. This report carries no negative capability inventory — a capability missing from runtime_context is one the evidence scan did not prove is used, never one proven unused.",
+   "Upstream for runtime-bundled capabilities: not observed. A bundled capability has no acquisition channel of its own — it moves when its runtime moves — so a behind/ahead verdict against a published SQLite release would name an upgrade nobody in this system can perform.",
+   "Any judgement that a governed interpreter or a bundled capability ought to move: not computed. Conformity states whether the runtime satisfies the floor the code already refuses to run below, and stops there.",
+   "Host inventory as runtime truth: nothing is derived from it. No capability version, no floor comparison and no environment verdict reads the host interpreter, which on this machine reports the same Python version as the governed runtimes while bundling a different SQLite.",
+   "For Cargo projects: lock currency, the target-selected graph, transitive crates and build state are not observed — they need Cargo's own resolver. The seed's crates are not compared with upstream at all."
+  ],
+  "unresolved_discoveries": [
+   "rust-toolchain: declared constraint tools/rust/tool-pins.toml unresolved (cited file does not exist)",
+   "rust-toolchain: declared constraint tools/rust/seed/rust-toolchain.toml unresolved (cited file does not exist)",
+   "cargo-world-observer: declared constraint os_organism/Epoptis/observer/Cargo.toml unresolved (whole-file reference; no single value to read)",
+   "cargo-world-seed: declared constraint tools/rust/seed/Cargo.toml unresolved (whole-file reference; no single value to read)",
+   "cargo-world-seed: declared constraint tools/rust/seed/Cargo.lock unresolved (cited file does not exist)",
+   "cargo-world-seed: declared constraint tools/rust/seed/rust-toolchain.toml unresolved (cited file does not exist)"
+  ],
+  "discovery_errors": [
+   "cargo-world-seed: Cargo project not read — [Cargo.lock] file not found: __ROOT__\\tools\\rust\\seed\\Cargo.lock"
+  ],
+  "conflicting_sources": [
+   "winget: installed-version probe failed: binary not found: winget"
+  ]
+ }
+}

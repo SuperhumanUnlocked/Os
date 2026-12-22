@@ -211,10 +211,18 @@ pub struct Declaration {
 pub struct CargoState {
     pub applicability: Applicability,
     pub reason: Option<String>,
-    pub fault: Option<String>,
+    pub fault: Option<CargoFault>,
     pub state: Option<Value>,
     pub cache_population: Option<Value>,
     pub crates: Option<Vec<Crate>>,
+}
+
+/// The declaration file of a cargo world that could not be read, and why.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CargoFault {
+    pub file: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -232,7 +240,10 @@ pub struct Crate {
     pub alias: Option<String>,
     pub kind: String,
     pub target: Option<String>,
-    pub requirement: String,
+    /// `null` for a declaration without a version (path, git, workspace); the
+    /// key itself is required.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub requirement: Option<String>,
     pub locked: Option<String>,
     pub locked_all: Vec<Value>,
     pub latest: Option<String>,
@@ -307,8 +318,32 @@ pub fn parse(bytes: &[u8], expected: &Expected) -> Result<Document, String> {
                 row.id, row.observed_at
             )
         })?;
+        if let Some(cargo) = &row.cargo_state {
+            check_cargo(cargo).map_err(|problem| format!("{}: {problem}", row.id))?;
+        }
     }
     Ok(document)
+}
+
+/// The combinations of a cargo state the Reporter never writes.
+fn check_cargo(cargo: &CargoState) -> Result<(), String> {
+    if cargo.fault.is_some()
+        && (cargo.applicability == Applicability::NotApplicable
+            || cargo.state.is_some()
+            || cargo.cache_population.is_some()
+            || cargo.crates.is_some())
+    {
+        return Err("a cargo fault beside an inapplicable or a read project".into());
+    }
+    for krate in cargo.crates.iter().flatten() {
+        if krate.requirement.is_none() && krate.status != CrateStatus::NotApplicable {
+            return Err(format!(
+                "crate {} is compared but declares no requirement",
+                krate.name
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Python's `datetime.isoformat()` of a UTC time (`…[.ffffff]+00:00`), to

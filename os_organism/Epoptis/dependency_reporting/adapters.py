@@ -19,8 +19,9 @@ invariant that an ``unknown`` comparison must carry a non-``ok`` status. That is
 what separates "we asked and the answer was nothing" from "we never managed to
 ask": ``source-unavailable`` could not reach the source, ``parse-failed``
 reached it and could not read the answer, and ``manager-failed`` means the
-manager this row hangs off could not enumerate at all, so nothing downstream of
-it was ever asked.
+manager whose listing this lookup needs could not enumerate. It never spreads
+along ``manager_ref``: a row acquired through that manager but asked elsewhere
+keeps its own answer.
 """
 
 from __future__ import annotations
@@ -65,8 +66,8 @@ HTTP_TIMEOUT_SEC = 20
 #                      release published)
 #   parse-failed       the source answered and the answer could not be read
 #                      (unparseable table, malformed JSON, regex no-match)
-#   manager-failed     the manager this row hangs off could not enumerate, so
-#                      this row was never asked at all
+#   manager-failed     the manager whose listing this lookup reads could not
+#                      enumerate
 STATUS_OK = "ok"
 STATUS_SOURCE_UNAVAILABLE = "source-unavailable"
 STATUS_PARSE_FAILED = "parse-failed"
@@ -115,61 +116,139 @@ def github_token() -> str | None:
 # --------------------------------------------------------------------------
 
 
-_WINGET_NO_UPGRADES = "no installed package found matching input criteria"
+# The three outcomes for a row whose upstream is winget (BL-207 D2). The report
+# has no field for them: they are read back from ``upstream_note`` by
+# :func:`winget_offer`, so ``comparison_upstream`` and ``observation_status``
+# keep their closed vocabularies.
+UPDATE_AVAILABLE = "UPDATE_AVAILABLE"
+NO_UPDATE_OFFERED = "NO_UPDATE_OFFERED"
+OFFER_UNKNOWN = "UNKNOWN"
+
+_WINGET_NOTE = "winget"
+_WINGET_OFFER_NOTE = "winget upgrade: upgrade available"
 
 
-def parse_winget_upgrade(text: str) -> dict[str, dict[str, str]]:
-    """Parse ``winget upgrade`` column output into ``{id: {version, available}}``.
+def winget_offer(upstream_note: str | None) -> str | None:
+    """The offer outcome a winget lookup recorded; ``None`` for any other source.
 
-    winget emits width-aligned columns with no machine-readable mode, so column
-    offsets are derived from the header row rather than guessed. An empty result
-    set is a valid enumeration, not a failure: it means every tracked package is
-    already current, which is exactly what we need to report ``equal``.
+    Reports written before the outcomes existed called an unlisted package
+    current. That note reads as UNKNOWN here: it was also written when the
+    listing could not support it.
     """
-    lines = [ln for ln in text.splitlines() if ln.strip()]
-    if any(_WINGET_NO_UPGRADES in ln.lower() for ln in lines):
-        return {}
+    if upstream_note == NO_UPDATE_OFFERED:
+        return NO_UPDATE_OFFERED
+    if upstream_note == _WINGET_OFFER_NOTE:
+        return UPDATE_AVAILABLE
+    return OFFER_UNKNOWN if (upstream_note or "").startswith(_WINGET_NOTE) else None
 
-    header_idx = None
-    for i, line in enumerate(lines):
-        if "Id" in line and "Version" in line and "Available" in line:
-            header_idx = i
-            break
-    if header_idx is None:
-        raise ValueError("no winget upgrade header row (Name/Id/Version/Available) found")
 
-    header = lines[header_idx]
-    cols = {}
-    for name in ("Name", "Id", "Version", "Available", "Source"):
-        pos = header.find(name)
-        if pos >= 0:
-            cols[name] = pos
-    if "Id" not in cols or "Available" not in cols:
-        raise ValueError("winget upgrade header lacks Id/Available columns")
+_WINGET_COLUMNS = ["Name", "Id", "Version", "Available", "Source"]
+_WINGET_EMPTY = "No installed package found matching input criteria."
+_WINGET_EXPLICIT = (
+    "The following packages have an upgrade available, but require explicit targeting for upgrade:"
+)
+_WINGET_COUNT = re.compile(r"(\d+) upgrades? available\.")
+_WINGET_WITHHELD = re.compile(
+    r"\d+ package\(s\) have (?:version numbers that cannot be determined|pins that prevent upgrade)\..*"
+)
+# Spinner frames and progress bars, which carry no statement.
+_WINGET_PROGRESS = re.compile(r"[-\\|/]|[█▓▒░ ]+(?:\d.*)?")
 
-    order = sorted(cols.items(), key=lambda kv: kv[1])
-    bounds = {}
-    for idx, (name, start) in enumerate(order):
-        end = order[idx + 1][1] if idx + 1 < len(order) else len(header) + 4096
-        bounds[name] = (start, end)
 
-    out: dict[str, dict[str, str]] = {}
-    for line in lines[header_idx + 1 :]:
-        if set(line.strip()) <= {"-"}:
+def _winget_row(line: str, starts: dict[str, int]) -> dict[str, str]:
+    order = list(starts.values())
+    if len(line) <= starts["Available"] or any(s and line[s - 1 : s] not in ("", " ") for s in order):
+        raise ValueError(f"row does not fit the header's columns: {line!r}")
+    cells = {
+        name: line[start:end].rstrip()
+        for (name, start), end in zip(starts.items(), [*order[1:], None], strict=True)
+    }
+    for name in ("Id", "Version", "Available"):
+        cell = cells[name]
+        if not cell or cell[0] == " " or "…" in cell or (name != "Version" and " " in cell):
+            raise ValueError(f"{name} is empty, misaligned or truncated: {line!r}")
+    return {"id": cells["Id"], "version": cells["Version"], "available": cells["Available"]}
+
+
+def parse_winget_upgrade(text: str) -> dict[str, Any]:
+    """``winget upgrade`` column output as ``{"offers": [...], "withheld": str | None}``.
+
+    winget has no machine-readable mode, so column offsets come from the header
+    row. An ID that is missing from the result is later read as "no offer", so
+    the text is accepted only when it proves itself complete: every line is
+    recognised, every row fits the header's columns untruncated, and winget's
+    own count (or its empty notice) agrees with the rows. Anything else raises
+    ``ValueError``. ``withheld`` is winget's statement that it left packages
+    out; the offers hold, but absence from them then proves nothing.
+    """
+    offers: list[dict[str, str]] = []
+    starts: dict[str, int] | None = None
+    header_seen = explicit = empty = separator_due = False
+    listed = 0  # rows of the main table, before the explicit-targeting one
+    count: int | None = None
+    withheld: list[str] = []
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        stated = line.strip()
+        if separator_due:
+            if not stated or set(stated) != {"-"}:
+                raise ValueError(f"the header is not followed by its separator but by {line!r}")
+            separator_due = False
+        elif not stated:
             continue
-        if line.strip().lower().startswith(("upgrades available", "package(s) have")):
-            continue
-        def cell(name: str) -> str:
-            if name not in bounds:
-                return ""
-            s, e = bounds[name]
-            return line[s:e].strip() if len(line) > s else ""
+        elif stated.split() in (_WINGET_COLUMNS, _WINGET_COLUMNS[:-1]):
+            if (header_seen or empty) and not explicit or starts is not None:
+                raise ValueError("a second table without the explicit-targeting notice")
+            starts = {m.group(): m.start() for m in re.finditer(r"\S+", line)}
+            header_seen = separator_due = True
+        elif stated == _WINGET_EMPTY:
+            if offers:
+                raise ValueError("the empty notice contradicts the listed rows")
+            empty, starts = True, None
+        elif stated == _WINGET_EXPLICIT:
+            explicit, starts = True, None
+        elif match := _WINGET_COUNT.fullmatch(stated):
+            if count is not None:
+                raise ValueError("two upgrade counts")
+            count, starts = int(match.group(1)), None
+        elif _WINGET_WITHHELD.fullmatch(stated):
+            withheld.append(stated)
+            starts = None
+        elif starts is not None:
+            offers.append(_winget_row(line, starts))
+            listed += not explicit
+        elif not _WINGET_PROGRESS.fullmatch(stated):
+            raise ValueError(f"unrecognised line {line!r}")
+    if separator_due or (count is None and not empty):
+        raise ValueError("the listing ends without winget's upgrade count or empty notice")
+    if count is not None and count not in (listed, len(offers)):
+        raise ValueError(f"winget counts {count} upgrades, {len(offers)} rows were read")
+    return {"offers": offers, "withheld": "; ".join(withheld) or None}
 
-        pkg_id = cell("Id")
-        if not pkg_id or " " in pkg_id:
-            continue
-        out[pkg_id] = {"version": cell("Version"), "available": cell("Available")}
-    return out
+
+def _release(value: str) -> Version | None:
+    try:
+        return Version(value)
+    except InvalidVersion:
+        return None
+
+
+def _offer_problem(installed: str, listed: str, available: str) -> str | None:
+    """Why a listed offer does not apply to the probed installation, if it does not.
+
+    winget may carry a fourth component the probe does not read (Git's
+    ``2.55.0.2``), so the two installed versions are held against each other
+    at the shorter one's precision.
+    """
+    ours, theirs, offered = _release(installed), _release(listed), _release(available)
+    if ours is None or theirs is None:
+        return f"the installed version {installed} cannot be matched to winget's {listed!r}"
+    width = min(len(ours.release), len(theirs.release))
+    if ours.release[:width] != theirs.release[:width]:
+        return f"winget lists {listed} as installed, the probe read {installed}"
+    if offered is None or offered <= theirs:
+        return f"the offered version {available!r} is not newer than winget's installed {listed}"
+    return None
 
 
 class WingetAdapter:
@@ -177,7 +256,7 @@ class WingetAdapter:
 
     def __init__(self, cache: ResponseCache) -> None:
         self.cache = cache
-        self._table: dict[str, dict[str, str]] | None = None
+        self._listing: dict[str, Any] | None = None
         self._error: str | None = None
         self._status: str = STATUS_OK
         self._loaded = False
@@ -187,16 +266,17 @@ class WingetAdapter:
         if self._loaded:
             return
         self._loaded = True
-        key = "winget:upgrade:v1"
+        # v2: v1 entries were stored without a check of exit code or completeness.
+        key = "winget:upgrade:v2"
         cached = self.cache.get(key)
         if cached is not None:
-            self._table = cached.payload
+            self._listing = cached.payload
             self._cache_age = cached.age_seconds
             return
         env_backup = os.environ.get("WINGET_DISABLE_INTERACTIVITY")
         os.environ["WINGET_DISABLE_INTERACTIVITY"] = "1"
         try:
-            ran, text, _rc = run_argv(
+            ran, text, rc = run_argv(
                 ["winget", "upgrade", "--include-unknown", "--disable-interactivity"], timeout=180
             )
         finally:
@@ -204,50 +284,57 @@ class WingetAdapter:
                 os.environ.pop("WINGET_DISABLE_INTERACTIVITY", None)
             else:
                 os.environ["WINGET_DISABLE_INTERACTIVITY"] = env_backup
-        if not ran:
-            self._error = f"winget enumeration failed: {text}"
+        if not ran or rc != 0:
+            detail = text if not ran else f"exited {rc}; output starts {text.strip().splitlines()[:1]!r}"
+            self._error = f"winget enumeration failed: {detail}"
             self._status = STATUS_MANAGER_FAILED
             return
         try:
-            table = parse_winget_upgrade(text)
+            listing = parse_winget_upgrade(text)
         except ValueError as exc:
             self._error = f"winget enumeration unparseable: {exc}"
             self._status = STATUS_PARSE_FAILED
             return
-        self._table = table
-        self.cache.put(key, table)
+        self._listing = listing
+        self.cache.put(key, listing)
 
-    def lookup(self, package_id: str, installed: str | None) -> UpstreamResult:
-        self._load()
-        if self._table is None:
-            return UpstreamResult(status=self._status, error=self._error, source_note="winget")
-        row = self._table.get(package_id)
-        if row is None:
-            # Absent from the upgrade list means winget considers it current.
-            return UpstreamResult(
-                latest_version=installed,
-                release_channel="stable",
-                status=STATUS_OK,
-                source_note="winget upgrade: package absent from upgrade list (current)",
-                cache_age_seconds=self._cache_age,
-            )
+    def _unknown(self, reason: str, *, failed: bool = True) -> UpstreamResult:
         return UpstreamResult(
-            latest_version=row.get("available") or None,
-            release_channel="stable",
-            status=STATUS_OK,
-            source_note="winget upgrade: upgrade available",
+            status=STATUS_SOURCE_UNAVAILABLE,
+            error=reason if failed else None,
+            source_note=f"winget upgrade: {reason}",
             cache_age_seconds=self._cache_age,
         )
 
-    @property
-    def enumeration_failed(self) -> bool:
+    def lookup(self, package_id: str, installed: str | None) -> UpstreamResult:
         self._load()
-        return self._table is None
-
-    @property
-    def enumeration_error(self) -> str | None:
-        self._load()
-        return self._error
+        if self._listing is None:
+            return UpstreamResult(status=self._status, error=self._error, source_note=_WINGET_NOTE)
+        if installed is None:
+            # The local probe already carries the failure; winget did not fail.
+            return self._unknown("the installed version is unknown, so no offer or absence is stated", failed=False)
+        rows = [o for o in self._listing["offers"] if o["id"].casefold() == package_id.casefold()]
+        if not rows:
+            withheld = self._listing["withheld"]
+            if withheld:
+                return self._unknown(f"{package_id} is not listed, but the listing is incomplete: {withheld}")
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE,
+                source_note=NO_UPDATE_OFFERED,
+                cache_age_seconds=self._cache_age,
+            )
+        if len(rows) > 1:
+            return self._unknown(f"{package_id} is listed {len(rows)} times; which installation is meant is ambiguous")
+        problem = _offer_problem(installed, rows[0]["version"], rows[0]["available"])
+        if problem:
+            return self._unknown(f"{package_id}: {problem}")
+        return UpstreamResult(
+            latest_version=rows[0]["available"],
+            release_channel="stable",
+            status=STATUS_OK,
+            source_note=_WINGET_OFFER_NOTE,
+            cache_age_seconds=self._cache_age,
+        )
 
 
 # --------------------------------------------------------------------------
@@ -1276,26 +1363,3 @@ class AdapterSet:
         return UpstreamResult(
             status=STATUS_SOURCE_UNAVAILABLE, error=f"no adapter for latest_source scheme {scheme!r}"
         )
-
-
-def manager_subtree(rows: tuple[dict[str, Any], ...], manager_id: str) -> set[str]:
-    """Every transitive descendant of ``manager_id`` via ``manager_ref`` edges.
-
-    Transitive, not just direct children: if the manager that installs ``uv``
-    cannot be enumerated, then what we believe about ``uv`` is unverified, and
-    what the uv worlds delegate to ``uv`` inherits that doubt.
-    """
-    children: dict[str, list[str]] = {}
-    for row in rows:
-        parent = row.get("manager_ref")
-        if parent:
-            children.setdefault(parent, []).append(row["id"])
-    out: set[str] = set()
-    stack = list(children.get(manager_id, []))
-    while stack:
-        node = stack.pop()
-        if node in out:
-            continue
-        out.add(node)
-        stack.extend(children.get(node, []))
-    return out

@@ -178,7 +178,7 @@ def resolve_constraint(
 
     if kind is None:
         return DeclaredConstraint(
-            source, field, None, False, "whole-file reference; no single value to read"
+            source, field, None, False, _UNANCHORED_NOTE
         )
 
     if kind == "whole_file":
@@ -307,6 +307,31 @@ def resolve_all(row: dict[str, Any], repo_root: Path, package_root: Path | None 
 
 _PIN = re.compile(r"^\d+(?:\.\d+)*$")
 
+_UNANCHORED_NOTE = "whole-file reference; no single value to read"
+
+# What one declared constraint contributes to ``comparison_declared``. A row
+# without any constraint has none of these: it declares nothing.
+DECLARED_EXACT_PIN = "exact-pin"
+DECLARED_NOT_EVALUATED = "recorded-not-evaluated"
+DECLARED_UNRESOLVED = "unresolved-anchor"
+DECLARED_UNANCHORED = "whole-file-reference"
+
+
+_NOT_JUDGED = {
+    DECLARED_NOT_EVALUATED: "recorded; floors and ranges are not evaluated here",
+    DECLARED_UNRESOLVED: "the anchor did not resolve",
+    DECLARED_UNANCHORED: "names a whole file, no single value",
+}
+
+
+def constraint_state(c: DeclaredConstraint) -> str:
+    """Which kind of declaration this is; only an exact pin is ever compared."""
+    if not c.resolved or c.value is None:
+        return DECLARED_UNANCHORED if c.note == _UNANCHORED_NOTE else DECLARED_UNRESOLVED
+    if ("pin" in c.field or "interpreter" in c.field) and _PIN.match(c.value.strip()):
+        return DECLARED_EXACT_PIN
+    return DECLARED_NOT_EVALUATED
+
 
 def evaluate_declared(
     installed: str | None,
@@ -327,16 +352,12 @@ def evaluate_declared(
     reasons: list[str] = []
     verdict = "no-declaration"
     for c in constraints:
-        if not c.resolved or c.value is None:
-            continue
-        if "pin" not in c.field and "interpreter" not in c.field:
-            continue
-        if not _PIN.match(c.value.strip()):
+        if c.value is None or constraint_state(c) != DECLARED_EXACT_PIN:
             continue
         verdict = "conforms"
         if c.value.strip() != installed.strip():
             reasons.append(f"{c.source} pins {c.value.strip()}, installed is {installed.strip()}")
             return "violates", reasons
     if verdict == "no-declaration":
-        return "no-declaration", ["only range expressions declared; ranges are not evaluated here"]
+        return "no-declaration", [f"{c.source} {c.field}: {_NOT_JUDGED[constraint_state(c)]}" for c in constraints]
     return verdict, reasons
