@@ -78,10 +78,23 @@
     `build` refuses in every form: a sealed release never builds. Without
     release.json (a lane) nothing of this applies.
 
+    Build currency (lane mode, check and start): the build must be the one
+    the lane's present sources give. The receipt's commit must be a commit of
+    this repository, its `dirty` must be false, and no path of the build's
+    input set may differ between that commit and the lane's HEAD or its
+    working tree (staged, unstaged and untracked files included). The input
+    set ($BUILD_INPUTS below) is what cargo compiles or configures the build
+    from, and the reporter launcher whose launch the collector reproduces.
+    Otherwise one line, exit 2, that ends with the lane's build command:
+        [BLOCKED] the lane build is not current: <reason>; build it: pwsh ... build -Config ...
+    Nothing is built. Git only reads (no fetch, no index refresh). stop,
+    rebuild-state and probe do not ask: a stale Observer must still be
+    stopped before the build can replace it.
+
     start   Never builds. Refuses when the binary or its receipt is missing or
             unreadable, when the receipt's Cargo.lock sha256 differs from the
-            lane's Cargo.lock, or when the binary's sha256 differs from the
-            receipt. Then runs
+            lane's Cargo.lock, when the binary's sha256 differs from the
+            receipt, or (in a lane) when the build is not current. Then runs
 
                 epoptis-observer run --config <Config> --instance <Instance>
 
@@ -100,7 +113,8 @@
     -Config may also follow the port positionally (MainHost passes it so,
     or '' when its paths.machine_config_dir is unset: a refusal, see above).
 
-    stop    Never builds; the same refusals as start. Then runs
+    stop    Never builds; the same refusals as start but build currency.
+            Then runs
 
                 epoptis-observer stop --config <Config> --instance <Instance>
 
@@ -112,7 +126,7 @@
 
     rebuild-state
             The operator verb that clears an AUTO_PAUSED state. Never builds;
-            the same refusals as start. Then runs
+            the same refusals as start but build currency. Then runs
 
                 epoptis-observer rebuild-state --config <Config> --instance <Instance>
 
@@ -127,8 +141,9 @@
 
     probe   Starts nothing, builds nothing, signals nothing, writes nothing
             (the release fence's absence proof). The same
-            instance selection and refusals as start but the ownership check
-            (an instance of another tree may be asked), then one answer:
+            instance selection and refusals as start but build currency and
+            the ownership check (an instance of another tree may be asked),
+            then one answer:
               exit 0  running: the instance's control pipe answered `status`
                       (so also an Observer without its listener), or no pipe
                       but its stop event exists (starting or shutting down);
@@ -144,7 +159,7 @@
     own code), 1 build or tool failure, 2 refused (no machine file, missing or
     conflicting instance argument, no or several instances with the given
     port, an unreadable machine file, an instance of another tree, missing
-    binary, receipt or hash mismatch, or
+    binary, receipt or hash mismatch, a lane build that is not current, or
     PowerShell older than 7.1: every verb needs
     the .NET 5 SHA256.HashData of the lane key, and the refusal names the
     required and the found version).
@@ -235,6 +250,27 @@ $BUILD_ENV = [ordered]@{
 # files here (relative to the release root), covered by its tree digest.
 $TREE_BIN = 'os_organism\Epoptis\observer\bin'
 $RELEASE_MANIFEST = 'release.json'
+# A lane build's input set, relative to the lane root: a difference in any of
+# these since the receipt's commit makes the build stale.
+$BUILD_INPUTS = @(
+    # What cargo builds from. src is taken whole, its cfg(test) files included:
+    # only the compiler knows which of them the binary holds, and a needless
+    # rebuild is cheaper than a stale binary called current. build.rs and
+    # .cargo do not exist today; cargo would use them unasked, a .cargo from
+    # every directory above the crate too.
+    'os_organism/Epoptis/observer/Cargo.toml'
+    'os_organism/Epoptis/observer/Cargo.lock'
+    'os_organism/Epoptis/observer/rust-toolchain.toml'
+    'os_organism/Epoptis/observer/src'
+    'os_organism/Epoptis/observer/build.rs'
+    'os_organism/Epoptis/observer/.cargo'
+    'os_organism/Epoptis/.cargo'
+    'os_organism/.cargo'
+    '.cargo'
+    # The collector launch contract's side outside the crate: launcher.rs
+    # compiles in this script's interpreter, module and environment names.
+    'os_organism/Epoptis/dependency_reporting/Invoke-DependencyReport.ps1'
+)
 
 $laneRoot = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.Parent.FullName
 $crateDir = Join-Path $laneRoot 'os_organism\Epoptis\observer'
@@ -578,9 +614,46 @@ function Assert-OwnInstance {
     }
 }
 
+# A lane build is current only if git proves it: see "Build currency" above.
+# Whatever cannot be verified is refused like a stale build.
+function Assert-CurrentBuild([System.Collections.IDictionary]$Receipt) {
+    $command = "pwsh -NoProfile -File `"$PSCommandPath`" build -Config `"$([System.IO.Path]::GetFullPath($Config))`""
+    $refuse = { param([string]$Why) Write-Refusal "the lane build is not current: $Why; build it: $command" }
+    $commit = $Receipt['commit']
+    if ($commit -isnot [string] -or $commit -cnotmatch '^[0-9a-f]{40}$') {
+        & $refuse "its receipt names no full commit id ('$commit')"
+    }
+    if ($Receipt['dirty'] -isnot [bool] -or $Receipt['dirty']) {
+        & $refuse "it was built from uncommitted changes (receipt commit $commit, dirty=$($Receipt['dirty']))"
+    }
+    $git = Resolve-Tool 'git'
+    # One line per path; git's own message is the reason when it fails.
+    $read = {
+        param([string]$What, [string[]]$Arguments)
+        $output = @(& $git --no-optional-locks -C $laneRoot @Arguments 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            $said = ($output | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join ' '
+            & $refuse "$What ($said)"
+        }
+        $output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] -and $_ }
+    }
+    $null = & $read "its receipt commit $commit is not known in $laneRoot" @('cat-file', '-e', "$commit^{commit}")
+    $committed = @(& $read "commit $commit cannot be compared with HEAD" (
+            @('diff-tree', '-r', '--name-only', '--no-renames', $commit, 'HEAD', '--') + $BUILD_INPUTS))
+    $pending = @(& $read 'the working tree cannot be compared with HEAD' (
+            @('status', '--porcelain=v1', '--no-renames', '--untracked-files=all', '--') + $BUILD_INPUTS) |
+        ForEach-Object { $_.Substring(3) })
+    $changes = @(
+        if ($committed.Count) { "$($committed.Count) committed: $(($committed | Select-Object -First 3) -join ', ')" }
+        if ($pending.Count) { "$($pending.Count) uncommitted: $(($pending | Select-Object -First 3) -join ', ')" }
+    )
+    if ($changes.Count) { & $refuse "its inputs changed since commit $commit ($($changes -join '; '))" }
+}
+
 # The checks check, start, stop, rebuild-state and probe share: an instance (of
 # this tree, except for probe), and the binary that the receipt of the last
-# build names, built from this lane's Cargo.lock. Returns the receipt.
+# build names, built from this lane's Cargo.lock; for a lane's check and start
+# also that this build is current. Returns the receipt.
 function Assert-BuiltObserver {
     $script:Instance = Resolve-Instance
     # probe alone may ask about another tree's instance: the release fence
@@ -607,6 +680,8 @@ function Assert-BuiltObserver {
     if ($keys -cne (($RECEIPT_KEYS | Sort-Object) -join ',')) {
         Write-Refusal "build receipt $receiptPath has keys [$keys]; $rebuildHint"
     }
+    # Before the lock hash: a changed Cargo.lock is one of the stale inputs.
+    if (-not $isRelease -and $Verb -in 'check', 'start') { Assert-CurrentBuild $receipt }
     $lock = Get-Sha256 $lockPath
     if ($receipt['cargo_lock_sha256'] -cne $lock) {
         Write-Refusal ("build receipt lock hash $($receipt['cargo_lock_sha256']) differs from " +

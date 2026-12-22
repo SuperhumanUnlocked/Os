@@ -21,7 +21,7 @@ Use the launcher. Never start through bare `uv run` because reconciliation occur
 | `report.generate_report(...)` | Library call. Does **not** check that the cache directory lies outside a release; the caller must. |
 | `python -m os_organism.Epoptis.dependency_reporting.inventory capture <owner> ... --out FILE` | Owner evidence capture for `--inventory --evidence` (*Owner captures*). Writes one envelope to `FILE`, refused inside an observed root; exit 2 on refusal. |
 
-`Invoke-Observer.ps1` in this directory is **not** a reporter entry point: it is the Epoptis Observer's lane command, hosted here for its test routing (`tests/test_world_state.py`, `TestLaneCommand*`). Its commands are documented in `os_organism/Epoptis/observer/FACT_SHEET.md`, *Lane command* (lane use) and *Commands* (qualification).
+`Invoke-Observer.ps1` in this directory is **not** a reporter entry point: it is the Epoptis Observer's lane command, hosted here for its test routing (`tests/test_world_state.py`, `TestLaneCommand*`). Its commands are documented in `os_organism/Epoptis/observer/FACT_SHEET.md`, *Lane command* (lane use) and *Commands* (qualification). In a lane, a change to `Invoke-DependencyReport.ps1` makes the Observer build stale: `check` and `start` refuse until it is rebuilt (*Build currency* there).
 
 ### Quick example (a dev lane observing itself)
 ```powershell

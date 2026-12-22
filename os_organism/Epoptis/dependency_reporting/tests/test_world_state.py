@@ -583,6 +583,36 @@ def _lc_lane_pair(tmp_path: Path, root: Path, binary: bytes = b"lane observer\n"
     return bin_dir
 
 
+def _lc_git(root: Path, *args: str) -> str:
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=lane", "-c", "user.email=lane@example.invalid", *args],
+        check=True, capture_output=True, text=True, env=env, creationflags=_LC_NO_WINDOW).stdout.strip()
+
+
+def _lc_commit(root: Path) -> str:
+    """Commits everything under `root`; returns the commit."""
+    _lc_git(root, "add", "-A")
+    _lc_git(root, "commit", "-q", "-m", "state")
+    return _lc_git(root, "rev-parse", "HEAD")
+
+
+def _lc_built(root: Path, bin_dir: Path, **receipt: object) -> str:
+    """Makes `root` a git checkout with one source, the reporter launcher and
+    a sheet, whose commit the lane receipt names (`receipt` overrides its
+    keys): a current build. Returns the commit."""
+    epoptis = root / "os_organism" / "Epoptis"
+    (epoptis / "observer" / "src").mkdir()
+    for path in ("observer/src/main.rs", "observer/FACT_SHEET.md", "dependency_reporting/Invoke-DependencyReport.ps1"):
+        (epoptis / path).write_bytes(b"as built\n")
+    _lc_git(root, "init", "-q")
+    commit = _lc_commit(root)
+    file = bin_dir / "epoptis-observer.receipt.json"
+    doc = {**json.loads(file.read_text(encoding="utf-8")), "commit": commit, **receipt}
+    file.write_text(json.dumps(doc), encoding="utf-8")
+    return commit
+
+
 # The recording binary, for the cases that must see whether and how the binary
 # ran (probe's `control --action status`, start's `run`): a stand-in executable
 # compiled once with the C# compiler Windows ships (.NET Framework `csc.exe`). It
@@ -713,6 +743,7 @@ class TestLaneCommandLaneMode:
         would fail once the disposable target is removed (BL-194 B0-E)."""
         root = _lc_root(tmp_path, release=False)
         bin_dir = _lc_lane_pair(tmp_path, root)
+        _lc_built(root, bin_dir)
         assert not (_lc_lane_dir(tmp_path, root) / "target").exists()
         result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", str(_lc_owned(tmp_path, root)))
         assert result.returncode == 0, result.stdout + result.stderr
@@ -727,6 +758,7 @@ class TestLaneCommandLaneMode:
         the lane would look for its Observer under another machine-local root."""
         root = _lc_root(tmp_path, release=False)
         bin_dir = _lc_lane_pair(tmp_path, root)
+        _lc_built(root, bin_dir)
         config = _lc_owned(tmp_path, root)
         given = ("-Config", str(config)) if form == "named" else (str(config),)
         result = _lc_run(root, "check", "47123", *given)
@@ -832,11 +864,70 @@ class TestLaneCommandLaneMode:
         lane passes, and the binary runs with that instance."""
         root = _lc_root(tmp_path, release=False)
         bin_dir = _lc_lane_pair(tmp_path, root, binary=_lc_stand_in_exe)
+        _lc_built(root, bin_dir)
         (bin_dir / "control.answer").write_text("0\nrun x: ended", encoding="utf-8")
         config = _lc_owned(tmp_path, root)
         result = _lc_run(root, "start", "47123", str(config))
         assert result.returncode == 0, result.stdout + result.stderr
         assert (bin_dir / "control.calls").read_text(encoding="utf-8") == f"run --config {config} --instance lane-1\n"
+
+    @pytest.mark.parametrize("changed,receipt,reason", [
+        pytest.param("observer/src/main.rs", {}, "1 committed: os_organism/Epoptis/observer/src/main.rs",
+                     id="source-committed"),
+        pytest.param("dependency_reporting/Invoke-DependencyReport.ps1", {},
+                     "1 uncommitted: os_organism/Epoptis/dependency_reporting/Invoke-DependencyReport.ps1",
+                     id="launcher-edited"),
+        pytest.param("observer/src/new.rs", {}, "1 uncommitted: os_organism/Epoptis/observer/src/new.rs",
+                     id="source-untracked"),
+        pytest.param(None, {"dirty": True}, "it was built from uncommitted changes", id="dirty-build"),
+        pytest.param(None, {"commit": _LC_OTHER}, f"its receipt commit {_LC_OTHER} is not known", id="unknown-commit"),
+    ])
+    def test_a_build_that_is_not_current_is_refused_with_the_build_command(self, tmp_path, changed, receipt, reason):
+        """F205-27. Failure mechanism: binary, receipt and Cargo.lock of an old
+        build agree with each other, so without the comparison with the lane's
+        sources it starts silently and its collectors fail."""
+        root = _lc_root(tmp_path, release=False)
+        _lc_built(root, _lc_lane_pair(tmp_path, root), **receipt)
+        if changed:
+            (root / "os_organism" / "Epoptis" / changed).write_bytes(b"changed since\n")
+            if "1 committed" in reason:
+                _lc_commit(root)
+        config = _lc_owned(tmp_path, root)
+        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", str(config))
+        assert result.returncode == 2, result.stdout + result.stderr
+        line = result.stdout.strip()   # one line: MainHost shows the check's last one
+        assert line.startswith("[BLOCKED] the lane build is not current: ") and reason in line, line
+        command = root / "os_organism" / "Epoptis" / "dependency_reporting" / "Invoke-Observer.ps1"
+        assert line.endswith(f'; build it: pwsh -NoProfile -File "{command}" build -Config "{config}"'), line
+
+    def test_a_change_outside_the_build_inputs_keeps_the_build_current(self, tmp_path):
+        """Failure mechanism: comparing the receipt with HEAD itself would
+        refuse the Observer after every commit of the lane."""
+        root = _lc_root(tmp_path, release=False)
+        built = _lc_built(root, _lc_lane_pair(tmp_path, root))
+        (root / "os_organism" / "Epoptis" / "observer" / "FACT_SHEET.md").write_bytes(b"changed since\n")
+        assert _lc_commit(root) != built
+        (root / "os_organism" / "Epoptis" / "dependency_reporting" / "report.py").write_bytes(b"# new\n")
+        result = _lc_run(root, "check", "-Instance", "lane-1", "-Config", str(_lc_owned(tmp_path, root)))
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    @_LC_SKIP_CSC
+    def test_a_stale_build_never_starts_but_still_stops(self, tmp_path, _lc_stand_in_exe):
+        """Failure mechanism: a stop that asked for a current build would leave
+        the stale Observer running, and the build cannot replace its binary."""
+        root = _lc_root(tmp_path, release=False)
+        bin_dir = _lc_lane_pair(tmp_path, root, binary=_lc_stand_in_exe)
+        _lc_built(root, bin_dir)
+        (bin_dir / "control.answer").write_text("0\nstop x: stopped", encoding="utf-8")
+        (root / "os_organism" / "Epoptis" / "observer" / "src" / "main.rs").write_bytes(b"changed since\n")
+        config = _lc_owned(tmp_path, root)
+        start = _lc_run(root, "start", "47123", str(config))
+        assert start.returncode == 2, start.stdout + start.stderr
+        assert "[BLOCKED] the lane build is not current" in start.stdout
+        assert not (bin_dir / "control.calls").exists(), "the binary never ran"
+        stop = _lc_run(root, "stop", "47123", str(config))
+        assert stop.returncode == 0, stop.stdout + stop.stderr
+        assert (bin_dir / "control.calls").read_text(encoding="utf-8") == f"stop --config {config} --instance lane-1\n"
 
     def test_a_failed_build_keeps_the_previous_pair(self, tmp_path):
         """Failure mechanism: a build that wrote into bin\\ before it had a

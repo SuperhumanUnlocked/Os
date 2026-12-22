@@ -14,7 +14,7 @@ Hints, schedules and governed requests queue observations. Missing, stale or his
 
 Collector contracts in `os_organism/Epoptis/dependency_reporting/FACT_SHEET.md` (*Used By*) and `os_organism/Epoptis/database_reporting/FACT_SHEET.md` (*Result contract*).
 
-**Lifecycle.** MainHost starts, observes and stops the Observer as its optional sixth service `epoptis` (`os_organism/EC/bootstrap/FACT_SHEET.md`, §9 `epoptis`): `os.cmd start` runs the lane command's `check` and then `start` by port (Os port + 820) in a pane, judges it by the port's listener (`epoptis-observer.exe`) and `GET /health`; `stop` runs the lane command's `stop`. A missing binary, receipt, machine file or instance entry leaves it unstarted and the start
+**Lifecycle.** MainHost starts, observes and stops the Observer as its optional sixth service `epoptis` (`os_organism/EC/bootstrap/FACT_SHEET.md`, §9 `epoptis`): `os.cmd start` runs the lane command's `check` and then `start` by port (Os port + 820) in a pane, judges it by the port's listener (`epoptis-observer.exe`) and `GET /health`; `stop` runs the lane command's `stop`. A missing binary, receipt, machine file or instance entry, or a lane build that is not current, leaves it unstarted and the start
 `DEGRADED_USABLE`; the five other services start regardless. In a release the binary is a sealed tree file built at materialize (*Lane command*, release mode), and the release fence proves it absent with `probe` before a pointer changes (`tools/release/README.md`, Fence). By hand, the lane command starts an instance in the foreground of any terminal.
 
 ## Files
@@ -350,6 +350,15 @@ gate in front of the pipe (MK system policy, M² capability gate) decides `reque
 
 - Except build, require exactly one -Instance ID or positional port with one matching instance. Before binary access require physical launcher_root equal to script root, resolving current. Missing or unresolvable root refuses. Only probe waives the ownership comparison for outgoing-release checks.
 - `check` verifies selection and binary/receipt without starting. `start` never builds. Missing binary, unreadable or wrong-key receipt, Cargo.lock or binary SHA mismatch → refuse. Release also requires receipt commit equal to release.json. Rematerialize sealed releases.
+- **Build currency** (lane mode, `check` and `start`): refuse, exit 2, unless the receipt commit is known in the lane's repository, `dirty` is false, and no input below differs between that commit and HEAD or the working tree (staged, unstaged, untracked). The one refusal line gives the reason and ends with the lane's exact `build` command. Nothing is built, Git only reads. `stop`, `rebuild-state` and `probe` do not ask, so a stale Observer can still be stopped before its rebuild. Consequence: uncommitted input changes cannot run through this command. Commit them, then build.
+
+| Build input (`$BUILD_INPUTS`) | Reason |
+|---|---|
+| Crate `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `src/` | What cargo compiles, resolves and selects the toolchain from. `src/` is whole: its `tests.rs` and fixtures are not in the binary, but no file rule proves that, and a rebuild is cheaper than a false "current" |
+| Crate `build.rs`, `.cargo/` in the crate and each directory above it in the lane | Absent today. Cargo would use them unasked |
+| `dependency_reporting/Invoke-DependencyReport.ps1` | The collector launch contract outside the crate: `collector/launcher.rs` compiles in its interpreter, module and environment names |
+
+Not inputs: Reporter and `database_reporting` Python, `.venv` and the machine file (read at run time), `tests/` and this sheet (never compiled), `Invoke-Observer.ps1` (its build flags are not Observer sources: rebuild by hand after changing them).
 - `start`, `stop`, `rebuild-state` pass through binary run, stop and rebuild exits. Stop before rebuild or use in-process recovery. No retry or kill.
 - `probe` applies receipt checks, sends status and only opens stop event for SYNCHRONIZE. No signal or writes. Pipe response or extant event → 0 running. Neither or directory absent → 4 absent. Missing state_dir value, other pipe failure or indeterminate event → 5 unknown. Only 4 proves absence. Shared event vector in `src/stop.rs` and `dependency_reporting/tests/test_world_state.py` (`TestLaneCommand*`).
 
@@ -359,7 +368,7 @@ gate in front of the pipe (MK system policy, M² capability gate) decides `reque
 |---|---|---|
 | Binary and receipt | `<MachineLocal>\epoptis-observer\<lane key>\bin\` (`<lane key>` = first 12 hex of sha256(lowercase lane root)) | `<release>\os_organism\Epoptis\observer\bin\epoptis-observer.exe` + `epoptis-observer.receipt.json`, ordinary tree files listed in `release.files.sha256` |
 | `build` | builds (below) | refused, exit 2: a sealed release never builds |
-| other verbs | receipt checks above. No lane HEAD match required. After source or launcher changes stop, build, check and start again even if the old receipt passes | the same, plus receipt `commit` = `release.json` `commit`; a refusal says "materialize it again", never `run: build` |
+| other verbs | receipt checks above, and for `check` and `start` build currency. After a refusal: stop, build, check, start | the same, plus receipt `commit` = `release.json` `commit`; a refusal says "materialize it again", never `run: build` |
 
 Lane build uses offline frozen release target below, RUSTFLAGS and RUSTC_WRAPPER removed, target-specific `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-Clink-arg=/Brepro`, target beside bin, environment restored. Stop running binary first. Verify lock unchanged and --version before promotion. Schema-1 receipt binds crate, version, commit, crate dirty flag, lock and binary hashes, toolchain, target/profile, lane root and UTC build time (exact keys in launcher). Stage pair, move old aside then promote, restore on failed second move. Readers may see absence but no mixed pair.
 
