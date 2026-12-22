@@ -22,7 +22,9 @@ What one snapshot holds (``InventorySnapshot`` v1):
   host consumers of G8 (ssh, scp, wsl), each resolved by its own consumer's mode; and the native prerequisites
   of G9 as ``tools/Invoke-RustProvision.ps1 -Action Verify`` reports them.
 * ``links`` — the manifest's manager_ref edges; the Node.js chain carries
-  whether its installation's ownership was verified (OD1).
+  whether its installation's ownership was verified (OD1). Then the package
+  links of every observed environment (``package_links``, D3), whose packages
+  are ``nodes``: graph endpoints, not subjects.
 * ``gaps`` — every missing, invalid or conflicting piece of evidence, with its
   scope. A gap makes the snapshot partial (exit 5); verified absence and a
   BLOCKED provisioner item are results, not gaps.
@@ -57,6 +59,12 @@ from .constraints import cited_path, constraint_state, evaluate_declared, resolv
 from .consumers import scan as scan_consumers
 from .declarations import enumerate_declarations
 from .manifest import Manifest, load_manifest
+from .package_links import (
+    UNRESOLVED,
+    Observations,
+    collect_package_links,
+    read_uv_sources,
+)
 from .probes import (
     CONSUMER_PATH,
     PROBE_PARSE_FAILED,
@@ -937,7 +945,7 @@ def normalize_devinfra_checkout(evidence: Evidence, gaps: list[Gap]) -> tuple[Ow
         "update": None,
         "provenance": {"all": f"{DEVINFRA_CHECKOUT_OWNER} capture {evidence.captured_at} (historical)"},
     }
-    result.items = [{"item": "world"}]
+    result.items = [{"item": "world", "link_sources": facts.get("link_sources")}]
     return result, [subject]
 
 
@@ -1491,6 +1499,10 @@ def _check_invariants(snapshot: dict[str, Any]) -> None:
     if len(ids) != len(set(ids)):
         raise InventoryInvariantError("a subject id occurs twice")
     known = set(ids)
+    nodes = [n["id"] for n in snapshot["nodes"]]
+    if len(nodes) != len(set(nodes)) or known & set(nodes):
+        raise InventoryInvariantError("a package node id occurs twice or names a subject")
+    endpoints = known | set(nodes)
     for subject in snapshot["subjects"]:
         status = subject["installation"]["status"]
         if status not in INSTALLATION_STATUSES:
@@ -1501,7 +1513,9 @@ def _check_invariants(snapshot: dict[str, Any]) -> None:
         if gap["subject"] is not None and gap["subject"] not in known:
             raise InventoryInvariantError(f"gap names unknown subject {gap['subject']!r}")
     for link in snapshot["links"]:
-        if link["from"] not in known or link["to"] not in known:
+        if link["to"] is None and link["from"] in endpoints and link.get("resolution") in UNRESOLVED:
+            continue  # a stated reference no single recorded package answers
+        if link["from"] not in endpoints or link["to"] not in endpoints:
             raise InventoryInvariantError(f"link {link['from']} -> {link['to']} names an unknown subject")
 
 
@@ -1628,12 +1642,22 @@ def collect_inventory(
                             "evidence"))
     subjects.extend(owner_subjects)
     links.extend(devinfra_link({s["id"]: s for s in owner_subjects}, gaps))
+    checkout = owner_results.get(DEVINFRA_CHECKOUT_OWNER)
+    packages = collect_package_links(
+        scope,
+        Observations(manifest.rows, roots, {s["id"]: s for s in subjects},
+                     checkout.items[0]["link_sources"] if checkout is not None and checkout.items else None),
+        observed_envelope().cwd.parent,
+    )
+    links.extend(packages["links"])
+    gaps.extend(Gap(**gap) for gap in packages["gaps"])
 
     snapshot = {
         "schema_version": SCHEMA_VERSION,
         "scope": scope,
         "subjects": subjects,
         "links": links,
+        "nodes": packages["nodes"],
         "owners": owners,
         "evidence": evidence_entries,
         "gaps": [g.to_dict() for g in gaps],
@@ -1705,9 +1729,10 @@ def capture_devinfra_checkout(root: Path, observer: Any = None, identity_reader:
         identity, status, error = identity_reader(Path(state.venv_python))
         runtime = {"interpreter_path": state.venv_python, "identity": identity, "observation_status": status,
                    "observation_error": error}
+    facts = uv_world_facts(root, state, runtime)
+    facts["link_sources"] = read_uv_sources(root, state.venv_python, state.environment_origin)
     payload = {"schema_version": 1, "root": str(root), "revision": revision,
-               "origin": classify_origin(root, root).to_dict(), "world": state.to_dict(),
-               "facts": uv_world_facts(root, state, runtime)}
+               "origin": classify_origin(root, root).to_dict(), "world": state.to_dict(), "facts": facts}
     return {"repo_root": str(root), "revision": revision}, json.dumps(payload, sort_keys=True)
 
 

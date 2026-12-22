@@ -206,9 +206,35 @@ class CargoWorldState:
         )
 
 
+@dataclass(frozen=True)
+class LockSnapshot:
+    """One read of ``Cargo.lock``: its packages, digest and original references.
+
+    ``references[i]`` is the ``dependencies`` value of ``packages[i]`` verbatim
+    and unvalidated (``None`` when the entry has none). It stays outside
+    :class:`LockedPackage`, every field of which is serialized into the report.
+    """
+
+    sha256: str
+    version: int
+    packages: tuple[LockedPackage, ...]
+    references: tuple[Any, ...]
+
+
 # --------------------------------------------------------------------------
 # observation
 # --------------------------------------------------------------------------
+
+
+def read_lock_snapshot(root: Path) -> LockSnapshot:
+    """Read ``Cargo.lock`` once. Raises :class:`CargoWorldError` like :func:`observe`."""
+    return _lock_snapshot(*_read_toml(Path(root), CARGO_LOCK))
+
+
+def _lock_snapshot(lock: dict[str, Any], digest: str) -> LockSnapshot:
+    version, packages = _locked_packages(lock)
+    return LockSnapshot(digest, version, packages,
+                        tuple(entry.get("dependencies") for entry in lock.get("package", [])))
 
 
 def observe(root: Path, origin: CargoOrigin) -> CargoWorldState:
@@ -227,7 +253,7 @@ def observe(root: Path, origin: CargoOrigin) -> CargoWorldState:
 
     package_name = _package_name(manifest)
     direct = _direct_dependencies(manifest)
-    lock_version, locked = _locked_packages(lock)
+    snapshot = _lock_snapshot(lock, lock_sha)
 
     return CargoWorldState(
         root=str(root),
@@ -236,10 +262,10 @@ def observe(root: Path, origin: CargoOrigin) -> CargoWorldState:
         toolchain_declared=_toolchain(toolchain),
         toolchain_sha256=toolchain_sha,
         manifest_sha256=manifest_sha,
-        lock_sha256=lock_sha,
-        lock_version=lock_version,
+        lock_sha256=snapshot.sha256,
+        lock_version=snapshot.version,
         direct=direct,
-        locked=locked,
+        locked=snapshot.packages,
     )
 
 

@@ -144,6 +144,9 @@ def winget_offer(upstream_note: str | None) -> str | None:
 
 _WINGET_COLUMNS = ["Name", "Id", "Version", "Available", "Source"]
 _WINGET_EMPTY = "No installed package found matching input criteria."
+# The one non-zero exit read as an answer: winget 1.30 ended an `upgrade` that
+# matched no package with the empty notice alone and this code (2026-12-22).
+_WINGET_NO_MATCH_EXIT = 0x8A150014
 _WINGET_EXPLICIT = (
     "The following packages have an upgrade available, but require explicit targeting for upgrade:"
 )
@@ -284,7 +287,8 @@ class WingetAdapter:
                 os.environ.pop("WINGET_DISABLE_INTERACTIVITY", None)
             else:
                 os.environ["WINGET_DISABLE_INTERACTIVITY"] = env_backup
-        if not ran or rc != 0:
+        empty = rc == _WINGET_NO_MATCH_EXIT and text.strip() == _WINGET_EMPTY
+        if not ran or (rc != 0 and not empty):
             detail = text if not ran else f"exited {rc}; output starts {text.strip().splitlines()[:1]!r}"
             self._error = f"winget enumeration failed: {detail}"
             self._status = STATUS_MANAGER_FAILED

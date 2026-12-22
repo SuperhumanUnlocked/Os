@@ -329,6 +329,20 @@ def pin_satisfied(pin: str | None, actual: str | None) -> bool | None:
 # --------------------------------------------------------------------------
 
 
+def read_uv_lock(world_root: Path) -> tuple[dict[str, Any] | None, str | None, str | None]:
+    """One read of ``uv.lock``: its document, the digest of the same bytes, and why it is unreadable."""
+    try:
+        raw = (world_root / "uv.lock").read_bytes()
+        document = tomllib.loads(raw.decode("utf-8"))
+        entries = document.get("package", [])
+        if not isinstance(entries, list) or not all(isinstance(e, dict) and isinstance(e.get("name"), str)
+                                                    for e in entries):
+            raise ValueError("[[package]] entries without a name")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError) as exc:
+        return None, None, f"uv.lock unreadable: {type(exc).__name__}: {exc}"
+    return document, hashlib.sha256(raw).hexdigest(), None
+
+
 def read_uv_lock_summary(world_root: Path) -> dict[str, Any]:
     """What a world's ``uv.lock`` holds, read as data: its digest and entries.
 
@@ -342,17 +356,12 @@ def read_uv_lock_summary(world_root: Path) -> dict[str, Any]:
                                "lock_version": None, "package_count": None, "packages": None, "error": None}
     if not summary["present"]:
         return summary
-    try:
-        raw = path.read_bytes()
-        document = tomllib.loads(raw.decode("utf-8"))
-        entries = document.get("package", [])
-        if not isinstance(entries, list) or not all(isinstance(e, dict) and isinstance(e.get("name"), str)
-                                                    for e in entries):
-            raise ValueError("[[package]] entries without a name")
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValueError) as exc:
-        summary["error"] = f"uv.lock unreadable: {type(exc).__name__}: {exc}"
+    document, digest, error = read_uv_lock(world_root)
+    if document is None:
+        summary["error"] = error
         return summary
-    summary["sha256"] = hashlib.sha256(raw).hexdigest()
+    entries = document.get("package", [])
+    summary["sha256"] = digest
     summary["lock_version"] = document.get("version")
     summary["package_count"] = len(entries)
     summary["packages"] = [
@@ -798,6 +807,38 @@ class Projection:
     duplicates: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class TreePayload:
+    """uv's own tree document for one world, or why there is none."""
+
+    document: dict[str, Any] | None
+    command: list[str]
+    error: str | None = None
+    failure_kind: str | None = None
+
+
+def read_tree_payload(world_root: Path, python: Path | None, group_flags: tuple[str, ...] = ()) -> TreePayload:
+    """Run the guarded ``uv tree`` once and return its document unprojected.
+
+    Shared by the flat projection below and by ``package_links``, which needs
+    the edges that projection drops.
+    """
+    argv = _base_argv("tree", world_root, python, "--frozen") + [
+        *group_flags,
+        "--preview-features",
+        "json-output",
+        "--format",
+        "json",
+    ]
+    ran, text, rc = run_uv(argv)
+    if not ran or rc != 0:
+        return TreePayload(None, argv, _last_meaningful_line(text), STATUS_SOURCE_UNAVAILABLE)
+    try:
+        return TreePayload(extract_tree_json(text), argv)
+    except ValueError as exc:
+        return TreePayload(None, argv, f"uv tree JSON unreadable: {exc}", STATUS_PARSE_FAILED)
+
+
 def project_expected(
     world_root: Path, python: Path | None, group_flags: tuple[str, ...] = ()
 ) -> Projection:
@@ -816,22 +857,10 @@ def project_expected(
     report rather than assumed, so a silent schema change surfaces as a stated
     fact instead of as a wrong package set.
     """
-    argv = _base_argv("tree", world_root, python, "--frozen") + [
-        *group_flags,
-        "--preview-features",
-        "json-output",
-        "--format",
-        "json",
-    ]
-    ran, text, rc = run_uv(argv)
-    if not ran or rc != 0:
-        return Projection(
-            {}, [], None, argv, error=_last_meaningful_line(text), failure_kind=STATUS_SOURCE_UNAVAILABLE
-        )
-    try:
-        payload = extract_tree_json(text)
-    except ValueError as exc:
-        return Projection({}, [], None, argv, error=f"uv tree JSON unreadable: {exc}", failure_kind=STATUS_PARSE_FAILED)
+    tree = read_tree_payload(world_root, python, group_flags)
+    payload, argv = tree.document, tree.command
+    if payload is None:
+        return Projection({}, [], None, argv, error=tree.error, failure_kind=tree.failure_kind)
 
     try:
         resolution = payload["resolution"]

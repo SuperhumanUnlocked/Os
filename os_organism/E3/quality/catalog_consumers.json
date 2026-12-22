@@ -8339,6 +8339,7 @@
     "os_organism/Epoptis/dependency_reporting/inventory.py",
     "os_organism/Epoptis/dependency_reporting/manifest.py",
     "os_organism/Epoptis/dependency_reporting/observe.py",
+    "os_organism/Epoptis/dependency_reporting/package_links.py",
     "os_organism/Epoptis/dependency_reporting/render.py",
     "os_organism/Epoptis/dependency_reporting/report.py",
     "os_organism/Epoptis/dependency_reporting/runtimes.py",
@@ -8357,6 +8358,7 @@
     "os_organism/Epoptis/dependency_reporting/tests/test_liveness_and_output.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_manifest_loader.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_observation.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_package_links.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_probes.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_runtime_context.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py",
@@ -8369,6 +8371,7 @@
     "os_organism/Epoptis/dependency_reporting/declarations.py",
     "os_organism/Epoptis/dependency_reporting/inventory.py",
     "os_organism/Epoptis/dependency_reporting/observe.py",
+    "os_organism/Epoptis/dependency_reporting/package_links.py",
     "os_organism/Epoptis/dependency_reporting/render.py",
     "os_organism/Epoptis/dependency_reporting/report.py",
     "os_organism/Epoptis/dependency_reporting/runtimes.py",
@@ -8413,7 +8416,8 @@
   "os_organism/Epoptis/dependency_reporting/cargo_world.py": {
    "production": [
     "os_organism/Epoptis/dependency_reporting/inventory.py",
-    "os_organism/Epoptis/dependency_reporting/observe.py"
+    "os_organism/Epoptis/dependency_reporting/observe.py",
+    "os_organism/Epoptis/dependency_reporting/package_links.py"
    ],
    "providers": [],
    "tests": [
@@ -8468,7 +8472,8 @@
    ],
    "providers": [],
    "tests": [
-    "os_organism/Epoptis/dependency_reporting/tests/test_inventory.py"
+    "os_organism/Epoptis/dependency_reporting/tests/test_inventory.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_package_links.py"
    ]
   },
   "os_organism/Epoptis/dependency_reporting/manifest.py": {
@@ -8495,12 +8500,22 @@
     "os_organism/Epoptis/dependency_reporting/tests/test_observation.py"
    ]
   },
+  "os_organism/Epoptis/dependency_reporting/package_links.py": {
+   "production": [
+    "os_organism/Epoptis/dependency_reporting/inventory.py"
+   ],
+   "providers": [],
+   "tests": [
+    "os_organism/Epoptis/dependency_reporting/tests/test_package_links.py"
+   ]
+  },
   "os_organism/Epoptis/dependency_reporting/probes.py": {
    "production": [
     "os_organism/Epoptis/dependency_reporting/adapters.py",
     "os_organism/Epoptis/dependency_reporting/capabilities.py",
     "os_organism/Epoptis/dependency_reporting/inventory.py",
     "os_organism/Epoptis/dependency_reporting/observe.py",
+    "os_organism/Epoptis/dependency_reporting/package_links.py",
     "os_organism/Epoptis/dependency_reporting/report.py",
     "os_organism/Epoptis/dependency_reporting/runtimes.py",
     "os_organism/Epoptis/dependency_reporting/worlds.py"
@@ -8622,6 +8637,11 @@
    "providers": [],
    "tests": []
   },
+  "os_organism/Epoptis/dependency_reporting/tests/test_package_links.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "os_organism/Epoptis/dependency_reporting/tests/test_probes.py": {
    "production": [],
    "providers": [],
@@ -8648,6 +8668,7 @@
     "os_organism/Epoptis/dependency_reporting/declarations.py",
     "os_organism/Epoptis/dependency_reporting/inventory.py",
     "os_organism/Epoptis/dependency_reporting/observe.py",
+    "os_organism/Epoptis/dependency_reporting/package_links.py",
     "os_organism/Epoptis/dependency_reporting/report.py",
     "os_organism/Epoptis/dependency_reporting/runtimes.py"
    ],
@@ -8660,6 +8681,7 @@
     "os_organism/Epoptis/dependency_reporting/tests/test_environment_provision_coupling.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_inventory.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_manifest_loader.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_package_links.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py",
     "os_organism/persistence/tests/test_state_admission.py"
    ]
@@ -10575,6 +10597,7 @@
     "os_organism/Epoptis/dependency_reporting/inventory.py",
     "os_organism/Epoptis/dependency_reporting/manifest.py",
     "os_organism/Epoptis/dependency_reporting/observe.py",
+    "os_organism/Epoptis/dependency_reporting/package_links.py",
     "os_organism/Epoptis/dependency_reporting/render.py",
     "os_organism/Epoptis/dependency_reporting/report.py",
     "os_organism/Epoptis/dependency_reporting/runtimes.py",
@@ -10949,6 +10972,7 @@
     "os_organism/Epoptis/dependency_reporting/tests/test_liveness_and_output.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_manifest_loader.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_observation.py",
+    "os_organism/Epoptis/dependency_reporting/tests/test_package_links.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_probes.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_runtime_context.py",
     "os_organism/Epoptis/dependency_reporting/tests/test_test_justification.py",
@@ -13061,6 +13085,7 @@
      "os_organism/Epoptis/dependency_reporting/capabilities.py",
      "os_organism/Epoptis/dependency_reporting/declarations.py",
      "os_organism/Epoptis/dependency_reporting/observe.py",
+     "os_organism/Epoptis/dependency_reporting/package_links.py",
      "os_organism/Epoptis/dependency_reporting/worlds.py"
     ],
     "psutil": [
@@ -13344,6 +13369,7 @@
      "os_organism/Epoptis/dependency_reporting/tests/test_liveness_and_output.py",
      "os_organism/Epoptis/dependency_reporting/tests/test_manifest_loader.py",
      "os_organism/Epoptis/dependency_reporting/tests/test_observation.py",
+     "os_organism/Epoptis/dependency_reporting/tests/test_package_links.py",
      "os_organism/Epoptis/dependency_reporting/tests/test_probes.py",
      "os_organism/Epoptis/dependency_reporting/tests/test_runtime_context.py",
      "os_organism/Epoptis/dependency_reporting/tests/test_test_justification.py",

@@ -354,6 +354,8 @@ _OFFERS = {
                                          "UPDATE_AVAILABLE", "1.1.0", None),
     "absent": (_listing(_OTHER), 0, "1.0.0", "NO_UPDATE_OFFERED", None, None),
     "empty": (f"{_EMPTY}\n", 0, "1.0.0", "NO_UPDATE_OFFERED", None, None),
+    # A real filtered `winget upgrade` without a match (winget 1.30.320, captured 2026-12-22), byte for byte.
+    "empty with the no-match exit": (f"{_EMPTY}\r\n", 0x8A150014, "1.0.0", "NO_UPDATE_OFFERED", None, None),
     "no installed version, offered": (_listing(_CHILD), 0, None, "UNKNOWN", None, None),
     "no installed version, absent": (_listing(_OTHER), 0, None, "UNKNOWN", None, None),
     "absent beside withheld packages": (
@@ -370,6 +372,9 @@ _UNUSABLE = {
     # case: (text, exit code, started, status, part of the error)
     "non-zero exit with a complete table": (_listing(_OTHER), 1, True, ad.STATUS_MANAGER_FAILED, "exited 1"),
     "non-zero exit with the empty notice": (f"{_EMPTY}\n", 1, True, ad.STATUS_MANAGER_FAILED, "exited 1"),
+    "no-match exit beside rows": (_listing(_OTHER), 0x8A150014, True, ad.STATUS_MANAGER_FAILED, "exited 2316632084"),
+    "no-match exit with another message": (f"Failed when searching source: winget\n{_EMPTY}\n", 0x8A150014, True,
+                                           ad.STATUS_MANAGER_FAILED, "exited 2316632084"),
     "not started": ("binary not found: winget", -1, False, ad.STATUS_MANAGER_FAILED, "binary not found"),
     "cut before the count": (_table(_OTHER), 0, True, ad.STATUS_PARSE_FAILED, "ends without"),
     "fewer rows than counted": (_table(_OTHER) + _COUNT.format(2), 0, True, ad.STATUS_PARSE_FAILED, "counts 2"),

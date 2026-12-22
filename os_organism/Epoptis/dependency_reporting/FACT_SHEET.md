@@ -2,8 +2,8 @@
 
 **Component:** `os_organism.Epoptis.dependency_reporting`
 **Purpose:** Report declared, installed and upstream dependency evidence independently. No recommendations, reconciliation, deletion, installation or lock changes.
-**Fact Sheet Version:** v2.4.0
-**Describes Code Version:** Lane 1 BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`)
+**Fact Sheet Version:** v2.5.0
+**Describes Code Version:** Lane 1 BL-207 AP-1e (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`)
 **Last Updated:** 2026-12-22
 **Maintainer:** PM1 (BL-207)
 **Status:** Production-Ready
@@ -207,7 +207,7 @@ One `winget upgrade` enumeration serves every row whose `latest_source` is `wing
 | `NO_UPDATE_OFFERED` | installed version known, listing complete, ID not in it | no latest version or distance, `unknown` / `source-unavailable`, `upstream_note` `NO_UPDATE_OFFERED`, no `upstream_error`. No discovery error and not listed as incomplete; `observation_status_counts` still counts it |
 | `UNKNOWN` | installed version missing; listed twice, for another installed version or with an unusable offer; absent while winget states it withheld packages; or the enumeration failed | no latest version; the reason in `upstream_note` or `upstream_error`. A missing installed version adds no winget error: the probe's own failure stands |
 
-**Acceptance of a listing.** Exit 0, every line recognised, every row inside the header's columns and untruncated, and winget's count (or its empty notice) agreeing with the rows. A failed start or non-zero exit is `manager-failed`, anything else `parse-failed`; neither is cached. English output only. The table layout is verified against a real response (winget 1.30, exit 0, 2026-12-22); the empty, explicit-targeting and withheld-package notices are not. An empty listing with a non-zero exit is refused until real evidence supports it.
+**Acceptance of a listing.** Exit 0, every line recognised, every row inside the header's columns and untruncated, and winget's count (or its empty notice) agreeing with the rows. A failed start or non-zero exit is `manager-failed`, anything else `parse-failed`; neither is cached. English output only. The table layout is verified against a real response (winget 1.30, exit 0, 2026-12-22); the explicit-targeting and withheld-package notices are not. One non-zero exit is an answer: exactly the empty notice with `0x8A150014` is a valid empty listing (real response of a filtered `winget upgrade --name <nonexistent>`, winget 1.30.320, 2026-12-22). That code with any other text, and any other code, stay failures. The enumeration itself runs unfiltered, and an unfiltered empty listing has not been observed: winget may end it on another path (the same notice with exit 0 is accepted too).
 
 **Failure scope.** A winget failure reaches only rows that ask winget. Rows merely acquired through it (npm, `git-mcp-server`, `caddy`) keep their own probe and upstream answer.
 
@@ -260,7 +260,8 @@ A second view of the same observation code (`probes.probe`, `constraints.resolve
 | `schema_version` | `1` |
 | `scope` | `repository` (root, origin kind and reason, package, `revision` = checkout `HEAD` via `git rev-parse` or the release manifest's `commit`, `release` identity `tag`/`commit`/`tree_digest`), `environment`, `profile` (system, machine, host name), `observed_at`, `binding` (`repo_root`, `revision`) |
 | `subjects` | `row:<id>` per manifest row (installation from the row's own probe, declaration, consumers; each constraint with its `state`; `update` `not-observed` unless a captured report supplies it, then `historical: true`; `update.offer` the WinGet outcome, `UNKNOWN` for a winget row without a captured report, null for other sources); `host:ssh`, `host:scp`, `host:wsl` (G8); `rust-provision:<item>` per Verify item (G9); `world:<world_id>` per uv-world row and `world:<row id>` per cargo-world row (AP-1b); `devinfra-checkout:world`, `devinfra-export`, `devinfra-asset:<name>`, `oracle:interpreter`, `oracle:dist:<name>`, `oracle:docker-client`, `oracle:docker-daemon`, `oracle:sandbox-image`, `judge:<tool>` (AP-1c) from owner evidence, or one `not-observed` placeholder per owner. Installation status `present | absent | blocked | failed | not-observed` |
-| `links` | every `manager_ref` edge (`managed-by`, or `bundled-in` for a bundled row) with `installation_verified` for the Node.js chain; `exported-from-source` from `devinfra-export` to `devinfra-checkout:world` with `source_root_agrees`, `revision_agrees` and both revisions |
+| `nodes` | the packages the links below lead through (*Package links*): graph endpoints with their own ids, never subjects |
+| `links` | every `manager_ref` edge (`managed-by`, or `bundled-in` for a bundled row) with `installation_verified` for the Node.js chain; `exported-from-source` from `devinfra-export` to `devinfra-checkout:world` with `source_root_agrees`, `revision_agrees` and both revisions; then the package links |
 | `owners` | per owner capture: `owner`, `binding`, `observed_at`, `capture` (`live`/`captured`), `item_count`, `failures` |
 | `evidence` | per `--evidence` file: path, owner, binding, capture time, payload digest, accepted, reason |
 | `gaps` | `code`, `reason`, `subject`, `scope` (`repository | host | evidence` or the subject's environment); any gap → exit 5 |
@@ -282,6 +283,25 @@ A second view of the same observation code (`probes.probe`, `constraints.resolve
   - `assessment-oracle --repo-root R --profile ID [--start-guest]`: runs `<R>/<package>/E3/assessment/.venv` Python `-B -m <package>.E3.assessment.dependency_evidence --profile ID` with cwd and PYTHONPATH `R`. Profiles `oracle-required`, `oracle-not-required`. `--start-guest` passes through only an expressly authorized guest start.
   - `assessment-judge --repo-root R --judge SPEC`: the same interpreter and module with `--judge SPEC`; `SPEC` is the run's `--judge` selection (`agent-cli:claude-code`, `agent-cli:codex`, an endpoint) or `none` for an unjudged run. PATH is the capture's, not necessarily the judged run's (stated in the entry).
 - **Evidence envelopes.** JSON object with exactly `owner`, `binding`, `captured_at` (ISO with offset), `payload_sha256`, `payload` (text), plus `exit_code` for `rust-provision`. Owners: `devinfra-checkout`, `devinfra-export`, `assessment-oracle`, `assessment-judge` (above), `rust-provision` (a captured Verify answer, parsed as above, replacing the live capture) and `dependency-report` (a captured `latest.json`, BL-121/AP-4c, whose `generated_at` equals `captured_at` and whose observed root is this scope's). A wrong digest, an unsupported owner, extra keys (no raw environment), more than 8 MiB or another binding than the scope's (for `devinfra-checkout`: the observed root's own) is rejected with a gap; it is never substituted for this scope.
+
+### Package links (`package_links.py`, BL-207 AP-1e, D3)
+`collect_package_links(scope, observations, scratch)` returns `nodes`, `links` and `gaps` for `--inventory`; `latest.json` carries none of it. The package set the regular report compares stays the flat projection.
+
+| Source | Links | Not claimed |
+|---|---|---|
+| uv worlds (root, device-agents, assessment) | layer `projection`: `uv tree` by its own ids, for the environment's interpreter and groups. Layer `lock`: every original `uv.lock` reference with its marker. Layer `declaration`: each `pyproject.toml` line joined to the lock's project entry; `selected` says whether the projection took its root | a lock link is possible, not installed |
+| DevInfra checkout | the same builder on `facts.link_sources` of the owner capture. A capture without it: gap `package-evidence-absent` | |
+| Cargo worlds | layer `lock`: `Cargo.lock` references (name, version, source as far as the lock states them); `condition_state` is `not-recorded`, because the lock keeps no target. Layer `declaration`: `Cargo.toml` entries with alias, kind, target, requirement | no build, target or feature selection |
+| Oracle guest | layer `installed`: captured `Requires-Dist` between `oracle:dist:*` subjects. Markers are evaluated only against the captured marker environment; a missing value or an extra (which ones were requested is not recorded) leaves `conditional`. `satisfied: false` is a result, not a gap | |
+| Git MCP | layer `installed`: `package.json` files below `<install_location>\node_modules` of the `npm-global` row, resolved by Node's upward search. `requires-peer` apart from `requires`; `optional`, `bundled`, `alias` kept; an absent optional package is a result | semver ranges are recorded, not evaluated; `devDependencies` are not read; nothing about what the shipped code imports |
+
+- **Link.** `from`, `to`, `kind` (`package-root`, `requires`, `requires-peer`, `extra-of`, `declares`), `layer`, `source`, verbatim `reference`, `condition` and `condition_state` (`unconditional | conditional | applies | excluded | not-recorded`), `resolution`, `candidates`, `attributes`, `evidence` (locator and SHA-256). `package-root` leads from the world's subject to its root packages. Read backwards by `to`, links give a package's consumers. Cycles are kept; a walk must guard against them.
+- **Only unique targets.** `resolution` other than `unique` (`missing`, `ambiguous`, `refused`) leaves `to` null and the candidates listed. No version is ever preferred.
+- **Node id** `pkg:<ecosystem>:<world>@<revision>:<native id>`; lock and projection describe one package as one node (`layers`). Extras (`name[extra]`), groups (`name:group`), the project and the workspace are nodes of their own `kind`. The revision is the observed `HEAD`; uncommitted input shows only in the evidence digests.
+- **npm authorization.** The manifest row's `install_location` binds the one tree that is read. Unexpanded: `npm-root-unauthorized`. A root package other than the name and version `npm ls -g` listed: `npm-root-contradicted`, nothing kept. Junctions and links are resolved first; one that leaves the root, or a name that is no package name, is `npm-path-escape` and not followed.
+- **Gaps** (each makes the snapshot partial): the npm codes above, `npm-root-missing`, `package-endpoint-missing`, `package-endpoint-ambiguous`, `package-projection-unavailable` (unknown origin, no environment, uv failed), `package-lock-unreadable`, `package-schema-unsupported` (uv.lock 1, uv tree `preview`, Cargo.lock 3 and 4), `package-evidence-moved` (lock changed since the world was observed), `package-evidence-malformed`, `package-evidence-absent`, `package-requirement-unreadable`, `package-layout-missing`, `package-world-escape`, `package-scratch-refused`. A malformed source costs only its own environment's graph.
+- **Scratch.** `uv tree` runs once more per uv world, with cwd and cache in the child envelope, refused when that lies inside an observed tree. Everything else is a file read. Credentials in URLs are replaced by `***`.
+- Measured 2026-12-22 on Lane 1 without owner evidence: 722 nodes, 2,225 package links, no package gap, about 21 s for the whole inventory.
 
 ## Dependencies
 
