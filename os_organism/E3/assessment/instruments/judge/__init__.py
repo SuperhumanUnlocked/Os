@@ -6,8 +6,7 @@
 - `outcome`: the one `JudgeProvider` interface, `JudgeResponse` /
   `JudgeFault`, the self-judging guard, the prompt and the verdict parser.
 - `fence`: the isolated temp workdir and the subprocess run for agent CLIs.
-- `agent_cli`: `ClaudeCodeProvider` (reference judge) and `CodexProvider`
-  (ADJUDICATION only).
+- `agent_cli`: `ClaudeCodeProvider` and `CodexProvider`.
 - `endpoint`: `EndpointProvider`, the Inspect OpenAI-compatible client.
 - `record`: the frozen `judge_json` shape and its writer helper.
 

@@ -1455,6 +1455,7 @@
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_judge.py",
+    "os_organism/E3/assessment/tests/test_judge_pass.py",
     "os_organism/E3/assessment/tests/test_world_isolation.py"
    ]
   },
