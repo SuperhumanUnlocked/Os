@@ -10,6 +10,7 @@ Tests marked `tier_b` protect shape/format only; T1/T2 plans deselect them, so t
 """
 import json
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,7 +18,12 @@ from os_organism.E3.assessment import assessment_db as db
 from os_organism.E3.assessment import assessment_db_cli as cli
 from os_organism.E3.assessment import method_v2_publish as publish
 from os_organism.E3.assessment.contracts import AssessmentTask
-from os_organism.E3.assessment.instruments.judge import agent_cli, fence, sanity
+from os_organism.E3.assessment.instruments.judge import (
+    agent_cli,
+    endpoint,
+    fence,
+    sanity,
+)
 from os_organism.E3.assessment.instruments.judge.outcome import JudgeError
 from os_organism.E3.assessment.instruments.judge.rubric import (
     parse_rubric,
@@ -183,33 +189,71 @@ def test_a_published_scope_is_refused_and_untouched(tmp_path, store):
     assert files(root) == before
 
 
+LOCAL = parse_judge_spec("local-endpoint:http://127.0.0.1:1/v1", "judge-local")
+CLOUD = parse_judge_spec("cloud-api:http://127.0.0.1:1/v1", "judge-local")
+
+
+def replay_pass(monkeypatch, spec, verdict, evidence_refs):
+    """Inject both transports so an erroneous provider choice stays offline."""
+    case = codex_case if spec == CODEX else claude_case
+    replay = Replay(case(verdict=verdict, refs=evidence_refs))
+
+    async def generate(self, prompt, api_key):
+        answer = {"verdict": verdict, "confidence": 0.9, "rationale": "replayed", "evidence_refs": evidence_refs}
+        return SimpleNamespace(error=None, model="judge-local-7b", completion=json.dumps(answer))
+
+    monkeypatch.setattr(endpoint.EndpointProvider, "_generate", generate)
+    monkeypatch.setattr(cli, "judge_scope", lambda *args, **kw: judge_scope(*args, **kw, run=replay))
+    return replay
+
+
+def check_identity(payload, spec):
+    identity = payload["identity"]
+    if spec in (LOCAL, CLOUD):
+        assert identity["provider_class"] == ("LOCAL_ENDPOINT" if spec == LOCAL else "CLOUD_API")
+        assert identity["model"] == "judge-local-7b"
+    else:
+        assert identity["provider"].startswith(spec.tool + "/")
+        assert identity["model"] == spec.model
+
+
 @pytest.mark.tier_b
-def test_a_second_judge_needs_adjudicate_and_both_verdicts_are_kept(tmp_path):
+@pytest.mark.parametrize("first,second", [(CLAUDE, CODEX), (CODEX, CLAUDE), (LOCAL, CLOUD), (CLOUD, LOCAL)])
+def test_a_second_judge_needs_adjudicate_and_both_verdicts_are_kept(tmp_path, store, monkeypatch, capsys, first, second):
     root, _ = scope_of(tmp_path)
     tasks, index, row = declaring(root)
-    judge(root, tasks=tasks, case=claude_case(refs=refs(row)))
+    monkeypatch.setattr(cli, "_plan_tasks", lambda: tasks)
+
+    def invoke(spec, *flags):
+        verdict = "UNSUPPORTED" if flags else "SUPPORTED"
+        replay_pass(monkeypatch, spec, verdict, refs(row))
+        return cli.main(["--db", str(store), "judge", "--scope", str(root), "--judge", spec.spec,
+                         "--judge-model", spec.model, *flags])
+
+    assert invoke(first) == cli.EXIT_OK
     reference = summary_of(root)["instruments"][index]["judge"]
+    check_identity(reference, first)
     before = files(root)
-    for spec, case, kind in (
-            (CLAUDE, claude_case(refs=refs(row), model="claude-sonnet-5-5"), JudgePassRefusal.ALREADY_JUDGED),
-            (CODEX, codex_case(refs=refs(row)), JudgePassRefusal.ADJUDICATION_ONLY)):
-        with pytest.raises(JudgePassError) as raised:
-            judge(root, spec, case, tasks=tasks)
-        assert raised.value.kind is kind
-    with pytest.raises(JudgePassError) as raised:  # the reference Judge again is no adjudication
-        judge(root, CLAUDE, claude_case(refs=refs(row)), tasks=tasks, adjudicate=True)
-    assert raised.value.kind is JudgePassRefusal.SAME_JUDGE_IDENTITY
+    with pytest.raises(JudgePassError) as raised:
+        judge(root, CODEX, codex_case(refs=refs(row)), tasks=tasks)
+    assert raised.value.kind is JudgePassRefusal.ALREADY_JUDGED
+    assert invoke(first, "--adjudicate") == cli.EXIT_REFUSED
+    assert JudgePassRefusal.SAME_JUDGE_IDENTITY.value in capsys.readouterr().err
     assert files(root) == before
 
-    judge(root, CODEX, codex_case(verdict="UNSUPPORTED", refs=refs(row)), tasks=tasks, adjudicate=True)
+    assert invoke(second, "--adjudicate") == cli.EXIT_OK
     judged = summary_of(root)["instruments"][index]
     assert judged["judge"] == reference
     (adjudication,) = judged["judge_adjudications"]
     assert (reference["verdict"], adjudication["verdict"]) == ("SUPPORTED", "UNSUPPORTED")
-    assert adjudication["identity"]["provider"] == "codex/0.160.1"
+    check_identity(adjudication, second)
     assert adjudication["identity"]["judge_identity"] != reference["identity"]["judge_identity"]
     copy = result_of(root, row)
     assert (copy["judge"], copy["judge_adjudications"]) == (reference, [adjudication])
+    before = files(root)
+    assert invoke(second, "--adjudicate") == cli.EXIT_REFUSED
+    assert JudgePassRefusal.SAME_JUDGE_IDENTITY.value in capsys.readouterr().err
+    assert files(root) == before
 
 
 @pytest.mark.tier_b
@@ -379,38 +423,41 @@ def test_the_judge_verb_judges_zero_rows_today_and_refuses_after_publish(tmp_pat
 
 @pytest.mark.tier_b
 @pytest.mark.parametrize("judge_args", [
-    ["--judge", "agent-cli:codex", "--judge-model", "gpt-6.1-sol"],
     ["--judge", "agent-cli:gemini", "--judge-model", "m"],
     ["--judge", "agent-cli:claude-code", "--judge-model", " "],
     ["--judge", "agent-cli:claude-code", "--judge-model", "m", "--judge-credential-env", "KEY"],
     ["--judge", "agent-cli:claude-code", "--judge-model", "m", "--rubric", "sanity"],
 ])
-def test_a_bad_judge_is_usage(tmp_path, store, capsys, judge_args):
+def test_a_bad_judge_is_usage(tmp_path, store, capsys, judge_args, monkeypatch):
+    replay = replay_pass(monkeypatch, CLAUDE, "SUPPORTED", [])
     root, _ = scope_of(tmp_path)
     assert cli.main(["--db", str(store), "judge", "--scope", str(root), *judge_args]) == cli.EXIT_USAGE
+    assert replay.calls == []
 
 
 @pytest.mark.tier_b
-def test_qualify_judges_between_run_and_publish(tmp_path, store, ran, capsys, monkeypatch):
+@pytest.mark.parametrize("spec", [CLAUDE, CODEX, LOCAL, CLOUD])
+def test_qualify_judges_between_run_and_publish(tmp_path, store, ran, capsys, monkeypatch, spec):
     # WO-1-F2: the six reasoning rows declare `reasoning_quality@v1`; WO-1-F3b: the five repository-slice
     # rows declare `patch_discipline@v1` / `architecture_fit@v1`; WO-1-F5 / WO-2-E: the three
     # CALIBRATION_SENTRY reasoning rows are judged for RF2 `claim_supported@v1`. The Judge is the replay.
-    replay = Replay(claude_case(verdict="SOUND"))
-    original = cli.judge_scope
-    monkeypatch.setattr(cli, "judge_scope", lambda *args, **kwargs: original(*args, **kwargs, run=replay))
-    assert qualify(tmp_path, store, "--judge", "agent-cli:claude-code", "--judge-model", "claude-opus-5-5") == 0
+    replay = replay_pass(monkeypatch, spec, "SOUND", [])
+    assert qualify(tmp_path, store, "--judge", spec.spec, "--judge-model", spec.model) == 0
     out = capsys.readouterr().out
     # WO-5-C1: the STANDARD screen judges r1-4x4-a, two slice rows and the maintenance case.
     assert '"judge_pass"' in out and '"rows_judged": 4' in out
     assert runs(store) == 1
     with sqlite3.connect(store) as conn:
-        judged = conn.execute("SELECT COUNT(*) FROM observations WHERE judge_json IS NOT NULL").fetchone()[0]
-    assert judged == 4 and len(replay.calls) == 2 * 4       # version + judgement per judged row
+        judged = conn.execute("SELECT judge_json FROM observations WHERE judge_json IS NOT NULL").fetchall()
+    assert len(judged) == 4
+    for (payload,) in judged:
+        check_identity(json.loads(payload), spec)
+    assert len(replay.calls) == (0 if spec in (LOCAL, CLOUD) else 2 * len(judged))
 
 
 @pytest.mark.tier_b
-def test_qualify_refuses_an_adjudication_only_or_self_judging_judge_before_running(tmp_path, store, ran):
-    assert qualify(tmp_path, store, "--judge", "agent-cli:codex", "--judge-model", "gpt-6.1-sol") == 2
+def test_qualify_refuses_a_self_judging_judge_before_running(tmp_path, store, ran, monkeypatch):
+    monkeypatch.setattr(cli, "judge_scope", lambda *a, **kw: pytest.fail("unexpected Judge dispatch"))
     own = json.loads(subject_file(tmp_path).read_text(encoding="utf-8"))["subject"]["model_artifact"]
     assert qualify(tmp_path, store, "--judge", "agent-cli:claude-code", "--judge-model", own) == 2
     assert ran == [] and runs(store) == 0

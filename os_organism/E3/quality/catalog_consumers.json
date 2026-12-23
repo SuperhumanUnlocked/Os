@@ -1471,6 +1471,7 @@
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_judge.py",
+    "os_organism/E3/assessment/tests/test_judge_pass.py",
     "os_organism/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -13072,6 +13073,7 @@
      "os_organism/EC/router/core/_inventory.py",
      "os_organism/EC/router/core/_observation.py",
      "os_organism/EC/router/core/_runtime_v2.py",
+     "os_organism/EC/router/core/_trial.py",
      "os_organism/EC/router/core/health.py",
      "os_organism/EC/router/tests/test_api_heavy_resolve_preview.py",
      "os_organism/EC/router/tests/test_api_profiles.py",

@@ -318,10 +318,10 @@ test('chat-result: routing table mirrors the live view rules', async () => {
   assert.equal(toChatEntries({ termination: 'error', final_answer: null })[0].message.content, '(no answer)');
   assert.equal(toChatEntries({ termination: 'x', final_answer: 'a' }, { kind: 'worker_alt' })[0].message.kind, 'worker_alt');
 
-  assert.deepEqual(toChatEntries({ error: 'Boom', detail: 'disk' }), [{ type: 'system', text: '❌ Boom: disk' }]);
-  assert.deepEqual(toChatEntries({ error: 'Boom' }), [{ type: 'system', text: '❌ Boom: Unknown error' }]);
+  assert.deepEqual(toChatEntries({ error: 'Boom', detail: 'disk' }), [{ type: 'system', text: '❌ Chat request failed.' }]);
+  assert.deepEqual(toChatEntries({ error: 'Boom' }), [{ type: 'system', text: '❌ Chat request failed.' }]);
   assert.deepEqual(toChatEntries({ error: 'Boom', detail: 'disk' }, { rehydrated: true }),
-    [{ type: 'system', text: '❌ Boom: Unknown error' }]);
+    [{ type: 'system', text: '❌ Chat request failed.' }]);
   assert.equal(toChatEntries({ termination: 'error', error: 'x', final_answer: '' })[0].render, 'worker',
     'termination wins over error');
 
@@ -413,7 +413,7 @@ test('chat session: a rejected execute keeps pending (retry_recoverable); an err
   assert.equal(await s2, 'error_result');
   const snap2 = errored.session.getSnapshot();
   assert.deepEqual(snap2.messages, [{ role: 'user', content: 'hello' }], 'only the user line is stored');
-  assert.equal(snap2.notices.at(-1), '❌ RouteFailed: no worker');
+  assert.equal(snap2.notices.at(-1), '❌ Chat request failed.');
   assert.equal(snap2.pending, null);
   assert.deepEqual(errored.stored().messages, [{ role: 'user', content: 'hello' }]);
 });
@@ -577,7 +577,7 @@ function bootFixture(overrides) {
     execute(message, modelId, options) { m2.executes.push(options.correlationId); return new Promise(() => {}); },
     getExecuteResult() { return Promise.resolve({ status: 'unknown' }); },
   };
-  const store = { stops: 0, stopPolling() { store.stops += 1; } };
+  const store = { stops: 0, getSnapshot: () => ({ trial: null }), stopPolling() { store.stops += 1; } };
   const view = (id, extra) => ({
     id,
     create(ctx) {
@@ -839,7 +839,7 @@ function cvStore(state = 'READY') {
 
 const cvFlush = () => new Promise((resolve) => setImmediate(resolve));
 
-async function chatViewFixture({ storeState = 'READY', storage } = {}) {
+async function chatViewFixture({ storeState = 'READY', storage, runtimeStore, heavyClient } = {}) {
   const mods = await chatViewModules;
   const dom = cvDom();
   const timers = cvTimers();
@@ -855,9 +855,10 @@ async function chatViewFixture({ storeState = 'READY', storage } = {}) {
   const store_ = storage || bootStorage();
   let n = 0;
   const session = mods.createChatSession({
+    heavyClient, currentTrial: () => runtimeStore?.getSnapshot().trial,
     m2Client: m2, storage: store_, slotId: 'internal_2', makeCid: () => `cv-${++n}`, now: timers.platform.now,
   });
-  const store = cvStore(storeState);
+  const store = runtimeStore || cvStore(storeState);
   const contractCalls = [];
   const completionContract = (result) => {
     contractCalls.push(result);
@@ -912,7 +913,7 @@ test('chat session: live and recovered results queue one in-memory arrival each;
 
   // Error results arrive too (system entries only); duplicates do not.
   r.session.reconcileResult({ correlationId: 'e-1', result: { error: 'Boom', detail: 'x' } });
-  assert.deepEqual(r.session.getSnapshot().arrivals.at(-1).entries, [{ type: 'system', text: '❌ Boom: x' }]);
+  assert.deepEqual(r.session.getSnapshot().arrivals.at(-1).entries, [{ type: 'system', text: '❌ Chat request failed.' }]);
   const count = r.session.getSnapshot().arrivals.length;
   r.session.reconcileResult({ correlationId: 'old-1', result: { final_answer: 'again' } });
   assert.equal(r.session.getSnapshot().arrivals.length, count, 'a duplicate settles nothing new');
@@ -4694,4 +4695,100 @@ test('WO-UI-G marker CSS: the offline status token as the shared offline badge; 
     assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(|!important|transition|animation|display:/i, 'tokens only, no motion, hidden wins');
   }
   assert.match(base, /left: -5px;/, 'the other corner than the count (right: -5px)');
+});
+
+
+test('standard Chat keeps one thread across productive and verified Trial turns and refuses a stale reply', async () => {
+  const live = { client_id: 'internal_2', device_id: 'spark', profile_id: 'trial',
+    candidate_session_id: 'a'.repeat(64), candidate_bundle_id: 'b'.repeat(64), expected_instance_id: 'c'.repeat(64) };
+  const target = { live, client_id: live.client_id, device_id: live.device_id, model: 'trial-model',
+    occupancy: 'TRIAL', ready: true, assignment_detail: { ...live, runtime: 'vllm' } };
+  const sends = [];
+  const heavyClient = { async trial(action, body) {
+    if (!action) return target;
+    assert.equal(action, 'chat');
+    const d = chatDeferred();
+    sends.push({ body, d });
+    return d.promise;
+  } };
+  const store = new G5RuntimeStatusStore({
+    runtimeClient: {}, heavyClient, accessClient: {}, storage: bootStorage(),
+    timers: { setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {} },
+  });
+  store.pokePoll = () => {};
+  store._profiles = [{ profile_id: 'p', model_id: 'productive', runtime: 'vllm', client_id: live.client_id }];
+  store._statusQuality = 'LIVE';
+  const change = async trial => {
+    store._applyHeavy(trial
+      ? { state: 'RUNNING', instance_id: live.expected_instance_id, control_state: 'CONTROLLED', readiness: 'READY' }
+      : { state: 'READY', active_profile_id: 'p', active_runtime: 'vllm' });
+    store._notify();
+    await cvFlush();
+  };
+  const f = await chatViewFixture({ runtimeStore: store, heavyClient });
+  await g5ActiveChat(f);
+  const send = async text => {
+    f.byId('chat-input').value = text;
+    await f.byId('chat-send').dispatch('click');
+  };
+  await change(false);
+  await send('first');
+  f.m2.executes[0].d.resolve({ content: 'answer' });
+  await cvFlush();
+  await change(true);
+  assert.equal(f.byId('chat-status-text').textContent, 'trial-model');
+  assert.equal(f.byId('chat-max-tokens').style.display, '');
+  f.byId('chat-max-tokens').value = '4096';
+  await send('next');
+  const reply = { instance: live, model: target.model, content: 'second' };
+  assert.deepEqual(sends[0].body.messages.map(m => m.content), ['first', 'answer', 'next']);
+  assert.equal(sends[0].body.max_tokens, 4096);
+  assert.deepEqual(sends[0].body.instance, live);
+  assert.equal(await f.session.resumePending(), 'pending');
+  assert.deepEqual(f.m2.reads, []);
+  assert.deepEqual(JSON.parse(f.storage.getItem('gepetto.chat.pending') || '{}'), {});
+  sends[0].d.resolve(reply);
+  await cvFlush();
+  await change(false);
+  await send('again');
+  assert.deepEqual(f.m2.executes[1].options.messages.map(m => m.content),
+    ['first', 'answer', 'next', 'second', 'again']);
+  f.m2.executes[1].d.resolve({ content: 'ok' });
+  await cvFlush();
+  await change(true);
+  await send('last');
+  sends[1].d.resolve({ ...reply, instance: { ...live, candidate_bundle_id: 'd'.repeat(64) } });
+  await cvFlush();
+  assert.equal(f.session.getSnapshot().messages.at(-1).content, 'last');
+  assert.match(f.session.getSnapshot().notices.at(-1), /unverified/);
+  assert.equal(f.m2.executes.length, 2);
+  assert.equal(f.session.getSnapshot().pending, null);
+});
+
+test('Ollama 504 is safe once across live and recovery, failed user turns remain until New Chat', async () => {
+  const f = await chatFixture();
+  const client = new EsmM2Client();
+  const result = { kind: 'error', error: 's2_ollama_timeout', correlation_id: 'cid-1' };
+  client.request = async () => ({ status: 504, ok: false, json: async () => ({ ...result, reason: 'SECRET' }) });
+  const original = f.port.execute;
+  f.port.execute = client.execute.bind(client);
+  const send = message => f.session.beginSend({ message, runtime: 'ollama', modelId: 'model' });
+  assert.equal(await send('failed'), 'retry_recoverable');
+  const recovered = { status: 'completed', result };
+  const reload = await chatFixture({ stored: { 'gepetto.chat.pending': JSON.stringify(f.pendingMap()) } });
+  for (const fixture of [f, reload]) {
+    fixture.port.readQueue.push(recovered);
+    assert.equal(await fixture.session.resumePending(), 'error_result');
+    assert.deepEqual(fixture.session.getSnapshot().notices, ['❌ Ollama chat timed out (HTTP 504).']);
+  }
+  f.port.execute = original;
+  const retained = send('same');
+  assert.deepEqual(f.port.executes[0].options.messages.map(m => m.content), ['failed', 'same']);
+  f.port.executes[0].gate.resolve({ content: 'ok' });
+  await retained;
+  f.session.clearChat();
+  const empty = send('same');
+  assert.deepEqual(f.port.executes[1].options.messages, [{ role: 'user', content: 'same' }]);
+  f.port.executes[1].gate.resolve({ content: 'ok' });
+  await empty;
 });

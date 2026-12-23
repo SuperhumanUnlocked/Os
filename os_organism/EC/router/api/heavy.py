@@ -600,7 +600,7 @@ async def chat(request: HeavyChatRequest):
             )
         
         if response.status_code != 200:
-            logger.warning(f"Upstream returned {response.status_code}: {response.text[:200]}")
+            logger.warning("Upstream returned HTTP %s", response.status_code)
             raise HTTPException(
                 status_code=502,
                 detail=f"Upstream error: HTTP {response.status_code}"

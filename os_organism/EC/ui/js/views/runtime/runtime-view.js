@@ -1471,12 +1471,7 @@ export function createRuntimeView({
     const body = _renderRuntimeBody(slot, rt, r, sel.node);
     r.body = h('div', { class: 'runtime-card-body' }, body);
     body.appendChild(r.trialPanel = h('section', { hidden: true },
-        r.trialState = h('p', { class: 'os-callout', attrs: { 'aria-live': 'polite' } }),
-        r.trialChat = h('div', { hidden: true },
-          r.prompt = h('textarea', { class: 'os-input', maxLength: 32768, placeholder: 'Message this Trial',
-            attrs: { 'aria-label': 'Trial message' } }),
-          r.send = h('button', { id: 'trial-send-' + slot, class: 'os-btn os-btn-primary', text: 'Send to Trial' }),
-          r.reply = h('p', { attrs: { 'aria-live': 'polite' } }))));
+      r.trialState = h('p', { class: 'os-callout', attrs: { 'aria-live': 'polite' } })));
     r.lamp = h('span', { class: `runtime-lamp os-status-icon ${lampClass(state.state)}`, attrs: { 'aria-hidden': 'true' } });
     r.title = h('span', {
       class: 'runtime-name', id: `rtl-title-${slot}`,
@@ -1606,7 +1601,7 @@ export function createRuntimeView({
       if (r.profileValue) {
         const dto = state.profile ? profiles.find(x => x.profile_id === state.profile) : null;
         const badge = dto && dto.worker_capable ? ' \u{1F41D}' : '';
-        r.profileValue.textContent = display ? forSlot(slot).live?.profile_id || 'Trial unverified'
+        r.profileValue.textContent = display ? forSlot(slot).live?.profile_id || forSlot(slot).assignment_detail?.profile_id || 'Trial unverified'
           : activeProfileLabel(state.profile, dto) + badge;
         r.profileValue.title = activeProfileTitle(dto);
       }
@@ -1661,15 +1656,10 @@ export function createRuntimeView({
       r.trialPanel.hidden = !trial || (!id && !trial.pending && !trial.problem && !trialFor(slot, r.rt));
       r.trialState.textContent = trial ? [
         assignment ? 'Assigned · ' + assignment.profile_id : 'Assignment · ' + (trial.assignment || 'unknown'),
-        trial.pending ? 'Starting Trial…' : id ? (trial.ready ? 'READY' : 'Running · readiness unverified')
+        trial.pending ? 'Starting Trial · verification pending' : id ? (trial.ready ? 'READY · open Chat' : 'Running · readiness unverified')
           + ' · ' + trial.live.profile_id + ' · ' + id.slice(0, 12) : 'Device · ' + trial.occupancy,
         trial.problem,
       ].filter(Boolean).join(' — ') : '';
-      if (r.instance !== id) {
-        r.instance = id; r.prompt.value = ''; r.reply.textContent = '';
-      }
-      r.trialChat.hidden = !id || !trial.ready;
-      r.send.disabled = r.trialChat.hidden || busy.size > 0 || store.getStatusQuality() === 'UNKNOWN_STATUS_STALE';
       const locked = Boolean(physical?.live || physical?.pending) || busy.size > 0 || store.isSelectorLocked(slot)
         || store.getOllama().active !== false || store.getActiveHeavy()?.canStart !== true;
       if (r.runtimeSelect) r.runtimeSelect.disabled = locked;
@@ -2226,21 +2216,6 @@ export function createRuntimeView({
     if (!_active() || !rendered) return;
     if (t === clientRefresh) { _refreshClients(); return; }
     for (const [slot, r] of refs) {                          // panel :570-617
-      if (t === r.send) {
-        const instance = forSlot(slot)?.live, prompt = r.prompt.value.trim();
-        if (!instance || !prompt || r.send.disabled || !physical.ready) return;
-        busy.add('chat'); _updateButtonStates();
-        r.reply.textContent = 'Waiting for a reply…';
-        heavyClient.trial('chat', { instance, prompt }).then(answer => {
-          if (r.instance === instance.expected_instance_id && answer.instance?.expected_instance_id === r.instance)
-            r.reply.textContent = answer.content || 'Empty reply.';
-        }).catch(() => {
-          if (r.instance === instance.expected_instance_id)
-            r.reply.textContent = 'Trial reply unavailable. Refresh to verify the instance.';
-        })
-          .finally(() => { busy.delete('chat'); if (_active()) readTrial(); });
-        return;
-      }
       const which = t === r.startBtn ? 'start' : t === r.stopBtn ? 'stop'
         : t === r.refreshBtn ? 'refresh' : t === r.redeployBtn ? 'redeploy' : null;
       if (!which) continue;

@@ -908,12 +908,14 @@ Package `instruments/judge/`. Provider-neutral seam: one interface, `JudgeProvid
 
 | Verb | Effect |
 |---|---|
-| `judge --scope DIR --judge SPEC --judge-model ID [--rubric NAME@VERSION] [--adjudicate] [--judge-timeout S] [--judge-credential-env VAR] [--judge-revision REV] [--db PATH]` | The judge pass over one terminated scope. Prints `{run_id, rows, rows_judged, faults, judged[], skipped{NO_RUBRIC, OTHER_RUBRIC, NO_RESULT}}`. Exit 0 (also for 0 rows judged); 1 a `JudgePassRefusal` other than `ADJUDICATION_ONLY`, or a store that is not OK (it is asked whether the run is published); 2 usage (a bad spec or rubric, a self-judging Judge, an adjudication-only Judge without `--adjudicate`) |
-| `qualify … --judge SPEC --judge-model ID` | The same pass between the run and its publish. The Judge is checked before the run (a bad spec, an adjudication-only or a self-judging Judge → exit 2, nothing runs) |
+| `judge --scope DIR --judge SPEC --judge-model ID [--rubric NAME@VERSION] [--adjudicate] [--judge-timeout S] [--judge-credential-env VAR] [--judge-revision REV] [--db PATH]` | The judge pass over one terminated scope. Prints `{run_id, rows, rows_judged, faults, judged[], skipped{NO_RUBRIC, OTHER_RUBRIC, NO_RESULT}}`. Exit 0 (also for 0 rows judged); 1 a `JudgePassRefusal`, or a store that is not OK (it is asked whether the run is published); 2 usage (a bad spec or rubric, a self-judging Judge) |
+| `qualify … --judge SPEC --judge-model ID` | The same pass between the run and its publish. The Judge is checked before the run (a bad spec, a self-judging Judge → exit 2, nothing runs) |
 | `qualify … --no-judge` | A `qualify` whose stages (all, or the `--stages` block; NORMAL and CALIBRATION alike) contain a task declaring a Judge rubric (reasoning, coding, repository-maintenance; `assessment_db_cli._judged_stages`) is refused before anything is read or run without a Judge: `JUDGE_REQUIRED`, exit 2. `--no-judge` runs and publishes those rows NOT_JUDGED on purpose; `--no-judge` with `--judge` is a usage error. A block without judged stages needs neither. Not identity-bound |
 | `judge-sanity --judge SPEC --judge-model ID --out DIR [--record-raw] [--judge-timeout S] …` | Judges the sanity set once. Writes `<out>/judge-sanity-<tool>-<UTC stamp>.json` (refuses an existing one: exit 1) and with `--record-raw` `….raw.json` (every CLI call's argv/exit/stdout/stderr per case). Never the store |
 
-`SPEC` is `agent-cli:claude-code`, `agent-cli:codex` (adjudication only), `local-endpoint:<URL>` or `cloud-api:<URL>`; `--judge-credential-env` and `--judge-revision` are for endpoints only.
+All four providers can supply the reference for `qualify` or `judge`. Only `judge --adjudicate` requests a second opinion. Choose the provider and requested model explicitly for each pass. A fault never selects a replacement.
+
+`SPEC` is `agent-cli:claude-code`, `agent-cli:codex`, `local-endpoint:<URL>` or `cloud-api:<URL>`; `--judge-credential-env` and `--judge-revision` are for endpoints only.
 
 ### Pass placement and rules (`scope_pass.judge_scope`)
 
@@ -924,7 +926,7 @@ Run → judge → publish: observation rows are immutable once published, so the
 | Where it writes | the row's `judge` in `assessment_summary_v2.json` (the value publish carries) and a copy as top-level `judge` in the row's `result.json`, outside the `AssessmentResult` fields (`result_identity` unchanged). The summary is authoritative and written last |
 | Row outcome | never touched: outcome, disposition and `attribution` stay as run; a Judge fault is only `judge_json.fault` with its D9 attribution |
 | Second Judge | a judged row is never re-judged (`ALREADY_JUDGED`) |
-| Adjudication (`--adjudicate`) | a different Judge identity is appended to `judge_adjudications` (row and copy), the reference `judge` is kept; refused without a reference (`NO_REFERENCE_JUDGEMENT`) or with an identity already present (`SAME_JUDGE_IDENTITY`). `agent-cli:codex` only adjudicates (`ADJUDICATION_ONLY`) |
+| Adjudication (`--adjudicate`) | a different Judge identity is appended to `judge_adjudications` (row and copy), the reference `judge` is kept; refused without a reference (`NO_REFERENCE_JUDGEMENT`) or with an identity already present (`SAME_JUDGE_IDENTITY`). |
 | Self-judging | the scope's Subject `model_artifact` (and its basename) is the assessed model |
 
 **Overlay refresh.** `method_v2_overlays.refresh_overlays` recomputes every Judge-carrying vector the summary holds (`reasoning`, `coding`, `faithfulness`) inside `judge_scope`, before its one summary write. A library call and the CLI therefore leave the same summary; the CLI does not refresh on its own, and a scope with no judged row is not written. Publish refuses a summary whose overlays disagree with the rows' judgements (`method_v2_overlays.overlay_disagreements`: a NOT_JUDGED overlay on a judged row of that rubric, a JUDGED/FAULT overlay without one, or another verdict, fault or `judge_identity`) as `SCOPE_INCONSISTENT`.
@@ -946,8 +948,8 @@ The parsers are held to the live output shapes of both agent CLIs, recorded as r
 | Class | Provider (`identity.provider`) | Use |
 |---|---|---|
 | `LOCAL_ENDPOINT` | `EndpointProvider` → `inspect-openai-api/<inspect_ai version>` | canonical target: a separately qualified local Subject; the caller states its identity as `revision` |
-| `AGENT_CLI` | `ClaudeCodeProvider` → `claude-code/<version>` | reference judge, via the host's existing subscription login |
-| `AGENT_CLI` | `CodexProvider` → `codex/<version>` | ADJUDICATION only |
+| `AGENT_CLI` | `ClaudeCodeProvider` → `claude-code/<version>` | via the host's existing subscription login |
+| `AGENT_CLI` | `CodexProvider` → `codex/<version>` | via the host's existing subscription login |
 | `CLOUD_API` | `EndpointProvider(provider_class="CLOUD_API")` | optional |
 
 Endpoint credentials come only from an environment variable the caller names (`credential_env`); there is no default name. The key is always passed to Inspect explicitly (a named, unset variable → `CREDENTIAL_UNSET`; none named → the no-auth placeholder), so Inspect's `<SERVICE>_API_KEY` lookup never runs. One attempt: `max_retries=0` on Inspect's config and on the OpenAI SDK client.

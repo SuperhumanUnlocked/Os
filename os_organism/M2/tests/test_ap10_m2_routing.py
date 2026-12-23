@@ -143,10 +143,11 @@ class TestForwardToS2Ollama:
         ("status_code", "side_effect", "error", "error_category"),
         [
             (502, None, "s2_ollama_error", "upstream_error"),
+            (504, None, "s2_ollama_timeout", "upstream_error"),
             (None, httpx2.TimeoutException("timeout"), "s2_ollama_timeout", "timeout"),
             (None, ConnectionError("refused"), "s2_ollama_unreachable", "unreachable"),
         ],
-        ids=["error_response", "timeout", "unreachable"],
+        ids=["error_response", "upstream_timeout", "timeout", "unreachable"],
     )
     def test_error_response(self, status_code, side_effect, error, error_category):
         mock_client = AsyncMock()
@@ -165,6 +166,7 @@ class TestForwardToS2Ollama:
             ))
         assert result["error"] == error
         assert result["error_category"] == error_category
+        assert "Ollama not reachable" not in result["detail"] and "refused" not in result["detail"]
 
 
 # /execute — Ollama pass-through (Phase 3.1)

@@ -136,7 +136,7 @@ async def chat(request: OllamaChatRequest):
             )
         
         if response.status_code != 200:
-            logger.warning(f"Ollama returned {response.status_code}: {response.text[:200]}")
+            logger.warning("Ollama returned HTTP %s", response.status_code)
             raise HTTPException(
                 status_code=502,
                 detail=f"Ollama error: HTTP {response.status_code}"

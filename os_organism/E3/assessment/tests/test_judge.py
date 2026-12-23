@@ -324,7 +324,7 @@ def test_the_assessed_subject_never_judges_itself():
                                   assessed=ASSESSED).judge(RUBRIC, EVIDENCE)
 
 
-# --- Codex (ADJUDICATION) -------------------------------------------------------------
+# --- Codex -------------------------------------------------------------
 
 def test_codex_judges_through_the_same_interface_and_fence(tmp_path, monkeypatch):
     provider, run = codex("codex_supported")

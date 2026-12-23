@@ -796,14 +796,19 @@ def test_a_bound_ec_child_runs_the_release_whatever_its_environment_says(registr
 def test_a_child_that_would_not_run_from_its_release_is_refused_typed(registry, governance, tmp_path, layout):
     root = tmp_path / "release"
     root.mkdir()
+    link = root / "os_organism"
     if layout == "package-elsewhere":
-        _junction(root / "os_organism", LANE_ROOT / "os_organism")  # resolves outside the release
-    before = _digests(registry, governance)
-    with pytest.raises(db.SourceOriginError) as refused:
-        ec_handoff._ec(registry, governance, "export", python=sys.executable, source_root=root)
-    assert refused.value.kind is db.SourceRefusal.UNBOUND_CHILD
-    assert "would not run from" in str(refused.value)
-    assert _digests(registry, governance) == before
+        _junction(link, LANE_ROOT / "os_organism")
+    try:
+        before = _digests(registry, governance)
+        with pytest.raises(db.SourceOriginError) as refused:
+            ec_handoff._ec(registry, governance, "export", python=sys.executable, source_root=root)
+        assert refused.value.kind is db.SourceRefusal.UNBOUND_CHILD
+        assert "would not run from" in str(refused.value)
+        assert _digests(registry, governance) == before
+    finally:
+        if layout == "package-elsewhere":
+            os.rmdir(link)  # Remove only the junction, never recurse into the lane package.
 
 
 def test_a_live_wal_database_is_copied_consistently_and_left_unchanged(tmp_path):

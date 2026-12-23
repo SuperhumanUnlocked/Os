@@ -1,4 +1,4 @@
-"""AGENT_CLI providers: Claude Code headless (reference judge) and Codex (ADJUDICATION only).
+"""AGENT_CLI providers: Claude Code headless and Codex.
 
 Both run through `fence`: the prompt goes in on stdin, only stdout is parsed,
 the workdir is a fresh temp dir. Each uses the host's existing login; no key
@@ -187,8 +187,6 @@ class ClaudeCodeProvider(_AgentCliProvider):
 
 class CodexProvider(_AgentCliProvider):
     """`codex exec --json --model <m> --output-schema <file> -C <workdir> -` + `CODEX_FENCE_FLAGS`.
-
-    ADJUDICATION only (PL 2026-10-08); never the reference judge.
     """
 
     TOOL = "codex"

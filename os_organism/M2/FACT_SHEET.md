@@ -83,7 +83,7 @@ GET validates the path UUID after caller resolution. Lookup by slot and ID makes
 | Otherwise | Fresh Registry or 503 `registry_unavailable`. Missing ID → 400 `missing_model_id`. Empty `list_instances_for_model` → 404 `model_not_found`. |
 | `select_instance` → `decide_route` | Ollama row, non-Worker or paused → S2 `/api/heavy/chat`. |
 | Eligible Worker | S5 unreachable → 503 `execution_routing_failed`, no chat fallback. Absent bundle → 400 `execution_routing_failed`. Otherwise S5 `/run` with bundle and dynamic endpoint. |
-| Forward failure | Timeout → 504, unreachable or upstream non-200 → 502. |
+| Forward failure | Timeout → 504, unreachable or upstream non-200 → 502. For S2 chat an upstream 504 retains the existing timeout code in the captured error while the outer HTTP status remains 502. Forward only locally generated failure details, excluding response bodies and exception text. |
 
 - **Selection:** RUNNING first, then runtime priority, then `runtime_profile_id`. With nothing RUNNING (ordinary during startup and model
   switching) M² routes on the best available row and logs a warning; the bundle states it
