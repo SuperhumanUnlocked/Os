@@ -2,8 +2,8 @@
 
 | `--judge` | Provider |
 |---|---|
-| `agent-cli:claude-code` | `ClaudeCodeProvider` (reference judge) |
-| `agent-cli:codex` | `CodexProvider`; ADJUDICATION only (PL 2026-10-08) |
+| `agent-cli:claude-code` | `ClaudeCodeProvider` |
+| `agent-cli:codex` | `CodexProvider` |
 | `local-endpoint:<http(s) URL>` | `EndpointProvider`, LOCAL_ENDPOINT |
 | `cloud-api:<http(s) URL>` | `EndpointProvider`, CLOUD_API (optional) |
 
@@ -22,8 +22,6 @@ from .outcome import AssessedSubject, JudgeError, JudgeProvider
 
 AGENT_CLI_TOOLS = {"claude-code": ClaudeCodeProvider, "codex": CodexProvider}
 ENDPOINT_CLASSES = {"local-endpoint": "LOCAL_ENDPOINT", "cloud-api": "CLOUD_API"}
-#: Agent CLIs that may only adjudicate, never give the reference judgement.
-ADJUDICATION_ONLY = frozenset({"agent-cli:codex"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,10 +31,6 @@ class JudgeSpec:
     timeout: float | None = None
     credential_env: str | None = None
     revision: str = UNSPECIFIED
-
-    @property
-    def adjudication_only(self) -> bool:
-        return self.spec in ADJUDICATION_ONLY
 
     @property
     def tool(self) -> str:

@@ -567,6 +567,7 @@ class TestForwardToS2Payload:
                 forward_to_s2("http://localhost:8000", "Test", "corr-456")
             )
         assert result["error"] == "s2_error"
+        assert result["detail"] == "S2 returned HTTP 503"
         assert result["error_category"] == "upstream_error"
 
 

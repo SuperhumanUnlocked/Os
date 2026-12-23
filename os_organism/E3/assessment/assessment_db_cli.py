@@ -60,7 +60,7 @@ judge -> publish. It judges every row of one terminated, unpublished scope whose
 task declares a rubric and writes `judge_json` into the summary row and the
 row's `result.json`. It refuses a scope the store already holds and a second
 Judge unless `--adjudicate`. `--judge` is `agent-cli:claude-code`,
-`agent-cli:codex` (adjudication only), `local-endpoint:URL` or `cloud-api:URL`.
+`agent-cli:codex`, `local-endpoint:URL` or `cloud-api:URL`.
 `qualify --judge ... --judge-model ...` runs the same pass between its run and
 its publish. A `qualify` whose stages declare Judge rubrics (reasoning, coding,
 repository-maintenance) is refused before anything runs without a Judge
@@ -111,7 +111,7 @@ Exit codes:
 |---|---|
 | 0 | ok. For `publish`/`qualify`: recorded or already recorded, whatever the qualification outcome (the outcome is in the JSON). For `rule`: the ruling is recorded. For `handoff`: planned, applied, or UNCHANGED. |
 | 1 | refused: a productive path without a proven release source (stderr names the `SourceRefusal`); store not OK; migration, snapshot or publish failed. For `judge`: the scope is incomplete, inconsistent or published, a row is already judged without `--adjudicate`, or an adjudication has no reference judgement or repeats its Judge (stderr names the `JudgePassRefusal`). For `judge-sanity`: the record already exists. For `ledger`: no recorded run (or no run of that Subject). For `qualify`, a publish refusal keeps the scope, which can be retried with `publish`. For `rule`: the run is absent, not current or not qualifying. For `handoff`: no ruling, projection or EC refusal (including an identity change), or a missing Registry (stderr names the `HandoffFailure`). |
-| 2 | usage: a bad `--judge`/`--judge-model`/`--rubric`, a self-judging Judge, an adjudication-only Judge without `--adjudicate`, bad arguments, an endpoint or agent URL with userinfo, an invalid `OS_ORGANISM_ASSESSMENT_ORACLE_*` value, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
+| 2 | usage: a bad `--judge`/`--judge-model`/`--rubric`, a self-judging Judge, bad arguments, an endpoint or agent URL with userinfo, an invalid `OS_ORGANISM_ASSESSMENT_ORACLE_*` value, an unreadable or invalid Subject or placement file, a named API-key variable that is unset, an empty `--by`/multi-line `--rationale`, or a refused `--intent` (stderr names the `IntentRefusal`; nothing ran or was published). |
 | 3 | `qualify` only: the run did not terminate (no summary), so nothing was published. |
 
 **`qualify` disposition.** After the final JSON a TTY is asked `disposition? [ADOPT/DELETE/DEFER/later]` (`later` = OPEN) and, for a value, one rationale line; `--disposition VALUE [--disposition-rationale TEXT]` sets it without asking, `--no-prompt` never asks. `decided_by` is the OS account (`USERNAME`/`USER`). It writes through `set_disposition`, like `disposition`, and reports on stderr; a refused disposition is a warning (the run is published and stays OPEN), never a changed exit code. A scripted `--disposition ADOPT|DELETE|DEFER` without its rationale is usage (2) before the run.
@@ -146,7 +146,6 @@ from .ec_handoff import HandoffError, handoff
 from .instruments.judge.outcome import JudgeError
 from .instruments.judge.scope_pass import (
     JudgePassError,
-    JudgePassRefusal,
     assessed_subject,
     judge_scope,
 )
@@ -562,10 +561,6 @@ def _run_judge_pass(args, spec: JudgeSpec, *, adjudicate: bool = False, rubric: 
         # The pass itself refreshes every Judge overlay (reasoning, coding, faithfulness).
         return judge_scope(args.scope, spec, tasks=_plan_tasks(), adjudicate=adjudicate, rubric=rubric,
                            published=lambda run_id: assessment_db.read_run(args.db, run_id) is not None).to_dict()
-    except JudgePassError as error:
-        if error.kind is JudgePassRefusal.ADJUDICATION_ONLY:
-            raise _UsageError(str(error)) from error
-        raise
     except (JudgeError, ValueError) as error:
         raise _UsageError(str(error)) from error
 
@@ -701,8 +696,6 @@ def _qualify(args) -> int:
         raise _UsageError(f"{JUDGE_REQUIRED}: stages {judged} declare Judge rubrics; give --judge SPEC "
                           "--judge-model ID, or --no-judge to publish them NOT_JUDGED")
     if judge is not None:
-        if judge.adjudication_only:
-            raise _UsageError(f"{judge.spec} may only adjudicate; qualify takes the reference Judge")
         try:
             assessed_subject({"subject": ready.subject.to_dict()}).refuse(model=judge.model)
         except JudgeError as error:

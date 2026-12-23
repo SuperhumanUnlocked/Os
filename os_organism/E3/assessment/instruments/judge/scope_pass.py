@@ -27,7 +27,7 @@ summary. Publish refuses a summary whose overlays disagree with the rows.
 Second judge: a judged row is never re-judged. With `adjudicate`, a different
 Judge identity is appended to `judge_adjudications` (row and copy); the
 reference `judge` stays, so both verdicts are kept and the identities are
-distinct. Codex may only adjudicate. Adjudications stay scope evidence: the
+distinct. Adjudications stay scope evidence: the
 store has one `judge_json` per observation and carries the reference.
 
 A Judge fault is recorded as `judge_json.fault` with its D9 attribution. The
@@ -60,7 +60,6 @@ class JudgePassRefusal(StrEnum):
     SCOPE_INCONSISTENT = "scope_inconsistent"
     SCOPE_PUBLISHED = "scope_published"
     ALREADY_JUDGED = "already_judged"
-    ADJUDICATION_ONLY = "adjudication_only"
     NO_REFERENCE_JUDGEMENT = "no_reference_judgement"
     SAME_JUDGE_IDENTITY = "same_judge_identity"
 
@@ -140,8 +139,6 @@ def judge_scope(scope: str | Path, spec: JudgeSpec, *, tasks: Mapping[str, Asses
         raise JudgePassError(JudgePassRefusal.SCOPE_INCONSISTENT, "claim and summary disagree or rows are malformed")
     if published(run_id):
         raise JudgePassError(JudgePassRefusal.SCOPE_PUBLISHED, f"run {run_id} is already in the store")
-    if spec.adjudication_only and not adjudicate:
-        raise JudgePassError(JudgePassRefusal.ADJUDICATION_ONLY, f"{spec.spec} may only adjudicate (--adjudicate)")
     if rubric is not None:
         rubric = "@".join(split_ref(rubric))
 
@@ -180,7 +177,7 @@ def judge_scope(scope: str | Path, spec: JudgeSpec, *, tasks: Mapping[str, Asses
             taken = [row["judge"], *row.get("judge_adjudications", [])]
             if payload["identity"]["judge_identity"] in {item["identity"]["judge_identity"] for item in taken}:
                 raise JudgePassError(JudgePassRefusal.SAME_JUDGE_IDENTITY,
-                                     f"{row['instrument']}: the adjudicating Judge is the reference Judge")
+                                     f"{row['instrument']}: the Judge identity already appears on this row")
             row["judge_adjudications"] = [*row.get("judge_adjudications", []), payload]
         else:
             row["judge"] = payload

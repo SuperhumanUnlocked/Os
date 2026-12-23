@@ -213,6 +213,17 @@ async def test_ollama_success_capture(capture):
     assert json.loads(row.payload_json)["content"] == "hi"
 
 
+async def test_ollama_timeout_survives_capture_without_detail(capture):
+    cid = "a4444444-4444-4444-8444-444444444444"
+    response = await _run_ollama("internal_2", cid, {
+        "error": "s2_ollama_timeout", "error_category": "timeout", "detail": "private",
+    })
+    assert response.status_code == 504
+    recovered = await execute_result_status(cid, client_slot="internal_2")
+    assert recovered.status == "completed"
+    assert recovered.result == {"kind": "error", "error": "s2_ollama_timeout", "correlation_id": cid}
+
+
 async def test_worker_transport_error_capture(capture):
     resp = await _run_worker("internal_2", "a4444444-4444-4444-8444-444444444444", {
         "error": "s5_timeout", "error_category": "timeout", "detail": "S5 timed out",
