@@ -14,7 +14,11 @@
 //! which the caller took beforehand: the Guard starts no owner tool. The
 //! release's commit is then read from the Product's Git like any other; the
 //! export is listed from its capture alone.
+//!
+//! [`analysis`] builds on it: which source depends on which provider in one
+//! bound candidate (AP-3), with a store of its own.
 
+pub mod analysis;
 mod classify;
 mod contract;
 mod evidence;

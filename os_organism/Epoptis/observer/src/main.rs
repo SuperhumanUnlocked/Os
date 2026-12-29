@@ -40,13 +40,21 @@
 //! (`source_reporting`): exit 0 complete, 5 with gaps, 2 with
 //! `REQUEST_INVALID` on stderr. It starts no instance and writes no file.
 //!
+//! `source-analysis --repo-root <main worktree> --git-exe <git> --machine-config
+//! <path> --installation <lane_1|lane_2|production> [--manifest <file>]` reads
+//! one analysis request from stdin and writes one result to stdout
+//! (`source_reporting::analysis`): exit 0 complete, 5 partial, 1 failed or
+//! cancelled (Ctrl+C), 2 with `REQUEST_INVALID` on stderr. It starts no
+//! instance; only a publishing request writes, and only to the installation's
+//! structure store.
+//!
 //! `control --config <path> --instance <id> --action <…> [--scope …] [--mode …]
 //! [--cadence …] [--guard …]` sends one request over the instance's control pipe
 //! (`control`) and prints the answer: exit 0 for OK/QUEUED/SCHEDULED/RECOVERED,
 //! 6 BUSY, 7 REFUSED, 4 not running.
 //!
 //! The listener serves reads only; control goes over the pipe. The only child
-//! processes are the contained Reporter runs and `source-inventory`'s Git.
+//! processes are the contained Reporter runs and the Git of the two source verbs.
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
@@ -54,6 +62,7 @@ use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
@@ -68,6 +77,8 @@ use epoptis_observer::config;
 use epoptis_observer::coordinator::{Collector, Coordinator, CoordinatorTiming, FsMutationProbe};
 use epoptis_observer::runner::Runner;
 use epoptis_observer::schedule::{self, SystemLocalClock};
+use epoptis_observer::source_reporting::analysis::contract::{AnalysisResult, Status};
+use epoptis_observer::source_reporting::analysis::{self, AnalysisContext};
 use epoptis_observer::source_reporting::{Request, RequestError, ScanContext, SourceGuard};
 use epoptis_observer::state::freshness::FreshnessPolicy;
 use epoptis_observer::state::{self, Store, StoreError};
@@ -80,7 +91,8 @@ const EXIT_USAGE: u8 = 2;
 const EXIT_STATE_LOCKED: u8 = 3;
 const EXIT_NOT_RUNNING: u8 = 4;
 const EXIT_STOP_TIMEOUT: u8 = 5;
-/// `source-inventory` wrote a snapshot with gaps.
+/// `source-inventory` wrote a snapshot with gaps, `source-analysis` a partial
+/// result.
 const EXIT_GAPS: u8 = 5;
 const EXIT_BUSY: u8 = 6;
 const EXIT_REFUSED: u8 = 7;
@@ -122,8 +134,19 @@ struct Options {
     captures: Vec<(String, PathBuf)>,
 }
 
+/// The options of `source-analysis`.
+struct AnalysisOptions {
+    repo_root: OsString,
+    git_exe: OsString,
+    machine_config: PathBuf,
+    installation: String,
+    manifest: Option<PathBuf>,
+}
+
 enum Command {
     Version,
+    /// `None`: the verb with options it does not accept.
+    SourceAnalysis(Option<AnalysisOptions>),
     /// `None`: the verb with options it does not accept.
     SourceInventory(Option<Options>),
     Instance {
@@ -140,6 +163,7 @@ fn main() -> ExitCode {
             say(&format!("{NAME} {VERSION}"));
             ExitCode::SUCCESS
         }
+        Some(Command::SourceAnalysis(options)) => source_analysis(options),
         Some(Command::SourceInventory(options)) => source_inventory(options),
         Some(Command::Instance {
             verb,
@@ -174,7 +198,8 @@ fn main() -> ExitCode {
                  | {NAME} repair-database-schedule --config <path> --instance <id> \
                  | {NAME} set-schedule --config <path> --instance <id> --guard <world|database> \
                  --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly> \
-                 | {NAME} {SOURCE_INVENTORY_USAGE}"
+                 | {NAME} {SOURCE_INVENTORY_USAGE} \
+                 | {NAME} {SOURCE_ANALYSIS_USAGE}"
             );
             ExitCode::from(EXIT_USAGE)
         }
@@ -184,16 +209,23 @@ fn main() -> ExitCode {
 const SOURCE_INVENTORY_USAGE: &str = "source-inventory --repo-root <path> --git-exe <path> \
      [--machine-config <path>] [--capture <production|export>=<file>]... (request on stdin)";
 
-/// `--version` alone; `source-inventory` with its own options; `run`/`stop`/`rebuild-state` with `--config` and
+const SOURCE_ANALYSIS_USAGE: &str = "source-analysis --repo-root <path> --git-exe <path> \
+     --machine-config <path> --installation <lane_1|lane_2|production> [--manifest <file>] \
+     (request on stdin)";
+
+/// `--version` alone; `source-inventory` and `source-analysis` with their own options; `run`/`stop`/`rebuild-state` with `--config` and
 /// `--instance`; `set-schedule` with those and `--guard`, `--environment`,
 /// `--cadence`; `control` with those two and `--action`, optionally
 /// `--scope`, `--mode`, `--cadence`, `--guard`. Each option at most once, in
 /// any order, with a non-empty value; every required one present; nothing else.
 fn parse_command(args: &[OsString]) -> Option<Command> {
-    if let Some((verb, rest)) = args.split_first()
-        && verb == "source-inventory"
-    {
-        return Some(Command::SourceInventory(parse_source_inventory(rest)));
+    if let Some((verb, rest)) = args.split_first() {
+        if verb == "source-inventory" {
+            return Some(Command::SourceInventory(parse_source_inventory(rest)));
+        }
+        if verb == "source-analysis" {
+            return Some(Command::SourceAnalysis(parse_source_analysis(rest)));
+        }
     }
     if let [only] = args {
         return (only == "--version").then_some(Command::Version);
@@ -296,6 +328,37 @@ fn parse_source_inventory(rest: &[OsString]) -> Option<Options> {
     })
 }
 
+/// Every option at most once with a non-empty value; `--manifest` alone may
+/// be missing.
+fn parse_source_analysis(rest: &[OsString]) -> Option<AnalysisOptions> {
+    let (pairs, []) = rest.as_chunks::<2>() else {
+        return None;
+    };
+    let mut values: [Option<OsString>; 5] = [const { None }; 5];
+    for [name, value] in pairs {
+        let index = [
+            "--repo-root",
+            "--git-exe",
+            "--machine-config",
+            "--installation",
+            "--manifest",
+        ]
+        .iter()
+        .position(|known| name == known)?;
+        if value.is_empty() || values[index].replace(value.clone()).is_some() {
+            return None;
+        }
+    }
+    let [repo_root, git_exe, machine_config, installation, manifest] = values;
+    Some(AnalysisOptions {
+        repo_root: repo_root?,
+        git_exe: git_exe?,
+        machine_config: machine_config?.into(),
+        installation: installation?.into_string().ok()?,
+        manifest: manifest.map(PathBuf::from),
+    })
+}
+
 /// `<target>=<file>` at its first `=`, neither part empty.
 fn split_capture(value: &OsStr) -> Option<(String, PathBuf)> {
     let wide: Vec<u16> = value.encode_wide().collect();
@@ -346,6 +409,70 @@ fn source_inventory(options: Option<Options>) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(EXIT_GAPS)
+    }
+}
+
+/// Set by Ctrl+C while `source-analysis` works.
+static ANALYSIS_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+fn source_analysis(options: Option<AnalysisOptions>) -> ExitCode {
+    let answered = match options {
+        None => Err(RequestError::new(format!(
+            "usage: {NAME} {SOURCE_ANALYSIS_USAGE}"
+        ))),
+        Some(options) => AnalysisContext::new(
+            &options.repo_root,
+            &options.git_exe,
+            &options.machine_config,
+            &options.installation,
+            options.manifest,
+            &ANALYSIS_CANCELLED,
+        )
+        .and_then(|context| {
+            cancel_analysis_on_ctrl_c();
+            analysis::run(&context, std::io::stdin().lock())
+        }),
+    };
+    let result: AnalysisResult = match answered {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
+    let mut out = std::io::stdout().lock();
+    if let Err(error) = out
+        .write_all(result.to_json().as_bytes())
+        .and_then(|()| out.flush())
+    {
+        eprintln!("{NAME}: cannot write the result: {error}");
+        return ExitCode::from(EXIT_FAILURE);
+    }
+    match result.status {
+        Status::Complete => ExitCode::SUCCESS,
+        Status::Partial => ExitCode::from(EXIT_GAPS),
+        Status::Failed | Status::Cancelled => ExitCode::from(EXIT_FAILURE),
+    }
+}
+
+/// Ctrl+C and Ctrl+Break ask the analysis to stop: it ends its child, frees
+/// its lock and answers CANCELLED. Every other console event ends the process.
+fn cancel_analysis_on_ctrl_c() {
+    unsafe extern "system" fn on_event(event: u32) -> i32 {
+        const CTRL_C_EVENT: u32 = 0;
+        const CTRL_BREAK_EVENT: u32 = 1;
+        let ours = matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT);
+        if ours {
+            ANALYSIS_CANCELLED.store(true, Ordering::SeqCst);
+        }
+        i32::from(ours)
+    }
+    // SAFETY: the handler is a function of this program with the expected
+    // signature; it only stores to an atomic. Clearing the inherited ignore
+    // flag (null handler, `add = 0`) installs nothing.
+    unsafe {
+        SetConsoleCtrlHandler(None, 0);
+        SetConsoleCtrlHandler(Some(on_event), 1);
     }
 }
 
@@ -929,19 +1056,23 @@ fn stop(config_path: &Path, instance: &str) -> ExitCode {
     }
 }
 
+// Declared here: `Win32_System_Console` is not a feature of the frozen
+// windows-sys baseline; kernel32 is linked by every Windows program.
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetConsoleCtrlHandler(
+        handler: Option<unsafe extern "system" fn(u32) -> i32>,
+        add: i32,
+    ) -> i32;
+}
+
 /// Restore normal Ctrl+C processing: a process started in a new process group
 /// (or by a parent that ignores Ctrl+C) inherits the ignore flag, and the
 /// console would then never deliver Ctrl+C to the run loop.
 fn enable_ctrl_c() {
-    // Declared here: `Win32_System_Console` is not a feature of the frozen
-    // windows-sys baseline; kernel32 is linked by every Windows program.
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SetConsoleCtrlHandler(handler: *const core::ffi::c_void, add: i32) -> i32;
-    }
     // SAFETY: a null handler with `add = 0` only clears the process's
     // ignore-Ctrl+C attribute; it installs and removes no handler.
-    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
+    unsafe { SetConsoleCtrlHandler(None, 0) };
 }
 
 fn rebuild_state(config_path: &Path, instance: &str) -> ExitCode {

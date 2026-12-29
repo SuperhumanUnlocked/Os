@@ -11,7 +11,7 @@ use super::*;
 mod captures;
 
 /// The Git of this machine, by the test runner's own `PATH`.
-fn git_exe() -> PathBuf {
+pub(super) fn git_exe() -> PathBuf {
     std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
         .map(|dir| dir.join("git.exe"))
         .find(|exe| exe.is_file())
@@ -19,14 +19,14 @@ fn git_exe() -> PathBuf {
 }
 
 /// A main worktree in a path with a space, and a machine file beside it.
-struct Rig {
-    base: tempfile::TempDir,
-    main: PathBuf,
+pub(super) struct Rig {
+    pub base: tempfile::TempDir,
+    pub main: PathBuf,
 }
 
 impl Rig {
     /// With one commit of `files` on a detached HEAD.
-    fn new(files: &[(&str, &str)]) -> Self {
+    pub fn new(files: &[(&str, &str)]) -> Self {
         let base = tempfile::tempdir().unwrap();
         let main = base.path().join("main tree");
         std::fs::create_dir_all(&main).unwrap();
@@ -37,7 +37,7 @@ impl Rig {
         rig
     }
 
-    fn git(&self, arguments: &[&str]) -> String {
+    pub fn git(&self, arguments: &[&str]) -> String {
         self.git_with(arguments, b"")
     }
 
@@ -63,7 +63,7 @@ impl Rig {
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     }
 
-    fn write(&self, files: &[(&str, &str)]) {
+    pub fn write(&self, files: &[(&str, &str)]) {
         for (path, text) in files {
             let path = self.main.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -71,7 +71,7 @@ impl Rig {
         }
     }
 
-    fn commit(&self, files: &[(&str, &str)]) -> String {
+    pub fn commit(&self, files: &[(&str, &str)]) -> String {
         self.write(files);
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "--allow-empty", "-m", "fixture"]);
@@ -85,7 +85,7 @@ impl Rig {
         self.git(&["update-ref", "--no-deref", "HEAD", &commit]);
     }
 
-    fn add_worktree(&self, name: &str) -> PathBuf {
+    pub fn add_worktree(&self, name: &str) -> PathBuf {
         let path = self.base.path().join(name);
         self.git(&["worktree", "add", "-q", "--detach", path.to_str().unwrap()]);
         path

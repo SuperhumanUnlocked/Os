@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use super::classify::HEADER_BYTES;
 use super::contract::{GapCode, Oid, Target};
+use super::evidence::blob_id;
 use super::{ScanContext, physical};
 use crate::change::RootKey;
 use crate::collector::job::Job;
@@ -242,17 +243,28 @@ impl<'a> Git<'a> {
 
     /// The first [`HEADER_BYTES`] of the file `entry`.
     pub fn header(&self, entry: &Entry) -> Result<Vec<u8>, Fault> {
-        let at = |code| Fault::at(code, &entry.path);
         let mut bytes = self
+            .read_blob(&entry.oid, entry.size)
+            .map_err(|code| Fault::at(code, &entry.path))?;
+        bytes.truncate(HEADER_BYTES);
+        Ok(bytes)
+    }
+
+    /// The whole blob `oid` as committed (no conversion): of the type, the
+    /// length and the identity asked for, and at most the byte limit.
+    pub fn read_blob(&self, oid: &Oid, size: u64) -> Result<Vec<u8>, GapCode> {
+        if size > self.context.limits.bytes {
+            return Err(GapCode::Limit);
+        }
+        let bytes = self
             .output(
-                &format!("cat-file blob {}", entry.oid.as_str()),
+                &format!("cat-file blob {}", oid.as_str()),
                 GapCode::ReadFailed,
             )
-            .map_err(|fault| at(fault.code))?;
-        if bytes.len() as u64 != entry.size {
-            return Err(at(GapCode::ReadFailed));
+            .map_err(|fault| fault.code)?;
+        if bytes.len() as u64 != size || blob_id(&bytes).as_ref() != Some(oid) {
+            return Err(GapCode::ReadFailed);
         }
-        bytes.truncate(HEADER_BYTES);
         Ok(bytes)
     }
 }

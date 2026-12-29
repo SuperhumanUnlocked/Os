@@ -74,6 +74,9 @@ pub const DATABASE_SCHEDULE_FILE: &str = "schedule_database.json";
 const REPLACE_ATTEMPTS: u32 = 20;
 const REPLACE_BACKOFF: Duration = Duration::from_millis(25);
 
+/// The step of a file replacement that failed, and why.
+pub(crate) type FileError = (&'static str, io::Error);
+
 /// What readers see: the last committed documents and the pause, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Projection {
@@ -844,6 +847,15 @@ fn is_temporary(name: &str) -> bool {
 
 /// Remove the leftover temporary files a killed writer left; the lock is held.
 fn remove_temporaries(dir: &Path) -> Result<Vec<String>, StoreError> {
+    remove_leftovers(dir, |name, _| is_temporary(name))
+}
+
+/// Remove the regular files of `dir` that `owned` accepts; the caller holds
+/// the lock of `dir`.
+pub(crate) fn remove_leftovers(
+    dir: &Path,
+    owned: impl Fn(&str, &std::fs::DirEntry) -> bool,
+) -> Result<Vec<String>, StoreError> {
     let io = |action: &'static str, path: &Path| {
         let path = path.to_path_buf();
         move |error| StoreError::Io {
@@ -856,7 +868,7 @@ fn remove_temporaries(dir: &Path) -> Result<Vec<String>, StoreError> {
     for entry in std::fs::read_dir(dir).map_err(io("list", dir))? {
         let entry = entry.map_err(io("list", dir))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if is_temporary(&name)
+        if owned(&name, &entry)
             && entry
                 .file_type()
                 .map_err(io("inspect", &entry.path()))?
@@ -870,13 +882,47 @@ fn remove_temporaries(dir: &Path) -> Result<Vec<String>, StoreError> {
     Ok(removed)
 }
 
+/// A flushed and closed temporary file beside its target. Dropped without
+/// [`Staged::commit`], it is removed.
+pub(crate) struct Staged {
+    temp: PathBuf,
+    moved: bool,
+}
+
+impl Staged {
+    pub(crate) fn path(&self) -> &Path {
+        &self.temp
+    }
+
+    /// Atomically move the file over `target`, in the same directory.
+    pub(crate) fn commit(mut self, target: &Path) -> Result<(), FileError> {
+        replace(&self.temp, target).map_err(|error| ("replace", error))?;
+        self.moved = true;
+        Ok(())
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if !self.moved {
+            let _ = std::fs::remove_file(&self.temp);
+        }
+    }
+}
+
 /// Temp file in `dir`, flushed, then atomically moved over `dir\name`.
-fn write_atomic(
+fn write_atomic(dir: &Path, name: &str, bytes: &[u8], phase: &str) -> Result<(), FileError> {
+    stage(dir, name, bytes, phase)?.commit(&dir.join(name))
+}
+
+/// Exclusively create `.<name>.<pid>.<nanos>.tmp` in `dir`, write, flush and
+/// close it.
+pub(crate) fn stage(
     dir: &Path,
     name: &str,
     bytes: &[u8],
     phase: &str,
-) -> Result<(), (&'static str, io::Error)> {
+) -> Result<Staged, FileError> {
     fault::point(phase, "before_temp");
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -895,12 +941,9 @@ fn write_atomic(
         let _ = std::fs::remove_file(&temp);
         return Err(("stage", error));
     }
+    let staged = Staged { temp, moved: false };
     fault::point(phase, "after_temp");
-    if let Err(error) = replace(&temp, &dir.join(name)) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(("replace", error));
-    }
-    Ok(())
+    Ok(staged)
 }
 
 fn replace(from: &Path, to: &Path) -> io::Result<()> {

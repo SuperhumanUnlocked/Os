@@ -19,7 +19,7 @@ use crate::timestamp::Timestamp;
 
 const SCHEMA_VERSION: u32 = 1;
 /// The version of the rule table in `classify`.
-const RULES_VERSION: u32 = 1;
+pub(super) const RULES_VERSION: u32 = 1;
 /// The largest request, machine file and capture that is read.
 pub(super) const MAX_INPUT_BYTES: u64 = 8 << 20;
 
@@ -51,6 +51,16 @@ macro_rules! wire_enum {
         impl serde::Serialize for $name {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = <String as serde::Deserialize>::deserialize(deserializer)?;
+                match text.as_str() {
+                    $($text => Ok(Self::$variant),)+
+                    _ => Err(serde::de::Error::custom("an unknown value")),
+                }
             }
         }
     };
@@ -207,6 +217,15 @@ impl Request {
         })
     }
 
+    /// The request for the committed revision of the Product `target`.
+    pub(super) fn committed(target: Target) -> Self {
+        Self {
+            repository: Repository::Os,
+            scope: Scope::Committed,
+            targets: vec![target],
+        }
+    }
+
     pub fn targets(&self) -> &[Target] {
         &self.targets
     }
@@ -246,7 +265,7 @@ impl<'de> Deserialize<'de> for Oid {
 }
 
 /// A SHA-256 digest: `sha256:` and 64 lowercase hexadecimal characters.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct Digest(String);
 

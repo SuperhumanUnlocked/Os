@@ -38,7 +38,10 @@ fn every_other_invocation_exits_two_with_usage() {
          | {name} set-schedule --config <path> --instance <id> --guard <world|database> \
          --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly> \
          | {name} source-inventory --repo-root <path> --git-exe <path> \
-         [--machine-config <path>] [--capture <production|export>=<file>]... (request on stdin)\n",
+         [--machine-config <path>] [--capture <production|export>=<file>]... (request on stdin) \
+         | {name} source-analysis --repo-root <path> --git-exe <path> \
+         --machine-config <path> --installation <lane_1|lane_2|production> [--manifest <file>] \
+         (request on stdin)\n",
         name = env!("CARGO_PKG_NAME")
     );
     for arguments in [
@@ -2782,4 +2785,253 @@ fn source_inventory_answers_the_design_example_and_leaves_nothing_behind() {
     let mut after = Vec::new();
     files_below(base.path(), &mut after);
     assert!(before == after, "a file below the test root changed");
+}
+
+// --- source-analysis --------------------------------------------------------
+
+/// A repository as Lane 1, its machine directory, and the options for both.
+struct Analysis {
+    base: tempfile::TempDir,
+    main: std::path::PathBuf,
+    commit: String,
+    options: Vec<std::ffi::OsString>,
+}
+
+impl Analysis {
+    fn new() -> Self {
+        let base = tempfile::tempdir().unwrap();
+        let main = base.path().join("main tree");
+        std::fs::create_dir_all(main.join("os_organism")).unwrap();
+        std::fs::write(main.join(r"os_organism\__init__.py"), "").unwrap();
+        std::fs::write(main.join("consumer.py"), "import provider as p\n").unwrap();
+        std::fs::write(main.join("provider.py"), "VALUE = 1\n").unwrap();
+        git(&main, &["init", "-q"]);
+        git(&main, &["add", "-A"]);
+        git(&main, &["commit", "-q", "-m", "example"]);
+        git(&main, &["checkout", "-q", "--detach"]);
+        let commit = git(&main, &["rev-parse", "HEAD"]);
+        let config = base
+            .path()
+            .join(r"Local\machine-config\observer.local.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let document = serde_json::json!({
+            "roots": { "production": null, "lane_1": main, "lane_2": null }
+        });
+        std::fs::write(&config, document.to_string()).unwrap();
+        let options = vec![
+            "--repo-root".into(),
+            main.clone().into(),
+            "--git-exe".into(),
+            git_exe().into(),
+            "--machine-config".into(),
+            config.into(),
+            "--installation".into(),
+            "lane_1".into(),
+        ];
+        Self {
+            base,
+            main,
+            commit,
+            options,
+        }
+    }
+
+    fn request(&self, operation: &str) -> serde_json::Value {
+        serde_json::json!({
+            "schema_version": 1, "request_id": "cli", "repository": "Os",
+            "environment": "lane_1", "source": {"kind": "commit", "commit": self.commit},
+            "operation": operation, "scope": {"kind": "all"}, "depth": "L1",
+            "profiles": ["default"]
+        })
+    }
+
+    /// `source-analysis` with nothing on its `PATH`.
+    fn start(options: &[std::ffi::OsString]) -> std::process::Child {
+        Command::new(env!("CARGO_BIN_EXE_epoptis-observer"))
+            .arg("source-analysis")
+            .args(options)
+            .env("PATH", "")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("observer starts")
+    }
+
+    fn run(options: &[std::ffi::OsString], request: &str) -> Output {
+        let mut child = Self::start(options);
+        // A refused invocation never reads its stdin.
+        let _ = child.stdin.take().unwrap().write_all(request.as_bytes());
+        child.wait_with_output().unwrap()
+    }
+
+    fn ask(&self, request: &serde_json::Value) -> (Option<i32>, serde_json::Value) {
+        let output = Self::run(&self.options, &request.to_string());
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let result = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), result)
+    }
+
+    fn files(&self) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        files_below(self.base.path(), &mut found);
+        found
+    }
+}
+
+/// The built program: a comparison with nothing (5), a publication whose
+/// languages are all gaps because no adapter is bound (5), a complete
+/// comparison with it (0), a held store and an absent commit (1), and a
+/// refusal of everything else (2). Only the publication writes a file.
+#[test]
+fn source_analysis_states_its_gaps_and_writes_only_when_it_publishes() {
+    use epoptis_observer::state::lock::InstanceLock;
+    let lab = Analysis::new();
+    let before = lab.files();
+    let (code, result) = lab.ask(&lab.request("COMPARE"));
+    assert_eq!((code, &result["status"]), (Some(5), &"PARTIAL".into()));
+    assert_eq!(result["gaps"][0]["code"], "REFERENCE_MISSING");
+    let mut quiet = lab.request("ANALYZE");
+    quiet["publish"] = false.into();
+    let (code, result) = lab.ask(&quiet);
+    assert_eq!((code, &result["delivery"]), (Some(5), &"FULL".into()));
+    assert_eq!(result["gaps"][0]["code"], "ADAPTER_MISSING");
+    assert!(lab.files() == before, "a reader wrote");
+
+    let (code, published) = lab.ask(&lab.request("ANALYZE"));
+    assert_eq!((code, &published["status"]), (Some(5), &"PARTIAL".into()));
+    assert_eq!(published["result_id"], result["result_id"]);
+    assert_eq!(published["blocks"].as_array().unwrap().len(), 3);
+    let after = lab.files();
+    let new: Vec<_> = after.iter().filter(|file| !before.contains(file)).collect();
+    assert_eq!((new.len(), after.len()), (1, before.len() + 1));
+    let store = &new[0].0;
+    assert!(store.ends_with(r"structure\current.json"), "{store:?}");
+    let lanes = lab.base.path().join(r"Local\epoptis-observer");
+    assert!(store.starts_with(lanes), "{store:?}");
+    let (code, repeated) = lab.ask(&lab.request("ANALYZE"));
+    assert_eq!((code, &repeated["delivery"]), (Some(5), &"DELTA".into()));
+    assert_eq!(repeated["blocks"], serde_json::json!([]));
+    assert_eq!(repeated["metrics"]["published"], false);
+    let (code, compared) = lab.ask(&lab.request("COMPARE"));
+    assert_eq!((code, &compared["status"]), (Some(0), &"COMPLETE".into()));
+    assert_eq!(compared["base_id"], published["result_id"]);
+
+    let lock = InstanceLock::acquire(store.parent().unwrap()).unwrap();
+    let (code, busy) = lab.ask(&lab.request("ANALYZE"));
+    assert_eq!((code, &busy["status"]), (Some(1), &"FAILED".into()));
+    assert_eq!(busy["gaps"][0]["code"], "BUSY");
+    assert!(busy.get("result_id").is_none() && busy.get("blocks").is_none());
+    assert_eq!(lab.ask(&lab.request("COMPARE")).0, Some(0), "readers go on");
+    drop(lock);
+    let mut absent = lab.request("ANALYZE");
+    absent["source"]["commit"] = "0".repeat(40).into();
+    assert_eq!(lab.ask(&absent).0, Some(1));
+
+    let valid = lab.request("ANALYZE").to_string();
+    let mut full = lab.request("COMPARE");
+    full["delivery"] = "FULL".into();
+    let mut elsewhere = lab.request("ANALYZE");
+    elsewhere["environment"] = "lane_2".into();
+    let swapped = |at: usize, value: &std::ffi::OsStr| {
+        let mut options = lab.options.clone();
+        options[at] = value.into();
+        options
+    };
+    let inside = lab.main.join("git.exe");
+    let refused: [(&str, Vec<std::ffi::OsString>, String); 9] = [
+        ("no option", vec![], valid.clone()),
+        (
+            "no --installation",
+            lab.options[..6].to_vec(),
+            valid.clone(),
+        ),
+        (
+            "repeated",
+            [&lab.options[..], &lab.options[..2]].concat(),
+            valid.clone(),
+        ),
+        ("installation", swapped(7, "lane-1".as_ref()), valid.clone()),
+        (
+            "Git inside the repository",
+            swapped(3, inside.as_ref()),
+            valid.clone(),
+        ),
+        (
+            "a loose machine file",
+            swapped(5, r"C:\observer.json".as_ref()),
+            valid,
+        ),
+        ("COMPARE with FULL", lab.options.clone(), full.to_string()),
+        (
+            "another installation",
+            lab.options.clone(),
+            elsewhere.to_string(),
+        ),
+        ("no request", lab.options.clone(), String::new()),
+    ];
+    for (name, options, request) in refused {
+        let output = Analysis::run(&options, &request);
+        assert_eq!(output.status.code(), Some(2), "{name}: {output:?}");
+        assert!(output.stdout.is_empty(), "{name}");
+        assert!(
+            output.stderr.starts_with(b"REQUEST_INVALID: "),
+            "{name}: {output:?}"
+        );
+    }
+    assert!(lab.files() == after, "a refusal or a reader wrote");
+}
+
+/// Ctrl+C, also with the ignore flag inherited, ends the analysis with a
+/// CANCELLED result and exit 1; nothing is written and the store is free.
+/// The test runs itself again on a console of its own (no window), so that
+/// the event reaches no other process.
+#[test]
+fn ctrl_c_cancels_a_source_analysis() {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const OWN_CONSOLE: &str = "EPOPTIS_OBSERVER_TEST_OWN_CONSOLE";
+    if std::env::var_os(OWN_CONSOLE).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["ctrl_c_cancels_a_source_analysis", "--exact", "--nocapture"])
+            .env(OWN_CONSOLE, "1")
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
+    let lab = Analysis::new();
+    let before = lab.files();
+    // SAFETY: a null handler with add = 1 sets this process's ignore flag,
+    // which the Observer started below inherits.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 1) };
+    let mut child = Analysis::start(&lab.options);
+    let mut stdin = child.stdin.take().unwrap();
+    // More than the pipe holds: once it is written the program is reading its
+    // request, and its handler is in place.
+    stdin.write_all(&[b' '; 1 << 20]).unwrap();
+    // SAFETY: CTRL_C_EVENT (0) to every process on this (private) console.
+    assert_ne!(unsafe { GenerateConsoleCtrlEvent(0, 0) }, 0);
+    // The event is delivered on a thread of its own.
+    std::thread::sleep(Duration::from_millis(500));
+    let request = lab.request("ANALYZE").to_string();
+    stdin.write_all(request.as_bytes()).unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["status"], "CANCELLED");
+    assert_eq!(result["gaps"][0]["code"], "CANCELLED");
+    assert!(lab.files() == before, "a cancelled analysis wrote");
+    assert_eq!(
+        lab.ask(&lab.request("ANALYZE")).0,
+        Some(5),
+        "the store is free"
+    );
 }

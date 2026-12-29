@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 
 use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
-use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+use windows_sys::Win32::Security::Cryptography::{
+    BCRYPT_ALG_HANDLE, BCRYPT_SHA1_ALG_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptHash,
+};
 
 use super::classify::{HEADER_BYTES, needs_header};
 use super::contract::{Digest, GapCode, MAX_INPUT_BYTES, Object, Oid, Scope, Target};
@@ -80,13 +82,27 @@ impl Capture {
 /// SHA-256 by the platform; `None` when it fails or the input is too long for
 /// one call.
 pub(super) fn sha256(bytes: &[u8]) -> Option<Digest> {
+    hash(BCRYPT_SHA256_ALG_HANDLE, bytes).map(Digest::of)
+}
+
+/// The id Git gives a blob of `bytes`; `None` as for [`sha256`].
+pub(super) fn blob_id(bytes: &[u8]) -> Option<Oid> {
+    let mut object = format!("blob {}\0", bytes.len()).into_bytes();
+    object.extend_from_slice(bytes);
+    let id: [u8; 20] = hash(BCRYPT_SHA1_ALG_HANDLE, &object)?;
+    let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+    Oid::parse(&hex)
+}
+
+/// One call of the platform's hash `algorithm`, whose result has `N` bytes.
+fn hash<const N: usize>(algorithm: BCRYPT_ALG_HANDLE, bytes: &[u8]) -> Option<[u8; N]> {
     let length = u32::try_from(bytes.len()).ok()?;
-    let mut hash = [0_u8; 32];
+    let mut hash = [0_u8; N];
     // SAFETY: the algorithm is a constant pseudo-handle, no secret is passed
     // (null, 0), and both buffers are valid for exactly the lengths given.
     let status = unsafe {
         BCryptHash(
-            BCRYPT_SHA256_ALG_HANDLE,
+            algorithm,
             std::ptr::null(),
             0,
             bytes.as_ptr(),
@@ -95,7 +111,7 @@ pub(super) fn sha256(bytes: &[u8]) -> Option<Digest> {
             hash.len() as u32,
         )
     };
-    (status == 0).then(|| Digest::of(hash))
+    (status == 0).then_some(hash)
 }
 
 /// The owner's process: its exit code and its stdout as written.
@@ -368,7 +384,7 @@ fn entries(files: Vec<(String, String, Oid, String)>, headers: Headers) -> Optio
 }
 
 /// A relative, slash-separated path that stays below the export on Windows.
-fn contained(path: &str) -> bool {
+pub(super) fn contained(path: &str) -> bool {
     !path.contains(['\\', ':', '\0'])
         && path
             .split('/')

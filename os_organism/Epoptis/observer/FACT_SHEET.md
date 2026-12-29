@@ -2,15 +2,15 @@
 
 **Component:** `os_organism.Epoptis.observer`
 **Purpose:** Maintain durable dependency and database observations for one configured Os instance. Publish evidence without granting permission or changing the observed systems.
-**Fact Sheet Version:** v2.3.0
-**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`; Dependency collector: BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`); Source inventory: BL-207 AP-2b (base `c682fca3b0b3e3a704b4bcda714a94cc4a50185b`)
-**Last Updated:** 2026-12-22
+**Fact Sheet Version:** v2.4.0
+**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`; Dependency collector: BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`); Source inventory: BL-207 AP-2b (base `c682fca3b0b3e3a704b4bcda714a94cc4a50185b`); Source analysis: BL-207 AP-3a-1 (base `3456572bc873bbe0bba00e3c1599a44dc0af2e75`)
+**Last Updated:** 2026-12-29
 **Maintainer:** PM2 (BL-205 review stream)
 **Status:** Production-Ready
 
 ## Purpose and boundary
 
-Hints, schedules and governed requests queue observations. Missing, stale or historical evidence cannot establish current conformity. No dependency repair, database intervention or operational admission. One process per configured instance. The one verb without an instance, `source-inventory`, answers from committed Git objects and keeps nothing (*Source inventory*). HTTP publishes snapshots, the local pipe accepts control, a session event signals stop.
+Hints, schedules and governed requests queue observations. Missing, stale or historical evidence cannot establish current conformity. No dependency repair, database intervention or operational admission. One process per configured instance. Two verbs work without an instance: `source-inventory` answers from committed Git objects and keeps nothing (*Source inventory*); `source-analysis` answers from one bound candidate and keeps the current facts of its installation, when asked to publish (*Source analysis*). HTTP publishes snapshots, the local pipe accepts control, a session event signals stop.
 
 Collector contracts in `os_organism/Epoptis/dependency_reporting/FACT_SHEET.md` (*Used By*) and `os_organism/Epoptis/database_reporting/FACT_SHEET.md` (*Result contract*).
 
@@ -19,13 +19,13 @@ Collector contracts in `os_organism/Epoptis/dependency_reporting/FACT_SHEET.md` 
 
 ## Files
 
-Start with `src/main.rs` (verbs, 500 ms foreground step, 200 ms stop check), `src/runner.rs` (instance, scheduling and control), `src/state/{mod,model,batch,freshness,lock}.rs` (Store and closed types). `src/source_reporting/` is the source inventory. UTC timestamps use millisecond precision (`src/timestamp.rs`).
+Start with `src/main.rs` (verbs, 500 ms foreground step, 200 ms stop check), `src/runner.rs` (instance, scheduling and control), `src/state/{mod,model,batch,freshness,lock}.rs` (Store and closed types). `src/source_reporting/` is the source inventory, `src/source_reporting/analysis/` the source analysis (`contract`, `reader`, `store`, `compare`; the Guard in `mod.rs`). UTC timestamps use millisecond precision (`src/timestamp.rs`).
 
-Tests in module `tests.rs` files and `tests/cli.rs` exercise real files, ports, pipes and the built binary. The source inventory tests build temporary repositories with the `git.exe` on the runner's `PATH`. Wire fixtures in `src/collector/fixtures/` and `src/relay/fixtures/`. Cross-check database-result.json with `database_reporting/tests/test_result.py`. The vectors in `../source_reporting/fixtures/` (release line, domains) are shared: `src/source_reporting/tests/captures.rs` reads them, `source_reporting/tests/test_source_inputs.py` holds the Python owners to them. A changed vector needs both.
+Tests in module `tests.rs` files and `tests/cli.rs` exercise real files, ports, pipes and the built binary. The source inventory and analysis tests build temporary repositories with the `git.exe` on the runner's `PATH`. Wire fixtures in `src/collector/fixtures/` and `src/relay/fixtures/`. Cross-check database-result.json with `database_reporting/tests/test_result.py`. The vectors in `../source_reporting/fixtures/` (release line, domains) are shared: `src/source_reporting/tests/captures.rs` reads them, `source_reporting/tests/test_source_inputs.py` holds the Python owners to them. A changed vector needs both.
 
 ## Command line
 
-All verbs but `source-inventory` take `--config <path> --instance <id>`; options in any order, each exactly once, non-empty.
+All verbs but `source-inventory` and `source-analysis` take `--config <path> --instance <id>`; options in any order, each exactly once, non-empty.
 
 | Invocation | Behaviour | Exit |
 |---|---|---|
@@ -38,6 +38,7 @@ All verbs but `source-inventory` take `--config <path> --instance <id>`; options
 | `set-schedule --guard <world\|database> --environment <production\|lane_1\|lane_2> --cadence <No\|Daily\|Weekly\|Monthly>` | Sets one entry: a world's in `schedule.json`, `database` (own environment only) in `schedule_database.json`; `last_due` = latest slot before now (first due at the next slot), `catchup` on, `last_run` kept. `set-schedule <guard>@<environment>: <cadence>, next due <time>`. | 0 |
 | `set-schedule` refused | `set-schedule refused: <reason>`, nothing written: `development` ("Development is no scope"), unknown environment, a root that is `null`, a guard that is no watch-table world nor `database`, an unknown cadence; `database` for any environment but the own one, or while database schedules are disabled. | 2 |
 | `source-inventory --repo-root <main worktree> --git-exe <git.exe> [--machine-config <path>] [--capture <production\|export>=<file>]...` | One request on stdin, one snapshot on stdout (*Source inventory*). | 0 complete; 5 with gaps; 2 `REQUEST_INVALID: …` on stderr, stdout empty; 1 stdout not writable |
+| `source-analysis --repo-root <main worktree> --git-exe <git.exe> --machine-config <path> --installation <lane_1\|lane_2\|production> [--manifest <file>]` | One request on stdin, one result on stdout (*Source analysis*). Ctrl+C cancels. | 0 `COMPLETE`; 5 `PARTIAL`; 1 `FAILED`, `CANCELLED` or stdout not writable; 2 `REQUEST_INVALID: …` on stderr, stdout empty |
 | any instance verb, invalid machine file | One `observer configuration refused: …` line (*Configuration file*); nothing started. | 1 |
 | any instance verb, state file operation failed | `observer state failed: <action> <path>: <error>`. | 1 |
 | `run`, `rebuild-state`, `repair-database-schedule`, `set-schedule` while another live Observer holds the state directory | `observer state refused: <dir>: another live Observer holds it (<mutex name>)`; nothing touched. | 3 |
@@ -275,6 +276,42 @@ Merge by role. Read success replaces, failed read keeps earlier evidence histori
 
 **Git.** One contained process at a time (`collector/job.rs`) with a fixed environment: no ambient `GIT_*`, no system or user configuration, no replace objects, optional locks or fetch. 60 s for exit and both streams together, 8 MiB per stream; beyond → tree ended, `LIMIT`.
 
+## Source analysis
+
+`source_reporting::analysis::run` answers which source of one bound candidate depends on which provider, and what is not known about it (BL-207 AP-3). **This build binds no language adapter:** every language in scope is an `ADAPTER_MISSING` gap and `ANALYZE` answers `PARTIAL` with files and identities, never with links. Refresh, validation, store and delivery are complete and tested with observations injected in unit tests; no production path accepts injected facts.
+
+**Trusted binding (options).** `--repo-root`, `--git-exe` as for `source-inventory`. `--machine-config` is absolute and lies in a directory `machine-config`; its parent is the machine directory. `--installation` is the one this process works for, and the request's `environment` must be it. `--manifest` is the owner's evidence for a worktree or staged source. Each once; only `--manifest` may be missing. None can come from the request.
+
+**Request** (≤ 8 MiB, closed, a repeated key refused): `schema_version` 1, `request_id`, `repository` `Os`, `environment` `lane_1` or `lane_2`, `source`, `operation`, `scope` (`{"kind":"all"}` or `{"kind":"paths","paths":[…]}`, a directory ends in `/`), `depth` `L1`–`L4`, `profiles` (only `default` exists; another is a gap), optional `base_id`, `delivery`, `publish`.
+
+| `source.kind` | Fields | Bytes and assurance |
+|---|---|---|
+| `commit` | `commit`; optional `base`, `target` (`lane_1`, `lane_2`, `origin/master`: must point at the commit, before and after) | Git blobs, `STABLE` |
+| `staged` | `base`, `candidate`, `manifest`, `target` (a commit) | The blobs the manifest names, never the working files, `STABLE` |
+| `worktree` | `base`, `candidate`, `manifest` | Working files, compared with the manifest before and after, `PROVISIONAL` |
+| `release`, `export`, environment `production`, `Os-DevInfra` | | Refused, exit 2 |
+
+**Owner manifest** (≤ 8 MiB, closed; its SHA-256 is `source.manifest`): `schema_version` 1, `kind`, `repository`, `environment`, `root`, `base`, `candidate`, `target` (staged), and either `files` (the whole view: `path`, `mode`, `size`, `content` `{"blob":…}` or `{"sha256":…}`; `stage` 0 when staged, optional `area` otherwise) or, for a worktree, `changes` on `base` (`area` `INDEX`/`WORKTREE`/`UNTRACKED`, `kind` `ADDED`/`MODIFIED`/`DELETED`/`RENAMED` with `old_path`). `HEAD` must be `base`. The owner's fingerprint is carried, not recomputed. Converted line ends are accepted for a file its owner lists as unchanged or from the index, not for one listed by its working bytes.
+
+| Operation | Behaviour |
+|---|---|
+| `COMPARE` | Last analyzed state against the candidate, by identity: changes with their prior consumers. Takes neither `publish` nor `delivery`. Starts no adapter, writes nothing. `COMPLETE` says nothing about analysis coverage. |
+| `ANALYZE` | `publish` true by default: takes the writer lock, refreshes, publishes, answers `DELTA` on the scope's last result (`base_id`, when given, must be it) or `FULL`. |
+| `ANALYZE`, `publish` false | `FULL` only, without `base_id`. No lock; the store is neither created, repaired nor changed. |
+
+**Refresh.** One context per language: its hash covers every source of the language in the candidate, the lookup files (`Cargo.toml`, `package.json`, `pyproject.toml`, `pytest.ini`, `tsconfig.json`), adapter and rule versions. Equal hash, depth and sufficient assurance → facts reused, nothing started; else the scope's files of that context are analyzed again together. Provisional facts never answer for a stable source. An empty source file, excluded by the inventory, counts here: it can be imported.
+
+**Structure store.** `<machine directory>\epoptis-observer\<lane key>\structure\current.json`, lane key as in *Lane command*, never inside a configured root and never through a link. Not the *State directory*: other lock, no effect on `run`, schedules or state files. One line of compact JSON `{payload, schema_version, sha256}` (≤ 256 MiB), valid only in the exact spelling this build writes. Current facts only, no history; consumers are derived on load. One writer per installation (named mutex of the directory); readers take no lock. Written to `.current.json.<pid>.<nanos>.tmp`, validated, bindings checked again, then replaced atomically, and only when something differs. The next writer removes the leftover of a killed one and names it in `metrics.recovery`.
+
+| Found | Reader | Publisher |
+|---|---|---|
+| none | `REFERENCE_MISSING` (`COMPARE`) | creates it, `FULL` |
+| damaged, other schema version | `REFERENCE_DAMAGED`, `REFERENCE_INCOMPATIBLE` | rebuilds it from the source, `FULL` |
+| of another installation | `REFERENCE_FOREIGN` | `FAILED`, left as it is |
+| held by another writer | answers from the committed document | `FAILED`, `BUSY`, at once |
+
+**Limits.** An edit undone between the two checks of a worktree, or a new file in a directory without a listed source, is not seen; the candidate's `limitation` says so and its facts stay provisional. A source beside listed ones that the manifest lacks is `UNLISTED_INPUT`. A persistent edit, a moved target or `HEAD` and a changed manifest are `CANDIDATE_DRIFT`: `FAILED`, nothing published. A file above 8 MiB is `LIMIT`. Every blob is one Git process.
+
 ## Read listener
 
 **Port contract.** Observer port = Os (Caddy) port + `OS_PORT_OFFSET` (820, `src/port_contract.rs`): production 8080 → 8900, lane-1 18080 → 18900, lane-2 28080 → 28900. The one browser origin served is the paired Os page `http://127.0.0.1:<port − 820>`; no configuration key for either; the Os page derives the Observer port the same way.
@@ -428,11 +465,11 @@ pwsh -NoProfile -File D:\Os\Dev_Lane1\os_organism\Epoptis\dependency_reporting\I
 
 Cargo.toml owns epoptis-observer 0.0.0 (edition 2024, MSRV 1.100, publish=false), nine direct crates and dev tempfile. Own Cargo.lock v4 covers all targets. Keep dependency features minimal. Renew direct versions and lock only through approved Dependency Renewal. No ad hoc cargo update. Crate, wire schema and toolchain versions are independent of Product release identity.
 
-MX toolchain changes move `rust-toolchain.toml` (1.100.0 minimal, rustfmt/clippy/llvm-tools, x86_64-pc-windows-msvc), `tools/rust/tool-pins.toml`, seed pin and Reporter paths together (*Rust rows* in Dependency Reporting). Provisioning owner `tools/Invoke-RustProvision.ps1`. Functional crate changes have no dedicated native Cargo Family. GLOBAL selection does not run Cargo.
+Dependency and toolchain changes need explicit authority in the Work Order (`master.md` §§2.8, 3.2). A toolchain change moves `rust-toolchain.toml` (1.100.0 minimal, rustfmt/clippy/llvm-tools, x86_64-pc-windows-msvc), `tools/rust/tool-pins.toml`, seed pin and Reporter paths together (*Rust rows* in Dependency Reporting). Provisioning owner `tools/Invoke-RustProvision.ps1`. Functional crate changes have no dedicated native Cargo Family. GLOBAL selection does not run Cargo.
 
 ## Commands
 
-For a lane build and start use the *Lane command*. The commands below are the qualification set. Run them from `os_organism/Epoptis/observer` (so `rust-toolchain.toml` selects 1.100.0), with `RUSTUP_AUTO_INSTALL=0` (a missing toolchain or component refuses instead of installing), `RUSTC_WRAPPER` unset, and `CARGO_TARGET_DIR` outside the repository (no `target` directory is ignored here) and **short**: `link.exe` fails with LNK1104 at a 260-character path, and
+For a lane build and start use the *Lane command*. The commands below are the qualification set. Run them from `os_organism/Epoptis/observer` (so `rust-toolchain.toml` selects 1.100.0), with `RUSTUP_AUTO_INSTALL=0` (a missing toolchain or component refuses instead of installing), `RUSTC_WRAPPER` unset, and `CARGO_TARGET_DIR` outside the repository and **short** (`observer/.gitignore` ignores `/target/` as a safeguard only): `link.exe` fails with LNK1104 at a 260-character path, and
 `cargo llvm-cov` adds a level (`llvm-cov-target`) below `CARGO_TARGET_DIR`. LNK1104 also appears when the executable being relinked is still running (an Observer started from that target directory): stop it, then rebuild.
 
 Use a fresh PowerShell session. Fetch only in authorized cache preparation before offline qualification.
@@ -470,6 +507,10 @@ cargo llvm-cov nextest --summary-only --offline --frozen --target x86_64-pc-wind
 ```
 
 Repeat release build in a fresh target and compare executable bytes. Keep CARGO_HOME stable (dependency paths embedded). Separately require offline refusal with empty CARGO_HOME using real RUSTUP_HOME and direct toolchain cargo.exe and rustc.exe paths.
+
+The lane build and the byte comparison link with `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-Clink-arg=/Brepro` (*Lane command*). Set it in PowerShell: Git Bash (MSYS) rewrites `/Brepro` into a Windows path.
+
+The analysis alone: `cargo test --offline --frozen --target x86_64-pc-windows-msvc --lib analysis` and `… --test cli -- source_analysis`.
 
 **cargo fmt EOL trap.** `cargo fmt --all` (write mode) rewrites formatted files with CRLF on this host, while `.gitattributes` pins `*.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` to `eol=lf`; normalise them back to LF afterwards. `cargo fmt --all -- --check` accepts the LF files.
 
