@@ -1402,7 +1402,7 @@ class TestActivationCycle:
     # one whose junction dangles): the failed launch used to fall through the
     # labels back into itself -- an MCP client hung on a cmd.exe burning CPU.
     # Now each route ends at once, naming its target and the ProdRoot on
-    # stderr, nothing on stdout. A scratch root: only the forwarder.
+    # stderr, nothing on stdout.
     @pytest.mark.parametrize("forwarder,line,target", [
         pytest.param("os.cmd", "status --service router", r"current\bin\os.cmd", id="os-lifecycle"),
         pytest.param("os.cmd", "mcp", r"current\bin\os-mcp.cmd", id="os-mcp"),
@@ -1411,7 +1411,9 @@ class TestActivationCycle:
     @pytest.mark.parametrize("current", ["missing", "dangling"])
     def test_the_forwarder_ends_at_once_without_a_usable_current(self, tmp_path, current, forwarder, line, target):
         root = tmp_path / "prod root"
-        root.mkdir()
+        # Without release manifests, mark this scratch checkout so another
+        # release fence can prove its os.cmd mcp belongs elsewhere (F190-05).
+        (root / ".git").mkdir(parents=True)
         shutil.copyfile(TOOLS / forwarder, root / forwarder)
         if current == "dangling":
             (root / "releases" / "gone").mkdir(parents=True)
