@@ -69,13 +69,16 @@ async def lifespan(app):
     """Startup and shutdown events."""
     if DEVELOPMENT:
         root = _DEV_ROOT
-        expected = dict(HOME=root / "home", TMPDIR=root / "tmp",
-                        OS_ORGANISM_IDENTITY_FILE=root / "device-agent/config/identity.json",
-                        OS_ORGANISM_SPECS_DIR=root / "profiles/current/specs",
-                        OS_ORGANISM_SCRIPTS_DIR=root / "profiles/current/scripts")
+        paths = (
+            (os.getenv("HOME"), root / "home"),
+            (os.getenv("TMPDIR"), root / "tmp"),
+            (os.getenv("OS_ORGANISM_IDENTITY_FILE"), root / "device-agent/config/identity.json"),
+            (os.getenv("OS_ORGANISM_SPECS_DIR"), root / "profiles/current/specs"),
+            (os.getenv("OS_ORGANISM_SCRIPTS_DIR"), root / "profiles/current/scripts"),
+        )
         if (root.resolve(strict=True) != root or Path.cwd() != (root / "device-agent/current").resolve(strict=True)
-                or any(os.environ.get(key) != str(path)
-                       or not path.resolve(strict=True).is_relative_to(root) for key, path in expected.items())):
+                or any(value != str(path) or not path.resolve(strict=True).is_relative_to(root)
+                       for value, path in paths)):
             raise RuntimeError("Development layout mismatch")
         assert_loop_safe(asyncio.get_running_loop())
         # F2 has no store consumer, model control or background worker.

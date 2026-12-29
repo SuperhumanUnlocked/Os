@@ -200,6 +200,24 @@ def test_window_authority_precedes_contact(spark, fault):
     assert not spark.contacts
 
 
+@pytest.mark.parametrize("key", ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"])
+@pytest.mark.parametrize("value", ["", "redirect"])
+def test_git_override_refused_before_contact(spark, monkeypatch, key, value):
+    monkeypatch.setenv(key, value)
+    assert spark.run(code=16)["blockers"] == ["redirected Git"]
+    assert not spark.contacts
+
+
+def test_provisioning_requires_its_own_marker(spark, monkeypatch):
+    nested = spark.provision.parent / "nested"
+    nested.mkdir()
+    shutil.copyfile(spark.provision, nested / spark.provision.name)
+    shutil.copytree(spark.locks, nested / spark.locks.name)
+    monkeypatch.setattr(admission, "_STATE", nested)
+    assert spark.run(code=16)["blockers"] == ["unverified provisioning root"]
+    assert not spark.contacts
+
+
 def test_foreign_or_replaced_development_never_adopted(spark):
     spark.run("open")
     proof = spark.run()["predecessor"]

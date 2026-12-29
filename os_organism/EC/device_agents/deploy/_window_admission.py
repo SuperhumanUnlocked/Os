@@ -31,8 +31,11 @@ def _digest(raw):
 
 def _source(commit):
     require(_ROOT == _LANE and _LANE.resolve(strict=True) == _LANE, "wrong checkout")
-    require(not any(name in os.environ for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-                                                    "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY")), "redirected Git")
+    require(os.getenv("GIT_DIR") is None
+            and os.getenv("GIT_WORK_TREE") is None
+            and os.getenv("GIT_INDEX_FILE") is None
+            and os.getenv("GIT_COMMON_DIR") is None
+            and os.getenv("GIT_OBJECT_DIRECTORY") is None, "redirected Git")
     git = git_read.make_git_runner(_LANE)
     require(Path(git(["rev-parse", "--show-toplevel"]).strip()).resolve() == _LANE
             and git(["symbolic-ref", "--short", "HEAD"]).strip() == _BRANCH
@@ -73,7 +76,7 @@ def admit(attempt):
     _source(doc["source"])
     path = _STATE / "deployment_targets.yaml"
     marker = state_root.productive_marker(path)
-    require(marker and marker.valid and marker.path == _STATE / state_root.PRODUCTIVE_MARKER_NAME,
+    require(marker and marker.valid and marker.path.parent == _STATE,
             "unverified provisioning root")
     require(path.is_file(), "provisioning file missing")
     raw = _file(path)

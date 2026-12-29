@@ -26,8 +26,9 @@ def test_development_startup_and_read_only_surface(tmp_path, monkeypatch):
     for folder in (cwd, specs, scripts, root / "home", root / "tmp"):
         folder.mkdir(parents=True)
     monkeypatch.chdir(cwd)
-    for key, path in dict(HOME=root / "home", TMPDIR=root / "tmp", OS_ORGANISM_IDENTITY_FILE=identity,
-                          OS_ORGANISM_SPECS_DIR=specs, OS_ORGANISM_SCRIPTS_DIR=scripts).items():
+    paths = dict(HOME=root / "home", TMPDIR=root / "tmp", OS_ORGANISM_IDENTITY_FILE=identity,
+                 OS_ORGANISM_SPECS_DIR=specs, OS_ORGANISM_SCRIPTS_DIR=scripts)
+    for key, path in paths.items():
         monkeypatch.setenv(key, str(path))
     monkeypatch.setattr(profile_inventory, "_DEV_ROOT", root)
     monkeypatch.setattr(profile_inventory, "DEVELOPMENT", True)
@@ -47,6 +48,8 @@ def test_development_startup_and_read_only_surface(tmp_path, monkeypatch):
         for route in ("/runtime/v2/heavy/start", "/runtime/v2/heavy/stop", "/runtime/v2/ollama/start",
                       "/runtime/ollama/stop", "/exec-script", "/resolve", "/report-failure"):
             assert client.post(route).status_code == 404
-    monkeypatch.setenv("HOME", str(tmp_path))
-    with pytest.raises(RuntimeError, match="Development layout"), TestClient(module.app):
-        pass
+    for key in paths:
+        with monkeypatch.context() as override:
+            override.setenv(key, str(tmp_path))
+            with pytest.raises(RuntimeError, match="Development layout"), TestClient(module.app):
+                pass

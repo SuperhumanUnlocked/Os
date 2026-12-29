@@ -76,7 +76,19 @@ DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     # Installed Trial approval supplies the variable names. Only those values are compared across admission.
     ("os_organism/EC/device_agents/app/core/resolver.py", "*"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/app/core/spec_loader.py", "OS_ORGANISM_SPECS_DIR"): EnvReason.PROCESS_BOUNDARY,
+    # The Development unit supplies fixed private paths checked at Agent startup.
+    ("os_organism/EC/device_agents/app/main.py", "HOME"): EnvReason.PROCESS_BOUNDARY,
+    ("os_organism/EC/device_agents/app/main.py", "TMPDIR"): EnvReason.PROCESS_BOUNDARY,
+    ("os_organism/EC/device_agents/app/main.py", "OS_ORGANISM_IDENTITY_FILE"): EnvReason.PROCESS_BOUNDARY,
+    ("os_organism/EC/device_agents/app/main.py", "OS_ORGANISM_SPECS_DIR"): EnvReason.PROCESS_BOUNDARY,
+    ("os_organism/EC/device_agents/app/main.py", "OS_ORGANISM_SCRIPTS_DIR"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/deploy/_trial_ssh.py", "SystemRoot"): EnvReason.HOST_INTEGRATION,
+    # Reject host Git overrides before checking the assigned checkout.
+    ("os_organism/EC/device_agents/deploy/_window_admission.py", "GIT_DIR"): EnvReason.HOST_INTEGRATION,
+    ("os_organism/EC/device_agents/deploy/_window_admission.py", "GIT_WORK_TREE"): EnvReason.HOST_INTEGRATION,
+    ("os_organism/EC/device_agents/deploy/_window_admission.py", "GIT_INDEX_FILE"): EnvReason.HOST_INTEGRATION,
+    ("os_organism/EC/device_agents/deploy/_window_admission.py", "GIT_COMMON_DIR"): EnvReason.HOST_INTEGRATION,
+    ("os_organism/EC/device_agents/deploy/_window_admission.py", "GIT_OBJECT_DIRECTORY"): EnvReason.HOST_INTEGRATION,
     ("os_organism/Epoptis/dependency_reporting/adapters.py", "GITHUB_TOKEN"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/Epoptis/dependency_reporting/adapters.py", "WINGET_DISABLE_INTERACTIVITY"): EnvReason.HOST_INTEGRATION,
     # The observed-environment child envelope inherits the parent environment
