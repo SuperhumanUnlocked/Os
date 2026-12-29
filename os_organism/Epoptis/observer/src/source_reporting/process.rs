@@ -5,7 +5,7 @@
 //! with its own command line, environment and limits.
 
 use std::fs::File;
-use std::io::{PipeReader, Read as _};
+use std::io::{PipeReader, Read as _, Write as _};
 use std::os::windows::io::OwnedHandle;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,28 +61,30 @@ enum Drained {
     Failed,
 }
 
-/// Run `line` in `cwd` with exactly `environment`. When it breaks a bound,
+/// Run `line` in `cwd` with exactly `environment` and `input` as its stdin
+/// (NUL when that is empty). When it breaks a bound,
 /// cannot be read or `cancelled` is set, the tree is ended before this
 /// returns and its output is discarded.
 pub(super) fn run(
     line: &str,
     cwd: &Path,
     environment: &[(String, String)],
+    input: &[u8],
     bounds: Bounds,
     cancelled: Option<&AtomicBool>,
 ) -> Run {
     let started = Instant::now();
     let mut usage = JobUsage::default();
-    let outcome = start(line, cwd, environment, bounds)
+    let outcome = start(line, cwd, environment, input, bounds)
         .map_err(|_| Broken::Failed)
-        .and_then(|(mut job, readers, streams)| {
+        .and_then(|(mut job, threads, streams)| {
             let outcome = supervise(&job, &streams, started + bounds.deadline, cancelled);
             if outcome.is_err() {
                 job.terminate();
                 job.wait(CLEANUP);
             }
             usage = job.usage();
-            join(readers);
+            join(threads);
             outcome
         });
     Run {
@@ -98,41 +100,61 @@ fn start(
     line: &str,
     cwd: &Path,
     environment: &[(String, String)],
+    input: &[u8],
     bounds: Bounds,
 ) -> std::io::Result<(Job, Vec<JoinHandle<()>>, Streams)> {
     let (stdout, stdout_writer) = std::io::pipe()?;
     let (stderr, stderr_writer) = std::io::pipe()?;
+    let mut threads = Vec::new();
     let job = {
         let stdout_writer = File::from(OwnedHandle::from(stdout_writer));
         let stderr_writer = File::from(OwnedHandle::from(stderr_writer));
         // The parent's writers close with this block: only the tree has any.
-        Job::spawn(line, cwd, environment, &stdout_writer, &stderr_writer)?
+        if input.is_empty() {
+            Job::spawn(line, cwd, environment, &stdout_writer, &stderr_writer)?
+        } else {
+            let (stdin, mut feed) = std::io::pipe()?;
+            let stdin = File::from(OwnedHandle::from(stdin));
+            let job = Job::spawn_reading(
+                line,
+                cwd,
+                environment,
+                &stdin,
+                &stdout_writer,
+                &stderr_writer,
+            )?;
+            let input = input.to_vec();
+            threads.push(std::thread::spawn(move || {
+                // One that ends without reading it all shows in its answer.
+                let _ = feed.write_all(&input);
+            }));
+            job
+        }
     };
     let (sender, streams) = channel();
     let readers = [(stdout, bounds.stdout), (stderr, bounds.stderr)]
         .into_iter()
-        .enumerate()
-        .map(|(stream, (pipe, limit))| {
-            let sender = sender.clone();
-            std::thread::spawn(move || {
-                // The supervisor may have given up on this stream already.
-                let _ = sender.send((stream, drain(&pipe, limit)));
-            })
+        .enumerate();
+    threads.extend(readers.map(|(stream, (pipe, limit))| {
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            // The supervisor may have given up on this stream already.
+            let _ = sender.send((stream, drain(&pipe, limit)));
         })
-        .collect();
-    Ok((job, readers, streams))
+    }));
+    Ok((job, threads, streams))
 }
 
-/// With the tree gone the pipes have ended. A reader that still waits (a
+/// With the tree gone the pipes have ended. A thread that still waits (a
 /// process that left the job holds its pipe) is left behind, not joined.
-fn join(readers: Vec<JoinHandle<()>>) {
+fn join(threads: Vec<JoinHandle<()>>) {
     let patience = Instant::now() + CLEANUP;
-    for reader in readers {
-        while !reader.is_finished() && Instant::now() < patience {
+    for thread in threads {
+        while !thread.is_finished() && Instant::now() < patience {
             std::thread::sleep(Duration::from_millis(5));
         }
-        if reader.is_finished() {
-            let _ = reader.join();
+        if thread.is_finished() {
+            let _ = thread.join();
         }
     }
 }

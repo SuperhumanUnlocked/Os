@@ -2,7 +2,7 @@
 //! directories. Observations are injected where an adapter's claims enter the
 //! Guard; no production path can.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::contract::{Change, ChangeKind, Confidence, Content, Edge, Evidence, SourceKind};
+use super::contract::{
+    Assurance, Change, ChangeKind, Confidence, Content, Edge, Evidence, SourceKind,
+};
 use super::store::{CURRENT_FILE, Current};
 use super::*;
 use crate::source_reporting::evidence::{blob_id, sha256};
@@ -31,10 +33,15 @@ static NEVER: AtomicBool = AtomicBool::new(false);
 
 // --- the injected adapter ---------------------------------------------------
 
-/// A stand-in for a Python adapter: `import <name> [as <x>]` is a link to
-/// `<name>.py` beside the importer, or an unresolved site.
+/// A stand-in for a Python adapter: `import <name> [as <x>]` is a link to the
+/// one `<name>.py` its context can find beside the importer or at a root (of a
+/// launched one at the first root that has it), or an unresolved site.
 struct Imports<'a> {
     starts: Cell<u32>,
+    /// What the last run was asked for.
+    asked: RefCell<Vec<String>>,
+    depth: Depth,
+    version: &'static str,
     /// Runs while the analysis is open.
     during: &'a dyn Fn(),
     /// Falsifies the claims.
@@ -45,6 +52,9 @@ impl Default for Imports<'_> {
     fn default() -> Self {
         Self {
             starts: Cell::new(0),
+            asked: RefCell::default(),
+            depth: Depth::L2,
+            version: "1",
             during: &|| {},
             twist: |_| {},
         }
@@ -57,12 +67,12 @@ impl Adapter for Imports<'_> {
             id: "fixture-imports".into(),
             identity: sha256(b"fixture").unwrap(),
             language: Label::Python,
-            version: "1".into(),
+            version: self.version.into(),
         }
     }
 
     fn depth(&self) -> Depth {
-        Depth::L2
+        self.depth
     }
 
     fn relations(&self) -> Vec<Relation> {
@@ -71,9 +81,11 @@ impl Adapter for Imports<'_> {
 
     fn observe(&self, batch: &Batch) -> Observation {
         self.starts.set(self.starts.get() + 1);
+        *self.asked.borrow_mut() = batch.targets.keys().map(|p| p.to_string()).collect();
         let mut claims = BTreeMap::new();
-        for path in &batch.targets {
-            let text = String::from_utf8(batch.sources[path].clone()).unwrap();
+        for (path, context) in &batch.targets {
+            let given = &batch.sources[path];
+            let text = String::from_utf8(given.bytes.clone().unwrap()).unwrap();
             let beside = path.rsplit_once('/').map_or("", |(directory, _)| directory);
             let mut facts = Facts::default();
             for (at, line) in text.lines().enumerate() {
@@ -81,26 +93,40 @@ impl Adapter for Imports<'_> {
                     continue;
                 };
                 let name = rest.split_whitespace().next().unwrap();
-                let target = format!("{beside}/{name}.py");
+                let mut from: Vec<&str> = context.roots.iter().map(String::as_str).collect();
+                if context.rule == contexts::Rule::Project && !from.contains(&beside) {
+                    from.push(beside);
+                }
+                let mut found: Vec<String> = (from.iter())
+                    .map(|root| format!("{root}/{name}.py").trim_start_matches('/').into())
+                    .filter(|path: &String| {
+                        (batch.sources.get(path.as_str()))
+                            .is_some_and(|known| known.namespace == Some(context.namespace()))
+                    })
+                    .collect();
+                if context.rule == contexts::Rule::Launch {
+                    found.truncate(1);
+                }
                 let span = Span {
                     start_line: at as u32 + 1,
                     start_column: 1,
                     end_line: at as u32 + 1,
                     end_column: line.len() as u32 + 1,
                 };
-                if !batch.sources.contains_key(target.as_str()) {
+                let [target] = &found[..] else {
                     let mut gap = Gap::new(GapCode::Unresolved, "no such module").at(path);
+                    gap.candidates = found;
                     gap.expression = Some(line.into());
                     gap.relation = Some(Relation::Imports);
                     gap.span = Some(span);
                     facts.gaps.push(gap);
                     continue;
-                }
+                };
                 facts.edges.push(Edge {
                     source: node_key(path),
                     relation: Relation::Imports,
-                    target: node_key(&target),
-                    target_path: target,
+                    target: node_key(target),
+                    target_path: target.clone(),
                     conditions: Vec::new(),
                     expression: line.into(),
                     evidence: vec![facts.evidence.len() as u32],
@@ -108,7 +134,7 @@ impl Adapter for Imports<'_> {
                 facts.evidence.push(Evidence {
                     span,
                     analyzer: "fixture-imports".into(),
-                    analyzer_version: "1".into(),
+                    analyzer_version: self.version.into(),
                     confidence: Confidence::Exact,
                     method: "line".into(),
                 });
@@ -554,10 +580,13 @@ fn an_import_and_its_reverse_are_published_and_read_back() {
     );
 
     let current = lab.current("lane_1");
-    assert_eq!(current.consumers(PROVIDER).collect::<Vec<_>>(), [CONSUMER]);
-    assert_eq!(current.consumers(CONSUMER).count(), 0);
-    assert!(current.providers(CONSUMER).iter().eq([&PROVIDER]));
-    assert!(current.providers(PROVIDER).is_empty());
+    assert_eq!(
+        current.consumers("Python", PROVIDER).collect::<Vec<_>>(),
+        [CONSUMER]
+    );
+    assert_eq!(current.consumers("Python", CONSUMER).count(), 0);
+    assert!(current.providers("Python", CONSUMER).iter().eq([&PROVIDER]));
+    assert!(current.providers("Python", PROVIDER).is_empty());
 
     // Rebuilt from nothing, by an adapter that repeats and reorders itself.
     let bytes = lab.stored().unwrap();
@@ -938,7 +967,10 @@ fn a_claim_that_does_not_hold_is_no_fact() {
     };
     let result = lab.ask(&analyze(commit(&next), json!({})), &failing);
     assert!(kinds(&result.changes).contains(&(ChangeKind::Invalidated, Some(CONSUMER))));
-    assert_eq!(lab.current("lane_1").consumers(PROVIDER).count(), 0);
+    assert_eq!(
+        lab.current("lane_1").consumers("Python", PROVIDER).count(),
+        0
+    );
 }
 
 /// Without an adapter there is no success: the files are bound, their links
@@ -1216,6 +1248,61 @@ fn a_blob_is_read_whole_or_not_at_all() {
     assert_eq!(git.read_blob(&absent, size), Err(Code::ReadFailed));
     let head = Oid::parse(&lab.head()).unwrap();
     assert_eq!(git.read_blob(&head, size), Err(Code::ReadFailed), "no blob");
+}
+
+/// AP-3b: many blobs come from one process, in the order asked for, and each
+/// is checked as one read alone is. What does not fit into a stream together
+/// is split; one that fits into none is its own refusal.
+#[test]
+fn blobs_are_read_together_and_checked_one_by_one() {
+    use crate::source_reporting::contract::{GapCode as Code, Oid};
+    let big: Vec<String> = ["a", "b", "c"].map(|c| c.repeat(3 << 20)).into();
+    let mut files = FILES.to_vec();
+    files.extend(
+        ["big/a.txt", "big/b.txt", "big/c.txt"]
+            .into_iter()
+            .zip(big.iter().map(|b| &b[..])),
+    );
+    let lab = Lab::new(&files);
+    let context = lab.context("lane_1", &NEVER);
+    let git = Git::new(&context.guard.context);
+    let blob = |text: &str| (blob_id(text.as_bytes()).unwrap(), text.len() as u64);
+    let texts: Vec<&str> = FILES.iter().map(|(_, text)| *text).collect();
+    let wanted: Vec<(Oid, u64)> = texts.iter().map(|text| blob(text)).collect();
+    let bytes = |texts: &[&str]| {
+        texts
+            .iter()
+            .map(|t| t.as_bytes().to_vec())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(git.read_blobs(&wanted), Ok(bytes(&texts)));
+    assert_eq!(git.calls.borrow().len(), 1);
+
+    let absent = Oid::parse(&"1".repeat(40)).unwrap();
+    let tree = Oid::parse(&lab.rig.git(&["rev-parse", "HEAD^{tree}"])).unwrap();
+    for (name, wrong) in [
+        ("missing", (absent, wanted[2].1)),
+        ("shorter", (wanted[2].0.clone(), wanted[2].1 - 1)),
+        ("no blob", (tree, wanted[2].1)),
+    ] {
+        let mut wanted = wanted.clone();
+        wanted[2] = wrong;
+        assert_eq!(
+            git.read_blobs(&wanted),
+            Err((2, Code::ReadFailed)),
+            "{name}"
+        );
+    }
+
+    let large: Vec<(Oid, u64)> = big.iter().map(|text| blob(text)).collect();
+    let first = git.read_blobs(&large).unwrap();
+    assert!(
+        first == bytes(&[&big[0], &big[1]]),
+        "two of 3 MiB fit into 8 MiB"
+    );
+    assert!(git.read_blobs(&large[2..]).unwrap() == bytes(&[&big[2]]));
+    let beyond = [(large[0].0.clone(), (8 << 20) + 1)];
+    assert_eq!(git.read_blobs(&beyond), Err((0, Code::Limit)));
 }
 
 /// Evidence that is missing, altered, of something else or contradictory
@@ -1715,4 +1802,5 @@ fn two_installations_publish_at_once() {
     assert_eq!(result.status, Status::Complete, "from the source alone");
 }
 
+mod contexts_3b;
 mod external;

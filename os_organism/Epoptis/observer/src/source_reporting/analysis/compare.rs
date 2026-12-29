@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::contexts::{isolated, namespace};
 use super::contract::{Aspect, Binding, Block, Change, ChangeKind, Gap, GapCode, Key, Scope, Stop};
 use super::reader::SourceSnapshot;
 use super::store::{Current, Stored};
@@ -13,22 +14,17 @@ pub(super) struct Reference<'a> {
     blocks: BTreeMap<Key, &'a Stored>,
     /// Some analysis covered the whole scope: a path without a block is new.
     pub covered: bool,
-    /// Its links are all there are, so a missing consumer is none.
-    complete: bool,
+    /// The (namespace, profile) pairs whose links are all there are: there a
+    /// missing consumer is none.
+    complete: BTreeSet<(&'a str, &'a str)>,
 }
 
 impl<'a> Reference<'a> {
     pub fn new(current: &'a Current, scope: &'a Scope, profiles: &'a [String]) -> Self {
         let payload = &current.payload;
-        let everything = payload.scopes.iter().any(|record| {
-            let coverage = &record.coverage;
-            record.scope.paths().is_empty()
-                && record.gaps.is_empty()
-                && coverage.unsupported == 0
-                && coverage.contexts.iter().all(|context| {
-                    context.analyzed == context.files && context.achieved == Some(context.requested)
-                })
-        });
+        let shared: BTreeSet<(&str, &str)> = (payload.blocks.iter())
+            .map(|Stored { block, .. }| (namespace(&block.context), block.profile.as_str()))
+            .collect();
         Self {
             current,
             blocks: payload
@@ -41,11 +37,9 @@ impl<'a> Reference<'a> {
                         .iter()
                         .all(|profile| record.profiles.contains(profile))
             }),
-            complete: everything
-                && payload
-                    .blocks
-                    .iter()
-                    .all(|stored| stored.block.facts.gaps.is_empty()),
+            complete: (shared.into_iter())
+                .filter(|(namespace, profile)| knows_every_link(current, namespace, profile))
+                .collect(),
         }
     }
 
@@ -156,12 +150,69 @@ impl<'a> Reference<'a> {
             profile: profile.clone(),
             kind,
             aspects,
-            consumers: self.current.consumers(path).map(str::to_string).collect(),
+            consumers: (self.current.consumers(context, path))
+                .map(str::to_string)
+                .collect(),
             // Who will use a new path is never known from the path.
-            consumers_complete: self.complete && kind != ChangeKind::Added,
+            consumers_complete: kind != ChangeKind::Added
+                && self.complete.contains(&(namespace(context), profile)),
             moved: moved.map(str::to_string),
         }
     }
+}
+
+/// Whether one analysis covered every context that can link to a file of
+/// `space`, left nothing open there, and what is stored now still rests on the
+/// same members and lookups. A namespace of its own answers for its directory
+/// alone; in the others every language can have a consumer.
+fn knows_every_link(current: &Current, space: &str, profile: &str) -> bool {
+    let payload = &current.payload;
+    let alone = isolated(space);
+    let below = |path: &str| {
+        let inside = |dir| path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
+        alone.is_some_and(inside)
+    };
+    let concerns = |context: &str| {
+        let other = namespace(context);
+        other == space || (alone.is_none() && isolated(other).is_none())
+    };
+    let stored = || {
+        payload.blocks.iter().filter(|Stored { block, .. }| {
+            block.profile == profile && (concerns(&block.context) || below(&block.path))
+        })
+    };
+    payload.scopes.iter().any(|record| {
+        let whole = match alone {
+            None => record.scope.paths().is_empty(),
+            Some(directory) => record.scope.holds(&format!("{directory}/")),
+        };
+        let elsewhere = |gap: &Gap| match (&gap.context, &gap.path) {
+            (Some(context), path) => {
+                !concerns(context) && !path.as_ref().is_some_and(|path| below(path))
+            }
+            (None, Some(path)) => alone.is_some() && !below(path),
+            (None, None) => false,
+        };
+        let coverage = &record.coverage;
+        let bound = &payload.bindings[record.binding.as_str()].contexts;
+        whole
+            && record.profiles.iter().any(|known| known == profile)
+            && record.gaps.iter().all(elsewhere)
+            // Where they lie is not recorded.
+            && coverage.unsupported == 0
+            && (coverage.contexts.iter())
+                .filter(|known| concerns(&known.context))
+                .all(|known| {
+                    known.analyzed == known.files && known.achieved == Some(known.requested)
+                })
+            && stored().all(|known| {
+                let block = &known.block;
+                let now = current.binding(known).contexts.get(&block.context);
+                block.depth == Some(record.depth)
+                    && block.facts.gaps.is_empty()
+                    && now == bound.get(&block.context)
+            })
+    })
 }
 
 /// The blocks a receiver of `base` needs to hold `next`: new and changed ones.

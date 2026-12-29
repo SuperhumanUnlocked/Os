@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::contexts::namespace;
 use super::contract::{
     Assurance, Binding, Block, Coverage, Depth, Gap, GapCode, Key, Recovery, SCHEMA_VERSION, Scope,
     Stop, digest_of,
@@ -306,16 +307,18 @@ pub fn node_key(path: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Current {
     pub payload: Payload,
-    consumers: BTreeMap<String, BTreeSet<String>>,
+    /// (namespace, path) → the files with a link to it. A link never leaves
+    /// its namespace, so neither does its reverse.
+    consumers: BTreeMap<(String, String), BTreeSet<String>>,
 }
 
 impl Current {
     pub(super) fn of(payload: Payload) -> Self {
-        let mut consumers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut consumers: BTreeMap<_, BTreeSet<String>> = BTreeMap::new();
         for Stored { block, .. } in &payload.blocks {
             for edge in &block.facts.edges {
                 consumers
-                    .entry(edge.target_path.clone())
+                    .entry((namespace(&block.context).into(), edge.target_path.clone()))
                     .or_default()
                     .insert(block.path.clone());
             }
@@ -324,17 +327,17 @@ impl Current {
     }
 
     /// The files with a link to a target in `path`, derived from the forward
-    /// links.
-    pub fn consumers(&self, path: &str) -> impl Iterator<Item = &str> {
+    /// links of every context that shares `context`'s files.
+    pub fn consumers(&self, context: &str, path: &str) -> impl Iterator<Item = &str> {
         self.consumers
-            .get(path)
+            .get(&(namespace(context).into(), path.into()))
             .into_iter()
             .flatten()
             .map(String::as_str)
     }
 
-    /// The files `path` links to.
-    pub fn providers(&self, path: &str) -> BTreeSet<&str> {
+    /// The files `path` links to in `context`.
+    pub fn providers(&self, context: &str, path: &str) -> BTreeSet<&str> {
         let first = self
             .payload
             .blocks
@@ -342,6 +345,7 @@ impl Current {
         self.payload.blocks[first..]
             .iter()
             .take_while(|stored| stored.block.path == path)
+            .filter(|stored| stored.block.context == context)
             .flat_map(|stored| &stored.block.facts.edges)
             .map(|edge| edge.target_path.as_str())
             .collect()

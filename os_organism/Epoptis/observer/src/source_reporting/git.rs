@@ -10,7 +10,6 @@
 use std::path::Path;
 use std::time::Duration;
 
-use super::classify::HEADER_BYTES;
 use super::contract::{GapCode, Oid, Target};
 use super::evidence::blob_id;
 use super::process::{self, Bounds, Broken};
@@ -32,6 +31,11 @@ impl Limits {
         bytes: 8 << 20,
     };
 }
+
+/// The most a line of `cat-file --batch` adds to a blob, and the most blobs
+/// one process is asked for.
+const BATCH_LINE: u64 = 80;
+const BATCH_BLOBS: usize = 4096;
 
 /// A gap without its target.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,7 +99,7 @@ impl<'a> Git<'a> {
     }
 
     /// Run Git to its end; its exit code and stdout.
-    fn run(&self, arguments: &str) -> Result<(u32, Vec<u8>), Fault> {
+    fn run(&self, arguments: &str, input: &[u8]) -> Result<(u32, Vec<u8>), Fault> {
         #[cfg(test)]
         self.calls.borrow_mut().push(arguments.to_string());
         // An installation without Git (Production) has nothing to ask.
@@ -105,6 +109,7 @@ impl<'a> Git<'a> {
         execute(
             &format!("\"{git_exe}\" {arguments}"),
             &self.context.repo_root,
+            input,
             self.context.limits,
         )
         .map_err(Fault::whole)
@@ -112,7 +117,7 @@ impl<'a> Git<'a> {
 
     /// Run Git; stdout of exit 0, `refused` for any other exit.
     fn output(&self, arguments: &str, refused: GapCode) -> Result<Vec<u8>, Fault> {
-        match self.run(arguments)? {
+        match self.run(arguments, &[])? {
             (0, stdout) => Ok(stdout),
             _ => Err(Fault::whole(refused)),
         }
@@ -235,13 +240,54 @@ impl<'a> Git<'a> {
         parse_tree(&output).ok_or(Fault::whole(GapCode::ReadFailed))
     }
 
-    /// The first [`HEADER_BYTES`] of the file `entry`.
-    pub fn header(&self, entry: &Entry) -> Result<Vec<u8>, Fault> {
-        let mut bytes = self
-            .read_blob(&entry.oid, entry.size)
-            .map_err(|code| Fault::at(code, &entry.path))?;
-        bytes.truncate(HEADER_BYTES);
-        Ok(bytes)
+    /// The first blobs of `wanted` (id and length), as many as one process may
+    /// give within the byte limit and at least one, each checked like
+    /// [`Git::read_blob`]; or which of them was not read, and why.
+    pub fn read_blobs(&self, wanted: &[(Oid, u64)]) -> Result<Vec<Vec<u8>>, (usize, GapCode)> {
+        let mut room = self.context.limits.bytes;
+        let fits = |(_, size): &&(Oid, u64)| {
+            let left = room.checked_sub(size.saturating_add(BATCH_LINE));
+            room = left.unwrap_or(room);
+            left.is_some()
+        };
+        let count = wanted.iter().take(BATCH_BLOBS).take_while(fits).count();
+        if count <= 1 {
+            let (oid, size) = &wanted[0];
+            return match self.read_blob(oid, *size) {
+                Ok(bytes) => Ok(vec![bytes]),
+                Err(code) => Err((0, code)),
+            };
+        }
+        let wanted = &wanted[..count];
+        let names: String = wanted
+            .iter()
+            .map(|(oid, _)| format!("{}\n", oid.as_str()))
+            .collect();
+        let output = match self.run("cat-file --batch --buffer", names.as_bytes()) {
+            Ok((0, output)) => output,
+            Ok(_) => return Err((0, GapCode::ReadFailed)),
+            Err(fault) => return Err((0, fault.code)),
+        };
+        let mut rest = output.as_slice();
+        let mut blobs = Vec::with_capacity(count);
+        for (at, (oid, size)) in wanted.iter().enumerate() {
+            let line = format!("{} blob {size}\n", oid.as_str());
+            let blob = rest
+                .strip_prefix(line.as_bytes())
+                .and_then(|rest| rest.split_at_checked(*size as usize))
+                .and_then(|(blob, rest)| Some((blob, rest.strip_prefix(b"\n")?)))
+                .filter(|(blob, _)| blob_id(blob).as_ref() == Some(oid));
+            let Some((blob, after)) = blob else {
+                return Err((at, GapCode::ReadFailed));
+            };
+            blobs.push(blob.to_vec());
+            rest = after;
+        }
+        if rest.is_empty() {
+            Ok(blobs)
+        } else {
+            Err((count - 1, GapCode::ReadFailed))
+        }
     }
 
     /// The whole blob `oid` as committed (no conversion): of the type, the
@@ -323,17 +369,22 @@ fn environment() -> Vec<(String, String)> {
     out
 }
 
-/// Run `line` to its exit and the end of both streams; its exit code and
+/// Run `line` with `input` to its exit and the end of both streams; its exit code and
 /// stdout. `LIMIT` for a stream over its bytes or a passed deadline,
 /// `READ_FAILED` for everything else that keeps the output from being whole.
 /// On either, the process tree is ended before this returns.
-pub(super) fn execute(line: &str, cwd: &Path, limits: Limits) -> Result<(u32, Vec<u8>), GapCode> {
+pub(super) fn execute(
+    line: &str,
+    cwd: &Path,
+    input: &[u8],
+    limits: Limits,
+) -> Result<(u32, Vec<u8>), GapCode> {
     let bounds = Bounds {
         deadline: limits.deadline,
         stdout: limits.bytes,
         stderr: limits.bytes,
     };
-    match process::run(line, cwd, &environment(), bounds, None).outcome {
+    match process::run(line, cwd, &environment(), input, bounds, None).outcome {
         Ok(done) => Ok((done.code, done.stdout)),
         Err(Broken::Deadline | Broken::Overflow) => Err(GapCode::Limit),
         Err(Broken::Failed | Broken::Cancelled) => Err(GapCode::ReadFailed),

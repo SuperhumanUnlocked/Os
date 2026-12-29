@@ -131,6 +131,19 @@ impl Job {
         stdout: &File,
         stderr: &File,
     ) -> io::Result<Self> {
+        let nothing = File::open("NUL")?;
+        Self::spawn_reading(command_line, cwd, environment, &nothing, stdout, stderr)
+    }
+
+    /// [`Job::spawn`] with `stdin` instead of NUL.
+    pub fn spawn_reading(
+        command_line: &str,
+        cwd: &Path,
+        environment: &[(String, String)],
+        stdin: &File,
+        stdout: &File,
+        stderr: &File,
+    ) -> io::Result<Self> {
         // SAFETY: null attributes and name create an unnamed job.
         let job = unsafe { CreateJobObjectW(null(), null()) };
         if job.is_null() {
@@ -160,7 +173,6 @@ impl Job {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        let stdin = File::open("NUL")?;
         let handles: [HANDLE; 3] = [
             stdin.as_raw_handle(),
             stdout.as_raw_handle(),

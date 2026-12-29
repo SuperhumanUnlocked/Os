@@ -19,6 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::contexts::{Context, Rule};
 use super::contract::{
     AdapterRun, Content, DEFAULT_PROFILE, Depth, Facts, Gap, GapCode, Relation, Stop, Tool,
     digest_of,
@@ -34,7 +35,7 @@ use crate::state::lock::InstanceLock;
 
 /// The one package id approved for each capability.
 const APPROVED: [(Label, &str); 1] = [(Label::Python, "python")];
-const PROTOCOL_VERSION: u32 = 1;
+const PROTOCOL_VERSION: u32 = 2;
 const PACKAGE_VERSION: u32 = 1;
 const RECEIPT_VERSION: u32 = 1;
 const PACKAGE_FILE: &str = "adapter.json";
@@ -50,7 +51,7 @@ const MAX_FILE: u64 = 64 << 20;
 pub(super) struct Limits {
     /// One adapter run. The whole Python inventory of a lane takes about 4 s.
     pub adapter: Duration,
-    /// The whole operation. One Git process per blob dominates it.
+    /// The whole operation.
     pub guard: Duration,
 }
 
@@ -323,7 +324,7 @@ struct Job<'a> {
     request_id: &'a str,
     /// Opaque to the adapter; its answer repeats it.
     candidate: &'a Digest,
-    context: &'static str,
+    contexts: Vec<Lookup<'a>>,
     profile: &'static str,
     depth: Depth,
     /// The only directory the adapter may read.
@@ -333,15 +334,28 @@ struct Job<'a> {
     entries: Vec<Entry<'a>>,
 }
 
+/// Where the names of a context's files are looked up: among the entries of
+/// its namespace, from its roots, by its rule.
+#[derive(Serialize)]
+struct Lookup<'a> {
+    name: &'a str,
+    namespace: &'a str,
+    roots: &'a [String],
+    rule: Rule,
+}
+
 #[derive(Serialize)]
 struct Entry<'a> {
     path: &'a str,
     mode: &'a str,
     content: &'a Content,
-    offset: usize,
-    size: usize,
-    /// Asked about; every other file is only there to be found.
-    target: bool,
+    /// The namespace a lookup can find it in, if any.
+    namespace: Option<&'a str>,
+    /// Asked about, in this context; every other file is only there to be
+    /// found.
+    context: Option<&'a str>,
+    /// Where its bytes are; none when its name is all that can matter.
+    at: Option<(usize, usize)>,
 }
 
 #[derive(Deserialize)]
@@ -446,6 +460,7 @@ impl External {
             &line,
             &scratch.dir,
             &environment,
+            &[],
             bounds,
             Some(watch.cancelled),
         );
@@ -512,7 +527,7 @@ impl External {
         }) in answer.results
         {
             let given = batch.sources.get(path.as_str());
-            if given.and_then(|bytes| sha256(bytes)) != Some(read) {
+            if given.and_then(|given| sha256(given.bytes.as_ref()?)) != Some(read) {
                 return Err(format!("{path}: it read other bytes"));
             }
             if claims.insert(path.clone(), facts).is_some() {
@@ -533,24 +548,34 @@ fn prepare(dir: &Path, batch: &Batch) -> io::Result<(PathBuf, u64)> {
     let job = dir.join("job.json");
     let mut content = Vec::new();
     let mut entries = Vec::with_capacity(batch.sources.len());
-    for (path, bytes) in &batch.sources {
+    let mut contexts: BTreeMap<&str, &Context> = BTreeMap::new();
+    for (path, given) in &batch.sources {
         let file = &batch.files[*path];
+        let context = batch.targets.get(path).copied();
+        contexts.extend(context.map(|context| (context.name.as_str(), context)));
         entries.push(Entry {
             path,
             mode: &file.mode,
             content: &file.content,
-            offset: content.len(),
-            size: bytes.len(),
-            target: batch.targets.contains(path),
+            namespace: given.namespace,
+            context: context.map(|context| context.name.as_str()),
+            at: (given.bytes.as_ref()).map(|bytes| (content.len(), bytes.len())),
         });
-        content.extend_from_slice(bytes);
+        content.extend_from_slice(given.bytes.as_deref().unwrap_or_default());
     }
     std::fs::write(&sources, &content)?;
     let document = Job {
         protocol_version: PROTOCOL_VERSION,
         request_id: batch.request_id,
         candidate: &batch.candidate,
-        context: batch.context.as_str(),
+        contexts: (contexts.values())
+            .map(|context| Lookup {
+                name: &context.name,
+                namespace: context.namespace(),
+                roots: &context.roots,
+                rule: context.rule,
+            })
+            .collect(),
         profile: DEFAULT_PROFILE,
         depth: batch.depth,
         roots: [dir],

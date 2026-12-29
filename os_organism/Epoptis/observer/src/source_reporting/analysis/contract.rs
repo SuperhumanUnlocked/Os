@@ -19,7 +19,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// The version of what this Guard derives by itself: contexts, roles, file
 /// nodes, refresh rule. A change of any needs a new one; it enters every
 /// context hash.
-pub const ANALYSIS_VERSION: u32 = 1;
+pub const ANALYSIS_VERSION: u32 = 2;
 /// The one profile this version derives.
 pub const DEFAULT_PROFILE: &str = "default";
 const MAX_ID: usize = 64;

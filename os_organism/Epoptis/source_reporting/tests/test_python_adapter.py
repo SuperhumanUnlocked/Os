@@ -1,4 +1,4 @@
-"""Which file an import names, by the Python language adapter (BL-207 AP-3a).
+"""Which file an import names, by the Python language adapter (BL-207 AP-3).
 
 The adapter (``language_adapters/python/adapter.py``) states a link or says why
 it cannot. A link to the wrong file would be read as a fact about the
@@ -52,7 +52,7 @@ def adapter():
 def observed(adapter, path: str, text: str | bytes) -> dict:
     content = text if isinstance(text, bytes) else text.encode()
     sources = {name: known.encode() for name, known in TREE.items()} | {path: content}
-    return vars(adapter.observe(path, adapter.Context(sources)))
+    return vars(adapter.observe(path, content, adapter.Context(sources)))
 
 
 @pytest.mark.parametrize("path,text,links,gaps", [
@@ -109,3 +109,44 @@ def test_an_unreadable_file_is_one_gap_and_no_link(adapter, content):
 
     assert facts["edges"] == []
     assert [(gap["code"], gap["path"]) for gap in facts["gaps"]] == [("PARSE_FAILED", "a.py")]
+
+
+# A coding case: the public command looks in `tests` first and in the
+# workspace second, the hidden program in the workspace alone.
+CASE = {
+    "case/repository/solution.py": None,
+    "case/repository/helper.py": None,
+    "case/repository/tests/checks.py": None,
+    "case/repository/tests/helper.py": None,
+    "case/repository/space/one.py": None,
+}
+WORKSPACE = "case/repository"
+PUBLIC, HIDDEN = (f"{WORKSPACE}/tests", WORKSPACE), (WORKSPACE,)
+
+
+@pytest.mark.parametrize("path,roots,text,links,gaps", [
+    pytest.param(f"{WORKSPACE}/tests/checks.py", PUBLIC, "import solution, helper",
+                 [f"{WORKSPACE}/solution.py", f"{WORKSPACE}/tests/helper.py"], [], id="the-first-root-counts"),
+    pytest.param("case/hidden/program.py", HIDDEN, "from solution import add\nimport helper",
+                 [f"{WORKSPACE}/solution.py", f"{WORKSPACE}/helper.py"], [], id="the-program-sees-the-workspace"),
+    pytest.param("case/hidden/program.py", HIDDEN, "from space import one\nimport space.one",
+                 [f"{WORKSPACE}/space/one.py"] * 2, [], id="a-directory-without-a-marker"),
+    pytest.param(f"{WORKSPACE}/tests/checks.py", PUBLIC, "import helper.solution", [], [NOWHERE],
+                 id="a-module-hides-what-lies-behind-it"),
+    pytest.param("case/hidden/program.py", HIDDEN, "import checks\nfrom . import solution", [], [NOWHERE] * 2,
+                 id="neither-beside-the-program-nor-in-another-root"),
+])
+def test_a_launched_context_looks_in_the_roots_of_its_command_in_order(adapter, path, roots, text, links, gaps):
+    facts = vars(adapter.observe(path, text.encode(), adapter.Context(CASE, roots, launch=True)))
+
+    assert sorted(edge["target_path"] for edge in facts["edges"]) == sorted(links)
+    assert [gap["detail"] for gap in facts["gaps"]] == gaps
+
+
+def test_a_nested_project_looks_below_its_own_root(adapter):
+    tree = {"fix/pkg/__init__.py": b"", "fix/pkg/core.py": None, "fix/tests/checks.py": None}
+
+    facts = vars(adapter.observe("fix/tests/checks.py", b"import pkg.core\nimport twice\n", adapter.Context(tree, ["fix"])))
+
+    assert [edge["target_path"] for edge in facts["edges"]] == ["fix/pkg/core.py"]
+    assert [gap["detail"] for gap in facts["gaps"]] == [NOWHERE]

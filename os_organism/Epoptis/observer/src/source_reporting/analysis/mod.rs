@@ -8,17 +8,18 @@
 //! ([`adapter`]). A language without a usable one is a stated gap: the result
 //! then holds its files with their identities, never a claim about links.
 //!
-//! **Refresh.** A context is one language of the candidate. Its hash covers
-//! every source of that language, the files that steer lookup, and the
-//! versions of rules and adapter. While it, the assurance and the depth match,
-//! facts are reused and nothing starts; otherwise the requested files of the
-//! context are analyzed again as a whole.
+//! **Refresh.** [`contexts`] derives which files look names up together, and
+//! what their links can depend on: the hash of a context. [`refresh`] keeps
+//! the facts of a file that is the same in a context that is the same, and
+//! one adapter run per language answers for all others.
 
 pub mod contract;
 
 mod adapter;
 mod compare;
+mod contexts;
 mod reader;
+mod refresh;
 mod release;
 pub mod store;
 
@@ -31,13 +32,13 @@ use std::time::Instant;
 
 use self::adapter::{Home, Limits, Watch, millis};
 use self::compare::Reference;
+use self::contexts::{Context, Contexts, decides};
 use self::contract::{
-    ANALYSIS_VERSION, AdapterRun, AnalysisRequest, AnalysisResult, Assurance, Binding, Block,
-    ContextCoverage, Coverage, DEFAULT_PROFILE, Delivery, Depth, Facts, Gap, GapCode, Node,
-    NodeKind, Operation, Relation, Role, Settings, Source, Span, Status, Stop, Tool, digest_of,
-    within,
+    ANALYSIS_VERSION, AdapterRun, AnalysisRequest, AnalysisResult, Binding, Block, ContextCoverage,
+    Coverage, DEFAULT_PROFILE, Delivery, Depth, Facts, Gap, GapCode, Node, NodeKind, Operation,
+    Relation, Role, Settings, Source, Span, Status, Stop, Tool, digest_of, within,
 };
-use self::reader::{File, Reader, SourceSnapshot, analyzable, is_lookup};
+use self::reader::{File, Reader, SourceSnapshot, analyzable};
 use self::release::Release;
 use self::store::{Analyzed, Current, Installation, Loaded, Payload, Rejection, Writer, node_key};
 use super::classify::{Class, Label};
@@ -194,17 +195,25 @@ struct Observation {
     run: Option<AdapterRun>,
 }
 
-/// What one adapter run may see.
+/// A file as one adapter run gets it.
+struct Given<'a> {
+    /// None when nothing but its name can matter.
+    bytes: Option<Vec<u8>>,
+    /// Where a lookup can find it.
+    namespace: Option<&'a str>,
+}
+
+/// What one adapter run may see: files of one language.
 struct Batch<'a> {
     request_id: &'a str,
     /// The candidate, opaque to an adapter.
     candidate: Digest,
-    context: Label,
     depth: Depth,
     files: &'a BTreeMap<String, File>,
-    /// Every source of the context with its bytes, targets and support alike.
-    sources: BTreeMap<&'a str, Vec<u8>>,
-    targets: BTreeSet<&'a str>,
+    /// Every target, and every file one of them can find.
+    sources: BTreeMap<&'a str, Given<'a>>,
+    /// Each with the one context its names are looked up in.
+    targets: BTreeMap<&'a str, &'a Context>,
     watch: &'a Watch,
 }
 
@@ -422,14 +431,14 @@ impl Operator<'_> {
         loaded: &Loaded,
     ) -> Result<(), Stop> {
         let request = self.request;
-        let binding = self.binding(snapshot);
-        let blocks: Vec<Block> = self
-            .sources(snapshot)
-            .into_values()
-            .flatten()
-            .map(|path| bare(snapshot, path))
+        let contexts = Contexts::derive(snapshot)?;
+        let binding = self.binding(snapshot, &contexts);
+        let mut blocks: Vec<Block> = (self.requested(snapshot, &contexts).into_iter())
+            .flat_map(|(_, bare)| bare)
             .collect();
+        blocks.sort_by_cached_key(Block::key);
         let mut gaps = snapshot.gaps.clone();
+        gaps.extend(contexts.gaps(&request.scope));
         gaps.extend(self.unsupported(snapshot).1);
         match loaded {
             Loaded::Absent => gaps.push(Gap::new(GapCode::ReferenceMissing, "nothing analyzed")),
@@ -469,7 +478,7 @@ impl Operator<'_> {
         Ok(())
     }
 
-    /// The facts of the requested scope, reused where nothing they depend on
+    /// The facts of the requested scope, kept where nothing they depend on
     /// changed.
     fn analyze(
         &self,
@@ -478,87 +487,126 @@ impl Operator<'_> {
         current: Option<&Current>,
     ) -> Result<Outcome, Stop> {
         let request = self.request;
-        let binding = self.binding(snapshot);
+        let contexts = Contexts::derive(snapshot)?;
+        let binding = self.binding(snapshot, &contexts);
         let mut gaps = snapshot.gaps.clone();
+        gaps.extend(contexts.gaps(&request.scope));
         let (unsupported, notes) = self.unsupported(snapshot);
         gaps.extend(notes);
         gaps.extend(self.empty_paths(snapshot, |_| false));
         let reference =
             current.map(|current| Reference::new(current, &request.scope, &request.profiles));
 
+        let mut requested: BTreeMap<Label, Vec<(&Context, Vec<Block>)>> = BTreeMap::new();
+        for (context, bare) in self.requested(snapshot, &contexts) {
+            let same = requested.entry(context.language).or_default();
+            same.push((context, bare));
+        }
         let mut blocks = Vec::new();
-        let mut contexts = Vec::new();
-        for (language, paths) in self.sources(snapshot) {
+        let mut covered = Vec::new();
+        for (language, requested) in requested {
             self.watch.alive()?;
-            let context = language.as_str();
-            let bare: Vec<Block> = paths.iter().map(|path| bare(snapshot, path)).collect();
-            let mut coverage = ContextCoverage {
-                context: context.into(),
-                profile: DEFAULT_PROFILE.into(),
-                achieved: None,
-                analyzed: 0,
-                files: paths.len() as u64,
-                relations: Vec::new(),
-                requested: request.depth,
-            };
-            let Some(adapter) = self.adapter(language) else {
-                let why = match self.refused.get(&language) {
-                    Some(why) => format!("the adapter is not usable: {why}"),
-                    None => "no adapter is bound".into(),
-                };
-                gaps.push(Gap::new(GapCode::AdapterMissing, why).of(context));
-                blocks.extend(bare);
-                contexts.push(coverage);
-                continue;
-            };
-            let depth = request.depth.min(adapter.depth());
-            if depth < request.depth {
-                gaps.push(
-                    Gap::new(
-                        GapCode::UnsupportedDepth,
-                        format!("the adapter answers up to {depth:?}"),
-                    )
-                    .of(context),
-                );
-            }
-            let reused = reference
-                .as_ref()
-                .zip(current)
-                .and_then(|(known, current)| reusable(known, current, &binding, &bare, depth));
-            let found = match reused {
-                Some(found) => {
-                    result.metrics.reused_blocks += found.len() as u64;
-                    Ok(found)
-                }
+            let of = language.as_str();
+            let adapter = self.adapter(language);
+            let depth = adapter.map(|adapter| request.depth.min(adapter.depth()));
+            match depth {
                 None => {
-                    let reading = Instant::now();
-                    let batch = self.batch(snapshot, &binding, language, depth, &paths)?;
-                    result.metrics.batch_ms += millis(reading);
-                    result.metrics.adapter_starts += 1;
-                    let seen = adapter.observe(&batch);
-                    result.metrics.adapters.extend(seen.run);
-                    self.watch.alive()?;
-                    seen.claims.and_then(|claims| {
-                        validated(snapshot, adapter, &batch, bare.clone(), claims)
-                    })
+                    let why = match self.refused.get(&language) {
+                        Some(why) => format!("the adapter is not usable: {why}"),
+                        None => "no adapter is bound".into(),
+                    };
+                    gaps.push(Gap::new(GapCode::AdapterMissing, why).of(of));
                 }
-            };
-            match found {
-                Ok(found) => {
-                    coverage.achieved = Some(depth);
-                    coverage.analyzed = found.len() as u64;
-                    coverage.relations = adapter.relations();
-                    blocks.extend(found);
+                Some(depth) if depth < request.depth => {
+                    let why = format!("the adapter answers up to {depth:?}");
+                    gaps.push(Gap::new(GapCode::UnsupportedDepth, why).of(of));
                 }
-                Err(why) => {
+                Some(_) => {}
+            }
+
+            // What still holds, and what one run answers for all contexts.
+            let mut kept: BTreeMap<&str, Vec<Block>> = BTreeMap::new();
+            let mut open: Vec<(&Context, Vec<Block>)> = Vec::new();
+            for (context, bare) in requested {
+                covered.push(ContextCoverage {
+                    context: context.name.clone(),
+                    profile: DEFAULT_PROFILE.into(),
+                    achieved: None,
+                    analyzed: 0,
+                    files: bare.len() as u64,
+                    relations: Vec::new(),
+                    requested: request.depth,
+                });
+                let Some(depth) = depth.filter(|_| context.broken.is_none()) else {
+                    blocks.extend(bare);
+                    continue;
+                };
+                let plan = refresh::plan(reference.as_ref().zip(current), &binding, bare, depth);
+                result.metrics.reused_blocks += plan.kept.len() as u64;
+                kept.insert(&context.name, plan.kept);
+                if !plan.open.is_empty() {
+                    open.push((context, plan.open));
+                }
+            }
+            if let Some((adapter, depth)) = adapter.zip(depth)
+                && !open.is_empty()
+            {
+                let reading = Instant::now();
+                let deep = adapter.depth() > Depth::L1;
+                let batch = self.batch(snapshot, &binding, &contexts, (depth, deep), &open)?;
+                result.metrics.batch_ms += millis(reading);
+                result.metrics.adapter_starts += 1;
+                let seen = adapter.observe(&batch);
+                result.metrics.adapters.extend(seen.run);
+                self.watch.alive()?;
+                let failed = |why: String, context: &str| {
                     let mut gap = Gap::new(GapCode::AdapterFailed, why).of(context);
                     gap.analyzer = Some(adapter.tool().id);
-                    gaps.push(gap);
-                    blocks.extend(bare);
+                    gap
+                };
+                let claims = seen.claims.and_then(|claims| {
+                    let mut paths = claims.keys();
+                    match paths.find(|path| !batch.targets.contains_key(path.as_str())) {
+                        Some(path) => Err(format!("{path}: an answer for a file not asked for")),
+                        None => Ok(claims),
+                    }
+                });
+                match claims {
+                    Ok(mut claims) => {
+                        // A claim that does not hold costs its own context.
+                        for (context, bare) in open {
+                            let visible = contexts.visible(context.namespace());
+                            let checked =
+                                validated(visible, adapter, &batch, bare.clone(), &mut claims);
+                            match checked {
+                                Ok(found) => {
+                                    kept.entry(&context.name).or_default().extend(found);
+                                }
+                                Err(why) => {
+                                    gaps.push(failed(why, &context.name));
+                                    blocks.extend(bare);
+                                }
+                            }
+                        }
+                    }
+                    Err(why) => {
+                        gaps.push(failed(why, of));
+                        blocks.extend(open.into_iter().flat_map(|(_, bare)| bare));
+                    }
                 }
             }
-            contexts.push(coverage);
+            for coverage in &mut covered {
+                if let Some(found) = kept.remove(coverage.context.as_str())
+                    && !found.is_empty()
+                {
+                    coverage.achieved = depth;
+                    coverage.analyzed = found.len() as u64;
+                    coverage.relations = adapter.map(|a| a.relations()).unwrap_or_default();
+                    blocks.extend(found);
+                }
+            }
         }
+        covered.sort_by(|a, b| a.context.cmp(&b.context));
         blocks.sort_by_cached_key(Block::key);
         result.metrics.refreshed_blocks = blocks.len() as u64 - result.metrics.reused_blocks;
 
@@ -577,7 +625,7 @@ impl Operator<'_> {
             depth: request.depth,
             binding: digest_of(&binding),
             coverage: Coverage {
-                contexts,
+                contexts: covered,
                 excluded,
                 unsupported,
             },
@@ -652,30 +700,49 @@ impl Operator<'_> {
             .find(|known| known.answers(&request.scope, &request.profiles, request.depth))
     }
 
-    /// Every source of `language` with its bound bytes, for one run.
+    /// The files of `open` and what they can find, for one run. `deep`: the
+    /// adapter's answers can depend on any body.
     fn batch<'s>(
         &'s self,
         snapshot: &'s SourceSnapshot,
         binding: &Binding,
-        language: Label,
-        depth: Depth,
-        targets: &[&'s str],
+        contexts: &'s Contexts,
+        (depth, deep): (Depth, bool),
+        open: &[(&'s Context, Vec<Block>)],
     ) -> Result<Batch<'s>, Stop> {
-        let mut sources = BTreeMap::new();
-        for (path, file) in &snapshot.files {
-            if file.language() == Some(language) {
-                self.watch.alive()?;
-                sources.insert(path.as_str(), snapshot.bytes(path)?);
+        let mut sources: BTreeMap<&str, Given> = BTreeMap::new();
+        let mut targets: BTreeMap<&str, &Context> = BTreeMap::new();
+        let mut wanted: BTreeSet<&str> = BTreeSet::new();
+        for (context, blocks) in open {
+            for path in contexts.visible(context.namespace()) {
+                let namespace = Some(context.namespace());
+                let bytes = None;
+                sources.insert(path, Given { bytes, namespace });
+                if decides(context.language, deep, path) {
+                    wanted.insert(path);
+                }
             }
+            for block in blocks {
+                let path = context.members.get(&block.path).expect("one of its files");
+                targets.insert(path, context);
+                wanted.insert(path);
+            }
+        }
+        for (path, bytes) in snapshot.read_all(wanted, &|| self.watch.alive())? {
+            let (path, _) = snapshot.files.get_key_value(&path).expect("just read");
+            let given = sources.entry(path).or_insert(Given {
+                bytes: None,
+                namespace: None,
+            });
+            given.bytes = Some(bytes);
         }
         Ok(Batch {
             request_id: &self.request.request_id,
             candidate: digest_of(&binding.candidate),
-            context: language,
             depth,
             files: &snapshot.files,
             sources,
-            targets: targets.iter().copied().collect(),
+            targets,
             watch: self.watch,
         })
     }
@@ -687,26 +754,26 @@ impl Operator<'_> {
             .find(|adapter| adapter.tool().language == language)
     }
 
-    /// The analyzable files of the scope by language, if the one profile this
+    /// The bare blocks of the scope by context, if the one profile this
     /// version has is asked for.
-    fn sources<'s>(&self, snapshot: &'s SourceSnapshot) -> BTreeMap<Label, Vec<&'s str>> {
-        let mut sources: BTreeMap<Label, Vec<&str>> = BTreeMap::new();
-        if !self
-            .request
-            .profiles
-            .iter()
-            .any(|name| name == DEFAULT_PROFILE)
-        {
-            return sources;
+    fn requested<'s>(
+        &self,
+        snapshot: &SourceSnapshot,
+        contexts: &'s Contexts,
+    ) -> Vec<(&'s Context, Vec<Block>)> {
+        let profiles = &self.request.profiles;
+        if !profiles.iter().any(|name| name == DEFAULT_PROFILE) {
+            return Vec::new();
         }
-        for (path, file) in &snapshot.files {
-            if let Some(language) = file.language()
-                && self.request.scope.holds(path)
-            {
-                sources.entry(language).or_default().push(path);
-            }
-        }
-        sources
+        let bare = |context: &'s Context| {
+            let members = context.members.iter();
+            let wanted = members.filter(|path| self.request.scope.holds(path));
+            let blocks: Vec<Block> = wanted.map(|path| bare(snapshot, context, path)).collect();
+            (context, blocks)
+        };
+        (contexts.all().map(bare))
+            .filter(|(_, blocks)| !blocks.is_empty())
+            .collect()
     }
 
     /// How many files of the scope no version analyzes, and the gaps for them
@@ -746,33 +813,25 @@ impl Operator<'_> {
     }
 
     /// The candidate with the hash of every context it has sources for.
-    fn binding(&self, snapshot: &SourceSnapshot) -> Binding {
+    fn binding(&self, snapshot: &SourceSnapshot, contexts: &Contexts) -> Binding {
         let mut tools: Vec<Tool> = self.adapters.iter().map(|adapter| adapter.tool()).collect();
         tools.sort_unstable();
-        let languages: BTreeSet<Label> = snapshot
-            .files
-            .values()
-            .filter_map(|file| file.language())
-            .collect();
-        let contexts = languages
-            .into_iter()
-            .map(|language| {
-                let inputs: Vec<_> = snapshot
-                    .files
-                    .iter()
-                    .filter(|(path, file)| file.language() == Some(language) || is_lookup(path))
-                    .map(|(path, file)| (path, &file.mode, &file.content, file.domain))
-                    .collect();
+        let contexts = contexts
+            .all()
+            .map(|context| {
+                let language = context.language;
                 let tool = tools.iter().find(|tool| tool.language == language);
+                let deep = (self.adapter(language)).is_none_or(|known| known.depth() > Depth::L1);
                 let hash: Digest = digest_of(&(
                     (ANALYSIS_VERSION, RULES_VERSION),
                     Repository::Os,
                     language,
                     DEFAULT_PROFILE,
+                    &context.name,
                     tool,
-                    inputs,
+                    contexts::inputs(contexts, context, &snapshot.files, deep),
                 ));
-                (language.as_str().to_string(), hash)
+                (context.name.clone(), hash)
             })
             .collect();
         Binding {
@@ -794,12 +853,11 @@ fn sorted(mut gaps: Vec<Gap>) -> Vec<Gap> {
 }
 
 /// The block of a file nothing but its identity is known of.
-fn bare(snapshot: &SourceSnapshot, path: &str) -> Block {
+fn bare(snapshot: &SourceSnapshot, context: &Context, path: &str) -> Block {
     let file = &snapshot.files[path];
-    let language = file.label.expect("only sources of a language have blocks");
     Block {
         path: path.into(),
-        context: language.as_str().into(),
+        context: context.name.clone(),
         profile: DEFAULT_PROFILE.into(),
         content: file.content.clone(),
         depth: None,
@@ -813,7 +871,7 @@ fn bare(snapshot: &SourceSnapshot, path: &str) -> Block {
             }],
             ..Facts::default()
         },
-        language,
+        language: context.language,
         mode: file.mode.clone(),
         role: role(path),
     }
@@ -835,48 +893,17 @@ fn role(path: &str) -> Role {
     }
 }
 
-/// The stored blocks for `wanted`, when every one still holds: same file, same
-/// context, a depth asked for, and a source as good as the request's.
-fn reusable(
-    known: &Reference,
-    current: &Current,
-    binding: &Binding,
-    wanted: &[Block],
-    depth: Depth,
-) -> Option<Vec<Block>> {
-    wanted
-        .iter()
-        .map(|block| {
-            let stored = known.block(&block.key())?;
-            let old = &stored.block;
-            let same = (&old.content, &old.mode, old.domain, old.role)
-                == (&block.content, &block.mode, block.domain, block.role);
-            let context = &block.context;
-            let bound = current.binding(stored);
-            let holds = same
-                && old.depth == Some(depth)
-                && bound.contexts.get(context) == binding.contexts.get(context)
-                && (current.assurance(stored) == Assurance::Stable
-                    || binding.candidate.assurance == Assurance::Provisional);
-            holds.then(|| old.clone())
-        })
-        .collect()
-}
-
-/// The claims of `adapter` as facts of `blocks`, or why none of them counts.
+/// The claims of `adapter` as facts of `blocks`, the open ones of one context
+/// that can see `visible`, or why none of them counts.
 fn validated(
-    snapshot: &SourceSnapshot,
+    visible: &BTreeSet<String>,
     adapter: &dyn Adapter,
     batch: &Batch,
     mut blocks: Vec<Block>,
-    mut claims: BTreeMap<String, Facts>,
+    claims: &mut BTreeMap<String, Facts>,
 ) -> Result<Vec<Block>, String> {
     let tool = adapter.tool();
     let relations = adapter.relations();
-    let asked = |path: &&String| !batch.targets.contains(path.as_str());
-    if let Some(path) = claims.keys().find(asked) {
-        return Err(format!("{path}: an answer for a file not asked for"));
-    }
     for block in &mut blocks {
         let path = block.path.clone();
         let refuse = |why: &str| Err(format!("{path}: {why}"));
@@ -887,18 +914,19 @@ fn validated(
             if !relations.contains(&edge.relation) {
                 return refuse("a relation the adapter does not declare");
             }
-            if !snapshot.files.contains_key(&edge.target_path) {
-                return refuse("a target outside the candidate");
+            if !visible.contains(&edge.target_path) {
+                return refuse("a target its context cannot see");
             }
         }
         let own = |analyzer: &str, version: &str| analyzer == tool.id && version == tool.version;
         if !(claimed.evidence.iter()).all(|e| own(&e.analyzer, &e.analyzer_version)) {
             return refuse("evidence of another analyzer");
         }
-        let lines = 1 + batch.sources[path.as_str()]
-            .iter()
-            .filter(|byte| **byte == b'\n')
-            .count();
+        let bytes = batch.sources[path.as_str()].bytes.as_deref();
+        let lines = 1
+            + (bytes.unwrap_or_default().iter())
+                .filter(|byte| **byte == b'\n')
+                .count();
         let placed = |span: &Span| {
             let (start, end) = (
                 (span.start_line, span.start_column),

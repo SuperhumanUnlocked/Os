@@ -24,6 +24,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use super::contexts::steers;
 use super::contract::{
     Area, Assurance, Candidate, Content, Gap, GapCode, Owned, Scope, Source, SourceKind, Stop,
     digest_of,
@@ -536,6 +537,42 @@ impl SourceSnapshot<'_> {
         Ok(bytes)
     }
 
+    /// The exact bytes of `paths`, committed ones in few Git processes.
+    /// `alive` is asked before each.
+    pub fn read_all<'p>(
+        &self,
+        paths: impl IntoIterator<Item = &'p str>,
+        alive: &dyn Fn() -> Result<(), Stop>,
+    ) -> Result<BTreeMap<String, Vec<u8>>, Stop> {
+        let mut found = BTreeMap::new();
+        let mut wanted = Vec::new();
+        for path in paths {
+            let file = &self.files[path];
+            match &file.content {
+                Content::Blob(oid) if !self.in_place() => {
+                    wanted.push((path, (oid.clone(), file.size)));
+                }
+                _ => {
+                    alive()?;
+                    found.insert(path.to_string(), self.bytes(path)?);
+                }
+            }
+        }
+        let (paths, blobs): (Vec<&str>, Vec<(Oid, u64)>) = wanted.into_iter().unzip();
+        let mut done = 0;
+        while done < blobs.len() {
+            alive()?;
+            let read = (self.reader.git.read_blobs(&blobs[done..]))
+                .map_err(|(at, code)| inventory_gap(code.as_str(), Some(paths[done + at])))?;
+            for bytes in read {
+                self.read.set(self.read.get() + bytes.len() as u64);
+                found.insert(paths[done].to_string(), bytes);
+                done += 1;
+            }
+        }
+        Ok(found)
+    }
+
     /// Whether the file at `path` has the content `known`. Different kinds of
     /// identity are compared by the bytes.
     pub fn same_content(&self, path: &str, known: &Content) -> Result<bool, Stop> {
@@ -556,7 +593,7 @@ impl SourceSnapshot<'_> {
         let bound = self
             .files
             .iter()
-            .filter(|(path, file)| file.language().is_some() || is_lookup(path));
+            .filter(|(path, file)| file.language().is_some() || is_lookup(path) || steers(path));
         for (path, _) in bound {
             self.bytes(path)?;
         }

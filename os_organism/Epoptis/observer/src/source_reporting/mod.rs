@@ -347,11 +347,26 @@ impl SourceGuard {
         if !over.is_empty() {
             return Err(over);
         }
-        for entry in &mut unresolved {
+        let mut open: BTreeMap<&Oid, &Entry> = BTreeMap::new();
+        for entry in &unresolved {
             if !headers.contains_key(&entry.oid) {
-                let header = git.header(entry).map_err(|fault| vec![fault])?;
-                headers.insert(entry.oid.clone(), header);
+                open.entry(&entry.oid).or_insert(entry);
             }
+        }
+        let open: Vec<&Entry> = open.into_values().collect();
+        let wanted: Vec<(Oid, u64)> = open.iter().map(|e| (e.oid.clone(), e.size)).collect();
+        let mut done = 0;
+        while done < wanted.len() {
+            let blobs = git
+                .read_blobs(&wanted[done..])
+                .map_err(|(at, code)| vec![Fault::at(code, &open[done + at].path)])?;
+            for (mut header, (oid, _)) in blobs.into_iter().zip(&wanted[done..]) {
+                header.truncate(classify::HEADER_BYTES);
+                headers.insert(oid.clone(), header);
+                done += 1;
+            }
+        }
+        for entry in &mut unresolved {
             entry.header = headers.get(&entry.oid).cloned();
         }
         Ok(())

@@ -2,8 +2,8 @@
 
 **Component:** `os_organism.Epoptis.observer`
 **Purpose:** Maintain durable dependency and database observations for one configured Os instance. Publish evidence without granting permission or changing the observed systems.
-**Fact Sheet Version:** v2.5.0
-**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`; Dependency collector: BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`); Source inventory: BL-207 AP-2b (base `c682fca3b0b3e3a704b4bcda714a94cc4a50185b`); Source analysis: BL-207 AP-3a (base `520e7f28510039f956ab846f68134968b08427f9`)
+**Fact Sheet Version:** v2.6.0
+**Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`; Dependency collector: BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`); Source inventory: BL-207 AP-2b (base `c682fca3b0b3e3a704b4bcda714a94cc4a50185b`); Source analysis: BL-207 AP-3b (base `9b8099d76a1250315911f7321bdf7419f2ccfd3b`)
 **Last Updated:** 2026-12-29
 **Maintainer:** PM2 (BL-205 review stream)
 **Status:** Production-Ready
@@ -19,7 +19,7 @@ Collector contracts in `os_organism/Epoptis/dependency_reporting/FACT_SHEET.md` 
 
 ## Files
 
-Start with `src/main.rs` (verbs, 500 ms foreground step, 200 ms stop check), `src/runner.rs` (instance, scheduling and control), `src/state/{mod,model,batch,freshness,lock}.rs` (Store and closed types). `src/source_reporting/` is the source inventory, `src/source_reporting/analysis/` the source analysis (`contract`, `reader`, `release`, `adapter`, `store`, `compare`; the Guard in `mod.rs`), `src/source_reporting/process.rs` the bounded child run that Git and the adapters share. The adapter packages are in `../language_adapters/`. UTC timestamps use millisecond precision (`src/timestamp.rs`).
+Start with `src/main.rs` (verbs, 500 ms foreground step, 200 ms stop check), `src/runner.rs` (instance, scheduling and control), `src/state/{mod,model,batch,freshness,lock}.rs` (Store and closed types). `src/source_reporting/` is the source inventory, `src/source_reporting/analysis/` the source analysis (`contract`, `reader`, `release`, `contexts`, `refresh`, `adapter`, `store`, `compare`; the Guard in `mod.rs`), `src/source_reporting/process.rs` the bounded child run that Git and the adapters share. The adapter packages are in `../language_adapters/`. UTC timestamps use millisecond precision (`src/timestamp.rs`).
 
 Tests in module `tests.rs` files, `tests/cli.rs` and `tests/adapters.rs` exercise real files, ports, pipes and the built binary. The source inventory and analysis tests build temporary repositories with the `git.exe` on the runner's `PATH`. The adapter tests (`analysis/tests/external.rs`, `tests/adapters.rs`, shared `tests/support/lane.rs`) also need `pwsh` and this lane's root `.venv`: they stage a copy of the package with the lane command in a temporary lane, and one builds, seals and switches a temporary release with the owner's functions. `../source_reporting/tests/test_python_adapter.py` tests what the Python adapter resolves. Wire fixtures in `src/collector/fixtures/` and `src/relay/fixtures/`. Cross-check database-result.json with `database_reporting/tests/test_result.py`. The vectors in `../source_reporting/fixtures/` (release line, domains) are shared: `src/source_reporting/tests/captures.rs` reads them, `source_reporting/tests/test_source_inputs.py` holds the Python owners to them. A changed vector needs both.
 
@@ -282,46 +282,6 @@ Merge by role. Read success replaces, failed read keeps earlier evidence histori
 
 **Trusted binding (options).** `--machine-config` is absolute and lies in a directory `machine-config`; its parent is the machine directory. `--installation` is the one this process works for, and the request's `environment` must be it. A lane needs `--repo-root` and `--git-exe` as for `source-inventory`; production takes neither and starts no Git. `--manifest` is the owner's evidence for a worktree, staged or release source. Each at most once. None can come from the request.
 
-**Request** (≤ 8 MiB, closed, a repeated key refused): `{"schema_version":1,"repository":"Os","scope":"committed","targets":[…]}` with unique `lane_1`, `lane_2`, `production`, `origin/master`; or `Os-DevInfra`, `selected` or `run`, `["export"]`.
-
-| Target | Pinned once from the main worktree |
-|---|---|
-| `lane_1` | `HEAD`, when the configured root is that worktree |
-| `lane_2` | The `HEAD` of the one linked worktree registered at the configured root (not bare, not prunable) |
-| `origin/master` | The local remote-tracking ref as recorded, only when requested |
-| `production` | The commit its release capture proves, read from the Product's Git |
-| `export` | The revision and the file list of its export capture. Nothing is read from Git except that `--repo-root` is a main worktree |
-
-**Captures.** The caller runs the owner's tool, writes one UTF-8 JSON file (≤ 8 MiB, closed, a repeated key refused at every level) and keeps it: the same file gives the same answer later. The Guard starts no owner tool and touches no path a capture names. Paths are absolute and compared by spelling, case and separators aside. Common fields: `v` 1, `target`, `observed_at` (`YYYY-MM-DDTHH:MM:SS.mmmZ`), `call` `{exit, stdout}` with the owner's own output.
-
-| | `production` | `export` |
-|---|---|---|
-| Owner call | `current\.venv\Scripts\python.exe -B -m os_organism.persistence release-identity` in `current`, with `OS_ORGANISM_INSTANCE_DIR` = the production instance. Without it the owner answers `production=False` | `python -I -B <export>\os_devinfra\revisions.py resolve --repo-root <main>` of the verified export, `--require-run` for scope `run` |
-| Own fields | `current`; `before`, `after`: where it led around the call | `repo_root`, `executing_export`, `require_run`; `marker`: the export's `.gepetto-export.json`, unchanged around the call; `headers`: path → the first 128 bytes (all of a shorter file) as an array of integers, for exactly the nonempty files that no name or suffix rule decides |
-| Accepted | Exit 0; the one line `release \| OK \| tag=… \| commit=… \| rehearsal=False \| root=… \| production=True` with at most one line end; `current` = the configured root; `before` = `after` = the reported root | Exit 0; `repo_root` = `--repo-root`; `require_run` only and always for scope `run`; `executing_export` = `export` = `<main>\.git\gepetto-devinfra\<revision>`; marker revision and identity = the binding's; no binaries |
-
-**Snapshot.** One line of compact JSON with sorted keys and a final LF, the same bytes for the same input: `bindings` per target, `inventories` per commit (one listing for targets that share it), `gaps`. A binding's `ref` is the Git name or the SHA-256 of the capture's bytes; a captured one also has `observed_at`, and `tag` (production) or `export_identity` (export). Export rows are all in domain `DevInfra`. Staged, unstaged and untracked changes are not seen.
-
-| Gap | Effect |
-|---|---|
-| `ROOT_INVALID` | Machine file unusable or ambiguous (every environment), one root missing, relative or colliding, a root that is not the worktree it must be, or `--repo-root` no main worktree (every target). Target withheld |
-| `REF_UNAVAILABLE`, `COMMIT_UNAVAILABLE`, `READ_FAILED`, `LIMIT` | Target withheld; targets on another commit stay. `READ_FAILED` includes a missing object, a path that is no UTF-8, and an unreadable or unhashable capture; `LIMIT` a capture above 8 MiB; `COMMIT_UNAVAILABLE` a released commit the Product's Git does not have |
-| `CAPTURE_MISSING` | No capture given, or its file does not exist. Target withheld |
-| `CAPTURE_INVALID` | Not the closed form, a value or path against its rule, missing or extra headers, or no proof of an active release (development checkout, inactive release, rehearsal, switched pointer). Target withheld |
-| `EXPORT_INVALID` | A well-formed export capture with a failed resolution or facts that do not agree. Target withheld |
-| `LAYOUT` | Not exactly one of `os_organism/__init__.py` and `Gepetto/__init__.py`: rows stay, all `Unassigned` |
-| `UNSUPPORTED_ENTRY` | A symbolic link or submodule: its row stays as unknown, not followed |
-
-**Classification.** Empty files except `__init__.py` are excluded, then exact name, suffix (inner one of `*.template`), shebang within 128 bytes for names without a suffix. Anything else is unknown. A rule change needs a new `RULES_VERSION`.
-
-**Git.** One contained process at a time (`collector/job.rs`) with a fixed environment: no ambient `GIT_*`, no system or user configuration, no replace objects, optional locks or fetch. 60 s for exit and both streams together, 8 MiB per stream; beyond → tree ended, `LIMIT`.
-
-## Source analysis
-
-`source_reporting::analysis::run` answers which source of one bound candidate depends on which provider, and what is not known about it (BL-207 AP-3). **This build binds no language adapter:** every language in scope is an `ADAPTER_MISSING` gap and `ANALYZE` answers `PARTIAL` with files and identities, never with links. Refresh, validation, store and delivery are complete and tested with observations injected in unit tests; no production path accepts injected facts.
-
-**Trusted binding (options).** `--repo-root`, `--git-exe` as for `source-inventory`. `--machine-config` is absolute and lies in a directory `machine-config`; its parent is the machine directory. `--installation` is the one this process works for, and the request's `environment` must be it. `--manifest` is the owner's evidence for a worktree or staged source. Each once; only `--manifest` may be missing. None can come from the request.
-
 **Request** (≤ 8 MiB, closed, a repeated key refused): `schema_version` 1, `request_id`, `repository` `Os`, `environment` `lane_1`, `lane_2` or `production`, `source`, `operation`, `scope` (`{"kind":"all"}` or `{"kind":"paths","paths":[…]}`, a directory ends in `/`), `depth` `L1`–`L4`, `profiles` (only `default` exists; another is a gap), optional `base_id`, `delivery`, `publish`.
 
 | `source.kind` | Fields | Bytes and assurance |
@@ -342,7 +302,22 @@ Merge by role. Read success replaces, failed read keeps earlier evidence histori
 | `ANALYZE` | Not for `staged`. `publish` true by default: takes the writer lock, refreshes, publishes, answers `DELTA` on the scope's last result (`base_id`, when given, must be it) or `FULL`. |
 | `ANALYZE`, `publish` false | `FULL` only, without `base_id`. No lock; the store is neither created, repaired nor changed. The only `ANALYZE` of a `staged` source, and it must be stated: `true`, `null` or no `publish` is refused, exit 2, before any source is read. |
 
-**Refresh.** One context per language: its hash covers every source of the language in the candidate, the lookup files (`Cargo.toml`, `package.json`, `pyproject.toml`, `pytest.ini`, `tsconfig.json`), adapter and rule versions. Equal hash, depth and sufficient assurance → facts reused, nothing started; else the scope's files of that context are analyzed again together. Provisional facts never answer for a stable source. An empty source file, excluded by the inventory, counts here: it can be imported.
+**Contexts** (`contexts.rs`, `contexts/cases.rs`). A resolution context is the set of files whose names are looked up in one way: `<namespace>[#<view>]`. Links stay inside a namespace; what a context cannot resolve is its own gap, and no other namespace, basename or Product file is tried. Derived from the candidate's own metadata, statically:
+
+| Evidence | Context | Lookup roots |
+|---|---|---|
+| Python, no nearer `pyproject.toml` than the repository's | `Python` | Repository root, and the first directory above the file that is no package; two hits are a gap |
+| Nearest `pyproject.toml` in a directory that packages (`__init__.py`) lead to from the root | `Python#<directory>`, the repository's namespace | The same |
+| Nearest `pyproject.toml` in any other directory | `Python:<directory>`, a namespace of its own | That directory, and the first above the file that is no package |
+| Case that `coding/pool.json` names and `cases/<id>/case.json` describes | `Python:<case>#public`, `#hidden`, one namespace per case: `fixture.files` | Public: the start directory of `unittest discover`, then `fixture.root`. Hidden program: `fixture.root`, by its own `sys.path` line. In this order, the first hit counts |
+| `Cargo.toml`, `package.json` | `Rust#<directory>`, `JavaScript#<directory>` | Membership only: nothing shows such a project to be apart |
+| PowerShell | `PowerShell` | |
+
+A coding case must hold together as `sandbox/contract.py` demands (schema, keys, id, image, sorted plain paths, listed files present), and `items.py`, `contract.py`, `driver.py` and `compose.yaml` must still have the statements the rule was read from (`OWNERS`). Otherwise `MANIFEST_INVALID` per view: its files stay listed without facts, in both views when the manifest itself does not hold. A source no manifest lists is `UNLISTED_INPUT` and in no context. **When an owner's launch statement changes, `OWNERS` and the rule must follow**; until then every case is a gap. Not bound: `repository/` and `repository_maintenance/` cases (their hidden programs keep unresolved sites) and hidden material of kind `tests`.
+
+**Refresh** (`refresh.rs`). The context hash covers rule and adapter versions, language, profile, rule and roots, members, the names visible in the namespace, the metadata used, and the bytes that decide lookups: for an adapter up to `L1` the `__init__.py` files, for a deeper one or none every visible source. A file keeps its facts when its path, mode, content, domain and role, the context hash and the depth are the same and the assurance suffices (provisional facts never answer for a stable source). So a changed body has only its file analyzed again; a changed member, provider name, marker, setting, rule or adapter its whole context, unchanged users included. One adapter run per language and request answers for all open files. An empty source file, excluded by the inventory, counts here: it can be imported.
+
+**Changes.** `consumers` are the prior users of a path in its namespace, also of one that was removed or moved. `consumers_complete` holds per namespace, and only when one analysis covered all of it at full depth, without a gap, an unanalyzed language that could reach it or a file of an unsupported language anywhere, and every stored fact still rests on the same context hash; never for an added path. A deleted import is `CHANGED` with aspect `FACTS`; a file nobody answered for is `INVALIDATED` and has no depth. A claim that does not hold costs its context, a failed run its language; facts that were kept stay.
 
 **Structure store.** `<machine directory>\epoptis-observer\<lane key>\structure\current.json`, lane key as in *Lane command*; production `<StateRoot>\epoptis\structure\current.json`. Never inside a configured root and never through a link. Not the *State directory*: other lock, no effect on `run`, schedules or state files. One line of compact JSON `{payload, schema_version, sha256}` (≤ 256 MiB), valid only in the exact spelling this build writes. Current facts only, no history; consumers are derived on load. One writer per installation (named mutex of the directory); readers take no lock. Written to `.current.json.<pid>.<nanos>.tmp`, validated, bindings checked again, then replaced atomically, and only when something differs. The next writer removes the leftover of a killed one and names it in `metrics.recovery`.
 
@@ -353,15 +328,15 @@ Merge by role. Read success replaces, failed read keeps earlier evidence histori
 | of another installation | `REFERENCE_FOREIGN` | `FAILED`, left as it is |
 | held by another writer | answers from the committed document | `FAILED`, `BUSY`, at once |
 
-**Adapter launch.** One approved package per language, compiled in: Python → `python`. A lane's lies in `<machine directory>\epoptis-observer\<lane key>\adapters\<id>\`, a release's in its tree under `os_organism\Epoptis\observer\adapters\<id>\`. `adapter.json` (closed) names `id`, `version`, `protocol_version` 1, `languages`, `analysis_levels`, `relations`, `executable`; `adapter.receipt.json` binds it to this installation's root (and a release's commit) and to the SHA-256 of its files and of the interpreter. Wrong protocol, a receipt of another installation, a changed file, a link, or a second package that claims the language → `ADAPTER_MISSING` with the reason, zero starts, no fallback to a peer. Package identity, without machine paths, is part of the context hash: another adapter means new facts, and equal ones agree across installations.
+**Adapter launch.** One approved package per language, compiled in: Python → `python`. A lane's lies in `<machine directory>\epoptis-observer\<lane key>\adapters\<id>\`, a release's in its tree under `os_organism\Epoptis\observer\adapters\<id>\`. `adapter.json` (closed) names `id`, `version`, `protocol_version` 2, `languages`, `analysis_levels`, `relations`, `executable`; `adapter.receipt.json` binds it to this installation's root (and a release's commit) and to the SHA-256 of its files and of the interpreter. Wrong protocol, a receipt of another installation, a changed file, a link, or a second package that claims the language → `ADAPTER_MISSING` with the reason, zero starts, no fallback to a peer. Package identity, without machine paths, is part of the context hash: another adapter means new facts, and equal ones agree across installations.
 
-- **Start.** `<root>\.venv\Scripts\python.exe -I -S -B -X utf8 -W ignore <adapter.py> <job.json>` in a kill-on-close Job Object, stdin NUL, environment only `SystemRoot`, `TEMP`, `TMP`. One start per context and request, two processes (the venv's launcher starts the base interpreter); none on reuse, `COMPARE` or `BUSY`.
-- **Job.** `job.json` and one file with the bound bytes of every source of the language, in `<…>\scratch\run-<pid>-<nanos>` beside the store, removed after the run; the next run removes what a killed one left.
+- **Start.** `<root>\.venv\Scripts\python.exe -I -S -B -X utf8 -W ignore <adapter.py> <job.json>` in a kill-on-close Job Object, stdin NUL, environment only `SystemRoot`, `TEMP`, `TMP`. One start per language and request, two processes (the venv's launcher starts the base interpreter); none on reuse, `COMPARE` or `BUSY`.
+- **Job** (protocol 2). `job.json`: `contexts` (`name`, `namespace`, `rule` `PROJECT` or `LAUNCH`, `roots`) and `entries` (`path`, `mode`, `content`; `namespace` a lookup finds it in; `context` that asks about it, or null; `at`, offset and size in the second file, null where only the name can matter). Both in `<…>\scratch\run-<pid>-<nanos>` beside the store, removed after the run; the next run removes what a killed one left.
 - **Answer.** One JSON document on stdout (≤ 256 MiB): it must name the job, its candidate, the adapter and per target the SHA-256 it read. stderr (≤ 1 MiB) is for people and ends up in `metrics.adapters[].diagnostics`. The package is verified again after the run. Anything else is `ADAPTER_FAILED` for the language, and other languages keep their facts.
 - **Deadlines.** 120 s per adapter run (`ADAPTER_FAILED`), 900 s for the whole operation (`LIMIT`, `FAILED`); the whole process tree ends with either and with a cancellation (`CANCELLED`).
 - **`metrics.adapters[]`**: `prepare_ms`, `wall_ms`, `result_ms` (Guard), `read_ms`, `analysis_ms` (stated by the adapter), `cpu_ms`, `peak_memory_bytes`, `processes` (whole Job), `input_bytes`, `output_bytes`. `metrics.batch_ms` is the time to read the bytes.
 
-**Limits.** An edit undone between the two checks of a worktree, or a new file in a directory without a listed source, is not seen; the candidate's `limitation` says so and its facts stay provisional. A source beside listed ones that the manifest lacks is `UNLISTED_INPUT`. A persistent edit, a moved target or `HEAD` and a changed manifest are `CANDIDATE_DRIFT`: `FAILED`, nothing published. A file above 8 MiB is `LIMIT`. Every blob is one Git process: about 16 ms each, 80 % of the time of a first Python analysis of a lane (2026-12-29: 916 files, 13.0 MB, 18.5 s; adapter 3.4 s, 3.3 s CPU, 86 MB peak). The adapter is contained against leftovers and mistakes, not against malice: it runs with the user's rights, and the Job does not limit files, network or memory.
+**Limits.** An edit undone between the two checks of a worktree, or a new file in a directory without a listed source, is not seen; the candidate's `limitation` says so and its facts stay provisional. A source beside listed ones that the manifest lacks is `UNLISTED_INPUT`. A persistent edit, a moved target or `HEAD` and a changed manifest are `CANDIDATE_DRIFT`: `FAILED`, nothing published. A file above 8 MiB is `LIMIT`. Blobs come from `git cat-file --batch`, ids on its stdin: up to 4096 and 8 MiB of output per process, each blob checked by id, type and length; one too large to share a process is read alone. A first Python analysis of a lane (2026-12-29: 1,039 sources, 13.1 MB) takes about 3.9 s, 0.2 s of it reading and 3.2 s the adapter; one process per blob took 40.6 s. The adapter is contained against leftovers and mistakes, not against malice: it runs with the user's rights, and the Job does not limit files, network or memory.
 
 ### Python adapter
 
@@ -370,7 +345,7 @@ Merge by role. Read success replaces, failed read keeps earlier evidence histori
 | Import | Answer |
 |---|---|
 | relative | From the file's package: link, `EXACT`. Leaving the repository → gap |
-| absolute | At the repository root and at the first directory above the file without `__init__.py`; exactly one file → link, `INFERRED` (`sys.path` is not known) |
+| absolute | At the roots of its context and, unless a command fixes them, at the first directory above the file without `__init__.py`; exactly one file, or the first of a known order, → link, `INFERRED` (`sys.path` is not known) |
 | `from package import name` | The package, and `name` as submodule where only that can be meant. The package's file mentions `name`, `*` or `__getattr__` → gap with the candidates |
 | `from package import *` | The package, and a gap: it can load submodules |
 | more than one file, a name the standard library has too | Gap with the candidates |

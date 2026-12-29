@@ -418,11 +418,12 @@ fn a_process_over_its_limits_is_ended_with_its_tree() {
     let done = execute(
         &format!("{cmd}\"echo out& echo err>&2& exit 3\""),
         dir.path(),
+        &[],
         limits,
     );
     assert_eq!(done, Ok((3, b"out\r\n".to_vec())));
     assert_eq!(
-        execute(r#""C:\no such\git.exe" x"#, dir.path(), limits),
+        execute(r#""C:\no such\git.exe" x"#, dir.path(), &[], limits),
         Err(GapCode::ReadFailed)
     );
 
@@ -442,7 +443,7 @@ fn a_process_over_its_limits_is_ended_with_its_tree() {
             ..limits
         };
         let started = Instant::now();
-        let done = execute(&format!("{cmd}{command}"), dir.path(), limits);
+        let done = execute(&format!("{cmd}{command}"), dir.path(), &[], limits);
         let took = started.elapsed();
         assert_eq!(done, Err(GapCode::Limit), "{name}");
         assert!(took < Duration::from_secs(25), "{name}: {took:?}");

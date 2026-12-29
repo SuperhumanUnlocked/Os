@@ -145,7 +145,7 @@ impl Adapter for Scripts {
     fn observe(&self, batch: &Batch) -> Observation {
         let answer = |path: &&str| (path.to_string(), Facts::default());
         Observation {
-            claims: Ok(batch.targets.iter().map(answer).collect()),
+            claims: Ok(batch.targets.keys().map(answer).collect()),
             run: None,
         }
     }
@@ -330,4 +330,83 @@ fn a_source_changed_under_the_adapter_and_a_held_store() {
     );
     assert_eq!(busy.metrics.adapter_starts, 0);
     assert!(staged.lab.stored() == before);
+}
+
+/// Evidence cases C09, C23 and C24 with the real adapter: two coding cases
+/// and the Product, each with a `solution`, answered by one run; then one
+/// changed body, and a rival in the start directory of one case.
+#[test]
+fn the_real_adapter_keeps_contexts_apart_and_answers_for_what_is_open() {
+    let staged = Staged::new();
+    let mut files = contexts_3b::two_cases();
+    files.insert("main.py".into(), "from solution import WRONG\n".into());
+    let commit = |files: &contexts_3b::Tree| {
+        let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&p[..], &t[..])).collect();
+        staged.lab.rig.commit(&files);
+    };
+    let links = |id: &str, name: &str, path: &str| -> Vec<String> {
+        let context = match id {
+            "" => "Python".to_string(),
+            _ => contexts_3b::view(id, name),
+        };
+        let providers = staged.lab.current("lane_1");
+        let providers = providers.providers(&context, path);
+        providers.into_iter().map(str::to_string).collect()
+    };
+    commit(&files);
+    let first = staged.ask(&staged.head());
+    assert_eq!(first.metrics.adapter_starts, 1);
+    // The lane's own tool lies in the tree too, in a language without one.
+    let open: Vec<_> = first
+        .gaps
+        .iter()
+        .map(|gap| gap.context.as_deref())
+        .collect();
+    assert_eq!(open, [Some("PowerShell")]);
+    let path = contexts_3b::in_case;
+    for id in ["add", "sum"] {
+        let solution = path(id, "repository/solution.py");
+        let checks = path(id, "repository/tests/checks.py");
+        assert_eq!(links(id, "public", &checks), [&solution[..]]);
+        assert_eq!(
+            links(id, "hidden", &path(id, "hidden/program.py")),
+            [&solution[..]]
+        );
+    }
+    assert_eq!(links("", "", "main.py"), ["solution.py"]);
+
+    files.insert(path("add", "repository/solution.py"), "NAME = 2\n".into());
+    commit(&files);
+    let edited = staged.ask(&staged.head());
+    // The script counts each time: nobody has facts of it to keep.
+    assert_eq!(edited.metrics.refreshed_blocks, 1 + 1);
+    assert_eq!(
+        edited.metrics.adapters[0].input_bytes, 9,
+        "nobody else's bytes"
+    );
+
+    let rival = path("sum", "repository/tests/solution.py");
+    let manifest = path("sum", "case.json");
+    let listed = files[&manifest].replace(
+        r#""tests/checks.py"]"#,
+        r#""tests/checks.py","tests/solution.py"]"#,
+    );
+    files.insert(manifest, listed);
+    files.insert(rival.clone(), String::new());
+    commit(&files);
+    let shadowed = staged.ask(&staged.head());
+    assert_eq!(
+        shadowed.metrics.refreshed_blocks,
+        4 + 1,
+        "both views of one case"
+    );
+    assert_eq!(
+        links("sum", "public", &path("sum", "repository/tests/checks.py")),
+        [rival]
+    );
+    let program = path("sum", "hidden/program.py");
+    assert_eq!(
+        links("sum", "hidden", &program),
+        [path("sum", "repository/solution.py")]
+    );
 }

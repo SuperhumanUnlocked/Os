@@ -1,4 +1,4 @@
-"""The Python language adapter of the source analysis (BL-207 AP-3a).
+"""The Python language adapter of the source analysis (BL-207 AP-3).
 
 One run answers one job file of the Observer's Guard: which file each `import`
 of the target files names. Every byte comes from the job; nothing is imported,
@@ -14,21 +14,25 @@ import json
 import re
 import sys
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 ID = "python"
-VERSION = "1"
-PROTOCOL_VERSION = 1
+VERSION = "2"
+PROTOCOL_VERSION = 2
 METHOD = "ast"
 MARKER = "__init__.py"
 
 
 @dataclass(frozen=True)
 class Context:
-    """The Python files of the candidate, targets and support alike."""
+    """What the names of one resolution context are looked up in: the Python
+    files it can see (of most only the name is known) and the lookup roots.
+    `launch`: they are those of a known command, in its order."""
 
-    sources: dict[str, bytes]
+    sources: Mapping[str, bytes | None]
+    roots: Sequence[str] = ("",)
+    launch: bool = False
 
     def found(self, root: str, parts: list[str]) -> list[str]:
         """The files `parts` can name below `root`; none below a plain module."""
@@ -41,12 +45,26 @@ class Context:
         return [path for path in (f"{base}/{MARKER}", f"{base}.py") if path in self.sources]
 
     def lookup_roots(self, path: str) -> list[str]:
-        """Where an absolute import of `path` can start: the repository root,
-        and the first directory above the file that is no package."""
+        """Where an absolute import of `path` can start: the context's roots
+        and, unless a command fixes them, the first directory above the file
+        that is no package."""
+        if self.launch:
+            return list(self.roots)
         directory = parent(path)
         while directory and f"{directory}/{MARKER}" in self.sources:
             directory = parent(directory)
-        return sorted({"", directory})
+        return sorted({*self.roots, directory})
+
+    def located(self, path: str, parts: list[str]) -> list[str]:
+        """The files an absolute `parts` in `path` can name. Where the order of
+        the roots is known, the first that has the outermost name decides; a
+        directory without a marker only when none has."""
+        found = [self.found(root, parts) for root in self.lookup_roots(path)]
+        if self.launch:
+            own = [self.found(root, parts[:1]) for root in self.roots]
+            decided = [inside for inside, outer in zip(found, own, strict=True) if outer]
+            return decided[0] if decided else next(filter(None, found), [])
+        return [name for names in found for name in names]
 
 
 @dataclass(frozen=True)
@@ -174,8 +192,7 @@ def imports(source: Source, facts: Facts) -> None:
 
 def absolute(source: Source, facts: Facts, site: Site, parts: list[str]) -> str | None:
     """Link an absolute module name if exactly one file can be meant."""
-    roots = source.context.lookup_roots(source.path)
-    found = [path for root in roots for path in source.context.found(root, parts)]
+    found = source.context.located(source.path, parts)
     if not found:
         facts.open_end(source, site, "no module of the candidate at the lookup roots")
     elif len(found) > 1:
@@ -193,24 +210,27 @@ def from_import(source: Source, facts: Facts, node: ast.ImportFrom, conditions: 
     context, relative = source.context, bool(node.level)
     site = Site(ast.unparse(node), span(node), conditions)
     parts = node.module.split(".") if node.module else []
-    roots = [parent(source.path)] if relative else context.lookup_roots(source.path)
+    base = parent(source.path)
     for _ in range(node.level - 1):
-        if not roots[0]:
+        if not base:
             facts.open_end(source, site, "the relative import leaves the repository")
             return
-        roots = [parent(roots[0])]
+        base = parent(base)
 
-    def submodules(roots: list[str], package: list[str]) -> Iterator[tuple[Site, str, list[str]]]:
+    def named_in(package: list[str]) -> list[str]:
+        return context.found(base, package) if relative else context.located(source.path, package)
+
+    def submodules(inside: Callable[[str], list[str]]) -> Iterator[tuple[Site, str, list[str]]]:
         for alias in node.names:
             if alias.name != "*":
                 expression = f"from {'.' * node.level}{node.module or ''} import {ast.unparse(alias)}"
                 named = Site(expression, span(alias), conditions)
-                yield named, alias.name, [p for root in roots for p in context.found(root, [*package, alias.name])]
+                yield named, alias.name, inside(alias.name)
 
     if parts:
-        found = [path for root in roots for path in context.found(root, parts)]
+        found = named_in(parts)
     else:
-        found = [path for path in [joined(roots[0], MARKER)] if path in context.sources]
+        found = [path for path in [joined(base, MARKER)] if path in context.sources]
     if len(found) > 1:
         facts.open_end(source, site, "more than one module of the candidate has this name", sorted(found))
     elif found and not relative and parts[0] in sys.stdlib_module_names:
@@ -222,15 +242,15 @@ def from_import(source: Source, facts: Facts, node: ast.ImportFrom, conditions: 
             return
         if any(alias.name == "*" for alias in node.names):
             facts.open_end(source, site, "`*` of a package can load submodules")
-        for named, name, inside in submodules([parent(provider)], []):
-            if len(inside) == 1 and not may_define(context.sources[provider], name):
+        for named, name, inside in submodules(lambda name: context.found(parent(provider), [name])):
+            if len(inside) == 1 and not may_define(context.sources[provider] or b"", name):
                 facts.link(source, inside[0], named, exact=relative)
             elif inside:
                 facts.open_end(source, named, "a submodule, or a name the package defines", sorted({provider, *inside}))
     else:
         # A directory without a marker is a namespace package: it has no file
         # of its own, and its names can only be submodules.
-        inside = list(submodules(roots, parts))
+        inside = list(submodules(lambda name: named_in([*parts, name])))
         known = relative or parts[0] not in sys.stdlib_module_names
         if known and len(inside) == len(node.names) and all(len(paths) == 1 for _, _, paths in inside):
             for named, _, paths in inside:
@@ -252,8 +272,7 @@ def may_define(marker: bytes, name: str) -> bool:
 EXTRACTORS: list[Callable[[Source, Facts], None]] = [imports]
 
 
-def observe(path: str, context: Context) -> Facts:
-    content = context.sources[path]
+def observe(path: str, content: bytes, context: Context) -> Facts:
     try:
         if content.count(b"\r") != content.count(b"\r\n"):
             raise ValueError("a lone carriage return: its lines are not the file's")
@@ -276,21 +295,30 @@ def answer(job_file: str) -> dict:
         raise SystemExit(f"protocol {job['protocol_version']} is not {PROTOCOL_VERSION}")
     with open(job["sources"], "rb") as stream:
         content = stream.read()
-    sources, targets = {}, []
+    spaces: dict[str, dict[str, bytes | None]] = {}
+    targets: list[tuple[str, bytes, str]] = []
     for entry in job["entries"]:
-        start = entry["offset"]
-        sources[entry["path"]] = content[start : start + entry["size"]]
-        if entry["target"]:
-            targets.append(entry["path"])
-    context = Context(sources)
+        own = None
+        if entry["at"] is not None:
+            start, size = entry["at"]
+            own = content[start : start + size]
+        if entry["namespace"] is not None:
+            spaces.setdefault(entry["namespace"], {})[entry["path"]] = own
+        if entry["context"] is not None:
+            assert own is not None, "a target has its bytes"
+            targets.append((entry["path"], own, entry["context"]))
+    contexts = {
+        given["name"]: Context(spaces.get(given["namespace"], {}), given["roots"], given["rule"] == "LAUNCH")
+        for given in job["contexts"]
+    }
     read = time.perf_counter()
     results = [
         {
             "path": path,
-            "sha256": "sha256:" + hashlib.sha256(sources[path]).hexdigest(),
-            "facts": {**vars(observe(path, context)), "nodes": []},
+            "sha256": "sha256:" + hashlib.sha256(own).hexdigest(),
+            "facts": {**vars(observe(path, own, contexts[name])), "nodes": []},
         }
-        for path in targets
+        for path, own, name in targets
     ]
     done = time.perf_counter()
     return {
