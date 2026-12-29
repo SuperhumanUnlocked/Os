@@ -180,3 +180,55 @@ after the lock is updated. Trap: changing several requirements and then running 
 re-resolved the duplicate `windows-sys` 0.52/0.61 edges of six crates (errno, quinn-udp,
 rustix, rustls-platform-verifier, tempfile, winapi-util) onto 0.52.0 with no version change,
 so diff the lock's dependency edges, not only its versions.
+
+## Native proof inputs (`tools/rust/Compare-NativeProofInputs.ps1`)
+
+Answers one question per Cargo project: are the inputs of its passed native proof the same at
+another candidate? It reports equivalence only. It never runs Cargo, never judges whether the proof
+passed, reads Git without taking a lock and writes nothing but the record file.
+
+| Result | Exit | Meaning |
+|---|---|---|
+| `UNCHANGED` | 0 | Every input path and every recorded identity is the same. |
+| `CHANGED` | 3 | At least one differs; each is printed as `PATH=` or `IDENTITY=`. |
+| `UNKNOWN` | 2 | The comparison is incomplete or cannot be trusted; `REASON=` says why. |
+
+Record prints `RESULT=RECORDED` (exit 0) or `RESULT=REFUSED` (exit 2, no file). Exit 1: PowerShell
+could not bind the parameters.
+
+**Record**, right after the proof, in the shell it ran in. `-Procedure` is the qualification script;
+its digest stands for the settings it makes itself. The file must be new and outside the repository.
+
+```powershell
+pwsh -NoProfile -File <LaneRoot>\tools\rust\Compare-NativeProofInputs.ps1 -Action Record -Project observer -Commit <proven commit> -Procedure <proof script> -RecordFile <file>
+```
+
+**Compare** with a clean commit that is checked out in the helper's own lane, or with the staged
+index (a merge before its commit). `-Staged` reads the index, never `HEAD`.
+
+```powershell
+pwsh -NoProfile -File <LaneRoot>\tools\rust\Compare-NativeProofInputs.ps1 -Action Compare -Project observer -RecordFile <file> -Candidate <commit>
+pwsh -NoProfile -File <LaneRoot>\tools\rust\Compare-NativeProofInputs.ps1 -Action Compare -Project observer -RecordFile <file> -Staged
+```
+
+**What is compared.** The input table at the top of the script owns the paths: the whole project
+tree, the files its tests and build read outside it, the pins, the provisioner, this helper, and the
+configuration Cargo, rustup, rustfmt, clippy and Git look up in the directories above. A change that
+gives a project a new input adds it there and raises `TABLE_VERSION`. Outside the tree the record
+holds digests or versions of the toolchain, the cargo tools, MSVC linker and SDK, the lane's Python
+(launcher, `pyvenv.cfg`, base), `pwsh`, `git`, `cmd`, `taskkill`, user configuration, the
+procedure, and names plus value digests of the environment that steers a build.
+
+`rust-adapter` and `javascript-adapter` are declared but have not landed: always `UNKNOWN`.
+
+**Limits**
+
+- A change of the helper or its table makes every earlier record `UNKNOWN`: qualify afresh.
+- The record describes the host when it is made. Made later, it cannot show what changed since the proof.
+- `UNKNOWN` also covers a checkout with unstaged, untracked, conflicted or (among the inputs) ignored
+  files other than the project's `target/`.
+- Not bound: Windows itself beyond the two programs, the Python standard library beyond the version
+  in `pyvenv.cfg`, MSVC beyond toolset version and `link.exe`, and the unpacked crate sources in
+  `CARGO_HOME` (`Cargo.lock` holds the checksums Cargo verified on download).
+- `PYTHONDONTWRITEBYTECODE` and `PYTHONIOENCODING` are ignored: they differ between a terminal and an
+  agent shell.
