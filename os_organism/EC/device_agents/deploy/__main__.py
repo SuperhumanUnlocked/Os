@@ -156,7 +156,8 @@ def _build_parser(parser_type=argparse.ArgumentParser) -> argparse.ArgumentParse
     subs = parser.add_subparsers(dest="command", required=True)
 
     window = subs.add_parser("window", allow_abbrev=False, help="PL-supervised internal_2 handover")
-    window.add_argument("action", choices=("status", "open", "drain", "recover", "close"))
+    window.add_argument("action", nargs="?", default="stage",
+                        choices=("status", "open", "stage", "activate", "drain", "recover", "close"))
     window.add_argument("--attempt", required=True, help="PL reservation ID (32 lowercase hex)")
     window.add_argument("--predecessor", help="Fresh status evidence digest")
     window.add_argument("--drained", action="store_true", help="PL confirms reservation and complete writer/dispatch drain")

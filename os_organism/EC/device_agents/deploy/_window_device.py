@@ -12,6 +12,9 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+if __package__:
+    from . import _development as development
+
 ROOT = Path("/opt/os_organism")
 AGENT = ROOT / "device-agent"
 DEV = Path("/opt/os_organism-dev/device-agent")
@@ -83,11 +86,42 @@ def installed(root, name):
     return doc, digest(manifest)
 
 
-def unit(name, account):
+_LAUNCH = ("InvocationID,ExecMainPID,ExecMainStartTimestampMonotonic,"
+           "ExecMainExitTimestampMonotonic,Result,ExecMainCode,ExecMainStatus")
+
+
+def launch(since, expected=None):
+    props = "ActiveState,SubState,MainPID," + _LAUNCH
+    data = dict(line.split("=", 1) for line in command(
+        CTL, "show", "--all", DEV_UNIT + ".service", "--property=" + props).splitlines())
+    identity = (int(data["ExecMainPID"]), data["InvocationID"], int(data["ExecMainStartTimestampMonotonic"]))
+    require(identity[0] > 0 and re.fullmatch("[a-f0-9]{32}", identity[1])
+            and since <= identity[2] <= time.monotonic_ns() // 1000
+            and (expected is None or expected == identity), "unknown Development invocation")
+    if data["ActiveState"] == "failed":
+        require(terminal(data, identity), "uncertain Development exit")
+        return identity, True
+    require(data["ActiveState"] == "active" and data["SubState"] == "running"
+            and int(data["MainPID"]) == identity[0], "unresolved Development start")
+    return identity, False
+
+
+def terminal(data, identity):
+    return (data["ActiveState"] == data["SubState"] == "failed" and data["MainPID"] == "0"
+            and data["Result"] == "exit-code" and data["ExecMainCode"] == "1"
+            and 0 < int(data["ExecMainStatus"]) <= 255
+            and (int(data["ExecMainPID"]), data["InvocationID"],
+                 int(data["ExecMainStartTimestampMonotonic"])) == identity
+            and identity[2] <= int(data["ExecMainExitTimestampMonotonic"]) <= time.monotonic_ns() // 1000)
+
+
+def unit(name, account, failed=None):
     dev = name == DEV_UNIT
     base = DEV if dev else AGENT
     props = ("LoadState,ActiveState,SubState,UnitFileState,Restart,MainPID,ControlPID,ControlGroup,"
              "NeedDaemonReload,User,Group,WorkingDirectory,ExecStart,FragmentPath,DropInPaths,InvocationID")
+    if failed:
+        props += "," + _LAUNCH
     data = dict(line.split("=", 1) for line in command(CTL, "show", "--all", name + ".service",
                                                       "--property=" + props).splitlines())
     require(data["LoadState"] == "loaded" and data["NeedDaemonReload"] == "no"
@@ -98,22 +132,33 @@ def unit(name, account):
             "unexpected service policy")
     bind = "127.0.0.1" if dev else "0.0.0.0"
     executable = str(base / "current/venv/bin/uvicorn")
-    match = re.search(r"argv\[\]=" + re.escape(executable + " app.main:app --host " + bind)
+    prefix = r"argv\[\]=/usr/bin/env -i [^;]+ " if dev else r"argv\[\]="
+    match = re.search(prefix + re.escape(executable + " app.main:app --host " + bind)
                       + r" --port ([0-9]+)(?: --loop [\w$]+)? ;", data["ExecStart"])
-    require(match and (dev or match[1] == "8000"), "unexpected service command")
+    require(match and match[1] == ("8001" if dev else "8000"), "unexpected service command")
     port = int(match[1])
     require(0 < port <= 65535, "service port")
     pid = int(data["MainPID"])
     group = Path("/sys/fs/cgroup/system.slice") / (name + ".service")
+    if failed:
+        require(dev and terminal(data, failed), "failed invocation changed")
+        try:
+            (Path("/proc") / str(failed[0])).stat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise Refusal("failed PID still present")
     if pid:
         proc = Path("/proc") / str(pid)
         args = (proc / "cmdline").read_bytes().decode().strip("\0").split("\0")
+        require((proc / "exe").resolve(strict=True) == (base / "current/venv/bin/python").resolve(strict=True),
+                "wrong service executable")
         require((data["ActiveState"], data["SubState"]) == ("active", "running")
                 and data["ControlGroup"] == "/system.slice/" + name + ".service"
                 and (proc / "cwd").resolve(strict=True) == (base / "current").resolve(strict=True)
                 and args[1:7] == [executable, "app.main:app", "--host", bind, "--port", str(port)]
                 and data["InvocationID"], "wrong service process")
-    else:
+    elif not failed:
         require((data["ActiveState"], data["SubState"]) == ("inactive", "dead"), "unit not down")
     try:
         members = (group / "cgroup.procs").read_text().split()
@@ -147,9 +192,10 @@ def check_workers(allowed):
                 "possible residual worker or transfer")
 
 
-def services(account):
+def services(account, failed=None):
     require(not command(CTL, "list-jobs", "--no-legend", "--no-pager"), "pending jobs")
-    prod, dev = unit(PROD_UNIT, account), unit(DEV_UNIT, account)
+    prod = unit(PROD_UNIT, account)
+    dev = unit(DEV_UNIT, account, failed) if failed else unit(DEV_UNIT, account)
     require(not (prod[0] and dev[0]), "simultaneous Agents")
     check_workers({os.getpid(), prod[0], dev[0]})
     listeners = command("/usr/bin/ss", "-Hlnpt").splitlines()
@@ -157,6 +203,7 @@ def services(account):
         rows = [line for line in listeners if line.split()[3].endswith(":" + str(port))]
         owner = next((u for u in (prod, dev) if u[0] and u[2][-1] == port), None)
         if owner:
+            require(rows or owner is prod, "Development listener pending")
             host = "0.0.0.0" if owner is prod else "127.0.0.1"
             require(len(rows) == 1 and rows[0].split()[3] == f"{host}:{port}"
                     and re.findall(r"pid=(\d+)", rows[0]) == [str(owner[0])], "wrong listener")
@@ -165,8 +212,8 @@ def services(account):
     return prod, dev
 
 
-def get(route):
-    conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=12)
+def get(route, *, development=False):
+    conn = http.client.HTTPConnection("127.0.0.1", 8001 if development else 8000, timeout=12)
     try:
         conn.request("GET", route)
         reply = conn.getresponse()
@@ -189,13 +236,15 @@ def summary(state):
                 live=len(state["live"]) if isinstance(state.get("live"), list) else None)
 
 
-def vacant(state):
+def vacant(state, *, development=False):
     operations = dict(productive=["heavy.start.bound", "heavy.stop.expected_instance"],
                       trial=["heavy.stop.expected_instance", "heavy.start.bound", "trial.describe"],
                       service=["ollama.start.exclusive", "ollama.stop", "ollama.status", "ollama.models"],
                       workload=["workload.observe"])
     empty = dict(state="EMPTY", session_id=None, bundle_id=None, profile_id=None,
                  profile_revision=None, expected_launch=None)
+    if development:
+        operations = {name: [] for name in operations}
     require(state.get("version") == 2 and state.get("operations") == operations, "runtime operations mismatch")
     require(state.get("trial") == empty, "Production slot not proven EMPTY")
     require(state.get("ollama") == "INACTIVE", "Ollama not proven inactive")
@@ -244,25 +293,23 @@ def installed_survey():
     return runtime_state().model_dump(mode="json")
 
 
-def observe(request):
+def observe(request, failed=None):
     facts = dict(state="UNKNOWN", inventory=summary({}), blockers=[])
     account = request["account"]
     before = ()
     try:
-        before = services(account)
+        before = services(account, failed)
         prod, dev = before
         facts.update(state="PRODUCTION" if prod[0] else "DEVELOPMENT" if dev[0] else "DOWN",
                      process=list((prod if prod[0] else dev)[:2]),
-                     boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip())
+                     boot=development.boot_id())
     except Refusal as exc:
         facts["blockers"].append(str(exc))
     except Exception:
         facts["blockers"].append("service evidence unavailable")
     stage = "Development evidence unavailable"
     try:
-        facts["development"] = "UNBOUND" if not before or dev[0] or not no_development() else "ABSENT"
-        if facts["development"] != "ABSENT":
-            facts["blockers"].append("F2 generation and F3 drain unverified")
+        facts["development"] = "UNBOUND"
         stage = "Production installation unavailable"
         original = installation(request, before)
         facts["original"] = original
@@ -273,10 +320,11 @@ def observe(request):
             state = installed_survey()
             facts["inventory"] = summary(state)
             vacant(state)
+        stage = "Development evidence unavailable"
+        facts["development"] = development.inspect(request, before)
         stage = "unstable service evidence"
         if before:
-            require(services(account) == before and installation(request, before) == original
-                    and (facts["development"] != "ABSENT" or no_development()), "service changed")
+            require(services(account, failed) == before and installation(request, before) == original, "service changed")
     except Refusal as exc:
         facts["blockers"].append(str(exc))
     except Exception:
@@ -316,23 +364,29 @@ def connected():
     require(not poller.poll(0), "lost or unexpected input before dispatch")
 
 
+def service(verb, name, outer):
+    require(verb in ("start", "stop") and name in (PROD_UNIT, DEV_UNIT), "unknown service operation")
+    connected()
+    # sudo closes extra descriptors. Preserve the outer flock on stdin.
+    subprocess.run(["/usr/bin/sudo", "-n", CTL, verb, name], stdin=outer,
+                   stdout=subprocess.DEVNULL, check=True, timeout=60)
+
+
 def transition(request, before, action, outer):
     predecessor, verb, name = {
         "open": ("PRODUCTION", "stop", PROD_UNIT),
         "close": ("DOWN", "start", PROD_UNIT),
     }[action]
-    require(not before["blockers"] and before["development"] == "ABSENT"
+    require(not before["blockers"] and before["development"] in ("ABSENT", "INACTIVE")
             and before["state"] == predecessor and observe(request) == before, "stale predecessor")
     with activation_lock():
         current = services(request["account"])
         expected = [[0, ""], [0, ""]]
         expected[0] = before["process"]
+        development.audit(request)
         require([list(u[:2]) for u in current] == expected
-                and no_development() and installation(request, current) == before["original"], "service changed")
-        connected()
-        # sudo closes extra descriptors. Preserve the outer flock on stdin.
-        subprocess.run(["/usr/bin/sudo", "-n", CTL, verb, name], stdin=outer,
-                       stdout=subprocess.DEVNULL, check=True, timeout=60)
+                and installation(request, current) == before["original"], "service changed")
+        service(verb, name, outer)
     # runtime_state takes .deploy.lock itself, including via HTTP.
     if action == "close":
         for _ in range(30):
@@ -354,7 +408,7 @@ def main():
     import fcntl
     import pwd
 
-    signal.alarm(210)
+    signal.alarm(1500)
     request = read()
     require(pwd.getpwuid(os.geteuid()).pw_name == request["account"], "wrong SSH account")
     outer = os.open(ROOT, os.O_DIRECTORY | os.O_RDONLY)
@@ -365,11 +419,24 @@ def main():
     action = read()
     if action == "confirm":
         send(observe(request))
+    elif action == "stage":
+        request["candidate"] = read()
+        size = int.from_bytes(sys.stdin.buffer.read(4), "big")
+        require(0 < size <= development.LIMIT, "invalid archive length")
+        raw = sys.stdin.buffer.read(size)
+        require(len(raw) == size, "partial transfer")
+        send(development.change(request, before, action, outer, raw))
+    elif action in ("activate", "drain"):
+        send(development.change(request, before, action, outer))
     elif action != "observe":
         send(transition(request, before, action, outer))
 
 
 if __name__ == "__main__":
+    import types
+
+    development = types.ModuleType("development")
+    exec(_DEVELOPMENT_SOURCE, development.__dict__)  # noqa: F821 - fixed companion embedded by channel()
     try:
         main()
     except Refusal as exc:

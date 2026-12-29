@@ -1,6 +1,7 @@
 """MainHost side of the supervised Lane 2 Spark window."""
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -8,15 +9,17 @@ import re
 import shlex
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
-from . import _trial_ssh, single_flight
+from . import _development, _trial_ssh, single_flight
 from ._window_admission import admit
 from ._window_device import Refusal, document, require
 
 _KEY = "window.internal_2"
-_NEXT = {"open": "OPEN", "drain": "DRAINED", "close": "CLOSED"}
-_EXPECT = {"open": "READY", "drain": "OPEN", "close": "DRAINED"}
+_NEXT = {"open": "OPEN", "stage": "STAGED", "activate": "DEVELOPMENT", "drain": "DRAINED", "close": "CLOSED"}
+_EXPECT = {"open": {"READY"}, "stage": {"OPEN", "STAGED"}, "activate": {"STAGED", "OPEN", "DRAINED", "DEVELOPMENT"},
+           "drain": {"OPEN", "STAGED", "DEVELOPMENT"}, "close": {"DRAINED"}}
 
 
 def encode(value):
@@ -37,22 +40,30 @@ def save(path, record):
             tmp.unlink(missing_ok=True)
 
 
+def bridge():
+    # Windows command lines are bounded. Both programs come from the same
+    # admitted checkout, never from a frame or the archive being installed.
+    root = Path(__file__).parent
+    source = ("_DEVELOPMENT_SOURCE=" + repr((root / "_development.py").read_text(encoding="utf-8"))
+              + "\n" + (root / "_window_device.py").read_text(encoding="utf-8"))
+    encoded = base64.b64encode(zlib.compress(source.encode(), 9))
+    return f"import base64,zlib;exec(zlib.decompress(base64.b64decode({encoded!r})))"
+
+
 def channel(machine):
     argv = _trial_ssh._argv(machine)
-    source = Path(__file__).with_name("_window_device.py").read_text(encoding="utf-8")
     argv[-1] = (
-        'exec /usr/bin/env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin '
+        'exec /usr/bin/env -i HOME=/opt/os_organism-dev/home TMPDIR=/opt/os_organism-dev/tmp '
+        'PATH=/usr/local/bin:/usr/bin:/bin '
         'OS_ORGANISM_SPECS_DIR=/opt/os_organism/profiles/current/specs '
         'OS_ORGANISM_SCRIPTS_DIR=/opt/os_organism/profiles/current/scripts '
-        '/opt/os_organism/device-agent/current/venv/bin/python -I -B -c ' + shlex.quote(source)
+        '/opt/os_organism/device-agent/current/venv/bin/python -I -B -c ' + shlex.quote(bridge())
     )
     return _trial_ssh._transport(argv)
 
 
 def phase(old, owner, facts):
     state = facts["state"]
-    if state == "DEVELOPMENT" or facts.get("development") != "ABSENT":
-        return "RECOVERY"
     if not old or (old["phase"] == "CLOSED" and old["owner"]["attempt"] != owner["attempt"]):
         return "READY" if state == "PRODUCTION" else "RECOVERY"
     require(old["owner"] == owner and old["original"] == facts["original"], "original binding changed")
@@ -60,7 +71,11 @@ def phase(old, owner, facts):
         return "RECOVERY"
     if old["phase"] == "CLOSED" and old["result"]["process"] != facts["process"]:
         return "RECOVERY"
-    if (old["phase"], state) in {("OPEN", "DOWN"), ("DRAINED", "DOWN"), ("CLOSED", "PRODUCTION")}:
+    if state == "DEVELOPMENT":
+        require(old["phase"] == state and old["result"]["process"] == facts["process"],
+                "unbound Development process")
+        return state
+    if (old["phase"], state) in {("OPEN", "DOWN"), ("STAGED", "DOWN"), ("DRAINED", "DOWN"), ("CLOSED", "PRODUCTION")}:
         return old["phase"]
     return "RECOVERY"
 
@@ -79,14 +94,15 @@ def verify_proof(args, owner, old, facts):
 
 def verify(facts, owner):
     require(facts["blockers"] == [], "Device refused")
-    require(facts["state"] in ("PRODUCTION", "DOWN") and facts.get("development") == "ABSENT",
+    require((facts["state"] in ("PRODUCTION", "DOWN") and facts.get("development") in ("ABSENT", "INACTIVE"))
+            or (facts["state"] == "DEVELOPMENT" and facts.get("development") == "BOUND"),
             "Development ownership or drain unknown")
     require(facts["inventory"] == dict(trial="EMPTY", occupancy="FREE", ollama="INACTIVE", complete=True, live=0),
             "incomplete Production inventory")
     require(re.fullmatch("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}", facts["boot"]), "missing boot identity")
     pid, invocation = facts["process"]
     require(type(pid) is int and ((facts["state"] == "DOWN" and [pid, invocation] == [0, ""])
-            or (facts["state"] == "PRODUCTION" and pid > 0 and re.fullmatch("[0-9a-f]{32}", invocation))),
+            or (facts["state"] in ("PRODUCTION", "DEVELOPMENT") and pid > 0 and re.fullmatch("[0-9a-f]{32}", invocation))),
             "unverified service process")
     original = facts["original"]
     require(all(original[k] == owner[k] for k in ("machine", "payload", "code", "profiles", "environment"))
@@ -126,10 +142,13 @@ def journal(path, owner):
             "unsafe recovery evidence")
     raw = path.read_bytes()
     old = document(raw)
-    require(old and raw == encode(old) and old["phase"] in {"RECOVERY", "OPEN", "DRAINED", "CLOSED"}
+    require(old and raw == encode(old) and old["phase"] in {"RECOVERY", *_NEXT.values()}
             and old["owner"]["attempt"] in old["attempts"], "invalid recovery evidence")
     if old["owner"] != owner:
         require(old["phase"] == "CLOSED" and owner["attempt"] not in old["attempts"], "reservation mismatch")
+        if old.get("store"):
+            require(all(old["owner"][k] == owner[k] for k in ("machine", "device_id", "endpoint", "binding", "trust")),
+                    "different Development target")
     return old
 
 
@@ -143,9 +162,18 @@ async def exchange(auth, args):
     path = auth.home / (_KEY + ".json")
     old = journal(path, owner)
     request = dict(account=machine.ssh_user, group=machine.service_group, payload=owner["payload"],
+                   attempt=owner["attempt"], source=owner["source"], unit=_development.unit_hash(machine),
+                   uv=machine.uv_bin,
                    identity={k: getattr(machine, k) for k in ("client_id", "agent_id", "device_id", "device_name")})
+    if old and old.get("store"):
+        request["store"] = old["store"]
+        if old["phase"] == "DEVELOPMENT":
+            request.update(process=old["result"]["process"], owner=old["owner"]["attempt"], boot=old["boot"])
     auth.check()
     action = args.action
+    if action == "activate":
+        request["candidate"], _ = _development.prepare(auth)
+        auth.check()
     async with channel(machine) as wire:
         await wire.send(encode(request))
         facts = document(await wire.receive())
@@ -169,14 +197,42 @@ async def exchange(auth, args):
             return report(facts, reasons, current, predecessor(owner, old, facts, int(time.time())))
 
         verify_proof(args, owner, old, facts)
+        store = request.get("store", {})
+        candidate = raw = None
+        reentry = False if action == "open" else (old or {}).get("reentry", False)
         if action == "recover":
             require(old and old["owner"] == owner and old["original"] == facts["original"]
-                    and current == "RECOVERY", "no matching interrupted window")
+                    and current == "RECOVERY" and old["phase"] != "DEVELOPMENT"
+                    and old["action"] not in ("stage", "activate")
+                    and not old.get("stopping"), "no matching reconciled window")
             final = {"DOWN": "DRAINED", "PRODUCTION": "CLOSED"}[facts["state"]]
         else:
-            require(current == _EXPECT[action], "invalid predecessor")
+            require(current in _EXPECT[action], "invalid predecessor")
             final = _NEXT[action]
+        if action == "stage":
+            candidate, raw = _development.prepare(auth)
+            existing = store.get("items", {}).get(candidate["release"])
+            # All F2 releases share one immutable empty profile directory.
+            if ((store and _development.selected(store)["profiles"] != candidate["profiles"])
+                    or (existing and not _development.equivalent(existing, candidate))):
+                await wire.send(encode("observe"))
+                return report(facts, ["generation conflict, window unchanged"], current)
+            if existing:
+                # The observer already verified the original archive and install.
+                # Only select it in the local journal after a second observation.
+                store = dict(store, selected=existing["release"])
+                raw = None
+        if action == "activate":
+            candidate = request["candidate"]
+            if not store or not _development.equivalent(_development.selected(store), candidate):
+                await wire.send(encode("observe"))
+                return report(facts, ["stage matching generation first"], current)
+            if current == "DRAINED":
+                require(not reentry and store.get("current") == store["selected"], "stopped reentry unavailable")
+                reentry = True
         record = dict(owner=owner, original=facts["original"], boot=facts["boot"],
+                      store=store, candidate=candidate, reentry=reentry,
+                      stopping=current == "DEVELOPMENT" and action == "drain",
                       initial=facts if action == "open" else old["initial"],
                       attempts=sorted(set(old["attempts"] if old else []) | {owner["attempt"]}),
                       predecessor=facts, phase="RECOVERY", action=action)
@@ -184,22 +240,35 @@ async def exchange(auth, args):
         save(path, record)
         check(auth)
         verify_proof(args, owner, old, facts)
-        dispatch = action if action in ("open", "close") else "confirm"
+        dispatch = action if (action in ("open", "close", "activate") or raw
+                              or record["stopping"]) else "confirm"
         await wire.send(encode(dispatch))
-        after = document(await wire.receive(timeout=160))
+        if raw:
+            await wire.send(encode(candidate), raw)
+        after = document(await wire.receive(timeout=1200 if raw else 240))
         if after["blockers"]:
             return report(after, after["blockers"])
         verify(after, owner)
+        updated = after.pop("store", store)
         if dispatch == "confirm":
             require(after == facts, "changed during reconciliation")
         else:
             require(after["original"] == facts["original"] and after["boot"] == facts["boot"]
-                    and after["state"] == ("PRODUCTION" if action == "close" else "DOWN"),
+                    and after["state"] == {"close": "PRODUCTION", "activate": "DEVELOPMENT"}.get(action, "DOWN"),
                     "unverified completion")
+            if raw:
+                require(all(_development.selected(updated)[k] == v for k, v in candidate.items()),
+                        "wrong staged generation")
             facts = after
     check(auth)
-    save(path, dict(record, phase=final, result=facts))
-    return report(facts, [], final)
+    save(path, dict(record, phase=final, result=facts, store=updated, stopping=False))
+    if facts.get("rolled_back"):
+        return report(facts, ["candidate failed, predecessor live"], "ROLLED_BACK")
+    result = report(facts, [], final)
+    if updated:
+        item = _development.selected(updated)
+        result["generation"] = {key: item[key] for key in ("source", "release", "archive", "lock")}
+    return result
 
 
 def run(args):
@@ -218,4 +287,4 @@ def run(args):
     except Exception:
         result = report({}, ["unavailable or malformed admission, journal or transport evidence"])
     print(encode(result).decode())
-    return 16 if result["phase"] == "RECOVERY" else 0
+    return 16 if result["blockers"] or result["phase"] in ("RECOVERY", "ROLLED_BACK") else 0

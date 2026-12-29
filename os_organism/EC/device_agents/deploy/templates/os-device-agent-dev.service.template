@@ -1,0 +1,16 @@
+[Unit]
+Description=Os Development Device Agent
+After=network.target
+
+[Service]
+Type=simple
+User={service_user}
+Group={service_group}
+WorkingDirectory=/opt/os_organism-dev/device-agent/current
+ExecStart=/usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/opt/os_organism-dev/home XDG_CACHE_HOME=/opt/os_organism-dev/home/.cache TMPDIR=/opt/os_organism-dev/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 OS_ORGANISM_SPECS_DIR=/opt/os_organism-dev/profiles/current/specs OS_ORGANISM_SCRIPTS_DIR=/opt/os_organism-dev/profiles/current/scripts OS_ORGANISM_IDENTITY_FILE=/opt/os_organism-dev/device-agent/config/identity.json /opt/os_organism-dev/device-agent/current/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --loop auto
+StandardOutput=append:/opt/os_organism-dev/logs/agent.log
+StandardError=inherit
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

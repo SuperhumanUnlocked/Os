@@ -1,7 +1,11 @@
 """Offline handover through CLI, durable journal and Device dispatch."""
 
 import hashlib
+import io
 import json
+import shutil
+import tarfile
+import time
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,10 +14,14 @@ import pytest
 
 from os_organism.EC.device_agents.app.core.models import RuntimeState
 from os_organism.EC.device_agents.deploy import __main__ as cli
-from os_organism.EC.device_agents.deploy import _trial, binding, single_flight
+from os_organism.EC.device_agents.deploy import _development as dev
+from os_organism.EC.device_agents.deploy import _trial, binding, build, single_flight
 from os_organism.EC.device_agents.deploy import _window as host
 from os_organism.EC.device_agents.deploy import _window_admission as admission
 from os_organism.EC.device_agents.deploy import _window_device as device
+
+_OBSERVE = device.observe
+_PAYLOAD = _trial._payload
 
 
 @pytest.fixture
@@ -50,11 +58,16 @@ def spark(tmp_path, monkeypatch, capsys):
 
     def git(args):
         return {("--no-optional-locks", "status", "--porcelain", "--untracked-files=all"): s.dirty,
+                ("rev-parse", "--abbrev-ref", "HEAD"): s.branch,
+                ("rev-parse", "HEAD"): s.commit, ("status", "--porcelain"): s.dirty,
                 ("rev-parse", "--show-toplevel"): str(lane), ("symbolic-ref", "--short", "HEAD"): s.branch,
                 ("rev-parse", "--symbolic-full-name", "@{u}"): "refs/remotes/origin/" + s.branch,
-                ("rev-parse", "HEAD", "@{u}"): "\n".join(["1" * 40] * 2)}[tuple(args)]
+                ("rev-parse", "HEAD", "@{u}"): "\n".join([s.commit] * 2)}[tuple(args)]
 
+    s.commit = approval["source"]
+    s.attempt = approval["attempt"]
     monkeypatch.setattr(admission.git_read, "make_git_runner", lambda _: git)
+    monkeypatch.setattr(build, "make_git_runner", lambda _: git)
     monkeypatch.setattr(binding, "production_refusal", lambda: "NOT_PRODUCTION_ROOT")
     monkeypatch.setattr(_trial, "_payload", lambda: "f" * 64)
     s.locked = False
@@ -77,16 +90,36 @@ def spark(tmp_path, monkeypatch, capsys):
                     development="UNBOUND" if s.residual or s.state == "DEVELOPMENT" else "ABSENT",
                     process=[0, ""] if s.state == "DOWN" else [s.pid, s.invocation])
 
-    def services(account):
-        return [(s.pid, s.invocation, []) if s.state == target else (0, "", [])
-                for target in ("PRODUCTION", "DEVELOPMENT")]
+    def services(account, failed=None):
+        if getattr(s, "exit", None):
+            device.require(failed and device.terminal(s.exit, failed) and not s.residual, "uncertain exit")
+        elif failed:
+            raise device.Refusal("missing exit")
+        return [(s.pid, s.invocation, policy) if s.state == target else (0, "", policy)
+                for target, policy in zip(("PRODUCTION", "DEVELOPMENT"), s.original["units"])]
 
     def control(argv, **kwargs):
         assert s.locked
         assert kwargs["stdin"] == 42
         assert argv[:3] == ["/usr/bin/sudo", "-n", "/usr/bin/systemctl"]
         s.actions.append(argv[3:])
-        s.state = "PRODUCTION" if argv[3] == "start" else "DOWN"
+        s.state = ("PRODUCTION" if argv[4] == device.PROD_UNIT else "DEVELOPMENT") if argv[3] == "start" else "DOWN"
+        if s.state == "DEVELOPMENT":
+            s.pid += 1
+            s.invocation = f"{s.pid:032x}"
+            s.exit = None
+            s.started = time.monotonic_ns() // 1000
+            if hasattr(s, "root") and Path((s.root / "device-agent/current").read_text()).name == s.failed:
+                s.state = "DOWN"
+                s.exit = dict(ActiveState="failed", SubState="failed", MainPID="0", Result="exit-code",
+                              ExecMainPID=str(s.pid), InvocationID=s.invocation, ExecMainCode="1", ExecMainStatus="1",
+                              ExecMainStartTimestampMonotonic=str(s.started),
+                              ExecMainExitTimestampMonotonic=str(time.monotonic_ns() // 1000))
+                if s.fault == "disconnect":
+                    raise ConnectionError
+                if s.fault == "stale":
+                    s.exit["ExecMainStartTimestampMonotonic"] = "1"
+                s.residual = s.fault == "residual"
 
     monkeypatch.setattr(device, "observe", observe)
     monkeypatch.setattr(device, "no_development", lambda: not s.residual)
@@ -96,13 +129,23 @@ def spark(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(device, "subprocess", SimpleNamespace(run=control, DEVNULL=-1))
 
     class Wire:
-        async def send(self, frame):
+        async def send(self, frame, *extra):
             value = json.loads(frame)
-            if isinstance(value, dict):
+            if extra:
+                self.request["candidate"] = value
+                raw = extra[0][:-1] if s.partial else extra[0]
+                self.answer = dev.change(self.request, self.answer, "stage", 42, raw)
+            elif isinstance(value, dict):
                 self.request = value
-                self.answer = observe(value)
+                self.answer = device.observe(value)
+            elif value == "stage":
+                return
+            elif value in ("activate", "drain"):
+                self.answer = dev.change(self.request, self.answer, value, 42)
+                if s.lost:
+                    raise ConnectionError
             elif value == "confirm":
-                self.answer = observe(self.request)
+                self.answer = device.observe(self.request)
             elif value != "observe":
                 self.answer = device.transition(self.request, self.answer, value, 42)
                 if s.lost:
@@ -124,7 +167,7 @@ def spark(tmp_path, monkeypatch, capsys):
             opts = ["--predecessor", proof or run(code=16 if action == "recover" else 0)["predecessor"]]
             if drained:
                 opts.append("--drained")
-        actual = cli.main(["window", action, "--attempt", "a" * 32, *opts])
+        actual = cli.main(["window", action, "--attempt", s.attempt, *opts])
         output = capsys.readouterr().out
         assert actual == code, output
         if output.startswith("{"):
@@ -238,7 +281,7 @@ def test_lost_dispatch_channel_requires_reconciliation(spark, monkeypatch):
 
 
 def test_partial_observation_keeps_independent_slot_facts(monkeypatch):
-    def busy(_):
+    def busy(_, failed=None):
         raise device.Refusal("pending jobs")
 
     monkeypatch.setattr(device, "services", busy)
@@ -296,3 +339,235 @@ def test_status_preserves_blocked_inventory(spark, trial, occupancy):
     assert result["facts"]["inventory"] == spark.inventory
     assert result["blockers"] == spark.blockers and result["predecessor"] is None
     assert not (spark.home / "window.internal_2.json").exists()
+
+
+@pytest.fixture
+def window(spark, tmp_path, monkeypatch):
+    """Real archive, filesystem audit, protocol decisions and journal. No native I/O."""
+    root = tmp_path / "dev"
+    root.mkdir()
+    spark.root = root
+    spark.partial = False
+    spark.failed = None
+    spark.fault = None
+    spark.stages = []
+    machine = binding.list_bindings(spark.provision)["internal_2"]
+    spark.original["units"][1][0] = dev.unit_hash(machine)
+    monkeypatch.setattr(dev, "ROOT", root)
+    monkeypatch.setattr(dev, "boot_id", lambda: spark.boot)
+    monkeypatch.setattr(device, "observe", _OBSERVE)
+    monkeypatch.setattr(device, "no_development", lambda: not any(root.iterdir()))
+    monkeypatch.setattr(_trial, "_payload", _PAYLOAD)
+    monkeypatch.setattr(dev, "points_to", lambda link, target: link.read_text() == str(target))
+    monkeypatch.setattr(dev, "interpreter", lambda *_: None)
+
+    def show(*args):
+        assert args[:4] == (device.CTL, "show", "--all", device.DEV_UNIT + ".service")
+        data = spark.exit or dict(ActiveState="active", SubState="running", MainPID=spark.pid,
+                                  ExecMainPID=spark.pid, InvocationID=spark.invocation,
+                                  ExecMainStartTimestampMonotonic=spark.started)
+        text = "\n".join(f"{k}={v}" for k, v in data.items())
+        if spark.fault == "replaced":
+            spark.exit["InvocationID"] = "e" * 32
+        return text
+
+    monkeypatch.setattr(device, "command", show)
+
+    def native(argv, *, cwd, env, stdin, pass_fds, **kwargs):
+        assert spark.locked and stdin == 42 and pass_fds == (42,) and spark.state == "DOWN"
+        assert env["HOME"] == str(root / "home") and env["TMPDIR"] == str(root / "tmp")
+        assert env["UV_PYTHON_INSTALL_DIR"] == str(root / "python") and env["UV_LINK_MODE"] == "copy"
+        assert argv[argv.index("--service") + 1] == device.DEV_UNIT and argv[argv.index("--port") + 1] == "8001"
+        assert argv[argv.index("--agent-root") + 1] == str(root / "device-agent")
+        mode = argv[argv.index("--mode") + 1].removeprefix("window-")
+        scratch = cwd
+        assert env["UV_PYTHON"] == (scratch / "agent/.python-version").read_text().strip()
+        item = json.loads((scratch / "agent/release-manifest.json").read_bytes())
+        item = dict(release=item["release_id"], version=item["agent"]["version"],
+                    bundle_version=json.loads((scratch / "profiles/profile-manifest.json").read_bytes())["bundle_version"])
+        for part, release in (("device-agent", item["release"]), ("profiles", dev.EMPTY)):
+            target = root / part / "releases" / release
+            if mode == "stage":
+                if not target.exists():
+                    shutil.copytree(scratch / ("agent" if part == "device-agent" else part), target)
+                if part == "device-agent":
+                    (target / "venv").mkdir()
+                    (target / "venv/python").write_bytes(b"private")
+                    (root / part / ".deploy.lock").touch()
+                    spark.stages.append(item)
+            else:
+                (root / part / mode).write_text(str(target))
+
+    monkeypatch.setattr(dev, "subprocess", SimpleNamespace(run=native, DEVNULL=-1))
+
+    def state():
+        assert not spark.locked
+        return RuntimeState(occupancy="FREE", live_complete=True, trial={"state": "EMPTY"},
+                            ollama="INACTIVE").model_dump(mode="json")
+
+    def get(route, *, development=False):
+        assert not spark.locked
+        if not development:
+            return {"/health": dict(status="healthy", version="1.0.29"), "/info": spark.original["info"],
+                    "/runtime/v2/state": state()}[route]
+        assert spark.state == "DEVELOPMENT"
+        current = Path((root / "device-agent/current").read_text())
+        item = next(i for i in spark.stages if i["release"] == current.name)
+        info = json.loads((root / "device-agent/config/identity.json").read_bytes())
+        info.update(platform="linux", target_type="dgx_spark", agent_version=item["version"],
+                    release_id=item["release"], profile_bundle_version=item["bundle_version"], profile_bundle_id=dev.EMPTY)
+        if spark.fault in ("foreign", "rollback"):
+            info["device_id"] = "other"
+        health = dict(status="healthy", version=item["version"], specs_count=0)
+        survey = state()
+        survey["operations"] = {k: [] for k in survey["operations"]}
+        return {"/health": health, "/info": info, "/runtime/v2/state": survey}[route]
+
+    monkeypatch.setattr(device, "get", get)
+    monkeypatch.setattr(device, "installed_survey", state)
+    return spark
+
+
+def test_archive_rejects_wrong_pin_and_link_before_extraction(window):
+    auth = admission.admit(window.attempt)
+    item, raw = dev.prepare(auth)
+    with pytest.raises(device.Refusal, match="pins"):
+        dev.archive(raw, dict(item, python="3.0.0"))
+    with pytest.raises(device.Refusal, match="tooling"):
+        dev.archive(raw, dict(item, **{"activate.sh": "0" * 64}))
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w:gz") as bundle:
+        member = tarfile.TarInfo("agent/app")
+        member.type = tarfile.SYMTYPE
+        member.linkname = "../../outside"
+        bundle.addfile(member)
+    with pytest.raises(device.Refusal, match="unsafe archive"):
+        dev.archive(stream.getvalue(), dict(item, archive=dev.sha(stream.getvalue())))
+    assert not any(window.root.iterdir())
+
+
+def test_stage_activate_reentry_and_return(window):
+    w = window
+    w.run("open")
+    assert w.run("stage")["phase"] == "STAGED"
+    assert not (w.root / "device-agent/current").exists() and w.state == "DOWN"
+    assert w.run("activate")["phase"] == "DEVELOPMENT"
+    w.run("activate")
+    w.run("drain")
+    w.run("activate")
+    w.run("drain")
+    w.run("activate", 16)
+    assert w.run("close")["phase"] == "CLOSED"
+    assert len(w.stages) == 1
+    assert w.actions == [["stop", device.PROD_UNIT], ["start", device.DEV_UNIT], ["stop", device.DEV_UNIT],
+                         ["start", device.DEV_UNIT], ["stop", device.DEV_UNIT], ["start", device.PROD_UNIT]]
+    assert not (w.locks / "window.internal_2.json").exists()
+
+
+@pytest.mark.parametrize("fault", ["partial", "lock", "extra", "foreign", "interrupted", "failed", "trial"])
+def test_development_refuses_uncertain_return(window, fault):
+    w = window
+    w.run("open")
+    if fault == "partial":
+        w.partial = True
+        w.run("stage", 16)
+        assert not any(w.root.iterdir())
+    else:
+        w.run("stage")
+        base = w.root / "device-agent/releases" / w.stages[0]["release"]
+        if fault in ("lock", "extra"):
+            (base / ("uv.lock" if fault == "lock" else "extra")).write_bytes(b"bad")
+        elif fault == "failed":
+            w.failed = base.name
+            w.run("activate", 16)
+            assert w.state == "DOWN"
+        else:
+            w.lost = fault == "interrupted"
+            w.run("activate", 16 if w.lost else 0)
+            if fault == "foreign":
+                w.invocation = "b" * 32
+            if fault == "trial":
+                (w.root / "device-agent/config/heavy").mkdir()
+    assert w.run(code=16)["phase"] == "RECOVERY"
+    w.run("close", 16, proof="invalid")
+    assert ["start", device.PROD_UNIT] not in w.actions
+    if fault != "failed":
+        assert ["stop", device.DEV_UNIT] not in w.actions
+
+
+@pytest.fixture
+def reopened(window):
+    w = window
+    for action in ("open", "stage", "activate", "drain", "close"):
+        w.run(action)
+    w.commit, w.attempt = "2" * 40, "b" * 32
+    w.approval.update(source=w.commit, attempt=w.attempt)
+    (w.home / "reservation.json").write_bytes(host.encode(w.approval))
+    w.run("open")
+    return w
+
+
+def test_host_only_commit_reuses_verified_generation(reopened):
+    w = reopened
+    path = w.home / "window.internal_2.json"
+    original = json.loads(path.read_bytes())["store"]
+    before = dev.seal(w.root)
+    assert w.run("stage")["generation"]["source"] == "1" * 40
+    assert w.run("activate")["phase"] == "DEVELOPMENT"
+    record = json.loads(path.read_bytes())
+    assert record["owner"] == w.approval and record["candidate"]["source"] == w.commit
+    assert record["store"] == original and dev.seal(w.root) == before and len(w.stages) == 1
+    w.run("drain")
+    w.run("close")
+
+
+def test_same_release_tooling_conflict_preserves_open(reopened, tmp_path, monkeypatch):
+    w = reopened
+    deploy = tmp_path / "deploy"
+    for name in ("templates", "remote"):
+        shutil.copytree(build._DA_ROOT / "deploy" / name, deploy / name)
+    tool = deploy / "remote/activate.sh"
+    tool.write_bytes(tool.read_bytes() + b"\n# changed\n")
+    monkeypatch.setattr(dev, "__file__", str(deploy / "_development.py"))
+    for name in ("uv.lock", ".python-version"):
+        shutil.copyfile(build._DA_ROOT / name, tmp_path / name)
+    monkeypatch.setattr(build, "_copy_activation_tooling",
+                        lambda target: [shutil.copyfile(deploy / "remote" / n, target / n) for n in dev.TOOLS])
+    before = dev.seal(w.root)
+    assert w.run("stage", 16)["phase"] == "OPEN"
+    assert w.run("activate", 16)["phase"] == "OPEN"
+    assert dev.seal(w.root) == before and len(w.stages) == 1
+    w.run("drain")
+    w.run("close")
+
+
+@pytest.mark.parametrize("fault", [None, "disconnect", "residual", "replaced", "stale", "foreign", "rollback"])
+def test_failed_upgrade_verifies_live_rollback(reopened, tmp_path, monkeypatch, fault):
+    w = reopened
+    previous = w.stages[0]["release"]
+    source = tmp_path / "source"
+    for name in ("app", "targets", "deploy/remote"):
+        shutil.copytree(build._DA_ROOT / name, source / name, ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("uv.lock", "pyproject.toml", ".python-version"):
+        shutil.copyfile(build._DA_ROOT / name, source / name)
+    (source / "app/revision.py").write_text("revision = 2")
+    monkeypatch.setattr(build, "_DA_ROOT", source)
+    monkeypatch.setattr(_trial, "_ROOT", source)
+    w.run("stage")
+    w.fault = fault
+    candidate = w.stages[-1]["release"]
+    w.failed = candidate if fault != "foreign" else None
+    calls = len(w.actions)
+    if fault:
+        assert w.run("activate", 16)["phase"] == "RECOVERY"
+        assert w.run(code=16)["phase"] == "RECOVERY"
+        assert w.actions[calls:] == [["start", device.DEV_UNIT]] * (2 if fault == "rollback" else 1)
+        expected = previous if fault == "rollback" else candidate
+        assert Path((w.root / "device-agent/current").read_text()).name == expected
+        return
+    assert w.run("activate", 16)["phase"] == "ROLLED_BACK"
+    assert Path((w.root / "device-agent/current").read_text()).name == previous
+    assert w.run()["phase"] == "DEVELOPMENT"
+    assert w.actions[calls:] == [["start", device.DEV_UNIT], ["start", device.DEV_UNIT]]
+    w.run("drain")
+    w.run("close")

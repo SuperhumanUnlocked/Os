@@ -859,8 +859,11 @@ class TrialSlot:
 
 # R1 deployment boundary from the dgx_spark service layout. This is a local
 # scope, never a claim about the MainHost's external Device ID.
-_AGENT = Path("/opt/os_organism/device-agent")
-_PROFILES = Path("/opt/os_organism/profiles")
+_DEV_ROOT = Path("/opt/os_organism-dev")
+DEVELOPMENT = Path(__file__).resolve().is_relative_to(_DEV_ROOT)
+_LAYOUT = _DEV_ROOT if DEVELOPMENT else Path("/opt/os_organism")
+_AGENT = _LAYOUT / "device-agent"
+_PROFILES = _LAYOUT / "profiles"
 
 
 def _unique(items):

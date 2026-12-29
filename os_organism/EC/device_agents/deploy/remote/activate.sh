@@ -52,8 +52,19 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+WINDOW=0
 case "$MODE" in
   full|profiles) ;;
+  window-stage|window-current|window-previous)
+    # Private phases of the supervised bridge. No service control here.
+    WINDOW=1
+    [[ "$AGENT_ROOT" == /opt/os_organism-dev/device-agent &&
+       "$PROFILES_ROOT" == /opt/os_organism-dev/profiles &&
+       "$SERVICE" == os-device-agent-dev && "$PORT" == 8001 &&
+       "$BUNDLE" =~ ^/opt/os_organism-dev/transfers/[0-9a-f]{64}$ &&
+       "$RELEASE_ID" =~ ^agent-[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{12}$ &&
+       "$BUNDLE_ID" =~ ^[0-9a-f]{64}$ ]] || exit "$E_VALIDATION"
+    ;;
   *) echo "unknown --mode: $MODE (expected full|profiles)" >&2; exit "$E_VALIDATION" ;;
 esac
 
@@ -108,7 +119,7 @@ uv_gate() {
   fi
 }
 
-if [[ "$MODE" == "full" ]]; then
+if [[ "$MODE" == "full" || "$MODE" == "window-stage" ]]; then
   uv_gate "$BUNDLE/agent/pyproject.toml"
 fi
 
@@ -141,6 +152,11 @@ atomic_symlink() {
 
 link_target() {  # resolved basename of a symlink, or "" if absent
   [[ -L "$1" ]] && basename "$(readlink -f "$1")" || true
+}
+
+select_pair() {
+  atomic_symlink "$AGENT_RELEASES/$1" "$AGENT_ROOT/$3" &&
+    atomic_symlink "$PROFILES_RELEASES/$2" "$PROFILES_ROOT/$3"
 }
 
 # Stage one part: reuse if the hashes match, refuse if the id was reused with
@@ -183,7 +199,11 @@ for root in "$AGENT_ROOT" "$PROFILES_ROOT"; do
   fi
 done
 mkdir -p "$AGENT_RELEASES" "$PROFILES_RELEASES"
-exec 9>"$AGENT_ROOT/.deploy.lock"
+if [[ "$WINDOW" == 1 ]]; then
+  exec 9>>"$AGENT_ROOT/.deploy.lock"
+else
+  exec 9>"$AGENT_ROOT/.deploy.lock"
+fi
 if ! flock -n 9; then
   echo "DEPLOYMENT_BUSY"
   exit "$E_BUSY"
@@ -307,8 +327,13 @@ if [[ "$MODE" == "profiles" ]]; then
   exit 0
 fi
 
+if [[ "$MODE" == "window-current" || "$MODE" == "window-previous" ]]; then
+  select_pair "$RELEASE_ID" "$BUNDLE_ID" "${MODE#window-}"
+  exit 0
+fi
+
 # --- Step 2: idempotency short-circuit BEFORE any stop ---
-if [[ "$(link_target "$AGENT_CURRENT")" == "$RELEASE_ID" \
+if [[ "$WINDOW" == 0 && "$(link_target "$AGENT_CURRENT")" == "$RELEASE_ID" \
    && "$(link_target "$PROFILES_CURRENT")" == "$BUNDLE_ID" ]]; then
   if "$PYTHON_BIN" "$VERIFY" verify-part --dir "$AGENT_CURRENT" \
         --manifest "$AGENT_CURRENT/release-manifest.json" >/dev/null 2>&1 \
@@ -347,6 +372,11 @@ stage_part "$BUNDLE/profiles" "$STAGED_PROFILES" "$BUNDLE/profiles/profile-manif
 UV_PROJECT_ENVIRONMENT=venv UV_CACHE_DIR="$AGENT_ROOT/cache/uv-deploy" \
   "$UV_BIN" sync --project "$STAGED_AGENT" \
   --locked --managed-python --no-build --no-dev
+if [[ "$WINDOW" == 1 ]]; then
+  # An empty F2 inventory still owns both directories. No switch or prune.
+  mkdir -p "$STAGED_PROFILES"/{specs,scripts}
+  exit 0
+fi
 chmod +x "$STAGED_PROFILES"/scripts/*.sh
 find "$STAGED_AGENT" -maxdepth 1 -name '*.sh' -exec chmod +x {} +
 
@@ -357,8 +387,7 @@ FIRST_DEPLOY=0
 [[ -z "$OLD_AGENT" || -z "$OLD_PROFILES" ]] && FIRST_DEPLOY=1
 
 activate_and_check() {  # flip current -> requested, restart, health + release-id match
-  atomic_symlink "$STAGED_AGENT"    "$AGENT_CURRENT"
-  atomic_symlink "$STAGED_PROFILES" "$PROFILES_CURRENT"
+  select_pair "$RELEASE_ID" "$BUNDLE_ID" current || return 1
   $SYSTEMCTL_CMD start "$SERVICE"
   "$PYTHON_BIN" "$VERIFY" wait-health --url "$HEALTH_URL" --timeout "$HEALTH_TIMEOUT" || return 1
   "$PYTHON_BIN" -c \
@@ -383,8 +412,7 @@ else
   # Step 7: rollback to prior current on failure.
   if ! activate_and_check; then
     log "activation failed; rolling back to $OLD_AGENT / $OLD_PROFILES"
-    if atomic_symlink "$AGENT_RELEASES/$OLD_AGENT" "$AGENT_CURRENT" \
-       && atomic_symlink "$PROFILES_RELEASES/$OLD_PROFILES" "$PROFILES_CURRENT" \
+    if select_pair "$OLD_AGENT" "$OLD_PROFILES" current \
        && $SYSTEMCTL_CMD start "$SERVICE" \
        && "$PYTHON_BIN" "$VERIFY" wait-health --url "$HEALTH_URL" --timeout "$HEALTH_TIMEOUT"; then
       echo "ACTIVATION_FAILED_ROLLED_BACK"
@@ -397,8 +425,7 @@ fi
 
 # --- Step 9: success -> update previous, prune, summary, release lock ---
 if [[ "$FIRST_DEPLOY" -eq 0 ]]; then
-  atomic_symlink "$AGENT_RELEASES/$OLD_AGENT"       "$AGENT_PREVIOUS"
-  atomic_symlink "$PROFILES_RELEASES/$OLD_PROFILES" "$PROFILES_PREVIOUS"
+  select_pair "$OLD_AGENT" "$OLD_PROFILES" previous
 fi
 
 prune_releases "$AGENT_RELEASES"    "$AGENT_CURRENT"    "$AGENT_PREVIOUS"

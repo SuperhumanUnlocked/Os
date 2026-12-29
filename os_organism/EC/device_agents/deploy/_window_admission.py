@@ -4,7 +4,7 @@ import hashlib
 import os
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from os_organism.persistence import state_root
 
@@ -87,6 +87,9 @@ def admit(attempt):
             and re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", machine.host)
             and doc["endpoint"] == f"http://{machine.host}:8000"
             and machine.ssh_user == machine.service_user
+            and PurePosixPath(machine.uv_bin).is_absolute() and PurePosixPath(machine.uv_bin).name == "uv"
+            and ".." not in PurePosixPath(machine.uv_bin).parts
+            and re.fullmatch("[a-z_][a-z0-9_-]{0,63}", machine.service_group)
             and re.fullmatch("[a-z_][a-z0-9_-]{0,63}", machine.ssh_user)
             and all(type(v) is str and 0 < len(v) <= 256 and v.isprintable() and v == v.strip()
                     and v.lower() != "local" and not v.startswith("<")

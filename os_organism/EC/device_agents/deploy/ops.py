@@ -3,6 +3,7 @@ bounded, phase-classified legs; every failure maps to a result class and all
 I/O goes through an injectable runner.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -374,6 +375,15 @@ def _deploy_profiles_locked(binding, release_dir, *, manifest, budget,
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def full_transfer(bundle_path, release_id, bundle_id, send):
+    """Bind both IDs to one transfer snapshot. The window streams it under flock."""
+    path = Path(bundle_path)
+    raw = path.read_bytes()
+    if read_bundle_ids(path) != (release_id, bundle_id) or path.read_bytes() != raw:
+        raise OSError("full bundle changed before transfer")
+    return send(path, raw, hashlib.sha256(raw).hexdigest())
+
+
 def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bundle_id, uv_bin,
                        *, interactive, timeout, transfer_timeout=None):
     """scp the bundle then run activate.sh in one ssh. Returns the activate
@@ -386,10 +396,14 @@ def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bun
     bundle_name = Path(bundle_path).name
     if transfer_timeout is None:
         transfer_timeout = RemoteBudget().transfer_s
-    scp = _run(
-        runner, _scp_argv(bundle_path, f"{host}:{bundle_name}", batch=not interactive),
-        timeout=transfer_timeout,
-    )
+    def copy(path, raw, digest):
+        result = _run(runner, _scp_argv(path, f"{host}:{bundle_name}", batch=not interactive),
+                      timeout=transfer_timeout)
+        if not result.returncode and hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise OSError("full bundle changed during transfer")
+        return result
+
+    scp = full_transfer(bundle_path, release_id, bundle_id, copy)
     if scp.returncode != 0:
         return scp
     remote = _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_bin)
