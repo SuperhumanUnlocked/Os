@@ -158,7 +158,7 @@ What is and is not proven:
 - **Nothing is build-qualified**: native build needs (C compiler for `aws-lc-sys`, `ring`,
   `libsqlite3-sys` with `bundled`, `blake3`) are reviewed from the sources, never exercised.
 
-Refresh under Maintenance: a new version or crate is a Dependency Renewal delta with its own PL
+Refresh: a new version or crate is a Dependency Renewal delta with its own PL
 fetch authorization, never an ad-hoc `cargo update`. It edits `Cargo.toml`, resolves the lock
 once, sets any newer pick back with `cargo update -p <crate> --precise <version>`, then fetches
 and re-proves the cache:
