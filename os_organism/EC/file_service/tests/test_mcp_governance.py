@@ -999,10 +999,8 @@ class TestMCPResponseDiagnostics:
         Uses internal_2 (read grant auto, write grant confirmation)
         per the canonical fixture in conftest.make_test_governance_db.
         """
-        env_patch = {
-            'ACCESS_CLIENT_ID': 'internal_2',
-        }
-        with patch.dict('os.environ', env_patch):
+        with pytest.MonkeyPatch.context() as env:
+            env.setenv('ACCESS_CLIENT_ID', 'internal_2')
             with patch('os_organism.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
                 mock_path.return_value.parent.parent = temp_workspace['workspace']
                 adapter = MCPAdapter(
@@ -1029,11 +1027,9 @@ class TestMCPResponseDiagnostics:
         """With OS_ORGANISM_MCP_DEBUG set, the same read brings the audit
         diagnostics back onto the MCP body (server-ENV debug switch, read once
         at adapter init)."""
-        env_patch = {
-            'ACCESS_CLIENT_ID': 'internal_2',
-            'OS_ORGANISM_MCP_DEBUG': '1',
-        }
-        with patch.dict('os.environ', env_patch):
+        with pytest.MonkeyPatch.context() as env:
+            env.setenv('ACCESS_CLIENT_ID', 'internal_2')
+            env.setenv('OS_ORGANISM_MCP_DEBUG', '1')
             with patch('os_organism.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
                 mock_path.return_value.parent.parent = temp_workspace['workspace']
                 adapter = MCPAdapter(

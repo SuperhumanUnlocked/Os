@@ -37,7 +37,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -494,18 +493,19 @@ def _no_sleep(_seconds: float) -> None:
 
 
 def _run_mcp(state: CaseState, client_id: str, tool: str, args: dict) -> Any:
-    env = {k: v for k, v in os.environ.items() if k != "OS_ORGANISM_MCP_DEBUG"}
-    with patch.dict(os.environ, env, clear=True), patch.object(mcp_module, "Path") as mock_path:
-        mock_path.return_value.parent.parent = state.config_dir.parent
-        try:
-            adapter = MCPAdapter(
-                client_id,
-                mk_db_path=state.governance_db,
-                data_dir=state.access_db.parent,
-                access_adapter_anchor=state.anchors.get(client_id, ""),
-            )
-        except ValueError as exc:
-            return {"adapter_construction_refused": str(exc)}
+    with pytest.MonkeyPatch.context() as env:
+        env.delenv("OS_ORGANISM_MCP_DEBUG", raising=False)
+        with patch.object(mcp_module, "Path") as mock_path:
+            mock_path.return_value.parent.parent = state.config_dir.parent
+            try:
+                adapter = MCPAdapter(
+                    client_id,
+                    mk_db_path=state.governance_db,
+                    data_dir=state.access_db.parent,
+                    access_adapter_anchor=state.anchors.get(client_id, ""),
+                )
+            except ValueError as exc:
+                return {"adapter_construction_refused": str(exc)}
     # BL-165 AP-5: the handler the manifest-derived dispatch plan names (the
     # retired _DISPATCH literal named the same methods).
     handler = getattr(adapter, mcp_module.handler_name(tool))

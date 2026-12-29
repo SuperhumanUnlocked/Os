@@ -121,8 +121,9 @@ def world(tmp_path: Path) -> Iterator[SimpleNamespace]:
 
 @pytest.fixture
 def mcp(world: SimpleNamespace) -> mcp_module.MCPAdapter:
-    env = {"ACCESS_CLIENT_ID": MCP_CLIENT, "ACCESS_ADAPTER_ANCHOR": _ANCHOR}
-    with patch.dict("os.environ", env):
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("ACCESS_CLIENT_ID", MCP_CLIENT)
+        env.setenv("ACCESS_ADAPTER_ANCHOR", _ANCHOR)
         with patch("os_organism.EC.file_service.adapters.mcp_adapter.Path") as mock_path:
             mock_path.return_value.parent.parent = world.workspace
             return mcp_module.MCPAdapter(MCP_CLIENT, mk_db_path=world.governance_db, data_dir=world.workspace / "data")

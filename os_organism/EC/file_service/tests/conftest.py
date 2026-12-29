@@ -97,16 +97,14 @@ def temp_workspace(tmp_path):
 @pytest.fixture
 def mcp_adapter(temp_workspace):
     """MCPAdapter on slot external_1 (Claude, no auto-approve)."""
-    env_patch = {
-        'ACCESS_CLIENT_ID': 'external_1',
-        'ACCESS_ADAPTER_ANCHOR': _EXTERNAL_1_ANCHOR,
-    }
     # an external client resolves via a process_anchor binding matching
     # ACCESS_ADAPTER_ANCHOR (sourced from client_bindings).
     seed_anchor_binding(
         temp_workspace['governance_db'], 'external_1', _EXTERNAL_1_ANCHOR,
     )
-    with patch.dict('os.environ', env_patch):
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv('ACCESS_CLIENT_ID', 'external_1')
+        env.setenv('ACCESS_ADAPTER_ANCHOR', _EXTERNAL_1_ANCHOR)
         with patch('os_organism.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
             mock_path.return_value.parent.parent = temp_workspace['workspace']
             adapter = MCPAdapter(
