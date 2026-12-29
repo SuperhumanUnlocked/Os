@@ -28,6 +28,7 @@ is this process's own, on an ephemeral port.
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 
@@ -129,6 +130,33 @@ class TestListenerDetection:
 # --------------------------------------------------------------------------- #
 
 class TestProcessTable:
+    @WINDOWS_ONLY
+    @pytest.mark.parametrize("shell", ["pwsh", "powershell"])
+    def test_identity_round_trips_through_shell_bytes(self, monkeypatch, shell):
+        executable = shutil.which(shell)
+        if not executable:
+            pytest.skip(f"{shell} unavailable")
+        # Supply one synthetic CIM object. Exercise the actual shell writer
+        # and Python reader without querying or logging the machine's processes.
+        path = r"C:\Á東京\agent.exe"
+        command = f'"{path}"\t--label=🪐\r\nnext\t'
+        created = 133500000000000000
+        fixture = (
+            "function Get-CimInstance { [pscustomobject]@{ProcessId=4242; ParentProcessId=42; "
+            f"CreationDate=[datetime]::FromFileTimeUtc({created}); ExecutablePath='{path}'; "
+            f"CommandLine='{command}'" + "} }; "
+        )
+        run = subprocess.run
+
+        def shell_run(argv, **kwargs):
+            return run([*argv[:-1], fixture + argv[-1]], **kwargs)
+
+        monkeypatch.setattr(probes.shutil, "which", lambda name: executable if name == shell else None)
+        monkeypatch.setattr(probes.subprocess, "run", shell_run)
+        assert probes._process_table.__wrapped__() == (
+            {4242: command}, {4242: 42}, "", {4242: path}, {4242: created},
+        )
+
     @WINDOWS_ONLY
     def test_the_table_is_not_empty(self):
         """It parsed to `{}` for every caller, silently, on every machine."""
@@ -502,7 +530,7 @@ _NETSTAT_OK = (
     "\nActive Connections\n\n"
     "  Proto  Local Address          Foreign Address        State           PID\n"
     f"  TCP    127.0.0.1:{PORTS['access']}         0.0.0.0:0              LISTENING       4242\n"
-)
+).encode("ascii")
 
 
 def _fault_netstat_not_executable(argv):
@@ -510,13 +538,13 @@ def _fault_netstat_not_executable(argv):
 
 
 def _fault_netstat_exit(argv):
-    return subprocess.CompletedProcess(argv, 1, "", "The requested operation requires elevation.\n")
+    return subprocess.CompletedProcess(argv, 1, b"", b"The requested operation requires elevation.\n")
 
 
 def _fault_process_query(argv):
     if argv[0] == "netstat":
-        return subprocess.CompletedProcess(argv, 0, _NETSTAT_OK, "")
-    return subprocess.CompletedProcess(argv, 1, "", "Get-CimInstance: Access denied\n")
+        return subprocess.CompletedProcess(argv, 0, _NETSTAT_OK, b"")
+    return subprocess.CompletedProcess(argv, 1, b"", b"Get-CimInstance: Access denied\n")
 
 
 class TestAnObservationNotMadeRefuses:
@@ -537,6 +565,39 @@ class TestAnObservationNotMadeRefuses:
         probes._process_table.cache_clear()
         yield
         probes._process_table.cache_clear()
+
+    @pytest.mark.parametrize("tool", ["netstat", "cim"])
+    @pytest.mark.parametrize("fault", ["missing", "invalid", "truncated", "missing-stderr"])
+    def test_bad_stream_never_yields_partial_evidence(self, monkeypatch, tool, fault):
+        def run(argv, **kwargs):
+            assert not kwargs.get("text") and not kwargs.get("encoding")
+            tcp = argv[0] == "netstat"
+            stdout = _NETSTAT_OK if tcp else b"4242\t42\t123\tprivate\tsecret\0\0"
+            stderr = b""
+            if tcp == (tool == "netstat"):
+                if fault == "missing":
+                    stdout = None
+                elif fault == "missing-stderr":
+                    stderr = None
+                elif fault == "invalid":
+                    stdout = stdout.replace(b"LISTENING" if tcp else b"secret", b"\x81")
+                else:
+                    stdout = stdout + b"TCP 127.0.0.1:80" if tcp else stdout[:-1]
+            return subprocess.CompletedProcess(argv, 0, stdout, stderr)
+
+        monkeypatch.setattr(probes.subprocess, "run", run)
+        monkeypatch.setattr(probes.shutil, "which", lambda name: "pwsh")
+        port = PORTS["access"]
+        observed = probes.observe_ports([port])[port]
+        if tool == "netstat":
+            assert observed.unobserved and not observed.listeners
+        else:
+            listener, = observed.listeners
+            assert listener.pid == 4242 and listener.owner_unknown
+            assert "secret" not in listener.owner_unknown
+            assert not listener.command_line and not listener.ancestor_command_lines
+            assert not any((listener.image, listener.parent_image, listener.receipt))
+            assert probes._process_table() == ({}, {}, listener.owner_unknown, {}, {})
 
     @pytest.mark.parametrize(
         "fault,reason,block",

@@ -387,6 +387,10 @@ def probe_startup_evidence(
 # which then tried to truncate a running service's own log. Both spellings are
 # accepted because the classifier must not depend on one tool's vocabulary.
 _LISTEN_STATES = frozenset({"LISTENING", "LISTEN"})
+_TCP_STATES = _LISTEN_STATES | {
+    "CLOSED", "SYN_SENT", "SYN_RECEIVED", "SYN_RCVD", "ESTABLISHED", "FIN_WAIT_1",
+    "FIN_WAIT_2", "CLOSE_WAIT", "CLOSING", "LAST_ACK", "TIME_WAIT", "DELETE_TCB", "BOUND",
+}
 
 # The two OS reads behind every port and owner answer. Module constants so a
 # release-tools case can make the real call fail on a copy of this file.
@@ -452,14 +456,14 @@ def _tcp_rows() -> list[tuple[int, str, int]]:
     """(local_port, state, pid) for every IPv4/IPv6 TCP row `netstat` reports.
 
     Raises `ObservationNotMade` when netstat cannot be run, exits non-zero, or
-    answers without one readable TCP row. A Windows host always has listening
+    answers with an unreadable or empty table. A Windows host always has listening
     TCP sockets of its own, so an empty table is unreadable output, never an
     idle machine.
     """
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             list(_NETSTAT_ARGV),
-            capture_output=True, text=True, timeout=30.0, check=False,
+            capture_output=True, timeout=30.0, check=False,
             creationflags=NO_WINDOW,
         )
     except subprocess.TimeoutExpired:
@@ -473,17 +477,28 @@ def _tcp_rows() -> list[tuple[int, str, int]]:
             f"the TCP table (netstat) exited {completed.returncode}"
             + _tail(completed.stderr or completed.stdout)
         )
+    if not isinstance(completed.stdout, bytes) or completed.stderr != b"":
+        raise ObservationNotMade("the TCP table (netstat) returned unusable streams")
+    # netstat owns its localized headings. Only the numeric -ano TCP rows
+    # have an ASCII contract. Never discard a damaged row beside a good one.
     rows: list[tuple[int, str, int]] = []
-    for line in completed.stdout.splitlines():
-        parts = line.split()
-        if len(parts) < 4 or not parts[0].upper().startswith("TCP"):
-            continue
-        local, state = parts[1], parts[3].upper()
-        pid = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
-        _, _, port_text = local.rpartition(":")
-        if not port_text.isdigit():
-            continue
-        rows.append((int(port_text), state, pid))
+    lines = [line.strip() for line in completed.stdout.split(b"\n") if line.strip()]
+    if len(lines) >= 2 and lines[1].endswith(b"PID") and all(b":" not in line for line in lines[:2]):
+        lines = lines[2:]
+    for raw in lines:
+        try:
+            protocol, local, remote, state, pid_text = raw.decode("ascii").split()
+            port_text = local.rpartition(":")[2]
+            if (protocol.upper() not in {"TCP", "TCPV6"} or ":" not in local or ":" not in remote
+                    or not port_text.isdecimal() or not pid_text.isdecimal()
+                    or state.upper() not in _TCP_STATES):
+                raise ValueError
+            port, pid = int(port_text), int(pid_text)
+            if not 0 <= port <= 65535 or pid > 0xFFFFFFFF or (state.upper() in _LISTEN_STATES and not pid):
+                raise ValueError
+        except ValueError:
+            raise ObservationNotMade("the TCP table (netstat) returned an unreadable TCP row") from None
+        rows.append((port, state.upper(), pid))
     if not rows:
         raise ObservationNotMade(
             "the TCP table (netstat) answered without a readable TCP row"
@@ -492,9 +507,15 @@ def _tcp_rows() -> list[tuple[int, str, int]]:
     return rows
 
 
-def _tail(text: str) -> str:
+def _tail(raw: bytes | None) -> str:
     """The last non-empty line of a tool's output, for a failure reason."""
-    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    if not isinstance(raw, bytes) or not raw:
+        return ""
+    try:
+        text = raw.decode("oem" if os.name == "nt" else "ascii")
+    except UnicodeDecodeError:
+        return " (unreadable diagnostic)"
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
     return f" ({lines[-1][:160]})" if lines else ""
 
 
@@ -649,22 +670,20 @@ def _process_table() -> tuple[
     The failure is returned, not raised, because the answer is cached for the
     process: an exception would re-run the query for every listener. It fails
     when no pwsh/powershell is found or it cannot be run, exits non-zero, or
-    answers without one readable row (a running host always lists itself).
+    answers with an unreadable or empty table (a running host always lists itself).
     """
-    # The separator is a REAL tab, written as `\t` in this Python literal and
-    # therefore already a tab byte by the time PowerShell sees it. It used to be
-    # written as a PowerShell escape inside a SINGLE-quoted string, where `t is
-    # not an escape at all: every row came back as a literal "123`t456`t..." ,
-    # nothing ever split on a tab, every pid failed `isdigit`, and this table was
-    # silently empty for every caller. An empty table means no command line and
-    # no ancestry, which makes owner matching impossible and turns every live
-    # managed port into a FOREIGN_CONFLICT.
+    # Bypass both shells' text formatting and the caller's code page. Windows
+    # command lines may contain tabs and newlines, but never a NUL. Use real
+    # tabs for fields and an empty final record to detect a truncated table.
     script = (
-        "Get-CimInstance Win32_Process | "
+        "$ErrorActionPreference = 'Stop'; "
+        "$rows = Get-CimInstance Win32_Process | "
         "ForEach-Object { '{0}\t{1}\t{2}\t{3}\t{4}' -f "
         "$_.ProcessId, $_.ParentProcessId, "
         "$(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { '' }), "
-        "$_.ExecutablePath, $_.CommandLine }"
+        "$_.ExecutablePath, $_.CommandLine }; "
+        "$bytes = [Text.UTF8Encoding]::new($false, $true).GetBytes(($rows -join [char]0) + [char]0 + [char]0); "
+        "[Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)"
     )
     command_lines: dict[int, str] = {}
     parents: dict[int, int] = {}
@@ -678,7 +697,7 @@ def _process_table() -> tuple[
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             [shell, "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True, text=True, timeout=60.0, check=False,
+            capture_output=True, timeout=60.0, check=False,
             creationflags=NO_WINDOW,
         )
     except subprocess.TimeoutExpired:
@@ -692,30 +711,30 @@ def _process_table() -> tuple[
     if completed.returncode != 0:
         return command_lines, parents, (
             f"the process table (Win32_Process) exited {completed.returncode}"
-            + _tail(completed.stderr or completed.stdout)
+            + _tail(completed.stderr)
         ), executables, creations
-    for line in completed.stdout.splitlines():
-        pid_text, _, rest = line.partition("\t")
-        parent_text, _, rest = rest.partition("\t")
-        created_text, _, rest = rest.partition("\t")
-        # The command line is the last column: it is the only one that may
-        # itself contain a tab.
-        executable, _, cmdline = rest.partition("\t")
-        if not pid_text.strip().isdigit():
-            continue
-        pid = int(pid_text.strip())
-        command_lines[pid] = cmdline.strip()
-        if executable.strip():
-            executables[pid] = executable.strip()
-        if created_text.strip().isdigit():
-            creations[pid] = int(created_text.strip())
-        if parent_text.strip().isdigit():
-            parents[pid] = int(parent_text.strip())
-    if not command_lines:
-        return command_lines, parents, (
-            "the process table (Win32_Process) answered without a readable row"
-            + _tail(completed.stderr or completed.stdout)
-        ), executables, creations
+    if not isinstance(completed.stdout, bytes) or completed.stderr != b"":
+        return {}, {}, "the process table (Win32_Process) returned unusable streams", {}, {}
+    try:
+        table = completed.stdout.decode("utf-8")
+        if not table.endswith("\0\0"):
+            raise ValueError
+        for record in table[:-2].split("\0"):
+            pid_text, parent_text, created_text, executable, cmdline = record.split("\t", 4)
+            if not all(re.fullmatch("[0-9]+", n) for n in (pid_text, parent_text, created_text or "0")):
+                raise ValueError
+            pid = int(pid_text)
+            if pid in command_lines:
+                raise ValueError
+            command_lines[pid] = cmdline
+            parents[pid] = int(parent_text)
+            if executable:
+                executables[pid] = executable
+            if created_text:
+                creations[pid] = int(created_text)
+    except ValueError:
+        # Never publish a partial ownership chain or quote process data.
+        return {}, {}, "the process table (Win32_Process) answered without a readable row", {}, {}
     return command_lines, parents, "", executables, creations
 
 
