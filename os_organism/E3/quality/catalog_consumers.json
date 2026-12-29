@@ -3141,6 +3141,11 @@
    "providers": [],
    "tests": []
   },
+  "os_organism/E3/devtools/tests/test_native_proof_inputs.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "os_organism/E3/devtools/tests/test_release_activate.py": {
    "production": [],
    "providers": [],
@@ -13189,6 +13194,7 @@
      "os_organism/E3/devtools/tests/test_eol_policy.py",
      "os_organism/E3/devtools/tests/test_import_boundaries.py",
      "os_organism/E3/devtools/tests/test_master_guard_hooks.py",
+     "os_organism/E3/devtools/tests/test_native_proof_inputs.py",
      "os_organism/E3/devtools/tests/test_release_activate.py",
      "os_organism/E3/devtools/tests/test_release_materialize.py",
      "os_organism/EC/bootstrap/tests/test_campaign.py",
