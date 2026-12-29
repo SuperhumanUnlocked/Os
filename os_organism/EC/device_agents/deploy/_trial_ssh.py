@@ -128,11 +128,15 @@ class _Channel:
             return await stream.readexactly(size)
 
 
+def channel(target):
+    return _transport(_argv(target))
+
+
 @asynccontextmanager
-async def channel(target):
+async def _transport(argv):
     async with asyncio.timeout(20):
         process = await asyncio.create_subprocess_exec(
-            *_argv(target), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, limit=65536)
     try:
         yield _Channel(process)

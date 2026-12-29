@@ -169,6 +169,31 @@ curl http://<device-host>:8000/info
 | release | OS byte-range lock on an open handle (`msvcrt.locking` / `fcntl.flock`); released on every path and by the kernel if the holder dies; no PID record, no stale heuristic. On Windows the release after `TerminateProcess` can land milliseconds after `wait()` returns. Not `EC/bootstrap/lock.py` |
 | limit | mutual exclusion holds only between callers that resolve the same lock directory **and** the same device key. Not excluded: callers resolving different state roots (e.g. dev lanes with their own `paths.data_dir`, whatever their repository or worktree), two MainHosts, or two spellings of one host (name vs IP, short vs FQDN) |
 
+### Supervised Spark window (Lane 2)
+
+Only PL operates this path. Use the clean published `Lane2_Feature_BL167_Runtime_Overlay_and_Artifact_Provisioning_R4` checkout at `D:\Os\Dev_Lane2`, with its own Python. No R4 release required. This admission is private to window operations. Ordinary deployment, bootstrap and Trial retain Production admission. PL verifies the assignment, independently records original evidence and the OS return card outside the candidate, and withdraws writers across accounts and lanes. Include Router, deploy, bootstrap, Trial, retries, queued jobs, transfers, tunnels and every child capable of late dispatch. Keep them withdrawn through verified return. The locks cannot enforce this against other users.
+
+Before contact PL provides `D:\Os\Local\BL167-R4\reservation.json`, one UTF-8 JSON object with exactly these keys. Freeze it and the source through return. No runtime paths or shell commands are accepted from it.
+
+| Keys | Independent PL evidence |
+|---|---|
+| lane, attempt, source | Integer 2, fresh 32 lowercase hex attempt, full 40 lowercase hex commit matching HEAD and branch upstream |
+| device_id, endpoint, machine | Provisioned internal_2 Device ID, exact http://HOST:8000 from the binding checked against the operating endpoint, Spark /etc/machine-id |
+| binding, trust | Lowercase SHA256 of marked D:\Os\Prod_State\deployment_targets.yaml and operator ~/.ssh/known_hosts after verifying the SSH key |
+| payload, bundle | Full installed Production agent_payload_id and profile_bundle_id, 64 lowercase hex each. Never substitute the candidate app hash |
+| code, profiles, unit, environment | Lowercase SHA256 of the original current release-manifest.json, current profile-manifest.json, /etc/systemd/system/os-device-agent.service and /opt/os_organism/device-agent/config/agent.env |
+
+Require the original account deploy lock already present and no trial.pending. Both fixed units must be loaded under /etc/systemd/system without drop-ins, using the provisioned account, single uvicorn process and system.slice cgroup v2. Production is enabled, Restart=always, 1.0.29 on 8000. PL preconfigures disabled loopback-only os-device-agent-dev.service with Restart=no. F1 alone supports an absent or empty /opt/os_organism-dev and no Development process. Anything else stays RECOVERY. No grants, installation, activation or Trial changes.
+
+Run `python -m os_organism.EC.device_agents.deploy window status --attempt ID`. Review the state, blockers and separate Production inventory fields. ASSIGNED can coexist with FREE. Missing evidence is unknown. Status performs no repair. Before each action obtain fresh status and run `python -m os_organism.EC.device_agents.deploy window ACTION --attempt ID --predecessor TOKEN --drained`. The 120-second token binds owner, journal and observed facts. Only PL can attest complete drain. It is not authentication.
+
+* READY → open stops verified Production. OPEN requires both down, Production EMPTY, Ollama INACTIVE and complete FREE. No implicit clear or launch.
+* OPEN → drain independently rechecks absence of Development and vacancy. DRAINED → close starts only original Production. PL resumes writers only after CLOSED and independent endpoint and binding verification.
+* On contention (17), refusal or interruption (16), lost reply or reboot, retain withdrawal. Reconcile the original attempt and children. Only a matching unresolved journal and fresh unblocked facts with a token allow recover. Two agreeing observations can confirm DRAINED or original CLOSED without service control. Never replay, delete a journal, force a lock or adopt a running Development service.
+* F2 must record intent before any write, bind the same owner and attempt to the selected generation, boot, installed bytes, service invocation, PID and listener, and recheck vacancy before admission. F3 must independently prove Development slot, writers, jobs, transfers, workloads and late dispatch drained for that exact selection. Both must participate in the same exclusion and recovery record. F1 has no such producer and refuses Development control.
+
+Window journal and alias lock live beside the reservation. Existing account single-flight remains held through SSH completion. The Device flocks /opt/os_organism across aliases through readback and passes the descriptor to service control on stdin. The nested .deploy.lock is released before inventory readback. PL maintains continuous exclusion between commands.
+
 ### Remote activation
 
 `deploy/remote/activate.sh` (+ stdlib-only `remote/bundle_verify.py`, both run on the device). Precondition: NOPASSWD sudo for `systemctl stop|start os-device-agent` (ssh `BatchMode=yes`); nothing in `deploy/` installs that rule, bootstrap's preflight only reports it. Exit codes (script header; `STATUS_MAP` in `deploy/ops.py`): 0 OK/UNCHANGED (stdout token decides), 10 VALIDATION_FAILED, 11 INTEGRITY_CONFLICT, 12 DEPLOYMENT_BUSY, 13 FIRST_ACTIVATION_FAILED, 14 ACTIVATION_FAILED_ROLLED_BACK, 15 ROLLBACK_FAILED, 16 ACTIVATION_UNVERIFIED.
@@ -263,7 +288,7 @@ Agent SemVer `__version__` in `app/__init__.py` (in tree **1.0.29**); **bump on 
 
 ## Gotchas
 
-- **Shared device, not isolation:** only deploy and bootstrap are gated. Runtime start/stop/inventory against the shared agent is not: a dev lane pointed at the same device can affect productive workloads. Lane ports (18xxx/28xxx) separate MainHost services, never the device.
+- **Shared device, not isolation:** deploy, bootstrap, Trial deployment and window commands require admitted Production. Runtime start/stop/inventory against the shared agent can still affect productive workloads. Lane ports (18xxx/28xxx) separate MainHost services, never the device.
 - **An unusable `docker` is a result:** `DockerInspector._run` catches `subprocess.TimeoutExpired` and `(OSError, subprocess.SubprocessError)` and returns `CompletedProcess(returncode=-1)`, `stderr` = `not-executable: <ExceptionType>: <msg>`; `FileNotFoundError` (no docker on `PATH`, e.g. the MainHost) and `PermissionError` mean the same as a timeout. `inspect()` `exists=False` is the absence of an observation, never a claim the container is absent; the presence verdict comes from `observe_container` (total, `INDETERMINATE` for a binary it cannot execute). `api/failure.py` then returns 200 `ok=False` (no classification, no store write); `core/resolver.py` `image_identity()` returns `None`, so Step 9's `KNOWN_FAILURE_RUNTIME` cannot fire (`if _digest and _store:`). Step 8.5 limit: broad `except Exception` and no dropdown filter without a digest, so on a host without docker a dropdown may offer a value the store knows is bad.
 - **docker-500 contract:** `container_running` (backing `GET /runtime/container/{name}/running`, no Router client) keeps its own runner and catches only `subprocess.TimeoutExpired` (→ `running: false`); an unusable docker raises → **HTTP 500**, meaning "the probe failed", not "the container is gone". Never give it `_run`'s answer. Not a legal reconciliation observer (no uncertainty, no incarnation identity).
 - **Heavy timeout** leaves the physical effect uncertain. Observe before deciding on any new operation.

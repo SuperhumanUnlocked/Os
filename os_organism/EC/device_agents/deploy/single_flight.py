@@ -195,6 +195,12 @@ def single_flight(binding: Any, *, locks_dir_override: Optional[Path] = None):
     the `finally` below; and by the kernel if this process does not reach it.
     """
     key = device_key(binding)
+    with _hold(key, locks_dir_override) as path:
+        yield path
+
+
+@contextmanager
+def _hold(key, locks_dir_override):
     path = lock_path_for(key, override=locks_dir_override)
     path.parent.mkdir(parents=True, exist_ok=True)
 

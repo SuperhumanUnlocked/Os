@@ -131,6 +131,12 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
     return ops.bootstrap(binding, manifest, args.bundle)
 
 
+def _window_command(args):
+    from ._window import run
+
+    return run(args)
+
+
 def _trial_command(args):
     from ._trial_cli import run
 
@@ -148,6 +154,13 @@ def _build_parser(parser_type=argparse.ArgumentParser) -> argparse.ArgumentParse
         description="Device-agent deploy pipeline.",
     )
     subs = parser.add_subparsers(dest="command", required=True)
+
+    window = subs.add_parser("window", allow_abbrev=False, help="PL-supervised internal_2 handover")
+    window.add_argument("action", choices=("status", "open", "drain", "recover", "close"))
+    window.add_argument("--attempt", required=True, help="PL reservation ID (32 lowercase hex)")
+    window.add_argument("--predecessor", help="Fresh status evidence digest")
+    window.add_argument("--drained", action="store_true", help="PL confirms reservation and complete writer/dispatch drain")
+    window.set_defaults(func=_window_command)
 
     trial = subs.add_parser("trial", allow_abbrev=False, help="Assign, clear or read one installed Trial. Never launch.")
     actions = trial.add_subparsers(dest="action", required=True)
