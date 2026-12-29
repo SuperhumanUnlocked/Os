@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-    Lane command for the Epoptis Observer: build it, check it, start it in
-    this terminal, stop or probe it from another one, or rebuild its state.
+    Lane command for the Epoptis Observer: build it, stage its language
+    adapters, check it, start it in this terminal, stop or probe it from
+    another one, rebuild its state, or state the active release's evidence.
 
 .DESCRIPTION
     The lane is the checkout this file lives in (three levels above it). Its
@@ -34,6 +35,23 @@
             before that leaves the previous pair in bin\ untouched. The
             caller's environment is restored afterwards.
 
+            A lane build then stages the language adapters (next verb).
+
+    stage-adapters
+            Lane only; builds nothing. Puts every package of
+            os_organism\Epoptis\language_adapters with its receipt at
+
+                <machine-local root>\epoptis-observer\<lane key>\adapters\<id>\
+
+            so that `source-analysis` may launch it. adapter.receipt.json
+            binds this lane root, the package's files, the root environment's
+            interpreter and its base by SHA-256; the Observer refuses the
+            adapter when one of them differs. Each package is staged beside
+            that directory, started once with --version there, and then takes
+            the previous one's place; a failure leaves the previous one.
+            Neither the Observer's bin\ nor its receipt is touched, so an
+            adapter is replaced without a build.
+
     build -ReleaseCommit <sha>
             The release build form, run by materialize step
             [6c] on the extracted release tree before its inventory. The same
@@ -44,6 +62,11 @@
 
                 <release>\os_organism\Epoptis\observer\bin\epoptis-observer.exe
                 <release>\os_organism\Epoptis\observer\bin\epoptis-observer.receipt.json
+
+            stages the language adapters with their receipts, bound to that
+            release directory and commit, before them in
+
+                <release>\os_organism\Epoptis\observer\adapters\<id>\
 
             and removes its CARGO_TARGET_DIR, which belongs to that release
             directory alone (unchanged by BL-194 B0-E: <tree drive>\Temp\
@@ -155,6 +178,15 @@
             The event is opened for SYNCHRONIZE only, under the Observer's
             own name for it (FNV-1a 64 of the canonical state directory).
 
+    release-evidence
+            Writes nothing. Prints one JSON line: what `source-analysis
+            --installation production --manifest <file>` binds a release
+            source to. The release is the one roots.production of -Config
+            points at. This tree's own tools\release\release-common.ps1
+            decides (Get-ReleaseJunction, Read-ReleaseManifest,
+            Get-ReleaseIntegrityProblem, Get-StateRoot); any problem it finds
+            is a refusal, exit 2. It runs this tree's interpreter only.
+
     Exit codes: 0 success (check; start, stop, rebuild-state: the Observer's
     own code), 1 build or tool failure, 2 refused (no machine file, missing or
     conflicting instance argument, no or several instances with the given
@@ -182,7 +214,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('build', 'check', 'probe', 'start', 'stop', 'rebuild-state')]
+    [ValidateSet('build', 'check', 'probe', 'start', 'stop', 'rebuild-state', 'stage-adapters', 'release-evidence')]
     [string]$Verb,
 
     # Positional on purpose: the MainHost pane script quotes every argument,
@@ -250,6 +282,13 @@ $BUILD_ENV = [ordered]@{
 # files here (relative to the release root), covered by its tree digest.
 $TREE_BIN = 'os_organism\Epoptis\observer\bin'
 $RELEASE_MANIFEST = 'release.json'
+# The language adapters: their packages, and where a release tree carries the
+# staged ones (a lane: adapters\ beside its bin\).
+$ADAPTER_PACKAGES = 'os_organism\Epoptis\language_adapters'
+$TREE_ADAPTERS = 'os_organism\Epoptis\observer\adapters'
+$ADAPTER_FILE = 'adapter.json'
+$ADAPTER_RECEIPT = 'adapter.receipt.json'
+$RELEASE_TOOLS = 'tools\release\release-common.ps1'
 # A lane build's input set, relative to the lane root: a difference in any of
 # these since the receipt's commit makes the build stale.
 $BUILD_INPUTS = @(
@@ -394,6 +433,173 @@ function Move-LaneBin([string]$Staging) {
     }
 }
 
+# The root environment's interpreter as the adapters get it: the launcher, its
+# settings, and the base interpreter those settings name.
+function Get-RootInterpreter {
+    $venv = Join-Path $laneRoot '.venv'
+    $settings = Join-Path $venv 'pyvenv.cfg'
+    $launcher = Join-Path $venv 'Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $settings -PathType Leaf)) {
+        Write-Failure "the language adapters need the root environment: $settings is missing"
+    }
+    $values = @{}
+    foreach ($line in [System.IO.File]::ReadAllLines($settings)) {
+        $name, $value = $line -split '=', 2
+        if ($null -ne $value) { $values[$name.Trim()] = $value.Trim() }
+    }
+    $version = if ($values.ContainsKey('version_info')) { $values['version_info'] } else { "$($values['version'])" }
+    if ($version -cnotmatch '^(\d+)\.(\d+)\.\d+' -or -not $values.ContainsKey('home')) {
+        Write-Failure "$settings names no base interpreter and version"
+    }
+    $library = "python$($Matches[1])$($Matches[2]).dll"
+    $files = @($launcher, $settings, (Join-Path $values['home'] 'python.exe'), (Join-Path $values['home'] $library))
+    foreach ($file in $files) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            Write-Failure "the language adapters need the root environment: $file is missing"
+        }
+    }
+    return @{ Launcher = $launcher; Version = $version; Files = $files }
+}
+
+# Stage every language adapter package of this tree below $Place, each with
+# its receipt. $Release: the commit of a release build, '' for a lane. A tree
+# without packages has nothing to stage.
+function Install-LanguageAdapters([string]$Place, [string]$Release) {
+    $sources = Join-Path $laneRoot $ADAPTER_PACKAGES
+    if (-not (Test-Path -LiteralPath $sources -PathType Container)) { return }
+    $packages = @(Get-ChildItem -LiteralPath $sources -Directory |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName $ADAPTER_FILE) -PathType Leaf })
+    if (-not $packages.Count) { return }
+    $interpreter = Get-RootInterpreter
+    $listed = { param([string]$Path, [string]$Name) [ordered]@{ path = $Name; sha256 = "sha256:$(Get-Sha256 $Path)" } }
+    # Beside $Place: a half-made package is never in the adapters directory.
+    $stagingRoot = "$Place.staging"
+    if (Test-Path -LiteralPath $stagingRoot) { Remove-Item -LiteralPath $stagingRoot -Recurse -Force }
+    try {
+        foreach ($package in $packages) {
+            $id = $package.Name
+            $declared = Get-Content -LiteralPath (Join-Path $package.FullName $ADAPTER_FILE) -Raw | ConvertFrom-Json -AsHashtable
+            if ($declared['id'] -cne $id -or $declared['executable'] -cnotmatch '^[A-Za-z0-9_]+\.py$') {
+                Write-Failure "$($package.FullName)\$ADAPTER_FILE names id '$($declared['id'])' and executable '$($declared['executable'])'"
+            }
+            if ($Release) {
+                $commit = $Release
+                $dirty = $false
+            } else {
+                $git = Resolve-Tool 'git'
+                $commit = (& $git -C $laneRoot rev-parse HEAD 2>&1 | Out-String).Trim()
+                if ($LASTEXITCODE -ne 0) { Write-Failure "git rev-parse HEAD failed: $commit" }
+                $status = & $git -C $laneRoot status --porcelain=v1 --untracked-files=all -- "$($ADAPTER_PACKAGES.Replace('\', '/'))/$id"
+                if ($LASTEXITCODE -ne 0) { Write-Failure "git status of the adapter package $id failed" }
+                $dirty = @(@($status) | Where-Object { $_ }).Count -gt 0
+            }
+            $staged = Join-Path $stagingRoot $id
+            [void][System.IO.Directory]::CreateDirectory($staged)
+            $files = @($ADAPTER_FILE, $declared['executable'])
+            foreach ($name in $files) {
+                [System.IO.File]::Copy((Join-Path $package.FullName $name), (Join-Path $staged $name))
+            }
+            $said = (& $interpreter.Launcher -I -S -B (Join-Path $staged $declared['executable']) --version 2>&1 | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { Write-Failure "the adapter $id does not start: $said" }
+            $own = $said | ConvertFrom-Json -AsHashtable
+            if ($own['id'] -cne $id -or $own['version'] -cne $declared['version'] -or
+                $own['protocol_version'] -ne $declared['protocol_version'] -or $own['python'] -cne $interpreter.Version) {
+                Write-Failure "the adapter $id calls itself $said, which is not its $ADAPTER_FILE on Python $($interpreter.Version)"
+            }
+            $receipt = [ordered]@{
+                schema_version   = 1
+                id               = $id
+                version          = $declared['version']
+                protocol_version = $declared['protocol_version']
+                installation     = [ordered]@{ root = $laneRoot; commit = $(if ($Release) { $Release } else { $null }) }
+                files            = @($files | ForEach-Object { & $listed (Join-Path $staged $_) $_ })
+                interpreter      = [ordered]@{
+                    version = $interpreter.Version
+                    files   = @($interpreter.Files | ForEach-Object { & $listed $_ $_ })
+                }
+                source           = [ordered]@{ commit = $commit; dirty = $dirty }
+                staged_at        = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+            }
+            $json = ($receipt | ConvertTo-Json -Depth 4) -replace "`r`n", "`n"
+            [System.IO.File]::WriteAllText((Join-Path $staged $ADAPTER_RECEIPT), $json + "`n", [System.Text.UTF8Encoding]::new($false))
+
+            # The previous package gives way only to a complete one, and comes
+            # back when that one cannot take its place.
+            $target = Join-Path $Place $id
+            $previous = Join-Path $stagingRoot "$id.previous"
+            [void][System.IO.Directory]::CreateDirectory($Place)
+            $hadPrevious = Test-Path -LiteralPath $target
+            try {
+                if ($hadPrevious) { [System.IO.Directory]::Move($target, $previous) }
+                [System.IO.Directory]::Move($staged, $target)
+            } catch {
+                $why = $_.Exception.Message
+                if ($hadPrevious -and -not (Test-Path -LiteralPath $target)) { [System.IO.Directory]::Move($previous, $target) }
+                Write-Failure "the adapter $id could not take its place in ${Place}, which is as before (does an analysis run?): $why"
+            }
+            Write-Host "[OK] Adapter: $target version=$($declared['version']) commit=$commit dirty=$dirty"
+        }
+    } finally {
+        if (Test-Path -LiteralPath $stagingRoot) { Remove-Item -LiteralPath $stagingRoot -Recurse -Force }
+    }
+}
+
+function Invoke-StageAdapters {
+    if ($isRelease) {
+        Write-Refusal ("$laneRoot is a materialized release ($RELEASE_MANIFEST): its adapters were staged when it " +
+            "was built, in $(Join-Path $laneRoot $TREE_ADAPTERS)")
+    }
+    Install-LanguageAdapters (Join-Path $laneDir 'adapters') ''
+    exit 0
+}
+
+# What the release owner's own checks say about the release roots.production
+# points at, as one JSON line. Nothing is decided here.
+function Invoke-ReleaseEvidence {
+    $tools = Join-Path $laneRoot $RELEASE_TOOLS
+    if (-not (Test-Path -LiteralPath $tools -PathType Leaf)) { Write-Refusal "no release tools at $tools" }
+    try {
+        $machine = Get-Content -LiteralPath $Config -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable
+        $current = $machine['roots']['production']
+    } catch {
+        Write-Refusal "machine file $Config names no roots.production: $($_.Exception.Message)"
+    }
+    if ($current -isnot [string] -or -not [System.IO.Path]::IsPathFullyQualified($current)) {
+        Write-Refusal "machine file $Config names no roots.production"
+    }
+    $pointer = [System.IO.Path]::GetFullPath($current).TrimEnd('\')
+    $prodRoot = [System.IO.Path]::GetDirectoryName($pointer)
+    $name = [System.IO.Path]::GetFileName($pointer)
+    try {
+        . $tools
+        $id = Get-ReleaseJunction $prodRoot $name
+        if (-not $id) { throw "$pointer does not exist" }
+        $releaseDir = Join-Path $prodRoot "releases\$id"
+        $manifest = Read-ReleaseManifest $releaseDir
+        if ($manifest['rehearsal']) { throw "$releaseDir is a rehearsal" }
+        $problem = Get-ReleaseIntegrityProblem $releaseDir $manifest['tree_digest'] $manifest['venv_digest'] `
+            $manifest['caddy']['sha256'] (Get-ReleaseLayout $releaseDir).package
+        if ($problem) { throw "$releaseDir is not intact: $problem" }
+        $evidence = [ordered]@{
+            schema_version = 1
+            kind           = 'release'
+            repository     = 'Os'
+            environment    = 'production'
+            current        = $pointer
+            root           = Get-PhysicalPath $releaseDir
+            tag            = $manifest['tag']
+            commit         = $manifest['commit']
+            tree_digest    = $manifest['tree_digest']
+            state_root     = Get-StateRoot $prodRoot
+        }
+        if ((Get-ReleaseJunction $prodRoot $name) -cne $id) { throw "$pointer moved while $id was verified" }
+    } catch {
+        Write-Refusal "no release evidence: $($_.Exception.Message)"
+    }
+    Write-Output ($evidence | ConvertTo-Json -Compress)
+    exit 0
+}
+
 function Invoke-Build {
     if ($isRelease) {
         Write-Refusal ("$laneRoot is a materialized release ($RELEASE_MANIFEST): a sealed release never " +
@@ -475,6 +681,8 @@ function Invoke-Build {
     # (this release's alone) goes. A lane writes both to bin.staging\ and then
     # promotes that directory to bin\ (Move-LaneBin below).
     if ($releaseBuild) {
+        # First: without its adapters the tree gets no Observer either.
+        Install-LanguageAdapters (Join-Path $laneRoot $TREE_ADAPTERS) $ReleaseCommit
         $placeDir = $treeDir
         [void][System.IO.Directory]::CreateDirectory($placeDir)
     } else {
@@ -524,6 +732,7 @@ function Invoke-Build {
     Write-Host "[OK] Binary:  $placedBinary"
     Write-Host "[OK] Receipt: $placedReceipt"
     Write-Host "[OK] commit=$commit dirty=$($receipt.dirty) lock=$lockAfter binary=$($receipt.binary_sha256)"
+    if (-not $releaseBuild) { Install-LanguageAdapters (Join-Path $laneDir 'adapters') '' }
     exit 0
 }
 
@@ -870,4 +1079,6 @@ switch ($Verb) {
     'start' { Invoke-Start }
     'stop' { Invoke-Stop }
     'rebuild-state' { Invoke-RebuildState }
+    'stage-adapters' { Invoke-StageAdapters }
+    'release-evidence' { Invoke-ReleaseEvidence }
 }

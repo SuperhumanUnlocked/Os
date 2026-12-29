@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -54,6 +55,7 @@ impl Adapter for Imports<'_> {
     fn tool(&self) -> Tool {
         Tool {
             id: "fixture-imports".into(),
+            identity: sha256(b"fixture").unwrap(),
             language: Label::Python,
             version: "1".into(),
         }
@@ -67,7 +69,7 @@ impl Adapter for Imports<'_> {
         vec![Relation::Imports]
     }
 
-    fn observe(&self, batch: &Batch) -> Result<BTreeMap<String, Facts>, String> {
+    fn observe(&self, batch: &Batch) -> Observation {
         self.starts.set(self.starts.get() + 1);
         let mut claims = BTreeMap::new();
         for path in &batch.targets {
@@ -115,7 +117,10 @@ impl Adapter for Imports<'_> {
         }
         (self.twist)(&mut claims);
         (self.during)();
-        Ok(claims)
+        Observation {
+            claims: Ok(claims),
+            run: None,
+        }
     }
 }
 
@@ -151,8 +156,7 @@ impl Lab {
                                         "lane_2": self.lane_2}});
         std::fs::write(&config, document.to_string()).unwrap();
         AnalysisContext::new(
-            self.rig.main.as_os_str(),
-            git_exe().as_os_str(),
+            Some((self.rig.main.as_os_str(), git_exe().as_os_str())),
             &config,
             installation,
             Some(self.owner_file()),
@@ -174,7 +178,7 @@ impl Lab {
     ) -> AnalysisResult {
         let context = self.context(request["environment"].as_str().unwrap(), cancelled);
         let request = AnalysisRequest::parse(request.to_string().as_bytes()).unwrap();
-        answer(&context, &request, &[adapter]).unwrap()
+        answer(&context, &request, Some(&[adapter])).unwrap()
     }
 
     fn installation(&self, key: &str) -> Installation {
@@ -322,6 +326,31 @@ fn a_request_outside_the_analysis_contract_is_refused() {
     );
 
     let base = digest("base");
+    let sealed = json!({"kind": "release", "commit": id, "candidate": base, "manifest": base});
+    let production = json!({"environment": "production", "source": sealed});
+    assert!(
+        AnalysisRequest::parse(
+            analyze(sealed.clone(), production.clone())
+                .to_string()
+                .as_bytes()
+        )
+        .is_ok(),
+        "a release source"
+    );
+    // A staged result is the caller's alone, and only a stated one.
+    let in_index = json!({"kind": "staged", "base": id, "candidate": base, "manifest": base,
+                          "target": id});
+    for (parts, accepted) in [
+        (json!({"publish": false}), true),
+        (json!({"operation": "COMPARE"}), true),
+        (json!({"publish": true}), false),
+        (json!({"publish": null}), false),
+        (json!({}), false),
+    ] {
+        let request = analyze(in_index.clone(), parts);
+        let parsed = AnalysisRequest::parse(request.to_string().as_bytes());
+        assert_eq!(parsed.is_ok(), accepted, "{request}");
+    }
     let owned = json!({"kind": "worktree", "base": id, "candidate": base, "manifest": base});
     let without = |source: &Value, key: &str| {
         let mut source = source.clone();
@@ -375,9 +404,16 @@ fn a_request_outside_the_analysis_contract_is_refused() {
             json!({"publish": false, "delivery": "DELTA"}),
         ),
         ("quiet base_id", json!({"publish": false, "base_id": base})),
+        ("a lane's release", json!({ "source": sealed })),
         (
-            "release",
-            json!({"source": {"kind": "release", "commit": id}}),
+            "a release with a base",
+            json!({"environment": "production", "source": {"kind": "release", "commit": id,
+                   "candidate": base, "manifest": base, "base": id}}),
+        ),
+        (
+            "a release without evidence",
+            json!({"environment": "production", "source": {"kind": "release", "commit": id,
+                   "candidate": base}}),
         ),
         ("export", json!({"source": {"kind": "export"}})),
         ("a lone fingerprint", without(&owned, "manifest")),
@@ -427,17 +463,19 @@ fn a_request_outside_the_analysis_contract_is_refused() {
     let lab = Lab::new(FILES);
     let request = AnalysisRequest::parse(text.as_bytes()).unwrap();
     let context = lab.context("lane_2", &NEVER);
-    assert!(answer(&context, &request, &[]).is_err());
+    assert!(answer(&context, &request, None).is_err());
 }
 
 /// The store follows from the machine directory and the installation's root.
 #[test]
 fn the_trusted_binding_is_checked_before_any_request() {
     let lab = Lab::new(FILES);
-    let new = |config: &Path, installation: &str| {
-        let (root, git) = (lab.rig.main.as_os_str(), git_exe());
-        AnalysisContext::new(root, git.as_os_str(), config, installation, None, &NEVER).is_ok()
+    let git = git_exe();
+    let repository = Some((lab.rig.main.as_os_str(), git.as_os_str()));
+    let with = |repository, config: &Path, installation: &str| {
+        AnalysisContext::new(repository, config, installation, None, &NEVER).is_ok()
     };
+    let new = |config: &Path, installation: &str| with(repository, config, installation);
     lab.context("lane_1", &NEVER);
     let config = lab
         .rig
@@ -446,6 +484,10 @@ fn the_trusted_binding_is_checked_before_any_request() {
         .join("Local/machine-config/observer.local.json");
     assert!(new(&config, "lane_1"));
     assert!(!new(&config, "lane-1"));
+    // Production has no Git context, and a lane nothing else.
+    assert!(with(None, &config, "production"));
+    assert!(!new(&config, "production"));
+    assert!(!with(None, &config, "lane_1"));
     assert!(!new(
         Path::new("machine-config/observer.local.json"),
         "lane_1"
@@ -1181,7 +1223,18 @@ fn a_blob_is_read_whole_or_not_at_all() {
 #[test]
 fn owner_evidence_that_does_not_fit_is_refused() {
     let lab = Lab::new(FILES);
-    let request = |source: Value| analyze(source, json!({}));
+    // Nothing is written whatever the request asks; a staged one cannot ask.
+    let request = |source: Value| {
+        let quiet = source["kind"] == "staged";
+        analyze(
+            source,
+            if quiet {
+                json!({"publish": false})
+            } else {
+                json!({})
+            },
+        )
+    };
     let refused = |name: &str, source: Value, code: GapCode| {
         let result = lab.ask(&request(source), &Imports::default());
         assert_eq!(
@@ -1278,6 +1331,7 @@ fn owner_evidence_that_does_not_fit_is_refused() {
             json!({"files": whole(), "schema_version": 2}),
         ),
         ("unresolved stage", "staged", unstaged(2)),
+        ("no stage", "staged", json!({"files": whole()})),
         ("changes of an index", "staged", json!({"changes": []})),
         (
             "modified nothing",
@@ -1539,8 +1593,7 @@ fn a_killed_writer_leaves_the_last_result_and_blocked_nobody_else() {
         let config: Value = serde_json::from_slice(&std::fs::read(&machine).unwrap()).unwrap();
         let root = config["roots"]["lane_1"].as_str().unwrap();
         let context = AnalysisContext::new(
-            root.as_ref(),
-            git_exe().as_os_str(),
+            Some((root.as_ref(), git_exe().as_os_str())),
             &machine,
             "lane_1",
             None,
@@ -1548,7 +1601,7 @@ fn a_killed_writer_leaves_the_last_result_and_blocked_nobody_else() {
         );
         let request = std::env::var("EPOPTIS_OBSERVER_TEST_REQUEST").unwrap();
         let request = AnalysisRequest::parse(request.as_bytes()).unwrap();
-        let _ = answer(&context.unwrap(), &request, &[&Imports::default()]);
+        let _ = answer(&context.unwrap(), &request, Some(&[&Imports::default()]));
         return;
     }
     let lab = Lab::new(FILES);
@@ -1661,3 +1714,5 @@ fn two_installations_publish_at_once() {
     assert_eq!(result.metrics.reference, "FOREIGN");
     assert_eq!(result.status, Status::Complete, "from the source alone");
 }
+
+mod external;

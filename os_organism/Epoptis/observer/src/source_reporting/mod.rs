@@ -23,6 +23,7 @@ mod classify;
 mod contract;
 mod evidence;
 mod git;
+mod process;
 mod roots;
 
 use std::collections::BTreeMap;
@@ -45,7 +46,8 @@ use crate::config::{inside, normalize};
 #[derive(Debug, Clone)]
 pub struct ScanContext {
     repo_root: PathBuf,
-    git_exe: String,
+    /// None for an installation that has no Git.
+    git_exe: Option<String>,
     machine_config: Option<PathBuf>,
     captures: Vec<(Target, PathBuf)>,
     limits: Limits,
@@ -70,13 +72,24 @@ impl ScanContext {
         };
         let context = Self {
             repo_root: absolute("--repo-root", repo_root)?.into(),
-            git_exe: absolute("--git-exe", git_exe)?,
+            git_exe: Some(absolute("--git-exe", git_exe)?),
             machine_config: machine_config.map(Path::to_path_buf),
             captures: Vec::new(),
             limits: Limits::RULED,
         };
         context.git_outside(&context.repo_root)?;
         Ok(context)
+    }
+
+    /// For an installation that reads no Git: only its configured roots.
+    fn without_git(machine_config: &Path) -> Self {
+        Self {
+            repo_root: PathBuf::new(),
+            git_exe: None,
+            machine_config: Some(machine_config.to_path_buf()),
+            captures: Vec::new(),
+            limits: Limits::RULED,
+        }
     }
 
     /// Add the capture `file` for `target`, `production` or `export`. It is
@@ -101,7 +114,8 @@ impl ScanContext {
     }
 
     fn git_outside(&self, root: &Path) -> Result<(), RequestError> {
-        if inside(&physical(Path::new(&self.git_exe)), &physical(root)) {
+        let within = |exe: &String| inside(&physical(Path::new(exe)), &physical(root));
+        if self.git_exe.as_ref().is_some_and(within) {
             return Err(RequestError::new(
                 "--git-exe must lie outside every observed root",
             ));

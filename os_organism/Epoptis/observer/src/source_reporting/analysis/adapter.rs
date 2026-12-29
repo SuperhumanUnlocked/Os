@@ -1,0 +1,624 @@
+//! External language adapters: which one this installation approved, and one
+//! contained run of it (BL-207 AP-3 §7).
+//!
+//! Three inputs stay apart. The package's `adapter.json` declares what it can
+//! do; the receipt beside it, written by `Invoke-Observer.ps1`, binds these
+//! files and this interpreter to this installation; the job file limits one
+//! run to the bytes the Guard bound. An adapter is taken from the
+//! installation's own adapters directory only: one in the analyzed sources has
+//! no authority, and nothing here installs, builds or repairs one.
+//!
+//! A run gets its job in a private scratch directory that is gone when it
+//! ended, however it ended, and answers with one JSON document on stdout.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use super::contract::{
+    AdapterRun, Content, DEFAULT_PROFILE, Depth, Facts, Gap, GapCode, Relation, Stop, Tool,
+    digest_of,
+};
+use super::{Adapter, Batch, Observation};
+use crate::collector::launcher;
+use crate::source_reporting::classify::Label;
+use crate::source_reporting::contract::{Digest, Object, Oid};
+use crate::source_reporting::evidence::{contained, sha256};
+use crate::source_reporting::physical;
+use crate::source_reporting::process::{self, Bounds, Broken};
+use crate::state::lock::InstanceLock;
+
+/// The one package id approved for each capability.
+const APPROVED: [(Label, &str); 1] = [(Label::Python, "python")];
+const PROTOCOL_VERSION: u32 = 1;
+const PACKAGE_VERSION: u32 = 1;
+const RECEIPT_VERSION: u32 = 1;
+const PACKAGE_FILE: &str = "adapter.json";
+const RECEIPT_FILE: &str = "adapter.receipt.json";
+/// Where in the interpreter's environment its home is written: machine-local
+/// text, so no part of the tool's identity.
+const ENVIRONMENT_FILE: &str = "pyvenv.cfg";
+/// The largest file of a package, its interpreter or its receipt.
+const MAX_FILE: u64 = 64 << 20;
+
+/// What a run may take.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Limits {
+    /// One adapter run. The whole Python inventory of a lane takes about 4 s.
+    pub adapter: Duration,
+    /// The whole operation. One Git process per blob dominates it.
+    pub guard: Duration,
+}
+
+impl Limits {
+    pub const RULED: Self = Self {
+        adapter: Duration::from_secs(120),
+        guard: Duration::from_secs(900),
+    };
+    /// As much as the store can hold.
+    const STDOUT: u64 = 256 << 20;
+    const STDERR: u64 = 1 << 20;
+}
+
+/// The end of one operation: the caller's cancellation or its deadline.
+pub(super) struct Watch {
+    pub cancelled: &'static AtomicBool,
+    pub end: Instant,
+    pub limits: Limits,
+}
+
+impl Watch {
+    pub fn alive(&self) -> Result<(), Stop> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            Err(Gap::new(GapCode::Cancelled, "cancelled by the caller").into())
+        } else if Instant::now() >= self.end {
+            let limit = self.limits.guard.as_secs();
+            Err(Gap::new(GapCode::Limit, format!("not done within {limit} s")).into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Where an installation keeps its adapters, and what they must be bound to.
+pub(super) struct Home<'a> {
+    pub adapters: PathBuf,
+    pub scratch: PathBuf,
+    /// The installation's root: its `.venv` is the interpreter.
+    pub root: &'a Path,
+    /// The commit of a sealed release; none for a lane.
+    pub release: Option<&'a Oid>,
+}
+
+/// `adapter.json`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Package {
+    schema_version: u32,
+    id: String,
+    version: String,
+    languages: Vec<Label>,
+    analysis_levels: Vec<Depth>,
+    relations: Vec<Relation>,
+    executable: String,
+    protocol_version: u32,
+}
+
+/// `adapter.receipt.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    schema_version: u32,
+    id: String,
+    version: String,
+    protocol_version: u32,
+    installation: Object<Installed>,
+    /// Every file of the package, relative to it.
+    files: Vec<Object<Sealed>>,
+    interpreter: Object<Interpreter>,
+    #[serde(rename = "source")]
+    _source: Object<Origin>,
+    #[serde(rename = "staged_at")]
+    _staged_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Installed {
+    root: String,
+    /// Of a release.
+    commit: Option<Oid>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sealed {
+    path: String,
+    sha256: Digest,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Interpreter {
+    version: String,
+    /// The environment's launcher and settings, and the base interpreter.
+    files: Vec<Object<Sealed>>,
+}
+
+/// What the package was staged from; for people, no part of the check.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Origin {
+    #[serde(rename = "commit")]
+    _commit: Oid,
+    #[serde(rename = "dirty")]
+    _dirty: bool,
+}
+
+/// The approved adapters of one installation.
+#[derive(Default)]
+pub(super) struct Bound {
+    pub adapters: Vec<External>,
+    /// Why a language that has a package has no usable one.
+    pub refused: BTreeMap<Label, String>,
+}
+
+/// One adapter whose files, interpreter and receipt agreed.
+pub(super) struct External {
+    package: Package,
+    language: Label,
+    dir: PathBuf,
+    interpreter: PathBuf,
+    root: PathBuf,
+    release: Option<Oid>,
+    scratch: PathBuf,
+    /// Of the receipt file.
+    receipt: Digest,
+    /// What decides its answers, without a path of this machine.
+    identity: Digest,
+}
+
+/// The one approved adapter per capability at `home`.
+pub(super) fn resolve(home: &Home) -> Bound {
+    let mut bound = Bound::default();
+    for (language, id) in APPROVED {
+        let dir = home.adapters.join(id);
+        if dir.symlink_metadata().is_err() {
+            continue;
+        }
+        match bind(home, dir, language, id) {
+            Ok(adapter) => bound.adapters.push(adapter),
+            Err(why) => {
+                bound.refused.insert(language, why);
+            }
+        }
+    }
+    bound
+}
+
+fn bind(home: &Home, dir: PathBuf, language: Label, id: &str) -> Result<External, String> {
+    // A second package that claims the language leaves open which one is meant.
+    let others = std::fs::read_dir(&home.adapters).map_err(|_| "its directory is unreadable")?;
+    for other in others.flatten() {
+        let claims = read(&other.path().join(PACKAGE_FILE))
+            .and_then(|bytes| serde_json::from_slice::<Object<Package>>(&bytes).ok());
+        if other.file_name() != id
+            && claims.is_some_and(|Object(package)| package.languages.contains(&language))
+        {
+            return Err("ambiguous: another package claims the language".into());
+        }
+    }
+    if physical(&dir) != format!("{}\\{id}", physical(&home.adapters)) {
+        return Err("it is reached through a link".into());
+    }
+    let (package, receipt, identity) = verified(&dir, home.root, home.release)?;
+    if package.id != id || package.languages != [language] {
+        return Err("adapter.json names another id or language".into());
+    }
+    Ok(External {
+        package,
+        language,
+        dir,
+        interpreter: launcher::interpreter(home.root),
+        root: home.root.to_path_buf(),
+        release: home.release.cloned(),
+        scratch: home.scratch.clone(),
+        receipt,
+        identity,
+    })
+}
+
+fn read(path: &Path) -> Option<Vec<u8>> {
+    use io::Read as _;
+    let mut bytes = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    file.take(MAX_FILE + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_FILE).then_some(bytes)
+}
+
+/// The package at `dir`, once its receipt was written for the installation at
+/// `root` and every file the receipt names still has its digest.
+fn verified(
+    dir: &Path,
+    root: &Path,
+    release: Option<&Oid>,
+) -> Result<(Package, Digest, Digest), String> {
+    let (Some(package), Some(receipt)) =
+        (read(&dir.join(PACKAGE_FILE)), read(&dir.join(RECEIPT_FILE)))
+    else {
+        return Err("adapter.json or its receipt is missing".into());
+    };
+    let bound = sha256(&receipt).ok_or("its receipt cannot be hashed")?;
+    let Object(package) = serde_json::from_slice::<Object<Package>>(&package)
+        .map_err(|error| format!("adapter.json: {error}"))?;
+    let Object(receipt) = serde_json::from_slice::<Object<Receipt>>(&receipt)
+        .map_err(|error| format!("its receipt: {error}"))?;
+    if package.protocol_version != PROTOCOL_VERSION || receipt.protocol_version != PROTOCOL_VERSION
+    {
+        return Err(format!("its protocol is not {PROTOCOL_VERSION}"));
+    }
+    if package.schema_version != PACKAGE_VERSION
+        || receipt.schema_version != RECEIPT_VERSION
+        || (&receipt.id, &receipt.version) != (&package.id, &package.version)
+        || package.analysis_levels.is_empty()
+    {
+        return Err("adapter.json and its receipt do not fit".into());
+    }
+    let Object(installed) = receipt.installation;
+    if physical(Path::new(&installed.root)) != physical(root)
+        || installed.commit.as_ref() != release
+    {
+        return Err("its receipt is of another installation".into());
+    }
+
+    let Object(interpreter) = receipt.interpreter;
+    let mut parts = vec![format!("python {}", interpreter.version)];
+    let mut named = Vec::new();
+    let mut check = |path: &Path, known: &Digest| -> Result<(), String> {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if read(path).and_then(|bytes| sha256(&bytes)).as_ref() != Some(known) {
+            return Err(format!("{name} is not the file of its receipt"));
+        }
+        if name != ENVIRONMENT_FILE {
+            parts.push(format!("{name} {}", known.as_str()));
+        }
+        Ok(())
+    };
+    for Object(file) in &receipt.files {
+        if !contained(&file.path) {
+            return Err("its receipt names a file outside the package".into());
+        }
+        check(&dir.join(file.path.replace('/', "\\")), &file.sha256)?;
+        named.push(file.path.as_str());
+    }
+    if !named.contains(&PACKAGE_FILE) || !named.contains(&package.executable.as_str()) {
+        return Err("its receipt does not name its executable".into());
+    }
+    let mut runs = Vec::new();
+    for Object(file) in &interpreter.files {
+        let path = Path::new(&file.path);
+        check(path, &file.sha256)?;
+        runs.push(physical(path));
+    }
+    let launcher = launcher::interpreter(root);
+    let settings = root.join(launcher::VENV_DIR).join(ENVIRONMENT_FILE);
+    if ![&launcher, &settings]
+        .into_iter()
+        .all(|own| runs.contains(&physical(own)))
+    {
+        return Err("its receipt does not name the installation's interpreter".into());
+    }
+    parts.sort_unstable();
+    Ok((package, bound, digest_of(&parts)))
+}
+
+/// One batch, as `job.json` gives it to the adapter.
+#[derive(Serialize)]
+struct Job<'a> {
+    protocol_version: u32,
+    request_id: &'a str,
+    /// Opaque to the adapter; its answer repeats it.
+    candidate: &'a Digest,
+    context: &'static str,
+    profile: &'static str,
+    depth: Depth,
+    /// The only directory the adapter may read.
+    roots: [&'a Path; 1],
+    /// The bytes of all entries, one after the other.
+    sources: &'a Path,
+    entries: Vec<Entry<'a>>,
+}
+
+#[derive(Serialize)]
+struct Entry<'a> {
+    path: &'a str,
+    mode: &'a str,
+    content: &'a Content,
+    offset: usize,
+    size: usize,
+    /// Asked about; every other file is only there to be found.
+    target: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    protocol_version: u32,
+    id: String,
+    version: String,
+    request_id: String,
+    candidate: Digest,
+    results: Vec<Object<Observed>>,
+    measured: Object<Measured>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Observed {
+    path: String,
+    /// Of the bytes the adapter read.
+    sha256: Digest,
+    facts: Object<Facts>,
+}
+
+/// The adapter's own clock.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Measured {
+    read_ms: u64,
+    analysis_ms: u64,
+}
+
+impl Adapter for External {
+    fn tool(&self) -> Tool {
+        Tool {
+            id: self.package.id.clone(),
+            identity: self.identity.clone(),
+            language: self.language,
+            version: self.package.version.clone(),
+        }
+    }
+
+    fn depth(&self) -> Depth {
+        *self.package.analysis_levels.iter().max().expect("checked")
+    }
+
+    fn relations(&self) -> Vec<Relation> {
+        let mut relations = self.package.relations.clone();
+        relations.sort_unstable();
+        relations
+    }
+
+    fn observe(&self, batch: &Batch) -> Observation {
+        let mut run = AdapterRun {
+            id: self.package.id.clone(),
+            version: self.package.version.clone(),
+            ..AdapterRun::default()
+        };
+        let claims = self.run(batch, &mut run);
+        Observation {
+            claims,
+            run: Some(run),
+        }
+    }
+}
+
+impl External {
+    fn run(
+        &self,
+        batch: &Batch,
+        measured: &mut AdapterRun,
+    ) -> Result<BTreeMap<String, Facts>, String> {
+        let preparing = Instant::now();
+        let scratch = Scratch::new(&self.scratch).map_err(|_| "no private scratch directory")?;
+        let (job, bytes) = prepare(&scratch.dir, batch).map_err(|_| "its job was not written")?;
+        measured.input_bytes = bytes;
+        measured.prepare_ms = millis(preparing);
+
+        // Nothing of the caller's environment reaches it; -I and -S keep
+        // Python's own search away from everything but its library.
+        let line = format!(
+            "\"{}\" -I -S -B -X utf8 -W ignore \"{}\" \"{}\"",
+            self.interpreter.display(),
+            self.dir.join(&self.package.executable).display(),
+            job.display()
+        );
+        let temporary = scratch.dir.display().to_string();
+        let mut environment = vec![
+            ("TEMP".into(), temporary.clone()),
+            ("TMP".into(), temporary),
+        ];
+        if let Ok(system) = std::env::var("SystemRoot") {
+            environment.push(("SystemRoot".into(), system));
+        }
+        let watch = batch.watch;
+        let left = watch.end.saturating_duration_since(Instant::now());
+        let bounds = Bounds {
+            deadline: watch.limits.adapter.min(left),
+            stdout: Limits::STDOUT,
+            stderr: Limits::STDERR,
+        };
+        let ran = process::run(
+            &line,
+            &scratch.dir,
+            &environment,
+            bounds,
+            Some(watch.cancelled),
+        );
+        measured.wall_ms = ran.wall.as_millis() as u64;
+        measured.cpu_ms = ran.usage.cpu.as_millis() as u64;
+        measured.peak_memory_bytes = ran.usage.peak_memory;
+        measured.processes = ran.usage.processes;
+        let done = ran.outcome.map_err(|broken| match broken {
+            Broken::Cancelled => "cancelled".to_string(),
+            Broken::Deadline => {
+                format!("no answer within {} s", watch.limits.adapter.as_secs_f32())
+            }
+            Broken::Overflow => "its output is over the limit".into(),
+            Broken::Failed => "it could not be started or read".into(),
+        })?;
+        measured.output_bytes = done.stdout.len() as u64;
+        measured.diagnostics = String::from_utf8_lossy(&done.stderr)
+            .trim()
+            .chars()
+            .rev()
+            .take(500)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if done.code != 0 {
+            return Err(format!("it ended with exit code {}", done.code));
+        }
+
+        let reading = Instant::now();
+        let claims = self.claims(batch, &done.stdout, measured)?;
+        // The files that answered are still the approved ones.
+        match verified(&self.dir, &self.root, self.release.as_ref()) {
+            Ok((_, receipt, _)) if receipt == self.receipt => {}
+            _ => return Err("the adapter changed while it ran".into()),
+        }
+        measured.result_ms = millis(reading);
+        Ok(claims)
+    }
+
+    fn claims(
+        &self,
+        batch: &Batch,
+        stdout: &[u8],
+        measured: &mut AdapterRun,
+    ) -> Result<BTreeMap<String, Facts>, String> {
+        let Object(answer) = serde_json::from_slice::<Object<Answer>>(stdout)
+            .map_err(|error| format!("its answer: {error}"))?;
+        if answer.protocol_version != PROTOCOL_VERSION
+            || (&answer.id, &answer.version) != (&self.package.id, &self.package.version)
+            || answer.request_id != batch.request_id
+            || answer.candidate != batch.candidate
+        {
+            return Err("its answer is not to this job".into());
+        }
+        let Object(clock) = answer.measured;
+        measured.read_ms = clock.read_ms;
+        measured.analysis_ms = clock.analysis_ms;
+        let mut claims = BTreeMap::new();
+        for Object(Observed {
+            path,
+            sha256: read,
+            facts: Object(facts),
+        }) in answer.results
+        {
+            let given = batch.sources.get(path.as_str());
+            if given.and_then(|bytes| sha256(bytes)) != Some(read) {
+                return Err(format!("{path}: it read other bytes"));
+            }
+            if claims.insert(path.clone(), facts).is_some() {
+                return Err(format!("{path}: answered twice"));
+            }
+        }
+        Ok(claims)
+    }
+}
+
+pub(super) fn millis(since: Instant) -> u64 {
+    since.elapsed().as_millis() as u64
+}
+
+/// Write the job into `dir`: its file, and how many source bytes it has.
+fn prepare(dir: &Path, batch: &Batch) -> io::Result<(PathBuf, u64)> {
+    let sources = dir.join("sources.bin");
+    let job = dir.join("job.json");
+    let mut content = Vec::new();
+    let mut entries = Vec::with_capacity(batch.sources.len());
+    for (path, bytes) in &batch.sources {
+        let file = &batch.files[*path];
+        entries.push(Entry {
+            path,
+            mode: &file.mode,
+            content: &file.content,
+            offset: content.len(),
+            size: bytes.len(),
+            target: batch.targets.contains(path),
+        });
+        content.extend_from_slice(bytes);
+    }
+    std::fs::write(&sources, &content)?;
+    let document = Job {
+        protocol_version: PROTOCOL_VERSION,
+        request_id: batch.request_id,
+        candidate: &batch.candidate,
+        context: batch.context.as_str(),
+        profile: DEFAULT_PROFILE,
+        depth: batch.depth,
+        roots: [dir],
+        sources: &sources,
+        entries,
+    };
+    std::fs::write(&job, serde_json::to_vec(&document)?)?;
+    Ok((job, content.len() as u64))
+}
+
+/// One run's own directory below `scratch`. Its lock tells it from the
+/// leftover of a killed run, which the next one removes.
+struct Scratch {
+    dir: PathBuf,
+    parent: PathBuf,
+    _lock: InstanceLock,
+}
+
+impl Scratch {
+    fn new(parent: &Path) -> io::Result<Self> {
+        for leftover in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+            let own = leftover.file_name().to_string_lossy().starts_with("run-")
+                && leftover.file_type().is_ok_and(|kind| kind.is_dir());
+            if own && let Ok(_dead) = InstanceLock::acquire(&leftover.path()) {
+                let _ = std::fs::remove_dir_all(leftover.path());
+            }
+        }
+        // A run that cleans up can take an unlocked directory away: once more.
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let dir = parent.join(format!("run-{}-{nanos}", std::process::id()));
+            let made = std::fs::create_dir_all(parent)
+                .and_then(|()| std::fs::create_dir(&dir))
+                .and_then(|()| {
+                    InstanceLock::acquire(&dir).map_err(|_| io::Error::other("not its own"))
+                });
+            match made {
+                Ok(_lock) => {
+                    return Ok(Self {
+                        dir,
+                        parent: parent.to_path_buf(),
+                        _lock,
+                    });
+                }
+                Err(error) if attempts == 3 => return Err(error),
+                Err(_) => {}
+            }
+        }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // An ended process can hold its files for a moment longer.
+        for _ in 0..40 {
+            match std::fs::remove_dir_all(&self.dir) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                _ => break,
+            }
+        }
+        // Only while no other run is in it.
+        let _ = std::fs::remove_dir(&self.parent);
+    }
+}

@@ -4,25 +4,18 @@
 //! absolute executable in the approved main worktree with fixed arguments and
 //! exactly the environment of [`environment`]: nothing ambient can redirect it
 //! to another repository, index, configuration or object store, it takes no
-//! optional lock and fetches nothing. Both output streams are drained at the
-//! same time into bounded buffers, and exit and drain share one deadline, so
-//! neither a full pipe nor a descendant that keeps one open can hold the call.
-//! Output of a call that broke a limit or could not be read is discarded.
+//! optional lock and fetches nothing. [`process::run`] bounds it: output of a
+//! call that broke a limit or could not be read is discarded.
 
-use std::fs::File;
-use std::io::{PipeReader, Read as _};
-use std::os::windows::io::OwnedHandle;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::classify::HEADER_BYTES;
 use super::contract::{GapCode, Oid, Target};
 use super::evidence::blob_id;
+use super::process::{self, Bounds, Broken};
 use super::{ScanContext, physical};
 use crate::change::RootKey;
-use crate::collector::job::Job;
 
 /// What one Git process may take.
 #[derive(Debug, Clone, Copy)]
@@ -39,9 +32,6 @@ impl Limits {
         bytes: 8 << 20,
     };
 }
-
-/// How long an ended process tree gets to release its pipes.
-const CLEANUP: Duration = Duration::from_secs(5);
 
 /// A gap without its target.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,8 +98,12 @@ impl<'a> Git<'a> {
     fn run(&self, arguments: &str) -> Result<(u32, Vec<u8>), Fault> {
         #[cfg(test)]
         self.calls.borrow_mut().push(arguments.to_string());
+        // An installation without Git (Production) has nothing to ask.
+        let Some(git_exe) = &self.context.git_exe else {
+            return Err(Fault::whole(GapCode::RootInvalid));
+        };
         execute(
-            &format!("\"{}\" {arguments}", self.context.git_exe),
+            &format!("\"{git_exe}\" {arguments}"),
             &self.context.repo_root,
             self.context.limits,
         )
@@ -329,85 +323,19 @@ fn environment() -> Vec<(String, String)> {
     out
 }
 
-/// How one stream ended.
-enum Drained {
-    Whole(Vec<u8>),
-    Over,
-    Failed,
-}
-
 /// Run `line` to its exit and the end of both streams; its exit code and
 /// stdout. `LIMIT` for a stream over its bytes or a passed deadline,
 /// `READ_FAILED` for everything else that keeps the output from being whole.
 /// On either, the process tree is ended before this returns.
 pub(super) fn execute(line: &str, cwd: &Path, limits: Limits) -> Result<(u32, Vec<u8>), GapCode> {
-    let end = Instant::now() + limits.deadline;
-    let failed = |_: std::io::Error| GapCode::ReadFailed;
-    let (stdout, stdout_writer) = std::io::pipe().map_err(failed)?;
-    let (stderr, stderr_writer) = std::io::pipe().map_err(failed)?;
-    let mut job = {
-        let stdout_writer = File::from(OwnedHandle::from(stdout_writer));
-        let stderr_writer = File::from(OwnedHandle::from(stderr_writer));
-        // The parent's writers close with this block: only the tree has any.
-        Job::spawn(line, cwd, &environment(), &stdout_writer, &stderr_writer).map_err(failed)?
+    let bounds = Bounds {
+        deadline: limits.deadline,
+        stdout: limits.bytes,
+        stderr: limits.bytes,
     };
-    let (sender, receiver) = channel();
-    let readers: Vec<JoinHandle<()>> = [stdout, stderr]
-        .into_iter()
-        .enumerate()
-        .map(|(stream, pipe)| {
-            let sender = sender.clone();
-            std::thread::spawn(move || {
-                // The supervisor may have given up on this stream already.
-                let _ = sender.send((stream, drain(&pipe, limits.bytes)));
-            })
-        })
-        .collect();
-    let outcome = supervise(&job, &receiver, end);
-    if outcome.is_err() {
-        job.terminate();
-        job.wait(CLEANUP);
+    match process::run(line, cwd, &environment(), bounds, None).outcome {
+        Ok(done) => Ok((done.code, done.stdout)),
+        Err(Broken::Deadline | Broken::Overflow) => Err(GapCode::Limit),
+        Err(Broken::Failed | Broken::Cancelled) => Err(GapCode::ReadFailed),
     }
-    // With the tree gone the pipes have ended. A reader that still waits (a
-    // process that left the job holds its pipe) is left behind, not joined.
-    let patience = Instant::now() + CLEANUP;
-    for reader in readers {
-        while !reader.is_finished() && Instant::now() < patience {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        if reader.is_finished() {
-            let _ = reader.join();
-        }
-    }
-    outcome
-}
-
-fn drain(pipe: &PipeReader, limit: u64) -> Drained {
-    let mut bytes = Vec::new();
-    match pipe.take(limit + 1).read_to_end(&mut bytes) {
-        Err(_) => Drained::Failed,
-        Ok(_) if bytes.len() as u64 > limit => Drained::Over,
-        Ok(_) => Drained::Whole(bytes),
-    }
-}
-
-fn supervise(
-    job: &Job,
-    streams: &Receiver<(usize, Drained)>,
-    end: Instant,
-) -> Result<(u32, Vec<u8>), GapCode> {
-    let left = || end.saturating_duration_since(Instant::now());
-    let mut stdout = Vec::new();
-    for _ in 0..2 {
-        match streams.recv_timeout(left()) {
-            Ok((0, Drained::Whole(bytes))) => stdout = bytes,
-            Ok((_, Drained::Whole(_))) => {}
-            Ok((_, Drained::Over)) | Err(RecvTimeoutError::Timeout) => return Err(GapCode::Limit),
-            Ok((_, Drained::Failed)) | Err(RecvTimeoutError::Disconnected) => {
-                return Err(GapCode::ReadFailed);
-            }
-        }
-    }
-    let code = job.wait(left()).ok_or(GapCode::Limit)?;
-    Ok((code, stdout))
 }

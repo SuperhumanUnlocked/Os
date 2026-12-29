@@ -5,6 +5,8 @@
 //!   ([`SourceGuard::collect`]); bytes are committed blobs.
 //! - **Staged**: the integration owner's manifest of stage-zero entries; bytes
 //!   are the named blobs, never `HEAD` and never the working files.
+//! - **Release**: the sealed file list the release owner verified
+//!   ([`Release`]); bytes are read in place and compared with it.
 //! - **Worktree**: the owner's manifest, complete or as changes on its base
 //!   commit; bytes are read in place and compared with the manifest before and
 //!   after. An edit that is undone between the two is not seen, which the
@@ -26,6 +28,7 @@ use super::contract::{
     Area, Assurance, Candidate, Content, Gap, GapCode, Owned, Scope, Source, SourceKind, Stop,
     digest_of,
 };
+use super::release::Release;
 use crate::change::RootKey;
 use crate::config::{inside, normalize, root_path};
 use crate::source_reporting::classify::{self, Class, Domain, HEADER_BYTES, Label};
@@ -39,6 +42,9 @@ use crate::source_reporting::{SourceGuard, physical};
 /// Recorded with every candidate that is read in place.
 pub(super) const RESTORED_EDIT: &str = "read in place: an edit restored between the checks before and after, or a file in a \
      directory without a listed source, is not detected";
+
+/// Recorded with every release.
+const UNSEALED_MODES: &str = "the sealed list has no file modes: every file counts as a plain one";
 
 /// Files that decide how names resolve, beside the sources themselves.
 const LOOKUP_FILES: [&str; 5] = [
@@ -103,6 +109,8 @@ pub(super) struct Reader<'a> {
     /// The installation's configured root.
     pub root: &'a Path,
     pub manifest: Option<&'a Path>,
+    /// The verified release of a release source.
+    pub release: Option<&'a Release>,
 }
 
 impl<'a> Reader<'a> {
@@ -114,6 +122,7 @@ impl<'a> Reader<'a> {
                 base,
                 target,
             } => self.commit(commit, base.as_ref(), *target)?,
+            Source::Release(_) => self.released()?,
             Source::Worktree(owned) => self.owned(owned, None)?,
             Source::Staged { owned, target } => self.owned(owned, Some(target))?,
         };
@@ -250,6 +259,50 @@ impl<'a> Reader<'a> {
         })
     }
 
+    fn release(&self) -> Result<&'a Release, Stop> {
+        self.release
+            .ok_or_else(|| Gap::new(GapCode::ManifestMissing, "no release was bound").into())
+    }
+
+    /// The delivered files of the active release.
+    fn released(&self) -> Result<View, Stop> {
+        let release = self.release()?;
+        let mut members = BTreeMap::new();
+        for (path, digest) in release.files()? {
+            let place = self.root.join(path.replace('/', "\\"));
+            let size = std::fs::metadata(&place)
+                .map_err(|error| Gap::new(GapCode::CandidateDrift, error.to_string()).at(&path))?
+                .len();
+            let member = Member {
+                area: Area::Base,
+                content: Content::Sha256(digest),
+                mode: "100644".into(),
+                size,
+            };
+            members.insert(path, member);
+        }
+        distinct(&members)?;
+        let (files, gaps) = self.classified(members, false)?;
+        Ok(View {
+            candidate: Candidate {
+                assurance: Assurance::Stable,
+                base: None,
+                commit: Some(release.commit.clone()),
+                fingerprint: Some(release.tree.clone()),
+                kind: SourceKind::Release,
+                layers: BTreeMap::new(),
+                limitation: Some(UNSEALED_MODES.into()),
+                members: digest_of(&()),
+                repository: Repository::Os,
+                target: None,
+                tree: None,
+            },
+            files,
+            gaps,
+            moves: BTreeMap::new(),
+        })
+    }
+
     /// The view an owner's manifest describes; `target` for a staged one.
     fn owned(&self, owned: &Owned, target: Option<&Oid>) -> Result<View, Stop> {
         let Manifest {
@@ -352,7 +405,7 @@ impl<'a> Reader<'a> {
         Ok(manifest)
     }
 
-    fn manifest_bytes(&self) -> Result<Vec<u8>, Stop> {
+    pub fn manifest_bytes(&self) -> Result<Vec<u8>, Stop> {
         let Some(path) = self.manifest else {
             return Err(Gap::new(GapCode::ManifestMissing, "no manifest was bound").into());
         };
@@ -445,7 +498,10 @@ impl<'a> Reader<'a> {
 
 impl SourceSnapshot<'_> {
     fn in_place(&self) -> bool {
-        self.candidate.assurance == Assurance::Provisional
+        matches!(
+            self.candidate.kind,
+            SourceKind::Release | SourceKind::Worktree
+        )
     }
 
     /// The exact bytes of a file of the view.
@@ -542,7 +598,7 @@ impl SourceSnapshot<'_> {
     /// place, every byte and the membership.
     pub fn recheck(&self) -> Result<(), Stop> {
         let drift = |why: &str| Stop::from(Gap::new(GapCode::CandidateDrift, why));
-        let owned = match &self.source {
+        let (manifest, base) = match &self.source {
             Source::Commit { target: None, .. } => return Ok(()),
             Source::Commit {
                 commit,
@@ -569,19 +625,29 @@ impl SourceSnapshot<'_> {
                     Err(drift("the target moved"))
                 };
             }
-            Source::Worktree(owned) | Source::Staged { owned, .. } => owned,
+            Source::Release(sealed) => (&sealed.manifest, None),
+            Source::Worktree(owned) | Source::Staged { owned, .. } => {
+                (&owned.manifest, Some(&owned.base))
+            }
         };
         let bytes = self.reader.manifest_bytes()?;
-        if sha256(&bytes).as_ref() != Some(&owned.manifest) {
+        if sha256(&bytes).as_ref() != Some(manifest) {
             return Err(drift("the manifest changed"));
         }
-        self.reader
-            .at_base(&owned.base)
-            .map_err(|_| drift("HEAD moved"))?;
+        match base {
+            Some(base) => self.reader.at_base(base).map_err(|_| drift("HEAD moved"))?,
+            None => {
+                self.reader.release()?.files()?;
+            }
+        }
         if self.in_place() {
             self.verify()?;
             if self.list() != self.unlisted {
                 return Err(drift("a source appeared or disappeared"));
+            }
+            // Last, so that every byte above was read under one pointer.
+            if let Some(release) = self.reader.release {
+                release.still_active()?;
             }
         }
         Ok(())

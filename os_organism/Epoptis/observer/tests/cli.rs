@@ -39,8 +39,8 @@ fn every_other_invocation_exits_two_with_usage() {
          --environment <production|lane_1|lane_2> --cadence <No|Daily|Weekly|Monthly> \
          | {name} source-inventory --repo-root <path> --git-exe <path> \
          [--machine-config <path>] [--capture <production|export>=<file>]... (request on stdin) \
-         | {name} source-analysis --repo-root <path> --git-exe <path> \
-         --machine-config <path> --installation <lane_1|lane_2|production> [--manifest <file>] \
+         | {name} source-analysis --machine-config <path> \
+         --installation <lane_1|lane_2|production> [--repo-root <path> --git-exe <path>] [--manifest <file>] \
          (request on stdin)\n",
         name = env!("CARGO_PKG_NAME")
     );

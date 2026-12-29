@@ -61,11 +61,11 @@ words! {
     Assurance {
         /// Read in place from a mutable worktree.
         Provisional,
-        /// Content-addressed Git blobs.
+        /// Content-addressed Git blobs, or the files of a sealed release.
         Stable,
     }
 }
-words! { SourceKind { Commit, Staged, Worktree, } }
+words! { SourceKind { Commit, Release, Staged, Worktree, } }
 words! {
     /// Which layer of a worktree supplies a file.
     Area { Base, Index, Untracked, Worktree, }
@@ -182,12 +182,24 @@ pub enum Source {
         base: Option<Oid>,
         target: Option<Target>,
     },
+    /// The active release, by its owner's evidence.
+    Release(Sealed),
     Worktree(Owned),
     Staged {
         owned: Owned,
         /// The revision the staged result is to be merged into.
         target: Oid,
     },
+}
+
+/// What the release owner's evidence is asked to prove.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sealed {
+    pub commit: Oid,
+    /// The release's tree digest: that of its sealed file list.
+    pub candidate: Digest,
+    /// The digest of the evidence file.
+    pub manifest: Digest,
 }
 
 /// What an owner manifest is asked to prove.
@@ -292,13 +304,24 @@ impl WireSource {
                     None => refuse("a staged source has the target commit"),
                 }
             }
+            ("release", None) if self.base.is_none() && self.target.is_none() => {
+                match (self.commit, self.candidate, self.manifest) {
+                    (Some(commit), Some(candidate), Some(manifest)) => {
+                        Ok(Source::Release(Sealed {
+                            commit,
+                            candidate,
+                            manifest,
+                        }))
+                    }
+                    _ => refuse("a release source has exactly commit, candidate and manifest"),
+                }
+            }
+            ("release", _) => refuse("a release source has exactly commit, candidate and manifest"),
             ("worktree", _) => refuse("a worktree source has exactly base, candidate and manifest"),
             ("staged", _) => {
                 refuse("a staged source has exactly base, candidate, manifest and target")
             }
-            ("release" | "export", _) => {
-                refuse("release and export sources are not supported by this version")
-            }
+            ("export", _) => refuse("export sources are not supported by this version"),
             _ => refuse("unknown source kind"),
         }
     }
@@ -336,8 +359,9 @@ impl AnalysisRequest {
         if wire.repository != Repository::Os {
             return refuse("Os-DevInfra has export sources only, which are not supported yet");
         }
-        if environment == RootKey::Production {
-            return refuse("production has release sources only, which are not supported yet");
+        // A lane never stands for the active release, nor the other way round.
+        if (environment == RootKey::Production) != matches!(source, Source::Release(_)) {
+            return refuse("production has release sources, and only production has them");
         }
         let Object(scope) = wire.scope;
         let Some(scope) = scope.normal() else {
@@ -354,6 +378,13 @@ impl AnalysisRequest {
         match wire.operation {
             Operation::Compare if wire.publish.is_some() || wire.delivery.is_some() => {
                 return refuse("COMPARE takes neither publish nor delivery");
+            }
+            // A staged candidate has no published use: its result is the
+            // caller's alone, and the caller says so.
+            Operation::Analyze
+                if matches!(source, Source::Staged { .. }) && wire.publish != Some(false) =>
+            {
+                return refuse("ANALYZE of a staged source states publish false");
             }
             Operation::Analyze
                 if wire.publish == Some(false)
@@ -421,6 +452,8 @@ pub struct Settings {
 #[serde(deny_unknown_fields)]
 pub struct Tool {
     pub id: String,
+    /// The digest of everything that decides its answers.
+    pub identity: Digest,
     pub language: Label,
     pub version: String,
 }
@@ -620,6 +653,10 @@ pub struct Identity {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Metrics {
     pub adapter_starts: u64,
+    /// One entry per start.
+    pub adapters: Vec<AdapterRun>,
+    /// Supplying the bound bytes to the adapters.
+    pub batch_ms: u64,
     pub elapsed_ms: u64,
     /// Bytes read to verify the source or to feed an adapter.
     pub input_bytes: u64,
@@ -630,6 +667,30 @@ pub struct Metrics {
     pub refreshed_blocks: u64,
     pub reused_blocks: u64,
     pub snapshot_ms: u64,
+}
+
+/// What one adapter run took. CPU, memory and processes are those of its
+/// whole process tree; `read_ms` and `analysis_ms` are by its own clock.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AdapterRun {
+    pub analysis_ms: u64,
+    pub cpu_ms: u64,
+    /// The end of its stderr.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub diagnostics: String,
+    pub id: String,
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+    pub peak_memory_bytes: u64,
+    /// Writing its job.
+    pub prepare_ms: u64,
+    pub processes: u32,
+    pub read_ms: u64,
+    /// Reading its answer and checking its files again.
+    pub result_ms: u64,
+    pub version: String,
+    /// From the start to its exit and the end of its output.
+    pub wall_ms: u64,
 }
 
 /// The writer's cleanup of what a killed one left.

@@ -40,12 +40,14 @@
 //! (`source_reporting`): exit 0 complete, 5 with gaps, 2 with
 //! `REQUEST_INVALID` on stderr. It starts no instance and writes no file.
 //!
-//! `source-analysis --repo-root <main worktree> --git-exe <git> --machine-config
-//! <path> --installation <lane_1|lane_2|production> [--manifest <file>]` reads
-//! one analysis request from stdin and writes one result to stdout
+//! `source-analysis --machine-config <path> --installation
+//! <lane_1|lane_2|production> [--repo-root <main worktree> --git-exe <git>]
+//! [--manifest <file>]` (repository and Git for a lane, never for production)
+//! reads one analysis request from stdin and writes one result to stdout
 //! (`source_reporting::analysis`): exit 0 complete, 5 partial, 1 failed or
 //! cancelled (Ctrl+C), 2 with `REQUEST_INVALID` on stderr. It starts no
-//! instance; only a publishing request writes, and only to the installation's
+//! instance, and the installation's language adapters only for what must be
+//! analyzed again; only a publishing request writes, and only to the installation's
 //! structure store.
 //!
 //! `control --config <path> --instance <id> --action <…> [--scope …] [--mode …]
@@ -136,8 +138,8 @@ struct Options {
 
 /// The options of `source-analysis`.
 struct AnalysisOptions {
-    repo_root: OsString,
-    git_exe: OsString,
+    /// The main worktree and Git.
+    repository: Option<(OsString, OsString)>,
     machine_config: PathBuf,
     installation: String,
     manifest: Option<PathBuf>,
@@ -209,8 +211,8 @@ fn main() -> ExitCode {
 const SOURCE_INVENTORY_USAGE: &str = "source-inventory --repo-root <path> --git-exe <path> \
      [--machine-config <path>] [--capture <production|export>=<file>]... (request on stdin)";
 
-const SOURCE_ANALYSIS_USAGE: &str = "source-analysis --repo-root <path> --git-exe <path> \
-     --machine-config <path> --installation <lane_1|lane_2|production> [--manifest <file>] \
+const SOURCE_ANALYSIS_USAGE: &str = "source-analysis --machine-config <path> \
+     --installation <lane_1|lane_2|production> [--repo-root <path> --git-exe <path>] [--manifest <file>] \
      (request on stdin)";
 
 /// `--version` alone; `source-inventory` and `source-analysis` with their own options; `run`/`stop`/`rebuild-state` with `--config` and
@@ -328,8 +330,8 @@ fn parse_source_inventory(rest: &[OsString]) -> Option<Options> {
     })
 }
 
-/// Every option at most once with a non-empty value; `--manifest` alone may
-/// be missing.
+/// Every option at most once with a non-empty value; `--manifest` may be
+/// missing, and `--repo-root` and `--git-exe` both.
 fn parse_source_analysis(rest: &[OsString]) -> Option<AnalysisOptions> {
     let (pairs, []) = rest.as_chunks::<2>() else {
         return None;
@@ -350,9 +352,13 @@ fn parse_source_analysis(rest: &[OsString]) -> Option<AnalysisOptions> {
         }
     }
     let [repo_root, git_exe, machine_config, installation, manifest] = values;
+    let repository = match (repo_root, git_exe) {
+        (Some(repo_root), Some(git_exe)) => Some((repo_root, git_exe)),
+        (None, None) => None,
+        _ => return None,
+    };
     Some(AnalysisOptions {
-        repo_root: repo_root?,
-        git_exe: git_exe?,
+        repository,
         machine_config: machine_config?.into(),
         installation: installation?.into_string().ok()?,
         manifest: manifest.map(PathBuf::from),
@@ -421,8 +427,7 @@ fn source_analysis(options: Option<AnalysisOptions>) -> ExitCode {
             "usage: {NAME} {SOURCE_ANALYSIS_USAGE}"
         ))),
         Some(options) => AnalysisContext::new(
-            &options.repo_root,
-            &options.git_exe,
+            (options.repository.as_ref()).map(|(root, git)| (root.as_os_str(), git.as_os_str())),
             &options.machine_config,
             &options.installation,
             options.manifest,

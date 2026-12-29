@@ -1014,6 +1014,82 @@ class TestLaneCommandReleaseBuildForm:
         assert not (root / "os_organism" / "Epoptis" / "observer" / "bin").exists()
 
 
+# --- the lane command's language adapters (BL-207 AP-3a) ------------------------
+
+
+def _lc_adapter_root(tmp_path: Path) -> Path:
+    """A lane checkout with the real Python adapter package, but no `.venv`."""
+    root = _lc_root(tmp_path, release=False)
+    shutil.copytree(_LC_SCRIPT.parents[1] / "language_adapters" / "python",
+                    root / "os_organism" / "Epoptis" / "language_adapters" / "python",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    return root
+
+
+@_LC_SKIP_WINDOWS
+@_LC_SKIP_PWSH
+class TestLaneCommandAdapters:
+    """What a staged adapter does is tested in the Observer crate, which
+    stages it with this command. Here: a staging that fails."""
+
+    @pytest.mark.parametrize("old,new,said", [
+        pytest.param('VERSION = "1"\n', 'VERSION = "2"\n', "which is not its adapter.json", id="another-version"),
+        pytest.param("import ast\n", "import ast, nowhere\n", "does not start", id="does-not-start"),
+    ])
+    def test_a_package_that_is_not_what_it_says_leaves_the_staged_one(self, tmp_path, old, new, said):
+        """Failure mechanism: a package put in place before it was started
+        would replace a working adapter by one the Observer must refuse."""
+        root = _lc_adapter_root(tmp_path)
+        (root / ".venv" / "Scripts").mkdir(parents=True)
+        for name in ("pyvenv.cfg", "Scripts/python.exe"):
+            shutil.copyfile(Path(sys.prefix) / name, root / ".venv" / name)
+        _lc_git(root, "init", "-q")
+        _lc_commit(root)
+        config = _lc_lane_config(tmp_path, {})
+        first = _lc_run(root, "stage-adapters", "-Config", str(config))
+        assert first.returncode == 0, first.stdout + first.stderr
+        lane = _lc_lane_dir(tmp_path, root)
+        before = _lc_files(lane)
+        assert str(Path("adapters/python/adapter.receipt.json")) in before
+        entry = root / "os_organism" / "Epoptis" / "language_adapters" / "python" / "adapter.py"
+        text = entry.read_text(encoding="utf-8")
+        assert old in text
+        entry.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+
+        result = _lc_run(root, "stage-adapters", "-Config", str(config))
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert said in result.stdout
+        assert _lc_files(lane) == before
+
+    @_LC_SKIP_CSC
+    def test_a_release_without_its_adapters_gets_no_observer(self, tmp_path, _lc_stand_in_exe):
+        """Failure mechanism: an Observer placed before the adapters failed
+        would leave a tree that looks built, to be sealed without them."""
+        root = _lc_adapter_root(tmp_path)
+        observer = root / "os_organism" / "Epoptis" / "observer"
+        (observer / "bin").rename(tmp_path / "moved-bin")
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        (tools / "rustc.cmd").write_text("@echo rustc 0.0.0-stand-in\r\n", encoding="ascii")
+        built = tmp_path / "built"
+        built.mkdir()
+        (built / "epoptis-observer.exe").write_bytes(_lc_stand_in_exe)
+        (built / "control.answer").write_text("0\nepoptis-observer 0.0.0", encoding="utf-8")
+        out = r"%CARGO_TARGET_DIR%\x86_64-pc-windows-msvc\release"
+        (tools / "cargo.cmd").write_text(
+            f'@if "%1"=="-V" (echo cargo 0.0.0-stand-in& exit /b 0)\r\n@mkdir "{out}"\r\n'
+            f'@copy /y "{built}\\*" "{out}" >nul\r\n',
+            encoding="ascii",
+        )
+
+        result = _lc_run(root, "build", "-ReleaseCommit", _LC_COMMIT, path_prefix=tools)
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "the language adapters need the root environment" in result.stdout
+        assert not (observer / "bin").exists() and not (observer / "adapters").exists()
+
+
 # --- the lane command's `probe` (BL-192 AP-9) ---------------------------------
 #
 # The probe asks the binary's `control --action status` and then looks for the

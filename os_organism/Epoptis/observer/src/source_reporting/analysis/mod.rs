@@ -4,9 +4,9 @@
 //! [`run`] answers one request without an instance. The Guard here binds the
 //! source ([`reader`]), decides what must be analyzed again, validates what an
 //! adapter reports, and reconciles it with the installation's current facts
-//! ([`store`], [`compare`]). Languages are external adapters' business. This
-//! build binds none, so every language in scope is a stated gap: the result
-//! then holds the files with their identities, never a claim about links.
+//! ([`store`], [`compare`]). Languages are external adapters' business
+//! ([`adapter`]). A language without a usable one is a stated gap: the result
+//! then holds its files with their identities, never a claim about links.
 //!
 //! **Refresh.** A context is one language of the candidate. Its hash covers
 //! every source of that language, the files that steer lookup, and the
@@ -16,27 +16,33 @@
 
 pub mod contract;
 
+mod adapter;
 mod compare;
 mod reader;
+mod release;
 pub mod store;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use self::adapter::{Home, Limits, Watch, millis};
 use self::compare::Reference;
 use self::contract::{
-    ANALYSIS_VERSION, AnalysisRequest, AnalysisResult, Assurance, Binding, Block, ContextCoverage,
-    Coverage, DEFAULT_PROFILE, Delivery, Depth, Facts, Gap, GapCode, Node, NodeKind, Operation,
-    Relation, Role, Settings, Span, Status, Stop, Tool, digest_of, within,
+    ANALYSIS_VERSION, AdapterRun, AnalysisRequest, AnalysisResult, Assurance, Binding, Block,
+    ContextCoverage, Coverage, DEFAULT_PROFILE, Delivery, Depth, Facts, Gap, GapCode, Node,
+    NodeKind, Operation, Relation, Role, Settings, Source, Span, Status, Stop, Tool, digest_of,
+    within,
 };
-use self::reader::{Reader, SourceSnapshot, analyzable, is_lookup};
+use self::reader::{File, Reader, SourceSnapshot, analyzable, is_lookup};
+use self::release::Release;
 use self::store::{Analyzed, Current, Installation, Loaded, Payload, Rejection, Writer, node_key};
 use super::classify::{Class, Label};
 use super::contract::{Digest, RULES_VERSION, Repository, Request, RequestError, Target};
+use super::evidence::sha256;
 use super::git::Git;
 use super::{ScanContext, SourceGuard, physical};
 use crate::change::RootKey;
@@ -46,6 +52,12 @@ use crate::config::{inside, normalize};
 /// lane layout of `Invoke-Observer.ps1`.
 const MACHINE_CONFIG_DIR: &str = "machine-config";
 const OBSERVER_DIR: &str = "epoptis-observer";
+/// Production's directory in its state root.
+const STATE_DIR: &str = "epoptis";
+const ADAPTERS_DIR: &str = "adapters";
+/// Where the release build puts them in the tree.
+const RELEASE_ADAPTERS: &str = r"os_organism\Epoptis\observer\adapters";
+const SCRATCH_DIR: &str = "scratch";
 
 /// What the caller vouches for. None of it comes from a request.
 pub struct AnalysisContext {
@@ -56,14 +68,24 @@ pub struct AnalysisContext {
     manifest: Option<PathBuf>,
     /// Set by the caller to end the operation without a result.
     cancelled: &'static AtomicBool,
+    limits: Limits,
+}
+
+/// Where an installation keeps its facts, checked to be its own.
+struct Place {
+    /// The directory of everything local to it.
+    home: PathBuf,
+    structure: PathBuf,
+    installation: Installation,
 }
 
 impl AnalysisContext {
     /// `installation` is the one this process works for; `manifest` the
-    /// owner's evidence for a worktree or staged source.
+    /// owner's evidence for a worktree, staged or release source. A lane reads
+    /// `repository`, the main worktree through the given Git; Production has
+    /// no Git context.
     pub fn new(
-        repo_root: &OsStr,
-        git_exe: &OsStr,
+        repository: Option<(&OsStr, &OsStr)>,
         machine_config: &Path,
         installation: &str,
         manifest: Option<PathBuf>,
@@ -83,41 +105,55 @@ impl AnalysisContext {
                 "--machine-config must be an absolute path in a machine-config directory",
             );
         };
+        let scan = match (repository, installation) {
+            (None, RootKey::Production) => ScanContext::without_git(machine_config),
+            (Some((repo_root, git_exe)), RootKey::Lane1 | RootKey::Lane2) => {
+                ScanContext::new(repo_root, git_exe, Some(machine_config))?
+            }
+            _ => return refuse("a lane has --repo-root and --git-exe, production has neither"),
+        };
         Ok(Self {
-            guard: SourceGuard::new(ScanContext::new(repo_root, git_exe, Some(machine_config))?),
+            guard: SourceGuard::new(scan),
             machine_root: machine_root.to_path_buf(),
             installation,
             manifest,
             cancelled,
+            limits: Limits::RULED,
         })
     }
 
-    fn alive(&self) -> Result<(), Stop> {
-        if self.cancelled.load(Ordering::SeqCst) {
-            Err(Gap::new(GapCode::Cancelled, "cancelled by the caller").into())
-        } else {
-            Ok(())
-        }
-    }
-
-    /// The store directory of the installation at `root`: fixed by the root,
-    /// outside every configured one, and reached through no link.
+    /// The place of the installation configured at `root`: fixed by the root
+    /// (a lane) or by the release owner's state root, outside every configured
+    /// root, and reached through no link.
     fn place(
         &self,
         root: &Path,
         roots: &[(RootKey, PathBuf)],
-    ) -> Result<(PathBuf, Installation), Stop> {
+        release: Option<&Release>,
+    ) -> Result<Place, Stop> {
         let refuse =
             |why: &str| Err(Gap::new(GapCode::StoreFailed, format!("store path: {why}")).into());
         let Some(key) = Installation::lane_key(&normalize(&root.to_string_lossy())) else {
             return refuse("no lane key");
         };
-        let mut dir = self.machine_root.clone();
-        let mut expected = physical(&self.machine_root);
-        for part in [OBSERVER_DIR, &key, store::STRUCTURE_DIR] {
-            dir.push(part);
+        let (base, parts) = match release {
+            Some(release) => (&release.state_root, vec![STATE_DIR]),
+            None => (&self.machine_root, vec![OBSERVER_DIR, &key]),
+        };
+        let mut home = base.clone();
+        let mut expected = physical(base);
+        let own = |dir: &Path, expected: &str| {
+            dir.symlink_metadata().is_err() || physical(dir) == expected
+        };
+        for part in parts {
+            home.push(part);
             expected = format!("{expected}\\{part}");
-            if dir.symlink_metadata().is_ok() && physical(&dir) != expected {
+            if !own(&home, &expected) {
+                return refuse("it leads elsewhere");
+            }
+        }
+        for part in [store::STRUCTURE_DIR, SCRATCH_DIR, ADAPTERS_DIR] {
+            if !own(&home.join(part), &format!("{expected}\\{part}")) {
                 return refuse("it leads elsewhere");
             }
         }
@@ -127,14 +163,15 @@ impl AnalysisContext {
         {
             return refuse("it lies inside a configured root");
         }
-        Ok((
-            dir,
-            Installation {
+        Ok(Place {
+            structure: home.join(store::STRUCTURE_DIR),
+            home,
+            installation: Installation {
                 environment: self.installation.as_str().into(),
                 key,
                 repository: Repository::Os,
             },
-        ))
+        })
     }
 }
 
@@ -146,28 +183,42 @@ trait Adapter {
     fn depth(&self) -> Depth;
     /// Every relation it reports, sorted.
     fn relations(&self) -> Vec<Relation>;
-    /// The facts of every target of `batch`, by path; or why there are none.
-    fn observe(&self, batch: &Batch) -> Result<BTreeMap<String, Facts>, String>;
+    fn observe(&self, batch: &Batch) -> Observation;
+}
+
+/// What one adapter run gave.
+struct Observation {
+    /// The facts of every target by path; or why there are none.
+    claims: Result<BTreeMap<String, Facts>, String>,
+    /// What it took, for an external one.
+    run: Option<AdapterRun>,
 }
 
 /// What one adapter run may see.
 struct Batch<'a> {
+    request_id: &'a str,
+    /// The candidate, opaque to an adapter.
+    candidate: Digest,
+    context: Label,
     depth: Depth,
+    files: &'a BTreeMap<String, File>,
     /// Every source of the context with its bytes, targets and support alike.
     sources: BTreeMap<&'a str, Vec<u8>>,
     targets: BTreeSet<&'a str>,
+    watch: &'a Watch,
 }
 
 /// Answer the one request on `input`. An error means nothing was read from
 /// any source and nothing was written.
 pub fn run(context: &AnalysisContext, input: impl Read) -> Result<AnalysisResult, RequestError> {
-    answer(context, &AnalysisRequest::read(input)?, &[])
+    answer(context, &AnalysisRequest::read(input)?, None)
 }
 
+/// `injected` stands in for the installation's own adapters.
 fn answer(
     context: &AnalysisContext,
     request: &AnalysisRequest,
-    adapters: &[&dyn Adapter],
+    injected: Option<&[&dyn Adapter]>,
 ) -> Result<AnalysisResult, RequestError> {
     if request.environment != context.installation {
         return Err(RequestError::new(format!(
@@ -179,14 +230,13 @@ fn answer(
     let own = Target::Environment(context.installation);
     let roots = context.guard.environments(&Request::committed(own))?;
     let started = Instant::now();
-    let mut result = AnalysisResult::open(request);
-    let operation = Operator {
-        context,
-        request,
-        adapters,
-        roots: &roots,
+    let watch = Watch {
+        cancelled: context.cancelled,
+        end: started + context.limits.guard,
+        limits: context.limits,
     };
-    if let Err(stop) = operation.perform(&mut result) {
+    let mut result = AnalysisResult::open(request);
+    if let Err(stop) = perform(context, request, injected, &roots, &watch, &mut result) {
         // Nothing of an attempt that ended early is usable.
         let metrics = std::mem::take(&mut result.metrics);
         result = AnalysisResult::open(request);
@@ -194,15 +244,88 @@ fn answer(
         result.status = stop.status;
         result.gaps = stop.gaps;
     }
-    result.metrics.elapsed_ms = started.elapsed().as_millis() as u64;
+    result.metrics.elapsed_ms = millis(started);
     Ok(result)
 }
 
+/// Bind the installation, its store and its adapters, then do the operation.
+fn perform(
+    context: &AnalysisContext,
+    request: &AnalysisRequest,
+    injected: Option<&[&dyn Adapter]>,
+    roots: &[(RootKey, PathBuf)],
+    watch: &Watch,
+    result: &mut AnalysisResult,
+) -> Result<(), Stop> {
+    watch.alive()?;
+    let configured = roots
+        .iter()
+        .find(|(key, _)| *key == context.installation)
+        .map(|(_, root)| root.as_path())
+        .ok_or_else(|| Gap::new(GapCode::Source, "ROOT_INVALID"))?;
+    let git = Git::new(&context.guard.context);
+    let mut reader = Reader {
+        guard: &context.guard,
+        git: &git,
+        installation: context.installation,
+        root: configured,
+        manifest: context.manifest.as_deref(),
+        release: None,
+    };
+    let release = match &request.source {
+        Source::Release(sealed) => {
+            let evidence = reader.manifest_bytes()?;
+            if sha256(&evidence).as_ref() != Some(&sealed.manifest) {
+                let why = "the evidence's digest differs from the request";
+                return Err(Gap::new(GapCode::ManifestMismatch, why).into());
+            }
+            Some(release::bind(&evidence, sealed, configured)?)
+        }
+        _ => None,
+    };
+    if let Some(release) = &release {
+        // Under the pinned directory, not under the pointer.
+        reader.root = &release.root;
+        reader.release = Some(release);
+    }
+    let place = context.place(configured, roots, release.as_ref())?;
+    // Taken before anything is read, and held until this returns.
+    let writer = if request.publish {
+        Some(Writer::open(&place.structure)?)
+    } else {
+        None
+    };
+    if let Some(writer) = &writer {
+        result.metrics.recovery = writer.recovery.clone();
+    }
+    let mut bound = adapter::Bound::default();
+    if injected.is_none() {
+        bound = adapter::resolve(&Home {
+            adapters: match &release {
+                Some(release) => release.root.join(RELEASE_ADAPTERS),
+                None => place.home.join(ADAPTERS_DIR),
+            },
+            scratch: place.home.join(SCRATCH_DIR),
+            root: reader.root,
+            release: release.as_ref().map(|release| &release.commit),
+        });
+    }
+    let own: Vec<&dyn Adapter> = (bound.adapters.iter().map(|own| own as &dyn Adapter)).collect();
+    let operation = Operator {
+        request,
+        adapters: injected.unwrap_or(&own),
+        refused: &bound.refused,
+        watch,
+    };
+    operation.perform(&reader, &place, writer.as_ref(), result)
+}
+
 struct Operator<'a> {
-    context: &'a AnalysisContext,
     request: &'a AnalysisRequest,
     adapters: &'a [&'a dyn Adapter],
-    roots: &'a [(RootKey, PathBuf)],
+    /// Why a language has no usable adapter although one is installed.
+    refused: &'a BTreeMap<Label, String>,
+    watch: &'a Watch,
 }
 
 /// The analyzed scope before it is compared with anything.
@@ -213,26 +336,14 @@ struct Outcome {
 }
 
 impl Operator<'_> {
-    fn perform(&self, result: &mut AnalysisResult) -> Result<(), Stop> {
-        let context = self.context;
-        context.alive()?;
-        let root = self
-            .roots
-            .iter()
-            .find(|(key, _)| *key == context.installation)
-            .map(|(_, root)| root.as_path())
-            .ok_or_else(|| Gap::new(GapCode::Source, "ROOT_INVALID"))?;
-        let (dir, installation) = context.place(root, self.roots)?;
-        // Taken before anything is read, and held until this returns.
-        let writer = if self.request.publish {
-            Some(Writer::open(&dir)?)
-        } else {
-            None
-        };
-        if let Some(writer) = &writer {
-            result.metrics.recovery = writer.recovery.clone();
-        }
-        let (loaded, bytes) = store::read(&dir, &installation)
+    fn perform(
+        &self,
+        reader: &Reader,
+        place: &Place,
+        writer: Option<&Writer>,
+        result: &mut AnalysisResult,
+    ) -> Result<(), Stop> {
+        let (loaded, bytes) = store::read(&place.structure, &place.installation)
             .map_err(|error| Gap::new(GapCode::StoreFailed, format!("read: {error}")))?;
         result.metrics.reference = match &loaded {
             Loaded::Absent => "ABSENT",
@@ -241,23 +352,15 @@ impl Operator<'_> {
             Loaded::Rejected(Rejection::Foreign, _) => "FOREIGN",
             Loaded::Rejected(Rejection::Incompatible, _) => "INCOMPATIBLE",
         };
-        if let (Some(_), Loaded::Rejected(Rejection::Foreign, why)) = (&writer, &loaded) {
+        if let (Some(_), Loaded::Rejected(Rejection::Foreign, why)) = (writer, &loaded) {
             // Another installation's facts are not this one's to replace.
             return Err(Gap::new(GapCode::ReferenceForeign, why).into());
         }
 
-        let git = Git::new(&context.guard.context);
-        let reader = Reader {
-            guard: &context.guard,
-            git: &git,
-            installation: context.installation,
-            root,
-            manifest: context.manifest.as_deref(),
-        };
         let reading = Instant::now();
         let snapshot = reader.snapshot(&self.request.source, &self.request.scope)?;
-        result.metrics.snapshot_ms = reading.elapsed().as_millis() as u64;
-        context.alive()?;
+        result.metrics.snapshot_ms = millis(reading);
+        self.watch.alive()?;
 
         let current = match &loaded {
             Loaded::Valid(current) => Some(current.as_ref()),
@@ -266,18 +369,18 @@ impl Operator<'_> {
         match self.request.operation {
             Operation::Compare => {
                 self.compare(result, &snapshot, &loaded)?;
-                context.alive()?;
+                self.watch.alive()?;
                 snapshot.recheck()?;
             }
             Operation::Analyze => {
                 let outcome = self.analyze(result, &snapshot, current)?;
                 let ready = || {
-                    context.alive()?;
+                    self.watch.alive()?;
                     snapshot.recheck()
                 };
                 self.deliver(result, &snapshot, current, &outcome)?;
-                let next = writer.as_ref().map(|writer| {
-                    let empty = Payload::empty(installation);
+                let next = writer.map(|writer| {
+                    let empty = Payload::empty(place.installation.clone());
                     let known = current.map_or(&empty, |current| &current.payload);
                     (
                         writer,
@@ -386,7 +489,7 @@ impl Operator<'_> {
         let mut blocks = Vec::new();
         let mut contexts = Vec::new();
         for (language, paths) in self.sources(snapshot) {
-            self.context.alive()?;
+            self.watch.alive()?;
             let context = language.as_str();
             let bare: Vec<Block> = paths.iter().map(|path| bare(snapshot, path)).collect();
             let mut coverage = ContextCoverage {
@@ -399,7 +502,11 @@ impl Operator<'_> {
                 requested: request.depth,
             };
             let Some(adapter) = self.adapter(language) else {
-                gaps.push(Gap::new(GapCode::AdapterMissing, "no adapter is bound").of(context));
+                let why = match self.refused.get(&language) {
+                    Some(why) => format!("the adapter is not usable: {why}"),
+                    None => "no adapter is bound".into(),
+                };
+                gaps.push(Gap::new(GapCode::AdapterMissing, why).of(context));
                 blocks.extend(bare);
                 contexts.push(coverage);
                 continue;
@@ -424,11 +531,14 @@ impl Operator<'_> {
                     Ok(found)
                 }
                 None => {
+                    let reading = Instant::now();
+                    let batch = self.batch(snapshot, &binding, language, depth, &paths)?;
+                    result.metrics.batch_ms += millis(reading);
                     result.metrics.adapter_starts += 1;
-                    let batch = batch(snapshot, language, depth, &paths)?;
-                    let claims = adapter.observe(&batch);
-                    self.context.alive()?;
-                    claims.and_then(|claims| {
+                    let seen = adapter.observe(&batch);
+                    result.metrics.adapters.extend(seen.run);
+                    self.watch.alive()?;
+                    seen.claims.and_then(|claims| {
                         validated(snapshot, adapter, &batch, bare.clone(), claims)
                     })
                 }
@@ -540,6 +650,34 @@ impl Operator<'_> {
             .scopes
             .iter()
             .find(|known| known.answers(&request.scope, &request.profiles, request.depth))
+    }
+
+    /// Every source of `language` with its bound bytes, for one run.
+    fn batch<'s>(
+        &'s self,
+        snapshot: &'s SourceSnapshot,
+        binding: &Binding,
+        language: Label,
+        depth: Depth,
+        targets: &[&'s str],
+    ) -> Result<Batch<'s>, Stop> {
+        let mut sources = BTreeMap::new();
+        for (path, file) in &snapshot.files {
+            if file.language() == Some(language) {
+                self.watch.alive()?;
+                sources.insert(path.as_str(), snapshot.bytes(path)?);
+            }
+        }
+        Ok(Batch {
+            request_id: &self.request.request_id,
+            candidate: digest_of(&binding.candidate),
+            context: language,
+            depth,
+            files: &snapshot.files,
+            sources,
+            targets: targets.iter().copied().collect(),
+            watch: self.watch,
+        })
     }
 
     fn adapter(&self, language: Label) -> Option<&dyn Adapter> {
@@ -723,25 +861,6 @@ fn reusable(
             holds.then(|| old.clone())
         })
         .collect()
-}
-
-fn batch<'s>(
-    snapshot: &'s SourceSnapshot,
-    language: Label,
-    depth: Depth,
-    targets: &[&'s str],
-) -> Result<Batch<'s>, Stop> {
-    let sources = snapshot
-        .files
-        .iter()
-        .filter(|(_, file)| file.language() == Some(language))
-        .map(|(path, _)| Ok((path.as_str(), snapshot.bytes(path)?)))
-        .collect::<Result<_, Stop>>()?;
-    Ok(Batch {
-        depth,
-        sources,
-        targets: targets.iter().copied().collect(),
-    })
 }
 
 /// The claims of `adapter` as facts of `blocks`, or why none of them counts.
