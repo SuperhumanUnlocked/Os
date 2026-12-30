@@ -1033,7 +1033,8 @@ class TestLaneCommandAdapters:
     stages it with this command. Here: a staging that fails."""
 
     @pytest.mark.parametrize("old,new,said", [
-        pytest.param('VERSION = "1"\n', 'VERSION = "2"\n', "which is not its adapter.json", id="another-version"),
+        pytest.param('VERSION = "{version}"\n', 'VERSION = "{version}0"\n', "which is not its adapter.json",
+                     id="another-version"),
         pytest.param("import ast\n", "import ast, nowhere\n", "does not start", id="does-not-start"),
     ])
     def test_a_package_that_is_not_what_it_says_leaves_the_staged_one(self, tmp_path, old, new, said):
@@ -1052,6 +1053,8 @@ class TestLaneCommandAdapters:
         before = _lc_files(lane)
         assert str(Path("adapters/python/adapter.receipt.json")) in before
         entry = root / "os_organism" / "Epoptis" / "language_adapters" / "python" / "adapter.py"
+        version = json.loads(entry.with_name("adapter.json").read_text(encoding="utf-8"))["version"]
+        old, new = old.format(version=version), new.format(version=version)
         text = entry.read_text(encoding="utf-8")
         assert old in text
         entry.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
