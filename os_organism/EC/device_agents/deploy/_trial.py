@@ -178,9 +178,15 @@ def _header(auth, order=b""):
     return target, auth.release.encode(), auth.machine.ssh_user.encode(), order
 
 
+def _channel(auth):
+    if isinstance(auth, _Authority):
+        return channel(auth.machine)
+    return auth.open()
+
+
 async def _readback(auth):
     auth.check()
-    async with channel(auth.machine) as stream:
+    async with _channel(auth) as stream:
         await stream.send(*_header(auth))
         raw = await stream.receive()
     auth.check()
@@ -223,7 +229,7 @@ async def _transition(auth, order, package):
     armed = False
     auth.check()
     try:
-        async with channel(auth.machine) as stream:
+        async with _channel(auth) as stream:
             await stream.send(*_header(auth, order), package or b"")
             for phase in ("prepare", "commit"):
                 raw = await stream.receive(90 if phase == "prepare" else 3630)
@@ -252,6 +258,8 @@ async def _transition(auth, order, package):
     except Exception as exc:
         if not armed:
             raise
+        if not isinstance(auth, _Authority):
+            raise OutcomeUnknown("reconcile Development receipt explicitly") from exc
         actual = await _recover(auth)
         if actual == prepared["proposed"]:
             return actual

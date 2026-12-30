@@ -201,7 +201,7 @@ def _predecessor(slot, previous):
     return name, linux.inactive_trial(name, previous)
 
 
-def _receive(binding: bytes, order: bytes, raw: bytes | None = None):
+def _receive(binding: bytes, order: bytes, raw: bytes | None = None, *, window=None):
     """EC supplies a trusted channel binding separately from the approved order.
 
     Drive with next/send under closing(). Keep EC single-flight until return.
@@ -217,7 +217,11 @@ def _receive(binding: bytes, order: bytes, raw: bytes | None = None):
             or (op == "assign" and (raw is None or command["launch"] is None))
             or (op != "assign" and any(v is not None for v in (raw, command["bundle"], command["launch"])))):
         raise ValueError("invalid Trial order")
+    if inventory.DEVELOPMENT != (window is not None):
+        raise PermissionError("wrong Trial installation")
     with _bound_slot(binding, command["release"]) as (slot, target, check):
+        if window:
+            check.pass_fds = (*check.pass_fds, window[0])
         if command["target"] != target:
             raise ValueError("wrong Trial target")
         previous = None if op == "initialize" else _current(slot, target)
@@ -257,5 +261,7 @@ def _receive(binding: bytes, order: bytes, raw: bytes | None = None):
                 if identity is not None:
                     publication.verify(slot, proposed)
                     held()
+                    if window:
+                        window[1]()
                     linux.remove_inactive(identity, name, check)
         return inventory._canonical(asdict(proposed))

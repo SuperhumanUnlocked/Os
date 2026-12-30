@@ -81,7 +81,16 @@ async def lifespan(app):
                        for value, path in paths)):
             raise RuntimeError("Development layout mismatch")
         assert_loop_safe(asyncio.get_running_loop())
-        # F2 has no store consumer, model control or background worker.
+        if any(path.resolve(strict=True) != path for path in (root / "home", root / "tmp",
+                                                              root / "device-agent/config")):
+            raise RuntimeError("Development layout mismatch")
+        if list_available_specs():
+            from .api.runtime import describe_trial, trial_guard
+
+            app.state.mixed = True
+            if not any(route.path == "/runtime/v2/trial" for route in app.routes):
+                app.get("/runtime/v2/trial")(describe_trial)
+                app.get("/runtime/v2/trial/guard")(trial_guard)
         yield
         return
     specs = list_available_specs()
@@ -123,7 +132,9 @@ if DEVELOPMENT:
 
         response.headers["Cache-Control"] = "no-store"
         state = await asyncio.to_thread(runtime_state)
-        state.operations = {key: [] for key in state.operations}
+        mixed = getattr(app.state, "mixed", False)
+        state.operations = {k: ops if mixed and k in ("trial", "workload") else []
+                            for k, ops in state.operations.items()}
         return state
 else:
     app.include_router(resolve_router)

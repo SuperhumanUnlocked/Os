@@ -114,10 +114,12 @@ def _request(connection, payload):
 
 
 class TrialControl:
-    def __init__(self, manager, projection):
+    def __init__(self, manager, projection, *, window=None):
         self.manager = manager
         self.projection = projection
-        self.url = manager._agent_url
+        self.window = window
+        self.url = manager._agent_url if window is None else window.url
+        self.connected = False
         self.ready = None
         self.pending = None
         self.cancelled = False
@@ -127,9 +129,13 @@ class TrialControl:
         self.verified = None
 
     async def observe(self):
-        if self.url != self.manager.config.runtime_target.agent.endpoint:
-            raise v2.Refusal("Target changed")
-        info, state = await v2.service_evidence(self.url)
+        endpoint = self.manager.config.runtime_target.agent.endpoint
+        if self.window is None:
+            if self.url != endpoint:
+                raise v2.Refusal("Target changed")
+            info, state = await v2.service_evidence(self.url)
+        else:
+            info, state = await v2.window_evidence(self.window, endpoint, self.url, self.connected)
         target = dict(device_id=info["device_id"], client_id=info["client_id"])
         live = [item for item in state.live if item.namespace == "trial"]
         instance = None
@@ -154,6 +160,8 @@ class TrialControl:
                 or not 1 <= detail["port"] <= 65535 or not isinstance(detail["model"], str)
                 or not detail["model"] or selection.runtime not in {"vllm", "tensorrt"}):
             raise v2.Refusal("Trial assignment changed")
+        if self.window is not None and detail["port"] != self.window.port:
+            raise v2.Refusal("Development model port changed")
         return selection, detail
 
     async def verify(self, instance):
@@ -227,10 +235,14 @@ class TrialControl:
                     raise TimeoutError
                 return min(limit, left)
 
-            host = urlsplit(self.url).hostname
-            connection = http.client.HTTPConnection(host, detail["port"], timeout=remaining())
+            if self.window is not None and not self.window.listening:
+                raise ConnectionRefusedError("Model listener pending")
+            host, port = ((urlsplit(self.url).hostname, detail["port"]) if self.window is None
+                          else self.window.model)
+            connection = http.client.HTTPConnection(host, port, timeout=remaining())
             await asyncio.to_thread(connection.connect)
             connected = connection.sock
+            self.connected = True
             if await self.verify(instance) != detail or self.cancelled or self.manager._host_exiting:
                 raise v2.Refusal("Trial request abandoned")
             if deadline is not None:
@@ -251,6 +263,7 @@ class TrialControl:
                 raise _WarmupNotSent from exc
             raise
         finally:
+            self.connected = False
             if connection is not None:
                 connection.close()
         if await self.verify(instance) != detail:
@@ -367,12 +380,17 @@ class TrialControl:
         m._active_task = self.task
         return dict(pending=self.pending)
 
+    async def _mutation(self, op, body):
+        if self.window is not None:
+            return await self.window.request(op, body=body)
+        return await agent_post(self.url, "/runtime/v2/heavy/" + op, body, timeout=150)
+
     async def load(self, selection):
         m = self.manager
         instance = None
         try:
             async with m._operation_lock:
-                if await m._start_checks(trial=True):
+                if self.window is None and await m._start_checks(trial=True):
                     raise v2.Refusal("Heavy scope unavailable")
                 target, state, _ = await self.observe()
                 state.require("trial", "heavy.start.bound")
@@ -383,7 +401,7 @@ class TrialControl:
                 if self.cancelled or m._host_exiting:
                     return
                 m._unresolved("Trial launch awaiting exact receipt")
-                answer = await agent_post(self.url, "/runtime/v2/heavy/start", selection.start(), timeout=150)
+                answer = await self._mutation("start", selection.start())
                 receipt = v2.HeavyResult.model_validate(answer, strict=True)
                 if receipt.outcome != "STARTED":
                     raise v2.Refusal("Missing launch receipt")
@@ -416,7 +434,7 @@ class TrialControl:
             raise v2.Refusal("Stop target changed")
         self.ready = None
         self.manager._unresolved("Trial stop awaiting verification")
-        answer = await agent_post(self.url, "/runtime/v2/heavy/stop", instance.stop(), timeout=150)
+        answer = await self._mutation("stop", instance.stop())
         receipt = v2.HeavyResult.model_validate(answer, strict=True)
         if receipt.outcome != "OFF" or receipt.instance_id != instance.expected_instance_id:
             raise v2.Refusal("Stop unverified")
@@ -426,7 +444,10 @@ class TrialControl:
         # OFF applies solely to this receipt. A damaged assignment or another
         # occupant cannot turn that fact into permission for another start.
         if after.occupancy == "FREE":
-            await self.manager._refresh_locked()
+            if self.window is None:
+                await self.manager._refresh_locked()
+            else:
+                self.manager.reconcile_control([])
         self.problem = None
         return answer
 
@@ -443,3 +464,19 @@ class TrialControl:
             self.problem = "Trial use unverified. Refresh required."
             self.manager._unresolved(self.problem)
             raise
+
+
+async def development_control(config, projection, window):
+    """PL uses only the Trial surface. No Router service bootstrap or shared stores."""
+    from .runtime_manager import RuntimeManager
+
+    if config.runtime_target.agent.endpoint != window.endpoint:
+        raise v2.Refusal("Wrong physical binding")
+    manager = RuntimeManager(config, window.url)
+    manager.trial = control = TrialControl(manager, projection, window=window)
+    _, state, _ = await control.observe()
+    if state.occupancy == "FREE":
+        manager.reconcile_control([])
+    else:
+        await control.reconnect()
+    return control

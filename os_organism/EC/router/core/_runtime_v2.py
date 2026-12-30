@@ -176,3 +176,20 @@ async def _read_evidence(url, client_id, device_id):
         raise
     except Exception as exc:
         raise Refusal("Agent identity or runtime evidence unknown") from exc
+
+
+async def window_evidence(window, physical, url, connected):
+    """A loopback forward never replaces the configured physical target."""
+    if (physical != window.endpoint or url != window.url or url != "http://127.0.0.1:18001"
+            or window.model != ("127.0.0.1", 18199)):
+        raise Refusal("Changed Development transport")
+    observation = await window.request("survey", connected=connected)
+    info, state = await _read_evidence(url, **window.target)
+    if (info["release_id"] != window.item["release"] or info["agent_version"] != window.item["version"]
+            or info["profile_bundle_id"] != window.item["bundle"] or state.trial.model_dump() != observation["trial"]
+            or state.operations["service"] or state.operations["productive"]
+            or state.occupancy not in ("FREE", "TRIAL") or state.ollama != "INACTIVE"
+            or [x.instance_id for x in state.live] != ([observation["instance"]] if observation["instance"] else [])):
+        raise Refusal("Development generation or Trial changed")
+    window._channel_check()
+    return info, state

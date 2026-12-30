@@ -49,7 +49,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def installed(root, name):
+def installed(root, name, *, offline=False):
     current = root / "current"
     active = current.resolve(strict=True)
     require(current.is_symlink() and active.parent == root / "releases", "unexpected installation")
@@ -64,13 +64,13 @@ def installed(root, name):
         files[path] = entry["sha256"]
     require(files, "empty installation")
     if root == AGENT:
-        require(Path(sys.prefix).resolve() == active / "venv", "inactive interpreter")
+        require(offline or Path(sys.prefix).resolve() == active / "venv", "inactive interpreter")
         require(doc["release_id"] == active.name == "agent-1.0.29-" + doc["agent_payload_id"][:12]
                 and doc["agent"] == dict(version="1.0.29", platform="linux", target_type="dgx_spark"),
                 "wrong Production release")
         require({p for p in (active / "app").rglob("*") if p.is_file() and "__pycache__" not in p.parts}
                 == {p for p in files if p.is_relative_to(active / "app")}, "unexpected Agent files")
-        if sys.path[0] != str(active):
+        if not offline and sys.path[0] != str(active):
             sys.path.insert(0, str(active))
         from app.core._asset_intake import content_id
 
@@ -175,7 +175,7 @@ def unit(name, account, failed=None):
     return pid, data["InvocationID"] if pid else "", policy
 
 
-def check_workers(allowed):
+def check_workers(allowed, *, supervising=False):
     # PL also drains other accounts, queues and dormant dispatchers. Process
     # inspection can disprove that handoff, never establish it by itself.
     for proc in Path("/proc").iterdir():
@@ -186,6 +186,11 @@ def check_workers(allowed):
                 continue
             args = (proc / "cmdline").read_bytes().replace(b"\0", b" ")
         except (FileNotFoundError, ProcessLookupError):
+            continue
+        if supervising and args.endswith(b" -B -m app.platform.linux._trial_runner "):
+            require((proc / "cwd").resolve(strict=True) == (DEV / "current").resolve(strict=True)
+                    and (proc / "exe").resolve(strict=True) == (DEV / "current/venv/bin/python").resolve(strict=True),
+                    "foreign supervisor")
             continue
         require(not re.search(rb"(/opt/os_organism(?:-dev)?/|os-device-agent|\.os_organism-deploy|"
                               rb"activate\.sh|app\.main:app|\b(?:scp|sftp-server|internal-sftp|rsync|docker|uvicorn)\b)", args),
@@ -236,7 +241,7 @@ def summary(state):
                 live=len(state["live"]) if isinstance(state.get("live"), list) else None)
 
 
-def vacant(state, *, development=False):
+def vacant(state, *, development=False, mixed=False):
     operations = dict(productive=["heavy.start.bound", "heavy.stop.expected_instance"],
                       trial=["heavy.stop.expected_instance", "heavy.start.bound", "trial.describe"],
                       service=["ollama.start.exclusive", "ollama.stop", "ollama.status", "ollama.models"],
@@ -244,7 +249,8 @@ def vacant(state, *, development=False):
     empty = dict(state="EMPTY", session_id=None, bundle_id=None, profile_id=None,
                  profile_revision=None, expected_launch=None)
     if development:
-        operations = {name: [] for name in operations}
+        operations = {name: ops if mixed and name in ("trial", "workload") else []
+                      for name, ops in operations.items()}
     require(state.get("version") == 2 and state.get("operations") == operations, "runtime operations mismatch")
     require(state.get("trial") == empty, "Production slot not proven EMPTY")
     require(state.get("ollama") == "INACTIVE", "Ollama not proven inactive")
@@ -261,10 +267,10 @@ def responder(expected, facts):
     vacant(state)
 
 
-def installation(request, units):
+def installation(request, units, *, offline=False):
     identity = document((AGENT / "config/identity.json").read_bytes())
     require(identity == request["identity"], "wrong Device")
-    release, code = installed(AGENT, "release-manifest.json")
+    release, code = installed(AGENT, "release-manifest.json", offline=offline)
     bundle, profiles = installed(ROOT / "profiles", "profile-manifest.json")
     info = dict(identity, agent_version="1.0.29", platform="linux", target_type="dgx_spark",
                 release_id=release["release_id"], profile_bundle_id=bundle["profile_bundle_id"],

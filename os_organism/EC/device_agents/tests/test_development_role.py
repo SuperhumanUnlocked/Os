@@ -15,7 +15,8 @@ from os_organism.EC.device_agents.app.core import (
 from os_organism.EC.device_agents.app.core.models import RuntimeState
 
 
-def test_development_startup_and_read_only_surface(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mixed", [False, True])
+def test_development_startup_and_read_only_surface(tmp_path, monkeypatch, mixed):
     root = tmp_path / "development"
     cwd = root / "device-agent/current"
     identity = root / "device-agent/config/identity.json"
@@ -25,6 +26,8 @@ def test_development_startup_and_read_only_surface(tmp_path, monkeypatch):
     scripts = specs.parent / "scripts"
     for folder in (cwd, specs, scripts, root / "home", root / "tmp"):
         folder.mkdir(parents=True)
+    if mixed:
+        (specs / "profile.yaml").touch()
     monkeypatch.chdir(cwd)
     paths = dict(HOME=root / "home", TMPDIR=root / "tmp", OS_ORGANISM_IDENTITY_FILE=identity,
                  OS_ORGANISM_SPECS_DIR=specs, OS_ORGANISM_SCRIPTS_DIR=scripts)
@@ -44,7 +47,10 @@ def test_development_startup_and_read_only_surface(tmp_path, monkeypatch):
         assert client.get("/health").json()["version"] == __version__
         assert client.get("/info").json()["client_id"] == "internal_2"
         state = client.get("/runtime/v2/state").json()
-        assert state["trial"]["state"] == "EMPTY" and not any(state["operations"].values())
+        assert state["trial"]["state"] == "EMPTY"
+        assert {k for k, v in state["operations"].items() if v} == ({"workload", "trial"} if mixed else set())
+        assert {r.path for r in module.app.routes if r.path.startswith("/runtime/v2/trial")} == (
+            {"/runtime/v2/trial", "/runtime/v2/trial/guard"} if mixed else set())
         for route in ("/runtime/v2/heavy/start", "/runtime/v2/heavy/stop", "/runtime/v2/ollama/start",
                       "/runtime/ollama/stop", "/exec-script", "/resolve", "/report-failure"):
             assert client.post(route).status_code == 404

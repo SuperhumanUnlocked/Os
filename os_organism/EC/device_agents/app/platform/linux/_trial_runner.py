@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import ExitStack
 from pathlib import Path
 from threading import Event
 
@@ -185,6 +186,19 @@ class _Watch:
             self.record.phase = "aborted"
             self.publish()
             raise ValueError("Trial guard arming failed")
+        if inventory.DEVELOPMENT:
+            import select
+
+            # The parent may have disappeared while the interpreter or arm
+            # was blocked. Never issue a delayed launch on a dead channel.
+            fd, parent, until = self.window
+            poll = select.poll()
+            poll.register(fd, select.POLLIN | select.POLLERR | select.POLLHUP | select.POLLRDHUP)
+            if os.getppid() != parent or guard.now() >= until or poll.poll(0):
+                self.record.phase = "aborted"
+                self.publish()
+                raise PermissionError("Development channel expired")
+            os.close(fd)
         self.launch = pool.submit(_launch, command, locks)
 
     def advance(self, pool):
@@ -291,12 +305,13 @@ class _Watch:
                 time.sleep(timeout)
 
 
-def _supervise(command, locks, limits, owned, deadline):
+def _supervise(command, locks, limits, owned, deadline, window=None):
     operation = secrets.token_hex(16)
     owned["launched"] = tuple(owned["launched"])
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as live, ThreadPoolExecutor(max_workers=3) as pool:
         live.bind(guard.address(operation))
         watch = _Watch(limits, owned, operation, deadline)
+        watch.window = window
         try:
             watch.arm(pool, command, locks)
             watch.run(pool)
@@ -310,13 +325,22 @@ def _guarded(command, locks, limits, owned):
 
     deadline = guard.now() + 120_000
     # An anonymous input avoids a blocking pipe write to a stalled child.
-    with tempfile.TemporaryFile() as stream:
-        stream.write(json.dumps([command, locks, limits, owned, deadline]).encode())
+    with ExitStack() as stack:
+        scratch = inventory._DEV_ROOT / "tmp" if inventory.DEVELOPMENT else None
+        stream = stack.enter_context(tempfile.TemporaryFile(dir=scratch))
+        passed = locks
+        args = [command, locks, limits, owned, deadline]
+        if inventory.DEVELOPMENT:
+            fd = os.dup(0)
+            stack.callback(os.close, fd)
+            passed = (*locks, fd)
+            args.append((fd, os.getpid(), guard.now() + 5000))
+        stream.write(json.dumps(args).encode())
         stream.seek(0)
         child = subprocess.Popen(
             [sys.executable, "-B", "-m", "app.platform.linux._trial_runner"],
             cwd=Path(__file__).resolve().parents[3], stdin=stream, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=locks)
+            stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=passed)
     with child.stdout as receipt:
         remaining = (deadline - guard.now()) / 1000
         if remaining <= 0 or not select.select([receipt], [], [], remaining)[0]:
@@ -392,6 +416,12 @@ def protected(material, limits, check, *, trial):
     cmd = _composed(summary, spec, proof, image, serve, values, limits)
     check()
     owned["launched"] = (image, summary.revision)
+    if inventory.DEVELOPMENT:
+        from ...core import resolver
+
+        check.window()
+        if resolver._memory_plan(policy, argv) != limits:
+            raise ValueError("changed Development memory plan")
     identity = _guarded(cmd, check.pass_fds, limits, owned)
     # Exact ownership and caps were checked before the supervisor replied.
     # Do not put another blocking Docker round trip outside its deadline.

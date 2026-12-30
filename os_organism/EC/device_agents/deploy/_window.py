@@ -40,12 +40,20 @@ def save(path, record):
             tmp.unlink(missing_ok=True)
 
 
-def bridge():
+def bridge(*, trial=False):
     # Windows command lines are bounded. Both programs come from the same
     # admitted checkout, never from a frame or the archive being installed.
     root = Path(__file__).parent
     source = ("_DEVELOPMENT_SOURCE=" + repr((root / "_development.py").read_text(encoding="utf-8"))
               + "\n" + (root / "_window_device.py").read_text(encoding="utf-8"))
+    if trial:
+        source = source.split('if __name__ == "__main__":')[0] + """
+import types
+development = types.ModuleType("development")
+exec(_DEVELOPMENT_SOURCE, development.__dict__)
+from app.core import _window
+_window.serve(sys.modules[__name__])
+"""
     encoded = base64.b64encode(zlib.compress(source.encode(), 9))
     return f"import base64,zlib;exec(zlib.decompress(base64.b64decode({encoded!r})))"
 
@@ -161,6 +169,10 @@ async def exchange(auth, args):
     machine, owner = auth.machine, auth.approval
     path = auth.home / (_KEY + ".json")
     old = journal(path, owner)
+    if old and any(i.get("v2") for i in old.get("store", {}).get("items", {}).values()):
+        from ._window_trial import drained
+
+        drained(auth)
     request = dict(account=machine.ssh_user, group=machine.service_group, payload=owner["payload"],
                    attempt=owner["attempt"], source=owner["source"], unit=_development.unit_hash(machine),
                    uv=machine.uv_bin,
@@ -212,8 +224,8 @@ async def exchange(auth, args):
         if action == "stage":
             candidate, raw = _development.prepare(auth)
             existing = store.get("items", {}).get(candidate["release"])
-            # All F2 releases share one immutable empty profile directory.
-            if ((store and _development.selected(store)["profiles"] != candidate["profiles"])
+            if (any(i.get("bundle", _development.EMPTY) == candidate.get("bundle", _development.EMPTY)
+                    and i["profiles"] != candidate["profiles"] for i in store.get("items", {}).values())
                     or (existing and not _development.equivalent(existing, candidate))):
                 await wire.send(encode("observe"))
                 return report(facts, ["generation conflict, window unchanged"], current)
@@ -265,6 +277,8 @@ async def exchange(auth, args):
     if facts.get("rolled_back"):
         return report(facts, ["candidate failed, predecessor live"], "ROLLED_BACK")
     result = report(facts, [], final)
+    if action == "drain" and record["stopping"] and _development.selected(updated, "current").get("v2"):
+        result["drain"] = dict(trial="EMPTY", occupancy="FREE", tunnels=0, writers=0, listeners=0)
     if updated:
         item = _development.selected(updated)
         result["generation"] = {key: item[key] for key in ("source", "release", "archive", "lock")}

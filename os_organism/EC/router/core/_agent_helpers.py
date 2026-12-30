@@ -75,7 +75,8 @@ async def agent_get(
 
     Raises httpx2.HTTPError on network/timeout/status; ValueError if response is not valid JSON.
     """
-    async with httpx2.AsyncClient(timeout=timeout) as client:
+    options = {"trust_env": False} if agent_url == "http://127.0.0.1:18001" else {}
+    async with httpx2.AsyncClient(timeout=timeout, **options) as client:
         resp = await client.get(f"{agent_url}{path}")
         resp.raise_for_status()
         try:

@@ -31,7 +31,7 @@ PATH = "/api/heavy/trial"
 CID = "d" * 64
 
 
-@pytest.mark.parametrize(("kind", "reuse"), [("plain", None), ("A", None), ("A", "replace"),
+@pytest.mark.parametrize(("kind", "reuse"), [("plain", None), ("A", None), ("A", "replace"), ("A", "window"),
                                               ("plain", "clear"), ("A", "changed")])
 def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkeypatch):
     _, _, target, release, candidates = installed_trial
@@ -39,6 +39,8 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
     daemon["name"] = "vllm_one"
     candidate = candidates[kind]
     launch = candidate["launch"]
+    development = reuse == "window"
+    channel_url = "http://127.0.0.1:18001" if development else URL
     model = "fixture" if kind == "plain" else "/model"
     raw = candidate["raw"].encode()
     bundle = hashlib.sha256(raw).hexdigest()
@@ -128,12 +130,15 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
     fault = None
 
     async def get(url, path, **kwargs):
-        assert url == URL
+        assert url == channel_url
         if path == "/info":
-            return target
+            return dict(target, release_id=release, agent_version="1.0.41", profile_bundle_id="b"*64)
         response = agent.get(path)
         response.raise_for_status()
-        return response.json()
+        data = response.json()
+        if development and path.endswith("/state"):
+            data["operations"].update(productive=[], service=[])
+        return data
 
     async def post(url, path, body, **kwargs):
         assert url == URL
@@ -154,7 +159,7 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
         status = 200
 
         def __init__(self, host, port, timeout):
-            assert (host, port) == ("spark.invalid", 8199)
+            assert (host, port) == (("127.0.0.1", 18199) if development else ("spark.invalid", 8199))
             self.sock = MagicMock()
 
         def connect(self):
@@ -193,7 +198,28 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
     manager.reconcile_control([])
     rows = [dict(device="spark", runtime="vllm", runtime_version="1.2.3",
                  runtime_profile_id="canonical", profile_revision=launch["revision"])]
-    manager.trial = control.TrialControl(manager, lambda: rows)
+    class Window:
+        url = channel_url
+        model = ("127.0.0.1", 18199)
+        endpoint = URL
+        port = 8199
+        listening = True
+        item = dict(release=release, version="1.0.41", bundle="b"*64)
+
+        def _channel_check(self):
+            if fault == "disconnect":
+                raise PermissionError
+
+        async def request(self, op, **args):
+            if op == "survey":
+                state = await get(channel_url, "/runtime/v2/state")
+                return dict(trial=state["trial"], instance=daemon["cid"])
+            return await post(URL, "/runtime/v2/heavy/" + op, args["body"])
+
+    window = Window() if development else None
+    if development:
+        window.target = target
+    manager.trial = control.TrialControl(manager, lambda: rows, window=window)
     monkeypatch.setattr(heavy, "_runtime_manager", manager)
     router = FastAPI()
     router.include_router(heavy.router)
@@ -233,6 +259,23 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
         assert status()["model"] == model
         assert posts[0]["candidate_session_id"] == current["session"] == instance["candidate_session_id"]
         assert messages == ["/v1/models", "/v1/chat/completions"]
+        if development:
+            assert ui.post(PATH+"/chat", json=chat).json()["content"] == "Hello"
+            manager.trial.ready = None
+            ui.portal.call(manager.trial.reconnect)
+            assert status()["ready"] and len(posts) == 1
+            count = len(messages)
+            window.port += 1
+            assert ui.post(PATH+"/chat", json=chat).status_code == 409
+            window.port -= 1
+            fault = "disconnect"
+            assert ui.post(PATH+"/chat", json=chat).status_code == 409
+            assert len(messages) == count
+            fault = None
+            assert ui.post(PATH+"/stop", json=instance).json()["outcome"] == "OFF"
+            assert posts[-1]["expected_instance_id"] == CID and len(posts) == 2
+            assert assign(current, clear=True)["state"] == "EMPTY"
+            return
         if reuse:
             daemon["status"] = "exited"
             vacant = agent.get("/runtime/v2/state").json()

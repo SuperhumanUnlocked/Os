@@ -100,6 +100,8 @@ No persistent Router state: memory is reconstructed at startup from Registry row
 
 Startup and explicit refresh send BL-143 observations through `core/_reconciler.reconcile_heavy_scope`. Before `reconcile_control` can commit a live attachment, `RuntimeManager.reconnect` requires matching productive namespace, profile, container name and full ID from v2 state. Trial attachment uses separate physical evidence and never publishes a productive profile. Readiness follows attachment and rechecks the same ID after warmup. No background state poll.
 
+**Development Trial (F3).** PL uses `core._trial.development_control(config, projection, window)` inside the active private window with isolated configuration and candidate rows. It returns the existing Trial control without service bootstrap, lifecycle writes or productive reconcile. Keep the physical endpoint in config. The Agent forward uses 127.0.0.1 port 18001 and the model uses 127.0.0.1 port 18199 through the same SSH process. Each observation checks the actual release, bundle, assignment and full ID against the independent channel. A new control repeats attachment, readiness and warmup. Use standard chat only on fresh proof. Lost proof blocks further use. Reserve attempt, source, boot, invocation, slot, instance and channel for G5/G7. No generic endpoint override or direct fallback.
+
 | Step | Contract |
 |---|---|
 | `bootstrap.select_heavy_rows` | `runtime not in ALWAYS_ON_RUNTIMES`; no status filter; never raises |

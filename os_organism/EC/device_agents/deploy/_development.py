@@ -64,9 +64,24 @@ def archive(raw, candidate):
             and release["release_id"] == candidate["release"] == "agent-" + candidate["version"] + "-" + candidate["payload"][:12]
             and re.fullmatch(r"agent-\d+\.\d+\.\d+-[a-f0-9]{12}", candidate["release"])
             and release["agent_payload_id"] == candidate["payload"], "wrong candidate identity")
-    require(profile["client_id"] == "internal_2" and profile["profile_bundle_id"] == EMPTY
-            and profile["min_agent_version"] == "1.0.30" and profile["entries"] == profile["files"] == []
-            and profile["bundle_version"] == candidate["bundle_version"], "expected empty Development profiles")
+    bundle_id = candidate.get("bundle", EMPTY)
+    mixed = bundle_id != EMPTY
+    require(profile["client_id"] == "internal_2" and profile["profile_bundle_id"] == bundle_id
+            and profile["min_agent_version"] == (candidate["version"] if mixed else "1.0.30")
+            and len(profile["entries"]) == candidate.get("count", 0)
+            and (len(profile["entries"]) >= 2 if mixed else not profile["entries"])
+            and profile["bundle_version"] == candidate["bundle_version"], "wrong Development profiles")
+    flat = {}
+    members = set()
+    for entry in profile["files"]:
+        path = PurePosixPath(entry["path"])
+        name = "profiles/" + entry["path"]
+        require(len(path.parts) == 2 and path.parts[0] in ("specs", "scripts")
+                and path.name.casefold() not in members and sha(files[name]) == entry["sha256"],
+                "changed Development member")
+        members.add(path.name.casefold())
+        flat[path.name] = files[name]
+    require(content_id(flat.items()) == bundle_id, "changed profile identity")
     declared = {}
     for entry in release["files"]:
         name = entry["path"]
@@ -74,6 +89,7 @@ def archive(raw, candidate):
                 and sha(files["agent/" + name]) == entry["sha256"], "invalid declared file")
         declared[name] = entry["sha256"].encode()
     require(set(files) == {"agent/" + name for name in declared} | set(TOOLS)
+            | {"profiles/" + e["path"] for e in profile["files"]}
             | {"agent/release-manifest.json", "profiles/profile-manifest.json"}
             and content_id(declared.items()) == candidate["payload"]
             and sha(files["agent/uv.lock"]) == candidate["lock"]
@@ -92,7 +108,8 @@ def release_shape(release):
 def equivalent(item, candidate):
     fields = ("branch", "release", "version", "payload", "shape", "profiles", "bundle_version",
               "python", "lock", "unit", *TOOLS)
-    return all(item[key] == candidate[key] for key in fields)
+    return (all(item[key] == candidate[key] for key in fields)
+            and item.get("v2") == candidate.get("v2") and item.get("bundle", EMPTY) == candidate.get("bundle", EMPTY))
 
 
 def prepare(auth):
@@ -107,8 +124,12 @@ def prepare(auth):
         path = Path(scratch) / "candidate.tar.gz"
         empty = path.parent / "empty"
         empty.mkdir()
-        built = build.build_bundle("dgx_spark", path, profiles_dir=empty, client_id="internal_2",
-                                   bundle_version="window-empty-v1", min_agent_version="1.0.30")
+        from ._window_trial import mixed_release
+
+        mode = mixed_release(auth, empty)
+        built = build.build_bundle("dgx_spark", path, profiles_dir=empty, client_id="internal_2", scratch=path.parent,
+                                   bundle_version="window-mixed-v1" if mode else "window-empty-v1",
+                                   min_agent_version=build.AGENT_VERSION if mode else "1.0.30")
 
         def capture(path, raw, digest):
             with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as bundle:
@@ -122,10 +143,12 @@ def prepare(auth):
                              lock=w.digest(root.parent / "uv.lock"),
                              python=(root.parent / ".python-version").read_text().strip(),
                              **{name: w.digest(root / "remote" / name) for name in TOOLS})
+            if mode:
+                candidate.update(mode)
             archive(raw, candidate)
             return candidate, raw
 
-        return ops.full_transfer(path, built["release_id"], EMPTY, capture)
+        return ops.full_transfer(path, built["release_id"], built["profile_bundle_id"], capture)
 
 
 def unit_hash(machine):
@@ -188,7 +211,7 @@ def native(request, item, mode, outer):
     subprocess.run(["/bin/bash", str(scratch / "activate.sh"), "--mode", "window-" + mode,
                     "--bundle", str(scratch), "--agent-root", str(ROOT / "device-agent"),
                     "--profiles-root", str(ROOT / "profiles"), "--service", w.DEV_UNIT, "--port", "8001",
-                    "--uv-bin", request["uv"], "--release-id", item["release"], "--bundle-id", EMPTY],
+                    "--uv-bin", request["uv"], "--release-id", item["release"], "--bundle-id", item.get("bundle", EMPTY)],
                    cwd=scratch, env=environment, stdin=outer, stdout=subprocess.DEVNULL,
                    check=True, timeout=900, pass_fds=(outer,))
 
@@ -209,7 +232,7 @@ def installed(item):
     require({p.relative_to(scratch).as_posix() for p in scratch.rglob("*") if p.is_file()}
             == set(files) | {"bundle.tar.gz"}, "unexpected transfer scratch")
     base = ROOT / "device-agent/releases" / item["release"]
-    profiles = ROOT / "profiles/releases" / EMPTY
+    profiles = ROOT / "profiles/releases" / item.get("bundle", EMPTY)
     for name, raw in files.items():
         require((scratch / name).read_bytes() == raw, "staging corruption")
         if name.startswith("agent/"):
@@ -218,7 +241,8 @@ def installed(item):
              if p.is_file() and not p.is_relative_to(base / "venv")}
             == {name[6:] for name in files if name.startswith("agent/")}, "unexpected installed file")
     require({p.name for p in profiles.iterdir()} == {"specs", "scripts", "profile-manifest.json"}
-            and all(not any((profiles / d).iterdir()) for d in ("specs", "scripts"))
+            and {p.relative_to(profiles).as_posix(): p.read_bytes() for p in profiles.rglob("*") if p.is_file()}
+            == {name[9:]: data for name, data in files.items() if name.startswith("profiles/")}
             and w.digest(profiles / "profile-manifest.json") == item["profiles"], "Development profiles changed")
     if "venv" in item:
         require(seal(base / "venv") == item["venv"], "environment changed")
@@ -251,7 +275,12 @@ def audit(request):
         for key, item in store["items"].items()), "invalid generation evidence")
     require({p.name for p in ROOT.iterdir()} <= {"device-agent", "profiles", "home", "tmp", "bin", "cache",
                                                 "logs", "python", "transfers"}, "untracked Development work")
-    require({p.name for p in (agent / "config").iterdir()} == {"identity.json"}
+    config = agent / "config"
+    allowed = {"identity.json"}
+    if store.get("current") and selected(store, "current").get("v2"):
+        allowed.update(("heavy", ".trial-guard.json"))
+    require({p.name for p in config.iterdir()} <= allowed
+            and not (config / "heavy/.writer").exists()
             and w.document((agent / "config/identity.json").read_bytes()) == request["identity"],
             "Development identity or F3 evidence unresolved")
     require(not any((ROOT / "tmp").iterdir())
@@ -259,7 +288,8 @@ def audit(request):
             and all(p.name == "agent.log" and p.is_file() for p in (ROOT / "logs").iterdir()),
             "pending Development work or unexpected configuration")
     require({p.name for p in (agent / "releases").iterdir()} == set(store["items"])
-            and {p.name for p in (profiles / "releases").iterdir()} == {EMPTY}
+            and {p.name for p in (profiles / "releases").iterdir()}
+            == {i.get("bundle", EMPTY) for i in store["items"].values()}
             and {p.name for p in (ROOT / "transfers").iterdir()} == {i["archive"] for i in store["items"].values()},
             "unexpected generation")
     for base in (agent, profiles):
@@ -268,7 +298,7 @@ def audit(request):
             if store.get(key):
                 names.add(key)
                 link = base / key
-                target = base / "releases" / (store[key] if base == agent else EMPTY)
+                target = base / "releases" / (store[key] if base == agent else selected(store, key).get("bundle", EMPTY))
                 require(points_to(link, target), "changed Development pointer")
         require({p.name for p in base.iterdir()} <= names, "unresolved Development writer")
     for item in store["items"].values():
@@ -296,7 +326,7 @@ def stage(request, item, raw, outer):
             out.write(data)
         require(target.read_bytes() == data, "partial transfer")
     for sub in ("specs", "scripts"):
-        (scratch / "profiles" / sub).mkdir()
+        (scratch / "profiles" / sub).mkdir(exist_ok=True)
     native(request, item, "stage", outer)
     clean_tree()
     installed(item)
@@ -307,17 +337,35 @@ def stage(request, item, raw, outer):
     audit(request)
 
 
+def drained(item):
+    # The Production bridge must never import the Development app into its interpreter.
+    program = (
+        "import sys;sys.path.insert(0,'.');"
+        "from app.platform.linux import _trial_guard as g;"
+        "g.require_recovery(persist=False)"
+    )
+    current = ROOT / "device-agent/current"
+    subprocess.run([str(current / "venv/bin/python"), "-I", "-B", "-c", program],
+                   env=native_environment(), cwd=current, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, timeout=10, check=True)
+    port = str(item["port"])
+    require(not any(line.split()[3].endswith(":" + port) and line.split()[0] != "TIME-WAIT"
+                    for line in w.command("/usr/bin/ss", "-Hant").splitlines()), "residual model client or listener")
+
+
 def live(request):
     item = selected(request["store"], "current")
     expected = dict(request["identity"], platform="linux", target_type="dgx_spark",
                     agent_version=item["version"], release_id=item["release"],
-                    profile_bundle_version=item["bundle_version"], profile_bundle_id=EMPTY)
+                    profile_bundle_version=item["bundle_version"], profile_bundle_id=item.get("bundle", EMPTY))
     require(w.get("/info", development=True) == expected, "wrong Development responder")
     state = w.get("/runtime/v2/state", development=True)
-    w.vacant(state, development=True)
+    w.vacant(state, development=True, mixed=bool(item.get("v2")))
+    if item.get("v2"):
+        drained(item)
     health = w.get("/health", development=True)
     require(health["status"] == "healthy" and health["version"] == item["version"]
-            and health["specs_count"] == 0, "candidate health failed")
+            and health["specs_count"] == item.get("count", 0), "candidate health failed")
 
 
 def inspect(request, units):
@@ -367,6 +415,7 @@ def control(request, before, verb, outer, failed=None):
 
 def stop(request, before, outer):
     require(request["process"] and request["owner"] == request["attempt"], "missing Development owner")
+    live(request)
     control(request, before, "stop", outer)
     request.pop("process")
     # Includes inactive/dead, cgroup, listener, workers, pending jobs and a

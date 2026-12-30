@@ -20,6 +20,12 @@ from os_organism.EC.device_agents.deploy import _window as host
 from os_organism.EC.device_agents.deploy import _window_admission as admission
 from os_organism.EC.device_agents.deploy import _window_device as device
 
+from . import test_build as fixtures
+
+installed_trial = fixtures.installed_trial
+productive_install = fixtures.productive_install
+trial = fixtures.trial
+local_assets = fixtures.local_assets
 _OBSERVE = device.observe
 _PAYLOAD = _trial._payload
 
@@ -403,7 +409,10 @@ def window(spark, tmp_path, monkeypatch):
         item = json.loads((scratch / "agent/release-manifest.json").read_bytes())
         item = dict(release=item["release_id"], version=item["agent"]["version"],
                     bundle_version=json.loads((scratch / "profiles/profile-manifest.json").read_bytes())["bundle_version"])
-        for part, release in (("device-agent", item["release"]), ("profiles", dev.EMPTY)):
+        manifest = json.loads((scratch / "profiles/profile-manifest.json").read_bytes())
+        item.update(bundle=manifest["profile_bundle_id"], count=len(manifest["entries"]))
+        assert argv[argv.index("--bundle-id")+1] == item["bundle"]
+        for part, release in (("device-agent", item["release"]), ("profiles", item["bundle"])):
             target = root / part / "releases" / release
             if mode == "stage":
                 if not target.exists():
@@ -433,12 +442,13 @@ def window(spark, tmp_path, monkeypatch):
         item = next(i for i in spark.stages if i["release"] == current.name)
         info = json.loads((root / "device-agent/config/identity.json").read_bytes())
         info.update(platform="linux", target_type="dgx_spark", agent_version=item["version"],
-                    release_id=item["release"], profile_bundle_version=item["bundle_version"], profile_bundle_id=dev.EMPTY)
+                    release_id=item["release"], profile_bundle_version=item["bundle_version"], profile_bundle_id=item["bundle"])
         if spark.fault in ("foreign", "rollback"):
             info["device_id"] = "other"
-        health = dict(status="healthy", version=item["version"], specs_count=0)
+        health = dict(status="healthy", version=item["version"], specs_count=item["count"])
         survey = state()
-        survey["operations"] = {k: [] for k in survey["operations"]}
+        survey["operations"] = {k: v if item["count"] and k in ("trial", "workload") else []
+                                for k, v in survey["operations"].items()}
         return {"/health": health, "/info": info, "/runtime/v2/state": survey}[route]
 
     monkeypatch.setattr(device, "get", get)
@@ -589,3 +599,228 @@ def test_failed_upgrade_verifies_live_rollback(reopened, tmp_path, monkeypatch, 
     assert w.actions[calls:] == [["start", device.DEV_UNIT], ["start", device.DEV_UNIT]]
     w.run("drain")
     w.run("close")
+
+
+def test_window_ports_and_dispatch_fence(monkeypatch):
+    from os_organism.EC.device_agents.app.core import _window as bridge
+    from os_organism.EC.device_agents.deploy import _window_trial as pl
+
+    cid = "f"*64
+    agent = "LISTEN 0 0 127.0.0.1:8001 *:* users:pid=45,"
+    model = "LISTEN 0 0 0.0.0.0:8199 *:* cgroup:/system.slice/docker-" + cid + ".scope"
+    direct = "ESTAB 0 0 127.0.0.1:8199 127.0.0.1:32000"
+    reverse = "ESTAB 0 0 127.0.0.1:32000 127.0.0.1:8199 users:pid=99,"
+    assert bridge._ports([agent, model, direct, reverse], 8199, 45, cid, 99, connected=True)
+    for lines in ([agent, model, direct], [agent, model, direct, reverse.replace("99,", "98,")],
+                  [agent, model.replace(cid, "d"*64)], [agent, model, agent],
+                  [agent, model, agent.replace("8001", "8000")], [agent.replace("45", "90")]):
+        with pytest.raises(PermissionError):
+            bridge._ports(lines, 8199, 45, cid, 99)
+    rows = "127.0.0.1,18001,22,Listen,0\n127.0.0.1,18199,22,Listen,0"
+    monkeypatch.setattr(pl, "subprocess", SimpleNamespace(check_output=lambda *a, **kw: rows))
+    pl._ports(22)
+    for pid in (None, 23):
+        with pytest.raises(device.Refusal):
+            pl._ports(pid)
+    seen = []
+    monkeypatch.setattr(bridge, "_environment", lambda *args: seen.append("checked"))
+    nonce = []
+    wire = SimpleNamespace(send=lambda value: nonce.append(value["confirm"]), read=lambda: nonce[0],
+                           connected=lambda: (_ for _ in ()).throw(ConnectionError()))
+    from dataclasses import dataclass
+
+    @dataclass
+    class Slot:
+        session: str
+
+    slot = Slot("old")
+    action = dict(body={}, slot=dict(session="old"))
+    proof = dict(item=dict(code=dev.sha(b"manifest")), trial=dict(port=8199))
+    token = bridge._active.set((wire, proof, action, 77))
+    try:
+        def check():
+            pytest.fail("disconnected writer reached dispatch")
+
+        check.agent_manifest = b"manifest"
+        check.pass_fds = (4, 5)
+        bridge.bind(check, SimpleNamespace(summary=lambda: slot), SimpleNamespace(model_dump=dict))
+        with pytest.raises(ConnectionError):
+            check.window()
+        assert seen == ["checked", "checked"] and check.pass_fds == (4, 5, 77)
+        slot.session = "replaced"
+        with pytest.raises(PermissionError):
+            check.window()
+    finally:
+        bridge._active.reset(token)
+
+
+def test_active_channel_loss_and_recovery(window, installed_trial, productive_install, tmp_path, monkeypatch):
+    import asyncio
+
+    from os_organism.EC.device_agents.app.core import _productive
+    from os_organism.EC.device_agents.deploy import _window_trial as pl
+    from os_organism.EC.registry import generator
+    from os_organism.EC.registry.store import RegistryStore
+
+    w = window
+    w.run("open")
+    with pytest.raises(device.Refusal):
+        pl.Window(w.attempt)
+    productive_install[4]["name"] = "vllm_one"
+    candidate = installed_trial[-1]["A"]
+    files = json.loads(candidate["raw"])["files"]
+    flat = tmp_path / "flat"
+    for name, value in files.items():
+        if name.endswith(".json") or name == "one.yaml":
+            (flat / ("canonical.yaml" if name == "one.yaml" else name)).write_bytes(value.encode())
+    (flat / "vllm_one_start.sh").write_bytes(_productive.STUB)
+    bundle = build.compute_profile_bundle_id(flat)
+    profiles = [p.stem for p in flat.glob("*.yaml") if not p.name.endswith(".llmargs.yaml")]
+    assert len(profiles) == 7
+    db = admission._LANE / "private.db"
+    with RegistryStore(db, create=True) as store:
+        store.connection.execute("CREATE TABLE runtime_instances(runtime_profile_id TEXT)")
+    monkeypatch.setattr(admission.state_root, "registry_db_path", lambda: db)
+
+    def generate(rows, directory, **kwargs):
+        assert kwargs["productive_composition"] and kwargs["client_id"] == "internal_2"
+        shutil.copytree(flat, directory, dirs_exist_ok=True)
+        return SimpleNamespace(refusals=[], generated_profiles=profiles, profile_bundle_id=bundle,
+                               files=[SimpleNamespace(content=_productive.STUB.decode())])
+
+    monkeypatch.setattr(generator, "generate_client_release", generate)
+    monkeypatch.setattr(pl, "_ports", lambda pid=None: None)
+    monkeypatch.setattr(dev, "drained", lambda item: None)
+    pins = dict(port=8199, package=dev.sha(candidate["raw"].encode()), launch=dev.sha(host.encode(candidate["launch"])))
+    expected = dict(request=dict(profile_bundle_id=bundle), expected_profiles=dict.fromkeys(profiles, "b"*64))
+    data = dict(reservation=dev.sha(host.encode(w.approval)), trial=pins, manifest=[], expected=expected)
+    descriptor = w.home / ("v2-" + w.attempt + ".json")
+    host.save(descriptor, data)
+    assert w.run("stage")["phase"] == "STAGED"
+    assert w.run("activate")["phase"] == "DEVELOPMENT"
+    assert w.stages[-1]["bundle"] == bundle
+    current = pl.Window(w.attempt)
+    argv = pl._argv(current.machine, current.port)
+    assert argv.count("-L") == 2 and "127.0.0.1:18199:127.0.0.1:8199" in argv
+    assert "/opt/os_organism-dev/device-agent/current/venv/bin/python" in argv[-1]
+    assert "-L" not in pl._argv(current.machine, None)
+    from os_organism.EC.device_agents.app.core import _window as bridge
+
+    monkeypatch.setattr(bridge, "_environment", lambda *args: None)
+    monkeypatch.setattr(bridge, "signal", SimpleNamespace(alarm=lambda _: None))
+    monkeypatch.setattr(bridge.inventory, "DEVELOPMENT", True)
+    monkeypatch.setattr(device, "connected", lambda: None)
+    frames = []
+    monkeypatch.setattr(bridge, "_frame", lambda limit: frames.pop(0))
+
+    def authorize(raw):
+        request = json.loads(raw)
+        prev = request["previous"]
+        former = dict(generation=prev["generation"], session=prev["session"]) if prev and prev["session"] else None
+        frames.append(host.encode(dict(authorize=request, former=former)))
+
+    monkeypatch.setattr(bridge, "_send", authorize)
+
+    def change(op=None, previous=None):
+        assign = op == "assign"
+        package = candidate["raw"].encode() if assign else None
+        order = pl._trial_cli._order(current, op, previous, [], candidate["launch"] if assign else None, package)
+        frames.extend(_trial._header(current, order if op else b""))
+        if op:
+            frames.append(package or b"")
+        return bridge._slot(device, current.proof, 77)
+
+    empty = change("initialize")
+    assert empty["state"] == "EMPTY" and change() == empty
+    slot = change("assign", empty)
+    assert slot == change() and slot["bundle"] == pins["package"]
+    with pytest.raises(PermissionError):
+        change("assign", empty)
+    effects = []
+    cid = "d"*64
+
+    class Wire:
+        process = SimpleNamespace(pid=123, returncode=None)
+
+        async def send(self, raw):
+            self.action = json.loads(raw)
+            if self.action == "b"*32:
+                effects.append("start")
+
+        async def receive(self, _):
+            if self.action == "b"*32:
+                raise TimeoutError
+            if self.action["op"] == "start":
+                return host.encode(dict(confirm="b"*32))
+            return host.encode(dict(predecessor=current.trust, instance=cid if effects else None, listening=False))
+
+    @asynccontextmanager
+    async def channel(self, mode):
+        assert mode == "runtime"
+        yield Wire()
+
+    monkeypatch.setattr(pl.Window, "connection", channel)
+
+    async def run():
+        with pytest.raises(TimeoutError):
+            async with current.runtime(slot):
+                await current.request("start", body={})
+        assert current.marker.exists()
+        with pytest.raises(device.Refusal):
+            pl.drained(current.auth)
+        for recover in (True, False):
+            with pytest.raises(device.Refusal):
+                async with pl.Window(w.attempt).runtime(slot, recover=recover):
+                    pytest.fail("replayed unknown effect")
+        with pytest.raises(device.Refusal):
+            async with pl.Window(w.attempt).runtime(slot, recover=True, instance="f"*64):
+                pytest.fail("foreign receipt")
+        async with pl.Window(w.attempt).runtime(slot, recover=True, instance=cid):
+            pass
+        assert effects == ["start"] and not current.marker.exists()
+        host.save(descriptor, dict(data, reservation="0"*64))
+        with pytest.raises(device.Refusal):
+            pl.Window(w.attempt)
+
+    asyncio.run(run())
+    assert change("clear", slot)["state"] == "EMPTY"
+    assert w.run("drain")["drain"] == dict(trial="EMPTY", occupancy="FREE", tunnels=0, writers=0, listeners=0)
+    w.run("close")
+
+
+@pytest.mark.parametrize("fault", ["delay", "lost", "parent"])
+def test_delayed_window_arm_never_dispatches(fault, monkeypatch):
+    import os
+    import sys
+
+    from os_organism.EC.device_agents.app.platform.linux import _trial_runner as runner
+
+    monkeypatch.setattr(runner.inventory, "DEVELOPMENT", True)
+    monkeypatch.setattr(runner.guard, "now", lambda: 100)
+    poller = SimpleNamespace(register=lambda *args: None, poll=lambda _: fault == "lost")
+    monkeypatch.setitem(sys.modules, "select", SimpleNamespace(poll=lambda: poller, POLLIN=1, POLLERR=2,
+                                                              POLLHUP=4, POLLRDHUP=8))
+    monkeypatch.setattr(runner, "socket", SimpleNamespace(AF_UNIX=1, SOCK_DGRAM=2, socket=lambda *args:
+                        SimpleNamespace(bind=lambda addr: None)))
+    state = SimpleNamespace(policy=dict(grace_seconds=0), record=SimpleNamespace(trigger=None, operation="1"*32),
+                            deadline=5000, next_sample=101, sample=lambda: None, publish=lambda: None,
+                            window=(33, os.getppid() + (fault == "parent"), 100 if fault == "delay" else 101))
+    pool = SimpleNamespace(submit=lambda *a: pytest.fail("late launch"))
+    with pytest.raises(PermissionError, match="expired"):
+        runner._Watch.arm(state, pool, [], ())
+    assert state.record.phase == "aborted"
+
+
+@pytest.mark.parametrize("fault", ["production", "boot", "replaced", "job"])
+def test_active_window_rechecks_service(fault, monkeypatch):
+    from os_organism.EC.device_agents.app.core import _window as bridge
+
+    monkeypatch.setattr(bridge.inventory, "DEVELOPMENT", True)
+    monkeypatch.setattr(bridge.inventory, "_AGENT", device.DEV)
+    monkeypatch.setattr(dev, "boot_id", lambda: "old" if fault == "boot" else "boot")
+    monkeypatch.setattr(device, "command", lambda *args: "job" if fault == "job" else "")
+    monkeypatch.setattr(device, "unit", lambda name, account: (
+        (int(fault == "production"), "", []) if name == device.PROD_UNIT else
+        (4, "new" if fault == "replaced" else "same", ["hash"])))
+    with pytest.raises(PermissionError):
+        bridge._environment(device, dict(item=dict(unit="hash"), account="test", boot="boot", process=[4, "same"]))

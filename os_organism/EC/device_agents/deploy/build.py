@@ -360,6 +360,7 @@ def build_bundle(
     agent_version: str = AGENT_VERSION,
     today: datetime.date | None = None,
     git_runner=None,
+    scratch: Path | None = None,
 ) -> dict:
     """Build a full bundle (agent + profiles) to `output` (tar.gz).
 
@@ -389,7 +390,7 @@ def build_bundle(
 
     manifest = strict_safe_load((targets / "manifest.yaml").read_text(encoding="utf-8"))
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
         staging = Path(tmp)
         agent_dir = staging / "agent"
         profiles_root = staging / "profiles"

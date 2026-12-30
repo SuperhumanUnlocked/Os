@@ -689,7 +689,7 @@ def _trial_material(slot, expected, client, release):
         raise ValueError("inexact Trial command")
     reference = summary.image
     image, digests = _pinned_image(reference)
-    _check_capabilities(profile, image, digests, effective)
+    _check_capabilities(profile, image, digests, effective, strict=inventory.DEVELOPMENT)
     invocation = policy = mounts = None
     if "composition" in spec["metadata"]:
         mounts = inventory._check_trial_assets(summary, proof, argv, spec, files, data)
@@ -783,6 +783,11 @@ def _admit_trial(expected, request):
     with inventory._deployment() as (slot, profiles, check):
         client = json.loads(profiles[3])["client_id"]
         release = json.loads(check.agent_manifest)["agent_payload_id"]
+        if inventory.DEVELOPMENT and request is not None:
+            from . import _window
+
+            _window.bind(check, slot, request)
+
         def validate():
             if request is None:
                 return
@@ -801,6 +806,9 @@ def _admit_trial(expected, request):
         _admit(slot, check, verify, final=False)
         binding, argv, policy = material
         summary, spec = binding[0], binding[6]
+        if inventory.DEVELOPMENT and request is not None:
+            if "composition" not in spec["metadata"] or spec["profile"]["port"] != check.window_port:
+                raise HeavyConflict
 
         def admission_plan():
             if "composition" not in spec["metadata"]:
@@ -812,6 +820,8 @@ def _admit_trial(expected, request):
             conflict = linux.inactive_trial(name, summary)
             if conflict is not None:
                 admission_plan()  # Refuse before reclaiming. Re-read after the new survey.
+                if inventory.DEVELOPMENT:
+                    check.window()
                 linux.remove_inactive(conflict, name, check)
                 _admit(slot, check, verify, final=False)
             if linux.named_container(name) is not None:
@@ -921,7 +931,12 @@ def stop_trial(request: TrialStop) -> HeavyResult:
         raise HeavyConflict
     request = TrialStop.model_validate(request)
     try:
-        with inventory._deployment() as (_, _, check):
+        with inventory._deployment() as (slot, _, check):
+            if inventory.DEVELOPMENT:
+                from . import _window
+
+                _window.bind(check, slot, request)
+                check.window()
             linux.stop_trial(request.expected_instance_id, request.profile_id,
                              request.candidate_session_id, request.candidate_bundle_id, check)
             check()

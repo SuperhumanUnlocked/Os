@@ -3421,7 +3421,20 @@ def test_mixed_productive_guard(installed_trial, productive_install, monkeypatch
     assert verify()[0] == identity
     assert contents() == before
     with monkeypatch.context() as patch:
+        from dataclasses import asdict
+
+        from os_organism.EC.device_agents.app.core import _window
+
         patch.setattr(profile_inventory, "DEVELOPMENT", True)
+        proof = dict(target=target, item=dict(payload=release))
+        plan = dict(request=body, expected_profiles=expected, binding=asdict(identity), assets=launch["assets"])
+        assert _window._v2(proof, plan, approve=True) == asdict(identity)
+        before = contents()
+        for wrong in (dict(expected_profiles={}), dict(binding=asdict(identity) | dict(local_image="changed")),
+                      dict(request=body | dict(overrides=override))):
+            with pytest.raises((ValueError, PermissionError)):
+                _window._v2(proof, plan | wrong)
+        assert _window._v2(proof, plan) == asdict(identity)
         assert verify()[0] == identity and contents() == before
         assert post("start", body).status_code != 200
     with monkeypatch.context() as patch:
