@@ -751,7 +751,8 @@ fn a_comparison_reads_identities_and_never_writes() {
 }
 
 /// Every document that is not whole, current and this installation's own is
-/// refused; a publisher rebuilds it from the source, except a foreign one.
+/// refused; a publisher rebuilds it from the source, except a foreign one
+/// and a later build's (`a_newer_store_is_never_overwritten`).
 #[test]
 fn an_unusable_store_is_refused_and_rebuilt_from_the_source() {
     let lab = Lab::new(FILES);
@@ -793,17 +794,22 @@ fn an_unusable_store_is_refused_and_rebuilt_from_the_source() {
         ("lost binding", resealed(|p| p.bindings.clear()), damaged),
         ("unsorted", resealed(|p| p.blocks.reverse()), damaged),
         (
-            "version",
+            "a later version further in",
+            r#"{"payload":{"schema_version":9},"schema_version":1}"#.to_string(),
+            damaged,
+        ),
+        (
+            "an older version",
             good.replacen(
                 r#""schema_version":1,"sha256""#,
-                r#""schema_version":2,"sha256""#,
+                r#""schema_version":0,"sha256""#,
                 1,
             ),
             GapCode::ReferenceIncompatible,
         ),
         (
-            "a later version",
-            r#"{"facts":[],"schema_version":9}"#.to_string(),
+            "an older version of other fields",
+            r#"{"facts":[],"schema_version":0}"#.to_string(),
             GapCode::ReferenceIncompatible,
         ),
     ] {
@@ -834,6 +840,106 @@ fn an_unusable_store_is_refused_and_rebuilt_from_the_source() {
     );
     assert!(refused.blocks.is_none() && refused.result_id.is_none());
     assert!(lab.stored().unwrap() == foreign.as_bytes());
+}
+
+/// A store of a later schema version is a newer build's: whatever else it
+/// holds, no request of this build changes it. Its version field alone says
+/// so.
+#[test]
+fn a_newer_store_is_never_overwritten() {
+    let lab = Lab::new(FILES);
+    let adapter = Imports::default();
+    let publish = analyze(commit(&lab.head()), json!({}));
+    let quiet = analyze(commit(&lab.head()), json!({"publish": false}));
+    let mut compare = publish.clone();
+    compare["operation"] = "COMPARE".into();
+    let first = lab.ask(&publish, &adapter);
+    let good = String::from_utf8(lab.stored().unwrap()).unwrap();
+    let incompatible = [GapCode::ReferenceIncompatible];
+    for (name, text) in [
+        (
+            "the shape of v1",
+            good.replacen(
+                r#""schema_version":1,"sha256""#,
+                r#""schema_version":2,"sha256""#,
+                1,
+            ),
+        ),
+        (
+            "another shape",
+            r#"{"facts":[{"a":1}],"schema_version":9}"#.to_string(),
+        ),
+        (
+            "beyond 32 bits",
+            r#"{"schema_version":4294967296}"#.to_string(),
+        ),
+        (
+            "broken off",
+            r#"{"schema_version":2,"parts":[{"#.to_string(),
+        ),
+        ("more after it", "{\"schema_version\":2}\n{}".to_string()),
+    ] {
+        assert_ne!(text, good, "{name}");
+        std::fs::write(lab.structure("lane_1").join(CURRENT_FILE), &text).unwrap();
+        let kept = |what: &str| {
+            assert!(lab.stored().unwrap() == text.as_bytes(), "{name}: {what}");
+            let files = std::fs::read_dir(lab.structure("lane_1")).unwrap();
+            let staged = files.filter(|file| {
+                let name = file.as_ref().unwrap().file_name();
+                name.to_string_lossy().ends_with(".tmp")
+            });
+            assert_eq!(staged.count(), 0, "{name}: {what}");
+        };
+        let starts = adapter.starts.get();
+        let refused = lab.ask(&publish, &adapter);
+        assert_eq!(refused.status, Status::Failed, "{name}");
+        assert_eq!(codes(&refused), incompatible, "{name}");
+        let why = serde_json::to_string(&refused.gaps).unwrap();
+        assert!(why.contains("is later than 1"), "{name}: {why}");
+        assert!(refused.blocks.is_none() && refused.result_id.is_none());
+        assert!(!refused.metrics.published);
+        assert_eq!(adapter.starts.get(), starts, "{name}: analyzed for nothing");
+        kept("publish");
+
+        let compared = lab.ask(&compare, &adapter);
+        assert_eq!(codes(&compared), incompatible, "{name}");
+        assert_eq!(compared.metrics.reference, "INCOMPATIBLE", "{name}");
+        kept("compare");
+
+        let full = lab.ask(&quiet, &adapter);
+        assert_eq!(full.status, Status::Complete, "{name}");
+        assert_eq!(full.delivery, Some(Delivery::Full), "{name}");
+        assert_eq!(full.result_id, first.result_id, "{name}");
+        kept("publish false");
+    }
+}
+
+/// A document too large to take in is damaged, unless its version, wherever
+/// it stands, is a later one. A read that fails says neither.
+#[test]
+fn the_version_of_an_oversized_store_is_still_found() {
+    struct Broken;
+    impl std::io::Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("unreadable"))
+        }
+    }
+    let lab = Lab::new(FILES);
+    let own = lab.installation("lane_1");
+    let found = |version: u32| {
+        let text = format!(
+            r#"{{"payload":"{}","schema_version":{version}}}"#,
+            "x".repeat(64)
+        );
+        match store::load(text.as_bytes(), 16, &own).unwrap() {
+            (Loaded::Rejected(why, _), bytes) => (why, bytes.len()),
+            (other, _) => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(found(2), (Rejection::Newer, 17));
+    assert_eq!(found(1), (Rejection::Damaged, 17));
+    let cut = std::io::Read::chain(br#"{"payload":"xxxxxxxxxx"#.as_slice(), Broken);
+    assert!(store::load(cut, 16, &own).is_err());
 }
 
 /// `publish: false` answers in full and leaves an absent store absent and a

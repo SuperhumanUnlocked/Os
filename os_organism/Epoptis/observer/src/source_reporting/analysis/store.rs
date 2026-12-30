@@ -14,11 +14,13 @@
 //! clean anything. The operational `state::Store` is not involved.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Read as _};
+use std::io::{self, BufReader, Read};
 use std::os::windows::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
+use serde::de::{Deserializer as _, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
+use serde_json::{Number, Value};
 
 use super::contexts::namespace;
 use super::contract::{
@@ -375,27 +377,85 @@ pub enum Rejection {
     Damaged,
     /// Whole, and of another installation.
     Foreign,
-    /// Of another schema version.
+    /// Of an older schema version.
     Incompatible,
+    /// Of a later schema version, whatever else it holds: a later build's
+    /// facts, which this one can neither read nor replace.
+    Newer,
 }
 
 /// The document of `installation` in the `structure` directory `dir`, with
 /// the bytes it was read from. Only a failed read is an error.
 pub fn read(dir: &Path, installation: &Installation) -> io::Result<(Loaded, Option<Vec<u8>>)> {
-    Ok(match committed(dir)? {
-        None => (Loaded::Absent, None),
-        Some(bytes) => (decode(&bytes, installation), Some(bytes)),
-    })
+    let Some(file) = open(dir)? else {
+        return Ok((Loaded::Absent, None));
+    };
+    let (loaded, bytes) = load(file, MAX_BYTES, installation)?;
+    Ok((loaded, Some(bytes)))
 }
 
-fn committed(dir: &Path) -> io::Result<Option<Vec<u8>>> {
-    let mut bytes = Vec::new();
+fn open(dir: &Path) -> io::Result<Option<std::fs::File>> {
     match std::fs::File::open(dir.join(CURRENT_FILE)) {
-        Ok(file) => file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The first bytes of a document, one more than `most` when it is larger.
+fn head(source: &mut impl Read, most: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    source.take(most + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+pub(super) fn load(
+    mut source: impl Read,
+    most: u64,
+    installation: &Installation,
+) -> io::Result<(Loaded, Vec<u8>)> {
+    let bytes = head(&mut source, most)?;
+    let loaded = if bytes.len() as u64 <= most {
+        decode(&bytes, installation)
+    } else {
+        // Too large to take in, and still perhaps a later build's.
+        match later_version(bytes.as_slice().chain(source))? {
+            Some(version) => newer(&version),
+            None => Loaded::Rejected(Rejection::Damaged, "larger than 256 MiB".into()),
+        }
     };
-    Ok(Some(bytes))
+    Ok((loaded, bytes))
+}
+
+/// The schema version a document states when it is later than this build's.
+/// Only that field counts: the rest may be of any shape, and may end or break
+/// off after it. Only a failed read is an error.
+fn later_version(source: impl Read) -> io::Result<Option<Number>> {
+    struct Stated<'a>(&'a mut Option<Number>);
+    impl<'de> Visitor<'de> for Stated<'_> {
+        type Value = ();
+        fn expecting(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
+            to.write_str("an object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some(name) = map.next_key::<String>()? {
+                if name != "schema_version" {
+                    map.next_value::<IgnoredAny>()?;
+                } else if let Value::Number(version) = map.next_value()?
+                    && (version.as_f64()).is_some_and(|stated| stated > f64::from(SCHEMA_VERSION))
+                {
+                    *self.0 = Some(version);
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut later = None;
+    let mut document = serde_json::Deserializer::from_reader(BufReader::new(source));
+    match document.deserialize_map(Stated(&mut later)) {
+        Err(error) if error.is_io() && later.is_none() => Err(error.into()),
+        _ => Ok(later),
+    }
 }
 
 pub(super) fn encode(payload: &Payload) -> Vec<u8> {
@@ -414,22 +474,25 @@ pub(super) fn decode(bytes: &[u8], installation: &Installation) -> Loaded {
         schema_version: u32,
     }
     let damaged = |why: &str| Loaded::Rejected(Rejection::Damaged, why.into());
-    if bytes.len() as u64 > MAX_BYTES {
-        return damaged("larger than 256 MiB");
-    }
     let envelope: Envelope = match serde_json::from_slice(bytes) {
         Ok(envelope) => envelope,
         Err(error) => {
             // Another version has other fields: ask for the version alone.
+            if let Ok(Some(version)) = later_version(bytes) {
+                return newer(&version);
+            }
             return match serde_json::from_slice::<Version>(bytes) {
-                Ok(Version { schema_version }) if schema_version != SCHEMA_VERSION => {
+                Ok(Version { schema_version }) if schema_version < SCHEMA_VERSION => {
                     incompatible(schema_version)
                 }
                 _ => damaged(&error.to_string()),
             };
         }
     };
-    if envelope.schema_version != SCHEMA_VERSION {
+    if envelope.schema_version > SCHEMA_VERSION {
+        return newer(&envelope.schema_version.into());
+    }
+    if envelope.schema_version < SCHEMA_VERSION {
         return incompatible(envelope.schema_version);
     }
     if digest_of(&envelope.payload) != envelope.sha256 {
@@ -455,6 +518,15 @@ fn incompatible(version: u32) -> Loaded {
     Loaded::Rejected(
         Rejection::Incompatible,
         format!("schema_version {version}, not {SCHEMA_VERSION}"),
+    )
+}
+
+fn newer(version: &Number) -> Loaded {
+    Loaded::Rejected(
+        Rejection::Newer,
+        format!(
+            "schema_version {version} is later than {SCHEMA_VERSION}: a newer Observer wrote it, and this one leaves it"
+        ),
     )
 }
 
@@ -527,7 +599,9 @@ impl Writer {
             _ => return Err(failed("verify", "another document")),
         }
         ready()?;
-        let now = committed(&self.dir).map_err(|error| failed("base", error))?;
+        let now = open(&self.dir)
+            .and_then(|file| file.map(|mut file| head(&mut file, MAX_BYTES)).transpose())
+            .map_err(|error| failed("base", error))?;
         if now.as_deref() != base {
             return Err(failed("base", "the document changed under the lock"));
         }

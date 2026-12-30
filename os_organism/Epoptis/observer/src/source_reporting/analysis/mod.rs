@@ -359,11 +359,17 @@ impl Operator<'_> {
             Loaded::Valid(_) => "VALID",
             Loaded::Rejected(Rejection::Damaged, _) => "DAMAGED",
             Loaded::Rejected(Rejection::Foreign, _) => "FOREIGN",
-            Loaded::Rejected(Rejection::Incompatible, _) => "INCOMPATIBLE",
+            Loaded::Rejected(Rejection::Incompatible | Rejection::Newer, _) => "INCOMPATIBLE",
         };
-        if let (Some(_), Loaded::Rejected(Rejection::Foreign, why)) = (writer, &loaded) {
-            // Another installation's facts are not this one's to replace.
-            return Err(Gap::new(GapCode::ReferenceForeign, why).into());
+        // Facts of another installation or of a later build are not this
+        // one's to replace.
+        let kept = match &loaded {
+            Loaded::Rejected(Rejection::Foreign, why) => Some((GapCode::ReferenceForeign, why)),
+            Loaded::Rejected(Rejection::Newer, why) => Some((GapCode::ReferenceIncompatible, why)),
+            _ => None,
+        };
+        if let (Some(_), Some((code, why))) = (writer, kept) {
+            return Err(Gap::new(code, why).into());
         }
 
         let reading = Instant::now();
@@ -446,7 +452,7 @@ impl Operator<'_> {
                 match rejection {
                     Rejection::Damaged => GapCode::ReferenceDamaged,
                     Rejection::Foreign => GapCode::ReferenceForeign,
-                    Rejection::Incompatible => GapCode::ReferenceIncompatible,
+                    Rejection::Incompatible | Rejection::Newer => GapCode::ReferenceIncompatible,
                 },
                 why,
             )),

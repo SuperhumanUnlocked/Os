@@ -2,7 +2,7 @@
 
 **Component:** `os_organism.Epoptis.observer`
 **Purpose:** Maintain durable dependency and database observations for one configured Os instance. Publish evidence without granting permission or changing the observed systems.
-**Fact Sheet Version:** v2.6.0
+**Fact Sheet Version:** v2.6.1
 **Describes Code Version:** Lane 1 `018eae5e4bf4048070523ecb726d724e2dd50f55`; Dependency collector: BL-207 AP-1d (base `134c93b3f00a703ac32bfad7bcf22e64dbd739f4`); Source inventory: BL-207 AP-2b (base `c682fca3b0b3e3a704b4bcda714a94cc4a50185b`); Source analysis: BL-207 AP-3b (base `9b8099d76a1250315911f7321bdf7419f2ccfd3b`)
 **Last Updated:** 2026-12-29
 **Maintainer:** PM2 (BL-205 review stream)
@@ -324,7 +324,8 @@ A coding case must hold together as `sandbox/contract.py` demands (schema, keys,
 | Found | Reader | Publisher |
 |---|---|---|
 | none | `REFERENCE_MISSING` (`COMPARE`) | creates it, `FULL` |
-| damaged, other schema version | `REFERENCE_DAMAGED`, `REFERENCE_INCOMPATIBLE` | rebuilds it from the source, `FULL` |
+| damaged, older schema version | `REFERENCE_DAMAGED`, `REFERENCE_INCOMPATIBLE` | rebuilds it from the source, `FULL` |
+| newer schema version, by the `schema_version` field alone | `REFERENCE_INCOMPATIBLE` | `FAILED`, `REFERENCE_INCOMPATIBLE`, left byte for byte; no analysis |
 | of another installation | `REFERENCE_FOREIGN` | `FAILED`, left as it is |
 | held by another writer | answers from the committed document | `FAILED`, `BUSY`, at once |
 
