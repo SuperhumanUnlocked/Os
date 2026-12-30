@@ -7,6 +7,8 @@ import os
 import re
 import stat
 import tempfile
+from contextlib import contextmanager
+from copy import copy
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -284,6 +286,10 @@ class InventoryMember:
 
 
 def _weight_key(key, kind, upstream, sources, recipe, source, roots, name):
+    # Auxiliary identity comes from the complete source map and recipe.
+    # Retain the original key for an independently provisioned single pin.
+    if kind in ("ple", "mtp"):
+        upstream = next(iter(sources.items())) if len(sources) == 1 else None
     return hashlib.sha256(_encoded([
         key, kind, upstream, sources, recipe, str(source), list(map(str, roots)), name,
     ])).hexdigest()
@@ -298,7 +304,11 @@ def _provision(index, prior_weights, *, origin, upstream, sources, recipe, mount
     """Provision one independently inventoried directory before sealing its v1 manifest."""
     if (type(origin) is not str or not origin.strip() or type(verify) is not bool
             or kind not in ("model_view", "cache", "ple", "mtp")
-            or not isinstance(upstream, tuple) or upstream not in sources.items()
+            or not isinstance(upstream, tuple) or len(upstream) != 2
+            or not isinstance(upstream[0], str) or not upstream[0]
+            or not isinstance(upstream[1], str) or not re.fullmatch("[0-9a-f]{40}", upstream[1])
+            or upstream[1] == "0" * 40
+            or ((kind in ("cache", "model_view") or upstream[0] in sources) and upstream not in sources.items())
             or (recipe is not None and (not isinstance(recipe, bytes) or not recipe))
             or not roots or container["mounts"].keys() != {mount_key}):
         raise ValueError("invalid weight inventory binding")
@@ -424,7 +434,131 @@ def intake_installed_assets(composition, inputs, *, container, upstream, image, 
     return _intake(composition, inputs, container, upstream, image, configuration, approved_roots, trusted, None)
 
 
+def _scope(kind, source, upstream):
+    return source / _snapshot_prefix(upstream) if kind == "cache" else source
+
+
+def _prior_facts(index, scopes):
+    """Collect expectations once, using the approved generation instead of the proposal."""
+    stamps = {}
+    for group in index.values():
+        for stamp in group.values():
+            stamps.setdefault(Path(stamp[0]), []).append(stamp)
+    for row in index.weights.values():
+        stamp = row["stamp"]
+        stamps.setdefault(Path(stamp[0]), []).append(stamp)
+
+    # Legacy stamps do not include lengths. Use the approved generation's
+    # pinned manifests even if the separate weight file is unavailable.
+    lengths = {}
+    models = []
+    for generation, entry in (index.approval or {}).get("approvals", {}).items():
+        assets = entry["assets"]
+        if not assets:
+            continue
+        _, data = index.slot._load(generation)
+        for key, kind, digest, source, directory, roots, _ in assets["bindings"]:
+            root = Path(source)
+            if not any(root.is_relative_to(scope) or scope.is_relative_to(root) for scope in scopes):
+                continue
+            raw = data["files"][f"asset-{digest[7:]}.json"]
+            members = json.loads(raw)["members"]
+            for member in members:
+                path = root / member["path"] if directory else root
+                lengths[path] = member["length"]
+            if kind == "model_view" or (kind == "cache" and not any(
+                    binding[1] == "model_view" for binding in assets["bindings"])):
+                mount = VerifiedMount(key, kind, digest, raw.encode(), root)
+                models.append((mount, tuple(map(Path, roots)), assets, [m["path"] for m in members]))
+
+    paths = {path: (stamps.get(path, ()), lengths.get(path)) for path in stamps.keys() | lengths.keys()
+             if any(path.is_relative_to(scope) for scope in scopes)}
+    return paths, models
+
+
+def _saved_drift(index, paths, models):
+    damaged = set()
+
+    def revoke(path):
+        # Retire both readers at the first observation, before probing
+        # further names or doing any fallible alias resolution.
+        if not damaged:
+            index.revoke()
+        damaged.add(path)
+
+    for path, (stamps, length) in paths.items():
+        try:
+            target = path.resolve(strict=True)
+            info = target.stat()
+            observed = _stamp(path, target, info)
+        except (OSError, RuntimeError):
+            revoke(path)
+            continue
+        if (not stat.S_ISREG(info.st_mode) or (length is not None and info.st_size != length)
+                or any(observed[:len(stamp)] != stamp for stamp in stamps)):
+            revoke(path)
+    for mount, roots, assets, names in models:
+        if any(path.is_relative_to(mount.path) for path in damaged):
+            continue
+        try:
+            _model_inventory(mount, names, assets["upstream"])
+            for name in names:
+                _model_target(mount, mount.path / name, roots, assets["container"])
+        except (OSError, ValueError, RuntimeError):
+            # Unexpected entries or unsafe links can invalidate the tree
+            # even if the old regular file still resolves on the host.
+            revoke(mount.path)
+    return damaged
+
+
+@contextmanager
+def _observe_assets(index, scopes):
+    """Reconcile before reuse and on every exit, including early inventory failures."""
+    if not isinstance(index, Coverage):
+        yield
+        return
+    # Never publish partial intake results while revoking an old approval.
+    previous = copy(index)
+    previous.weights = index.weights.copy()
+    for key, group in index.items():
+        previous[key] = group.copy()
+
+    paths, models = _prior_facts(previous, scopes)
+
+    def reconcile(failed=False):
+        damaged = _saved_drift(previous, paths, models if failed else ())
+        if damaged:
+            affected = previous.withdraw(damaged)
+            approval = previous.approval
+            if approval:
+                # Keep a current independent approval only if none of its
+                # mounts participates in the withdrawn alias closure.
+                for generation, entry in list(approval["approvals"].items()):
+                    assets = entry["assets"]
+                    if assets and (not affected or any(
+                            path.is_relative_to(binding[3]) for binding in assets["bindings"] for path in affected)):
+                        del approval["approvals"][generation]
+            _save_installed(previous.slot, previous, approval, previous.check)
+            raise ValueError("observed installed asset drift")
+
+    reconcile()
+    try:
+        yield
+    except BaseException:
+        reconcile(failed=True)
+        raise
+    reconcile()
+
+
 def _intake(composition, inputs, container, upstream, image, configuration, approved_roots, trusted, index):
+    scopes = tuple(_scope(item["kind"], inputs[item["mount_key"]].source, upstream)
+                   for item in composition["assets"] if item["mount_key"] in inputs) if isinstance(index, Coverage) else ()
+    with _observe_assets(index, scopes):
+        return _check_assets(composition, inputs, container, upstream, image, configuration,
+                             approved_roots, trusted, index)
+
+
+def _check_assets(composition, inputs, container, upstream, image, configuration, approved_roots, trusted, index):
     settings = _settings(upstream, image, configuration, composition, container)
     serving = _serving_mount(composition, container, inputs)
     if approved_roots.keys() != inputs.keys():
@@ -488,13 +622,9 @@ def _intake(composition, inputs, container, upstream, image, configuration, appr
         result.append(InstalledEvidence(mount, directory, roots, local))
     # Recheck after potentially slow content reads, before publishing approval.
     for mount, roots, path, member, weight in reused:
-        try:
-            target, info = _model_target(mount, path, roots, container)
-            if weight["digest"] != member["sha256"] or weight["stamp"] != _stamp(path, target, info):
-                raise ValueError("conflicting installed weight evidence")
-        except (OSError, ValueError):
-            index.withdraw((path,))
-            raise
+        target, info = _model_target(mount, path, roots, container)
+        if weight["digest"] != member["sha256"] or weight["stamp"] != _stamp(path, target, info):
+            raise ValueError("conflicting installed weight evidence")
     return InstalledLaunch(tuple(result), settings, content_id([("launch", settings)]))
 
 

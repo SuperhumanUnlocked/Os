@@ -52,6 +52,7 @@ class Coverage(dict):
     def __init__(self, slot, legacy, check, changed=()):
         super().__init__(legacy)
         self.slot = slot
+        self.approval = None
         self.check = check
         path = slot.root / ".installed"
         pair = _pair(path) if os.path.lexists(path) else None
@@ -64,10 +65,13 @@ class Coverage(dict):
         if changed:
             self.withdraw(changed)
 
-    def withdraw(self, paths):
+    def revoke(self):
         self.check()
         (self.slot.root / ".installed").unlink(missing_ok=True)
         (self.slot.root / ".weights").unlink(missing_ok=True)
+
+    def withdraw(self, paths):
+        self.revoke()
         names, identities, missing = set(), set(), set()
         for path in paths:
             _local_path(path)
@@ -102,8 +106,10 @@ class Coverage(dict):
         while identities:
             for group, key, paths in by_node.pop(identities.pop(), ()):
                 del group[key]
+                names.update(paths)
                 for path in paths:
                     identities.update(by_name.pop(path, ()))
+        return names
 
     def publish(self, staged):
         path = self.slot.root / ".weights"

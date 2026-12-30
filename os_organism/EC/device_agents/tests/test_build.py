@@ -2559,7 +2559,7 @@ def survey(cmd, **kwargs):
 container_inspector._survey_run = survey
 """
 
-_TRIAL_RECEIVER = _TRIAL_SETUP + _TRIAL_SURVEY + r"""
+_TRIAL_DRIVER = _TRIAL_SETUP + _TRIAL_SURVEY + r"""
 from app.core import resolver
 from unittest.mock import MagicMock
 
@@ -2594,7 +2594,7 @@ def precheck(state, refused=False, **extra):
     try:
         plan = resolver._precheck_trial(profile=state["display_name"], revision=state["revision"],
                                         session=state["session"], bundle=state["bundle"], **extra)
-        if state["bundle"] == plain["bundle"]:
+        if state["bundle"] == hashlib.sha256(candidates["plain"]["raw"].encode()).hexdigest():
             assert plan is None
         else:
             assert plan["memory_bytes"] == plan["memory_swap_bytes"] == 89 << 30
@@ -2682,6 +2682,9 @@ def refuse(previous, key, fault, error=PermissionError, changed=()):
     assert (pointer.read_bytes() if pointer.exists() else None) == before
     assert not (root / ".writer").exists()
 
+"""
+
+_TRIAL_RECEIVER = _TRIAL_DRIVER + r"""
 empty = drive(None)
 refuse(empty, "plain", "override", ValueError)
 plain = drive(empty, "plain")
@@ -2867,7 +2870,7 @@ assert not any(name.startswith("os_organism") for name in sys.modules)
 
 
 @pytest.fixture
-def installed_trial(productive_install, trial, local_assets, monkeypatch):
+def installed_trial(productive_install, trial, local_assets, monkeypatch, request):
     # The in-process daemon has no Linux memory source or supervisor process.
     # Keep its exact label, ownership, caps and progress checks on the real path.
     runner = hs._trial_runner
@@ -2923,6 +2926,25 @@ def installed_trial(productive_install, trial, local_assets, monkeypatch):
     upstream = local_assets["upstream"]
     inputs = dict(model=dict(manifest=model.manifest.decode(), source=str(model.source), sources=model.sources,
                              recipe_hex=None, directory=True, roots=[str(model.source)]))
+    kind = getattr(request, "param", None)
+    if kind in ("ple", "mtp"):
+        directory = source.parent / kind
+        directory.mkdir()
+        pins = {"other/weights": "b"*40}
+        members = []
+        for name, data in (("META.json", b"{}"), ("one", b"abc"), ("two", b"data")):
+            (directory / name).write_bytes(data)
+            members.append(dict(path=name, length=len(data), sha256=_digest(data)))
+        digest, sealed = canonical_asset_manifest(dict(
+            version=1, kind=kind, mount_key=kind, sources=pins, recipe_sha256=None, members=members))
+        spec["metadata"]["composition"]["assets"].append(dict(mount_key=kind, kind=kind, manifest_sha256=digest))
+        manifest = f"asset-{digest[7:]}.json"
+        files[manifest] = sealed.encode()
+        (source / manifest).write_bytes(files[manifest])
+        inputs[kind] = dict(manifest=sealed, source=str(directory), sources=pins, recipe_hex=None,
+                            directory=True, roots=[str(directory)])
+        host = "/" + directory.as_posix().replace(":", "").lstrip("/")
+        container["mounts"][kind] = f"{host}:/{kind}:ro"
     candidates = {}
     for key, revision in (("A", "b" * 64), ("B", "c" * 64)):
         spec["metadata"]["profile_revision"] = revision
@@ -2959,6 +2981,174 @@ def test_trial_variable_selection(monkeypatch):
     monkeypatch.setattr(hs, "os", SimpleNamespace(environ=Environment()))
     assert hs._trial_variables([]) == ()
     assert hs._trial_variables(["SECOND", "FIRST"]) == ("second", "first")
+
+
+_DRIFT = r"""
+from app.core._asset_intake import InventoryMember
+from app.core._trial_deploy import provision_weights
+from app.core._weight_evidence import Coverage
+os.environ["TIKTOKEN_RS_CACHE_DIR"] = "/cache"
+state = drive(drive(None), "A")
+assets = candidates["A"]["launch"]["assets"]
+source = Path(assets["inputs"]["model"]["source"])
+part = source / "weights/part"
+def provision(length=3, review=lambda plan: not plan["bytes"]):
+    return provision_weights(
+        encode(target), release, origin="manufacturer", upstream=("fixture", "a"*40),
+        sources={"fixture": "a"*40}, recipe=None, mount_key="model", kind="model_view",
+        source=source, roots=(source,), container=assets["container"],
+        inventory=[InventoryMember("weights/part", length, part, True, "sha256:"+hashlib.sha256(b"abc").hexdigest())],
+        review=review)
+if operation != "legacy":
+    alias = source.parent / "auxiliary"
+    alias.mkdir()
+    (alias / "link").hardlink_to(part)
+    (alias / "spare").write_bytes(b"abc")
+    host = "/" + alias.as_posix().replace(":", "").lstrip("/")
+    provision_weights(
+        encode(target), release, origin="manufacturer", upstream=("fixture", "a"*40),
+        sources={"fixture": "a"*40}, recipe=None, mount_key="extra", kind="ple",
+        source=alias, roots=(alias,), container={"mounts": {"extra": host + ":/extra:ro"}},
+        inventory=[InventoryMember(n, 3, alias/n, True, "sha256:"+hashlib.sha256(b"abc").hexdigest())
+                   for n in ("link", "spare")], review=lambda plan: not plan["bytes"])
+    provision()
+precheck(state)
+try:
+    provision(4)
+except ValueError:
+    pass
+else:
+    raise AssertionError("invalid proposal")
+precheck(state)
+if operation in ("truncate", "legacy", "during"):
+    if operation != "during":
+        part.write_bytes(b"x")
+    try:
+        provision(review=lambda plan: part.write_bytes(b"x") == 1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("truncated")
+elif operation == "interrupt":
+    replacement = part.with_suffix(".new")
+    replacement.write_bytes(b"abc")
+    os.replace(replacement, part)
+    publish = os.replace
+    def interrupt(stage, dest):
+        if dest == record:
+            raise InterruptedError
+        publish(stage, dest)
+    with patch.object(os, "replace", interrupt):
+        try:
+            provision()
+        except InterruptedError:
+            pass
+        else:
+            raise AssertionError("withdrawal did not republish")
+else:
+    part.unlink()
+    refuse(state, "B", "missing-weight", ValueError)
+assert source.is_dir()
+precheck(state, True)
+assert inv._trial_deployment(inv.TrialSummary(**state), root) is None
+assert not any(json.loads(inv._asset_record("local", root)[1]).values())
+with inv._deployment() as (slot, _, check):
+    remaining = Coverage(slot, {}, check).weights.values()
+    assert [Path(row["stamp"][0]).name for row in remaining] == (
+        [] if operation in ("legacy", "interrupt") else ["spare"])
+"""
+
+_AUXILIARY = r"""
+from app.core._asset_intake import InventoryMember
+from app.core._trial_deploy import provision_weights
+os.environ["TIKTOKEN_RS_CACHE_DIR"] = "/cache"
+state = drive(None)
+assets = candidates["A"]["launch"]["assets"]
+item = assets["inputs"][operation]
+source = Path(item["source"])
+reads = []
+opened = {}
+real_open, real_fdopen = os.open, os.fdopen
+def tracked(path, *args, **kwargs):
+    fd = real_open(path, *args, **kwargs)
+    opened[fd] = Path(path)
+    return fd
+def counted(fd, *args, **kwargs):
+    handle = real_fdopen(fd, *args, **kwargs)
+    path = opened.get(fd)
+    if path and path.parent == source:
+        read = handle.read
+        def observe(*args):
+            data = read(*args)
+            if data:
+                reads.append((path.name, len(data)))
+            return data
+        handle.read = observe
+    return handle
+def provision(pin, cost, verify=False):
+    digest = lambda data: "sha256:" + hashlib.sha256(data).hexdigest()
+    _, sealed = provision_weights(
+        encode(target), release, origin="independent", upstream=pin, sources={"other/weights": "b"*40},
+        recipe=None, mount_key=operation, kind=operation, source=source, roots=(source,),
+        container={"mounts": {operation: assets["container"]["mounts"][operation]}},
+        inventory=[InventoryMember("META.json", 2, source/"META.json", False, digest(b"{}")),
+                   InventoryMember("one", 3, source/"one", True, None),
+                   InventoryMember("two", 4, source/"two", True, digest(b"data"))],
+        review=lambda plan: plan["bytes"] == cost, verify=verify)
+    assert sealed == item["manifest"]
+with patch.object(os, "open", tracked), patch.object(os, "fdopen", counted):
+    provision(("other/weights", "b"*40), 3)
+    assert reads == [("one", 3)]
+    reads.clear()
+    first = drive(state, "A")
+    assert reads == [("META.json", 2)], reads
+    reads.clear()
+    second = drive(first, "B")
+    precheck(first, True)
+    precheck(second)
+    assert not reads
+    provision(("fixture", "a"*40), 0)
+    try:
+        provision(("other/weights", "c"*40), 0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("conflicting pin")
+    precheck(second)
+    provision(("fixture", "a"*40), 7, verify=True)
+    assert reads == [("one", 3), ("two", 4)]
+    precheck(second, True)
+"""
+
+
+@pytest.mark.parametrize("installed_trial", [
+    "truncate", "missing", "legacy", "during", "interrupt", "ple", "mtp",
+], indirect=True)
+def test_installed_weight_evidence(installed_trial, request):
+    _, active, target, release, candidates = installed_trial
+    operation = request.node.callspec.params["installed_trial"]
+    case = _AUXILIARY if operation in ("ple", "mtp") else _DRIFT
+    script = _TRIAL_DRIVER + f"\noperation = {operation!r}\n" + case
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", script], cwd=active, text=True,
+        input=json.dumps([target, release, candidates]), timeout=90, capture_output=True,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+    assert result.returncode == 0, result.stderr
+    if case == _DRIFT:
+        restart = _TRIAL_DRIVER + r"""
+os.environ["TIKTOKEN_RS_CACHE_DIR"] = "/cache"
+state = json.loads(_readback(encode(target), release))
+assert state["state"] == "ASSIGNED"
+precheck(state, True)
+proof, legacy = inv._asset_record("local", root)
+assert not proof or not proof["approvals"]
+assert not any(json.loads(legacy).values())
+"""
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", restart], cwd=active, text=True,
+            input=json.dumps([target, release, candidates]), timeout=90, capture_output=True,
+            env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+        assert result.returncode == 0, result.stderr
 
 
 def test_installed_trial_exchange(installed_trial):

@@ -12,7 +12,14 @@ import yaml
 
 from ..platform.linux import container_inspector as linux
 from . import profile_inventory as inventory
-from ._asset_intake import LocalAsset, _provision, _save_installed, _verify_assets
+from ._asset_intake import (
+    LocalAsset,
+    _observe_assets,
+    _provision,
+    _save_installed,
+    _scope,
+    _verify_assets,
+)
 from ._weight_evidence import Coverage
 from .installed_assets import _local_path
 from .resolver import Intent, _check_command
@@ -124,6 +131,7 @@ def _coverage(slot, target, previous, changed, check):
     if changed:
         approvals.clear()
         _save_installed(slot, index, dict(target=target, approvals={}), check)
+    index.approval = dict(target=target, approvals=approvals.copy())
     return index, approvals
 
 
@@ -161,7 +169,10 @@ def provision_weights(binding: bytes, release: str, *, changed=(), **inventory):
             index.withdraw((inventory["source"],))
             approvals.clear()
             _save_installed(slot, index, dict(target=target, approvals={}), check)
-        result = _provision(index, prior, **inventory)
+            index.approval = None
+        scope = _scope(inventory["kind"], inventory["source"], inventory["upstream"])
+        with _observe_assets(index, (scope,)):
+            result = _provision(index, prior, **inventory)
         _save_installed(slot, index, dict(target=target, approvals=approvals), check)
         return result
 

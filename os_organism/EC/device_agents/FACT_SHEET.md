@@ -449,7 +449,7 @@ Both locks span staging, intake, fresh surveys and commit. The bounded snapshot 
 
 Only isolated local deploy fixtures call `deploy.build.approve_trial_assets` under the existing TrialSlot Device exclusion with independent stopped/free observation. Supply a fresh independently approved complete assignment, argv, qualified launch ID and all intake expectations above. The generated Spec must match the approved configuration bytes. Neither the request, preview, payload nor a digest supplies approval. Changing runtime settings requires new qualification. Clear or reassignment changes the generation and invalidates approval even for identical bytes.
 
-### Device weight provisioning (D12 B, Agent 1.0.38)
+### Device weight provisioning (D12 B, Agent 1.0.39)
 
 After slot initialization, trusted Device deployment code calls app.core._trial_deploy.provision_weights with authenticated binding bytes and the active release under both locks and a fresh vacancy survey. An EMPTY slot suffices. No Trial order or candidate grants inventory authority. Productive packaging and handoff remain separate.
 
@@ -458,6 +458,10 @@ Supply independent origin, upstream pair, source pins, applicable recipe bytes, 
 The required review callback receives missing names, planned paths and total bytes before payload reads. Only literal True continues. Provisioning hashes gaps once before returning the D4 v1 digest and canonical JSON. Use that manifest in a separately qualified assignment. Same-size damage can escape detection. On suspicion or explicit request use verify=True to withdraw affected reuse and approval and read all weights in this inventory against available expectations. Declare replacements via changed before reuse.
 
 The private .weights v1 index distinguishes trusted source digests, local baselines and verified matches against independent digests. A baseline proves no upstream authenticity. Reuse binds exact member, origin, pins, recipe, roots, location and actual target. Runtime changes require fresh qualification. Code, overlays, scripts and configuration retain content checks. The local in-memory helper can consult an isolated slot instead of caller-held coverage. Only local content checks earn legacy coverage.
+
+For PLE and MTP, supply the component's own pinned sources and applicable recipe. The model need not be a source. Provisioning with the component pin or the launch upstream uses the same component evidence. A contradictory revision for a named source refuses. Model views and HF snapshots still require the exact serving pin. A runtime change requires fresh generation approval even when every shard is covered.
+
+Under Device exclusion, provisioning and intake compare touched paths with prior targets and approved member lengths. Confirmed drift retires both snapshots before alias resolution and republication. Revoke affected launch approvals and retain independently valid coverage when the affected set is known. A rejected proposal against intact assets alone does not invalidate them. Restart reads the current generation approval and mount roots without scanning members.
 
 Publish .weights against the staged .installed file identity before committing .installed. Withdraw legacy authority first and invalidate aliases across both formats. A missing alias without a saved identity forfeits all reuse. Interrupted publication or a legacy rewrite can lose reuse. An unmatched pair grants no weight shortcut. Legacy readers and startup ignore .weights. Neither format converts the other.
 
