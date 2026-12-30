@@ -112,7 +112,9 @@ class _Watch:
         self.reply_open = True
         self.launch = self.probe = self.stop = None
         self.attempted = Event()
+        self.health = None
         self.retry_stop = 0
+        self.timeouts = 0
         self.next_probe = 0
         self.next_sample = 0
         self.record = TrialGuard(
@@ -127,6 +129,10 @@ class _Watch:
     def trip(self, reason):
         record = self.record
         if record.trigger is None:
+            # Revoke positive proof independently of the diagnostic filesystem.
+            # The operation socket continues to exclude recovery.
+            if self.health is not None:
+                self.health.close()
             record.trigger = reason
             record.tripped_ms = guard.now()
             if record.samples:
@@ -168,6 +174,8 @@ class _Watch:
     def arm(self, pool, command, locks):
         if type(self.policy["grace_seconds"]) is not int or self.policy["grace_seconds"] != 0:
             raise ValueError("Trial guard requires zero grace")
+        self.health = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.health.bind(guard.address(self.record.operation, proof=True))
         self.sample()
         self.publish()
         now = guard.now()
@@ -188,28 +196,40 @@ class _Watch:
             self.trip("dispatch")
             changed = True
         if self.launch and self.launch.done():
+            if self.launch.cancelled():  # worker never ran
+                self.trip("dispatch")
+                record.phase = "aborted"
+                self.publish()
+                return False
             try:
                 record.instance_id = self.launch.result()
             except Exception:
+                # Client failure or unusable stdout cannot rule out execution.
+                # Keep sampling without guessing an ID or retrying the launch.
                 self.trip("dispatch")
-                self.publish()
-                return False
             self.launch = None
             changed = True
+        # Observe completion first so a fast stop cannot overwrite its final
+        # outcome with "attempted" on the next tick.
+        stop_done = self.stop is not None and self.stop.done()
         if self.attempted.is_set() and record.intervention_ms is None:
             record.intervention_ms = guard.now()
             record.intervention = "attempted"
             changed = True
-        if self.stop and self.stop.done():
+        if stop_done:
             try:
                 self.stop.result()
                 record.intervention = "acknowledged"
-            except FileExistsError:
-                if self.attempted.is_set():
-                    record.intervention = "unresolved"
-                else:
-                    record.intervention = "none"  # contention before any stop client
-                    self.retry_stop = guard.now() + 1000
+            except (FileExistsError, TimeoutError, subprocess.TimeoutExpired) as exc:
+                # The worker is finished. Only a clear event proves that no
+                # stop could have been issued. Never reuse the previous probe.
+                record.intervention = "unresolved"
+                if not self.attempted.is_set():
+                    if not isinstance(exc, FileExistsError):
+                        self.timeouts += 1
+                    if self.timeouts < 3:
+                        record.intervention = "none"
+                        self.retry_stop = guard.now() + 1000
             except Exception:
                 record.intervention = "unresolved"
             self.stop = None
@@ -276,8 +296,12 @@ def _supervise(command, locks, limits, owned, deadline):
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as live, ThreadPoolExecutor(max_workers=3) as pool:
         live.bind(guard.address(operation))
         watch = _Watch(limits, owned, operation, deadline)
-        watch.arm(pool, command, locks)
-        watch.run(pool)
+        try:
+            watch.arm(pool, command, locks)
+            watch.run(pool)
+        finally:
+            if watch.health is not None:
+                watch.health.close()
 
 
 def _guarded(command, locks, limits, owned):

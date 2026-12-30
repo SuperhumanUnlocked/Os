@@ -29,7 +29,9 @@ def rig(tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "now", clock)
     monkeypatch.setattr(guard, "memory", MagicMock(return_value=SAFE))
     alive = MagicMock(return_value=True)
+    real_alive = guard._alive
     monkeypatch.setattr(guard, "_alive", alive)
+    monkeypatch.setattr(runner, "socket", MagicMock())
     pipe = MagicMock()
     monkeypatch.setattr(runner, "os", pipe)
     monkeypatch.setattr(runner.docker, "_local", MagicMock(side_effect=AssertionError("unexpected Docker")))
@@ -45,7 +47,7 @@ def rig(tmp_path, monkeypatch):
         return watch.advance(pool)
 
     return SimpleNamespace(watch=watch, step=step, clock=clock, pipe=pipe, alive=alive,
-                           pool=pool, policy=policy, root=root, limits=limits)
+                           real_alive=real_alive, pool=pool, policy=policy, root=root, limits=limits)
 
 
 @pytest.mark.parametrize("failure", ["reading", "grace", "record", "pressure"])
@@ -298,3 +300,193 @@ def test_caller_timeout_does_not_cancel_late_client(rig, monkeypatch):
     for raw in (b"", CID.encode(), (CID + "\nextra").encode()):
         with pytest.raises(ValueError):
             runner._receipt(raw)
+
+
+@pytest.mark.parametrize("failure", [ValueError("missing detached Docker receipt"), OSError("client lost")])
+def test_unknown_launch_keeps_sampling_without_identity(rig, failure):
+    watch = rig.watch
+    watch.arm(rig.pool, ["docker"], [7, 8])
+    watch.launch.set_exception(failure)
+    assert rig.step()
+    guard.memory.return_value = LOW
+    assert rig.step() and rig.step()
+    record = guard.read()
+    assert record.phase == "unresolved" and record.trigger == "dispatch"
+    assert record.samples == 4 and record.available_kib == LOW[0]
+    assert record.instance_id is None and watch.counts[0] == 2
+    rig.pool.submit.assert_called_once()
+    rig.pipe.write.assert_not_called()
+    rig.alive.return_value = False
+    with pytest.raises(PermissionError):
+        guard.require_recovery()
+
+
+def test_publication_loss_revokes_freshness_without_releasing_operation(rig, monkeypatch):
+    bound = {guard.address(rig.watch.record.operation)}
+
+    def endpoint(*args):
+        sock = MagicMock()
+        sock.__enter__.return_value = sock
+        sock.bind.side_effect = bound.add
+        sock.close.side_effect = lambda: bound.discard(sock.bind.call_args.args[0])
+
+        def connect(address):
+            if address not in bound:
+                raise ConnectionRefusedError
+
+        sock.connect.side_effect = connect
+        return sock
+
+    monkeypatch.setattr(guard, "socket", runner.socket)
+    runner.socket.socket.side_effect = endpoint
+    monkeypatch.setattr(guard, "_alive", rig.real_alive)
+    _running(rig)
+    guard.require_progress(CID, TRIAL, rig.policy)
+    monkeypatch.setattr(guard, "save", MagicMock(side_effect=OSError))
+    rig.step()
+    assert rig.watch.record.trigger == "record"
+    assert guard.read().phase == "guarded" and guard._alive(guard.read())
+    assert not guard.evidence().fresh
+    with pytest.raises(ValueError):
+        guard.require_progress(CID, TRIAL, rig.policy)
+    with pytest.raises(PermissionError):
+        guard.require_recovery()
+
+
+@pytest.mark.parametrize("fault", ["timeout", "contention", "reused", "issued"])
+def test_first_stop_after_transient_ownership_failure(rig, monkeypatch, fault):
+    _running(rig)
+    watch = rig.watch
+    names = {CID: OWNER["name"]}
+    listing = MagicMock(return_value=names)
+    monkeypatch.setattr(runner.docker, "_container_names", listing)
+    verify = MagicMock(side_effect=None if fault == "issued" else TimeoutError)
+    monkeypatch.setattr(runner.docker, "verify_owned", verify)
+    local = runner.docker._local
+    local.side_effect = TimeoutError if fault == "issued" else None
+    local.return_value = CID + "\n"
+
+    def complete():
+        future = watch.stop
+        try:
+            runner._intervene(CID, OWNER, watch.attempted)
+        except Exception as exc:
+            future.set_exception(exc)
+        else:
+            future.set_result(None)
+        rig.step(0)
+
+    watch.trip("pressure")
+    rig.step(0)
+    if fault == "contention":
+        watch.stop.set_exception(FileExistsError())
+        rig.step(0)
+        verify.side_effect = None
+    else:
+        complete()
+    assert watch.stop is None
+    watch.probe.set_result("guarded")
+    rig.step(999)
+    assert watch.stop is None
+    rig.step(1)
+    if fault != "issued":
+        local.assert_not_called()
+        assert watch.stop is not None
+        verify.side_effect = None
+        if fault == "reused":
+            listing.return_value = {"0"*64: OWNER["name"]}
+        complete()
+    rig.step(1000)
+    assert watch.stop is None
+    if fault == "reused":
+        local.assert_not_called()
+    else:
+        assert local.call_count == 1 and local.call_args.args == ("stop", CID)
+        assert len(set(local.call_args.kwargs["pass_fds"])) == 2
+    assert guard.read().intervention == ("unresolved" if fault in ("issued", "reused") else "acknowledged")
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_trial_estimate_never_consumes_recovery(rig, monkeypatch, refused):
+    from contextlib import nullcontext
+
+    _running(rig)
+    rig.alive.return_value = False
+    original = guard._path().read_bytes()
+    slot = SimpleNamespace(root=rig.root, _require_free=MagicMock())
+    check = MagicMock(agent_manifest='{"agent_payload_id":"release"}')
+    deployment = slot, [None]*3 + ['{"client_id":"client"}'], check
+    monkeypatch.setattr(inventory, "_deployment", lambda: nullcontext(deployment))
+    spec = {"metadata": {"composition": {}}, "qualified": {"container_name": OWNER["name"]}}
+    material = ([None]*6 + [spec], ["0.7"], {})
+    monkeypatch.setattr(resolver, "_trial_material", lambda *_: material)
+    monkeypatch.setattr(resolver.linux, "_trial_memory_facts", lambda: {})
+    plan = MagicMock(return_value={"explicit_reserve_warning": False}, side_effect=ValueError if refused else None)
+    monkeypatch.setattr(resolver, "_plan", plan)
+    with pytest.raises(ValueError) if refused else nullcontext():
+        resolver._precheck_trial(profile="one", revision="rev", session=TRIAL[0], bundle=TRIAL[1])
+    plan.assert_called_once()
+    assert guard._path().read_bytes() == original
+    guard.memory.return_value = LOW
+    monkeypatch.setattr(resolver, "_state", lambda _: {})
+    monkeypatch.setattr(resolver, "_PROCESS", MagicMock())
+    monkeypatch.setattr(resolver, "_trial_description", lambda *_: {"start": {}})
+    request = MagicMock()
+    request.model_dump.return_value = {}
+    with pytest.raises(PermissionError, match="pressure"):
+        resolver._admit_trial(("one", "rev", *TRIAL), request)
+    with pytest.raises(PermissionError, match="pressure"):
+        resolver.start_ollama()
+    resolver._PROCESS.assert_not_called()
+
+    request.profile_bundle_id = "bundle"
+    request.profile_revision = "rev"
+    request.effective = {}
+    spec = dict(profile={"image": "image"}, metadata={"profile_revision": "rev"})
+    resolved = MagicMock()
+    resolved.effective_launch.exec.script_name = "script"
+    resolved.effective_launch.preview.effective = {}
+    monkeypatch.setattr(resolver, "ResolveRequest", MagicMock())
+    monkeypatch.setattr(resolver, "_resolve_spec", MagicMock(return_value=resolved))
+    monkeypatch.setattr(resolver, "_check_capabilities", MagicMock())
+    monkeypatch.setattr(resolver.linux, "local_image", lambda _: ("image", []))
+    monkeypatch.setattr(resolver.linux, "named_container", lambda _: None)
+    dispatch = MagicMock()
+    with pytest.raises(PermissionError, match="pressure"):
+        resolver._start(request, rig.root / "bundle", "script", spec, OWNER["name"], slot, check, dispatch)
+    dispatch.assert_not_called()
+    assert guard._path().read_bytes() == original
+
+    # Even a real start can lose headroom between its survey and dispatch.
+    guard.memory.side_effect = [SAFE, LOW]
+    monkeypatch.setattr(resolver.linux, "inactive_trial", lambda *_: None)
+    monkeypatch.setattr(runner, "dispatch", dispatch)
+    plan.side_effect = None
+    with pytest.raises(PermissionError, match="pressure"):
+        resolver._admit_trial(("one", "rev", *TRIAL), request)
+    dispatch.assert_not_called()
+    assert guard._path().read_bytes() == original
+
+
+def test_cancelled_before_worker_entry_proves_non_dispatch(rig):
+    rig.watch.arm(rig.pool, ["docker"], [7, 8])
+    assert rig.watch.launch.cancel()
+    assert not rig.step()
+    assert guard.read().phase == "aborted"
+    rig.alive.return_value = False
+    guard.require_recovery()
+    assert guard.read().phase == "recovered"
+
+
+def test_repeated_inspect_timeouts_are_bounded(rig):
+    _running(rig)
+    rig.watch.trip("pressure")
+    rig.step(0)
+    for _ in range(3):
+        rig.watch.stop.set_exception(runner.subprocess.TimeoutExpired("inspect", 5))
+        rig.step(0)
+        assert rig.watch.stop is None
+        rig.step()
+    assert rig.watch.stop is None and guard.read().intervention == "unresolved"
+    assert not rig.watch.attempted.is_set()
+    assert rig.step()

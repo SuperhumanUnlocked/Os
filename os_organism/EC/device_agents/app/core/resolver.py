@@ -573,12 +573,12 @@ def _derive(slot, intent, challenge):
     return Launch(slot.device, slot.root, intent, image, body, config, challenge)
 
 
-def _admit(slot, check, verify):
+def _admit(slot, check, verify, *, final=True):
     """All starts must retain exclusion and revalidate after the survey."""
     slot._require_free(check)
     verify()
     if slot.root == inventory._AGENT / "config" / "heavy":
-        _trial_guard.require_recovery()
+        _trial_guard.require_recovery(persist=final)
     check()
 
 
@@ -768,7 +768,7 @@ def _admit_trial(expected, request):
             if material != _trial_material(slot, expected, client, release):
                 raise PermissionError("Trial changed during survey")
 
-        _admit(slot, check, verify)
+        _admit(slot, check, verify, final=False)
         binding, argv, policy = material
         summary, spec = binding[0], binding[6]
 
@@ -784,7 +784,7 @@ def _admit_trial(expected, request):
             if conflict is not None:
                 admission_plan()  # Refuse before reclaiming. Re-read after the new survey.
                 linux.remove_inactive(conflict, name, check)
-                _admit(slot, check, verify)
+                _admit(slot, check, verify, final=False)
             if linux.named_container(name) is not None:
                 raise HeavyConflict
         result = admission_plan()
@@ -793,6 +793,9 @@ def _admit_trial(expected, request):
         check()
         if request is None:
             return result
+        # Neither an estimate nor a refused plan consumes recovery.
+        _trial_guard.require_recovery()
+        check()
         try:
             return HeavyResult(outcome="STARTED", instance_id=_trial_runner.dispatch(slot, material, result, check))
         except Exception:
@@ -991,15 +994,17 @@ def _start(request, root, script, spec, name, slot, check, dispatch):
             raise HeavyConflict
 
     collision = linux.named_container(name)
-    _admit(slot, check, verify)
+    _admit(slot, check, verify, final=False)
     if collision is not None:
         if linux.named_container(name) != collision:
             raise HeavyConflict
         linux.verify_owned(collision, name, request.profile_id, inactive_only=True)
         linux.remove_inactive(collision, name, check)
-        _admit(slot, check, verify)
+        _admit(slot, check, verify, final=False)
     if linux.named_container(name) is not None:
         raise HeavyConflict
+    _trial_guard.require_recovery()
+    check()
     receipt = dispatch(command.argv, reference=reference, pinned=image)
     if not isinstance(receipt, bytes) or not re.fullmatch(rb"[0-9a-f]{64}\n", receipt):
         raise HeavyUncertain

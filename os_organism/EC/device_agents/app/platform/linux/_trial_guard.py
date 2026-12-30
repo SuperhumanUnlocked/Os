@@ -25,8 +25,8 @@ def memory():
     return available, free
 
 
-def address(operation):
-    return "\0os-trial-" + operation
+def address(operation, *, proof=False):
+    return "\0os-trial-" + operation + (".healthy" if proof else "")
 
 
 def _path():
@@ -53,10 +53,10 @@ def read():
     return TrialGuard.model_validate_json(inventory._regular(path, 4096))
 
 
-def _alive(record):
+def _alive(record, *, proof=False):
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as probe:
         try:
-            probe.connect(address(record.operation))
+            probe.connect(address(record.operation, proof=proof))
         except (ConnectionRefusedError, FileNotFoundError):
             return False
     return True
@@ -70,7 +70,8 @@ def evidence():
              and record.trigger is None and record.intervention == "none"
              and record.tripped_ms is None and record.intervention_ms is None
              and record.started_ms <= record.sampled_ms <= record.updated_ms <= now()
-             and _alive(record) and 0 <= now() - record.sampled_ms < 2000 * record.poll_seconds)
+             and _alive(record) and _alive(record, proof=True)
+             and 0 <= now() - record.sampled_ms < 2000 * record.poll_seconds)
     return TrialGuardEvidence(guard=record, fresh=fresh)
 
 
@@ -86,7 +87,7 @@ def require_progress(identity, trial, watchdog):
         raise ValueError("unverified Trial guard progress")
 
 
-def require_recovery():
+def require_recovery(*, persist=True):
     """Called only after a complete physical vacancy survey under both D6 locks."""
     record = read()
     if record is None or record.phase == "recovered":
@@ -99,6 +100,7 @@ def require_recovery():
     if (available < record.available_floor_gib << 20
             or (free < record.free_floor_gib << 20 and available < record.free_available_ceiling_gib << 20)):
         raise PermissionError("Trial memory pressure unresolved")
-    record.phase = "recovered"
-    record.updated_ms = now()
-    save(record)
+    if persist:
+        record.phase = "recovered"
+        record.updated_ms = now()
+        save(record)

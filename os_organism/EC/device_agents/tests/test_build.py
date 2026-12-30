@@ -2596,7 +2596,7 @@ def installed_trial(productive_install, trial, local_assets, monkeypatch):
     monkeypatch.setattr(container_inspector, "_trial_memory_facts",
                         lambda: dict(total_mib=120*1024, available_mib=100*1024))
     monkeypatch.setattr(runner.guard, "memory", lambda: (100 << 20, 30 << 20))
-    monkeypatch.setattr(runner.guard, "_alive", lambda record: (
+    monkeypatch.setattr(runner.guard, "_alive", lambda record, *, proof=False: (
         daemon["cid"] == record.instance_id and daemon.get("status", "running") == "running"))
 
     read = runner.guard.read
