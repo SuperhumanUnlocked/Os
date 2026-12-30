@@ -474,7 +474,14 @@ def _asset_input(key, kind, length=1):
 def _composed_case(mia):
 
     image = "vllm/vllm-openai:qwen38-flash-next@sha256:fc120ece0a388cc0aa1caad4a9f1cd92113484ab7ec2fd0efadd62585be05bf8"
-    memory = None
+    # Synthetic policy for both fixtures, never an operating point.
+    memory = {
+        "auto_reserve_gib": 26, "auto_kv_target_gib": 20, "fixed_estimate_mib": 80774,
+        "min_kv_mib": 4275, "cgroup_slack_gib": 5, "cgroup_host_reserve_gib": 16,
+        "admission_extra_gib": 4, "context_tokens": 262144, "max_sequences": 1,
+        "watchdog": {"poll_seconds": 1, "grace_seconds": 0, "consecutive_samples": 5,
+                     "available_floor_gib": 6, "free_floor_gib": 2, "free_available_ceiling_gib": 10},
+    }
     if mia:
         model = "Mia-AiLab/Qwen3.8-Flash-Next-NVFP4"
         revision = "925d7be6c14c6c9442ef83e8f05b5a3c39304f69"
@@ -483,13 +490,6 @@ def _composed_case(mia):
             "ple": ("/root/.cache/vllm/ple_cache/Mia-AiLab--Qwen3.8-Flash-Next-NVFP4", "ple"),
         }
         env = {"HF_HOME": "/root/.cache/huggingface"}
-        memory = {
-            "auto_reserve_gib": 26, "auto_kv_target_gib": 20, "fixed_estimate_mib": 80774,
-            "min_kv_mib": 4275, "cgroup_slack_gib": 5, "cgroup_host_reserve_gib": 16,
-            "admission_extra_gib": 4, "context_tokens": 262144, "max_sequences": 1,
-            "watchdog": {"poll_seconds": 1, "grace_seconds": 30, "consecutive_samples": 5,
-                         "available_floor_gib": 6, "free_floor_gib": 2, "free_available_ceiling_gib": 10},
-        }
     else:
         model = "primitive-ai/Qwen3.8-Flash-Next-mixed-NVFP4-FP8"
         revision = "07915ee79ec217c117e8a57bf2557a4a1418c10f"
@@ -607,7 +607,7 @@ def test_composed_launch_projection_and_local_generation(mia, tmp_path):
         payload["cli_flags"]["container"]["mounts"][key] for key in sorted(sources)
     ]
     assert "--cap-add" not in docker and "HF_TOKEN" not in docker
-    assert ("--memory" in docker) is mia and ("--memory-swap" in docker) is mia
+    assert "--memory" in docker and "--memory-swap" in docker
     spec = yaml.safe_load(next(tmp_path.glob("*.yaml")).read_text(encoding="utf8"))
     assert spec["profile"]["model"] == item.model_artifact
     assert spec["profile"]["port"] == 8199
@@ -843,36 +843,41 @@ if expected == "preview refused":
     resolver.linux.local_image = lambda ref: ("sha256:"+"c"*64, (ref.split(":")[0]+"@"+ref.split("@")[1],))
     explicit = state.image.endswith("9"*64)
     resolver.linux._local = lambda *args: 'null\nnull\n' if explicit else '["vllm","serve"]\nnull\n'
-    resolver.linux._trial_memory_facts = lambda: dict(total_mib=124610, available_mib=106*1024)
+    total, cap = (124610, 102) if argv[0] == "0.80" else (160*1024, 141)
+    facts = dict(total_mib=total, available_mib=(cap+4)*1024)
+    resolver.linux._trial_memory_facts = lambda: facts.copy()
     store = MagicMock()
     store.check_before_launch.return_value.blocked = False
     resolver.CapabilityStore = lambda: store
     plan = resolver._precheck_trial(profile=state.display_name, revision=state.revision,
                                     session=state.session, bundle=state.bundle)
-    if argv[0] == "0.80":
-        assert plan["explicit_reserve_warning"] and plan["gmu_millis"] == 800
-        assert plan["memory_bytes"] == plan["memory_swap_bytes"] == 102 << 30
-    else:
-        assert plan is None
+    assert plan["explicit_reserve_warning"] and plan["watchdog"]["grace_seconds"] == 0
+    assert plan["memory_bytes"] == plan["memory_swap_bytes"] == cap << 30
     runner = resolver._trial_runner
     identity = "e"*64
-    resolver.linux.named_container = MagicMock(side_effect=[None, None, None, identity])
+    resolver.linux.named_container = MagicMock(side_effect=[None, None, None, None, None, identity])
     resolver.linux.verify_owned = MagicMock(return_value="running")
     runner._guarded = MagicMock(return_value=identity)
     runner.verify_limits = MagicMock()
     runner.subprocess = MagicMock()
     runner.subprocess.run.return_value.stdout = (identity+"\n").encode()
     start = resolver.TrialStart(**resolver.describe_trial()["start"])
-    assert resolver.start_trial(start).instance_id == identity
-    if plan:
-        cmd, locks, limits, owner = runner._guarded.call_args.args
-        assert len(locks) == 2 and limits == plan
-        runner.verify_limits.assert_called_once_with(identity, plan)
-        for flag in ("--memory", "--memory-swap"):
-            assert cmd[cmd.index(flag)+1] == str(102 << 30)
+    facts["available_mib"] -= 1
+    try:
+        resolver.start_trial(start)
+    except resolver.HeavyConflict:
+        pass
     else:
-        cmd, = runner.subprocess.run.call_args.args
-        assert len(runner.subprocess.run.call_args.kwargs["pass_fds"]) == 2
+        raise AssertionError("stale precheck admitted")
+    runner._guarded.assert_not_called()
+    runner.subprocess.run.assert_not_called()
+    facts["available_mib"] += 1
+    assert resolver.start_trial(start).instance_id == identity
+    cmd, locks, limits, owner = runner._guarded.call_args.args
+    assert len(locks) == 2 and limits == plan
+    runner.verify_limits.assert_called_once_with(identity, plan)
+    for flag in ("--memory", "--memory-swap"):
+        assert cmd[cmd.index(flag)+1] == str(cap << 30)
     assert cmd[:4] == ["docker", "--host", "unix:///var/run/docker.sock", "run"]
     listener = cmd.index("--host", 4)
     assert cmd.count("--host") == 2 and cmd.count("--port") == 1
@@ -903,19 +908,75 @@ def test_composed_memory_distinguishes_explicit_warning_from_admission_refusal()
     for gmu in (None, 800):
         assert _plan(policy, **host, explicit_gmu_millis=gmu) == composed_memory_plan(
             policy, **host, explicit_gmu_millis=gmu)
-    for gmu, available, reason in [(850, 121856, "cgroup cap"), (800, 106*1024-1, "available memory"),
-                                   (600, 121856, "KV budget")]:
-        with pytest.raises(ValueError, match=reason):
-            _plan(policy, total_mib=124610, available_mib=available, explicit_gmu_millis=gmu)
     assert result["explicit_reserve_warning"] is True
     assert result["memory_bytes"] == result["memory_swap_bytes"] == 102 * (1 << 30)
     assert composed_memory_plan(policy, **host, explicit_gmu_millis=None)["gmu_millis"] < 800
-    with pytest.raises(CliFlagsShapeError, match="cgroup cap"):
-        composed_memory_plan(policy, **host, explicit_gmu_millis=850)
-    with pytest.raises(CliFlagsShapeError, match="available memory"):
-        composed_memory_plan(policy, total_mib=124610, available_mib=105 * 1024, explicit_gmu_millis=800)
-    with pytest.raises(CliFlagsShapeError, match="KV budget"):
-        composed_memory_plan(policy, **host, explicit_gmu_millis=600)
+    memory = policy["memory"]
+    watchdog = memory["watchdog"]
+    for evaluate, error in ((_plan, ValueError), (composed_memory_plan, CliFlagsShapeError)):
+        for gmu, available, reason in [(850, 121856, "cgroup cap"), (800, 106*1024-1, "available memory"),
+                                       (600, 121856, "KV budget")]:
+            with pytest.raises(error, match=reason):
+                evaluate(policy, total_mib=124610, available_mib=available, explicit_gmu_millis=gmu)
+        for change in (dict(auto_reserve_gib=25), dict(auto_reserve_gib=27),
+                       dict(cgroup_host_reserve_gib=15), dict(cgroup_host_reserve_gib=27),
+                       dict(admission_extra_gib=3), dict(max_sequences=True),
+                       dict(watchdog=dict(watchdog, grace_seconds=False)),
+                       dict(watchdog=dict(watchdog, grace_seconds=1)),
+                       dict(watchdog=dict(watchdog, poll_seconds=0)),
+                       dict(watchdog=dict(watchdog, consecutive_samples=65537))):
+            with pytest.raises(error):
+                evaluate(dict(version=1, memory=memory | change), **host, explicit_gmu_millis=800)
+        for invalid in (None, {}, {"version": 1, "memory": None}, {"version": 1, "memory": {}}):
+            with pytest.raises(error):
+                evaluate(invalid, **host, explicit_gmu_millis=800)
+
+
+@pytest.mark.parametrize("artifact", [
+    "primitive-ai/Qwen3.8-Flash-Next-mixed-NVFP4-FP8", "Mia-AiLab/Qwen3.8-Flash-Next-NVFP4",
+    "nvidia/Qwen3.8-Flash-Next-FP4-Local", "nvidia/Qwen3.8-27B-NVFP4",
+])
+def test_protected_composition_requires_bound_memory_even_on_another_image(artifact):
+    from copy import deepcopy
+
+    from os_organism.EC.device_agents.app.core._trial_memory import _bound_policy
+    from os_organism.EC.registry.launch_schema import (
+        CliFlagsShapeError,
+        composition_for_row,
+    )
+
+    item, sources = _composed_case(True)
+    flags = projection.project_ec_intake(item, PLACEMENT | {"mount_sources": sources})["cli_flags"]
+    row = dict(runtime="vllm", model_id=artifact, model_revision="a"*40, context_ui_max=262144,
+               container_image="stock/vllm@sha256:" + "b"*64)
+    spec = dict(profile=dict(model=artifact), qualified=dict(max_context=262144, fixed_flags=["--max-num-seqs 1"]))
+    for fault in ("none", "absent", "null", "partial", "context", "sequence", "grace"):
+        candidate = deepcopy(flags)
+        composition = candidate["composition"]
+        policy = composition["resource_policy"]
+        memory = policy["memory"]
+        if fault == "absent":
+            del composition["resource_policy"]
+        elif fault == "null":
+            policy["memory"] = None
+        elif fault == "partial":
+            del memory["watchdog"]["poll_seconds"]
+        elif fault == "context":
+            memory["context_tokens"] -= 1
+        elif fault == "sequence":
+            memory["max_sequences"] += 1
+        elif fault == "grace":
+            memory["watchdog"]["grace_seconds"] = 1
+        spec["metadata"] = dict(composition=composition)
+        row["cli_flags"] = json.dumps(candidate)
+        if fault == "none":
+            assert composition_for_row(row)["resource_policy"] == _bound_policy(spec)
+        else:
+            with pytest.raises(CliFlagsShapeError):
+                composition_for_row(row)
+            with pytest.raises(ValueError):
+                _bound_policy(spec)
+
 
 @pytest.mark.parametrize(("change", "reason"), [
     ({"invocation": {"mode": "image_entrypoint", "serve_locator": "/model", "revision_flag": "include"}},
@@ -951,7 +1012,7 @@ def test_composition_revision_tracks_asset_and_policy_and_refuses_stale_updates(
         if change == "asset":
             composition["assets"][0]["manifest_sha256"] = "sha256:" + "c" * 64
         else:
-            composition["resource_policy"]["memory"]["watchdog"]["grace_seconds"] = 31
+            composition["resource_policy"]["memory"]["watchdog"]["consecutive_samples"] += 1
         update = plan_update(prior, {"cli_flags": flags}, now=NOW)
         assert update.ok, update.refusals
         assert profile_revision(update.candidate) != baseline

@@ -500,7 +500,17 @@ def _absolute_bind_path(path: Any) -> bool:
     )
 
 
-def _resource_policy(policy: Any) -> None:
+# The upstream artifact is bound even for a local model_view. Image source,
+# served aliases and profile names cannot exempt a composition from G4c.
+_PROTECTED_MODELS = {
+    "primitive-ai/qwen3.8-flash-next-mixed-nvfp4-fp8",
+    "mia-ailab/qwen3.8-flash-next-nvfp4",
+    "nvidia/qwen3.8-flash-next-fp4-local",
+    "nvidia/qwen3.8-27b-nvfp4",
+}
+
+
+def _resource_policy(policy: Any, *, zero_grace: bool = False) -> None:
     _closed(policy, {"version", "memory"}, "resource_policy")
     if type(policy["version"]) is not int or policy["version"] != 1:
         raise CliFlagsShapeError("unsupported resource policy version")
@@ -518,10 +528,18 @@ def _resource_policy(policy: Any) -> None:
         "available_floor_gib", "free_floor_gib", "free_available_ceiling_gib",
     }, "resource_policy.memory.watchdog")
     for key, number in {**memory, **watchdog}.items():
-        if key != "watchdog" and (type(number) is not int or not 0 < number <= (1048576 if key.endswith(("_mib", "_tokens")) else 65536)):
-            raise CliFlagsShapeError(f"resource_policy.{key} must be a bounded positive integer")
+        if key == "watchdog":
+            continue
+        limit = 1048576 if key.endswith(("_mib", "_tokens")) else 65536
+        minimum = 0 if key == "grace_seconds" else 1
+        if type(number) is not int or not minimum <= number <= limit:
+            raise CliFlagsShapeError(f"invalid resource_policy.{key} threshold")
+    if zero_grace and watchdog["grace_seconds"] != 0:
+        raise CliFlagsShapeError("protected composition requires zero grace")
     if not (
-        memory["auto_reserve_gib"] >= memory["cgroup_host_reserve_gib"]
+        memory["auto_reserve_gib"] == 26
+        and 16 <= memory["cgroup_host_reserve_gib"] <= 26
+        and memory["admission_extra_gib"] >= 4
         and 1024 * memory["auto_kv_target_gib"] >= memory["min_kv_mib"]
         and watchdog["free_floor_gib"] < watchdog["available_floor_gib"] < watchdog["free_available_ceiling_gib"]
     ):
@@ -606,9 +624,9 @@ def _validate_composition(value: Any, container: dict, runtime: dict) -> None:
 
 
 def composed_memory_plan(policy: dict, *, total_mib: int, available_mib: int,
-                         explicit_gmu_millis: int | None) -> dict:
+                         explicit_gmu_millis: int | None, model_id: str | None = None) -> dict:
     """Evaluate the stated plan against supplied facts, without reading the host."""
-    _resource_policy(policy)
+    _resource_policy(policy, zero_grace=model_id is None or model_id.casefold() in _PROTECTED_MODELS)
     memory = policy["memory"]
     if memory is None:
         raise CliFlagsShapeError("no composed memory policy")
@@ -664,9 +682,18 @@ def _bound_composition(get, flags: dict) -> dict | None:
         revision = get("model_revision")
         if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision):
             raise CliFlagsShapeError("composition requires an immutable upstream revision")
-        memory = composition["resource_policy"]["memory"]
+        model = get("model_id")
+        if not isinstance(model, str) or not model.strip() or model != model.strip():
+            raise CliFlagsShapeError("composition requires a bound upstream model")
+        policy = composition["resource_policy"]
+        memory = policy["memory"]
+        if model.casefold() in _PROTECTED_MODELS:
+            if memory is None:
+                raise CliFlagsShapeError("protected composition requires memory policy")
+            _resource_policy(policy, zero_grace=True)
         if memory is not None and (
-            memory["context_tokens"] != get("context_ui_max")
+            type(get("context_ui_max")) is not int
+            or memory["context_tokens"] != get("context_ui_max")
             or memory["max_sequences"] != flags.get("runtime", {}).get("max_num_seqs")
         ):
             raise CliFlagsShapeError("memory policy does not bind the context and sequence limits")

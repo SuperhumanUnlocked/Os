@@ -4643,7 +4643,8 @@
   },
   "os_organism/EC/device_agents/app/core/_trial_memory.py": {
    "production": [
-    "os_organism/EC/device_agents/app/core/resolver.py"
+    "os_organism/EC/device_agents/app/core/resolver.py",
+    "os_organism/EC/device_agents/deploy/build.py"
    ],
    "providers": [],
    "tests": [

@@ -1005,7 +1005,7 @@ def trial(tmp_path, local_assets):
                                 profiles_root=local_assets["profiles_root"])
     asset = local_assets["composition"]["assets"][0]
     spec = {
-        "profile": {"id": "canonical", "aliases": ["alias"], "runtime": "vllm",
+        "profile": {"id": "canonical", "aliases": ["alias"], "runtime": "vllm", "model": "fixture",
                     "image": "fixture/image@sha256:" + "a" * 64},
         "metadata": {"profile_revision": "b" * 64, "activation": "refused_pending_device_admission",
                      "composition": {"version": 1, "assets": [asset],
@@ -2600,7 +2600,7 @@ def test_installed_trial_exchange(installed_trial):
 def test_trial_resource_thresholds():
     from os_organism.EC.device_agents.app.core._trial_memory import _plan
 
-    watchdog = dict(poll_seconds=1, grace_seconds=30, consecutive_samples=5, available_floor_gib=6,
+    watchdog = dict(poll_seconds=1, grace_seconds=0, consecutive_samples=5, available_floor_gib=6,
                     free_floor_gib=2, free_available_ceiling_gib=10)
     memory = dict(auto_reserve_gib=26, auto_kv_target_gib=20, fixed_estimate_mib=70*1024,
                   min_kv_mib=4*1024, cgroup_slack_gib=5, cgroup_host_reserve_gib=16,

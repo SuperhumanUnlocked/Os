@@ -46,7 +46,7 @@ from ..platform.linux import container_inspector as linux
 from ..platform.linux.container_inspector import DockerInspector
 from . import profile_inventory as inventory
 from . import spec_loader
-from ._trial_memory import _plan
+from ._trial_memory import _bound_policy, _plan
 from .capability_store import CapabilityStore
 from .models import (
     EffectiveLaunch,
@@ -613,23 +613,16 @@ def _trial_composition(spec, proof, image, argv):
     if (fixed[:len(prefix)] != prefix or any(not flag.startswith("--") for flag in fixed[len(prefix):])
             or revisions != ([] if locator else ["--revision " + pin])):
         raise PermissionError("inconsistent Trial invocation")
-    policy = composition["resource_policy"]
-    if (policy.keys() != {"version", "memory"} or type(policy["version"]) is not int
-            or policy["version"] != 1):
-        raise ValueError("unsupported Trial resource policy")
-    memory = policy["memory"]
-    if memory is not None:
-        sequences = [flag for flag in fixed if flag.startswith("--max-num-seqs")]
-        if (str(memory["context_tokens"]) != argv[1]
-                or sequences != [f"--max-num-seqs {memory['max_sequences']}"]):
-            raise ValueError("unbound Trial resource policy")
+    memory = _bound_policy(spec)["memory"]
+    if memory is not None and str(memory["context_tokens"]) != argv[1]:
+        raise ValueError("unbound Trial context")
     serve = shlex.split(" ".join(fixed))
     port = spec["profile"]["port"]
     offset = len(prefix)
     if (type(port) is not int or not 1 <= port <= 65535
             or serve[offset:offset+4] != ["--host", "0.0.0.0", "--port", str(port)]
-            or any(arg.split("=", 1)[0] in {"--host", "--port", "--gpu-memory-utilization",
-                                             "--max-model-len", "--kv-cache-dtype"}
+            or any(arg.split("=", 1)[0].replace("_", "-") in {"--host", "--port", "--gpu-memory-utilization",
+                                                               "--max-model-len", "--kv-cache-dtype"}
                    for arg in serve[offset+4:])):
         raise ValueError("unbound Trial listener")
     serve.extend(["--gpu-memory-utilization", argv[0], "--max-model-len", argv[1], "--kv-cache-dtype", argv[2]])
@@ -730,7 +723,7 @@ def describe_trial():
                     total = linux._trial_memory_facts()["total_mib"]
                     # Reconstruct the cap only. Admission availability was a pre-launch fact.
                     limits = _plan(policy, explicit_gmu_millis=round(spec["defaults"]["kv_cache_budget"] * 1000),
-                                   total_mib=total, available_mib=total)
+                                   total_mib=total, available_mib=total, model_id=spec["profile"]["model"])
                     _trial_runner.verify_limits(identity, limits)
                 result["instance_id"] = identity
         check()
@@ -773,20 +766,26 @@ def _admit_trial(expected, request):
 
         _admit(slot, check, verify)
         binding, argv, policy = material
+        summary, spec = binding[0], binding[6]
+
+        def admission_plan():
+            if policy is None or policy["memory"] is None:
+                return None
+            return _plan(policy, explicit_gmu_millis=round(float(argv[0]) * 1000),
+                         model_id=spec["profile"]["model"], **linux._trial_memory_facts())
+
         if request is not None:
-            summary, spec = binding[0], binding[6]
             name = spec["qualified"]["container_name"]
             conflict = linux.inactive_trial(name, summary)
             if conflict is not None:
+                admission_plan()  # Refuse before reclaiming. Re-read after the new survey.
                 linux.remove_inactive(conflict, name, check)
                 _admit(slot, check, verify)
             if linux.named_container(name) is not None:
                 raise HeavyConflict
-        result = None
-        if policy is not None and policy["memory"] is not None:
-            result = _plan(policy, explicit_gmu_millis=round(float(argv[0]) * 1000), **linux._trial_memory_facts())
-            if result["explicit_reserve_warning"]:
-                logger.warning("Trial explicit GMU exceeds automatic reserve target")
+        result = admission_plan()
+        if result and result["explicit_reserve_warning"]:
+            logger.warning("Trial explicit GMU exceeds automatic reserve target")
         check()
         if request is None:
             return result

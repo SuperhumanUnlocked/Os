@@ -31,6 +31,7 @@ from ..app.core._asset_intake import (
 from ..app.core._asset_intake import (
     intake_installed_assets as intake_installed_assets,
 )
+from ..app.core._trial_memory import _bound_policy
 from ..app.core.installed_assets import (
     VerifiedMount,
     _serve_locator,
@@ -694,9 +695,8 @@ def build_trial_bundle(source: Path, *, expected_launch: str) -> bytes:
                 or "COMPOSED_LAUNCH_NOT_ADMITTED" not in files[entry.start_script]):
             raise ValueError("invalid Trial preview")
         locator = _serve_locator(composition)
-        policy = composition["resource_policy"]
-        if (policy.keys() != {"version", "memory"} or type(policy["version"]) is not int
-                or policy["version"] != 1 or not composition["assets"]):
+        _bound_policy(spec)
+        if not composition["assets"]:
             raise ValueError("incomplete Trial composition")
         required.add("COMPOSITION_PREVIEW.txt")
         seen = set()
