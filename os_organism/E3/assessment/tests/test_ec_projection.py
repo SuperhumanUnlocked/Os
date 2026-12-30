@@ -250,7 +250,7 @@ def test_a_known_structured_flag_is_projected_as_canonical_json():
     payload = projection.project_ec_intake(subject(launch={"compilation_config": compilation}), PLACEMENT)
     assert json.loads(payload["cli_flags"]["runtime"]["compilation_config"]) == compilation
     assert projection.STRUCTURED_LAUNCH_PARAMETERS == {"compilation_config", "default_chat_template_kwargs",
-                                                       "limit_mm_per_prompt", "speculative_config"}   # WO-7-B
+                                                       "engram_config", "limit_mm_per_prompt", "speculative_config"}
 
 
 # --- BL-158 AP-7 WO-7-B (DP59): the Qwen3.8 nvidia-32k Subject has a lossless EC form ----------
@@ -618,7 +618,10 @@ def test_composed_launch_projection_and_local_generation(mia, tmp_path):
     assert set(refused(item, PLACEMENT | {"mount_sources": sources, "container": MOUNT}))
 
 
-def _trial_candidate(mia, tmp_path, *, upgrade=False):
+_PLE = ({"cpu_offload": False}, {"cpu_offload": True}, {"checkpoint_mapped": True}, {"disk_offload": True})
+
+
+def _trial_candidate(mia, tmp_path, *, upgrade=False, selector=None):
     import hashlib
 
     from os_organism.EC.device_agents.deploy.build import (
@@ -633,11 +636,15 @@ def _trial_candidate(mia, tmp_path, *, upgrade=False):
     values = subject.to_dict()
     for derived in ("schema_version", "subject_identity"):
         values.pop(derived)
-    if upgrade:
+    if selector is not None:
+        values["effective_launch_parameters"]["engram_config"] = selector
+    if upgrade and upgrade != "direct":
         values["container_identity"] = (
             "nvcr.io/nvidia/vllm:26.12-py3@sha256:d67a0f152ac297159c7063a5b958beb7958b5c620b25e2a477ac63c98146da38"
             if upgrade == "ngc" else "other.example/test/wrapper:next@sha256:" + "9" * 64)
         values["effective_launch_parameters"]["composition"]["invocation"]["mode"] = "explicit_serve"
+    if upgrade == "empty":
+        values["container_identity"] = "other.example/test/empty:next@sha256:" + "7"*64
     assets = values["effective_launch_parameters"]["composition"]["assets"]
     inputs = {}
     serving = "cache" if mia else "model"
@@ -675,7 +682,13 @@ def _trial_candidate(mia, tmp_path, *, upgrade=False):
     layout = {key: tmp_path / key for key in ("store", "agent_root", "profiles_root")}
     for root in layout.values():
         root.mkdir(exist_ok=True)
-    preview = tmp_path / (upgrade or "preview")
+    if selector is None:
+        assert "engram_config" not in flags["runtime"]
+    else:
+        word = json.dumps(selector, separators=(",", ":"))
+        assert flags["runtime"]["engram_config"] == word
+        assert json.loads(plan.candidate.cli_flags)["runtime"]["engram_config"] == word
+    preview = tmp_path / ((upgrade or "preview") + (str(_PLE.index(selector)) if selector else ""))
     options = dict(local_composition=True, asset_manifests=tuple(a.manifest.decode() for a in inputs.values()))
     dry = generate_client_release([plan.candidate], preview, dry_run=True, **options)
     assert not dry.refusals and dry.profile_bundle_id
@@ -718,6 +731,9 @@ def test_composed_provision_and_trial_use_same_launch(tmp_path, monkeypatch):
     second = _trial_candidate(True, mia)
     upgrades = [_trial_candidate(is_mia, folder, upgrade=pin)
                 for pin in ("ngc", "synthetic") for is_mia, folder in ((True, mia), (False, primitive))]
+    selections = [(_trial_candidate(True, mia, upgrade=mode, selector=selector), selector)
+                  for mode, selector in [*(("ngc", choice) for choice in _PLE),
+                                         ("direct", _PLE[0]), ("empty", _PLE[1])]]
     stage = tmp_path / "stage"
     shutil.copytree(Path(app.__file__).parent, stage / "app", ignore=shutil.ignore_patterns("__pycache__"))
     root = tmp_path / "trial"
@@ -750,11 +766,14 @@ def test_composed_provision_and_trial_use_same_launch(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "open", observe)
     monkeypatch.setattr(Path, "open", metadata_only)
     prior = None
-    for step, (raw, case) in enumerate((first, second, first, *upgrades)):
+    cases = [(item, None) for item in (first, second, first, upgrades[0])]
+    cases.extend(selections)
+    cases.extend((item, None) for item in upgrades[1:])
+    for step, ((raw, case), selector) in enumerate(cases):
         slot = restart()
         previous = slot.assign(previous, raw, bundle=hashlib.sha256(raw).hexdigest())
         entry = json.loads(raw)["entry"]
-        fixture = [entry["start_script"], case["argv"], [str(x.source) for x in case["inputs"].values()]]
+        fixture = [entry["start_script"], case["argv"], [str(x.source) for x in case["inputs"].values()], selector]
 
         def staged(expected):
             result = subprocess.run(
@@ -768,7 +787,7 @@ def test_composed_provision_and_trial_use_same_launch(tmp_path, monkeypatch):
         settings = build._settings(case["upstream"], case["image"], case["configuration"],
                                    case["composition"], case["container"])
         qualified = build.content_id([("launch", settings)])
-        if step == 3:
+        if step == 3 or selector is not None:
             with pytest.raises(ValueError, match="requalification"):
                 build.approve_trial_assets(slot, previous, **case, qualified_launch=prior)
         build.approve_trial_assets(slot, previous, **case, qualified_launch=qualified)
@@ -793,7 +812,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
 from app.core import profile_inventory as pi, resolver
 
-script, argv, paths, expected = json.load(sys.stdin)
+script, argv, paths, selector, expected = json.load(sys.stdin)
 base = Path.cwd().parent
 root = base / "trial"
 slot = pi.TrialSlot("fixture", root, agent_root=Path.cwd(), profiles_root=base / "primitive/profiles_root")
@@ -860,12 +879,17 @@ if expected == "preview refused":
     planned = shlex.split(preview[preview.index("docker run"):].replace(" " + chr(92) + "\n", " "))
     fixed = shlex.split(" ".join(spec["qualified"]["fixed_flags"]))
     assert planned[planned.index(state.image)+1:-6] == fixed
+    assert fixed.count("--engram-config") == int(selector is not None)
+    if selector is not None:
+        assert fixed[fixed.index("--engram-config")+1] == json.dumps(selector, separators=(",", ":"))
     explicit = spec["metadata"]["composition"]["invocation"]["mode"] == "explicit_serve"
     upstream = spec["metadata"]["composition"]["invocation"]["serve_locator"] is None
     local_id = ("sha256:8dfb51692546996bdb95a33ba8bddfe37efd473e8ad39bc0b431de596c5b7918"
                 if state.image.startswith("nvcr.io/") else "sha256:" + "c"*64)
     approved = state.image.split(":")[0]+"@"+state.image.split("@")[1]
     entrypoint = ["/opt/nvidia/nvidia_entrypoint.sh"] if explicit else ["vllm", "serve"]
+    if state.image.startswith("other.example/test/empty:"):
+        entrypoint = []
     def inspect(*args):
         assert args[:2] == ("image", "inspect")
         if args[-1] == state.image:
@@ -902,7 +926,7 @@ if expected == "preview refused":
     runner._guarded.assert_not_called()
     runner.subprocess.run.assert_not_called()
     facts["available_mib"] += 1
-    if explicit:
+    if explicit and entrypoint and selector is None:
         from copy import deepcopy
         from unittest.mock import patch
 
@@ -950,6 +974,7 @@ if expected == "preview refused":
     assert len(locks) == 2 and limits == plan
     assert owner["launched"] == (local_id, state.revision)
     assert cmd[cmd.index(local_id)+1:-6] == fixed
+    assert cmd.count("--engram-config") == int(selector is not None)
     assert "--entrypoint" not in cmd and cmd[cmd.index("--gpus")+1] == "all"
     assert sorted(cmd[i+1] for i, flag in enumerate(cmd) if flag == "--volume") == sorted(
         proof["container"]["mounts"].values())
@@ -1104,6 +1129,78 @@ def test_upstream_preview_requires_exact_cache(fault):
         container["env"]["HF_HOME"] = "/other"
     with pytest.raises(CliFlagsShapeError, match="HF_HOME"):
         validate_cli_flags(json.dumps(flags))
+
+
+@pytest.mark.parametrize("value", [
+    None, {}, [], True, False, 1, "cpu", '{"cpu_offload":false}', {"cpu_offload": 0},
+    {"cpu_offload": "false"}, {"checkpoint_mapped": False}, {"disk_offload": False},
+    {"cpu_offload": False, "disk_offload": True}, {"host_file_gather": True}, {"other": True},
+])
+def test_ple_refuses_lossy_projection(value):
+    item, sources = _composed_case(True)
+    values = item.to_dict()
+    for key in ("schema_version", "subject_identity"):
+        values.pop(key)
+    values["effective_launch_parameters"]["engram_config"] = value
+    invalid = AssessmentSubject.create(**values)
+    with pytest.raises(projection.ProjectionError):
+        projection.project_ec_intake(invalid, PLACEMENT | {"mount_sources": sources})
+
+
+def test_ple_identity_and_omitted_adoption(tmp_path):
+    from copy import deepcopy
+
+    from os_organism.E3.assessment.ec_handoff import update_payload
+    from os_organism.EC.registry.intake import plan_update
+    from os_organism.EC.registry.launch_schema import profile_revision
+
+    item, sources = _composed_case(True)
+    placement = PLACEMENT | {"mount_sources": sources}
+    omitted = projection.project_ec_intake(item, placement)
+    original = plan_intake(omitted, created_via="assessment", now=NOW).candidate
+    revisions = {profile_revision(original)}
+    current = original
+    for selector in _PLE:
+        values = item.to_dict()
+        for key in ("schema_version", "subject_identity"):
+            values.pop(key)
+        values["effective_launch_parameters"]["engram_config"] = selector
+        selected = AssessmentSubject.create(**values)
+        assert selected.subject_identity != item.subject_identity
+        stated = projection.project_ec_intake(selected, placement)
+        patch = update_payload(stated, {"cli_flags": current.cli_flags})
+        result = plan_update(current, {"cli_flags": patch["cli_flags"]}, now=NOW)
+        assert result.ok, result.refusals
+        current = result.candidate
+        revisions.add(profile_revision(current))
+    assert len(revisions) == 5
+    patch = update_payload(omitted, {"cli_flags": current.cli_flags})
+    restored = plan_update(current, {"cli_flags": patch["cli_flags"]}, now=NOW).candidate
+    assert restored.cli_flags == original.cli_flags
+    assert projection.read_ec_cli_flags(restored.cli_flags) == omitted["cli_flags"]
+    assert profile_revision(restored) == profile_revision(original)
+    manifests = tuple(_asset_input(a["mount_key"], a["kind"])[1]
+                      for a in omitted["cli_flags"]["composition"]["assets"])
+    options = dict(dry_run=True, local_composition=True, asset_manifests=manifests)
+    before = generate_client_release([original], tmp_path, **options)
+    after = generate_client_release([restored], tmp_path, **options)
+    assert before.ok and after.ok and before.files == after.files
+    with pytest.raises(projection.ProjectionError):
+        projection.project_ec_intake(subject(launch={"engram_config": _PLE[0]}), PLACEMENT)
+    for key, value in [
+        ("engram-config", '{"cpu_offload":true}'), ("engram_config.disk_offload", True),
+        ("engram_config", '{"cpu_offload":false,"cpu_offload":true}'),
+        ("engram_config", '{"cpu_offload": false}'), ("host_file_gather", True),
+    ]:
+        flags = deepcopy(omitted["cli_flags"])
+        flags["runtime"][key] = value
+        assert not plan_update(original, {"cli_flags": flags}, now=NOW).ok
+    for env in ({"env_names": ["VLLM_ENGRAM_CONFIG"]}, {"env": {"HF_HOME": "/root/.cache/huggingface",
+                                                               "VLLM_PLE_CPU_OFFLOAD": "1"}}):
+        flags = deepcopy(omitted["cli_flags"])
+        flags["container"].update(env)
+        flags["runtime"]["engram_config"] = '{"cpu_offload":false}'
+        assert not plan_intake(dict(omitted, cli_flags=flags), created_via="assessment", now=NOW).ok
 
 
 def test_composition_revision_tracks_asset_and_policy_and_refuses_stale_updates():

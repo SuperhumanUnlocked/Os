@@ -532,6 +532,7 @@
    "providers": [],
    "tests": [
     "os_organism/E3/assessment/tests/test_ec_handoff.py",
+    "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/E3/assessment/tests/test_world_isolation.py"
    ]
   },
@@ -4660,6 +4661,16 @@
    "tests": [
     "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_build.py",
+    "os_organism/EC/device_agents/tests/test_development_role.py"
+   ]
+  },
+  "os_organism/EC/device_agents/app/core/_trial_ple.py": {
+   "production": [
+    "os_organism/EC/device_agents/app/core/resolver.py",
+    "os_organism/EC/device_agents/deploy/build.py"
+   ],
+   "providers": [],
+   "tests": [
     "os_organism/EC/device_agents/tests/test_development_role.py"
    ]
   },
@@ -12493,6 +12504,7 @@
      "os_organism/E3/assessment/tests/test_candidates.py",
      "os_organism/E3/assessment/tests/test_ec_projection.py",
      "os_organism/EC/device_agents/app/core/_asset_intake.py",
+     "os_organism/EC/device_agents/app/core/_trial_ple.py",
      "os_organism/EC/device_agents/app/core/profile_inventory.py",
      "os_organism/EC/device_agents/app/core/resolver.py",
      "os_organism/EC/device_agents/app/core/spec_loader.py",
@@ -12789,6 +12801,7 @@
     "os_organism/EC/device_agents/app/core/__init__.py",
     "os_organism/EC/device_agents/app/core/_asset_intake.py",
     "os_organism/EC/device_agents/app/core/_trial_memory.py",
+    "os_organism/EC/device_agents/app/core/_trial_ple.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/capability_store.py",
     "os_organism/EC/device_agents/app/core/installed_assets.py",
@@ -13565,6 +13578,7 @@
     "pyyaml": [
      "os_organism/EC/device_agents/app/core/_asset_intake.py",
      "os_organism/EC/device_agents/app/core/_trial_deploy.py",
+     "os_organism/EC/device_agents/app/core/_trial_ple.py",
      "os_organism/EC/device_agents/app/core/profile_inventory.py",
      "os_organism/EC/device_agents/app/core/resolver.py",
      "os_organism/EC/device_agents/app/core/spec_loader.py",

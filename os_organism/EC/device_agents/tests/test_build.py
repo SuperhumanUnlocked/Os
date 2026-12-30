@@ -1111,6 +1111,46 @@ def _permit(monkeypatch):
     monkeypatch.setattr(profile_inventory, "_trial_occupancy", lambda request: (request, True, True))
 
 
+@pytest.mark.parametrize("flags", [
+    ["--engram-config"], ["--engram-config '{}'"], ["--engram-config null"],
+    ["--engram-config true"], ["--engram-config '{\"cpu_offload\":1}'"],
+    ["--engram-config '{\"disk_offload\":false}'"], ["--engram-config '{\"checkpoint_mapped\":false}'"],
+    ["--engram-config '{\"cpu_offload\":true,\"cpu_offload\":true}'"],
+    ["--engram-config '{\"cpu_offload\":true,\"disk_offload\":true}'"],
+    ["--engram-config '{\"host_file_gather\":true}'"], ["--engram-config '{\"other\":true}'"],
+    ["--engram-config.cpu_offload false"], ["--engram_config '{\"cpu_offload\":true}'"],
+    ["--engram-config '{\"cpu_offload\":true}'"]*2, ["--config /other.yaml"], ["--host-file-gather"],
+])
+def test_invalid_ple_never_reaches_image_inspection(trial, monkeypatch, flags):
+    _, source, files = trial
+    spec = yaml.safe_load(files["one.yaml"])
+    spec["profile"]["port"] = 8199
+    spec["qualified"]["fixed_flags"] = ["/model", "--host 0.0.0.0", "--port 8199", "--max-num-seqs 1", *flags]
+    files["one.yaml"] = yaml.safe_dump(spec).encode()
+    (source / "one.yaml").write_bytes(files["one.yaml"])
+    with pytest.raises(ValueError, match="engram_config|external Trial"):
+        _package(source, files)
+    monkeypatch.setattr(hs.linux, "_trial_invocation", lambda *a, **kw: pytest.fail("unverified selector"))
+    proof = {"container": {}, "upstream": ("fixture", "a"*40)}
+    with pytest.raises(ValueError, match="engram_config|external Trial"):
+        hs._trial_composition(spec, proof, "image", ("0.70", "512", "auto"))
+
+
+def test_installed_ple_rejects_parallel_sources(trial):
+    _, _, files = trial
+    spec = yaml.safe_load(files["one.yaml"])
+    spec["qualified"]["fixed_flags"].append("--engram-config '{\"cpu_offload\":false}'")
+    for container in ({"env": {"VLLM_PLE_CPU_OFFLOAD": "1"}}, {"env_names": ["VLLM_ENGRAM_CONFIG"]}):
+        with pytest.raises(ValueError, match="competing Trial PLE"):
+            hs._trial_composition(spec, {"container": container}, "image", ())
+    spec["qualified"]["engram_config"] = {"cpu_offload": False}
+    with pytest.raises(ValueError, match="parallel PLE"):
+        hs._trial_composition(spec, {"container": {}}, "image", ())
+    for raw in ("fixed_flags: []\nfixed_flags: []", "fixed_flags: &args []\nother: *args"):
+        with pytest.raises(ValueError):
+            hs.load_trial_spec(raw)
+
+
 def test_trial_read_only_state(trial, monkeypatch):
     from os_organism.EC.device_agents.app.core.models import LiveHeavy, RuntimeState
 

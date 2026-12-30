@@ -47,6 +47,7 @@ from ..platform.linux.container_inspector import DockerInspector
 from . import profile_inventory as inventory
 from . import spec_loader
 from ._trial_memory import _bound_policy, _caps, _plan
+from ._trial_ple import load_trial_spec, validate_ple
 from .capability_store import CapabilityStore
 from .models import (
     EffectiveLaunch,
@@ -603,6 +604,7 @@ def _trial_composition(spec, proof, image, argv):
             or any(not re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", key) for key in [*names, *env])
             or any(type(v) is not str or any(ord(c) < 32 for c in v) for v in env.values())):
         raise ValueError("invalid approved Trial variables")
+    validate_ple(spec, container)
     forwarded = _trial_variables(names)
 
     # Check generated Spec arguments, never the shell preview.
@@ -656,7 +658,7 @@ def _trial_material(slot, expected, client, release):
     proof = inventory._installed_approval(slot, summary, client, release)
     entry = data["entry"]
     files = {key: value.encode() for key, value in data["files"].items()}
-    spec = spec_loader._validate_spec(yaml.safe_load(files[entry["spec"]]), summary.display_name)
+    spec = spec_loader._validate_spec(load_trial_spec(files[entry["spec"]]), summary.display_name)
     profile = spec["profile"]
     family, third = {"vllm": ("vllm", "kv_cache_dtype"), "tensorrt": ("trt", "batch_size")}[profile["runtime"]]
     name = spec["qualified"]["container_name"]
@@ -665,6 +667,8 @@ def _trial_material(slot, expected, client, release):
             or "composition" in spec or not profile["model"].strip()
             or spec["exec_template"]["argv"] != ["{kv_cache_budget}", "{max_context}", "{" + third + "}"]):
         raise ValueError("unsupported Trial identity or command")
+    if family == "vllm" and "composition" not in spec["metadata"]:
+        validate_ple(spec, {})
     command, effective = _trial_default(summary.display_name, spec)
     argv = command.argv
     if command.script_name != entry["start_script"] or float(argv[0]) != effective["kv_cache_budget"]:

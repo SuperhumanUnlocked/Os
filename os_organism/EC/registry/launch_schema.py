@@ -534,6 +534,34 @@ def _resource_policy(policy: Any) -> None:
         raise CliFlagsShapeError("resource thresholds conflict")
 
 
+# Compare the entire wire word. This excludes duplicate keys, noncanonical
+# spellings and Python's equality between booleans and integers.
+_ENGRAM_ARGUMENTS = frozenset({
+    '{"cpu_offload":false}', '{"cpu_offload":true}',
+    '{"checkpoint_mapped":true}', '{"disk_offload":true}',
+})
+
+
+def _validate_ple_sources(runtime, container, composed):
+    selected = "engram_config" in runtime
+    for key in runtime:
+        normalized = key.lower().replace("-", "_")
+        if ("engram" in normalized or normalized.startswith("ple_") or normalized in {
+                "host_file_gather", "checkpoint_mapped", "disk_offload", "cpu_offload"}):
+            if key != "engram_config" or not composed:
+                raise CliFlagsShapeError("PLE requires composed runtime.engram_config")
+    for name in [*(container.get("env") or {}), *(container.get("env_names") or [])]:
+        upper = name.upper()
+        # The existing overlay's explicit CPU setting predates D11. It may
+        # remain only without a native selector, never as an inherited input.
+        legacy = name == "VLLM_PLE_CPU_OFFLOAD" and name in (container.get("env") or {}) and not selected
+        if ("ENGRAM" in upper or upper in {"VLLM_CONFIG", "VLLM_CONFIG_FILE"}
+                or upper.endswith(("HOST_FILE_GATHER", "CHECKPOINT_MAPPED", "DISK_OFFLOAD",
+                                   "PLE_OFFLOAD", "PLE_STORAGE", "PLE_PLACEMENT"))
+                or upper.endswith("CPU_OFFLOAD") and not legacy):
+            raise CliFlagsShapeError("competing PLE environment selector")
+
+
 def _validate_composition(value: Any, container: dict, runtime: dict) -> None:
     _closed(value, {"version", "invocation", "assets", "resource_policy"}, "composition")
     if type(value["version"]) is not int or value["version"] != 1:
@@ -592,16 +620,19 @@ def _validate_composition(value: Any, container: dict, runtime: dict) -> None:
         "mamba_ssm_cache_dtype", "load_format", "safetensors_load_strategy",
         "enable_chunked_prefill", "speculative_config", "enable_auto_tool_choice",
         "compilation_config", "default_chat_template_kwargs", "generation_config",
-        "language_model_only",
+        "language_model_only", "engram_config",
     }
     for key, item in runtime.items():
         if key not in runtime_fields:
             raise CliFlagsShapeError("unsupported or independently owned composed runtime flag")
         if item is None or item is False or (type(item) is float and not math.isfinite(item)):
             raise CliFlagsShapeError("unsupported composed runtime flag value")
-        if isinstance(item, str) and (not item or any(ord(c) < 32 for c in item)):
+        if isinstance(item, str) and (not item or item.startswith("--engram") or any(ord(c) < 32 for c in item)):
             raise CliFlagsShapeError("unsupported composed runtime flag string")
-        if key in {"speculative_config", "compilation_config", "default_chat_template_kwargs"}:
+        if key == "engram_config":
+            if not isinstance(item, str) or item not in _ENGRAM_ARGUMENTS:
+                raise CliFlagsShapeError("invalid canonical engram_config selector")
+        elif key in {"speculative_config", "compilation_config", "default_chat_template_kwargs"}:
             try:
                 structured = load_launch_json(item)
             except (TypeError, ValueError):
@@ -659,6 +690,8 @@ def composition_for_row(row: Any) -> dict | None:
         return None
     flags = parse_cli_flags(raw)
     if "composition" not in flags:
+        if isinstance(flags.get("runtime"), dict):
+            _validate_ple_sources(flags["runtime"], {}, False)
         return None
     _validate_flag_namespaces(flags)
     return _bound_composition(get, flags)
@@ -834,6 +867,7 @@ def _validate_flag_namespaces(parsed: dict) -> None:
             raise CliFlagsShapeError("invalid container environment name")
         if len(set(env_names or [])) != len(env_names or []):
             raise CliFlagsShapeError("repeated container environment name")
+    _validate_ple_sources(runtime or {}, container or {}, "composition" in parsed)
     if "composition" in parsed:
         if any(key in parsed and parsed[key] is None for key in ("runtime", "container")):
             raise CliFlagsShapeError("null launch namespaces must be omitted")

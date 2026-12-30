@@ -107,7 +107,7 @@ _PLACEMENT_KEYS = frozenset({"container_name", "host", "port"})
 #: BL-158 WO-7-B (DP59): `default_chat_template_kwargs` (vLLM `--default-chat-template-kwargs`,
 #: the server default of the request's `chat_template_kwargs`, Build Card §6.1.1).
 STRUCTURED_LAUNCH_PARAMETERS = frozenset({"compilation_config", "default_chat_template_kwargs",
-                                          "limit_mm_per_prompt", "speculative_config"})
+                                          "engram_config", "limit_mm_per_prompt", "speculative_config"})
 
 #: The launch-key table for the FACT_SHEET and the tests: key -> (class, target).
 LAUNCH_PARAMETERS: Mapping[str, tuple[FieldClass, str]] = MappingProxyType({
@@ -311,6 +311,9 @@ def _launch(subject: dict, columns: dict, refusals: list) -> dict:
         elif _FLAG_NAME.fullmatch(key) is None:
             refusals.append(ProjectionRefusal(field, RefusalCause.UNREPRESENTABLE_LAUNCH_PARAMETER,
                                               "a runtime flag name must be lower snake_case"))
+        elif key == "engram_config" and not isinstance(value, dict):
+            refusals.append(ProjectionRefusal(field, RefusalCause.UNREPRESENTABLE_LAUNCH_PARAMETER,
+                                              "engram_config requires a structured object"))
         elif value is True or (type(value) is not bool and _is_number(value)) or (
                 isinstance(value, str) and _SHELL_WORD.fullmatch(value)):
             runtime[key] = value

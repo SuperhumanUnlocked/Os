@@ -32,6 +32,7 @@ from ..app.core._asset_intake import (
     intake_installed_assets as intake_installed_assets,
 )
 from ..app.core._trial_memory import _bound_policy
+from ..app.core._trial_ple import load_trial_spec, validate_ple
 from ..app.core.installed_assets import (
     VerifiedMount,
     _serve_locator,
@@ -662,7 +663,7 @@ def build_trial_bundle(source: Path, *, expected_launch: str) -> bytes:
     specs = [n for n in names if n.endswith(".yaml") and not n.endswith(_LLMARGS_SUFFIX)]
     if len(specs) != 1:
         raise ValueError("expected one Trial Spec")
-    spec = strict_safe_load(files[specs[0]])
+    spec = load_trial_spec(files[specs[0]])
     profile, meta = spec["profile"], spec["metadata"]
     family = {"vllm": "vllm", "tensorrt": "trt"}[profile["runtime"]]
     qualified = spec["qualified"]
@@ -687,6 +688,8 @@ def build_trial_bundle(source: Path, *, expected_launch: str) -> bytes:
         required.add(entry.config)
         if not isinstance(strict_safe_load(files[entry.config]), dict):
             raise ValueError("invalid Trial config")
+    if family == "vllm":
+        validate_ple(spec, {})
     if "composition" in meta:
         composition = meta["composition"]
         if (family != "vllm"
