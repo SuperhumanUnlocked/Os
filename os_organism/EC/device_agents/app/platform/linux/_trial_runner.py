@@ -10,6 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from ...core._trial_memory import _bound_policy, _caps
 from . import container_inspector as docker
 
 
@@ -122,27 +123,51 @@ def _composed(summary, spec, proof, image, serve, values, limits):
         cmd.extend(["--env", f"{key}={value}"])
     for _, mount in sorted(container["mounts"].items()):
         cmd.extend(["--volume", mount])
-    if limits:
-        cmd.extend(["--memory", str(limits["memory_bytes"]), "--memory-swap", str(limits["memory_swap_bytes"])])
+    cmd.extend(["--memory", str(limits["memory_bytes"]), "--memory-swap", str(limits["memory_swap_bytes"])])
     return [*cmd, image, *serve]
 
 
+def _check_limits(spec, argv, policy, limits):
+    """Require the complete admitted plan before either process can start."""
+    bound = _bound_policy(spec)
+    memory = bound["memory"]
+    if (policy != bound or not isinstance(limits, dict) or limits.keys() != {
+            "gmu_millis", "estimated_kv_mib", "explicit_reserve_warning",
+            "memory_bytes", "memory_swap_bytes", "watchdog"}
+            or type(limits["explicit_reserve_warning"]) is not bool
+            or type(limits["gmu_millis"]) is not int
+            or limits["gmu_millis"] != round(float(argv[0]) * 1000)
+            or str(memory["context_tokens"]) != argv[1]
+            or type(limits["estimated_kv_mib"]) is not int
+            or limits["estimated_kv_mib"] < memory["min_kv_mib"]
+            or limits["watchdog"] != memory["watchdog"]
+            or any(type(value) is not int for value in limits["watchdog"].values())):
+        raise ValueError("missing or inconsistent Trial protection")
+    budget = memory["fixed_estimate_mib"] + limits["estimated_kv_mib"]
+    for key, cap in _caps(budget, memory["cgroup_slack_gib"]).items():
+        if type(limits[key]) is not int or limits[key] != cap:
+            raise ValueError("inconsistent Trial cap")
+
+
 def dispatch(slot, material, limits, check):
-    (summary, proof, image, _, invocation, _, spec, entry, files), argv, _ = material
+    (summary, proof, image, _, invocation, _, spec, entry, files), argv, policy = material
     name = spec["qualified"]["container_name"]
     trial = summary.session, summary.bundle
     owned = dict(name=name, profile=summary.display_name, trial=trial)
-    if proof is not None:
+    if "composition" in spec["metadata"]:
+        if proof is None or invocation is None:
+            raise ValueError("missing composed Trial evidence")
+        _check_limits(spec, argv, policy, limits)
         _, values, serve = invocation
         cmd = _composed(summary, spec, proof, image, serve, values, limits)
         check()
-        if limits:
-            identity = _guarded(cmd, check.pass_fds, limits, owned)
-            verify_limits(identity, limits)
-        else:
-            result = subprocess.run(cmd, pass_fds=check.pass_fds, capture_output=True, timeout=120, check=True)
-            identity = _receipt(result.stdout)
+        identity = _guarded(cmd, check.pass_fds, limits, owned)
+        verify_limits(identity, limits)
     else:
+        if ("activation" in spec["metadata"] or "composition" in spec
+                or any(value is not None for value in (proof, invocation, policy, limits))
+                or b"COMPOSED_LAUNCH_NOT_ADMITTED" in files[entry["start_script"]]):
+            raise ValueError("unexpected composed Trial material")
         # Only the verified plain script and its small adjacent config. Never
         # source a composed preview or stage external asset bytes.
         with tempfile.TemporaryDirectory(dir=slot.root) as directory:

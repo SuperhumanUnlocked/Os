@@ -46,7 +46,7 @@ from ..platform.linux import container_inspector as linux
 from ..platform.linux.container_inspector import DockerInspector
 from . import profile_inventory as inventory
 from . import spec_loader
-from ._trial_memory import _bound_policy, _plan
+from ._trial_memory import _bound_policy, _caps, _plan
 from .capability_store import CapabilityStore
 from .models import (
     EffectiveLaunch,
@@ -614,7 +614,7 @@ def _trial_composition(spec, proof, image, argv):
             or revisions != ([] if locator else ["--revision " + pin])):
         raise PermissionError("inconsistent Trial invocation")
     memory = _bound_policy(spec)["memory"]
-    if memory is not None and str(memory["context_tokens"]) != argv[1]:
+    if str(memory["context_tokens"]) != argv[1]:
         raise ValueError("unbound Trial context")
     serve = shlex.split(" ".join(fixed))
     port = spec["profile"]["port"]
@@ -721,9 +721,9 @@ def describe_trial():
                 policy = spec["metadata"].get("composition", {}).get("resource_policy", {})
                 if policy.get("memory") is not None:
                     total = linux._trial_memory_facts()["total_mib"]
-                    # Reconstruct the cap only. Admission availability was a pre-launch fact.
-                    limits = _plan(policy, explicit_gmu_millis=round(spec["defaults"]["kv_cache_budget"] * 1000),
-                                   total_mib=total, available_mib=total, model_id=spec["profile"]["model"])
+                    # Historical grace can differ. Only verify the existing caps and guard here.
+                    gmu = round(spec["defaults"]["kv_cache_budget"] * 1000)
+                    limits = _caps(total * gmu // 1000, policy["memory"]["cgroup_slack_gib"])
                     _trial_runner.verify_limits(identity, limits)
                 result["instance_id"] = identity
         check()
@@ -769,10 +769,10 @@ def _admit_trial(expected, request):
         summary, spec = binding[0], binding[6]
 
         def admission_plan():
-            if policy is None or policy["memory"] is None:
+            if "composition" not in spec["metadata"]:
                 return None
             return _plan(policy, explicit_gmu_millis=round(float(argv[0]) * 1000),
-                         model_id=spec["profile"]["model"], **linux._trial_memory_facts())
+                         **linux._trial_memory_facts())
 
         if request is not None:
             name = spec["qualified"]["container_name"]

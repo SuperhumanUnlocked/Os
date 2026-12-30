@@ -2,22 +2,12 @@
 
 import shlex
 
-# Mirror Registry's composed upstream identities in the standalone Agent.
-_PROTECTED_MODELS = {
-    "primitive-ai/qwen3.8-flash-next-mixed-nvfp4-fp8",
-    "mia-ailab/qwen3.8-flash-next-nvfp4",
-    "nvidia/qwen3.8-flash-next-fp4-local",
-    "nvidia/qwen3.8-27b-nvfp4",
-}
 
-
-def _validate_policy(policy, *, zero_grace):
+def _validate_policy(policy):
     if (not isinstance(policy, dict) or policy.keys() != {"version", "memory"} or type(policy["version"]) is not int
             or policy["version"] != 1):
         raise ValueError("unsupported Trial resource policy")
     memory = policy["memory"]
-    if memory is None and not zero_grace:
-        return
     if not isinstance(memory, dict) or memory.keys() != {
         "auto_reserve_gib", "auto_kv_target_gib", "fixed_estimate_mib", "min_kv_mib",
         "cgroup_slack_gib", "cgroup_host_reserve_gib", "admission_extra_gib", "watchdog",
@@ -35,7 +25,7 @@ def _validate_policy(policy, *, zero_grace):
         minimum = 0 if key == "grace_seconds" else 1
         if key != "watchdog" and (type(value) is not int or not minimum <= value <= limit):
             raise ValueError("invalid Trial resource threshold")
-    if zero_grace and watchdog["grace_seconds"] != 0:
+    if watchdog["grace_seconds"] != 0:
         raise ValueError("protected Trial requires zero grace")
     minimum = memory["min_kv_mib"]
     target = 1024 * memory["auto_kv_target_gib"]
@@ -51,29 +41,34 @@ def _bound_policy(spec):
     if not isinstance(model, str) or not model.strip() or model != model.strip():
         raise ValueError("missing Trial upstream model")
     policy = spec["metadata"]["composition"].get("resource_policy")
-    _validate_policy(policy, zero_grace=model.casefold() in _PROTECTED_MODELS)
+    _validate_policy(policy)
     memory = policy["memory"]
-    if memory is not None:
-        qualified = spec["qualified"]
-        context = qualified["max_context"]
-        fixed = qualified.get("fixed_flags")
-        if not isinstance(fixed, list) or not all(isinstance(flag, str) for flag in fixed):
-            raise ValueError("missing Trial fixed flags")
-        flags = shlex.split(" ".join(fixed))
-        options = [arg.split("=", 1)[0].replace("_", "-") for arg in flags]
-        if (type(context) is not int or context != memory["context_tokens"]
-                or "--max-model-len" in options or "--gpu-memory-utilization" in options
-                or options.count("--max-num-seqs") != 1
-                or f"--max-num-seqs {memory['max_sequences']}" not in fixed):
-            raise ValueError("unbound Trial resource policy")
+    qualified = spec["qualified"]
+    context = qualified["max_context"]
+    fixed = qualified.get("fixed_flags")
+    if not isinstance(fixed, list) or not all(isinstance(flag, str) for flag in fixed):
+        raise ValueError("missing Trial fixed flags")
+    flags = shlex.split(" ".join(fixed))
+    options = [arg.split("=", 1)[0].replace("_", "-") for arg in flags]
+    if (type(context) is not int or context != memory["context_tokens"]
+            or "--max-model-len" in options or "--gpu-memory-utilization" in options
+            or options.count("--max-num-seqs") != 1
+            or f"--max-num-seqs {memory['max_sequences']}" not in fixed):
+        raise ValueError("unbound Trial resource policy")
     return policy
 
 
-def _plan(policy, *, total_mib, available_mib, explicit_gmu_millis, model_id=None):
-    _validate_policy(policy, zero_grace=model_id is None or model_id.casefold() in _PROTECTED_MODELS)
+def _caps(budget_mib, slack_gib):
+    """Reconstruct equal limits independently of permission to start."""
+    if type(slack_gib) is not int or not 0 < slack_gib <= 65536:
+        raise ValueError("invalid Trial cap slack")
+    cap = (budget_mib // 1024 + slack_gib) << 30
+    return dict(memory_bytes=cap, memory_swap_bytes=cap)
+
+
+def _plan(policy, *, total_mib, available_mib, explicit_gmu_millis):
+    _validate_policy(policy)
     memory = policy["memory"]
-    if memory is None:
-        raise ValueError("missing Trial memory policy")
     minimum = memory["min_kv_mib"]
     target = 1024 * memory["auto_kv_target_gib"]
     watchdog = memory["watchdog"]
@@ -89,11 +84,12 @@ def _plan(policy, *, total_mib, available_mib, explicit_gmu_millis, model_id=Non
     budget = total_mib * gmu // 1000
     if budget - fixed < minimum:
         raise ValueError("insufficient KV budget")
-    cap = budget // 1024 + memory["cgroup_slack_gib"]
+    limits = _caps(budget, memory["cgroup_slack_gib"])
+    cap = limits["memory_bytes"] >> 30
     if cap > total_mib // 1024 - memory["cgroup_host_reserve_gib"]:
         raise ValueError("cgroup cap exceeds host ceiling")
     if available_mib < 1024 * (cap + memory["admission_extra_gib"]):
         raise ValueError("insufficient available memory")
     return dict(gmu_millis=gmu, estimated_kv_mib=budget - fixed,
                 explicit_reserve_warning=explicit_gmu_millis is not None and budget > ceiling,
-                memory_bytes=cap << 30, memory_swap_bytes=cap << 30, watchdog=dict(watchdog))
+                watchdog=dict(watchdog), **limits)

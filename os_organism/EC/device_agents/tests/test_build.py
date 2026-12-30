@@ -995,6 +995,14 @@ def test_installed_refuses_binding_drift(installed):
 
 
 
+def _trial_memory(context):
+    watchdog = dict(poll_seconds=1, grace_seconds=0, consecutive_samples=5, available_floor_gib=6,
+                    free_floor_gib=2, free_available_ceiling_gib=10)
+    return dict(auto_reserve_gib=26, auto_kv_target_gib=20, fixed_estimate_mib=70*1024,
+                min_kv_mib=4*1024, cgroup_slack_gib=5, cgroup_host_reserve_gib=16,
+                admission_extra_gib=4, context_tokens=context, max_sequences=1, watchdog=watchdog)
+
+
 @pytest.fixture
 def trial(tmp_path, local_assets):
     root = tmp_path / "slot"
@@ -1011,9 +1019,10 @@ def trial(tmp_path, local_assets):
                      "composition": {"version": 1, "assets": [asset],
                                      "invocation": {"mode": "image_entrypoint", "serve_locator": "/model",
                                                     "revision_flag": "omit"},
-                                     "resource_policy": {"version": 1, "memory": None}}},
+                                     "resource_policy": {"version": 1, "memory": _trial_memory(512)}}},
         "defaults": {"kv_cache_budget": 0.7}, "overridables": ["kv_cache_budget"],
         "qualified": {"max_context": 512, "container_name": "vllm_one", "dtype": "auto",
+                      "fixed_flags": ["--max-num-seqs 1"],
                       "quantization": None, "parser": "none", "kv_cache_dtype": "auto"},
         "exec_template": {"script_name": "vllm_one_start.sh",
                           "argv": ["{kv_cache_budget}", "{max_context}", "{kv_cache_dtype}"]},
@@ -2325,6 +2334,7 @@ def inspect(cmd, **kwargs):
         return subprocess.CompletedProcess(cmd, 0, text.encode(), b"")
     return survey(cmd, **kwargs)
 container_inspector._survey_run = inspect
+container_inspector._trial_memory_facts = lambda: dict(total_mib=120*1024, available_mib=100*1024)
 
 def precheck(state, refused=False, **extra):
     source = Path(candidates["A"]["launch"]["assets"]["inputs"]["model"]["source"])
@@ -2337,8 +2347,12 @@ def precheck(state, refused=False, **extra):
     watching = True
     sys.addaudithook(lambda event, args: watching and audit(event, args))
     try:
-        assert resolver._precheck_trial(profile=state["display_name"], revision=state["revision"],
-                                        session=state["session"], bundle=state["bundle"], **extra) is None
+        plan = resolver._precheck_trial(profile=state["display_name"], revision=state["revision"],
+                                        session=state["session"], bundle=state["bundle"], **extra)
+        if state["bundle"] == plain["bundle"]:
+            assert plan is None
+        else:
+            assert plan["memory_bytes"] == plan["memory_swap_bytes"] == 89 << 30
     except (PermissionError, ValueError, TypeError):
         if not refused:
             raise
@@ -2436,6 +2450,23 @@ with patch.object(inv, "_installed_profiles", wraps=inv._installed_profiles) as 
     profiles.return_value = (*installed[:3], encode(dict(client_id="foreign")))
     precheck(plain, True)
 empty = drive(plain)
+os.environ["TIKTOKEN_RS_CACHE_DIR"] = "/cache"
+runner = resolver._trial_runner
+for fault in ("absent", "null", "partial", "grace"):
+    legacy = drive(empty, fault)
+    with patch.object(container_inspector, "named_container", return_value=None), \
+         patch.object(runner, "dispatch") as launch:
+        historical = resolver.describe_trial()
+        assert historical["start"]["candidate_bundle_id"] == legacy["bundle"]
+        precheck(legacy, True)
+        try:
+            resolver.start_trial(resolver.TrialStart(**historical["start"]))
+        except resolver.HeavyConflict:
+            pass
+        else:
+            raise AssertionError("historical read authorized a restart")
+        launch.assert_not_called()
+    empty = drive(legacy)
 refuse(empty, "A", "target", ValueError)
 refuse(empty, "A", "release")
 refuse(empty, "A", "expired")
@@ -2461,6 +2492,29 @@ with patch.object(inv, "_observe_device", change_variable):
     precheck(first, True)
 assert os.environ[variable] == "/changed"
 precheck(first)
+identity = "9"*64
+with patch.object(container_inspector, "named_container", side_effect=[None, None, None, identity]), \
+     patch.object(container_inspector, "verify_owned"), patch.object(runner, "subprocess") as process, \
+     patch.object(runner, "_guarded", return_value=identity) as guard, patch.object(runner, "verify_limits") as verify, \
+     patch.object(runner, "dispatch", wraps=runner.dispatch) as launch:
+    start = resolver.TrialStart(**resolver.describe_trial()["start"])
+    assert resolver.start_trial(start).instance_id == identity
+    slot, material, limits, check = launch.call_args.args
+    guard.assert_called_once()
+    verify.assert_called_once_with(identity, limits)
+    assert limits["watchdog"]["grace_seconds"] == 0
+    guard.reset_mock()
+    for bad in (None, {}, dict(limits, watchdog={}), dict(limits, memory_swap_bytes=0),
+                {k:v for k,v in limits.items() if k != "memory_bytes"}):
+        try:
+            runner.dispatch(slot, material, bad, MagicMock())
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("incomplete limits reached dispatch")
+    guard.assert_not_called()
+    process.run.assert_not_called()
+    process.Popen.assert_not_called()
 precheck(first, True, argv=[])
 precheck(first, True, overrides={})
 precheck(dict(first, revision="0"*64), True)
@@ -2539,7 +2593,7 @@ def installed_trial(productive_install, trial, local_assets):
     spec = yaml.safe_load(files["one.yaml"])
     spec["profile"]["model"] = "fixture"
     spec["profile"].update(port=8199, runtime_version="1.2.3")
-    spec["qualified"]["fixed_flags"] = ["/model", "--host 0.0.0.0", "--port 8199"]
+    spec["qualified"]["fixed_flags"] = ["/model", "--host 0.0.0.0", "--port 8199", "--max-num-seqs 1"]
     image = spec["profile"]["image"]
     model = local_assets["inputs"]["model"]
     host = "/" + model.source.as_posix().replace(":", "").lstrip("/")
@@ -2589,6 +2643,31 @@ def test_installed_trial_exchange(installed_trial):
     agent, active, target, release, candidates = installed_trial
     profiles = profile_inventory._PROFILES
     productive = (profiles / "current").resolve()
+    # Recreate a pre-D10 envelope with matching hashes, without relaxing the current builder.
+    for fault in ("absent", "null", "partial", "grace"):
+        legacy = candidates[fault] = json.loads(json.dumps(candidates["A"]))
+        package = json.loads(legacy["raw"])
+        files = package["files"]
+        spec = yaml.safe_load(files["one.yaml"])
+        composition = spec["metadata"]["composition"]
+        if fault == "absent":
+            del composition["resource_policy"]
+        elif fault == "null":
+            composition["resource_policy"]["memory"] = None
+        elif fault == "partial":
+            del composition["resource_policy"]["memory"]["watchdog"]["poll_seconds"]
+        else:
+            composition["resource_policy"]["memory"]["watchdog"]["grace_seconds"] = 1
+        files["one.yaml"] = yaml.safe_dump(spec)
+        launch = legacy["launch"]
+        package["floor"] = "1.0.31"
+        package["expected_launch"] = launch["expected_launch"] = build.content_id(
+            (key, value.encode()) for key, value in files.items())
+        assets = launch["assets"]
+        settings = build._settings(tuple(assets["upstream"]), launch["image"], files["one.yaml"].encode(),
+                                   composition, assets["container"])
+        assets["qualified_launch"] = build.content_id([("launch", settings)])
+        legacy["raw"] = json.dumps(package, sort_keys=True, separators=(",", ":"))
     result = subprocess.run(
         [sys.executable, "-B", "-c", _TRIAL_RECEIVER], cwd=active, text=True,
         input=json.dumps([target, release, candidates]), timeout=90, capture_output=True,
@@ -2600,11 +2679,8 @@ def test_installed_trial_exchange(installed_trial):
 def test_trial_resource_thresholds():
     from os_organism.EC.device_agents.app.core._trial_memory import _plan
 
-    watchdog = dict(poll_seconds=1, grace_seconds=0, consecutive_samples=5, available_floor_gib=6,
-                    free_floor_gib=2, free_available_ceiling_gib=10)
-    memory = dict(auto_reserve_gib=26, auto_kv_target_gib=20, fixed_estimate_mib=70*1024,
-                  min_kv_mib=4*1024, cgroup_slack_gib=5, cgroup_host_reserve_gib=16,
-                  admission_extra_gib=4, context_tokens=262144, max_sequences=1, watchdog=watchdog)
+    memory = _trial_memory(262144)
+    watchdog = memory["watchdog"]
 
     def plan(gmu, available=100*1024, **changes):
         return _plan(dict(version=1, memory=dict(memory, **changes)), total_mib=100*1024,

@@ -934,7 +934,7 @@ def test_composed_memory_distinguishes_explicit_warning_from_admission_refusal()
 
 @pytest.mark.parametrize("artifact", [
     "primitive-ai/Qwen3.8-Flash-Next-mixed-NVFP4-FP8", "Mia-AiLab/Qwen3.8-Flash-Next-NVFP4",
-    "nvidia/Qwen3.8-Flash-Next-FP4-Local", "nvidia/Qwen3.8-27B-NVFP4",
+    "nvidia/Qwen3.8-Flash-Next-FP4-Local", "nvidia/Qwen3.8-27B-NVFP4", "fixture",
 ])
 def test_protected_composition_requires_bound_memory_even_on_another_image(artifact):
     from copy import deepcopy
@@ -943,6 +943,7 @@ def test_protected_composition_requires_bound_memory_even_on_another_image(artif
     from os_organism.EC.registry.launch_schema import (
         CliFlagsShapeError,
         composition_for_row,
+        parse_cli_flags,
     )
 
     item, sources = _composed_case(True)
@@ -969,6 +970,7 @@ def test_protected_composition_requires_bound_memory_even_on_another_image(artif
             memory["watchdog"]["grace_seconds"] = 1
         spec["metadata"] = dict(composition=composition)
         row["cli_flags"] = json.dumps(candidate)
+        assert parse_cli_flags(row["cli_flags"]) == candidate
         if fault == "none":
             assert composition_for_row(row)["resource_policy"] == _bound_policy(spec)
         else:

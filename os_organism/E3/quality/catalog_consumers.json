@@ -4580,6 +4580,7 @@
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/core/resolver.py",
     "os_organism/EC/device_agents/app/main.py",
+    "os_organism/EC/device_agents/app/platform/linux/_trial_runner.py",
     "os_organism/EC/device_agents/app/platform/linux/container_inspector.py",
     "os_organism/EC/device_agents/app/platform/linux/host_facts.py",
     "os_organism/EC/device_agents/deploy/_development.py",
@@ -4644,6 +4645,7 @@
   "os_organism/EC/device_agents/app/core/_trial_memory.py": {
    "production": [
     "os_organism/EC/device_agents/app/core/resolver.py",
+    "os_organism/EC/device_agents/app/platform/linux/_trial_runner.py",
     "os_organism/EC/device_agents/deploy/build.py"
    ],
    "providers": [],
