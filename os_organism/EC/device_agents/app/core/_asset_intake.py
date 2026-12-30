@@ -12,10 +12,13 @@ from pathlib import Path
 
 import yaml
 
+from ._weight_evidence import Coverage
 from .installed_assets import (
     InstalledEvidence,
     InstalledLaunch,
     VerifiedMount,
+    _bind_path,
+    _cache_mount,
     _installed_root,
     _installed_target,
     _local_path,
@@ -37,6 +40,12 @@ def _asset_path(path: str) -> list[str]:
 
 def canonical_asset_manifest(value: dict) -> tuple[str, str]:
     """Return digest and canonical JSON for expected inputs only, excluding self identity."""
+    _validate_manifest(value)
+    content = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(content.encode()).hexdigest(), content
+
+
+def _validate_manifest(value, *, gaps=()):
     def closed(obj, *keys):
         if not isinstance(obj, dict) or obj.keys() != set(keys):
             raise ValueError(f"expected exactly {keys}")
@@ -83,10 +92,10 @@ def canonical_asset_manifest(value: dict) -> tuple[str, str]:
         files.add(path)
         if type(member["length"]) is not int or member["length"] < 0:
             raise ValueError("invalid member length")
+        if path in gaps and member["sha256"] is None:
+            continue
         if not isinstance(member["sha256"], str) or not digest.fullmatch(member["sha256"]):
             raise ValueError("invalid member digest")
-    content = json.dumps(value, sort_keys=True, separators=(",", ":"))
-    return "sha256:" + hashlib.sha256(content.encode()).hexdigest(), content
 
 
 def _frame(hasher, path: str, payload: bytes) -> None:
@@ -142,7 +151,7 @@ def _anchor(path, directory=True):
     return chain
 
 
-def _stream(path, member, stamp, output=None, *, installed=False):
+def _stream(path, member, stamp, output=None, *, installed=False, baseline=False):
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     flags |= getattr(os, "O_NONBLOCK", 0)
     digest = hashlib.sha256()
@@ -159,8 +168,10 @@ def _stream(path, member, stamp, output=None, *, installed=False):
             if output is not None:
                 output.write(chunk)
             digest.update(chunk)
-    if length != member["length"] or "sha256:" + digest.hexdigest() != member["sha256"]:
+    actual = "sha256:" + digest.hexdigest()
+    if length != member["length"] or (not baseline and actual != member["sha256"]):
         raise ValueError(f"asset bytes mismatch {path}")
+    return actual
 
 
 def _snapshot_prefix(upstream):
@@ -261,12 +272,155 @@ def _expected(item, local, upstream, serving):
     return VerifiedMount(key, kind, digest, canonical.encode(), local.source), local.directory, members
 
 
+@dataclass(frozen=True)
+class InventoryMember:
+    """Independent operator input, never populated by a package or Trial order."""
+
+    path: str
+    length: int
+    target: Path
+    data_only_weight: bool
+    sha256: str | None
+
+
+def _weight_key(key, kind, upstream, sources, recipe, source, roots, name):
+    return hashlib.sha256(_encoded([
+        key, kind, upstream, sources, recipe, str(source), list(map(str, roots)), name,
+    ])).hexdigest()
+
+
+def _stamp(path, target, info):
+    return [str(path), str(target), *_identity(info), info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+
+
+def _provision(index, prior_weights, *, origin, upstream, sources, recipe, mount_key, kind, source, roots,
+               container, inventory, review, verify=False):
+    """Provision one independently inventoried directory before sealing its v1 manifest."""
+    if (type(origin) is not str or not origin.strip() or type(verify) is not bool
+            or kind not in ("model_view", "cache", "ple", "mtp")
+            or not isinstance(upstream, tuple) or upstream not in sources.items()
+            or (recipe is not None and (not isinstance(recipe, bytes) or not recipe))
+            or not roots or container["mounts"].keys() != {mount_key}):
+        raise ValueError("invalid weight inventory binding")
+    roots, inventory = tuple(roots), tuple(inventory)
+    sources = dict(sources)
+    container = json.loads(_encoded(container))
+    if any(not isinstance(m, InventoryMember) or type(m.data_only_weight) is not bool for m in inventory):
+        raise ValueError("expected administrative inventory")
+    value = dict(version=1, mount_key=mount_key, kind=kind, sources=dict(sources),
+                 recipe_sha256="sha256:" + hashlib.sha256(recipe).hexdigest() if recipe else None,
+                 members=[dict(path=m.path, length=m.length, sha256=m.sha256) for m in inventory])
+    weights = {m.path for m in inventory if m.data_only_weight}
+    _validate_manifest(value, gaps=weights)
+    if not weights:
+        raise ValueError("no approved weights")
+    mount = VerifiedMount(mount_key, kind, "", b"", source)
+    parts = container["mounts"][mount_key].split(":")
+    if len(parts) != 3 or parts[-1] != "ro" or not _bind_path(parts[1]):
+        raise ValueError("expected read-only weight mount")
+    if kind == "cache":
+        _cache_mount(container, {parts[1]: mount_key}, {mount_key: kind}, ())
+    members = {m["path"]: m for m in value["members"]}
+    if kind == "cache" and not all(n.startswith(_snapshot_prefix(upstream) + "/") for n in members):
+        raise ValueError("expected members of the pinned HF snapshot")
+
+    def observe():
+        for root in roots:
+            _anchor(root)
+            if root.is_relative_to(index.slot.root) or index.slot.root.is_relative_to(root):
+                raise ValueError("inventory overlaps private slot")
+        _installed_root(mount, True, roots, container)
+        _model_inventory(mount, members, upstream)
+        stamps = {}
+        for entry in inventory:
+            path = source / entry.path
+            target, info = _model_target(mount, path, roots, container)
+            if target.parts != entry.target.parts or info.st_size != entry.length:
+                raise ValueError("weight inventory target or length mismatch")
+            stamps[entry.path] = _stamp(path, target, info)
+        return stamps
+
+    before = observe()
+    known = {}
+    for row in prior_weights.values():
+        stamp = row["stamp"]
+        known[tuple(stamp[2:4])] = row["digest"]
+    reads, missing, pending = [], [], {}
+    for name, member in members.items():
+        token = _weight_key(mount_key, kind, upstream, sources, value["recipe_sha256"], source, roots, name)
+        prior = prior_weights.get(token)
+        if prior:
+            if (name not in weights or prior["origin"] != origin or prior["stamp"] != before[name]
+                    or member["sha256"] not in (None, prior["digest"])):
+                raise ValueError("conflicting Device weight evidence")
+        node = tuple(before[name][2:4])
+        if member["sha256"] is not None and known.setdefault(node, member["sha256"]) != member["sha256"]:
+            raise ValueError("conflicting weight alias digest")
+        if name not in weights:
+            continue
+        independent = member["sha256"] is not None
+        if prior:
+            member["sha256"] = prior["digest"]
+            independent |= prior["state"] != "baseline"
+        if member["sha256"] is None:
+            missing.append(name)
+        if verify or member["sha256"] is None:
+            reads.append(name)
+        if verify:
+            state = "verified" if independent else "baseline"
+        elif prior:
+            state = prior["state"]
+        else:
+            state = "source" if independent else "baseline"
+        pending[token] = (name, state)
+
+    # Hardlinked members still have separate provenance and expectations.
+    # One observed stream suffices for the same actual regular file.
+    distinct = {}
+    for name in reads:
+        distinct.setdefault(tuple(before[name][2:4]), name)
+    report = dict(missing=tuple(missing), reads=tuple(str(source / n) for n in distinct.values()),
+                  bytes=sum(members[n]["length"] for n in distinct.values()))
+    if review(report) is not True:
+        raise PermissionError("weight provisioning declined")
+    index.check()
+    if observe() != before:
+        raise ValueError("changed weight inventory")
+    for name in reads:
+        _, target, dev, ino, length, mtime, _ = before[name]
+        member = members[name]
+        first = distinct[dev, ino]
+        if first == name:
+            member["sha256"] = _stream(Path(target), member, ((dev, ino), length, mtime),
+                                       installed=True, baseline=member["sha256"] is None)
+        else:
+            member["sha256"] = members[first]["sha256"]
+        if known.setdefault((dev, ino), member["sha256"]) != member["sha256"]:
+            raise ValueError("conflicting weight alias digest")
+    if observe() != before:
+        raise ValueError("changed weight inventory")
+    for token, (name, state) in pending.items():
+        index.weights[token] = dict(origin=origin, state=state, digest=members[name]["sha256"], stamp=before[name])
+    return canonical_asset_manifest(value)
+
+
 def intake_installed_assets(composition, inputs, *, container, upstream, image, configuration,
-                            approved_roots, trusted=None):
+                            approved_roots, trusted=None, slot=None):
     """Explicit local reuse. Pins, recipe and manifest expectations must be
     independently approved. Pass only still-valid trusted coverage, omitting
-    affected members on declared change. No publication or fallback.
+    affected members on declared change. Alternatively consult the Device
+    isolated slot under exclusion. This grants no launch approval or publication.
     """
+    if slot is not None:
+        if trusted is not None:
+            raise ValueError("ambiguous coverage authority")
+        with slot._exclusive() as check:
+            slot._require_free(check)
+            if os.path.lexists(slot.root / ".writer"):
+                raise ValueError("unresolved Trial transition")
+            index = Coverage(slot, slot._installed_index(), check)
+            return _intake(composition, inputs, container, upstream, image, configuration,
+                           approved_roots, None, index)
     return _intake(composition, inputs, container, upstream, image, configuration, approved_roots, trusted, None)
 
 
@@ -278,6 +432,7 @@ def _intake(composition, inputs, container, upstream, image, configuration, appr
     expected = [_expected(item, inputs[item["mount_key"]], upstream, serving)
                 for item in composition["assets"]]
     result = []
+    reused = []
     for mount, directory, members in expected:
         key = mount.mount_key
         roots = tuple(approved_roots[key])
@@ -298,8 +453,16 @@ def _intake(composition, inputs, container, upstream, image, configuration, appr
             ])).hexdigest()
             saved = index.setdefault(component, {})
             covered = saved.keys()
+        recipe = json.loads(mount.manifest)["recipe_sha256"]
         for name, member in members.items():
             path = mount.path / name if directory else mount.path
+            weight = None
+            if isinstance(index, Coverage) and index.weights:
+                token = _weight_key(key, mount.kind, upstream, inputs[key].sources, recipe, mount.path, roots, name)
+                weight = index.weights.get(token)
+            if weight and (key == serving or mount.kind in ("ple", "mtp")):
+                reused.append((mount, roots, path, member, weight))
+                continue
             if key == serving:
                 target, info = _model_target(mount, path, roots, container)
                 if info.st_size != member["length"]:
@@ -320,7 +483,18 @@ def _intake(composition, inputs, container, upstream, image, configuration, appr
                 raise ValueError("changed installed member")
             if index is not None:
                 saved[name] = [str(path), str(target), *_identity(info)]
-        result.append(InstalledEvidence(mount, directory, roots, frozenset(members)))
+        # Return only local content coverage to callers of the legacy in-memory API.
+        local = frozenset(members if index is None else saved)
+        result.append(InstalledEvidence(mount, directory, roots, local))
+    # Recheck after potentially slow content reads, before publishing approval.
+    for mount, roots, path, member, weight in reused:
+        try:
+            target, info = _model_target(mount, path, roots, container)
+            if weight["digest"] != member["sha256"] or weight["stamp"] != _stamp(path, target, info):
+                raise ValueError("conflicting installed weight evidence")
+        except (OSError, ValueError):
+            index.withdraw((path,))
+            raise
     return InstalledLaunch(tuple(result), settings, content_id([("launch", settings)]))
 
 
@@ -344,32 +518,13 @@ def _save_installed(slot, index, approval, check):
         if stage.read_bytes() != raw:
             raise ValueError("installed staging changed")
         check()
+        if isinstance(index, Coverage):
+            index.publish(stage)
+            check()
         os.replace(stage, slot.root / ".installed")
         return raw
     finally:
         stage.unlink(missing_ok=True)
-
-
-def _withdraw(index, changed):
-    # Keep both names and the identity observed at verification. A replaced
-    # symlink or hardlink can no longer tell us its previous destination.
-    paths, identities = set(), set()
-    for path in changed:
-        _local_path(path)
-        paths.update((path, path.resolve()))
-        try:
-            identities.add(_identity(path.stat()))
-        except FileNotFoundError:
-            pass
-    for saved in index.values():
-        for source, target, dev, ino in saved.values():
-            if any(parent in paths for name in (source, target)
-                   for parent in (Path(name), *Path(name).parents)):
-                identities.add((dev, ino))
-    for saved in index.values():
-        for name, (_, _, dev, ino) in list(saved.items()):
-            if (dev, ino) in identities:
-                del saved[name]
 
 
 def approve_trial_assets(slot, assignment, *, argv, upstream, image, configuration, composition,
@@ -382,13 +537,7 @@ def approve_trial_assets(slot, assignment, *, argv, upstream, image, configurati
         slot._require_free(check)
         if (slot.root / ".writer").exists():
             raise ValueError("unresolved Trial transition")
-        index = slot._installed_index()
-        if changed:
-            # A bad declaration or process loss while resolving aliases must
-            # cost reuse, never leave the prior snapshot selectable.
-            check()
-            (slot.root / ".installed").unlink(missing_ok=True)
-            _withdraw(index, changed)
+        index = Coverage(slot, slot._installed_index(), check, changed)
         _save_installed(slot, index, None, check)
         current, data = slot._snapshot()
         installed, approval = _verify_assets(
@@ -424,7 +573,7 @@ def _verify_assets(slot, current, data, assignment, index, *, argv, upstream, im
         if data["files"][name].encode() != mount.manifest:
             raise ValueError("wrong Trial manifest")
         bindings.append([mount.mount_key, mount.kind, mount.manifest_sha256, str(mount.path),
-                         entry.directory, list(map(str, entry.roots)), len(entry.covered)])
+                         entry.directory, list(map(str, entry.roots)), len(json.loads(mount.manifest)["members"])])
     approval = dict(assignment=asdict(current), upstream=upstream, container=container,
                     argv=argv, launch_id=installed.launch_id, bindings=bindings)
     return installed, approval

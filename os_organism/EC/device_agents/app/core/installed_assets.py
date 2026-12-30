@@ -70,6 +70,10 @@ def _serving_mount(composition, container, inputs):
             raise ValueError("model view must match serve locator")
         return views[0]
 
+    return _cache_mount(container, targets, kinds, views)
+
+
+def _cache_mount(container, targets, kinds, views):
     # The upstream launch must explicitly select its cache. Never infer a
     # default from an image or accept a competing/inherited cache redirect.
     env = container.get("env", {})

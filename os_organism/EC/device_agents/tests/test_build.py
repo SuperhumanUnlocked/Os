@@ -886,6 +886,127 @@ def installed(local_assets):
     )
 
 
+def test_mixed_weight_provisioning(trial, installed, monkeypatch):
+    from os_organism.EC.device_agents.app.core import _asset_intake as intake
+    from os_organism.EC.device_agents.app.core._weight_evidence import Coverage
+
+    slot, _, _ = trial
+    inputs, launch = installed
+    model = inputs["inputs"]["model"]
+    source = model.source
+    part = source / "weights/part"
+    other = source / "second/part"
+    other.parent.mkdir()
+    other.write_bytes(b"12345")
+    config = source / "table.json"
+    config.write_bytes(b"{}")
+    alias = source.parent / "alias"
+    alias.hardlink_to(part)
+    members = [
+        intake.InventoryMember("second/part", 5, other, True, None),
+        intake.InventoryMember("table.json", 2, config, False, _digest(b"{}")),
+        intake.InventoryMember("weights/part", 3, part, True, _digest(b"abc")),
+    ]
+    mount = launch["container"]["mounts"]["model"]
+    options = dict(origin="download", upstream=launch["upstream"], sources=model.sources, recipe=None,
+                   mount_key="model", kind="model_view", source=source, roots=(source,),
+                   container={"mounts": {"model": mount}}, inventory=members)
+
+    def load(changed=()):
+        return Coverage(slot, slot._installed_index(), slot._check_layout, changed)
+
+    def save(index):
+        intake._save_installed(slot, index, None, slot._check_layout)
+
+    def provision(**changes):
+        index = load()
+        result = intake._provision(index, index.weights.copy(), **dict(options, **changes))
+        save(index)
+        return result
+
+    with _payload_io(monkeypatch) as counts:
+        def review(plan):
+            assert counts["model"][0] == 0
+            assert plan == dict(missing=("second/part",), reads=(str(other),), bytes=5)
+            return True
+
+        with pytest.raises(PermissionError):
+            provision(review=lambda plan: False)
+        digest, sealed = provision(review=review)
+        assert counts["model"] == [5, 0]
+    inputs["inputs"]["model"] = replace(model, manifest=sealed.encode())
+    launch["composition"]["assets"][0]["manifest_sha256"] = digest
+
+    def approve():
+        index = load()
+        approved = intake._intake(**inputs, **launch, trusted=None, index=index)
+        save(index)
+        return approved
+
+    with _payload_io(monkeypatch) as counts:
+        original = approve()
+        assert original.evidence[0].covered == {"table.json"}
+        assert counts == {"model": [0, 0], "patch": [9, 0], "packed": [1048581, 0]}
+    assert {r["state"] for r in load().weights.values()} == {"source", "baseline"}
+    legacy = slot._installed_index()
+    assert {key for group in legacy.values() for key in group} == {
+        "worker.py", "table.packed_u8", "table.json"}
+    launch["configuration"] = b"other runtime"
+    monkeypatch.setattr(profile_inventory, "_observe_device", _free)
+    with _payload_io(monkeypatch) as counts:
+        assert build.intake_installed_assets(**inputs, **launch, slot=slot).launch_id != original.launch_id
+        assert provision(review=lambda plan: plan["bytes"] == 0) == (digest, sealed)
+        assert counts == dict.fromkeys(counts, [0, 0])
+
+    with pytest.raises(ValueError, match="conflicting"):
+        provision(review=lambda _: True, origin="other")
+    with pytest.raises(ValueError, match="conflicting"):
+        provision(review=lambda _: True, inventory=[*members[:2], replace(members[2], sha256=_digest(b"bad"))])
+    with pytest.raises(ValueError, match="digest"):
+        provision(review=lambda _: True, inventory=[members[0], replace(members[1], sha256=None), members[2]])
+    with pytest.raises(ValueError, match="target"):
+        provision(review=lambda _: True, inventory=[replace(members[0], target=part), *members[1:]])
+    with _payload_io(monkeypatch) as counts:
+        assert provision(review=lambda plan: plan["bytes"] == 8, verify=True) == (digest, sealed)
+        assert counts["model"] == [8, 0]
+    assert {r["state"] for r in load().weights.values()} == {"verified", "baseline"}
+
+    # Old and replacement identities must both be withdrawn across formats.
+    old = load()
+    old["a"*64] = {"link": [str(alias), str(alias), part.stat().st_dev, part.stat().st_ino]}
+    save(old)
+    alias.unlink()
+    alias.hardlink_to(other)
+    reduced = load((alias,))
+    assert not reduced.weights and not reduced["a"*64]
+    save(reduced)
+    assert not load().weights
+    provision(review=lambda _: True)
+    publish = os.replace
+
+    def interrupt(stage, dest):
+        if dest == slot.root / ".installed":
+            raise InterruptedError
+        publish(stage, dest)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", interrupt)
+        with pytest.raises(InterruptedError):
+            save(load((part,)))
+    assert not load().weights and not slot._installed_index()
+    # A legacy writer cannot silently reattach the orphaned evidence.
+    intake._save_installed(slot, {}, None, slot._check_layout)
+    assert not load().weights
+    with pytest.raises(ValueError, match="changed"):
+        provision(review=lambda _: bool(other.write_bytes(b"54321")))
+    assert not load().weights
+    other.write_bytes(b"12345")
+    provision(review=lambda _: True)
+    approve()
+    ambiguous = load((source.parent / "missing-alias",))
+    assert not ambiguous and not ambiguous.weights
+
+
 def test_installed_io_and_start(installed, monkeypatch):
     intake, launch = installed
     inputs = intake["inputs"]
@@ -941,7 +1062,7 @@ def test_installed_io_and_start(installed, monkeypatch):
 
 
 @pytest.mark.parametrize("view", [False, True])
-def test_installed_cache_links(installed, tmp_path, view, monkeypatch):
+def test_installed_cache_links(installed, tmp_path, view, monkeypatch, trial):
     intake, launch = installed
     model = intake["inputs"]["model"]
     value = json.loads(model.manifest)
@@ -985,6 +1106,23 @@ def test_installed_cache_links(installed, tmp_path, view, monkeypatch):
         intake["inputs"]["model"] = replace(model, manifest=raw.encode())
         launch["composition"]["assets"][0]["manifest_sha256"] = digest
     link(os.path.relpath(blob, member.parent))
+    if not view:
+        from os_organism.EC.device_agents.app.core import _asset_intake as device
+        from os_organism.EC.device_agents.app.core._weight_evidence import Coverage
+
+        slot = trial[0]
+        index = Coverage(slot, {}, slot._check_layout)
+        cache = dict(mounts={"model": launch["container"]["mounts"]["model"]}, env={"HF_HOME": "/model"})
+        with _payload_io(monkeypatch) as counts:
+            assert device._provision(
+                index, {}, origin="manufacturer", upstream=launch["upstream"], sources=model.sources,
+                recipe=None, mount_key="model", kind="cache", source=root, roots=(root,), container=cache,
+                inventory=[device.InventoryMember(member.relative_to(root).as_posix(), 3, blob, True, _digest(b"abc"))],
+                review=lambda plan: plan["bytes"] == 0) == (digest, raw)
+            device._save_installed(slot, index, None, slot._check_layout)
+            monkeypatch.setattr(profile_inventory, "_observe_device", _free)
+            build.intake_installed_assets(**intake, **launch, slot=slot)
+            assert counts["model"] == [0, 0]
     approved = build.intake_installed_assets(**intake, **launch)
     assert approved.evidence[0].mount.path == root
     intake["trusted"] = {"model": approved.evidence[0]}
@@ -2688,6 +2826,42 @@ assert last["session"] != again["session"]
 cleared = drive(last)
 assert cleared["state"] == "EMPTY" and cleared["session"] is None
 assert inv._trial_deployment(inv.TrialSummary(**last), root) is None
+# An administrative baseline is reusable across assignments, but can
+# neither populate legacy coverage nor approve a changed launch.
+from app.core._asset_intake import InventoryMember
+from app.core._trial_deploy import provision_weights
+assets = candidates["A"]["launch"]["assets"]
+source = member.parents[1]
+opened = []
+def track(event, args):
+    if event == "open" and args[0] == str(member):
+        opened.append(args[0])
+sys.addaudithook(track)
+def review(plan):
+    assert not opened
+    assert plan == dict(missing=("weights/part",), reads=(str(member),), bytes=3)
+    return True
+digest, sealed = provision_weights(
+    encode(target), release, changed=[str(member)], origin="fixture download",
+    upstream=("fixture", "a"*40), sources={"fixture": "a"*40}, recipe=None,
+    mount_key="model", kind="model_view", source=source, roots=(source,),
+    container=assets["container"], inventory=[InventoryMember("weights/part", 3, member, True, None)],
+    review=review)
+assert sealed == assets["inputs"]["model"]["manifest"] and opened == [str(member)]
+opened.clear()
+assert inv._trial_deployment(inv.TrialSummary(**last), root) is None
+fresh = drive(cleared, "A")
+precheck(fresh)
+other = candidates["B"]["launch"]["assets"]
+with patch.dict(other, qualified_launch=assets["qualified_launch"]):
+    refuse(fresh, "B", "stale-qualification", ValueError)
+updated = drive(fresh, "B")
+assert updated["generation"] != fresh["generation"]
+precheck(fresh, True)
+precheck(updated)
+assert not opened
+assert not any(json.loads(inv._asset_record("local", root)[1]).values())
+cleared = drive(updated)
 assert not any(name.startswith("os_organism") for name in sys.modules)
 """
 
@@ -2821,6 +2995,32 @@ def test_installed_trial_exchange(installed_trial):
         input=json.dumps([target, release, candidates]), timeout=90, capture_output=True,
         env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
     assert result.returncode == 0, result.stderr
+    # No process-local coverage survives. The empty slot must retain
+    # the baseline without issuing any new generation approval.
+    restart = _TRIAL_SETUP + _TRIAL_SURVEY + r"""
+from app.core._asset_intake import InventoryMember
+from app.core._trial_deploy import provision_weights
+assets = candidates["A"]["launch"]["assets"]
+source = Path(assets["inputs"]["model"]["source"])
+part = source / "weights/part"
+def no_read(event, args):
+    if event == "open" and args[0] == str(part):
+        raise AssertionError("weight reread on restart")
+sys.addaudithook(no_read)
+_, sealed = provision_weights(
+    encode(target), release, origin="fixture download",
+    upstream=("fixture", "a"*40), sources={"fixture": "a"*40}, recipe=None,
+    mount_key="model", kind="model_view", source=source, roots=(source,),
+    container=assets["container"], inventory=[InventoryMember("weights/part", 3, part, True, None)],
+    review=lambda plan: plan == dict(missing=(), reads=(), bytes=0))
+assert sealed == assets["inputs"]["model"]["manifest"]
+assert inv._asset_record("local", root)[0]["approvals"] == {}
+"""
+    restarted = subprocess.run(
+        [sys.executable, "-B", "-c", restart], cwd=active, text=True,
+        input=json.dumps([target, release, candidates]), timeout=90, capture_output=True,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+    assert restarted.returncode == 0, restarted.stderr
     assert (agent / "current").resolve() == active and (profiles / "current").resolve() == productive
 
 

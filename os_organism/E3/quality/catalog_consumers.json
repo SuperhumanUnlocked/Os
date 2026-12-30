@@ -3152,6 +3152,7 @@
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/_asset_intake.py",
     "os_organism/EC/device_agents/app/core/_trial_deploy.py",
+    "os_organism/EC/device_agents/app/core/_weight_evidence.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
@@ -4388,6 +4389,7 @@
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/_asset_intake.py",
     "os_organism/EC/device_agents/app/core/_trial_deploy.py",
+    "os_organism/EC/device_agents/app/core/_weight_evidence.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
@@ -4471,6 +4473,7 @@
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/_asset_intake.py",
     "os_organism/EC/device_agents/app/core/_trial_deploy.py",
+    "os_organism/EC/device_agents/app/core/_weight_evidence.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
@@ -4583,6 +4586,7 @@
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/_asset_intake.py",
     "os_organism/EC/device_agents/app/core/_trial_deploy.py",
+    "os_organism/EC/device_agents/app/core/_weight_evidence.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/core/resolver.py",
@@ -4640,6 +4644,7 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_development_role.py"
    ]
   },
@@ -4671,6 +4676,17 @@
    ],
    "providers": [],
    "tests": [
+    "os_organism/EC/device_agents/tests/test_development_role.py"
+   ]
+  },
+  "os_organism/EC/device_agents/app/core/_weight_evidence.py": {
+   "production": [
+    "os_organism/EC/device_agents/app/core/_asset_intake.py",
+    "os_organism/EC/device_agents/app/core/_trial_deploy.py"
+   ],
+   "providers": [],
+   "tests": [
+    "os_organism/EC/device_agents/tests/test_build.py",
     "os_organism/EC/device_agents/tests/test_development_role.py"
    ]
   },
@@ -4712,6 +4728,7 @@
    "production": [
     "os_organism/EC/device_agents/app/core/_asset_intake.py",
     "os_organism/EC/device_agents/app/core/_trial_deploy.py",
+    "os_organism/EC/device_agents/app/core/_weight_evidence.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
     "os_organism/EC/device_agents/app/platform/linux/container_inspector.py",
     "os_organism/EC/device_agents/deploy/_trial_prepare.py",
@@ -4760,6 +4777,7 @@
     "os_organism/EC/device_agents/app/api/profiles.py",
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/_trial_deploy.py",
+    "os_organism/EC/device_agents/app/core/_weight_evidence.py",
     "os_organism/EC/device_agents/app/core/resolver.py",
     "os_organism/EC/device_agents/app/main.py",
     "os_organism/EC/device_agents/app/platform/linux/_trial_guard.py",
@@ -10579,6 +10597,7 @@
     "os_organism/EC/device_agents/app/api/runtime.py",
     "os_organism/EC/device_agents/app/core/_asset_intake.py",
     "os_organism/EC/device_agents/app/core/_trial_deploy.py",
+    "os_organism/EC/device_agents/app/core/_weight_evidence.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/classifier.py",
     "os_organism/EC/device_agents/app/core/profile_inventory.py",
@@ -12802,6 +12821,7 @@
     "os_organism/EC/device_agents/app/core/_asset_intake.py",
     "os_organism/EC/device_agents/app/core/_trial_memory.py",
     "os_organism/EC/device_agents/app/core/_trial_ple.py",
+    "os_organism/EC/device_agents/app/core/_weight_evidence.py",
     "os_organism/EC/device_agents/app/core/agent_info.py",
     "os_organism/EC/device_agents/app/core/capability_store.py",
     "os_organism/EC/device_agents/app/core/installed_assets.py",

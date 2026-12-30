@@ -12,7 +12,8 @@ import yaml
 
 from ..platform.linux import container_inspector as linux
 from . import profile_inventory as inventory
-from ._asset_intake import LocalAsset, _save_installed, _verify_assets, _withdraw
+from ._asset_intake import LocalAsset, _provision, _save_installed, _verify_assets
+from ._weight_evidence import Coverage
 from .installed_assets import _local_path
 from .resolver import Intent, _check_command
 
@@ -119,11 +120,9 @@ def _coverage(slot, target, previous, changed, check):
                 raise ValueError("invalid installed evidence")
             _local_path(Path(source))
             _local_path(Path(resolved))
+    index = Coverage(slot, index, check, tuple(map(Path, changed)))
     if changed:
-        check()
-        (slot.root / ".installed").unlink(missing_ok=True)
         approvals.clear()
-        _withdraw(index, map(Path, changed))
         _save_installed(slot, index, dict(target=target, approvals={}), check)
     return index, approvals
 
@@ -148,6 +147,23 @@ def _current(slot, target):
     if not prior or prior["target"] != target:
         raise PermissionError("missing or foreign deployed Trial binding")
     return previous
+
+
+def provision_weights(binding: bytes, release: str, *, changed=(), **inventory):
+    """Trusted Device operator only. No Trial order, candidate or execution approval."""
+    with _bound_slot(binding, release) as (slot, target, check):
+        slot._require_free(check)
+        previous = _current(slot, target)
+        index, approvals = _coverage(slot, target, previous, changed, check)
+        prior = index.weights.copy()
+        if inventory.get("verify") is True:
+            # Retain expectations only for comparison during this pass.
+            index.withdraw((inventory["source"],))
+            approvals.clear()
+            _save_installed(slot, index, dict(target=target, approvals={}), check)
+        result = _provision(index, prior, **inventory)
+        _save_installed(slot, index, dict(target=target, approvals=approvals), check)
+        return result
 
 
 def _readback(binding: bytes, release: str):
