@@ -227,6 +227,8 @@ def test_saved_trial_command(local, tmp_path, monkeypatch, shape):
         recipe = ("verified " + key).encode()
         directory = kind != "overlay"
         name = "weights/part" if directory else key + ".py"
+        if serving and kind == "cache":
+            name = f"hub/models--{model[0].replace('/', '--')}/snapshots/{model[1]}/{name}"
         source = "/approved/" + (key if directory else name)
         manifest = dict(version=1, mount_key=key, kind=kind, sources=sources,
                         recipe_sha256="sha256:" + hashlib.sha256(recipe).hexdigest(),
