@@ -41,7 +41,7 @@ from typing import List, Literal
 
 import yaml
 
-from ..platform.linux import _trial_runner, service_manager
+from ..platform.linux import _trial_guard, _trial_runner, service_manager
 from ..platform.linux import container_inspector as linux
 from ..platform.linux.container_inspector import DockerInspector
 from . import profile_inventory as inventory
@@ -577,6 +577,8 @@ def _admit(slot, check, verify):
     """All starts must retain exclusion and revalidate after the survey."""
     slot._require_free(check)
     verify()
+    if slot.root == inventory._AGENT / "config" / "heavy":
+        _trial_guard.require_recovery()
     check()
 
 
@@ -718,13 +720,15 @@ def describe_trial():
             if linux.verify_owned(**owned) == "running":
                 image, _ = linux.local_image(summary.image)
                 linux.verify_owned(**owned, launched=(image, summary.revision))
-                policy = spec["metadata"].get("composition", {}).get("resource_policy", {})
-                if policy.get("memory") is not None:
+                if "composition" in spec["metadata"]:
+                    # An old assignment still has physical state and exact stop.
+                    # Only a currently protected instance can be reattached.
+                    policy = _bound_policy(spec)
                     total = linux._trial_memory_facts()["total_mib"]
-                    # Historical grace can differ. Only verify the existing caps and guard here.
                     gmu = round(spec["defaults"]["kv_cache_budget"] * 1000)
                     limits = _caps(total * gmu // 1000, policy["memory"]["cgroup_slack_gib"])
-                    _trial_runner.verify_limits(identity, limits)
+                    limits["watchdog"] = policy["memory"]["watchdog"]
+                    _trial_runner.verify_limits(identity, limits, owned["trial"])
                 result["instance_id"] = identity
         check()
         return result

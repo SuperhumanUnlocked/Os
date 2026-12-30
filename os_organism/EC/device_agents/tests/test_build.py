@@ -1743,6 +1743,8 @@ def productive_install(tmp_path, monkeypatch):
                     "{{.Id}}": owner.get("id", ""),
                     "{{.Name}}": "/" + owner.get("name", ""),
                     "{{.Image}}": owner.get("image", ""),
+                    "{{.HostConfig.Memory}}": external.get("cap", ""),
+                    "{{.HostConfig.MemorySwap}}": external.get("swap", ""),
                     '{{index .Config.Labels "gepetto.profile_id"}}': owner.get("profile", ""),
                     '{{index .Config.Labels "gepetto.profile_revision"}}': owner.get("revision", ""),
                     "{{.HostConfig.RestartPolicy.Name}}": owner.get("policy", "no"),
@@ -2495,13 +2497,14 @@ precheck(first)
 identity = "9"*64
 with patch.object(container_inspector, "named_container", side_effect=[None, None, None, identity]), \
      patch.object(container_inspector, "verify_owned"), patch.object(runner, "subprocess") as process, \
-     patch.object(runner, "_guarded", return_value=identity) as guard, patch.object(runner, "verify_limits") as verify, \
+     patch.object(runner, "_guarded", return_value=identity) as guard, \
+     patch.object(runner.guard, "require_progress") as verify, \
      patch.object(runner, "dispatch", wraps=runner.dispatch) as launch:
     start = resolver.TrialStart(**resolver.describe_trial()["start"])
     assert resolver.start_trial(start).instance_id == identity
     slot, material, limits, check = launch.call_args.args
     guard.assert_called_once()
-    verify.assert_called_once_with(identity, limits)
+    verify.assert_called_once_with(identity, (first["session"], first["bundle"]), limits["watchdog"])
     assert limits["watchdog"]["grace_seconds"] == 0
     guard.reset_mock()
     for bad in (None, {}, dict(limits, watchdog={}), dict(limits, memory_swap_bytes=0),
@@ -2585,7 +2588,47 @@ assert not any(name.startswith("os_organism") for name in sys.modules)
 
 
 @pytest.fixture
-def installed_trial(productive_install, trial, local_assets):
+def installed_trial(productive_install, trial, local_assets, monkeypatch):
+    # The in-process daemon has no Linux memory source or supervisor process.
+    # Keep its exact label, ownership, caps and progress checks on the real path.
+    runner = hs._trial_runner
+    daemon = productive_install[4]
+    monkeypatch.setattr(container_inspector, "_trial_memory_facts",
+                        lambda: dict(total_mib=120*1024, available_mib=100*1024))
+    monkeypatch.setattr(runner.guard, "memory", lambda: (100 << 20, 30 << 20))
+    monkeypatch.setattr(runner.guard, "_alive", lambda record: (
+        daemon["cid"] == record.instance_id and daemon.get("status", "running") == "running"))
+
+    read = runner.guard.read
+
+    def simulated_progress():
+        # The fake daemon has no background thread. Project complete ticks
+        # from its initial sample only while this exact instance is running.
+        record = read()
+        if record and record.phase == "guarded" and runner.guard._alive(record):
+            interval = record.poll_seconds * 1000
+            ticks = (runner.guard.now() - record.sampled_ms) // interval
+            record.samples += ticks
+            record.sampled_ms += ticks * interval
+            record.updated_ms = record.sampled_ms
+        return record
+
+    monkeypatch.setattr(runner.guard, "read", simulated_progress)
+
+    def simulated_guard(cmd, locks, limits, owned):
+        if runner.subprocess is subprocess:
+            pytest.fail("missing simulated Docker")
+        watch = runner._Watch(limits, owned, "1"*32, runner.guard.now() + 120000)
+        watch.sample()
+        daemon.update(cap=cmd[cmd.index("--memory")+1], swap=cmd[cmd.index("--memory-swap")+1])
+        identity = runner._receipt(runner.subprocess.run(cmd, pass_fds=locks).stdout)
+        watch.record.instance_id = identity
+        watch.record.phase = runner._observe(identity, owned, limits)
+        watch.sample()
+        watch.publish()
+        return identity
+
+    monkeypatch.setattr(runner, "_guarded", simulated_guard)
     _, source, files = trial
     agent = profile_inventory._AGENT
     active = (agent / "current").resolve()

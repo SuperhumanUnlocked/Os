@@ -3,14 +3,20 @@
 import json
 import os
 import re
+import secrets
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
+from threading import Event
 
+from ...core import profile_inventory as inventory
 from ...core._trial_memory import _bound_policy, _caps
+from ...core.models import TrialGuard
+from . import _trial_guard as guard
 from . import container_inspector as docker
 
 
@@ -28,85 +34,272 @@ def _pressure(policy, counts, available, free):
     return low, depleted
 
 
-def _memory():
-    with open("/proc/meminfo", encoding="ascii") as stream:
-        readings = re.findall(r"^(MemAvailable|MemFree):\s+(\d+) kB$", stream.read(), re.M)
-    if len(readings) != 2:
-        raise ValueError("memory facts unavailable")
-    return int(dict(readings)["MemAvailable"]), int(dict(readings)["MemFree"])
-
-
-def _watch(identity, policy, owned):
-    counts = (0, 0)
-    deadline = time.monotonic() + policy["grace_seconds"]
-    while True:
-        time.sleep(policy["poll_seconds"])
-        try:
-            if identity not in docker._container_names():
-                return
-            if docker.verify_owned(identity, **owned) in docker._INACTIVE:
-                return
-            if time.monotonic() < deadline:
-                continue
-            counts = _pressure(policy, counts, *_memory())
-            if max(counts) >= policy["consecutive_samples"]:
-                break
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-            break
-    raise RuntimeError("Trial memory protection tripped")
-
-
-def _address(identity):
-    return "\0os-trial-" + identity
-
-
-def verify_limits(identity, limits):
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as probe:
-        probe.connect(_address(identity))
+def _verify_caps(identity, limits):
     fmt = "{{.HostConfig.Memory}}|{{.HostConfig.MemorySwap}}"
     if docker._local("inspect", "--type", "container", "--format", fmt, identity) != (
             f"{limits['memory_bytes']}|{limits['memory_swap_bytes']}\n"):
         raise ValueError("unverified Trial caps")
 
 
-def _supervise(command, locks, limits, owned):
-    # Start the supervisor first. Agent loss cannot strand a successful launch
-    # between receipt of the Docker ID and spawning its watcher.
-    result = subprocess.run(command, pass_fds=locks, capture_output=True, check=True)
-    identity = _receipt(result.stdout)
-    for fd in locks:
-        os.close(fd)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as guard:
-        try:
-            guard.bind(_address(identity))
-            docker.verify_owned(identity, **owned)
-            verify_limits(identity, limits)
-            _memory()
-            os.write(1, result.stdout)
+def verify_limits(identity, limits, trial):
+    _verify_caps(identity, limits)
+    guard.require_progress(identity, trial, limits["watchdog"])
+
+
+def _exact(identity, owned):
+    names = docker._container_names()
+    if names.get(identity) != owned["name"] or identity in names.values():
+        raise docker.OwnershipConflict
+    docker.verify_owned(identity, **owned)
+    names = docker._container_names()
+    if names.get(identity) != owned["name"] or identity in names.values():
+        raise docker.OwnershipConflict
+
+
+def _observe(identity, owned, limits):
+    names = docker._container_names()
+    if identity not in names:
+        return "exited" if docker.removal_confirmed(identity, owned["name"]) else "ownership"
+    if identity in names.values() or names[identity] != owned["name"]:
+        return "ownership"
+    try:
+        docker.verify_owned(identity, **owned)
+    except ValueError:
+        docker.verify_owned(identity, owned["name"], owned["profile"], inactive_only=True,
+                            trial=owned["trial"], revision=owned["launched"][1])
+        return "exited"
+    try:
+        _verify_caps(identity, limits)
+    except Exception:
+        return "caps"
+    return "guarded"
+
+
+def _intervene(identity, owned, attempted):
+    # The launch descriptors are released on CLI completion. Acquire the same
+    # pair afresh for a stop, including across Agent or supervisor loss.
+    root = inventory._AGENT / "config" / "heavy"
+    with inventory._activation() as active, inventory._locked(
+            root / ".guard", lambda: inventory._directory(root), "r+b") as locked:
+        _exact(identity, owned)
+        active()
+        locked()
+        attempted.set()
+        if docker._local("stop", identity, timeout=120, pass_fds=(active.fd, locked.fd)) != identity + "\n":
+            raise ValueError("unverified Trial stop receipt")
+
+
+def _launch(command, locks):
+    try:
+        result = subprocess.run(command, pass_fds=locks, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, check=True)
+        return _receipt(result.stdout)
+    finally:
+        for fd in locks:
+            os.close(fd)
+
+
+class _Watch:
+    """Only the sampler changes evidence. Docker workers cannot delay its clock."""
+
+    def __init__(self, limits, owned, operation, deadline):
+        self.limits = limits
+        self.owned = owned
+        self.deadline = deadline
+        self.policy = policy = limits["watchdog"]
+        self.interval = policy["poll_seconds"] * 1000
+        self.counts = (0, 0)
+        self.reply_open = True
+        self.launch = self.probe = self.stop = None
+        self.attempted = Event()
+        self.retry_stop = 0
+        self.next_probe = 0
+        self.next_sample = 0
+        self.record = TrialGuard(
+            operation=operation, candidate_session_id=owned["trial"][0], candidate_bundle_id=owned["trial"][1],
+            instance_id=None, phase="pending", trigger=None, intervention="none",
+            started_ms=guard.now(), sampled_ms=0, updated_ms=0, tripped_ms=None, intervention_ms=None,
+            samples=0, available_kib=0, free_kib=0, poll_seconds=policy["poll_seconds"],
+            consecutive_samples=policy["consecutive_samples"],
+            available_floor_gib=policy["available_floor_gib"], free_floor_gib=policy["free_floor_gib"],
+            free_available_ceiling_gib=policy["free_available_ceiling_gib"])
+
+    def trip(self, reason):
+        record = self.record
+        if record.trigger is None:
+            record.trigger = reason
+            record.tripped_ms = guard.now()
+            if record.samples:
+                record.trigger_available_kib = record.available_kib
+                record.trigger_free_kib = record.free_kib
+            record.phase = "unresolved"
+        if self.reply_open:
+            self.reply_open = False
             os.close(1)
-            _watch(identity, limits["watchdog"], owned)
-        except BaseException:
-            # Never stop by a recycled name. No automatic start or retry.
-            names = docker._container_names()
-            if names.get(identity) == owned["name"] and identity not in names.values():
-                if docker.verify_owned(identity, **owned) not in docker._INACTIVE:
-                    docker._local("stop", identity, timeout=120)
-            raise
+
+    def publish(self):
+        self.record.updated_ms = guard.now()
+        try:
+            guard.save(self.record)
+        except Exception:
+            self.trip("record")
+
+    def sample(self):
+        record = self.record
+        try:
+            available, free = guard.memory()
+        except Exception:
+            self.trip("reading")
+            self.next_sample = guard.now() + self.interval
+            return
+        now = guard.now()
+        if self.next_sample and now - record.sampled_ms >= 2 * self.interval:
+            self.trip("progress")
+        record.samples += 1
+        record.sampled_ms = now
+        record.available_kib, record.free_kib = available, free
+        self.counts = _pressure(self.policy, self.counts, available, free)
+        if max(self.counts) >= self.policy["consecutive_samples"]:
+            self.trip("pressure")
+        self.next_sample = (self.next_sample or now) + self.interval
+        if self.next_sample <= now:
+            self.next_sample = now + self.interval
+
+    def arm(self, pool, command, locks):
+        if type(self.policy["grace_seconds"]) is not int or self.policy["grace_seconds"] != 0:
+            raise ValueError("Trial guard requires zero grace")
+        self.sample()
+        self.publish()
+        now = guard.now()
+        if self.record.trigger or now >= min(self.deadline, self.next_sample):
+            self.trip("progress")
+            self.record.phase = "aborted"
+            self.publish()
+            raise ValueError("Trial guard arming failed")
+        self.launch = pool.submit(_launch, command, locks)
+
+    def advance(self, pool):
+        record = self.record
+        now = guard.now()
+        changed = now >= self.next_sample
+        if changed:
+            self.sample()
+        if self.reply_open and guard.now() >= self.deadline:
+            self.trip("dispatch")
+            changed = True
+        if self.launch and self.launch.done():
+            try:
+                record.instance_id = self.launch.result()
+            except Exception:
+                self.trip("dispatch")
+                self.publish()
+                return False
+            self.launch = None
+            changed = True
+        if self.attempted.is_set() and record.intervention_ms is None:
+            record.intervention_ms = guard.now()
+            record.intervention = "attempted"
+            changed = True
+        if self.stop and self.stop.done():
+            try:
+                self.stop.result()
+                record.intervention = "acknowledged"
+            except FileExistsError:
+                if self.attempted.is_set():
+                    record.intervention = "unresolved"
+                else:
+                    record.intervention = "none"  # contention before any stop client
+                    self.retry_stop = guard.now() + 1000
+            except Exception:
+                record.intervention = "unresolved"
+            self.stop = None
+            changed = True
+        if self.probe and self.probe.done():
+            try:
+                state = self.probe.result()
+            except Exception:
+                state = "ownership"
+            self.probe = None
+            self.next_probe = guard.now() + min(self.interval, 5000)
+            changed = True
+            if state == "exited" and not self.stop:
+                record.phase = "exited"
+                self.publish()
+                return False
+            if state in ("ownership", "caps"):
+                self.trip(state)
+            elif state == "guarded" and not record.trigger:
+                record.phase = "guarded"
+        if record.instance_id and (record.samples >= 2 or record.trigger):
+            if record.trigger and record.intervention == "none" and now >= self.retry_stop:
+                record.intervention = "verifying"
+                self.stop = pool.submit(_intervene, record.instance_id, self.owned, self.attempted)
+                changed = True
+            if self.probe is None and now >= self.next_probe:
+                self.probe = pool.submit(_observe, record.instance_id, self.owned, self.limits)
+        if changed:
+            self.publish()
+        if self.reply_open and record.phase == "guarded" and record.samples >= 2:
+            try:
+                if guard.now() >= min(self.deadline, record.sampled_ms + 2 * self.interval):
+                    self.trip("progress")
+                else:
+                    os.write(1, (record.instance_id + "\n").encode("ascii"))
+                    os.close(1)
+                    self.reply_open = False
+            except OSError:
+                self.trip("parent")
+            if record.trigger:
+                self.publish()
+        return True
+
+    def run(self, pool):
+        while self.advance(pool):
+            deadlines = [self.next_sample]
+            if self.reply_open:
+                deadlines.append(self.deadline)
+            if self.record.instance_id and self.record.intervention == "none" and self.record.trigger:
+                deadlines.append(self.retry_stop)
+            if self.record.instance_id and not self.probe and (self.record.samples >= 2 or self.record.trigger):
+                deadlines.append(self.next_probe)
+            timeout = max(0, min(deadlines) - guard.now()) / 1000
+            tasks = [task for task in (self.launch, self.probe, self.stop) if task]
+            if tasks:
+                wait(tasks, timeout=timeout, return_when=FIRST_COMPLETED)
+            else:
+                time.sleep(timeout)
+
+
+def _supervise(command, locks, limits, owned, deadline):
+    operation = secrets.token_hex(16)
+    owned["launched"] = tuple(owned["launched"])
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as live, ThreadPoolExecutor(max_workers=3) as pool:
+        live.bind(guard.address(operation))
+        watch = _Watch(limits, owned, operation, deadline)
+        watch.arm(pool, command, locks)
+        watch.run(pool)
 
 
 def _guarded(command, locks, limits, owned):
     import select
 
-    child = subprocess.Popen(
-        [sys.executable, "-B", "-m", "app.platform.linux._trial_runner"],
-        cwd=Path(__file__).resolve().parents[3], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=locks)
+    deadline = guard.now() + 120_000
+    # An anonymous input avoids a blocking pipe write to a stalled child.
+    with tempfile.TemporaryFile() as stream:
+        stream.write(json.dumps([command, locks, limits, owned, deadline]).encode())
+        stream.seek(0)
+        child = subprocess.Popen(
+            [sys.executable, "-B", "-m", "app.platform.linux._trial_runner"],
+            cwd=Path(__file__).resolve().parents[3], stdin=stream, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=locks)
     with child.stdout as receipt:
-        with child.stdin as stream:
-            stream.write(json.dumps([command, locks, limits, owned]).encode())
-        if not select.select([receipt], [], [], 120)[0]:
+        remaining = (deadline - guard.now()) / 1000
+        if remaining <= 0 or not select.select([receipt], [], [], remaining)[0]:
             raise TimeoutError("watchdog launch unresolved")
-        return _receipt(os.read(receipt.fileno(), 66))
+        raw = os.read(receipt.fileno(), 66)
+        if guard.now() >= deadline:
+            raise TimeoutError("watchdog launch unresolved")
+        return _receipt(raw)
 
 
 def _composed(summary, spec, proof, image, serve, values, limits):
@@ -161,8 +354,13 @@ def dispatch(slot, material, limits, check):
         _, values, serve = invocation
         cmd = _composed(summary, spec, proof, image, serve, values, limits)
         check()
+        owned["launched"] = (image, summary.revision)
         identity = _guarded(cmd, check.pass_fds, limits, owned)
-        verify_limits(identity, limits)
+        # Exact ownership and caps were checked before the supervisor replied.
+        # Do not put another blocking Docker round trip outside its deadline.
+        check()
+        guard.require_progress(identity, trial, limits["watchdog"])
+        return identity
     else:
         if ("activation" in spec["metadata"] or "composition" in spec
                 or any(value is not None for value in (proof, invocation, policy, limits))

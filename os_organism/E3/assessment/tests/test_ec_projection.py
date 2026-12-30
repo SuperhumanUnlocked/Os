@@ -858,7 +858,7 @@ if expected == "preview refused":
     resolver.linux.named_container = MagicMock(side_effect=[None, None, None, None, None, identity])
     resolver.linux.verify_owned = MagicMock(return_value="running")
     runner._guarded = MagicMock(return_value=identity)
-    runner.verify_limits = MagicMock()
+    runner.guard.require_progress = MagicMock()
     runner.subprocess = MagicMock()
     runner.subprocess.run.return_value.stdout = (identity+"\n").encode()
     start = resolver.TrialStart(**resolver.describe_trial()["start"])
@@ -875,7 +875,8 @@ if expected == "preview refused":
     assert resolver.start_trial(start).instance_id == identity
     cmd, locks, limits, owner = runner._guarded.call_args.args
     assert len(locks) == 2 and limits == plan
-    runner.verify_limits.assert_called_once_with(identity, plan)
+    assert owner["launched"] == ("sha256:"+"c"*64, state.revision)
+    runner.guard.require_progress.assert_called_once_with(identity, (state.session, state.bundle), plan["watchdog"])
     for flag in ("--memory", "--memory-swap"):
         assert cmd[cmd.index(flag)+1] == str(cap << 30)
     assert cmd[:4] == ["docker", "--host", "unix:///var/run/docker.sock", "run"]

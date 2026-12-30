@@ -61,10 +61,16 @@ from ..core.models import (
     OllamaStatusResponse,
     RuntimeObservation,
     RuntimeState,
+    TrialGuardEvidence,
     TrialStart,
     TrialStop,
 )
-from ..platform.linux import container_inspector, host_facts, service_manager
+from ..platform.linux import (
+    _trial_guard,
+    container_inspector,
+    host_facts,
+    service_manager,
+)
 
 logger = logging.getLogger("spark-agent.api.runtime")
 
@@ -107,6 +113,16 @@ async def describe_trial(response: Response):
         return await asyncio.to_thread(resolver.describe_trial)
     except Exception:
         raise HTTPException(status_code=424, detail="Trial binding unverified") from None
+
+
+@router.get("/v2/trial/guard")
+async def trial_guard(response: Response) -> TrialGuardEvidence:
+    """Independent local diagnostic, also readable during a pending start."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await asyncio.to_thread(_trial_guard.evidence)
+    except Exception:
+        raise HTTPException(status_code=424, detail="Trial guard unverified") from None
 
 
 @router.post("/v2/heavy/stop")

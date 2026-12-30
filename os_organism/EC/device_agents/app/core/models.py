@@ -155,6 +155,40 @@ class TrialStop(_Heavy):
     candidate_bundle_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class TrialGuard(BaseModel):
+    """Last local D10 evidence. Times use the Device monotonic clock."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, validate_assignment=True)
+
+    operation: str = Field(pattern=r"^[0-9a-f]{32}$")
+    candidate_session_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    candidate_bundle_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    instance_id: str | None = Field(pattern=r"^[0-9a-f]{64}$")
+    phase: Literal["pending", "guarded", "unresolved", "exited", "aborted", "recovered"]
+    trigger: Literal["pressure", "reading", "progress", "dispatch", "ownership", "caps", "parent", "record"] | None
+    intervention: Literal["none", "verifying", "attempted", "acknowledged", "unresolved"]
+    started_ms: int = Field(ge=0, lt=2**63)
+    sampled_ms: int = Field(ge=0, lt=2**63)
+    updated_ms: int = Field(ge=0, lt=2**63)
+    tripped_ms: int | None = Field(ge=0, lt=2**63)
+    trigger_available_kib: int | None = Field(default=None, ge=0, lt=2**63)
+    trigger_free_kib: int | None = Field(default=None, ge=0, lt=2**63)
+    intervention_ms: int | None = Field(ge=0, lt=2**63)
+    samples: int = Field(ge=0, lt=2**63)
+    consecutive_samples: int = Field(ge=1, le=65536)
+    available_kib: int = Field(ge=0, lt=2**63)
+    free_kib: int = Field(ge=0, lt=2**63)
+    poll_seconds: int = Field(ge=1, le=65536)
+    available_floor_gib: int = Field(ge=1, le=65536)
+    free_floor_gib: int = Field(ge=1, le=65536)
+    free_available_ceiling_gib: int = Field(ge=1, le=65536)
+
+
+class TrialGuardEvidence(BaseModel):
+    guard: TrialGuard
+    fresh: bool
+
+
 class HeavyResult(BaseModel):
     outcome: Literal["STARTED", "OFF"]
     instance_id: str = Field(pattern=r"^[0-9a-f]{64}$")
