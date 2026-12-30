@@ -713,6 +713,36 @@ def _trial_candidate(mia, tmp_path, *, upgrade=False, selector=None):
     )
 
 
+@pytest.mark.parametrize("fault", [
+    None, "overlay_free", "worker", "layer", "connector", "kind", "quant", "forward", "0", "true", "",
+])
+def test_legacy_ple_overlay(fault):
+    item, sources = _composed_case(fault == "overlay_free")
+    payload = projection.project_ec_intake(item, PLACEMENT | {"mount_sources": sources})
+    assert plan_intake(payload, created_via="assessment", now=NOW).ok
+    flags = payload["cli_flags"]
+    container = flags["container"]
+    env = container["env"]
+    key = "VLLM_PLE_CPU_OFFLOAD"
+    env[key] = "1"
+    if fault in ("worker", "layer", "connector"):
+        container["mounts"][fault] = container["mounts"][fault].replace(".py:", ".other:")
+    elif fault == "kind":
+        next(a for a in flags["composition"]["assets"] if a["mount_key"] == "layer")["kind"] = "config"
+    elif fault == "quant":
+        env["VLLM_PLE_QUANT_DIR"] = "/elsewhere"
+    elif fault == "forward":
+        del env[key]
+        container["env_names"] = [key]
+    elif fault in ("0", "true", ""):
+        env[key] = fault
+    assert plan_intake(payload, created_via="assessment", now=NOW).ok == (fault is None)
+    if fault is None:
+        for selector in _PLE:
+            flags["runtime"]["engram_config"] = json.dumps(selector, separators=(",", ":"))
+            assert not plan_intake(payload, created_via="assessment", now=NOW).ok
+
+
 def test_composed_provision_and_trial_use_same_launch(tmp_path, monkeypatch):
     import hashlib
     import os
@@ -926,6 +956,51 @@ if expected == "preview refused":
     runner._guarded.assert_not_called()
     runner.subprocess.run.assert_not_called()
     facts["available_mib"] += 1
+    if not explicit and selector is None:
+        from copy import deepcopy
+        from unittest.mock import patch
+
+        key = "VLLM_PLE_CPU_OFFLOAD"
+        if not upstream:
+            # Exercise native conflicts with otherwise sufficient overlay evidence.
+            for choice in ({"cpu_offload": False}, {"cpu_offload": True}, {"checkpoint_mapped": True}, {"disk_offload": True}):
+                conflict = deepcopy(spec)
+                word = shlex.quote(json.dumps(choice, separators=(",", ":")))
+                conflict["qualified"]["fixed_flags"].append("--engram-config " + word)
+                try:
+                    resolver.validate_ple(conflict, proof["container"], proof["bindings"])
+                except ValueError as exc:
+                    assert "competing Trial PLE" in str(exc)
+                else:
+                    raise AssertionError(choice)
+        faults = ["overlay_free"] if upstream else ["0", "true", "", "forward", "quant", "worker", "layer", "connector"]
+        for fault in faults:
+            changed = deepcopy(proof)
+            container = changed["container"]
+            env = container["env"]
+            if fault in ("worker", "layer", "connector"):
+                container["mounts"][fault] = container["mounts"][fault].replace(".py:", ".other:")
+            elif fault == "quant":
+                del env["VLLM_PLE_QUANT_DIR"]
+            elif fault == "forward":
+                del env[key]
+                container["env_names"] = [key]
+            else:
+                env[key] = "1" if upstream else fault
+            # Rebind approval so a stale settings digest cannot mask PLE admission.
+            raw_spec = payload["files"][payload["entry"]["spec"]].encode()
+            settings = pi._settings(tuple(changed["upstream"]), state.image, raw_spec,
+                                    spec["metadata"]["composition"], container)
+            changed["launch_id"] = pi._launch_digest({"launch": settings})
+            with patch.object(pi, "_installed_approval", return_value=changed), patch.object(
+                    resolver.linux, "named_container", return_value=None), patch.object(runner, "dispatch") as dispatch:
+                try:
+                    resolver.start_trial(start)
+                except resolver.HeavyConflict:
+                    pass
+                else:
+                    raise AssertionError(fault)
+                dispatch.assert_not_called()
     if explicit and entrypoint and selector is None:
         from copy import deepcopy
         from unittest.mock import patch
@@ -971,6 +1046,8 @@ if expected == "preview refused":
         runner._guarded.assert_not_called()
     assert resolver.start_trial(start).instance_id == identity
     cmd, locks, limits, owner = runner._guarded.call_args.args
+    legacy = [cmd[i+1] for i, arg in enumerate(cmd) if arg == "--env" and cmd[i+1].startswith("VLLM_PLE_CPU_OFFLOAD=")]
+    assert legacy == ([] if upstream else ["VLLM_PLE_CPU_OFFLOAD=1"])
     assert len(locks) == 2 and limits == plan
     assert owner["launched"] == (local_id, state.revision)
     assert cmd[cmd.index(local_id)+1:-6] == fixed

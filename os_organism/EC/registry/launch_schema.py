@@ -542,19 +542,34 @@ _ENGRAM_ARGUMENTS = frozenset({
 })
 
 
-def _validate_ple_sources(runtime, container, composed):
+def _legacy_overlay(container, composition):
+    """Use validated read-only destinations, independent of local asset names."""
+    mounts = container["mounts"]
+    assets = composition["assets"]
+    overlays = {mounts[a["mount_key"]].split(":")[1] for a in assets if a["kind"] == "overlay"}
+    quant = [mounts[a["mount_key"]].split(":")[1] for a in assets if a["kind"] == "ple"]
+    root = "/usr/local/lib/python3.12/dist-packages/vllm"
+    return overlays == {
+        root + "/v1/ple_offload/worker.py",
+        root + "/models/qwen3_8_flash_next/nvidia/ple_layer.py",
+        root + "/v1/ple_offload/connector.py",
+    } and quant == [container["env"].get("VLLM_PLE_QUANT_DIR")]
+
+
+def _validate_ple_sources(runtime, container, composition):
     selected = "engram_config" in runtime
     for key in runtime:
         normalized = key.lower().replace("-", "_")
         if ("engram" in normalized or normalized.startswith("ple_") or normalized in {
                 "host_file_gather", "checkpoint_mapped", "disk_offload", "cpu_offload"}):
-            if key != "engram_config" or not composed:
+            if key != "engram_config" or not composition:
                 raise CliFlagsShapeError("PLE requires composed runtime.engram_config")
     for name in [*(container.get("env") or {}), *(container.get("env_names") or [])]:
         upper = name.upper()
-        # The existing overlay's explicit CPU setting predates D11. It may
-        # remain only without a native selector, never as an inherited input.
-        legacy = name == "VLLM_PLE_CPU_OFFLOAD" and name in (container.get("env") or {}) and not selected
+        legacy = (name == "VLLM_PLE_CPU_OFFLOAD" and not selected
+                  and (container.get("env") or {}).get(name) == "1"
+                  and name not in (container.get("env_names") or [])
+                  and composition and _legacy_overlay(container, composition))
         if ("ENGRAM" in upper or upper in {"VLLM_CONFIG", "VLLM_CONFIG_FILE"}
                 or upper.endswith(("HOST_FILE_GATHER", "CHECKPOINT_MAPPED", "DISK_OFFLOAD",
                                    "PLE_OFFLOAD", "PLE_STORAGE", "PLE_PLACEMENT"))
@@ -690,8 +705,9 @@ def composition_for_row(row: Any) -> dict | None:
         return None
     flags = parse_cli_flags(raw)
     if "composition" not in flags:
-        if isinstance(flags.get("runtime"), dict):
-            _validate_ple_sources(flags["runtime"], {}, False)
+        runtime, container = flags.get("runtime"), flags.get("container")
+        _validate_ple_sources(runtime if isinstance(runtime, dict) else {},
+                              container if isinstance(container, dict) else {}, None)
         return None
     _validate_flag_namespaces(flags)
     return _bound_composition(get, flags)
@@ -867,7 +883,6 @@ def _validate_flag_namespaces(parsed: dict) -> None:
             raise CliFlagsShapeError("invalid container environment name")
         if len(set(env_names or [])) != len(env_names or []):
             raise CliFlagsShapeError("repeated container environment name")
-    _validate_ple_sources(runtime or {}, container or {}, "composition" in parsed)
     if "composition" in parsed:
         if any(key in parsed and parsed[key] is None for key in ("runtime", "container")):
             raise CliFlagsShapeError("null launch namespaces must be omitted")
@@ -875,6 +890,7 @@ def _validate_flag_namespaces(parsed: dict) -> None:
         if any(ord(character) < 32 for item in env.values() for character in item):
             raise CliFlagsShapeError("control character in composed environment")
         _validate_composition(parsed["composition"], container or {}, runtime or {})
+    _validate_ple_sources(runtime or {}, container or {}, parsed.get("composition"))
 
 
 # ======================================================================

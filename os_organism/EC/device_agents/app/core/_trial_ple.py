@@ -52,7 +52,27 @@ def _check_keys(value):
             _check_keys(child)
 
 
-def validate_ple(spec, container):
+def _legacy_overlay(container, bindings):
+    """Use the manifest bindings already checked against the Spec and mount roots."""
+    overlays, quant = set(), []
+    for key, kind, _, _, directory, _, count in bindings:
+        if kind == "overlay":
+            if directory or count != 1:
+                return False
+            overlays.add(container["mounts"][key].split(":")[1])
+        elif kind == "ple":
+            if not directory:
+                return False
+            quant.append(container["mounts"][key].split(":")[1])
+    root = "/usr/local/lib/python3.12/dist-packages/vllm"
+    return overlays == {
+        root + "/v1/ple_offload/worker.py",
+        root + "/models/qwen3_8_flash_next/nvidia/ple_layer.py",
+        root + "/v1/ple_offload/connector.py",
+    } and quant == [container["env"].get("VLLM_PLE_QUANT_DIR")]
+
+
+def validate_ple(spec, container, bindings=()):
     """Only the generated fixed flag carries placement. Omission stays absent."""
     _check_keys(spec)
     selected = False
@@ -73,9 +93,10 @@ def validate_ple(spec, container):
             selected = True
     for name in [*container.get("env", {}), *container.get("env_names", [])]:
         upper = name.upper()
-        # The existing overlay's explicit CPU setting predates D11. It may
-        # remain only without a native selector, never as an inherited input.
-        legacy = name == "VLLM_PLE_CPU_OFFLOAD" and name in (container.get("env") or {}) and not selected
+        legacy = (name == "VLLM_PLE_CPU_OFFLOAD" and not selected
+                  and (container.get("env") or {}).get(name) == "1"
+                  and name not in (container.get("env_names") or [])
+                  and _legacy_overlay(container, bindings))
         if ("ENGRAM" in upper or upper in {"VLLM_CONFIG", "VLLM_CONFIG_FILE"}
                 or upper.endswith(("HOST_FILE_GATHER", "CHECKPOINT_MAPPED", "DISK_OFFLOAD",
                                    "PLE_OFFLOAD", "PLE_STORAGE", "PLE_PLACEMENT"))

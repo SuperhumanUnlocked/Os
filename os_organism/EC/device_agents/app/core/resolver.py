@@ -604,7 +604,7 @@ def _trial_composition(spec, proof, image, argv):
             or any(not re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", key) for key in [*names, *env])
             or any(type(v) is not str or any(ord(c) < 32 for c in v) for v in env.values())):
         raise ValueError("invalid approved Trial variables")
-    validate_ple(spec, container)
+    validate_ple(spec, container, proof.get("bindings", ()))
     forwarded = _trial_variables(names)
 
     # Check generated Spec arguments, never the shell preview.
