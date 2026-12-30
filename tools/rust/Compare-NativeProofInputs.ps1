@@ -65,7 +65,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 # Required path must exist in the proven commit. Every project also gets the
 # COMMON rows and, by rule, the files Cargo, rustup, rustfmt, clippy and Git
 # look up in the directories above its inputs (Test-InputPath).
-$TABLE_VERSION = 1
+$TABLE_VERSION = 2
 $RECORD_SCHEMA = 'native-proof-inputs/1'
 $HELPER = 'tools/rust/Compare-NativeProofInputs.ps1'
 $COMMON = @(
@@ -112,6 +112,11 @@ $ENVIRONMENT = '^(CARGO|RUST|NEXTEST|LLVM_|CC$|CC_|CXX|AR$|AR_|CFLAGS|CL$|_CL_$|
 # against an installation, secrets, and two Python output settings that differ
 # between a terminal and an agent shell.
 $ENVIRONMENT_LEFT_OUT = '^(CARGO_HOME|RUSTUP_HOME|CARGO_TARGET_DIR|RUSTUP_AUTO_INSTALL|PYTHONDONTWRITEBYTECODE|PYTHONIOENCODING)$|TOKEN|SECRET|PASSWORD|CREDENTIAL'
+# Left out as well: what the documented procedure (Observer FACT_SHEET, Commands)
+# sets for its whole run. It overrides the ambient value, and its digest binds
+# the one it sets. A variable it sets for one step only stays bound: an ambient
+# value would reach the other steps.
+$ENVIRONMENT_OF_PROCEDURE = @('CARGO_NET_OFFLINE', 'CARGO_HTTP_PROXY')
 # These would point Git at another repository, index or object store.
 $GIT_REDIRECTS = @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
     'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE')
@@ -290,7 +295,8 @@ function Get-PowerShell {
 function Get-EnvironmentIdentity {
     $lines = foreach ($variable in Get-ChildItem Env:) {
         $name = $variable.Name.ToUpperInvariant()
-        if ($name -match $ENVIRONMENT -and $name -notmatch $ENVIRONMENT_LEFT_OUT) {
+        if ($name -match $ENVIRONMENT -and $name -notmatch $ENVIRONMENT_LEFT_OUT -and
+            $name -notin $ENVIRONMENT_OF_PROCEDURE) {
             '{0}={1}' -f $name, (Get-TextDigest "$($variable.Value)").Substring(7, 16)
         }
     }

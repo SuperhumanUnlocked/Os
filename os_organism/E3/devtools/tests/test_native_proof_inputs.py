@@ -202,6 +202,24 @@ def test_a_build_setting_changes_it_and_its_value_is_not_shown(lab):
     assert "private-value" not in output
 
 
+def test_only_ambient_environment_is_bound(lab):
+    # The settings the qualification procedure makes for its whole run.
+    settings = {"CARGO_NET_OFFLINE": "true", "CARGO_HTTP_PROXY": "http://127.0.0.1:9",
+                "RUSTUP_AUTO_INSTALL": "0", "CARGO_TARGET_DIR": str(lab.base / "target")}
+    ambient = {"CARGO_PROFILE_DEV_DEBUG": "1"}
+    plain = lab.env
+    lab.env = plain | settings | ambient
+    lab.record = lab.base / "qualified.json"
+    code, output = lab.make_record(lab.record)
+    assert code == 0, output
+    lab.env = plain | ambient
+    lab.expect("UNCHANGED", "DIFFERENT=0")
+    # One that only its release step sets would reach the test builds as well.
+    for name in ("CARGO_PROFILE_DEV_DEBUG", "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"):
+        lab.env = plain | ambient | {name: "another"}
+        lab.expect("CHANGED", "DIFFERENT=1", "IDENTITY=settings.environment ")
+
+
 def test_only_the_staged_state_is_judged_with_staged(lab):
     lab.expect("UNCHANGED", "CANDIDATE=INDEX", staged=True)
     _write(lab.repo, {FIXTURE: '{"staged": 1}\n'})

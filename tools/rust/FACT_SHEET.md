@@ -219,6 +219,10 @@ holds digests or versions of the toolchain, the cargo tools, MSVC linker and SDK
 (launcher, `pyvenv.cfg`, base), `pwsh`, `git`, `cmd`, `taskkill`, user configuration, the
 procedure, and names plus value digests of the environment that steers a build.
 
+Only ambient environment is bound: `CARGO_NET_OFFLINE` and `CARGO_HTTP_PROXY`, which the documented
+qualification procedure sets for its whole run, are left out, because the procedure's digest stands
+for them. A setting of a single step (`CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS`) stays bound.
+
 `rust-adapter` and `javascript-adapter` are declared but have not landed: always `UNKNOWN`.
 
 **Limits**
