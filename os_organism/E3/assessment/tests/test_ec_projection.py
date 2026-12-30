@@ -634,7 +634,9 @@ def _trial_candidate(mia, tmp_path, *, upgrade=False):
     for derived in ("schema_version", "subject_identity"):
         values.pop(derived)
     if upgrade:
-        values["container_identity"] = subject.container_identity.split("@")[0] + "@sha256:" + "9" * 64
+        values["container_identity"] = (
+            "nvcr.io/nvidia/vllm:26.12-py3@sha256:d67a0f152ac297159c7063a5b958beb7958b5c620b25e2a477ac63c98146da38"
+            if upgrade == "ngc" else "other.example/test/wrapper:next@sha256:" + "9" * 64)
         values["effective_launch_parameters"]["composition"]["invocation"]["mode"] = "explicit_serve"
     assets = values["effective_launch_parameters"]["composition"]["assets"]
     inputs = {}
@@ -647,9 +649,14 @@ def _trial_candidate(mia, tmp_path, *, upgrade=False):
         directory = kind != "overlay"
         name = "file" if directory else key + ".py"
         source = tmp_path / (key if directory else name)
+        if key == serving:
+            name = "weights/nested/shard"
+            if mia:
+                name = f"hub/models--{model[0].replace('/', '--')}/snapshots/{model[1]}/{name}"
+            serving_name = name
         if not upgrade:
             if directory:
-                source.mkdir()
+                (source / name).parent.mkdir(parents=True)
             (source / name if directory else source).write_bytes(data)
         digest, canonical = canonical_asset_manifest({
             "version": 1, "mount_key": key, "kind": kind, "sources": pins,
@@ -668,7 +675,7 @@ def _trial_candidate(mia, tmp_path, *, upgrade=False):
     layout = {key: tmp_path / key for key in ("store", "agent_root", "profiles_root")}
     for root in layout.values():
         root.mkdir(exist_ok=True)
-    preview = tmp_path / ("upgrade" if upgrade else "preview")
+    preview = tmp_path / (upgrade or "preview")
     options = dict(local_composition=True, asset_manifests=tuple(a.manifest.decode() for a in inputs.values()))
     dry = generate_client_release([plan.candidate], preview, dry_run=True, **options)
     assert not dry.refusals and dry.profile_bundle_id
@@ -676,7 +683,7 @@ def _trial_candidate(mia, tmp_path, *, upgrade=False):
                                 upstream=model, **layout) as verified:
         by_key = {mount.mount_key: mount for mount in verified}
         assert by_key.keys() == inputs.keys()
-        assert (by_key[serving].path / "file").read_bytes() == b"tiny " + serving.encode()
+        assert (by_key[serving].path / serving_name).read_bytes() == b"tiny " + serving.encode()
         written = generate_client_release([plan.candidate], preview, **options)
         assert not written.refusals
         raw = build_trial_bundle(preview, expected_launch=dry.profile_bundle_id)
@@ -709,7 +716,8 @@ def test_composed_provision_and_trial_use_same_launch(tmp_path, monkeypatch):
     mia.mkdir()
     first = _trial_candidate(False, primitive)
     second = _trial_candidate(True, mia)
-    upgrade = _trial_candidate(False, primitive, upgrade=True)
+    upgrades = [_trial_candidate(is_mia, folder, upgrade=pin)
+                for pin in ("ngc", "synthetic") for is_mia, folder in ((True, mia), (False, primitive))]
     stage = tmp_path / "stage"
     shutil.copytree(Path(app.__file__).parent, stage / "app", ignore=shutil.ignore_patterns("__pycache__"))
     root = tmp_path / "trial"
@@ -722,8 +730,10 @@ def test_composed_provision_and_trial_use_same_launch(tmp_path, monkeypatch):
         return pi.TrialSlot("fixture", root, agent_root=stage, profiles_root=primitive / "profiles_root")
 
     previous = restart().initialize()
-    paths = {item.source if not item.directory else item.source / "file"
-             for _, case in (first, second) for item in case["inputs"].values()}
+    def member(item):
+        return item.source / json.loads(item.manifest)["members"][0]["path"] if item.directory else item.source
+
+    paths = {member(item) for _, case in (first, second) for item in case["inputs"].values()}
     opened = []
     raw_open, path_open = os.open, Path.open
 
@@ -740,7 +750,7 @@ def test_composed_provision_and_trial_use_same_launch(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "open", observe)
     monkeypatch.setattr(Path, "open", metadata_only)
     prior = None
-    for step, (raw, case) in enumerate((first, second, first, upgrade)):
+    for step, (raw, case) in enumerate((first, second, first, *upgrades)):
         slot = restart()
         previous = slot.assign(previous, raw, bundle=hashlib.sha256(raw).hexdigest())
         entry = json.loads(raw)["entry"]
@@ -763,7 +773,7 @@ def test_composed_provision_and_trial_use_same_launch(tmp_path, monkeypatch):
                 build.approve_trial_assets(slot, previous, **case, qualified_launch=prior)
         build.approve_trial_assets(slot, previous, **case, qualified_launch=qualified)
         prior = qualified
-        expected = [item.source / "file" if item.directory else item.source for item in case["inputs"].values()]
+        expected = [member(item) for item in case["inputs"].values()]
         assert sorted(opened) == (sorted(expected) if step < 2 else [])
         opened.clear()
         staged("preview refused")
@@ -840,9 +850,29 @@ if expected == "preview refused":
         entry = dict(assets=proof, launch=state.expected_identity, release=release, device="spark")
         _save_installed(installed, {}, dict(target=target, approvals={generation: entry}), check)
     pi._observe_device = lambda q: pi._Occupancy(q, True, False, False, False)
-    resolver.linux.local_image = lambda ref: ("sha256:"+"c"*64, (ref.split(":")[0]+"@"+ref.split("@")[1],))
-    explicit = state.image.endswith("9"*64)
-    resolver.linux._local = lambda *args: 'null\nnull\n' if explicit else '["vllm","serve"]\nnull\n'
+    import shlex
+    import yaml
+
+    payload = json.loads((root / state.bundle).read_bytes())
+    spec = yaml.safe_load(payload["files"][payload["entry"]["spec"]])
+    preview = payload["files"][script]
+    assert preview.index("exit 78") < preview.index("docker run")
+    planned = shlex.split(preview[preview.index("docker run"):].replace(" " + chr(92) + "\n", " "))
+    fixed = shlex.split(" ".join(spec["qualified"]["fixed_flags"]))
+    assert planned[planned.index(state.image)+1:-6] == fixed
+    explicit = spec["metadata"]["composition"]["invocation"]["mode"] == "explicit_serve"
+    upstream = spec["metadata"]["composition"]["invocation"]["serve_locator"] is None
+    local_id = ("sha256:8dfb51692546996bdb95a33ba8bddfe37efd473e8ad39bc0b431de596c5b7918"
+                if state.image.startswith("nvcr.io/") else "sha256:" + "c"*64)
+    approved = state.image.split(":")[0]+"@"+state.image.split("@")[1]
+    entrypoint = ["/opt/nvidia/nvidia_entrypoint.sh"] if explicit else ["vllm", "serve"]
+    def inspect(*args):
+        assert args[:2] == ("image", "inspect")
+        if args[-1] == state.image:
+            return local_id + "|" + approved + "\n"
+        assert args[-1] == local_id
+        return json.dumps(entrypoint) + "\nnull\n" + (json.dumps(local_id) + "\n[]\n" if explicit or upstream else "")
+    resolver.linux._local = inspect
     total, cap = (124610, 102) if argv[0] == "0.80" else (160*1024, 141)
     facts = dict(total_mib=total, available_mib=(cap+4)*1024)
     resolver.linux._trial_memory_facts = lambda: facts.copy()
@@ -872,10 +902,58 @@ if expected == "preview refused":
     runner._guarded.assert_not_called()
     runner.subprocess.run.assert_not_called()
     facts["available_mib"] += 1
+    if explicit:
+        from copy import deepcopy
+        from unittest.mock import patch
+
+        def refused_start():
+            with patch.object(runner, "dispatch") as dispatch:
+                try:
+                    resolver.start_trial(start)
+                except resolver.HeavyConflict:
+                    pass
+                else:
+                    raise AssertionError("unverified wrapper launch")
+                dispatch.assert_not_called()
+
+        for fault in ("repository", "digest", "id", "entry", "cmd"):
+            def drift(*args):
+                result = inspect(*args)
+                if fault == "repository":
+                    return result.replace(approved, "foreign@" + approved.split("@")[1])
+                if fault == "digest":
+                    return result.replace(approved, approved.split("@")[0] + "@sha256:" + "0"*64)
+                if args[-1] == local_id:
+                    if fault == "id":
+                        return result.replace(local_id, "sha256:" + "1"*64)
+                    if fault == "entry":
+                        return result.replace(entrypoint[0], "/bin/sh")
+                    if fault == "cmd":
+                        return result.replace("null", '["serve"]')
+                return result
+
+            with patch.object(resolver.linux, "_local", drift):
+                refused_start()
+        for fault in ("revision", "mount"):
+            changed = deepcopy(proof)
+            if fault == "revision":
+                changed["upstream"][1] = "2"*40
+            else:
+                mounts = changed["container"]["mounts"]
+                key = "cache" if upstream else "model"
+                mounts[key] = mounts[key][:-2] + "rw"
+            with patch.object(pi, "_installed_approval", return_value=changed):
+                refused_start()
+        runner._guarded.assert_not_called()
     assert resolver.start_trial(start).instance_id == identity
     cmd, locks, limits, owner = runner._guarded.call_args.args
     assert len(locks) == 2 and limits == plan
-    assert owner["launched"] == ("sha256:"+"c"*64, state.revision)
+    assert owner["launched"] == (local_id, state.revision)
+    assert cmd[cmd.index(local_id)+1:-6] == fixed
+    assert "--entrypoint" not in cmd and cmd[cmd.index("--gpus")+1] == "all"
+    assert sorted(cmd[i+1] for i, flag in enumerate(cmd) if flag == "--volume") == sorted(
+        proof["container"]["mounts"].values())
+    assert all(m.endswith(":ro") for m in proof["container"]["mounts"].values())
     runner.guard.require_progress.assert_called_once_with(identity, (state.session, state.bundle), plan["watchdog"])
     for flag in ("--memory", "--memory-swap"):
         assert cmd[cmd.index(flag)+1] == str(cap << 30)
@@ -883,8 +961,14 @@ if expected == "preview refused":
     listener = cmd.index("--host", 4)
     assert cmd.count("--host") == 2 and cmd.count("--port") == 1
     assert cmd.count("serve") == int(explicit)
+    model, revision = proof["upstream"]
+    assert cmd[listener-1] == (model if upstream else "/model")
+    assert cmd.count("--revision") == int(upstream)
+    if upstream:
+        assert cmd[cmd.index("--revision")+1] == revision
+        assert "HF_HOME=" + proof["container"]["env"]["HF_HOME"] in cmd
     if explicit:
-        assert cmd[listener-3:listener] == ["vllm", "serve", "/model"]
+        assert cmd[listener-3:listener-1] == ["vllm", "serve"]
     assert cmd[listener:listener+4] == ["--host", "0.0.0.0", "--port", "8199"]
     assert "gepetto.candidate_session_id="+state.session in cmd
     assert "gepetto.candidate_bundle_id="+state.bundle in cmd
@@ -998,6 +1082,29 @@ def test_invalid_composition_cannot_reach_intake(change, reason):
     invalid = AssessmentSubject.create(**values)
     with pytest.raises(projection.ProjectionError, match=reason):
         projection.project_ec_intake(invalid, PLACEMENT | {"mount_sources": sources})
+
+
+@pytest.mark.parametrize("fault", ["missing", "redirect", "inherited", "wrong_mount"])
+def test_upstream_preview_requires_exact_cache(fault):
+    from os_organism.EC.registry.launch_schema import (
+        CliFlagsShapeError,
+        validate_cli_flags,
+    )
+
+    item, sources = _composed_case(True)
+    flags = projection.project_ec_intake(item, PLACEMENT | {"mount_sources": sources})["cli_flags"]
+    container = flags["container"]
+    if fault == "missing":
+        del container["env"]
+    elif fault == "redirect":
+        container["env"]["HF_HUB_CACHE"] = "/other"
+    elif fault == "inherited":
+        container["env_names"] = ["TRANSFORMERS_CACHE"]
+    else:
+        container["env"]["HF_HOME"] = "/other"
+    with pytest.raises(CliFlagsShapeError, match="HF_HOME"):
+        validate_cli_flags(json.dumps(flags))
+
 
 def test_composition_revision_tracks_asset_and_policy_and_refuses_stale_updates():
     from copy import deepcopy

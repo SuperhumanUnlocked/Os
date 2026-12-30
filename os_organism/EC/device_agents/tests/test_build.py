@@ -940,32 +940,97 @@ def test_installed_io_and_start(installed, monkeypatch):
     assert counts["model"] == [3, 0]
 
 
-def test_installed_cache_links(installed, tmp_path):
+@pytest.mark.parametrize("view", [False, True])
+def test_installed_cache_links(installed, tmp_path, view, monkeypatch):
     intake, launch = installed
     model = intake["inputs"]["model"]
-    value = dict(json.loads(model.manifest), kind="cache")
-    digest, raw = canonical_asset_manifest(value)
-    intake["inputs"]["model"] = replace(model, manifest=raw.encode())
-    composition = launch["composition"]
-    composition["assets"][0].update(kind="cache", manifest_sha256=digest)
-    composition["invocation"].update(serve_locator=None, revision_flag="include")
-    launch["container"]["env"] = {"HF_HOME": "/model"}
-    (model.source / "unrelated").write_bytes(b"unused")
-    weights = model.source / "weights"
-    blobs = tmp_path / "blobs"
-    weights.rename(blobs)
+    value = json.loads(model.manifest)
+    root = model.source
+    repo = root / "hub/models--fixture"
+    snapshot = repo / "snapshots" / launch["upstream"][1]
+    if not view:
+        snapshot.mkdir(parents=True)
+        (root / "weights").rename(snapshot / "weights")
+        value["kind"] = "cache"
+        value["members"][0]["path"] = (snapshot / "weights/part").relative_to(root).as_posix()
+        digest, raw = canonical_asset_manifest(value)
+        intake["inputs"]["model"] = replace(model, manifest=raw.encode())
+        composition = launch["composition"]
+        composition["assets"][0].update(kind="cache", manifest_sha256=digest)
+        composition["invocation"].update(serve_locator=None, revision_flag="include")
+        launch["container"]["env"] = {"HF_HOME": "/model"}
+        (root / "unrelated").write_bytes(b"unused")
+    else:
+        snapshot = root
+    member = snapshot / "weights/part"
+    blob = repo / "blobs/part" if not view else root / "blob"
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    member.rename(blob)
+    if os.name == "nt":
+        # Standard Windows accounts lack file symlink privilege. Keep real
+        # inventory and blob I/O, emulating just this leaf's link operations.
+        resolve, readlink, is_link = Path.resolve, Path.readlink, Path.is_symlink
+
+        def link(target):
+            member.touch()
+            monkeypatch.setattr(Path, "readlink", lambda p: Path(target) if p == member else readlink(p))
+            monkeypatch.setattr(Path, "is_symlink", lambda p: p == member or is_link(p))
+            monkeypatch.setattr(Path, "resolve", lambda p, **kw: resolve(
+                member.parent / target if p == member else p, **kw))
+    else:
+        link = member.symlink_to
+    if view:
+        value["members"].insert(0, dict(value["members"][0], path="blob"))
+        digest, raw = canonical_asset_manifest(value)
+        intake["inputs"]["model"] = replace(model, manifest=raw.encode())
+        launch["composition"]["assets"][0]["manifest_sha256"] = digest
+    link(os.path.relpath(blob, member.parent))
+    approved = build.intake_installed_assets(**intake, **launch)
+    assert approved.evidence[0].mount.path == root
+    intake["trusted"] = {"model": approved.evidence[0]}
+    member.unlink()
+    with pytest.raises(ValueError):
+        build.intake_installed_assets(**intake, **launch)
+    outside = tmp_path / "blobs"
+    outside.mkdir()
+    (outside / "part").hardlink_to(blob)
+    intake["approved_roots"]["model"] += (outside,)
+    targets = [blob, outside / "part", os.path.relpath(outside / "part", member.parent), "broken"]
+    if not view:
+        redirected = repo / "other/part"
+        redirected.parent.mkdir()
+        redirected.hardlink_to(blob)
+        targets.append(os.path.relpath(redirected, member.parent))
+    for target in targets:
+        link(target)
+        with pytest.raises(ValueError):
+            build.intake_installed_assets(**intake, **launch)
+        member.unlink()
+    link(os.path.relpath(blob, member.parent))
+    (member.parent / "extra").touch()
+    with pytest.raises(ValueError):
+        build.intake_installed_assets(**intake, **launch)
+    if not view:
+        value["members"][0]["path"] = value["members"][0]["path"].replace("a"*40, "b"*40)
+        digest, raw = canonical_asset_manifest(value)
+        intake["inputs"]["model"] = replace(model, manifest=raw.encode())
+        composition["assets"][0]["manifest_sha256"] = digest
+        with pytest.raises(ValueError, match="pinned HF snapshot"):
+            build.intake_installed_assets(**intake, **launch)
+
+
+def test_model_directory_redirect_is_not_a_mounted_blob(installed, tmp_path):
+    intake, launch = installed
+    weights = intake["inputs"]["model"].source / "weights"
+    outside = tmp_path / "other"
+    weights.rename(outside)
+    intake["approved_roots"]["model"] += (outside,)
     if os.name == "nt":
         import _winapi
 
-        _winapi.CreateJunction(str(blobs), str(weights))
+        _winapi.CreateJunction(str(outside), str(weights))
     else:
-        weights.mkdir()
-        (weights / "part").symlink_to(blobs / "part")
-    with pytest.raises(ValueError, match="target"):
-        build.intake_installed_assets(**intake, **launch)
-    intake["approved_roots"]["model"] += (blobs,)
-    assert build.intake_installed_assets(**intake, **launch).evidence[0].mount.path == model.source
-    (blobs / "part").unlink()
+        weights.symlink_to(outside, target_is_directory=True)
     with pytest.raises(ValueError):
         build.intake_installed_assets(**intake, **launch)
 

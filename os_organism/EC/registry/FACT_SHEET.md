@@ -252,6 +252,8 @@ Every composed vLLM launch requires complete resource policy v1, including a wat
 
 Automatic sizing retains 26 GiB. Explicit GMU above that budget warns. The KV floor, equal memory and swap caps within the configured host reserve (16–26 GiB), and available memory covering the cap plus the configured extra (at least 4 GiB) are independent requirements. The evaluator uses supplied facts. Only the Device admits a start.
 
+For composed vLLM, explicit_serve emits one vllm serve prefix for an empty entrypoint or the verified NVIDIA wrapper. The Device checks the pinned image and actual command. Upstream serving requires a fixed HF_HOME at a read-only cache mount and the exact revision argument. A local locator selects the sole model_view and omits the CLI revision while retaining the upstream pin in approval.
+
 The composed vLLM Spec and inert preview bind 0.0.0.0 and the placed port, matching productive host networking. Regenerate and independently approve the exact output for Trial use. MainHost connects to the provisioned Device address. Local composed generation requires the explicit local-composition option, in dry-run and write modes. Both render the same bytes. Pass --asset-manifest once per distinct (mount_key, kind, manifest_sha256) binding and use an empty destination. The preview includes canonical expected JSON files named asset-<hex>.json. The deployment classifier independently refuses composition metadata, manifests and the marker, and the composed start script refuses before Docker. Normal release generation refuses those rows. A preview is not an Agent, asset or launch receipt.
 
 ### Lifecycle state machine

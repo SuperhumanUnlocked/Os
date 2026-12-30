@@ -163,6 +163,75 @@ def _stream(path, member, stamp, output=None, *, installed=False):
         raise ValueError(f"asset bytes mismatch {path}")
 
 
+def _snapshot_prefix(upstream):
+    model, revision = upstream
+    parts = _asset_path(model)
+    if len(parts) > 2 or any("--" in part or part.startswith("-") for part in parts):
+        raise ValueError("ambiguous HF repository")
+    return f"hub/models--{'--'.join(parts)}/snapshots/{revision}"
+
+
+def _model_inventory(mount, members, upstream):
+    """Check the selected tree only. Do not walk other revisions or repositories."""
+    prefix = _snapshot_prefix(upstream) if mount.kind == "cache" else ""
+    root = mount.path / prefix
+    if root.parent.name == "snapshots" and root.parent.parent.name.startswith("models--"):
+        expected_repo = "models--" + upstream[0].replace("/", "--")
+        if root.name != upstream[1] or root.parent.parent.name != expected_repo:
+            raise ValueError("conflicting model snapshot")
+    try:
+        _anchor(root)
+        expected = {mount.path / name for name in members}
+        directories = [root]
+        while directories:
+            for path in directories.pop().iterdir():
+                info = path.lstat()
+                if stat.S_ISDIR(info.st_mode):
+                    _node(path, True)
+                    directories.append(path)
+                elif path not in expected:
+                    raise ValueError("unexpected model member")
+                else:
+                    expected.remove(path)
+        if expected:
+            raise ValueError("missing model member")
+    except OSError as exc:
+        raise ValueError("unavailable model inventory") from exc
+
+
+def _model_target(mount, path, roots, container):
+    """A host-visible target is insufficient. Follow the link as Docker sees it."""
+    target, info = _installed_target(path, roots, False)
+    if path == target:
+        return target, info
+    # Model directories were checked without following links. A file link
+    # must reach its regular target directly, without another redirect.
+    if not path.is_symlink():
+        raise ValueError("redirected model member")
+    link = path.readlink()
+    if link.is_absolute():
+        # An absolute host link only survives at an identical container path.
+        if not any(link.is_relative_to(Path(source)) and source == destination
+                   for source, destination, _ in (v.split(":") for v in container["mounts"].values())):
+            raise ValueError("unmounted absolute model target")
+        candidate = link
+    else:
+        candidate = path.parent
+        for index, part in enumerate(link.parts):
+            candidate = candidate.parent if part == ".." else candidate / part
+            if not candidate.is_relative_to(mount.path):
+                raise ValueError("model link escapes its mount")
+            if index < len(link.parts) - 1:
+                _node(candidate, True)
+    if mount.kind == "cache":
+        repository = mount.path.joinpath(*path.relative_to(mount.path).parts[:2])
+        if target.parent != repository / "blobs":
+            raise ValueError("snapshot link must select a repository blob")
+    if candidate.parts != target.parts:
+        raise ValueError("redirected model target")
+    return target, info
+
+
 def _expected(item, local, upstream, serving):
     key = item["mount_key"]
     value = json.loads(local.manifest.decode("utf-8"))
@@ -181,6 +250,10 @@ def _expected(item, local, upstream, serving):
         raise ValueError(f"missing or inconsistent source evidence for {key}")
 
     members = {m["path"]: m for m in value["members"]}
+    if key == serving and kind == "cache":
+        snapshot = _snapshot_prefix(upstream)
+        if not all(name.startswith(snapshot + "/") for name in members):
+            raise ValueError("expected members of the pinned HF snapshot")
     _local_path(local.source)
     if type(local.directory) is not bool or (not local.directory and (
             kind not in ("overlay", "config") or set(members) != {local.source.name})):
@@ -211,6 +284,8 @@ def _intake(composition, inputs, container, upstream, image, configuration, appr
         for root in roots:
             _anchor(root)
         _installed_root(mount, directory, roots, container)
+        if key == serving:
+            _model_inventory(mount, members, upstream)
         prior = trusted.get(key) if trusted else None
         covered = frozenset()
         if (isinstance(prior, InstalledEvidence) and prior.mount == mount
@@ -224,13 +299,23 @@ def _intake(composition, inputs, container, upstream, image, configuration, appr
             saved = index.setdefault(component, {})
             covered = saved.keys()
         for name, member in members.items():
-            if name in covered:
-                continue
             path = mount.path / name if directory else mount.path
-            target, info = _installed_target(path, roots, False)
+            if key == serving:
+                target, info = _model_target(mount, path, roots, container)
+                if info.st_size != member["length"]:
+                    raise ValueError("model member length mismatch")
+                if name in covered:
+                    if index is not None and saved[name] != [str(path), str(target), *_identity(info)]:
+                        raise ValueError("changed covered model target")
+                    continue
+            elif name in covered:
+                continue
+            else:
+                target, info = _installed_target(path, roots, False)
             stamp = _identity(info), info.st_size, info.st_mtime_ns
             _stream(target, member, stamp, installed=True)
-            after, observed = _installed_target(path, roots, False)
+            after, observed = (_model_target(mount, path, roots, container) if key == serving
+                               else _installed_target(path, roots, False))
             if after != target or (_identity(observed), observed.st_size, observed.st_mtime_ns) != stamp:
                 raise ValueError("changed installed member")
             if index is not None:

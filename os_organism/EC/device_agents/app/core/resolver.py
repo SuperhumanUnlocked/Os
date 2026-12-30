@@ -611,14 +611,24 @@ def _trial_composition(spec, proof, image, argv):
     model, pin = proof["upstream"]
     prefix = [] if mode == "image_entrypoint" else ["vllm", "serve"]
     prefix.append(shlex.quote(locator or model))
-    revisions = [flag for flag in fixed if flag.startswith("--revision")]
-    if (fixed[:len(prefix)] != prefix or any(not flag.startswith("--") for flag in fixed[len(prefix):])
-            or revisions != ([] if locator else ["--revision " + pin])):
+    if fixed[:len(prefix)] != prefix:
         raise PermissionError("inconsistent Trial invocation")
     memory = _bound_policy(spec)["memory"]
     if str(memory["context_tokens"]) != argv[1]:
         raise ValueError("unbound Trial context")
-    serve = shlex.split(" ".join(fixed))
+    serve = [*prefix[:-1], locator or model]
+    revisions = []
+    for flag in fixed[len(prefix):]:
+        tokens = shlex.split(flag)
+        if (len(tokens) not in (1, 2) or len(tokens) == 2 and tokens[1].startswith("--")
+                or not re.fullmatch(r"--[a-z][a-z0-9-]*", tokens[0])
+                or tokens[0] in {"--model", "--download-dir"}):
+            raise PermissionError("ambiguous Trial serve arguments")
+        if tokens[0] == "--revision":
+            revisions.append(flag)
+        serve.extend(tokens)
+    if revisions != ([] if locator else ["--revision " + pin]):
+        raise PermissionError("inconsistent Trial revision")
     port = spec["profile"]["port"]
     offset = len(prefix)
     if (type(port) is not int or not 1 <= port <= 65535
@@ -628,7 +638,15 @@ def _trial_composition(spec, proof, image, argv):
                    for arg in serve[offset+4:])):
         raise ValueError("unbound Trial listener")
     serve.extend(["--gpu-memory-utilization", argv[0], "--max-model-len", argv[1], "--kv-cache-dtype", argv[2]])
-    return linux._trial_invocation(image, mode), forwarded, serve
+    invocation = linux._trial_invocation(image, mode, upstream=locator is None)
+    if invocation[0] == [linux.NVIDIA_ENTRYPOINT]:
+        if {"NVIDIA_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"}.intersection([*env, *names]):
+            raise PermissionError("conflicting GPU selection")
+        for mount in container["mounts"].values():
+            target = mount.split(":")[1]
+            if target in ("/opt", "/opt/nvidia") or target.startswith("/opt/nvidia/"):
+                raise PermissionError("mount shadows NVIDIA entrypoint or hooks")
+    return invocation, forwarded, serve
 
 
 def _trial_material(slot, expected, client, release):

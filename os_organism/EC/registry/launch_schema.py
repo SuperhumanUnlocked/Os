@@ -579,6 +579,14 @@ def _validate_composition(value: Any, container: dict, runtime: dict) -> None:
         seen.add(key)
     if model_target != locator or seen != set(mounts):
         raise CliFlagsShapeError("all mounts must be manifest-bound and locator must match model_view")
+    if locator is None:
+        env = container.get("env") or {}
+        redirects = {"HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE",
+                     "PYTORCH_TRANSFORMERS_CACHE", "PYTORCH_PRETRAINED_BERT_CACHE"}
+        if (not any(asset["kind"] == "cache" and targets[asset["mount_key"]] == env.get("HF_HOME")
+                    for asset in assets) or redirects.intersection(env)
+                or (redirects | {"HF_HOME"}).intersection(container.get("env_names") or [])):
+            raise CliFlagsShapeError("upstream invocation requires an unambiguous HF_HOME cache mount")
     runtime_fields = {
         "distributed_executor_backend", "max_num_seqs", "max_num_batched_tokens",
         "mamba_ssm_cache_dtype", "load_format", "safetensors_load_strategy",

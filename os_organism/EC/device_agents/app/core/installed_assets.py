@@ -39,6 +39,10 @@ def _serve_locator(composition):
     return locator
 
 
+CACHE_REDIRECTS = {"HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE",
+                   "PYTORCH_TRANSFORMERS_CACHE", "PYTORCH_PRETRAINED_BERT_CACHE"}
+
+
 def _serving_mount(composition, container, inputs):
     """Resolve the validated launch's container destination, never a key convention."""
     locator = _serve_locator(composition)
@@ -69,11 +73,9 @@ def _serving_mount(composition, container, inputs):
     # The upstream launch must explicitly select its cache. Never infer a
     # default from an image or accept a competing/inherited cache redirect.
     env = container.get("env", {})
-    redirects = {"HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE",
-                 "PYTORCH_TRANSFORMERS_CACHE", "PYTORCH_PRETRAINED_BERT_CACHE"}
     key = targets.get(env.get("HF_HOME"))
-    if (views or kinds.get(key) != "cache" or redirects.intersection(env)
-            or (redirects | {"HF_HOME"}).intersection(container.get("env_names", []))):
+    if (views or kinds.get(key) != "cache" or CACHE_REDIRECTS.intersection(env)
+            or (CACHE_REDIRECTS | {"HF_HOME"}).intersection(container.get("env_names", []))):
         raise ValueError("upstream invocation requires an unambiguous HF_HOME cache mount")
     return key
 
@@ -132,7 +134,9 @@ def _installed_root(mount, directory, roots, container):
     if (container["mounts"][mount.mount_key].split(":")[0] != host
             or not any(path.is_relative_to(root) for root in roots)):
         raise ValueError("installed mount source mismatch")
-    _installed_target(path, roots, directory)
+    target, _ = _installed_target(path, roots, directory)
+    if mount.kind in ("cache", "model_view") and target.parts != path.parts:
+        raise ValueError("redirected model mount root")
 
 
 def check_installed_start(approved: InstalledLaunch, *, upstream, image, configuration,

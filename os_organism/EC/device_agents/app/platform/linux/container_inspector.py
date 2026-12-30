@@ -873,13 +873,32 @@ def _trial_memory_facts():
     return dict(total_mib=facts["MemTotal"], available_mib=facts["MemAvailable"])
 
 
-def _trial_invocation(image, mode):
+NVIDIA_ENTRYPOINT = "/opt/nvidia/nvidia_entrypoint.sh"
+
+
+def _trial_invocation(image, mode, *, upstream=False):
     # Inspect the immutable local ID. The generated arguments replace CMD.
     fmt = "{{json .Config.Entrypoint}}\n{{json .Config.Cmd}}"
-    entry, cmd = map(json.loads, _local("image", "inspect", "--format", fmt, image).splitlines())
-    if (cmd not in (None, []) or
-            not (mode == "image_entrypoint" and entry in (["vllm", "serve"], ["/usr/local/bin/vllm", "serve"])
-                 or mode == "explicit_serve" and entry in (None, []))):
+    if upstream or mode == "explicit_serve":
+        fmt += "\n{{json .Id}}\n{{json .Config.Env}}"
+    facts = list(map(json.loads, _local("image", "inspect", "--format", fmt, image).splitlines()))
+    if upstream or mode == "explicit_serve":
+        entry, cmd, resolved, env = facts
+        if (resolved != image or not re.fullmatch("sha256:[0-9a-f]{64}", image)
+                or env is not None and (not isinstance(env, list)
+                    or any(not isinstance(pair, str) or "=" not in pair for pair in env))):
+            raise PermissionError("unverified Trial image configuration")
+        if upstream:
+            from ...core.installed_assets import CACHE_REDIRECTS
+
+            if CACHE_REDIRECTS.intersection(pair.partition("=")[0] for pair in env or []):
+                raise PermissionError("image redirects the approved HF cache")
+    else:
+        entry, cmd = facts
+    direct = mode == "image_entrypoint" and entry in (["vllm", "serve"], ["/usr/local/bin/vllm", "serve"])
+    empty = mode == "explicit_serve" and entry in (None, [])
+    wrapper = mode == "explicit_serve" and entry == [NVIDIA_ENTRYPOINT] and cmd is None
+    if cmd not in (None, []) or not (direct or empty or wrapper):
         raise PermissionError("incompatible Trial image invocation")
     return entry, cmd
 

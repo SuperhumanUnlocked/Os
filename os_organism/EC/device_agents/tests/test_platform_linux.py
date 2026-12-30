@@ -42,18 +42,34 @@ def test_trial_supervisor(monkeypatch):
 
 
 def test_trial_image_command_and_memory(monkeypatch):
+    import json
     from io import StringIO
 
-    for entry, cmd, mode in [('["vllm","serve"]', "null", "image_entrypoint"),
-                             ("null", "[]", "explicit_serve")]:
-        monkeypatch.setattr(container_inspector, "_local", lambda *args: f"{entry}\n{cmd}\n")
-        container_inspector._trial_invocation("image", mode)
+    image = "sha256:" + "8"*64
+    wrapper = ["/opt/nvidia/nvidia_entrypoint.sh"]
+
+    def inspect(*args):
+        assert args[-1] == image
+        return "\n".join(map(json.dumps, (entry, cmd, resolved, env))) + "\n"
+
+    monkeypatch.setattr(container_inspector, "_local", inspect)
+    resolved, env = image, ["HF_HOME=/overridden"]
+    for entry, cmd, mode in [(["vllm", "serve"], None, "image_entrypoint"),
+                             (None, [], "explicit_serve"), (wrapper, None, "explicit_serve")]:
+        container_inspector._trial_invocation(image, mode, upstream=True)
         with pytest.raises(PermissionError):
-            container_inspector._trial_invocation("image", "explicit_serve" if mode == "image_entrypoint"
-                                                 else "image_entrypoint")
-        cmd = '["serve"]'
+            container_inspector._trial_invocation(image, "explicit_serve" if mode == "image_entrypoint"
+                                                 else "image_entrypoint", upstream=True)
+        cmd = ["serve"]
         with pytest.raises(PermissionError):
-            container_inspector._trial_invocation("image", mode)
+            container_inspector._trial_invocation(image, mode, upstream=True)
+    for entry, cmd, resolved, env in [
+        (wrapper, [], image, []), (wrapper + ["serve"], None, image, []),
+        (["sh", "-c"], None, image, []), (wrapper, None, "sha256:" + "1"*64, []),
+        (wrapper, None, image, ["HF_HUB_CACHE=/elsewhere"]),
+    ]:
+        with pytest.raises(PermissionError):
+            container_inspector._trial_invocation(image, "explicit_serve", upstream=True)
     facts = "MemTotal: 4097 kB\nMemAvailable: 3072 kB\n"
     monkeypatch.setattr(container_inspector, "open", lambda *args, **kwargs: StringIO(facts), raising=False)
     assert container_inspector._trial_memory_facts() == dict(total_mib=4, available_mib=3)
