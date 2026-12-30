@@ -26,7 +26,7 @@
 
 | Endpoint | Method | Purpose | Response |
 |---|---|---|---|
-| `/api/heavy/profiles` | GET | Heavy profiles (live from Registry) | `{"profiles": [{"id", "runtime", "display", "model_name", "max_seq_len", "worker_capable"}]}`; worker eligibility is `worker_capable` alone, no capability flags |
+| `/api/heavy/profiles` | GET | Heavy profiles (live from Registry). Composed vLLM uses the served name, otherwise the local locator or upstream model. Router rejects overrides and rechecks the served name before dispatch. | `{"profiles": [{"id", "runtime", "display", "model_name", "max_seq_len", "worker_capable"}]}`; worker eligibility is `worker_capable` alone, no capability flags |
 | `/api/heavy/status` | GET | lifecycle + control snapshot | `RuntimeStatusUiDTO` (*Contracts and test locators*) |
 | `/api/heavy/load` | POST | start a profile (async) | 202 `HeavyLoadResponse`; 400 unknown/unprojectable profile; 409 refusal (a deploy refusal's `detail` is an object, *The deploy gate on the start path*; the others are plain strings) |
 | `/api/heavy/stop` | POST | stop the canonical target | `HeavyStopResponse{ok, was_running, was_cancelled, reason}`; 409 when no target resolves |

@@ -46,6 +46,18 @@ def _read(slot, pair):
     return doc["entries"]
 
 
+def productive(slot, pair):
+    path = slot.root / ".productive"
+    if pair is None or not os.path.lexists(path):
+        return {}
+    checksum, body = inventory._regular(path, 64 << 20).split(b"\n", 1)
+    doc = inventory._document(body, {"version", "root", "snapshots"})
+    if (checksum != hashlib.sha256(body).hexdigest().encode()
+            or doc["version"] != 1 or doc["root"] != str(slot.root)):
+        raise ValueError("foreign productive approvals")
+    return doc["snapshots"].get(str(pair), {})
+
+
 class Coverage(dict):
     """Only the dictionary itself is serialized to the unchanged legacy index."""
 
@@ -61,6 +73,7 @@ class Coverage(dict):
             # leaves no selectable pair, even when alias resolution fails.
             check()
             path.unlink(missing_ok=True)
+        self.productive = productive(slot, pair)
         self.weights = _read(slot, pair)
         if changed:
             self.withdraw(changed)
@@ -69,6 +82,7 @@ class Coverage(dict):
         self.check()
         (self.slot.root / ".installed").unlink(missing_ok=True)
         (self.slot.root / ".weights").unlink(missing_ok=True)
+        (self.slot.root / ".productive").unlink(missing_ok=True)
 
     def withdraw(self, paths):
         self.revoke()
@@ -102,6 +116,7 @@ class Coverage(dict):
             # cannot be bounded, so forfeit reuse in both formats.
             self.clear()
             self.weights.clear()
+            self.productive = {}
             return
         while identities:
             for group, key, paths in by_node.pop(identities.pop(), ()):
@@ -109,17 +124,37 @@ class Coverage(dict):
                 names.update(paths)
                 for path in paths:
                     identities.update(by_name.pop(path, ()))
+        self.productive = {
+            key: row for key, row in self.productive.items()
+            if not any(p.is_relative_to(binding[3]) or Path(binding[3]).is_relative_to(p)
+                       for p in names for binding in row["assets"]["bindings"])
+        }
         return names
 
     def publish(self, staged):
+        # Keep the previous selectable snapshot until .installed commits.
+        path = self.slot.root / ".productive"
+        legacy = self.slot.root / ".installed"
+        if self.productive:
+            snapshots = {str(_pair(staged)): self.productive}
+            if os.path.lexists(legacy):
+                pair = _pair(legacy)
+                snapshots[str(pair)] = productive(self.slot, pair)
+            self._publish(path, inventory._canonical(dict(version=1, root=str(self.slot.root),
+                                                           snapshots=snapshots)), 64 << 20)
+        else:
+            path.unlink(missing_ok=True)
         path = self.slot.root / ".weights"
         if not self.weights:
             path.unlink(missing_ok=True)
             return
         body = inventory._canonical(dict(version=1, device=self.slot.device, root=str(self.slot.root),
                                          pair=_pair(staged), entries=self.weights))
+        self._publish(path, body, 32 << 20)
+
+    def _publish(self, path, body, limit):
         raw = hashlib.sha256(body).hexdigest().encode() + b"\n" + body
-        if len(raw) > 32 << 20:
+        if len(raw) > limit:
             raise ValueError("weight evidence exceeds private record limit")
         handle = tempfile.NamedTemporaryFile(dir=self.slot.root, delete=False)
         temp = Path(handle.name)

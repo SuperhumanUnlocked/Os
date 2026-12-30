@@ -177,6 +177,11 @@ class CapabilityStore:
     # Load / Save
     # ------------------------------------------------------------------
 
+    def read_only(self):
+        """Fail closed on corrupt input. Verification cannot repair or quarantine."""
+        self._strict_read = True
+        return self
+
     def load(self) -> Dict[str, Any]:
         """Load store from disk. Returns empty store on missing/corrupt file."""
         if not self.store_path.exists():
@@ -189,14 +194,20 @@ class CapabilityStore:
             if not isinstance(data, dict):
                 raise ValueError("Store root is not a dict")
             if data.get("version") != STORE_VERSION:
+                if getattr(self, "_strict_read", False):
+                    raise ValueError("unexpected store version")
                 logger.warning("Store version mismatch (got %s, want %s) — starting fresh",
                                data.get("version"), STORE_VERSION)
                 return self._empty_store()
             if not isinstance(data.get("entries"), list):
+                if getattr(self, "_strict_read", False):
+                    raise ValueError("invalid capability entries")
                 data["entries"] = []
             return data
 
         except Exception as e:
+            if getattr(self, "_strict_read", False):
+                raise
             logger.error("Corrupt capability store, backing up: %s", e)
             self._backup_corrupt()
             return self._empty_store()

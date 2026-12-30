@@ -2014,7 +2014,7 @@ def productive_install(tmp_path, monkeypatch):
         assert len(set(kwargs.pop("pass_fds"))) == 2
         assert kwargs == dict(timeout=120, capture_output=True)
         code, script = cmd[4], Path(cmd[5])
-        assert script.parent == scripts.resolve()
+        assert script.parent == external.get("scripts", scripts).resolve()
         if script.name.endswith("_stop.sh"):
             assert f"readonly owned={cid}\n" in code and 'stop "$owned" || exit' in code
             assert external["cid"] == cid
@@ -3331,3 +3331,186 @@ busy = False
     final = ec.readback()
     assert final["state"] == "EMPTY" and final["generation"] != empty["generation"]
     assert not list((tmp_path / "locks").glob("*.pending"))
+
+
+def test_mixed_productive_guard(installed_trial, productive_install, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from os_organism.EC.device_agents.app.core import _productive, _trial_deploy
+    from os_organism.EC.device_agents.app.main import app
+    from os_organism.EC.device_agents.deploy.remote import bundle_verify
+
+    _, _, target, release, candidates = installed_trial
+    _, _, post, state, daemon, calls = productive_install
+    launch = json.loads(json.dumps(candidates["A"]["launch"]))
+    files = json.loads(candidates["A"]["raw"])["files"]
+    flat = tmp_path / "flat"
+    for name, value in files.items():
+        if name.endswith(".json") or name == "one.yaml":
+            (flat / ("canonical.yaml" if name == "one.yaml" else name)).write_bytes(value.encode())
+    script = flat / "vllm_one_start.sh"
+    script.write_bytes(files[script.name].encode())
+    with pytest.raises(build.BuildError):
+        build.classify_release(flat)
+    script.write_bytes(_productive.STUB)
+    bundle = build.build_profiles_bundle(flat, CLIENT_ID, tmp_path / "mixed.tar.gz", today=FIXED_DAY)
+    unpacked = _extract(bundle, tmp_path / "mixed")
+    full = tmp_path / "mixed-full.tar.gz"
+    build.build_bundle("dgx_spark", full, profiles_dir=flat, client_id=CLIENT_ID, today=FIXED_DAY)
+    complete = _extract(full, tmp_path / "complete")
+    assert not bundle_verify.verify_bundle(complete)
+    assert not bundle_verify.verify_bundle(unpacked, profiles_only=True)
+    manifest = _load_manifests(complete)[1]
+    assert len(manifest.entries) == 7
+    bundle_id = manifest.profile_bundle_id
+    extra = unpacked / "profiles/specs/extra.json"
+    extra.write_bytes(b"{}")
+    assert bundle_verify.verify_bundle(unpacked, profiles_only=True)
+    extra.unlink()
+    profiles = tmp_path / "mixed-profiles"
+    root = profiles / "releases" / bundle_id
+    root.parent.mkdir(parents=True)
+    (unpacked / "profiles").rename(root)
+    current = profiles / "current"
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(root), str(current))
+    else:
+        current.symlink_to(root, target_is_directory=True)
+    monkeypatch.setattr(profile_inventory, "_PROFILES", profiles)
+    monkeypatch.setattr(spec_loader, "SPECS_DIR", current / "specs")
+    monkeypatch.setenv("OS_ORGANISM_SPECS_DIR", str(current / "specs"))
+    monkeypatch.setenv("OS_ORGANISM_SCRIPTS_DIR", str(current / "scripts"))
+    monkeypatch.setenv("TIKTOKEN_RS_CACHE_DIR", "/cache")
+    monkeypatch.setattr(hs.DockerInspector, "image_identity", lambda *a: "sha256:"+"c"*64)
+    monkeypatch.setattr(container_inspector, "_trial_invocation", lambda *a, **k: (["vllm", "serve"], None))
+    client = TestClient(app)
+    report = client.get("/profiles").json()
+    expected = {p["profile_id"]: p["profile_revision"] for p in report["profiles"]}
+    assert len(expected) == 7 and expected["canonical"] == launch["revision"]
+    preview = client.post("/resolve", json=dict(profile_id="canonical")).json()
+    assert preview["validated"] and not preview["ui_schema"]["overridables"]
+    override = dict(kv_cache_budget=0.7)
+    assert not client.post("/resolve", json=dict(profile_id="canonical", overrides=override)).json()["validated"]
+    body = dict(namespace="productive", profile_id="canonical", profile_revision=launch["revision"],
+                profile_bundle_id=bundle_id, effective=preview["effective_launch"]["preview"]["effective"])
+    daemon.update(name="vllm_one", scripts=current / "scripts")
+    assert post("start", body).status_code != 200
+    binding = profile_inventory._canonical(target)
+    args = dict(target=target, image=launch["image"], served="/model")
+
+    def approve(**changes):
+        return _productive.approve(binding, release, body, assets=launch["assets"], **(args | changes))
+
+    with pytest.raises(PermissionError):
+        approve(served="wrong")
+    identity = approve()
+    assert post("start", dict(body, overrides=override)).status_code != 200
+    assert post("start", dict(body, effective={})).status_code != 200
+
+    def verify():
+        return _productive.verify(body, expected_profiles=expected, **args)
+
+    def contents():
+        return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in state.rglob("*") if p.is_file()}
+
+    before = contents()
+    assert verify()[0] == identity
+    assert contents() == before
+    with monkeypatch.context() as patch:
+        patch.setattr(profile_inventory, "DEVELOPMENT", True)
+        assert verify()[0] == identity and contents() == before
+        assert post("start", body).status_code != 200
+    with monkeypatch.context() as patch:
+        patch.setitem(daemon, "cid", "d"*64)
+        patch.setitem(daemon, "status", "exited")
+        patch.setitem(daemon, "owner", dict(id="d"*64, name="vllm_one", profile="other"))
+        with pytest.raises((ValueError, PermissionError)):
+            verify()
+        assert not daemon["removed"] and not calls and contents() == before
+    store = hs.CapabilityStore().store_path
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_bytes(b"broken")
+    with pytest.raises(ValueError):
+        verify()
+    assert store.read_bytes() == b"broken" and list(store.parent.iterdir()) == [store]
+    store.unlink()
+    asset = next((root / "specs").glob("asset-*.json"))
+    original = asset.read_bytes()
+    asset.write_bytes(original+b" ")
+    with pytest.raises(ValueError):
+        verify()
+    asset.write_bytes(original)
+    daemon["image"] = "sha256:"+"a"*64
+    assert post("start", body).status_code != 200
+    del daemon["image"]
+    assert not calls
+
+    def transition(previous=None, item=None):
+        raw = candidates[item]["raw"].encode() if item else None
+        order = dict(target=target, release=release, previous=previous, changed=[],
+                     operation="assign" if item else "initialize", bundle=profile_inventory._sha(raw) if raw else None,
+                     launch=candidates[item]["launch"] if item else None)
+        flow = _trial_deploy._receive(binding, profile_inventory._canonical(order), raw)
+        challenge = next(flow)
+        former = None if not previous or not previous["session"] else dict(
+            session=previous["session"], generation=previous["generation"])
+        with pytest.raises(StopIteration) as done:
+            for _ in range(2):
+                challenge = flow.send(profile_inventory._canonical(dict(authorize=json.loads(challenge), former=former)))
+        return json.loads(done.value.value)
+
+    transition(transition(transition(), "A"), "B")
+    assert verify()[0] == identity
+    with monkeypatch.context() as patch:
+        replace_file = os.replace
+
+        def interrupt(src, dst):
+            if dst == state / ".installed":
+                raise OSError("interrupted publication")
+            replace_file(src, dst)
+
+        patch.setattr(os, "replace", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            approve()
+    assert verify()[0] == identity
+    with monkeypatch.context() as patch:
+        patch.setenv("TIKTOKEN_RS_CACHE_DIR", "/different")
+        with pytest.raises(PermissionError):
+            verify()
+        patch.setattr(profile_inventory, "DEVELOPMENT", True)
+        assert post("start", body).status_code != 200
+    cid = "d"*64
+
+    def fake_run(cmd, pass_fds):
+        assert len(set(pass_fds)) == 2 and "--memory" in cmd and "--memory-swap" in cmd
+        assert not any("candidate_" in arg or "gepetto.trial" in arg for arg in cmd)
+        assert cmd[cmd.index(identity.local_image)+1] == "/model"
+        calls.append(cmd)
+        daemon.update(cid=cid, owner=dict(id=cid, name=daemon["name"], profile="canonical",
+                                         image=identity.local_image, revision=identity.revision))
+        return subprocess.CompletedProcess(cmd, 0, (cid+"\n").encode())
+
+    monkeypatch.setattr(hs._trial_runner, "subprocess", SimpleNamespace(run=fake_run))
+    result = post("start", body)
+    assert result.json()["outcome"] == "STARTED", result.text
+    assert len(calls) == 1 and daemon["cap"] == daemon["swap"]
+    (state / ".productive").unlink()
+    stop = dict(namespace="productive", profile_id="canonical", expected_instance_id=cid)
+    daemon["owner"]["profile"] = "other"
+    assert post("stop", stop).status_code != 200
+    daemon["owner"]["profile"] = "canonical"
+    assert post("stop", stop).json()["outcome"] == "OFF"
+    assert post("start", body).status_code != 200 and len(calls) == 2
+    approve()
+    part = Path(launch["assets"]["inputs"]["model"]["source"]) / "weights/part"
+    part.write_bytes(b"x")
+    with pytest.raises(ValueError):
+        approve()
+    part.write_bytes(b"abc")
+    assert not (state / ".productive").exists()
+    assert not profile_inventory._asset_record("local", state)[0]["approvals"]
+    assert post("start", body).status_code != 200 and len(calls) == 2

@@ -56,25 +56,52 @@ def verify_part(part_dir, manifest_path, exact=False) -> list:
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     errors = []
     listed = set()
+    folded = set()
+    profiles = manifest_path.name == PROFILE_MANIFEST_NAME and "profile_bundle_id" in data
+    exact = exact or profiles
+    flat = {}
     for entry in data.get("files", []):
+        name = entry["path"]
+        if (name.casefold() in folded or "\\" in name or ":" in name
+                or any(part in ("", ".", "..") for part in name.split("/"))):
+            errors.append("unsafe or duplicate file: " + name)
+            continue
+        folded.add(name.casefold())
         listed.add(entry["path"])
         target = part_dir / entry["path"]
-        if not target.is_file():
+        if target.is_symlink() or not target.is_file() or not target.resolve().is_relative_to(part_dir.resolve()):
             errors.append("missing file: " + entry["path"])
             continue
+        if profiles:
+            if (len(Path(name).parts) != 2 or Path(name).parts[0] not in {"scripts", "specs"}
+                    or target.name.casefold() in flat or target.stat().st_size > 32 << 20):
+                errors.append("invalid profile member: " + name)
+                continue
+            flat[target.name.casefold()] = target
         actual = sha256_file(target)
         if actual != entry["sha256"]:
             errors.append(
                 "sha256 mismatch for %s: expected %s, got %s"
                 % (entry["path"], entry["sha256"], actual)
             )
+    if profiles and not errors:
+        digest = hashlib.sha256()
+        for target in sorted(flat.values(), key=lambda item: item.name):
+            for part in (target.name.encode(), target.read_bytes()):
+                digest.update(len(part).to_bytes(8, "big"))
+                digest.update(part)
+        if digest.hexdigest() != data["profile_bundle_id"]:
+            errors.append("wrong profile bundle identity")
     if exact:
         for path in sorted(part_dir.rglob("*")):
+            if path.is_symlink():
+                errors.append("linked member: " + str(path))
+                continue
             if not path.is_file() or path == manifest_path:
                 continue
             relative = path.relative_to(part_dir).as_posix()
             # The manifest is self-excluded wherever it sits inside the part.
-            if relative in (RELEASE_MANIFEST_NAME, PROFILE_MANIFEST_NAME):
+            if relative == manifest_path.name:
                 continue
             if relative not in listed:
                 errors.append("unlisted file: " + relative)

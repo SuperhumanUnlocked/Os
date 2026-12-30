@@ -807,7 +807,11 @@ class TrialSlot:
 
         try:
             if previous is None:
-                if raw is not None or set(self.root.iterdir()) != {reservation, self.root / ".guard"}:
+                if publication and _existing(self.root / ".installed"):
+                    proof, _ = _asset_record(self.device, self.root)
+                    if not proof or proof["target"] != publication.deployment["target"]:
+                        raise PermissionError("foreign productive target")
+                if raw is not None or not _empty_slot(self.root, initializing=True):
                     raise ValueError("Trial initialization requires a pristine slot")
             elif self.summary() != previous:
                 raise ValueError("stale Trial generation")
@@ -826,7 +830,7 @@ class TrialSlot:
             check_writer()
             if publication is not None and previous is None:
                 self._require_free(check_writer)
-                if set(self.root.iterdir()) != {reservation, self.root / ".guard"}:
+                if not _empty_slot(self.root, initializing=True):
                     raise ValueError("Trial initialization requires a pristine slot")
                 publication.verify(self, proposed)
             if raw is not None:
@@ -922,7 +926,16 @@ def _installed_profiles():
     if (spec_loader.SPECS_DIR != current / "specs"
             or os.getenv("OS_ORGANISM_SPECS_DIR") != str(current / "specs")
             or os.getenv("OS_ORGANISM_SCRIPTS_DIR") != str(current / "scripts")
-            or {p.name for p in root.iterdir()} != {"scripts", "specs", "profile-manifest.json"}):
+            or not root.is_dir()):
+        raise ValueError("wrong deployed roots")
+    return _profile_bundle(root)
+
+
+def _profile_bundle(root):
+    from . import _productive
+
+    _directory(root)
+    if {p.name for p in root.iterdir()} != {"scripts", "specs", "profile-manifest.json"}:
         raise ValueError("wrong deployed roots")
     members, flat = {}, {}
     remaining = 4 << 20
@@ -940,11 +953,14 @@ def _installed_profiles():
             or not re.fullmatch(r"\d+\.\d+\.\d+", floor)
             or tuple(map(int, floor.split("."))) > tuple(map(int, __version__.split(".")))):
         raise ValueError("wrong productive bundle")
+    _productive.validate(flat)
     expected, names, scripts = [], set(), set()
     for key, data in members.items():
         if not key.startswith("specs/"):
             continue
         name = key.removeprefix("specs/")
+        if name.endswith(".json"):
+            continue
         profile = name.removesuffix(".yaml")
         spec = spec_loader._validate_spec(yaml.safe_load(data), profile)
         container = spec["qualified"]["container_name"]
@@ -954,7 +970,6 @@ def _installed_profiles():
         if (container in names or _canonical_id(spec) != profile or name != profile + ".yaml"
                 or not re.fullmatch(family + r"_[A-Za-z0-9_.-]+", container)
                 or spec["exec_template"]["script_name"] != start or "composition" in spec
-                or {"composition", "activation"}.intersection(spec["metadata"])
                 or b"COMPOSED_LAUNCH_NOT_ADMITTED" in flat[start]):
             raise ValueError("unsafe productive entry")
         _hex(spec["metadata"]["profile_revision"])
@@ -981,6 +996,18 @@ def _stamp(info):
     return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
 
 
+def _empty_slot(root, *, initializing=False):
+    names = {p.name for p in root.iterdir()} - {".guard"}
+    if initializing:
+        names.discard(".writer")
+    if not names:
+        return True
+    if not names <= {".installed", ".weights", ".productive"}:
+        return False
+    proof, _ = _asset_record("local", root)
+    return bool(proof and proof["approvals"] == {})
+
+
 def _read_trial(root, guarded):
     """Only the current generation is authoritative. Never walk retained bundles."""
     config = _stamp(_directory(root.parent))
@@ -992,9 +1019,8 @@ def _read_trial(root, guarded):
         raise ValueError("unstable slot")
     pointer = _existing(root / "candidate_current")
     if pointer is None:
-        with os.scandir(root) as entries:
-            if any(p.name != ".guard" for p in entries):
-                raise ValueError("partial slot")
+        if not _empty_slot(root):
+            raise ValueError("partial slot")
         return stamp, TrialAssignment(state="EMPTY")
     if not guarded:
         raise ValueError("missing slot guard")

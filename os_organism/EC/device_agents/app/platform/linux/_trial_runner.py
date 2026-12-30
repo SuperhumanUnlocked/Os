@@ -117,8 +117,9 @@ class _Watch:
         self.timeouts = 0
         self.next_probe = 0
         self.next_sample = 0
+        session, bundle = _progress_key(owned)
         self.record = TrialGuard(
-            operation=operation, candidate_session_id=owned["trial"][0], candidate_bundle_id=owned["trial"][1],
+            operation=operation, candidate_session_id=session, candidate_bundle_id=bundle,
             instance_id=None, phase="pending", trigger=None, intervention="none",
             started_ms=guard.now(), sampled_ms=0, updated_ms=0, tripped_ms=None, intervention_ms=None,
             samples=0, available_kib=0, free_kib=0, poll_seconds=policy["poll_seconds"],
@@ -333,7 +334,7 @@ def _composed(summary, spec, proof, image, serve, values, limits):
            "--ulimit", "memlock=-1", "--ulimit", "stack=67108864",
            "--label", "gepetto.profile_id=" + summary.display_name,
            "--label", "gepetto.profile_revision=" + summary.revision,
-           *docker.trial_labels(summary.session, summary.bundle)]
+           *(docker.trial_labels(summary.session, summary.bundle) if hasattr(summary, "session") else [])]
     env = dict(container.get("env", {}))
     env.update(zip(container.get("env_names", []), values, strict=True))
     for key, value in sorted(env.items()):
@@ -366,25 +367,46 @@ def _check_limits(spec, argv, policy, limits):
             raise ValueError("inconsistent Trial cap")
 
 
+def _progress_key(owned):
+    if owned["trial"] is not None:
+        return owned["trial"]
+    # Productive supervision binds the pinned local image and profile revision.
+    image, revision = owned["launched"]
+    return image.removeprefix("sha256:"), revision
+
+
+def protected(material, limits, check, *, trial):
+    from ...core._productive import Binding
+
+    (summary, proof, image, _, invocation, _, spec, _, _), argv, policy = material
+    if trial is None:
+        if type(summary) is not Binding or inventory.DEVELOPMENT:
+            raise ValueError("missing productive binding")
+    elif trial != (summary.session, summary.bundle):
+        raise ValueError("wrong Trial binding")
+    owned = dict(name=spec["qualified"]["container_name"], profile=summary.display_name, trial=trial)
+    if proof is None or invocation is None:
+        raise ValueError("missing composed Trial evidence")
+    _check_limits(spec, argv, policy, limits)
+    _, values, serve = invocation
+    cmd = _composed(summary, spec, proof, image, serve, values, limits)
+    check()
+    owned["launched"] = (image, summary.revision)
+    identity = _guarded(cmd, check.pass_fds, limits, owned)
+    # Exact ownership and caps were checked before the supervisor replied.
+    # Do not put another blocking Docker round trip outside its deadline.
+    check()
+    guard.require_progress(identity, _progress_key(owned), limits["watchdog"])
+    return identity
+
+
 def dispatch(slot, material, limits, check):
     (summary, proof, image, _, invocation, _, spec, entry, files), argv, policy = material
     name = spec["qualified"]["container_name"]
     trial = summary.session, summary.bundle
     owned = dict(name=name, profile=summary.display_name, trial=trial)
     if "composition" in spec["metadata"]:
-        if proof is None or invocation is None:
-            raise ValueError("missing composed Trial evidence")
-        _check_limits(spec, argv, policy, limits)
-        _, values, serve = invocation
-        cmd = _composed(summary, spec, proof, image, serve, values, limits)
-        check()
-        owned["launched"] = (image, summary.revision)
-        identity = _guarded(cmd, check.pass_fds, limits, owned)
-        # Exact ownership and caps were checked before the supervisor replied.
-        # Do not put another blocking Docker round trip outside its deadline.
-        check()
-        guard.require_progress(identity, trial, limits["watchdog"])
-        return identity
+        return protected(material, limits, check, trial=trial)
     else:
         if ("activation" in spec["metadata"] or "composition" in spec
                 or any(value is not None for value in (proof, invocation, policy, limits))

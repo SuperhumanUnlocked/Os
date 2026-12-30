@@ -102,7 +102,7 @@ def _numeric_value_error(param: str, value: object) -> Error | None:
     return None
 
 
-def resolve(request: ResolveRequest) -> ResolveResponse:
+def resolve(request: ResolveRequest, *, read_only=False) -> ResolveResponse:
     """
     C3 Core Pipeline - deterministic parameter resolution.
     
@@ -138,6 +138,8 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
             errors=[Error(code="SPEC_INVALID", message=str(e))]
         )
     
+    if read_only and "composition" not in spec.get("metadata", {}):
+        raise ValueError("unexpected non-composed verification")
     return _resolve_spec(request, spec, inspect_runtime=True)
 
 
@@ -154,14 +156,15 @@ def _resolve_spec(request: ResolveRequest, spec: dict, *, inspect_runtime: bool)
     runtime = {"trt": "tensorrt"}.get(profile["runtime"], profile["runtime"])
     
     # === Step 2: Validate override keys ===
+    composed = "composition" in spec.get("metadata", {})
     for key in request.overrides.keys():
-        if key not in overridables:
+        if composed or key not in overridables:
             return ResolveResponse(
                 validated=False,
                 errors=[Error(
                     code="UNSUPPORTED_OVERRIDE",
                     field=key,
-                    message=f"Parameter '{key}' is not overridable. Allowed: {overridables}"
+                    message=f"Parameter '{key}' is not overridable. Allowed: {[] if composed else overridables}"
                 )]
             )
     
@@ -383,8 +386,8 @@ def _resolve_spec(request: ResolveRequest, spec: dict, *, inspect_runtime: bool)
             )
     
     ui_schema = UiSchema(
-        overridables=overridables,
-        constraints=ui_constraints
+        overridables=[] if composed else overridables,
+        constraints={} if composed else ui_constraints
     )
     
     # === Step 8.5: Dropdown filter — remove HARD-blocked values (C3-3b) ===
@@ -397,7 +400,7 @@ def _resolve_spec(request: ResolveRequest, spec: dict, *, inspect_runtime: bool)
             _inspector = DockerInspector()
             _digest = _inspector.image_identity(image_tag)
             if _digest:
-                _store = CapabilityStore()
+                _store = CapabilityStore().read_only() if composed else CapabilityStore()
                 for param, uc in ui_schema.constraints.items():
                     if uc.type not in ("values", "enum"):
                         continue
@@ -651,6 +654,17 @@ def _trial_composition(spec, proof, image, argv):
     return invocation, forwarded, serve
 
 
+def _pinned_image(reference):
+    image, digests = linux.local_image(reference)
+    repository, digest = reference.split("@")
+    # RepoDigests drops a tag, but never drop a registry port or accept
+    # a different repository advertising the same content.
+    untagged = re.sub(r":[^/:]+$", "", repository)
+    if reference not in digests and f"{untagged}@{digest}" not in digests:
+        raise PermissionError("foreign Trial repository")
+    return image, digests
+
+
 def _trial_material(slot, expected, client, release):
     summary, data = slot._snapshot()
     if data is None or expected != (summary.display_name, summary.revision, summary.session, summary.bundle):
@@ -674,13 +688,7 @@ def _trial_material(slot, expected, client, release):
     if command.script_name != entry["start_script"] or float(argv[0]) != effective["kv_cache_budget"]:
         raise ValueError("inexact Trial command")
     reference = summary.image
-    image, digests = linux.local_image(reference)
-    repository, digest = reference.split("@")
-    # RepoDigests drops a tag, but never drop a registry port or accept
-    # a different repository advertising the same content.
-    untagged = re.sub(r":[^/:]+$", "", repository)
-    if reference not in digests and f"{untagged}@{digest}" not in digests:
-        raise PermissionError("foreign Trial repository")
+    image, digests = _pinned_image(reference)
     _check_capabilities(profile, image, digests, effective)
     invocation = policy = mounts = None
     if "composition" in spec["metadata"]:
@@ -797,8 +805,7 @@ def _admit_trial(expected, request):
         def admission_plan():
             if "composition" not in spec["metadata"]:
                 return None
-            return _plan(policy, explicit_gmu_millis=round(float(argv[0]) * 1000),
-                         **linux._trial_memory_facts())
+            return _memory_plan(policy, argv)
 
         if request is not None:
             name = spec["qualified"]["container_name"]
@@ -904,7 +911,7 @@ def _state(slot):
         raise PermissionError("unresolved Device state")
     if "candidate_current" in names:
         return slot.summary()
-    if names - {".guard"}:
+    if not inventory._empty_slot(slot.root):
         raise PermissionError("incomplete Trial state")
     return None
 
@@ -930,7 +937,7 @@ def stop_trial(request: TrialStop) -> HeavyResult:
 
 def mutate_productive(request: HeavyStart | HeavyStop) -> HeavyResult:
     """The same closed request shapes apply to HTTP and direct calls."""
-    if type(request) not in (HeavyStart, HeavyStop):
+    if inventory.DEVELOPMENT or type(request) not in (HeavyStart, HeavyStop):
         raise HeavyConflict
     try:
         request = type(request).model_validate(request)
@@ -957,6 +964,8 @@ def mutate_productive(request: HeavyStart | HeavyStop) -> HeavyResult:
             if stopping:
                 # Stop needs the installed name and family, never the Trial pointer or current image.
                 return _stop(request, name, check, dispatch)
+            if "composition" in spec["metadata"]:
+                return _start_protected(slot, release, request, name, check)
             return _start(request, root, script, spec, name, slot, check, dispatch)
     except (HeavyConflict, FileExistsError, inventory.HeavyRefusal):
         raise
@@ -986,12 +995,64 @@ def _stop(request, name, check, dispatch):
     return HeavyResult(outcome="OFF", instance_id=expected)
 
 
-def _check_capabilities(profile, image, digests, effective):
+def _check_capabilities(profile, image, digests, effective, *, strict=False):
     store = CapabilityStore()
+    if strict:
+        store.read_only()
     for digest in {image, *(d.split("@")[-1] for d in digests)}:
         if store.check_before_launch(profile=profile["id"], runtime_digest=digest,
                                      model=profile["model"], effective_params=effective).blocked:
             raise HeavyConflict
+
+
+def _protected_checks(slot, release, agent, request, check):
+    from . import _productive
+
+    state = _state(slot)
+    material = _productive.material(slot, release, agent, request)
+
+    def verify():
+        if _state(slot) != state or material != _productive.material(slot, release, agent, request):
+            raise HeavyConflict
+
+    name = material[0][6]["qualified"]["container_name"]
+    collision = linux.named_container(name)
+    _admit(slot, check, verify, final=False)
+    if collision != linux.named_container(name):
+        raise HeavyConflict
+    if collision is not None:
+        linux.verify_owned(collision, name, request.profile_id, inactive_only=True)
+    _, argv, policy = material
+    plan = _memory_plan(policy, argv)
+    check()
+    return material, plan, collision
+
+
+def _memory_plan(policy, argv):
+    return _plan(policy, explicit_gmu_millis=round(float(argv[0]) * 1000), **linux._trial_memory_facts())
+
+
+def _start_protected(slot, release, request, name, check):
+    material, limits, collision = _protected_checks(slot, release, check.agent_manifest, request, check)
+    if collision is not None:
+        if linux.named_container(name) != collision:
+            raise HeavyConflict
+        linux.verify_owned(collision, name, request.profile_id, inactive_only=True)
+        linux.remove_inactive(collision, name, check)
+        renewed, limits, remaining = _protected_checks(slot, release, check.agent_manifest, request, check)
+        if remaining is not None or renewed != material:
+            raise HeavyConflict
+    if linux.named_container(name) is not None:
+        raise HeavyConflict
+    if limits["explicit_reserve_warning"]:
+        logger.warning("Productive explicit GMU exceeds automatic reserve target")
+    _trial_guard.require_recovery()
+    check()
+    try:
+        identity = _trial_runner.protected(material, limits, check, trial=None)
+    except Exception:
+        raise HeavyUncertain from None
+    return HeavyResult(outcome="STARTED", instance_id=identity)
 
 
 def _start(request, root, script, spec, name, slot, check, dispatch):

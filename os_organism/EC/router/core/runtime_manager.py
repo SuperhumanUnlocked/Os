@@ -1550,6 +1550,7 @@ class RuntimeManager:
                     return {"ok": False, "reason": self._last_error}
 
                 v2.check_launch(profile.runtime, resolved[0], overrides)
+                v2.check_composed(self._read_row(profile_id), profile, overrides)
                 if not await self._pre_start_cleanup(profile_id):
                     return {"ok": False, "reason": self._last_error}
 
@@ -1579,6 +1580,7 @@ class RuntimeManager:
                 from os_organism.EC.registry.launch_schema import profile_revision
 
                 row = self._read_row(profile_id)
+                v2.check_composed(row, profile, overrides)
                 if (row.client_id != info.get("client_id")
                         or profile_revision(row) != reference.get("profile_revision")):
                     raise v2.Refusal("Registry launch identity changed")

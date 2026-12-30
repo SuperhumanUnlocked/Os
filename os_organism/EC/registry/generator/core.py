@@ -379,6 +379,7 @@ def generate_client_release(
     client_id: str = "",
     dry_run: bool = False,
     local_composition: bool = False,
+    productive_composition: bool = False,
     asset_manifests: tuple[str, ...] = (),
 ) -> ReleaseResult:
     """Generate Specs and lifecycle scripts for ``rows`` into ``out_dir``.
@@ -402,6 +403,9 @@ def generate_client_release(
     generated: list[str] = []
     families: set[str] = set()
     expected = set()
+    if local_composition and productive_composition:
+        raise GenerationError("choose preview or productive release")
+    names = set()
 
     for row in sorted(rows, key=lambda r: r.runtime_profile_id):
         refusals, emitted = _evaluate(row)
@@ -410,7 +414,7 @@ def generate_client_release(
             continue
 
         composition = composition_for_row(row)
-        if composition is not None and not local_composition:
+        if composition is not None and not (local_composition or productive_composition):
             result.refusals.append(ProfileRefusal(
                 runtime_profile_id=row.runtime_profile_id,
                 code="COMPOSITION_REQUIRES_DEVICE_ADMISSION",
@@ -419,6 +423,17 @@ def generate_client_release(
             continue
         if composition is not None:
             expected.update((a["mount_key"], a["kind"], a["manifest_sha256"]) for a in composition["assets"])
+        if productive_composition:
+            if composition is not None:
+                emitted = [
+                    GeneratedFile(path=item.path, content="#!/bin/sh\nexit 126 # DEVICE_GUARD_REQUIRED\n",
+                                  executable=False) if item.path.endswith("_start.sh") else item
+                    for item in emitted
+                ]
+            for item in emitted:
+                if item.path.casefold() in names:
+                    raise GenerationError("derived-name collision in productive release")
+                names.add(item.path.casefold())
         files.extend(emitted)
         generated.append(row.runtime_profile_id)
         families.add(row.runtime)
@@ -448,6 +463,7 @@ def generate_client_release(
             raise GenerationError("cannot preview a partially refused release")
         if out_dir.exists() and (not out_dir.is_dir() or any(out_dir.iterdir())):
             raise GenerationError("composed preview requires an empty output directory")
+    if expected and local_composition:
         # The existing deployment classifier refuses unknown files. Keep the
         # complete local preview out of both agent and profiles-only bundles.
         files.append(GeneratedFile(

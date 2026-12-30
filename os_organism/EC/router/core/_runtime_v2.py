@@ -23,6 +23,15 @@ def full_id(value):
     return isinstance(value, str) and re.fullmatch(_ID, value) is not None
 
 
+def check_composed(row, profile, overrides):
+    from os_organism.EC.registry.launch_schema import composition_for_row
+
+    from ..config.runtimes_loader import served_model
+
+    if composition_for_row(row) is not None and (overrides or profile.model_name != served_model(row)):
+        raise Refusal("Composed launch override or served model mismatch")
+
+
 def check_launch(runtime, effective, overrides):
     """Reject incomplete previews and unsupported input before sending a command."""
     required = {"max_context", "container_name", "dtype", "quantization", "parser", "kv_cache_budget"}

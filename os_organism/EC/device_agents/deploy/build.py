@@ -17,6 +17,7 @@ import yaml
 from os_organism.config.yaml_strict import strict_safe_load
 
 from ..app import __version__ as AGENT_VERSION
+from ..app.core import _productive
 from ..app.core._asset_intake import (
     LocalAsset,
     _anchor,
@@ -134,7 +135,8 @@ def _check_release_yaml(path: Path) -> None:
     metadata = doc.get("metadata", {})
     if not isinstance(metadata, dict):
         raise ValueError("invalid metadata")
-    if "composition" in doc or "composition" in metadata or "activation" in metadata:
+    if "composition" in doc or (path.name.endswith(_LLMARGS_SUFFIX) and
+                                ("composition" in metadata or "activation" in metadata)):
         raise ValueError("composition is not admitted")
     if path.name.endswith(_LLMARGS_SUFFIX):
         if "profile" in doc or "exec_template" in doc:
@@ -170,7 +172,9 @@ def classify_release(profiles_dir: Path | str) -> tuple[list[Path], list[Path]]:
             unknown.append(f"not a file: {path.name}")
             continue
         try:
-            if path.name.endswith(".yaml"):
+            if re.fullmatch(r"asset-[0-9a-f]{64}\.json", path.name):
+                specs.append(path)
+            elif path.name.endswith(".yaml"):
                 _check_release_yaml(path)
                 (scripts if path.name.endswith(_LLMARGS_SUFFIX) else specs).append(path)
             elif path.name.endswith((_START_SUFFIX, "_stop.sh")):
@@ -184,6 +188,10 @@ def classify_release(profiles_dir: Path | str) -> tuple[list[Path], list[Path]]:
             unknown.append(f"{path.name}: {exc}")
     if unknown:
         raise BuildError(sorted(unknown))
+    try:
+        _productive.validate({p.name: p.read_bytes() for p in specs + scripts})
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, yaml.YAMLError, RecursionError) as exc:
+        raise BuildError([f"invalid composition: {exc}"]) from exc
     return specs, scripts
 
 
@@ -281,12 +289,18 @@ def _build_profile_manifest(
     extra = sorted(p.name for p in scripts_dir.iterdir() if p.name not in allowed)
     if extra:
         raise BuildError([f"unreferenced release artefacts: {extra}"])
+    members = {p.name: p.read_bytes() for folder in (specs_dir, scripts_dir) for p in folder.iterdir()}
+    identity = compute_profile_bundle_id(source_release)
+    if content_id(members.items()) != identity:
+        raise BuildError(["release changed during staging"])
+    if any(n.endswith(".json") for n in members):
+        _productive.validate(members)
     return ProfileManifest(
         bundle_version=bundle_version,
         min_agent_version=min_agent_version,
         entries=entries,
         files=compute_hashes(profiles_root),
-        profile_bundle_id=compute_profile_bundle_id(source_release),
+        profile_bundle_id=identity,
         client_id=client_id,
     )
 

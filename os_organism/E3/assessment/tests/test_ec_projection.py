@@ -584,6 +584,20 @@ def test_composed_launch_projection_and_local_generation(mia, tmp_path):
     with pytest.raises(BuildError, match="COMPOSITION_PREVIEW"):
         classify_release(tmp_path)
     assert dry.profile_bundle_id == written.profile_bundle_id
+    mixed = tmp_path / "mixed"
+    plain = projection.project_ec_intake(subject(runtime_profile_id="vllm-plain"), PLACEMENT | dict(
+        container_name="vllm_plain", start_script="vllm_plain_start.sh", port=8200))
+    ordinary = plan_intake(plain, created_via="assessment", now=NOW).candidate
+    result = generate_client_release([candidate, ordinary], mixed, productive_composition=True,
+                                     asset_manifests=inputs)
+    assert result.ok and result.profile_bundle_id == compute_profile_bundle_id(mixed)
+    assert result.profile_bundle_id != dry.profile_bundle_id
+    specs, scripts = classify_release(mixed)
+    assert len(specs) == len(inputs) + 2 and len(scripts) == 3
+    assert (mixed / "vllm_qwen38_start.sh").read_bytes() == b"#!/bin/sh\nexit 126 # DEVICE_GUARD_REQUIRED\n"
+    assert (mixed / next(tmp_path.glob("*.yaml")).name).read_bytes() == next(tmp_path.glob("*.yaml")).read_bytes()
+    with pytest.raises(GenerationError, match="collision"):
+        generate_client_release([candidate, candidate], mixed, productive_composition=True, asset_manifests=inputs)
     assert all((tmp_path / member.path).read_bytes() == member.content.encode() for member in dry.files)
     script = (tmp_path / "vllm_qwen38_start.sh").read_text(encoding="utf8")
     assert script.index("exit 78") < script.index("docker run")

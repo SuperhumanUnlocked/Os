@@ -245,6 +245,20 @@ def _build_heavy_config(
     )
 
 
+def served_model(inst):
+    from os_organism.EC.registry.launch_schema import composition_for_row
+
+    try:
+        composition = composition_for_row(inst) if inst.runtime == "vllm" else None
+    except ValueError as exc:
+        raise RegistryProfileProjectionError(inst.runtime_profile_id, "cli_flags") from exc
+    if composition is None:
+        return inst.model_id
+    if inst.served_model_name and inst.served_model_name != "none":
+        return inst.served_model_name
+    return composition["invocation"]["serve_locator"] or inst.model_id
+
+
 def _instance_to_profile(
     inst: RuntimeInstance,
     runtime_target: RuntimeTargetConfig,
@@ -288,7 +302,7 @@ def _instance_to_profile(
             id=inst.runtime_profile_id,
             runtime=inst.runtime,
             display=inst.model_display_name,
-            model_name=inst.model_id,
+            model_name=served_model(inst),
             endpoint=endpoint,
             health_url=health_url,
             container_name=inst.container_name or "",

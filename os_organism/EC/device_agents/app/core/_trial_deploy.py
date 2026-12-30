@@ -79,6 +79,10 @@ def _assets(slot, proposed, data, launch, index):
             raise ValueError("unexpected Trial assets")
         return None
 
+    return _approved_assets(slot, proposed, data, assets, argv, configuration, spec, index)
+
+
+def _approved_assets(slot, proposed, data, assets, argv, configuration, spec, index):
     _exact(assets, "inputs", "container", "upstream", "qualified_launch")
     if type(assets["upstream"]) is not list:
         raise ValueError("invalid approved upstream")
@@ -96,7 +100,7 @@ def _assets(slot, proposed, data, launch, index):
                 raise ValueError("asset roots overlap private slot")
     _, proof = _verify_assets(
         slot, proposed, data, proposed, index, argv=argv, upstream=tuple(assets["upstream"]),
-        image=launch["image"], configuration=configuration, composition=spec["metadata"]["composition"],
+        image=proposed.image, configuration=configuration, composition=spec["metadata"]["composition"],
         container=assets["container"], inputs=inputs, approved_roots=roots,
         qualified_launch=assets["qualified_launch"])
     return proof
@@ -112,7 +116,9 @@ def _coverage(slot, target, previous, changed, check):
             raise ValueError("foreign installed coverage")
         if type(proof["approvals"]) is not dict or len(proof["approvals"]) > 2:
             raise ValueError("invalid installed approvals")
-        if previous.generation in proof["approvals"]:
+        if previous is None and proof["approvals"]:
+            raise ValueError("missing Trial generation")
+        if previous is not None and previous.generation in proof["approvals"]:
             entry = proof["approvals"][previous.generation]
             if (entry["launch"] != previous.expected_identity
                     or (entry["assets"] is not None and entry["assets"]["assignment"] != asdict(previous))):

@@ -452,11 +452,13 @@ def _prior_facts(index, scopes):
     # pinned manifests even if the separate weight file is unavailable.
     lengths = {}
     models = []
-    for generation, entry in (index.approval or {}).get("approvals", {}).items():
+    records = [(entry, None) for entry in index.productive.values()]
+    records.extend((entry, generation) for generation, entry in (index.approval or {}).get("approvals", {}).items())
+    for entry, generation in records:
         assets = entry["assets"]
         if not assets:
             continue
-        _, data = index.slot._load(generation)
+        data = index.slot._load(generation)[1] if generation else entry
         for key, kind, digest, source, directory, roots, _ in assets["bindings"]:
             root = Path(source)
             if not any(root.is_relative_to(scope) or scope.is_relative_to(root) for scope in scopes):
