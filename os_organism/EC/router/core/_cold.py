@@ -55,7 +55,8 @@ async def run(work, deadline, cancel, monitor=None, *, starting=True):
 
 
 class Guard:
-    def __init__(self, url, instance, key):
+    def __init__(self, url, instance, key, window=None):
+        self.window = window
         self.url, self.instance, self.key = url, instance, key
         self.lock = asyncio.Lock()
         self.operation = None
@@ -71,7 +72,12 @@ class Guard:
             loop = asyncio.get_running_loop()
             requested = loop.time()
             async with asyncio.timeout(5):
-                proof = await agent_get(self.url, "/runtime/v2/trial/guard", timeout=5)
+                path = "/runtime/v2/trial/guard"
+                if self.window is None:
+                    proof = await agent_get(self.url, path, timeout=5)
+                else:
+                    async with self.window.guard_request() as trace:
+                        proof = await agent_get(self.url, path, timeout=5, trace=trace)
             record = proof["guard"]
             if (record["instance_id"] != self.instance or
                     (record["candidate_session_id"], record["candidate_bundle_id"]) != self.key):

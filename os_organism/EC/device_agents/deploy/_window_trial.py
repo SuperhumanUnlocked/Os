@@ -67,13 +67,21 @@ def mixed_release(auth, directory):
     return dict(bundle=release.profile_bundle_id, count=n, port=data["trial"]["port"], v2=_selection(data))
 
 
-def _ports(pid=None):
+def _ports(pid=None, *, model=None, guard=None):
+    expected = []
+    for sock, destination in ((model, _MODEL), (guard, _AGENT)):
+        if sock is None:
+            continue
+        host, source = sock.getsockname()
+        require(pid and host == "127.0.0.1" and 0 < source <= 65535 and source not in (_MODEL, _AGENT)
+                and sock.getpeername() == (host, destination), "wrong forward socket")
+        expected.append((source, destination))
     # The process handle remains open. Do not accept an unrelated loopback proxy.
     cmd = ("$ErrorActionPreference='Stop'; @(Get-NetTCPConnection | Where-Object "
            "{($_.LocalPort -in 18001,18199 -or ($_.RemoteAddress -eq '127.0.0.1' -and "
            "$_.RemotePort -in 18001,18199)) -and $_.State -ne 'TimeWait'} | "
            "ForEach-Object { @($_.LocalAddress,$_.LocalPort,$_.OwningProcess,$_.State.ToString(),"
-           "$_.RemotePort) -join ',' })")
+           "$_.RemotePort,$_.RemoteAddress) -join ',' })")
     rows = subprocess.check_output(
         [str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
          "-NoProfile", "-NonInteractive", "-Command", cmd], text=True, timeout=10).splitlines()
@@ -81,19 +89,23 @@ def _ports(pid=None):
     local = []
     remote = []
     for row in rows:
-        address, port, owner, state, peer = row.split(",")
+        address, port, owner, state, peer, remote_host = row.split(",")
+        port, peer = int(port), int(peer)
         require(pid and address == "127.0.0.1", "foreign forward")
-        if int(peer) in (_AGENT, _MODEL):
+        if state != "Listen":
+            require(remote_host == "127.0.0.1", "foreign channel peer")
+        if peer in (_AGENT, _MODEL):
             require(int(owner) == os.getpid() and state == "Established", "direct forward client")
             local.append((port, peer))
             continue
         require(int(owner) == pid, "foreign listener")
         if state == "Listen":
-            listeners.append(int(port))
+            require(peer == 0, "unexpected listener peer")
+            listeners.append(port)
         else:
             require(state == "Established", "unexpected channel")
             remote.append((peer, port))
-    require(sorted(local) == sorted(remote) and len(local) <= 1, "unexpected forward client")
+    require(sorted(local) == sorted(remote) == sorted(expected), "unexpected forward client")
     require(sorted(listeners) == ([_AGENT, _MODEL] if pid else []), "missing or competing forward")
 
 
@@ -158,6 +170,8 @@ class Window:
         self.listening = False
         self.stopped = None
         self.busy = asyncio.Lock()
+        self.model_socket = self.guard_socket = None
+        self.guard_connecting = None
 
     def check(self):
         _window.check(self.auth)
@@ -209,17 +223,41 @@ class Window:
             self.check()
             return result
 
-    def _channel_check(self):
+    @asynccontextmanager
+    async def guard_request(self):
+        """Attribute the independent GET only for the lifetime of its own transport."""
+        require(self.guard_connecting is None, "overlapping guard reads")
+        connected = self.guard_connecting = asyncio.Event()
+
+        async def trace(event, info):
+            if event == "connection.connect_tcp.complete":
+                require(not connected.is_set(), "duplicate guard socket")
+                sock = info["return_value"].get_extra_info("socket")
+                require(sock is not None and sock.getpeername() == ("127.0.0.1", _AGENT), "wrong guard peer")
+                self.guard_socket = sock
+                connected.set()
+
+        try:
+            yield trace
+            require(connected.is_set(), "unattributed guard read")
+        finally:
+            self.guard_socket = self.guard_connecting = None
+            connected.set()
+
+    async def _channel_check(self):
+        # The kernel can see a new connection before the transport callback runs.
+        while self.guard_connecting is not None and not self.guard_connecting.is_set():
+            await self.guard_connecting.wait()
         self.check()
         require(self.wire and self.wire.process.returncode is None and not os.path.lexists(self.pending)
                 and _file(self.marker) == encode(self.decision), "interrupted window")
-        _ports(self.wire.process.pid)
+        _ports(self.wire.process.pid, model=self.model_socket, guard=self.guard_socket)
 
     async def request(self, op, *, recovery=None, **extra):
         async with self.busy:
             with self.hold():
                 try:
-                    self._channel_check()
+                    await self._channel_check()
                     action = dict(op=op, slot=self.slot, stopped=self.stopped, **extra)
                     if op in ("start", "stop"):
                         require(self.decision["effect"] is None, "pending dispatch")
@@ -232,7 +270,7 @@ class Window:
                     confirmations = 0
                     while True:
                         result = document(await self.wire.receive(180))
-                        self._channel_check()
+                        await self._channel_check()
                         if set(result) != {"confirm"}:
                             break
                         confirmations += 1

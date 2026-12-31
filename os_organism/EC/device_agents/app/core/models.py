@@ -33,7 +33,7 @@ from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 # === Request Models ===
 
@@ -204,6 +204,9 @@ class TrialAssignment(BaseModel):
 
 
 class LiveHeavy(BaseModel):
+    # Only the state route consumes this inspection fact. Keep the wire DTO stable.
+    _live_revision: str | None = PrivateAttr(default=None)
+
     namespace: Literal["productive", "trial"]
     container_name: str = Field(pattern=r"^(vllm|trt)_[A-Za-z0-9_.-]{1,250}$")
     profile_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$")

@@ -112,7 +112,10 @@ def _manager(store, *, observe=None, read_inventory=None):
             else deployed_reader(store)
         ),
     )
-    manager._evidence = AsyncMock(return_value=({"profile_bundle_id": "b" * 64, "client_id": "internal_2"}, MagicMock()))
+    state = MagicMock()
+    state.matches_revision.return_value = True
+    info = {"profile_bundle_id": "b"*64, "client_id": "internal_2", "device_id": "local"}
+    manager._evidence = AsyncMock(return_value=(info, state))
     return manager
 
 

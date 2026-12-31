@@ -137,7 +137,10 @@ def _manager(store, *, observe=None, control=ControlState.CONTROLLED,
             else deployed_reader(store)
         ),
     )
-    m._evidence = AsyncMock(return_value=({"profile_bundle_id": "b" * 64, "client_id": "internal_2"}, MagicMock()))
+    state = MagicMock()
+    state.matches_revision.return_value = True
+    info = {"profile_bundle_id": "b"*64, "client_id": "internal_2", "device_id": "local"}
+    m._evidence = AsyncMock(return_value=(info, state))
     m._control_state = control
     return m
 

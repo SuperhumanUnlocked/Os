@@ -16,6 +16,7 @@ from os_organism.EC.device_agents.app.core import resolver
 from os_organism.EC.device_agents.app.core._trial_deploy import _receive
 from os_organism.EC.device_agents.app.core.models import LiveHeavy, RuntimeState
 from os_organism.EC.device_agents.app.main import app
+from os_organism.EC.device_agents.deploy import _window_trial as pl
 from os_organism.EC.device_agents.tests import test_build as fixtures
 from os_organism.EC.profiles import reconcile
 from os_organism.EC.router.api import heavy
@@ -132,7 +133,10 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
     async def get(url, path, **kwargs):
         assert url == channel_url
         if path == "/info":
-            return dict(target, release_id=release, agent_version="1.0.42", profile_bundle_id="b"*64)
+            return dict(target, release_id=release, agent_version="1.0.43", profile_bundle_id="b"*64)
+        if development and path.endswith("/guard"):
+            stream = SimpleNamespace(get_extra_info=lambda _: SimpleNamespace(getpeername=lambda: ("127.0.0.1", 18001)))
+            await kwargs["trace"]("connection.connect_tcp.complete", {"return_value": stream})
         response = agent.get(path)
         response.raise_for_status()
         data = response.json()
@@ -208,9 +212,12 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
         endpoint = URL
         port = 8199
         listening = True
-        item = dict(release=release, version="1.0.42", bundle="b"*64)
+        item = dict(release=release, version="1.0.43", bundle="b"*64)
 
-        def _channel_check(self):
+        guard_connecting = None
+        guard_request = pl.Window.guard_request
+
+        async def _channel_check(self):
             if fault == "disconnect":
                 raise PermissionError
 
@@ -538,13 +545,17 @@ async def test_trial_warmup_dispatch_boundary(monkeypatch, trial_control, fault)
             assert requests == (["GET", "POST"] if fault in ("write", "after_post", "response") else ["GET"])
 
 
-@pytest.mark.parametrize("fault", ["lost", "trip", "foreign", "bundle"])
+@pytest.mark.parametrize("fault", ["lost", "trip", "foreign", "bundle", "window"])
 async def test_cold_guard_interrupts_blocked_warmup(monkeypatch, trial_control, fault):
     instance = control.Instance(device_id="device", client_id="client", profile_id="model",
                                 candidate_session_id="a"*64, candidate_bundle_id="b"*64,
                                 expected_instance_id=CID)
     warming = asyncio.Event()
     calls = []
+    if fault == "window":
+        trial_control.window = object.__new__(pl.Window)
+        trial_control.window.guard_connecting = None
+        trial_control.url = trial_control.window.url
 
     async def exchange(instance, *, deadline, expected, warmup=False):
         await trial_control.guard.check()
@@ -559,6 +570,11 @@ async def test_cold_guard_interrupts_blocked_warmup(monkeypatch, trial_control, 
 
     async def evidence(url, path, **kwargs):
         assert path == "/runtime/v2/trial/guard"
+        if fault == "window":
+            assert url == "http://127.0.0.1:18001"
+            sock = SimpleNamespace(getpeername=lambda: ("127.0.0.1", 18001))
+            stream = SimpleNamespace(get_extra_info=lambda key: sock)
+            await kwargs["trace"]("connection.connect_tcp.complete", {"return_value": stream})
         if not warming.is_set():
             return dict(fresh=True, guard=dict(
                 instance_id=CID, operation="1"*32, phase="guarded", samples=2, poll_seconds=1,
@@ -569,13 +585,13 @@ async def test_cold_guard_interrupts_blocked_warmup(monkeypatch, trial_control, 
         return dict(fresh=True, guard=dict(
             instance_id="e"*64 if fault == "foreign" else CID,
             candidate_session_id="a"*64, candidate_bundle_id=("f" if fault == "bundle" else "b")*64,
-            trigger="pressure" if fault == "trip" else None, intervention="none"))
+            trigger="pressure" if fault in ("trip", "window") else None, intervention="none"))
 
     monkeypatch.setattr(trial_control, "exchange", exchange)
     monkeypatch.setattr(control._cold, "agent_get", evidence)
     monkeypatch.setattr(asyncio, "sleep", tick)
     with pytest.raises(control.ProbeFailure, match="protection unknown"):
         await trial_control.probe(instance, starting=True, description={"model": "unclassified"})
-    with pytest.raises(control.ProbeFailure, match="Guard"):
+    with pytest.raises(control.ProbeFailure, match="Guard tripped" if fault == "window" else "Guard"):
         await trial_control.probe(instance, starting=True, description={"_protection": "d10"})
     assert calls == [False, True] and trial_control.ready is None

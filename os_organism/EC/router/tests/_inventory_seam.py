@@ -116,3 +116,18 @@ def unreachable_reader():
     from os_organism.EC.router.core._inventory import InventoryStatus
 
     return failing_reader(InventoryStatus.AGENT_UNREACHABLE)
+
+
+def composed_flags():
+    """Pinned model view for the 32768-token readiness fixtures."""
+    memory = dict(auto_reserve_gib=26, auto_kv_target_gib=20, fixed_estimate_mib=70000,
+                  min_kv_mib=4096, cgroup_slack_gib=5, cgroup_host_reserve_gib=16,
+                  admission_extra_gib=4, context_tokens=32768, max_sequences=1,
+                  watchdog=dict(poll_seconds=1, grace_seconds=0, consecutive_samples=5,
+                                available_floor_gib=6, free_floor_gib=2, free_available_ceiling_gib=10))
+    flags = dict(runtime=dict(max_num_seqs=1), container=dict(mounts=dict(model="/local:/model:ro")),
+                 composition=dict(version=1, invocation=dict(mode="image_entrypoint", serve_locator="/model",
+                                                            revision_flag="omit"),
+                                  assets=[dict(mount_key="model", kind="model_view", manifest_sha256="sha256:"+"a"*64)],
+                                  resource_policy=dict(version=1, memory=memory)))
+    return flags

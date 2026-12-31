@@ -43,6 +43,8 @@ lifecycle and discovery only.
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 import os
 import subprocess
@@ -50,7 +52,7 @@ import subprocess
 import httpx2
 from fastapi import APIRouter, HTTPException, Response
 
-from ..core import profile_inventory, resolver
+from ..core import agent_info, profile_inventory, resolver
 from ..core.models import (
     ContainerStatusResponse,
     HeavyResult,
@@ -79,11 +81,34 @@ router = APIRouter(prefix="/runtime", tags=["runtime"])
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
 
+def _observed_state():
+    state = resolver.runtime_state()
+    if not state.live_complete or state.occupancy != "PRODUCTIVE" or len(state.live) != 1:
+        return state, None
+    item = state.live[0]
+    if item.namespace != "productive" or not item._live_revision:
+        return state, None
+    # Report the running label even across a profiles-only flip. Never consult
+    # installed Specs or use identity-file values to grant a Device operation.
+    try:
+        identity = agent_info._identity_fields()
+    except (AttributeError, TypeError, ValueError):
+        return state, None
+    fields = [identity["device_id"], identity["client_id"], item.namespace, item.profile_id,
+              item.container_name, item.instance_id, item._live_revision]
+    if not all(isinstance(value, str) and value.strip() for value in fields):
+        return state, None
+    return state, hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
+
+
 @router.get("/v2/state")
 async def runtime_state(response: Response) -> RuntimeState:
     """One advisory reading. /info remains the Device and release authority."""
     response.headers["Cache-Control"] = "no-store"
-    return await asyncio.to_thread(resolver.runtime_state)
+    state, binding = await asyncio.to_thread(_observed_state)
+    if binding:
+        response.headers["X-Os-Live-Revision"] = binding
+    return state
 
 
 async def _heavy(request):

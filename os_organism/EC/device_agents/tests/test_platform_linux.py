@@ -229,6 +229,15 @@ def test_state_physical_evidence():
     assert result.live[0].model_dump() == dict(namespace="productive", container_name="vllm_one",
                                                profile_id="canonical", instance_id=first,
                                                session_id=None, bundle_id=None)
+    assert result.live[0]._live_revision is None
+    labeled = row.replace("labels+", "labels++").replace("|||", f'|"{other}"||')
+    current = state(running, labeled)
+    assert current.live[0]._live_revision == other
+    assert current.model_dump() == result.model_dump()
+    for invalid in ('"short"', '"private-host-token"', 'null', '""'):
+        historical = state(running, labeled.replace(f'"{other}"', invalid))
+        assert historical.live[0].instance_id == first and historical.live[0]._live_revision is None
+        assert not historical.live_complete and invalid not in str(historical.model_dump())
     assert state(running, row, unit=active).occupancy == "CONFLICT"
     result = state(running, candidate)
     assert result.occupancy == "TRIAL" and result.live[0].namespace == "trial"

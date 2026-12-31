@@ -91,6 +91,7 @@ async def health_poll(
     cancel_fn: Callable[[], bool],
     progress_fn: Optional[Callable[[int, int, int], None]] = None,
     cold=None,
+    attached=None,
 ) -> tuple[HealthVerdict, int, int]:
     """
     Poll health endpoint with backoff intervals.
@@ -152,13 +153,18 @@ async def health_poll(
         )
         try:
             async with httpx2.AsyncClient(timeout=5.0, trust_env=False) as client:
-                response = await client.get(health_url)
-                if response.status_code == 200:
+                if attached is None:
+                    response = await client.get(health_url)
+                    healthy = response.status_code == 200
+                    last_error = f"HTTP {response.status_code}"
+                else:
+                    healthy = await _discover(client, attached, start_time + timeout)
+                    last_error = "model discovery unavailable"
+                if healthy:
                     logger.info("Health check passed after %d attempts", i + 1)
                     return "READY", attempted, max_attempts
-                else:
-                    last_error = f"HTTP {response.status_code}"
-                    logger.info("Health check %d: HTTP %d", i + 1, response.status_code)
+        except _cold.Failure:
+            raise
         except httpx2.TimeoutException:
             last_error = "timeout"
             logger.info("Health check %d: timeout", i + 1)

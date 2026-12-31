@@ -196,6 +196,7 @@ class RuntimeManager:
         self._control_diagnostic: Optional[str] = None
         self._readiness = ReadinessState.INDETERMINATE
         self._instance_id: Optional[str] = None
+        self._ready_device = None
 
         self._since = datetime.now(timezone.utc)
         self._last_error: Optional[str] = None
@@ -435,7 +436,8 @@ class RuntimeManager:
             try:
                 result = live[0]
                 profile = self._project_row(result.runtime_profile_id)
-                _, state = await self._heavy_evidence(profile.id)
+                info, state = await self._heavy_evidence(profile.id)
+                self._ready_device = info.get("device_id")
                 if not state.productive(profile, result.instance_id):
                     return self._unresolved("No matching productive incarnation")
             except Exception as exc:
@@ -570,24 +572,12 @@ class RuntimeManager:
         )
         return self._control_state
 
-    def _project_row(self, profile_id: str) -> ProfileConfig:
-        """Project exactly ONE Registry row into a ProfileConfig.
-
-        Deliberately not _get_live_profiles: that projects every row and is
-        all-or-nothing, so one unrelated malformed row would block an otherwise
-        valid attach. Attaching one runtime should depend on one row.
-        """
-        from os_organism.EC.registry.store import RegistryStore
-
-        if self._registry_store is not None:
-            instance = self._registry_store.get_instance(profile_id)
-        else:
-            with RegistryStore() as store:
-                instance = store.get_instance(profile_id)
-
+    def _project_row(self, profile_id: str, *, instance=None) -> ProfileConfig:
+        """Project only the named row, reusing the revision snapshot when supplied."""
         if instance is None:
-            raise LookupError(f"no Registry row for {profile_id!r}")
-
+            instance = self._read_row(profile_id)
+        elif instance.runtime_profile_id != profile_id:
+            raise ValueError("Registry profile mismatch")
         return _instance_to_profile(instance, self.config.runtime_target)
 
     def _unresolved(self, diagnostic: str) -> ControlState:
@@ -690,26 +680,51 @@ class RuntimeManager:
             return self._readiness
 
     async def _evaluate_readiness_for(self, profile: ProfileConfig) -> ReadinessState:
-        """Health, then warmup, then the verdict. Bounded at every step."""
-        health = await self._readiness_health(profile)
+        """Reacquisition uses the short probe schedule and never dispatches a start."""
+        from os_organism.EC.registry.launch_schema import profile_revision
 
-        if health == "CONTAINER_EXITED":
-            # The alive-guard says the runtime died between attach and now.
-            # Absence is not something readiness may assert on its own — it goes
-            # back through the sanctioned reconciler.
+        self._readiness = ReadinessState.INDETERMINATE
+        if self._state == HeavyState.READY:
+            self._set_state(HeavyState.RUNNING, "Rechecking readiness")
+        try:
+            row = self._read_row(profile.id)
+        except LookupError:
+            return self._unresolved_readiness("Attached Registry profile missing")
+        protected = v2.check_composed(row, profile, {})
+        reference = {"profile_revision": profile_revision(row)}
+        verify, monitor = self._readiness_checks(profile, reference, protected)
+        deadline = (asyncio.get_running_loop().time() + self.READINESS_HEALTH_BUDGET_SEC
+                    + profile.warmup.timeout_sec + self.READINESS_WARMUP_GRACE_SEC)
+
+        async def phases():
+            if protected and not await verify():
+                return "CONTAINER_EXITED"
+            health = await self._readiness_health(profile)
+            if health != "READY":
+                return health
+            if not await verify():
+                return "CONTAINER_EXITED"
+            _cold.remaining(deadline)
+            if self._host_exiting or not await self._readiness_warmup(profile):
+                return "WARMUP_FAILED"
+            return "READY" if await verify() else "CONTAINER_EXITED"
+
+        if self._host_exiting:
+            return self._readiness
+        self._cold_cancel = asyncio.Event()
+        try:
+            verdict = await _cold.run(phases(), deadline, self._cold_cancel, monitor, starting=False)
+            if self._host_exiting or verdict is None:
+                return self._readiness
+            _cold.remaining(deadline)
+        except (_cold.Failure, _cold.NotSent, TimeoutError) as exc:
+            if self._control_state is not ControlState.CONTROLLED:
+                return self._readiness
+            return self._not_ready(str(exc) or "Readiness unverified")
+        if verdict == "CONTAINER_EXITED":
             return await self._handle_process_loss(profile)
-
-        if health != "READY":
-            return self._not_ready(
-                f"{profile.id}: health did not come up within "
-                f"{self.READINESS_HEALTH_BUDGET_SEC:.0f}s ({health})"
-            )
-
-        if not await self._readiness_warmup(profile):
-            return self._not_ready(f"{profile.id}: warmup did not answer")
-
-        if not await self._same_instance(profile):
-            return self._unresolved_readiness("Incarnation changed or unknown after warmup")
+        if verdict != "READY":
+            return self._not_ready(f"{profile.id}: readiness failed ({verdict})")
 
         self._readiness = ReadinessState.READY
         self._set_state(HeavyState.READY, "Ready (re-acquired)")
@@ -733,7 +748,8 @@ class RuntimeManager:
                     agent_url=self._agent_url,
                     backoff=list(self.READINESS_HEALTH_BACKOFF),
                     timeout=self.READINESS_HEALTH_TIMEOUT_SEC,
-                    cancel_fn=lambda: False,
+                    cancel_fn=lambda: self._host_exiting,
+                    attached=profile,
                 ),
                 timeout=self.READINESS_HEALTH_BUDGET_SEC,
             )
@@ -755,6 +771,7 @@ class RuntimeManager:
                     prompt=profile.warmup.prompt,
                     max_tokens=profile.warmup.max_tokens,
                     timeout_sec=profile.warmup.timeout_sec,
+                    cold=True,
                 ),
                 timeout=profile.warmup.timeout_sec + self.READINESS_WARMUP_GRACE_SEC,
             )
@@ -1593,6 +1610,7 @@ class RuntimeManager:
                 if self._cancel_requested or self._host_exiting:
                     return {"ok": False, "reason": "Launch abandoned"}
                 dispatched = True
+                self._ready_device = info.get("device_id")
                 self._cold_cancel = asyncio.Event()
                 argv = await self._start_phase(profile, resolved, reference, overrides)
                 if argv is self._ABORT:
@@ -1666,11 +1684,6 @@ class RuntimeManager:
 
         logger.warning("%s", reason)
         return reason
-
-    async def _same_instance(self, profile):
-        observed = await self._observe_target(profile)
-        return (observed.presence is PresenceState.ALIVE
-                and observed.instance_id == self._instance_id)
 
     async def _resolve_phase(self, profile: ProfileConfig, overrides: dict):
         """
@@ -1787,7 +1800,7 @@ class RuntimeManager:
         self._readiness = ReadinessState.INDETERMINATE
         return self._ABORT if self._cancel_requested else argv
 
-    async def _cold_start(self, profile, reference, argv, protected, deadline):
+    def _readiness_checks(self, profile, reference, protected):
         from os_organism.EC.registry.launch_schema import profile_revision
 
         identity = self._instance_id
@@ -1800,18 +1813,20 @@ class RuntimeManager:
                 return False
             if (observed.presence is not PresenceState.ALIVE or observed.instance_id != identity
                     or self._instance_id != identity or observed.workload_name != profile.container_name):
-                self._unresolved("Started incarnation changed or unknown")
+                self._unresolved_readiness("Started incarnation changed or unknown")
                 raise _cold.Failure(self._control_diagnostic)
-            if profile_revision(self._read_row(profile.id)) != reference["profile_revision"]:
-                raise _cold.Failure("Registry launch identity changed")
+            try:
+                info, state = await self._heavy_evidence(profile.id)
+            except v2.Refusal as exc:
+                raise _cold.Failure("Productive evidence lost") from exc
+            if (not self._ready_device or info.get("device_id") != self._ready_device
+                    or state.matches_revision(info, profile, identity, reference["profile_revision"]) is not True):
+                raise _cold.Failure("Live productive revision or ownership unverified")
             if protected:
-                try:
-                    info, state = await self._heavy_evidence(profile.id)
-                except v2.Refusal as exc:
-                    raise _cold.Failure("Productive evidence lost") from exc
                 image = observed.artifact_id or ""
-                if (state.occupancy != "PRODUCTIVE" or not state.productive(profile, identity)
-                        or info.get("profile_bundle_id") != reference["profile_bundle_id"]
+                bundle = reference.setdefault("profile_bundle_id", info.get("profile_bundle_id"))
+                if (state.occupancy != "PRODUCTIVE" or not v2.full_id(bundle)
+                        or info.get("profile_bundle_id") != bundle
                         or not image.startswith("sha256:") or not v2.full_id(image[7:])):
                     raise _cold.Failure("Productive guard binding lost")
                 key = (image[7:], reference["profile_revision"])
@@ -1820,7 +1835,21 @@ class RuntimeManager:
                 if guard.key != key:
                     raise _cold.Failure("Productive image changed")
                 await guard.check()
+            # Re-read after the last network await, including a blocked guard.
+            current = self._read_row(profile.id)
+            if (info.get("client_id") != current.client_id or profile_revision(current) != reference["profile_revision"]
+                    or self._project_row(profile.id, instance=current) != profile):
+                raise _cold.Failure("Registry launch identity changed")
             return True
+
+        async def monitor():
+            if guard is not None:
+                await guard.check()
+
+        return verify, monitor if protected else None
+
+    async def _cold_start(self, profile, reference, argv, protected, deadline):
+        verify, monitor = self._readiness_checks(profile, reference, protected)
 
         async def require_live():
             if not await verify():
@@ -1852,11 +1881,7 @@ class RuntimeManager:
                 return True
             return False
 
-        async def monitor():
-            if guard is not None:
-                await guard.check()
-
-        return await _cold.run(phases(), deadline, self._cold_cancel, monitor if protected else None)
+        return await _cold.run(phases(), deadline, self._cold_cancel, monitor)
 
     async def _health_phase(self, profile: ProfileConfig, profile_id: str, argv: list, verify, deadline) -> bool:
         """

@@ -1,5 +1,7 @@
 """Router-side validation of Agent runtime evidence. No cached launch permissions."""
 
+import hashlib
+import json
 import math
 import re
 from ipaddress import ip_address
@@ -7,7 +9,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx2
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from ._agent_helpers import agent_get
 
@@ -75,6 +77,8 @@ class _Live(BaseModel):
 
 
 class State(BaseModel):
+    _live_binding: str | None = PrivateAttr(default=None)
+
     version: int
     operations: dict[str, list[str]]
     occupancy: Literal["UNKNOWN", "FREE", "OLLAMA", "PRODUCTIVE", "TRIAL", "PENDING", "CONFLICT"]
@@ -111,6 +115,16 @@ class State(BaseModel):
     def require_free(self):
         if self.occupancy != "FREE" or self.trial.state != "EMPTY":
             raise Refusal(f"Device not free ({self.occupancy}, Trial {self.trial.state})")
+
+    def matches_revision(self, info, profile, identity, revision):
+        """Missing live evidence leaves physical identification and exact stop intact."""
+        if (not self.live_complete or self.occupancy != "PRODUCTIVE" or len(self.live) != 1
+                or not self.productive(profile, identity) or not full_id(revision)
+                or not full_id(self._live_binding)):
+            return False
+        fields = [info["device_id"], info["client_id"], "productive", profile.id,
+                  profile.container_name, identity, revision]
+        return self._live_binding == hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
 
     def productive(self, profile, identity):
         return any(item.namespace == "productive" and item.profile_id == profile.id
@@ -172,6 +186,7 @@ async def _read_evidence(url, client_id, device_id):
                 raise Refusal("Agent runtime v2 unsupported") from exc
             raise
         state = State.model_validate(data, strict=True)
+        state._live_binding = data.get("_live_binding")
         state.check()
         return info, state
     except Refusal:
@@ -193,5 +208,5 @@ async def window_evidence(window, physical, url, connected):
             or state.occupancy not in ("FREE", "TRIAL") or state.ollama != "INACTIVE"
             or [x.instance_id for x in state.live] != ([observation["instance"]] if observation["instance"] else [])):
         raise Refusal("Development generation or Trial changed")
-    window._channel_check()
+    await window._channel_check()
     return info, state

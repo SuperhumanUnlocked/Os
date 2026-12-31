@@ -31,6 +31,7 @@ from os_organism.EC.device_agents.app.core.models import (
 )
 from os_organism.EC.device_agents.app.main import app as device_agent_app
 from os_organism.EC.device_agents.app.platform.linux import container_inspector
+from os_organism.EC.registry.launch_schema import profile_revision
 from os_organism.EC.registry.models import RuntimeInstance
 from os_organism.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
 from os_organism.EC.registry.store import RegistryStore
@@ -98,6 +99,7 @@ class _Device:
     # observation without one is not legal. These tests are about incarnation
     # identity, so the artifact is a constant they never vary.
     artifact_id: str = DEVICE_ARTIFACT
+    revision: str | None = None
 
 
 @dataclass
@@ -120,6 +122,8 @@ class _Harness:
     devices: dict[str, _Device]
     requests: list[tuple[str, str]]
     health_status: int = 200
+    label_fault: str | None = None
+    installed: dict = field(default_factory=dict)
     warmup_body: dict = field(default_factory=lambda: dict(VALID_WARMUP_BODY))
     warmup_status: int = 200
 
@@ -148,6 +152,7 @@ class _Harness:
         self.devices.clear()
         self.requests.clear()
         self.health_status = 200
+        self.label_fault = None
         self.warmup_body = dict(VALID_WARMUP_BODY)
         self.warmup_status = 200
         self.agent_url = self.base_url
@@ -199,7 +204,19 @@ def _build_app(harness_box: dict) -> FastAPI:
         harness_box["harness"].requests.append(
             (request.method, request.url.path)
         )
-        return await call_next(request)
+        response = await call_next(request)
+        harness = harness_box["harness"]
+        key = "X-Os-Live-Revision"
+        if key in response.headers and harness.label_fault:
+            if harness.label_fault == "duplicate":
+                response.headers.append(key, response.headers[key])
+            elif harness.label_fault == "missing":
+                del response.headers[key]
+            elif harness.label_fault == "malformed":
+                response.headers[key] = "bad"
+            elif harness.label_fault == "after" and harness.count(WARMUP_PATH):
+                response.headers[key] = "f"*64
+        return response
 
     @app.get(HEALTH_PATH)
     async def health() -> Response:
@@ -217,6 +234,10 @@ def _build_app(harness_box: dict) -> FastAPI:
             status_code=harness.health_status,
             media_type="application/json",
         )
+
+    @app.get("/v1/models")
+    async def models():
+        return {"data": [{"id": "nvidia/Test-Restart"}]}
 
     @app.post(WARMUP_PATH)
     async def warmup_endpoint(_body: dict) -> Response:
@@ -274,8 +295,9 @@ def harness(tmp_path_factory):
                       bundle_id="b" * 64 if state.trial else None)
             for name, device in state.devices.items() if device.running
         ]
-        # Deliberately incomplete survey and unknown Trial slot. Neither
-        # invalidates a proven physical identity or prevents exact stop.
+        if not state.trial and len(live) == 1:
+            live[0]._live_revision = state.devices[live[0].container_name].revision
+            return RuntimeState(live=live, live_complete=True, occupancy="PRODUCTIVE", ollama="INACTIVE")
         return RuntimeState(live=live)
 
     def named(name):
@@ -299,6 +321,7 @@ def harness(tmp_path_factory):
             "exec_template": {"script_name": "start.sh", "argv": ["0.85"]}}
     release = (bundle, [{"profile_id": PROFILE, "spec": "spec", "stop_script": "stop.sh"}],
                {"spec": json.dumps(spec)}, None)
+    state.installed = release[2]
     check = unittest.mock.Mock(pass_fds=())
     patcher = pytest.MonkeyPatch()
     patcher.setenv("OS_ORGANISM_IDENTITY_FILE", str(bundle / "identity.json"))
@@ -476,6 +499,11 @@ async def restart(
     comes from config once at startup; the OBSERVER is late-bound so a test can
     move the Agent between operations.
     """
+    # Freeze the fake Docker label at first observation. Never follow later Registry edits.
+    for row in store.list_instances():
+        device = harness.devices.get(row.container_name)
+        if device and device.revision is None:
+            device.revision = profile_revision(row)
     lifecycle_store = RuntimeLifecycleStore(store) if lifecycle is None else lifecycle
     manager = RuntimeManager(
         config=_config(harness.base_url),
@@ -581,9 +609,10 @@ class TestTheWireIsReal:
             assert paths.index(OBSERVATION_PATH) < paths.index(HEALTH_PATH)
             assert paths.index(HEALTH_PATH) < paths.index(WARMUP_PATH)
 
-            # Recheck the observed ID after warmup before publishing READY.
+            # Check model and incarnation before warmup, then the ID again before READY.
+            assert paths.index("/v1/models") < paths.index(WARMUP_PATH)
             assert harness.count(HEALTH_PATH) == 1
-            assert harness.count(OBSERVATION_PATH) == 2
+            assert harness.count(OBSERVATION_PATH) == 3
             assert harness.count(LEGACY_RUNNING_PATH) == 0
 
             assert ("GET", OBSERVATION_PATH) in harness.requests
@@ -1109,3 +1138,90 @@ class TestHarnessDiscipline:
             if getattr(route, "path", "").startswith("/runtime/")
         }
         assert shadowed == set()
+
+
+@pytest.mark.parametrize("fault", ["missing", "duplicate", "malformed", "after"])
+async def test_live_revision_required_only_for_readiness(tmp_path, harness, fault):
+    harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+    harness.label_fault = fault
+    store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", {})])
+    try:
+        manager = await restart(harness, store)
+        assert manager.get_readiness() is not ReadinessState.READY
+        assert harness.count(WARMUP_PATH) == int(fault == "after")
+        assert manager.get_instance_id() == ID_X
+        harness.stop_script_kills = CONTAINER
+        assert (await manager.stop())["ok"]
+        assert len(harness.exec_calls) == 1 and ID_X in harness.exec_calls[0]
+    finally:
+        store.close()
+
+
+async def test_surviving_composition_cannot_become_plain(tmp_path, harness, monkeypatch):
+    from os_organism.EC.device_agents.app.core.models import (
+        TrialGuard,
+        TrialGuardEvidence,
+    )
+    from os_organism.EC.device_agents.app.platform.linux import _trial_guard
+
+    from ._inventory_seam import composed_flags
+
+    flags = composed_flags()
+    alias = "nvidia/Test-Restart"
+    fields = dict(served_model_name=alias, model_revision="b"*40,
+                  container_image="fixture/image@sha256:"+"c"*64, cli_flags=json.dumps(flags))
+    harness.set_device(CONTAINER, running=True, instance_id=ID_X)
+    store = _registry(tmp_path, harness.base_url, [(PROFILE, "RUNNING", fields)])
+    revision = profile_revision(_row(store))
+    device = harness.devices[CONTAINER]
+    device.revision = revision
+    watchdog = flags["composition"]["resource_policy"]["memory"]["watchdog"].copy()
+    watchdog.pop("grace_seconds")
+    record = TrialGuard(operation="1"*32, candidate_session_id=DEVICE_ARTIFACT[7:], candidate_bundle_id=revision,
+                        instance_id=ID_X, phase="guarded", trigger=None, intervention="none", samples=3,
+                        started_ms=1, sampled_ms=3, updated_ms=3, tripped_ms=None, intervention_ms=None,
+                        available_kib=100000000, free_kib=90000000, **watchdog)
+    monkeypatch.setattr(_trial_guard, "evidence", lambda: TrialGuardEvidence(guard=record, fresh=True))
+    monkeypatch.setattr(agent_info, "_profile_fields", lambda: {"profile_bundle_id": "b"*64})
+    try:
+        manager = await restart(harness, store)
+        assert manager.get_readiness() is ReadinessState.READY
+        assert harness.count(WARMUP_PATH) == 1
+        monkeypatch.setattr(_trial_guard, "evidence", unittest.mock.Mock(side_effect=ValueError))
+        assert (await manager.refresh()).readiness != "READY"
+        assert store.update_instance(PROFILE, cli_flags=None)
+        plain = _row(store)
+        assert plain.served_model_name == alias and plain.container_image == fields["container_image"]
+        assert profile_revision(plain) != device.revision
+        spec = json.loads(harness.installed["spec"])
+        spec["metadata"] = {"profile_revision": profile_revision(plain)}
+        spec["profile"].update(image=plain.container_image, model=plain.model_id)
+        spec["qualified"]["fixed_flags"] = ["--served-model-name=" + alias]
+        monkeypatch.setitem(harness.installed, "spec", json.dumps(spec))
+        monkeypatch.setattr(agent_info, "_profile_fields", lambda: {"profile_bundle_id": "e"*64})
+        assert (await manager.refresh()).readiness != "READY"
+        manager = await restart(harness, store)
+        assert manager.get_readiness() is not ReadinessState.READY
+        assert harness.count(WARMUP_PATH) == 1 and manager.get_instance_id() == ID_X
+        harness.stop_script_kills = CONTAINER
+        assert (await manager.stop())["ok"]
+        assert len(harness.exec_calls) == 1 and ID_X in harness.exec_calls[0]
+    finally:
+        store.close()
+
+
+async def test_window_guard_uses_transport_socket(harness, monkeypatch):
+    """Exercise the shipped HTTP transport callback against the isolated fixture listener."""
+    from urllib.parse import urlsplit
+
+    from os_organism.EC.device_agents.deploy import _window_trial as pl
+    from os_organism.EC.router.core._agent_helpers import agent_get
+
+    window = object.__new__(pl.Window)
+    window.guard_connecting = None
+    port = urlsplit(harness.base_url).port
+    monkeypatch.setattr(pl, "_AGENT", port)
+    async with window.guard_request() as trace:
+        await agent_get(harness.base_url, "/info", trace=trace)
+        assert window.guard_socket is not None
+    assert window.guard_socket is window.guard_connecting is None

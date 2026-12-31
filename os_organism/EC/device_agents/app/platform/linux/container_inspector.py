@@ -257,9 +257,10 @@ def _live_identity(read, identity, fields):
     name, profile, revision, session, bundle = fields
     if not name.startswith("/") or not profile:
         raise ValueError("missing identity")
-    if revision and not re.fullmatch("[0-9a-f]{64}", json.loads(revision)):
-        raise ValueError("invalid revision")
+    label = re.fullmatch(r'"([0-9a-f]{64})"', revision)
     trial = bool(session or bundle)
+    if trial and revision and not label:
+        raise ValueError("invalid revision")
     if trial:
         session, bundle = json.loads(session), json.loads(bundle)
         if not all(re.fullmatch("[0-9a-f]{64}", v) for v in (session, bundle)):
@@ -275,6 +276,8 @@ def _live_identity(read, identity, fields):
     observed = observe_container(candidate.container_name, runner=inspect)
     if observed.presence != PresenceState.ALIVE or observed.instance_id != identity:
         raise ValueError("incarnation changed")
+    if not trial and label:
+        candidate._live_revision = label[1]
     return candidate
 
 
@@ -308,7 +311,11 @@ def _physical(read, states, rows, result):
                 raise ValueError("unverified label set")
             if not active or foreign or state == "restarting":
                 continue
-            result.live.append(_live_identity(read, identity, fields[12:]))
+            item = _live_identity(read, identity, fields[12:])
+            result.live.append(item)
+            if item.namespace == "productive" and fields[14] and not item._live_revision:
+                # Preserve independently verified ownership for exact stop.
+                complete = False
         except Exception:
             # Preserve other independently bound identities.
             complete = False

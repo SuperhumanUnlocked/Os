@@ -73,7 +73,7 @@ cold_reads = ContextVar("cold_reads", default=False)
 
 
 async def agent_get(
-    agent_url: str, path: str, timeout: float = 10.0
+    agent_url: str, path: str, timeout: float = 10.0, *, trace=None
 ) -> dict:
     """
     GET from Agent2 with JSON response.
@@ -83,10 +83,14 @@ async def agent_get(
     options = {"trust_env": False} if agent_url == "http://127.0.0.1:18001" else {}
     async with httpx2.AsyncClient(timeout=timeout, **options) as client:
         async with asyncio.timeout(timeout if cold_reads.get() else None):
-            resp = await client.get(f"{agent_url}{path}")
+            options = {"extensions": {"trace": trace}} if trace else {}
+            resp = await client.get(f"{agent_url}{path}", **options)
         resp.raise_for_status()
         try:
             data = resp.json()
+            if path == "/runtime/v2/state":
+                # Ignore body claims. Duplicate headers coalesce and fail the exact digest check.
+                data["_live_binding"] = resp.headers.get("X-Os-Live-Revision")
             if path == "/runtime/v2/trial":
                 data["_protection"] = resp.headers.get("X-Os-Trial-Protection")
             return data

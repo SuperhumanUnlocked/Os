@@ -93,7 +93,9 @@ def _manager(store, *, observe=None, lifecycle=None):
         else RuntimeLifecycleStore(store),
         observe=observe if observe is not None else _observer({}),
     )
-    manager._evidence = AsyncMock(return_value=({}, MagicMock()))
+    state = MagicMock()
+    state.matches_revision.return_value = True
+    manager._evidence = AsyncMock(return_value=({"client_id": "internal_2", "device_id": "local"}, state))
     return manager
 
 

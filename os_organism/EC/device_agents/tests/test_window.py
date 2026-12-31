@@ -616,7 +616,7 @@ def test_window_ports_and_dispatch_fence(monkeypatch):
                   [agent, model, agent.replace("8001", "8000")], [agent.replace("45", "90")]):
         with pytest.raises(PermissionError):
             bridge._ports(lines, 8199, 45, cid, 99)
-    rows = "127.0.0.1,18001,22,Listen,0\n127.0.0.1,18199,22,Listen,0"
+    rows = "127.0.0.1,18001,22,Listen,0,0.0.0.0\n127.0.0.1,18199,22,Listen,0,0.0.0.0"
     monkeypatch.setattr(pl, "subprocess", SimpleNamespace(check_output=lambda *a, **kw: rows))
     pl._ports(22)
     for pid in (None, 23):
@@ -689,7 +689,7 @@ def test_active_channel_loss_and_recovery(window, installed_trial, productive_in
                                files=[SimpleNamespace(content=_productive.STUB.decode())])
 
     monkeypatch.setattr(generator, "generate_client_release", generate)
-    monkeypatch.setattr(pl, "_ports", lambda pid=None: None)
+    monkeypatch.setattr(pl, "_ports", lambda pid=None, **kwargs: None)
     monkeypatch.setattr(dev, "drained", lambda item: None)
     pins = dict(port=8199, package=dev.sha(candidate["raw"].encode()), launch=dev.sha(host.encode(candidate["launch"])))
     expected = dict(request=dict(profile_bundle_id=bundle), expected_profiles=dict.fromkeys(profiles, "b"*64))
@@ -824,3 +824,65 @@ def test_active_window_rechecks_service(fault, monkeypatch):
         (4, "new" if fault == "replaced" else "same", ["hash"])))
     with pytest.raises(PermissionError):
         bridge._environment(device, dict(item=dict(unit="hash"), account="test", boot="boot", process=[4, "same"]))
+
+
+def test_attributed_guard_overlap(tmp_path, monkeypatch):
+    import asyncio
+    import os
+
+    from os_organism.EC.device_agents.deploy import _window_trial as pl
+
+    host = "127.0.0.1"
+    pid = os.getpid()
+    listeners = [f"{host},{port},22,Listen,0,0.0.0.0" for port in (18001, 18199)]
+
+    def pair(source, port):
+        return [f"{host},{source},{pid},Established,{port},{host}",
+                f"{host},{port},22,Established,{source},{host}"]
+
+    def sock(source, port):
+        return SimpleNamespace(getsockname=lambda: (host, source), getpeername=lambda: (host, port))
+
+    rows = listeners + pair(51001, 18199)
+    monkeypatch.setattr(pl, "subprocess", SimpleNamespace(check_output=lambda *a, **kw: "\n".join(rows)))
+    w = object.__new__(pl.Window)
+    w.check = lambda: None
+    w.wire = SimpleNamespace(process=SimpleNamespace(pid=22, returncode=None))
+    w.pending, w.marker = tmp_path / "pending", tmp_path / "channel"
+    w.decision = {"effect": None}
+    w.marker.write_bytes(pl.encode(w.decision))
+    w.model_socket = sock(51001, 18199)
+    w.guard_socket = w.guard_connecting = None
+
+    async def check():
+        await w._channel_check()
+        async with w.guard_request() as trace:
+            rows.extend(pair(51002, 18001))
+            checking = asyncio.create_task(w._channel_check())
+            await asyncio.sleep(0)
+            assert not checking.done()
+            stream = SimpleNamespace(get_extra_info=lambda key: sock(51002, 18001))
+            await trace("connection.connect_tcp.complete", {"return_value": stream})
+            await checking
+            valid = rows.copy()
+            for invalid in (valid[:-1], valid + pair(51003, 18001), valid + pair(51004, 18199),
+                            valid + listeners[:1], valid[1:], valid[:-2] + pair(51005, 18001),
+                            [line.replace(f",{pid},Established", ",99999,Established") for line in valid],
+                            [line.replace(",22,Listen", ",23,Listen") for line in valid],
+                            [line.replace("Established", "CloseWait") for line in valid],
+                            [line.replace(f",18001,{host}", ",18001,127.0.0.2") for line in valid]):
+                rows[:] = invalid
+                with pytest.raises(device.Refusal):
+                    await w._channel_check()
+            rows[:] = valid
+        with pytest.raises(device.Refusal):
+            await w._channel_check()
+        del rows[-2:]
+        await w._channel_check()
+        w.model_socket = None
+        with pytest.raises(device.Refusal):
+            await w._channel_check()
+        with pytest.raises(device.Refusal):
+            pl._ports()
+
+    asyncio.run(check())

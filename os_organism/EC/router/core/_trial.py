@@ -251,6 +251,8 @@ class TrialControl:
                 await asyncio.to_thread(connection.connect)
             connected = connection.sock
             self.connected = True
+            if self.window is not None:
+                self.window.model_socket = connected
             if await self.verify(instance) != detail or self.cancelled or self.manager._host_exiting:
                 raise v2.Refusal("Trial request abandoned")
             if deadline is not None:
@@ -275,6 +277,8 @@ class TrialControl:
             raise
         finally:
             self.connected = False
+            if self.window is not None:
+                self.window.model_socket = None
             if connection is not None:
                 connection.close()
         if await self.verify(instance) != detail:
@@ -334,7 +338,7 @@ class TrialControl:
         expected = None if description is None else dict(description, instance_id=instance.expected_instance_id)
         if description and description["_protection"] == "d10":
             self.guard = _cold.Guard(self.url, instance.expected_instance_id,
-                                     (instance.candidate_session_id, instance.candidate_bundle_id))
+                                     (instance.candidate_session_id, instance.candidate_bundle_id), self.window)
         try:
             detail = await _cold.run(self._check(instance, starting, deadline, expected), deadline, self.cancel_signal,
                                      self.guard.check if self.guard else None, starting=starting)
@@ -374,7 +378,11 @@ class TrialControl:
             return None
         self.attach(live)
         try:
-            await self.probe(live, starting=False)
+            deadline = asyncio.get_running_loop().time() + 30
+            self.guard = None
+            async with asyncio.timeout_at(deadline):
+                detail = await self.verify(live)
+                await self.probe(live, starting=False, deadline=deadline, description=detail)
         except ProbeFailure as exc:
             self.problem = str(exc) + " Refresh required."
         except Exception:

@@ -4,7 +4,7 @@ import ast
 import asyncio
 import time
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx2
 import pytest
@@ -111,6 +111,10 @@ def _attached(tmp_path, *, status="RUNNING", observe=None,
         observe=observe if observe is not None
         else _observer(PresenceState.ALIVE, instance_id=ID_A),
     )
+    state = MagicMock()
+    state.matches_revision.return_value = True
+    manager._ready_device = "local"
+    manager._evidence = AsyncMock(return_value=({"device_id": "local", "client_id": "internal_2"}, state))
     manager.reconcile_control([
         _result("vllm-real", ReconcileAction.NO_WRITE_ALIVE, instance_id=ID_A),
     ])
@@ -742,3 +746,103 @@ class TestServiceWiring:
         source = self.SERVICE.read_text(encoding="utf-8")
         assert "control_state is ControlState.CONTROLLED" in source
         assert "get_attached_profile_id() is not None" in source
+
+
+@pytest.mark.parametrize("fault", ["lost", "blocked", "before", "after", "model", "reply", "image", "revision"])
+async def test_guarded_reacquisition(tmp_path, monkeypatch, fault):
+    import json
+
+    from os_organism.EC.registry.launch_schema import profile_revision
+    from os_organism.EC.router.core import _cold, _health
+
+    from ._inventory_seam import composed_flags
+
+    store = _real_store(tmp_path, served_model_name="alias", model_revision="b"*40,
+                        container_image="fixture/image@sha256:"+"c"*64, cli_flags=json.dumps(composed_flags()))
+    revision = profile_revision(store.get_instance("vllm-real"))
+    posts = []
+    started = asyncio.Event()
+    lost = False
+    replaced = False
+    checks = []
+
+    async def observe(name, **kwargs):
+        obs = await _observer(PresenceState.ALIVE, instance_id="d"*64 if replaced else ID_A)(name)
+        obs.artifact_id = "sha256:" + "c"*64
+        return obs
+
+    async def proof(url, path, **kwargs):
+        assert path == "/runtime/v2/trial/guard"
+        checks.append(len(posts))
+        if lost:
+            raise TimeoutError
+        return dict(fresh=True, guard=dict(
+            instance_id=ID_A, operation="a"*32, phase="guarded", samples=3, poll_seconds=1,
+            candidate_session_id=("f" if fault == "image" else "c")*64,
+            candidate_bundle_id="e"*64 if fault == "revision" else revision,
+            sampled_ms=10, updated_ms=10, started_ms=1, intervention="none",
+            trigger=None, tripped_ms=None, intervention_ms=None))
+
+    async def get(url):
+        nonlocal replaced
+        response = MagicMock(status_code=200)
+        if url.endswith("/v1/models"):
+            replaced = fault == "before"
+            response.json.return_value = {"data": [{"id": "other" if fault == "model" else "alias"}]}
+        return response
+
+    async def post(url, json):
+        nonlocal lost, replaced
+        posts.append(json["model"])
+        replaced = fault == "after"
+        if fault == "blocked":
+            lost = True
+            started.set()
+            await asyncio.Event().wait()
+        response = MagicMock(status_code=200)
+        response.json.return_value = dict(model="other" if fault == "reply" else "alias",
+                                          choices=[dict(message=dict(content="ok"))])
+        return response
+
+    client = MagicMock()
+    client.__aenter__.return_value = client
+    client.get, client.post = get, post
+    monkeypatch.setattr(_health.httpx2, "AsyncClient", lambda **kwargs: client)
+    monkeypatch.setattr(_cold, "agent_get", proof)
+    if fault == "blocked":
+        sleep = asyncio.sleep
+
+        async def tick(delay):
+            await (started.wait() if delay else sleep(0))
+
+        monkeypatch.setattr(asyncio, "sleep", tick)
+
+    async def restart():
+        manager = RuntimeManager(config=_real_config(), agent_url="http://agent:8000",
+                                 registry_store=store, lifecycle_store=RuntimeLifecycleStore(store), observe=observe)
+        state = MagicMock(occupancy="PRODUCTIVE")
+        state.productive.return_value = True
+        state.matches_revision.return_value = True
+        info = {"profile_bundle_id": "b"*64, "device_id": "local", "client_id": "internal_2"}
+        manager._evidence = AsyncMock(return_value=(info, state))
+        await manager.reconnect([_result("vllm-real", ReconcileAction.NO_WRITE_ALIVE, instance_id=ID_A)])
+        await manager.evaluate_readiness()
+        return manager
+
+    try:
+        manager = await restart()
+        assert checks
+        if fault == "lost":
+            assert manager.get_readiness() is ReadinessState.READY
+            lost = True
+            assert (await manager.refresh()).readiness != "READY"
+            assert manager.get_instance_id() == ID_A
+            manager = await restart()
+            assert manager.get_instance_id() == ID_A
+        assert manager.get_readiness() is not ReadinessState.READY
+        assert manager._state is not HeavyState.READY
+        assert posts == (["alias"] if fault in {"lost", "blocked", "reply", "after"} else [])
+        if fault == "blocked":
+            assert checks[-1] == 1
+    finally:
+        store.close()
