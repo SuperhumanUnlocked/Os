@@ -163,7 +163,8 @@ fn judge(
     match (stated.origin, &stated.proof) {
         (Origin::Unknown, Proof::Uncertain { reason }) if !blank(reason) => Ok(()),
         (Origin::Internal, Proof::Candidate { path: file }) => {
-            if !in_context(batch, context, file) {
+            // A program nobody imports still sees itself.
+            if file != path && !in_context(batch, context, file) {
                 return Err("a file its context cannot see");
             }
             let target = stated.target.as_deref();

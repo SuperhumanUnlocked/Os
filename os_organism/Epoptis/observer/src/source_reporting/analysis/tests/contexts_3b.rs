@@ -222,7 +222,7 @@ fn shallow_of(version: &'static str) -> Imports<'static> {
     }
 }
 
-fn change<'r>(result: &'r AnalysisResult, context: &str, path: &str) -> &'r Change {
+pub(super) fn change<'r>(result: &'r AnalysisResult, context: &str, path: &str) -> &'r Change {
     let mut found = result.changes.iter();
     found
         .find(|change| change.context == context && change.path.as_deref() == Some(path))
@@ -660,14 +660,22 @@ fn only_what_a_change_can_reach_is_analyzed_again() {
     assert_eq!(moved_contexts(&result), [""; 0]);
     let published = steps.lab.stored();
 
-    // What was published at L1 is no reference for L2 and is not replaced.
+    // What was published at L1 is no reference for L2, and L2 facts of a part
+    // of it do not go beside it.
+    let refuse = |steps: &Steps, changes: Value| {
+        let (starts, before) = (deep.starts.get(), steps.lab.stored());
+        let refused = steps.lab.ask(&steps.request(changes), &deep);
+        assert_eq!(
+            (refused.status, codes(&refused)),
+            (Status::Failed, vec![GapCode::UnsupportedDepth])
+        );
+        assert!(refused.gaps[0].detail.contains("publish false"));
+        assert_eq!(deep.starts.get(), starts);
+        assert!(steps.lab.stored() == before);
+    };
     let starts = deep.starts.get();
-    let refused = steps.lab.ask(&steps.request(json!({"depth": "L2"})), &deep);
-    assert_eq!(
-        (refused.status, codes(&refused)),
-        (Status::Failed, vec![GapCode::UnsupportedDepth])
-    );
-    assert!(refused.gaps[0].detail.contains("publish false"));
+    let part = json!({"kind": "paths", "paths": ["app/"]});
+    refuse(&steps, json!({"depth": "L2", "scope": part.clone()}));
     let mut compare = steps.request(json!({"operation": "COMPARE", "depth": "L2"}));
     let compared = steps.lab.ask(&compare, &deep);
     assert_eq!(codes(&compared), [GapCode::ReferenceMismatch]);
@@ -682,9 +690,19 @@ fn only_what_a_change_can_reach_is_analyzed_again() {
     assert!(blocks(&result).iter().all(|b| b.depth == Some(Depth::L2)));
     assert!(steps.lab.stored() == published);
 
+    // For all that is stored it takes the place of the L1 facts, and L1 does
+    // not come back, neither for a part nor for all.
+    let result = steps.lab.ask(&steps.request(json!({"depth": "L2"})), &deep);
+    assert!(result.metrics.published, "{:?}", result.gaps);
+    assert_eq!(result.delivery, Some(Delivery::Full));
+    assert_eq!((result.metrics.reused_blocks, result.changes.len()), (0, 0));
+    let stored = steps.lab.current("lane_1").payload;
+    assert!(stored.scopes.iter().all(|known| known.depth == Depth::L2));
+    assert!((stored.blocks.iter()).all(|stored| stored.block.depth == Some(Depth::L2)));
+    refuse(&steps, json!({"depth": "L1"}));
+    refuse(&steps, json!({"depth": "L1", "scope": part}));
+
     // Published at L2, a body has its whole context analyzed again.
-    std::fs::remove_dir_all(steps.lab.structure("lane_1")).unwrap();
-    steps.lab.ask(&steps.request(json!({"depth": "L2"})), &deep);
     files.insert("app/provider.py".into(), "VALUE = 4\n".into());
     steps.commit(&files);
     steps.lab.ask(&steps.request(json!({"depth": "L2"})), &deep);

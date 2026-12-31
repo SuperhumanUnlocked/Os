@@ -401,7 +401,8 @@ impl Operator<'_> {
             return Err(Gap::new(code, why).into());
         }
 
-        // Facts of two depths are no reference for each other.
+        // Facts of two depths are no reference for each other: a deeper
+        // analysis replaces all there is, and nothing else changes the depth.
         let request = self.request;
         if let (Some(_), Loaded::Valid(current)) = (writer, &loaded)
             && let Some(why) = current.payload.other_depth(request.depth)
@@ -1003,7 +1004,7 @@ fn validated(
             if !relations.contains(&edge.relation) {
                 return refuse("a relation it does not declare at this depth");
             }
-            if !known.visible.contains(&edge.target_path) {
+            if edge.target_path != path && !known.visible.contains(&edge.target_path) {
                 return refuse("a target its context cannot see");
             }
             if edge.target != node_key(&edge.target_path) && !known.nodes.contains(&edge.target) {

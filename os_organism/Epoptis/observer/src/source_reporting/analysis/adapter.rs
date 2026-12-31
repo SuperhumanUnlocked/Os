@@ -53,8 +53,8 @@ const MAX_FILE: u64 = 64 << 20;
 /// What a run may take.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Limits {
-    /// One adapter run. The imports of a whole lane take about 4 s; the types
-    /// of its three worlds, which protocol 3 leaves room for, minutes.
+    /// One adapter run. The imports of a whole lane take about 4 s; all
+    /// relations, with the types of its three worlds, about 65 s.
     pub adapter: Duration,
     /// The whole operation.
     pub guard: Duration,

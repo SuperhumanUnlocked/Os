@@ -131,7 +131,7 @@ impl Payload {
     }
 
     /// Why its facts are no reference at `depth`, if they are none. An
-    /// installation publishes one depth; an older build could mix them.
+    /// installation holds one depth; an older build could mix them.
     pub(super) fn other_depth(&self, depth: Depth) -> Option<String> {
         let known: BTreeSet<Depth> = self.scopes.iter().map(|known| known.depth).collect();
         let others = known.iter().any(|known| *known != depth);
@@ -140,12 +140,14 @@ impl Payload {
     }
 
     /// Whether publishing `scope` with `profiles` at `depth` leaves facts of
-    /// that depth alone, in a store that has several.
+    /// that depth alone: it takes the place of every scope of another one, and
+    /// is the deepest analysis known or joins facts of its own depth.
     pub(super) fn settles(&self, scope: &Scope, profiles: &[String], depth: Depth) -> bool {
         let replaced = |known: &Analyzed| {
             scope.covers(&known.scope) && known.profiles.iter().all(|own| profiles.contains(own))
         };
-        self.scopes.iter().any(|known| known.depth == depth)
+        let known = || self.scopes.iter().map(|known| known.depth);
+        (known().any(|known| known == depth) || known().all(|known| known < depth))
             && (self.scopes.iter()).all(|known| known.depth == depth || replaced(known))
     }
 

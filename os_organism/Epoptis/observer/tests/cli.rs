@@ -125,6 +125,8 @@ fn a_refused_configuration_exits_one_and_starts_nothing() {
 struct Running {
     child: Child,
     facts: String,
+    /// What it wrote to stderr so far.
+    errors: std::sync::Arc<std::sync::Mutex<String>>,
     lines: std::sync::mpsc::Receiver<String>,
     /// The configuration and instance it runs as: `drop` stops it by them.
     config: std::path::PathBuf,
@@ -153,9 +155,17 @@ impl Running {
             .envs(environment.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("observer starts");
+        let errors = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let (stderr, kept) = (child.stderr.take().unwrap(), errors.clone());
+        let reading = std::thread::spawn(move || {
+            for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line);
+                kept.lock().unwrap().push_str(&format!("{line}\n"));
+            }
+        });
         let stdout = child.stdout.take().unwrap();
         let (sender, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -168,6 +178,7 @@ impl Running {
         let mut running = Self {
             child,
             facts: String::new(),
+            errors,
             lines,
             config: config.to_path_buf(),
             instance: instance.to_string(),
@@ -179,7 +190,11 @@ impl Running {
                 return running;
             }
         }
-        panic!("observer ended before running:\n{}", running.facts);
+        let ended = running.exit_within(Duration::from_secs(5));
+        if ended.is_some() {
+            let _ = reading.join();
+        }
+        panic!("observer not running (exit {ended:?}):\n{}", running.facts);
     }
 
     /// Every line printed within `span`.
@@ -202,6 +217,10 @@ impl Running {
 /// during a spawn is how a collector child could be left behind.
 impl Drop for Running {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            let errors = self.errors.lock().map(|errors| errors.clone());
+            eprintln!("the Observer's stderr:\n{}", errors.unwrap_or_default());
+        }
         if !matches!(self.child.try_wait(), Ok(Some(_))) {
             let stopped = observer(&[
                 "stop",
@@ -612,18 +631,26 @@ fn launcher(base: &Path, report: &str) -> std::path::PathBuf {
     root
 }
 
-/// A free loopback port whose paired Os port (port - 820) is valid.
+/// A loopback port for the caller alone, whose paired Os port (port - 820) is
+/// valid. It is not bound yet, so two things keep it free: it lies below the
+/// range Windows takes the ports of connections from, and its UDP twin stays
+/// bound until this process ends, which tells every other caller, in this
+/// process or beside it, that it is taken.
 fn free_port() -> u16 {
-    loop {
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        if port > 820 {
+    const PORTS: std::ops::Range<u32> = 30_000..48_000;
+    static NEXT: std::sync::OnceLock<std::sync::atomic::AtomicU32> = std::sync::OnceLock::new();
+    let next = NEXT.get_or_init(|| (std::process::id().wrapping_mul(97)).into());
+    for _ in PORTS {
+        let turn = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let port = (PORTS.start + turn % (PORTS.end - PORTS.start)) as u16;
+        if let Ok(claim) = std::net::UdpSocket::bind(("127.0.0.1", port))
+            && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+        {
+            std::mem::forget(claim);
             return port;
         }
     }
+    panic!("no free loopback port");
 }
 
 /// One GET on a fresh connection: (status, body as JSON or null).

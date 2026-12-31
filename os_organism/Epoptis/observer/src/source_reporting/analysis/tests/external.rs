@@ -56,6 +56,10 @@ const HOOK: &str = r##"
                 found = answer_job(job)
                 exec(mode, {"found": found, "base": base, "twist": None, "json": json})
                 return found
+        elif mode == "no ty":
+            def start(*asked):
+                raise Broken("ty ended")
+            Sessions.start = start
         elif mode == "replace itself":
             open(__file__, "a").write("# changed\n")
 "##;
@@ -419,6 +423,121 @@ fn the_real_adapter_keeps_contexts_apart_and_answers_for_what_is_open() {
         links("sum", "hidden", &program),
         [path("sum", "repository/solution.py")]
     );
+
+    // No lookup finds a program, and still it sees what it defines itself.
+    files.insert(program.clone(), "def main(): ...\nmain()\n".into());
+    commit(&files);
+    let mut deep = staged.head();
+    merge(&mut deep, json!({"depth": "L4", "publish": false}));
+    let deep = staged.ask(&deep);
+    assert_eq!(codes(&deep), [GapCode::AdapterMissing], "{:?}", deep.gaps);
+    let edges = &block(&deep, &program).facts.edges;
+    assert_eq!(
+        edges.iter().map(|edge| edge.relation).collect::<Vec<_>>(),
+        [Relation::Calls, Relation::Defines]
+    );
+}
+
+/// Evidence cases C21, C22, C24 and C25 with the real adapter and the real
+/// `ty`: the provider of an inferred type changes and its caller does not; the
+/// delta is what an analysis without a store finds; without `ty` the facts of
+/// the source stay; and no repeat starts anything.
+#[test]
+fn a_call_follows_the_type_its_provider_gives_and_outlives_a_failed_ty() {
+    const CALLER: &str = "app/caller.py";
+    const HELPER: &str = "app/helper.py";
+    let staged = Staged::new();
+    let helper = |made: &str| format!("import kinds\ndef made():\n    return kinds.{made}()\n");
+    let kinds = "class One:\n    def go(self): ...\nclass Two(One):\n    def go(self): ...\n";
+    let call = "from helper import made\ndef run():\n    made().go()\n";
+    staged.lab.rig.commit(&[
+        (CALLER, call),
+        (HELPER, &helper("One")),
+        ("app/kinds.py", kinds),
+    ]);
+    let request = |parts: Value| {
+        let scope = json!({"kind": "paths", "paths": ["app/"]});
+        let mut request = analyze(
+            commit(&staged.lab.head()),
+            json!({"depth": "L4", "scope": scope}),
+        );
+        merge(&mut request, parts);
+        request
+    };
+    let calls = |result: &AnalysisResult| -> Vec<(String, String)> {
+        let facts = &block(result, CALLER).facts;
+        let calls = (facts.edges.iter()).filter(|edge| edge.relation == Relation::Calls);
+        let mut calls: Vec<_> = calls
+            .map(|edge| {
+                let methods =
+                    (edge.evidence.iter()).map(|at| &facts.evidence[*at as usize].method[..]);
+                (edge.target.clone(), methods.collect::<Vec<_>>().join(", "))
+            })
+            .collect();
+        calls.sort();
+        calls
+    };
+    let target =
+        |path: &str, name: &str, methods: &str| (format!("Os:{path}#{name}"), methods.to_string());
+    let made = |methods: &str| target(HELPER, "made", methods);
+    let both = "ast, ty definition";
+    let repeat = |stored: &AnalysisResult| {
+        let again = staged.ask(&request(json!({})));
+        assert_eq!(again.metrics.adapter_starts, 0);
+        assert_eq!(
+            (&again.result_id, again.status),
+            (&stored.result_id, stored.status)
+        );
+    };
+
+    let first = staged.ask(&request(json!({})));
+    assert_eq!(first.metrics.adapter_starts, 1, "{:?}", first.gaps);
+    let one = target("app/kinds.py", "One.go", "ty definition");
+    assert_eq!(calls(&first), [made(both), one]);
+    repeat(&first);
+
+    // Both were asked again, in one run, and the caller's bytes are the same.
+    staged.lab.rig.commit(&[(HELPER, &helper("Two"))]);
+    let moved = staged.ask(&request(json!({})));
+    assert_eq!(
+        (moved.metrics.adapter_starts, moved.metrics.reused_blocks),
+        (1, 0)
+    );
+    let two = target("app/kinds.py", "Two.go", "ty definition");
+    assert_eq!(calls(&moved), [made(both), two]);
+    assert_eq!(
+        contexts_3b::change(&moved, "Python", CALLER).aspects,
+        [contract::Aspect::Facts]
+    );
+    let kept = staged.lab.structure("lane_1");
+    let aside = kept.with_extension("aside");
+    std::fs::rename(&kept, &aside).unwrap();
+    let clean = staged.ask(&request(json!({"publish": false})));
+    std::fs::rename(&aside, &kept).unwrap();
+    assert_eq!(
+        (clean.metrics.adapter_starts, &clean.result_id),
+        (1, &moved.result_id)
+    );
+    let stored = staged.lab.current("lane_1").payload.blocks;
+    let stored: Vec<&Block> = stored.iter().map(|stored| &stored.block).collect();
+    assert_eq!(stored, blocks(&clean).iter().collect::<Vec<_>>());
+
+    // One tool of two: what the source says stays, its gaps name the other.
+    staged.lab.rig.commit(&[(HELPER, &helper("One"))]);
+    staged.set("no ty");
+    let partial = staged.ask(&request(json!({})));
+    assert_eq!(partial.status, Status::Partial);
+    assert!(partial.metrics.published);
+    assert_eq!(calls(&partial), [made("ast")]);
+    let gaps = &block(&partial, CALLER).facts.gaps;
+    let lost = (gaps.iter())
+        .filter(|gap| gap.detail == "ty ended")
+        .map(|gap| gap.code);
+    assert_eq!(
+        lost.collect::<Vec<_>>(),
+        [GapCode::PartialTarget, GapCode::Unresolved]
+    );
+    repeat(&partial);
 }
 
 const DEVICE: &str = "os_organism/EC/device_agents";
