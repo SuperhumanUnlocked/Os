@@ -131,7 +131,7 @@ def proven(tmp_path_factory) -> Path:
     _write(base, OUTSIDE)
     (lab.repo / HELPER).write_bytes((REPO_ROOT / HELPER).read_bytes())
     _write(lab.repo, {".venv/pyvenv.cfg": f"home = {base / 'python'}\nversion_info = 3.14.0\n",
-                      ".venv/Scripts/python.exe": "launcher"})
+                      ".venv/Scripts/python.exe": "launcher", ".venv/Scripts/ty.exe": "ty"})
     lab.git("init", "-q")
     lab.git("config", "core.autocrlf", "false")
     lab.commit()
@@ -189,6 +189,7 @@ def test_a_move_a_deletion_and_a_mode_change_each_count(lab):
     ("homes/cargo/bin/cargo-nextest.exe", "tool.cargo-nextest"),
     (f"{TOOLCHAIN}/bin/rustc.exe", "toolchain.files"),
     ("repo/.venv/Scripts/python.exe", "python.launcher"),
+    ("repo/.venv/Scripts/ty.exe", "python.ty"),
     ("homes/cargo/config.toml", "settings.config"),
 ])
 def test_a_tool_only_change_changes_it_without_a_git_delta(lab, path, identity):

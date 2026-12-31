@@ -11,9 +11,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::contract::{
-    Assurance, Change, ChangeKind, Confidence, Content, Edge, Evidence, SourceKind,
-};
+use super::contract::{Assurance, Change, ChangeKind, Confidence, Content, Evidence, SourceKind};
 use super::store::{CURRENT_FILE, Current};
 use super::*;
 use crate::source_reporting::evidence::{blob_id, sha256};
@@ -145,6 +143,8 @@ impl Adapter for Imports<'_> {
         (self.during)();
         Observation {
             claims: Ok(claims),
+            origins: None,
+            defined: BTreeSet::new(),
             run: None,
         }
     }
@@ -1909,4 +1909,5 @@ fn two_installations_publish_at_once() {
 }
 
 mod contexts_3b;
+mod environment;
 mod external;

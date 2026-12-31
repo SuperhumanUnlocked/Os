@@ -12,12 +12,18 @@
 //! what their links can depend on: the hash of a context. [`refresh`] keeps
 //! the facts of a file that is the same in a context that is the same, and
 //! one adapter run per language answers for all others.
+//!
+//! **Surroundings.** What a name means can depend on what is installed:
+//! [`environment`] reads the Python worlds of the installation, as evidence of
+//! the context hash and of an adapter's [`origin`] claims.
 
 pub mod contract;
 
 mod adapter;
 mod compare;
 mod contexts;
+mod environment;
+mod origin;
 mod reader;
 mod refresh;
 mod release;
@@ -35,9 +41,11 @@ use self::compare::Reference;
 use self::contexts::{Context, Contexts, decides};
 use self::contract::{
     ANALYSIS_VERSION, AdapterRun, AnalysisRequest, AnalysisResult, Binding, Block, ContextCoverage,
-    Coverage, DEFAULT_PROFILE, Delivery, Depth, Facts, Gap, GapCode, Node, NodeKind, Operation,
-    Relation, Role, Settings, Source, Span, Status, Stop, Tool, digest_of, within,
+    Coverage, DEFAULT_PROFILE, Delivery, Depth, Edge, Facts, Gap, GapCode, Node, NodeKind,
+    Operation, Relation, Role, Settings, Source, Span, Status, Stop, Tool, digest_of, within,
 };
+use self::environment::Environments;
+use self::origin::{Origin, Origins};
 use self::reader::{File, Reader, SourceSnapshot, analyzable};
 use self::release::Release;
 use self::store::{Analyzed, Current, Installation, Loaded, Payload, Rejection, Writer, node_key};
@@ -180,7 +188,8 @@ impl AnalysisContext {
 /// Its answers are claims: the Guard validates each before it is a fact.
 trait Adapter {
     fn tool(&self) -> Tool;
-    /// The deepest level it can answer.
+    /// The deepest level it can answer. A relation above the level of a run is
+    /// none of its answer.
     fn depth(&self) -> Depth;
     /// Every relation it reports, sorted.
     fn relations(&self) -> Vec<Relation>;
@@ -191,6 +200,11 @@ trait Adapter {
 struct Observation {
     /// The facts of every target by path; or why there are none.
     claims: Result<BTreeMap<String, Facts>, String>,
+    /// Where the reference targets of every answered file come from; none of
+    /// an adapter that states no origins.
+    origins: Option<Origins>,
+    /// Keys of nodes in files that were not asked about.
+    defined: BTreeSet<String>,
     /// What it took, for an external one.
     run: Option<AdapterRun>,
 }
@@ -214,7 +228,15 @@ struct Batch<'a> {
     sources: BTreeMap<&'a str, Given<'a>>,
     /// Each with the one context its names are looked up in.
     targets: BTreeMap<&'a str, &'a Context>,
+    environments: &'a Environments,
     watch: &'a Watch,
+}
+
+/// The relations `adapter` reports of files analyzed at `depth`, sorted.
+fn reported(adapter: &dyn Adapter, depth: Depth) -> Vec<Relation> {
+    let mut relations = adapter.relations();
+    relations.retain(|relation| relation.level() <= depth);
+    relations
 }
 
 /// Answer the one request on `input`. An error means nothing was read from
@@ -337,6 +359,13 @@ struct Operator<'a> {
     watch: &'a Watch,
 }
 
+/// What one operation reads, the same for its whole length.
+struct View<'a> {
+    snapshot: &'a SourceSnapshot<'a>,
+    contexts: &'a Contexts,
+    environments: &'a Environments,
+}
+
 /// The analyzed scope before it is compared with anything.
 struct Outcome {
     binding: Binding,
@@ -372,10 +401,38 @@ impl Operator<'_> {
             return Err(Gap::new(code, why).into());
         }
 
+        // Facts of two depths are no reference for each other.
+        let request = self.request;
+        if let (Some(_), Loaded::Valid(current)) = (writer, &loaded)
+            && let Some(why) = current.payload.other_depth(request.depth)
+            && !(current.payload).settles(&request.scope, &request.profiles, request.depth)
+        {
+            let why = format!("the installation's facts are {why}: this needs publish false");
+            return Err(Gap::new(GapCode::UnsupportedDepth, why).into());
+        }
+
         let reading = Instant::now();
         let snapshot = reader.snapshot(&self.request.source, &self.request.scope)?;
-        result.metrics.snapshot_ms = millis(reading);
         self.watch.alive()?;
+        let contexts = Contexts::derive(&snapshot)?;
+        // They matter to an adapter's answers only.
+        let environments = if self.adapter(Label::Python).is_some() {
+            Environments::collect(reader.root, &snapshot, &contexts, self.watch)?
+        } else {
+            Environments::default()
+        };
+        result.metrics.snapshot_ms = millis(reading);
+        // The sources last: their check ends with the pointer of a release.
+        let recheck = || {
+            environments.recheck(self.watch)?;
+            self.watch.alive()?;
+            snapshot.recheck()
+        };
+        let view = View {
+            snapshot: &snapshot,
+            contexts: &contexts,
+            environments: &environments,
+        };
 
         let current = match &loaded {
             Loaded::Valid(current) => Some(current.as_ref()),
@@ -383,16 +440,11 @@ impl Operator<'_> {
         };
         match self.request.operation {
             Operation::Compare => {
-                self.compare(result, &snapshot, &loaded)?;
-                self.watch.alive()?;
-                snapshot.recheck()?;
+                self.compare(result, &view, &loaded)?;
+                recheck()?;
             }
             Operation::Analyze => {
-                let outcome = self.analyze(result, &snapshot, current)?;
-                let ready = || {
-                    self.watch.alive()?;
-                    snapshot.recheck()
-                };
+                let outcome = self.analyze(result, &view, current)?;
                 self.deliver(result, &snapshot, current, &outcome)?;
                 let next = writer.map(|writer| {
                     let empty = Payload::empty(place.installation.clone());
@@ -410,10 +462,10 @@ impl Operator<'_> {
                     Some((writer, next))
                         if current.is_none_or(|current| current.payload != next) =>
                     {
-                        writer.publish(bytes.as_deref(), &next, ready)?;
+                        writer.publish(bytes.as_deref(), &next, recheck)?;
                         result.metrics.published = true;
                     }
-                    _ => ready()?,
+                    _ => recheck()?,
                 }
             }
         }
@@ -433,13 +485,13 @@ impl Operator<'_> {
     fn compare(
         &self,
         result: &mut AnalysisResult,
-        snapshot: &SourceSnapshot,
+        view: &View,
         loaded: &Loaded,
     ) -> Result<(), Stop> {
         let request = self.request;
-        let contexts = Contexts::derive(snapshot)?;
-        let binding = self.binding(snapshot, &contexts);
-        let mut blocks: Vec<Block> = (self.requested(snapshot, &contexts).into_iter())
+        let (snapshot, contexts) = (view.snapshot, view.contexts);
+        let binding = self.binding(view, request.depth);
+        let mut blocks: Vec<Block> = (self.requested(snapshot, contexts).into_iter())
             .flat_map(|(_, bare)| bare)
             .collect();
         blocks.sort_by_cached_key(Block::key);
@@ -465,6 +517,8 @@ impl Operator<'_> {
                         GapCode::ReferenceMismatch,
                         "base_id is not the scope's last result",
                     ));
+                } else if let Some(why) = current.payload.other_depth(request.depth) {
+                    gaps.push(Gap::new(GapCode::ReferenceMismatch, why));
                 } else {
                     let reference = Reference::new(current, &request.scope, &request.profiles);
                     if !reference.covered {
@@ -489,12 +543,12 @@ impl Operator<'_> {
     fn analyze(
         &self,
         result: &mut AnalysisResult,
-        snapshot: &SourceSnapshot,
+        view: &View,
         current: Option<&Current>,
     ) -> Result<Outcome, Stop> {
         let request = self.request;
-        let contexts = Contexts::derive(snapshot)?;
-        let binding = self.binding(snapshot, &contexts);
+        let (snapshot, contexts) = (view.snapshot, view.contexts);
+        let binding = self.binding(view, request.depth);
         let mut gaps = snapshot.gaps.clone();
         gaps.extend(contexts.gaps(&request.scope));
         let (unsupported, notes) = self.unsupported(snapshot);
@@ -504,7 +558,7 @@ impl Operator<'_> {
             current.map(|current| Reference::new(current, &request.scope, &request.profiles));
 
         let mut requested: BTreeMap<Label, Vec<(&Context, Vec<Block>)>> = BTreeMap::new();
-        for (context, bare) in self.requested(snapshot, &contexts) {
+        for (context, bare) in self.requested(snapshot, contexts) {
             let same = requested.entry(context.language).or_default();
             same.push((context, bare));
         }
@@ -558,8 +612,7 @@ impl Operator<'_> {
                 && !open.is_empty()
             {
                 let reading = Instant::now();
-                let deep = adapter.depth() > Depth::L1;
-                let batch = self.batch(snapshot, &binding, &contexts, (depth, deep), &open)?;
+                let batch = self.batch(view, &binding, depth, &open)?;
                 result.metrics.batch_ms += millis(reading);
                 result.metrics.adapter_starts += 1;
                 let seen = adapter.observe(&batch);
@@ -579,12 +632,23 @@ impl Operator<'_> {
                 });
                 match claims {
                     Ok(mut claims) => {
+                        // Everything a link can end at.
+                        let mut nodes = seen.defined;
+                        let held = kept.values().flatten().map(|block| &block.facts);
+                        for facts in claims.values().chain(held) {
+                            nodes.extend(facts.nodes.iter().map(|node| node.key.clone()));
+                        }
+                        let origins = seen.origins.as_ref();
                         // A claim that does not hold costs its own context.
                         for (context, bare) in open {
                             let visible = contexts.visible(context.namespace());
-                            let checked =
-                                validated(visible, adapter, &batch, bare.clone(), &mut claims);
-                            match checked {
+                            let known = Known {
+                                visible,
+                                nodes: &nodes,
+                                origins,
+                            };
+                            let own = bare.clone();
+                            match validated(&known, adapter, &batch, own, &mut claims) {
                                 Ok(found) => {
                                     kept.entry(&context.name).or_default().extend(found);
                                 }
@@ -607,7 +671,9 @@ impl Operator<'_> {
                 {
                     coverage.achieved = depth;
                     coverage.analyzed = found.len() as u64;
-                    coverage.relations = adapter.map(|a| a.relations()).unwrap_or_default();
+                    coverage.relations = (adapter.zip(depth))
+                        .map(|(adapter, depth)| reported(adapter, depth))
+                        .unwrap_or_default();
                     blocks.extend(found);
                 }
             }
@@ -659,7 +725,9 @@ impl Operator<'_> {
         let base = current
             .and_then(|current| Some((current, self.record(current)?.result_id.as_ref()?)))
             .filter(|(_, known)| request.base_id.as_ref().is_none_or(|asked| asked == *known));
-        if let Some(current) = current {
+        // Facts of another depth differ without a change of the source.
+        let comparable = |known: &&Current| known.payload.other_depth(request.depth).is_none();
+        if let Some(current) = current.filter(comparable) {
             let reference = Reference::new(current, &request.scope, &request.profiles);
             if reference.covered {
                 result.changes =
@@ -696,7 +764,7 @@ impl Operator<'_> {
         Ok(())
     }
 
-    /// The stored analysis of exactly this scope.
+    /// The stored analysis of exactly this scope and depth.
     fn record<'c>(&self, current: &'c Current) -> Option<&'c Analyzed> {
         let request = self.request;
         current
@@ -706,16 +774,17 @@ impl Operator<'_> {
             .find(|known| known.answers(&request.scope, &request.profiles, request.depth))
     }
 
-    /// The files of `open` and what they can find, for one run. `deep`: the
-    /// adapter's answers can depend on any body.
+    /// The files of `open` and what they can find, for one run at `depth`.
     fn batch<'s>(
         &'s self,
-        snapshot: &'s SourceSnapshot,
+        view: &View<'s>,
         binding: &Binding,
-        contexts: &'s Contexts,
-        (depth, deep): (Depth, bool),
+        depth: Depth,
         open: &[(&'s Context, Vec<Block>)],
     ) -> Result<Batch<'s>, Stop> {
+        let (snapshot, contexts) = (view.snapshot, view.contexts);
+        // Above L1 an answer can depend on any body.
+        let deep = depth > Depth::L1;
         let mut sources: BTreeMap<&str, Given> = BTreeMap::new();
         let mut targets: BTreeMap<&str, &Context> = BTreeMap::new();
         let mut wanted: BTreeSet<&str> = BTreeSet::new();
@@ -749,6 +818,7 @@ impl Operator<'_> {
             files: &snapshot.files,
             sources,
             targets,
+            environments: view.environments,
             watch: self.watch,
         })
     }
@@ -818,8 +888,10 @@ impl Operator<'_> {
             .collect()
     }
 
-    /// The candidate with the hash of every context it has sources for.
-    fn binding(&self, snapshot: &SourceSnapshot, contexts: &Contexts) -> Binding {
+    /// The candidate with the hash of every context it has sources for, as an
+    /// analysis at `depth` depends on it.
+    fn binding(&self, view: &View, depth: Depth) -> Binding {
+        let (snapshot, contexts) = (view.snapshot, view.contexts);
         let mut tools: Vec<Tool> = self.adapters.iter().map(|adapter| adapter.tool()).collect();
         tools.sort_unstable();
         let contexts = contexts
@@ -827,7 +899,8 @@ impl Operator<'_> {
             .map(|context| {
                 let language = context.language;
                 let tool = tools.iter().find(|tool| tool.language == language);
-                let deep = (self.adapter(language)).is_none_or(|known| known.depth() > Depth::L1);
+                let deep = (self.adapter(language))
+                    .is_none_or(|known| known.depth().min(depth) > Depth::L1);
                 let hash: Digest = digest_of(&(
                     (ANALYSIS_VERSION, RULES_VERSION),
                     Repository::Os,
@@ -836,6 +909,7 @@ impl Operator<'_> {
                     &context.name,
                     tool,
                     contexts::inputs(contexts, context, &snapshot.files, deep),
+                    view.environments.of(context).map(|world| &world.identity),
                 ));
                 (context.name.clone(), hash)
             })
@@ -899,17 +973,26 @@ fn role(path: &str) -> Role {
     }
 }
 
-/// The claims of `adapter` as facts of `blocks`, the open ones of one context
-/// that can see `visible`, or why none of them counts.
+/// What the claims of one context are held against.
+struct Known<'a> {
+    /// The files a lookup in it can find.
+    visible: &'a BTreeSet<String>,
+    /// Every node but those of files alone.
+    nodes: &'a BTreeSet<String>,
+    origins: Option<&'a Origins>,
+}
+
+/// The claims of `adapter` as facts of `blocks`, the open ones of one context,
+/// or why none of them counts.
 fn validated(
-    visible: &BTreeSet<String>,
+    known: &Known,
     adapter: &dyn Adapter,
     batch: &Batch,
     mut blocks: Vec<Block>,
     claims: &mut BTreeMap<String, Facts>,
 ) -> Result<Vec<Block>, String> {
     let tool = adapter.tool();
-    let relations = adapter.relations();
+    let relations = reported(adapter, batch.depth);
     for block in &mut blocks {
         let path = block.path.clone();
         let refuse = |why: &str| Err(format!("{path}: {why}"));
@@ -918,11 +1001,26 @@ fn validated(
         };
         for edge in &claimed.edges {
             if !relations.contains(&edge.relation) {
-                return refuse("a relation the adapter does not declare");
+                return refuse("a relation it does not declare at this depth");
             }
-            if !visible.contains(&edge.target_path) {
+            if !known.visible.contains(&edge.target_path) {
                 return refuse("a target its context cannot see");
             }
+            if edge.target != node_key(&edge.target_path) && !known.nodes.contains(&edge.target) {
+                return refuse("a target nobody defines");
+            }
+            if let Some(origins) = known.origins
+                && !shown(origins.get(&path).into_iter().flatten(), edge, &claimed)
+            {
+                return refuse("a link without its origin");
+            }
+        }
+        let open = claimed.gaps.iter().filter_map(|gap| gap.relation);
+        if !open
+            .into_iter()
+            .all(|relation| relations.contains(&relation))
+        {
+            return refuse("an open relation it does not declare at this depth");
         }
         let own = |analyzer: &str, version: &str| analyzer == tool.id && version == tool.version;
         if !(claimed.evidence.iter()).all(|e| own(&e.analyzer, &e.analyzer_version)) {
@@ -972,6 +1070,26 @@ fn validated(
         }
     }
     Ok(blocks)
+}
+
+/// Whether one of `references` has the target of `edge`, at a place of its
+/// evidence, as the candidate's own.
+fn shown<'r>(
+    mut references: impl Iterator<Item = &'r origin::Reference>,
+    edge: &Edge,
+    claimed: &Facts,
+) -> bool {
+    let at = |span: &Span| {
+        let evidence = |at: &u32| claimed.evidence.get(*at as usize);
+        (edge.evidence.iter().filter_map(evidence)).any(|known| known.span == *span)
+    };
+    references.any(|reference| {
+        (&reference.source, reference.relation) == (&edge.source, edge.relation)
+            && at(&reference.span)
+            && (reference.alternatives.iter()).any(|known| {
+                known.origin == Origin::Internal && known.target.as_ref() == Some(&edge.target)
+            })
+    })
 }
 
 #[cfg(test)]

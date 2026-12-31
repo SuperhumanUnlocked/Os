@@ -645,7 +645,9 @@ fn only_what_a_change_can_reach_is_analyzed_again() {
     let result = steps.analyze();
     assert_eq!(result.metrics.reused_blocks, 0);
     assert_eq!(moved_contexts(&result), ["Python", "Python:fix"]);
-    // An adapter that reads deeper can depend on any body it sees.
+
+    // The depth of the request decides, not what the adapter could: at L1
+    // another file's body matters to nobody.
     let deep = Imports {
         depth: Depth::L2,
         ..Imports::default()
@@ -653,7 +655,39 @@ fn only_what_a_change_can_reach_is_analyzed_again() {
     steps.lab.ask(&steps.request(json!({})), &deep);
     files.insert("app/provider.py".into(), "VALUE = 3\n".into());
     steps.commit(&files);
-    steps.lab.ask(&steps.request(json!({})), &deep);
+    let result = steps.lab.ask(&steps.request(json!({})), &deep);
+    assert_eq!(*deep.asked.borrow(), ["app/provider.py"]);
+    assert_eq!(moved_contexts(&result), [""; 0]);
+    let published = steps.lab.stored();
+
+    // What was published at L1 is no reference for L2 and is not replaced.
+    let starts = deep.starts.get();
+    let refused = steps.lab.ask(&steps.request(json!({"depth": "L2"})), &deep);
+    assert_eq!(
+        (refused.status, codes(&refused)),
+        (Status::Failed, vec![GapCode::UnsupportedDepth])
+    );
+    assert!(refused.gaps[0].detail.contains("publish false"));
+    let mut compare = steps.request(json!({"operation": "COMPARE", "depth": "L2"}));
+    let compared = steps.lab.ask(&compare, &deep);
+    assert_eq!(codes(&compared), [GapCode::ReferenceMismatch]);
+    compare["depth"] = "L1".into();
+    let compared = steps.lab.ask(&compare, &deep);
+    assert_eq!(compared.status, Status::Complete, "{:?}", compared.gaps);
+    assert_eq!(deep.starts.get(), starts, "neither starts anything");
+    let quiet = steps.request(json!({"depth": "L2", "publish": false}));
+    let result = steps.lab.ask(&quiet, &deep);
+    assert_eq!(result.delivery, Some(Delivery::Full));
+    assert_eq!((result.metrics.reused_blocks, result.changes.len()), (0, 0));
+    assert!(blocks(&result).iter().all(|b| b.depth == Some(Depth::L2)));
+    assert!(steps.lab.stored() == published);
+
+    // Published at L2, a body has its whole context analyzed again.
+    std::fs::remove_dir_all(steps.lab.structure("lane_1")).unwrap();
+    steps.lab.ask(&steps.request(json!({"depth": "L2"})), &deep);
+    files.insert("app/provider.py".into(), "VALUE = 4\n".into());
+    steps.commit(&files);
+    steps.lab.ask(&steps.request(json!({"depth": "L2"})), &deep);
     assert_eq!(*deep.asked.borrow(), python);
 }
 

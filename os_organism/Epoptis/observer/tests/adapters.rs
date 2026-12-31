@@ -227,7 +227,11 @@ impl Os {
         let venv = r".venv\Lib\site-packages";
         std::fs::create_dir_all(root.join(venv)).unwrap();
         std::fs::create_dir_all(root.join(r".venv\Scripts")).unwrap();
-        for file in [r".venv\pyvenv.cfg", r".venv\Scripts\python.exe"] {
+        for file in [
+            r".venv\pyvenv.cfg",
+            r".venv\Scripts\python.exe",
+            r".venv\Scripts\ty.exe",
+        ] {
             std::fs::copy(self.main.join(file), root.join(file)).unwrap();
         }
         let caddy = root.join(r"os_organism\EC\caddy\runtime\caddy.exe");
@@ -532,17 +536,17 @@ fn two_lanes_and_a_sealed_release_agree_and_stay_apart() {
             ],
         );
     };
-    change("2", "3");
+    change("3", "4");
     lane::stage(&os.lane_2, &os.config());
     let (code, second) = os.ask(&analyze("lane_2", commit(&head)));
     assert_eq!(
         (code, &second["metrics"]["adapter_starts"]),
         (Some(0), &json!(1))
     );
-    assert_eq!(tools(&second)["adapters"][0]["version"], "3");
+    assert_eq!(tools(&second)["adapters"][0]["version"], "4");
     assert_ne!(tools(&second), tools(&lanes[0]));
     let evidence = &block(&second, "consumer.py")["facts"]["evidence"][0];
-    assert_eq!(evidence["analyzer_version"], "3");
+    assert_eq!(evidence["analyzer_version"], "4");
 
     // An unapproved file, another lane's package, another protocol, a second
     // claimant and no package at all: a gap here, no fallback to a peer.
@@ -590,9 +594,9 @@ fn two_lanes_and_a_sealed_release_agree_and_stay_apart() {
         );
         lane::stage(&os.lane_2, &os.config());
     };
-    protocol(2, 1);
-    refused("its protocol is not 2");
-    protocol(1, 2);
+    protocol(3, 2);
+    refused("its protocol is not 3 but 2");
+    protocol(2, 3);
     std::fs::create_dir(adapters.join("other")).unwrap();
     std::fs::copy(
         package.join("adapter.json"),

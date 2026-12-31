@@ -1,6 +1,6 @@
 //! The real lane command and the real Python adapter package in a fixture
 //! tree. Everything written lies in the fixture; the interpreter is a copy of
-//! this lane's own `.venv` launcher and settings.
+//! this lane's own `.venv` launcher and settings, beside its `ty.exe`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -25,6 +25,7 @@ pub fn furnish(root: &Path, hook: &str) {
         &package,
         r".venv\pyvenv.cfg",
         r".venv\Scripts\python.exe",
+        r".venv\Scripts\ty.exe",
     ] {
         std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
         std::fs::copy(own.join(file), root.join(file)).unwrap();

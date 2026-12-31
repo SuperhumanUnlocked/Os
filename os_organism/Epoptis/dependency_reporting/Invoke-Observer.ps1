@@ -461,6 +461,25 @@ function Get-RootInterpreter {
     return @{ Launcher = $launcher; Version = $version; Files = $files }
 }
 
+# The analyzer an adapter.json names in the root environment, as its receipt
+# binds it: path, digest, the version it says itself, and the settings.
+function Get-AdapterTool($Declared, [string]$Id) {
+    $path = "$($Declared['path'])"
+    if ($path -cnotmatch '^Scripts/[A-Za-z0-9_-]+\.exe$' -or $Declared['id'] -cnotmatch '^[a-z][a-z0-9-]*$') {
+        Write-Failure "the adapter $Id names the tool '$($Declared['id'])' at '$path'"
+    }
+    $file = Join-Path $laneRoot '.venv' $path.Replace('/', '\')
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+        Write-Failure "the adapter $Id needs $($Declared['id']) of the root environment: $file is missing"
+    }
+    $digest = Get-Sha256 $file
+    $said = (& $file --version 2>&1 | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $said -cnotmatch "^$($Declared['id']) (\d+\.\d+\.\d+\S*)") {
+        Write-Failure "$file does not say its version: $said"
+    }
+    return [ordered]@{ path = $path; sha256 = "sha256:$digest"; version = $Matches[1]; settings = $Declared['settings'] }
+}
+
 # Stage every language adapter package of this tree below $Place, each with
 # its receipt. $Release: the commit of a release build, '' for a lane. A tree
 # without packages has nothing to stage.
@@ -506,8 +525,9 @@ function Install-LanguageAdapters([string]$Place, [string]$Release) {
                 $own['protocol_version'] -ne $declared['protocol_version'] -or $own['python'] -cne $interpreter.Version) {
                 Write-Failure "the adapter $id calls itself $said, which is not its $ADAPTER_FILE on Python $($interpreter.Version)"
             }
+            $tool = Get-AdapterTool $declared['tool'] $id
             $receipt = [ordered]@{
-                schema_version   = 1
+                schema_version   = 2
                 id               = $id
                 version          = $declared['version']
                 protocol_version = $declared['protocol_version']
@@ -517,6 +537,7 @@ function Install-LanguageAdapters([string]$Place, [string]$Release) {
                     version = $interpreter.Version
                     files   = @($interpreter.Files | ForEach-Object { & $listed $_ $_ })
                 }
+                tool             = $tool
                 source           = [ordered]@{ commit = $commit; dirty = $dirty }
                 staged_at        = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
             }

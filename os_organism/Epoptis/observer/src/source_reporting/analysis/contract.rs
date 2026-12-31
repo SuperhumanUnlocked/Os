@@ -17,9 +17,9 @@ use crate::source_reporting::evidence::{contained, sha256};
 
 pub const SCHEMA_VERSION: u32 = 1;
 /// The version of what this Guard derives by itself: contexts, roles, file
-/// nodes, refresh rule. A change of any needs a new one; it enters every
+/// nodes, refresh rule, environments. A change of any needs a new one; it enters every
 /// context hash.
-pub const ANALYSIS_VERSION: u32 = 2;
+pub const ANALYSIS_VERSION: u32 = 3;
 /// The one profile this version derives.
 pub const DEFAULT_PROFILE: &str = "default";
 const MAX_ID: usize = 64;
@@ -53,6 +53,20 @@ words! {
         Patches, UsesFixture, UsesType,
     }
 }
+impl Relation {
+    /// The first level at which a relation is one: what it links are files,
+    /// declared types, or what the declarations do.
+    pub(super) fn level(self) -> Depth {
+        match self {
+            Self::Imports => Depth::L1,
+            Self::Contains | Self::Defines | Self::Implements | Self::Inherits => Depth::L3,
+            Self::Calls | Self::Overrides | Self::Patches | Self::UsesFixture | Self::UsesType => {
+                Depth::L4
+            }
+        }
+    }
+}
+
 words! { NodeKind { Class, File, Function, Interface, Method, Module, Type, } }
 words! { Confidence { Exact, Inferred, } }
 words! { Role { Source, Support, Test, } }

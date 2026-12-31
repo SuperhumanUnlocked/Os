@@ -130,6 +130,25 @@ impl Payload {
         }
     }
 
+    /// Why its facts are no reference at `depth`, if they are none. An
+    /// installation publishes one depth; an older build could mix them.
+    pub(super) fn other_depth(&self, depth: Depth) -> Option<String> {
+        let known: BTreeSet<Depth> = self.scopes.iter().map(|known| known.depth).collect();
+        let others = known.iter().any(|known| *known != depth);
+        let named: Vec<String> = known.iter().map(|known| format!("{known:?}")).collect();
+        others.then(|| format!("analyzed at depth {}, not {depth:?}", named.join(" and ")))
+    }
+
+    /// Whether publishing `scope` with `profiles` at `depth` leaves facts of
+    /// that depth alone, in a store that has several.
+    pub(super) fn settles(&self, scope: &Scope, profiles: &[String], depth: Depth) -> bool {
+        let replaced = |known: &Analyzed| {
+            scope.covers(&known.scope) && known.profiles.iter().all(|own| profiles.contains(own))
+        };
+        self.scopes.iter().any(|known| known.depth == depth)
+            && (self.scopes.iter()).all(|known| known.depth == depth || replaced(known))
+    }
+
     pub(super) fn within<'a>(
         &'a self,
         scope: &'a Scope,

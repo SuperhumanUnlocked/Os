@@ -11,7 +11,7 @@
 //! A run gets its job in a private scratch directory that is gone when it
 //! ended, however it ended, and answers with one JSON document on stdout.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,11 +21,15 @@ use serde::{Deserialize, Serialize};
 
 use super::contexts::{Context, Rule};
 use super::contract::{
-    AdapterRun, Content, DEFAULT_PROFILE, Depth, Facts, Gap, GapCode, Relation, Stop, Tool,
+    AdapterRun, Content, DEFAULT_PROFILE, Depth, Facts, Gap, GapCode, Node, Relation, Stop, Tool,
     digest_of,
 };
-use super::{Adapter, Batch, Observation};
+use super::environment::{Root, World};
+use super::origin::{self, Origin, Origins, Reference};
+use super::store::node_key;
+use super::{Adapter, Batch, Observation, reported};
 use crate::collector::launcher;
+use crate::config::normalize;
 use crate::source_reporting::classify::Label;
 use crate::source_reporting::contract::{Digest, Object, Oid};
 use crate::source_reporting::evidence::{contained, sha256};
@@ -35,9 +39,9 @@ use crate::state::lock::InstanceLock;
 
 /// The one package id approved for each capability.
 const APPROVED: [(Label, &str); 1] = [(Label::Python, "python")];
-const PROTOCOL_VERSION: u32 = 2;
-const PACKAGE_VERSION: u32 = 1;
-const RECEIPT_VERSION: u32 = 1;
+const PROTOCOL_VERSION: u32 = 3;
+const PACKAGE_VERSION: u32 = 2;
+const RECEIPT_VERSION: u32 = 2;
 const PACKAGE_FILE: &str = "adapter.json";
 const RECEIPT_FILE: &str = "adapter.receipt.json";
 /// Where in the interpreter's environment its home is written: machine-local
@@ -49,7 +53,8 @@ const MAX_FILE: u64 = 64 << 20;
 /// What a run may take.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Limits {
-    /// One adapter run. The whole Python inventory of a lane takes about 4 s.
+    /// One adapter run. The imports of a whole lane take about 4 s; the types
+    /// of its three worlds, which protocol 3 leaves room for, minutes.
     pub adapter: Duration,
     /// The whole operation.
     pub guard: Duration,
@@ -57,7 +62,7 @@ pub(super) struct Limits {
 
 impl Limits {
     pub const RULED: Self = Self {
-        adapter: Duration::from_secs(120),
+        adapter: Duration::from_secs(300),
         guard: Duration::from_secs(900),
     };
     /// As much as the store can hold.
@@ -96,7 +101,7 @@ pub(super) struct Home<'a> {
 }
 
 /// `adapter.json`.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Package {
     schema_version: u32,
@@ -107,6 +112,17 @@ struct Package {
     relations: Vec<Relation>,
     executable: String,
     protocol_version: u32,
+    tool: Object<Analyzer>,
+}
+
+/// The program of the installation's root environment an adapter works with.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Analyzer {
+    id: String,
+    /// Below the environment, with `/`.
+    path: String,
+    settings: BTreeMap<String, String>,
 }
 
 /// `adapter.receipt.json`.
@@ -121,8 +137,9 @@ struct Receipt {
     /// Every file of the package, relative to it.
     files: Vec<Object<Sealed>>,
     interpreter: Object<Interpreter>,
+    tool: Object<Bundled>,
     #[serde(rename = "source")]
-    _source: Object<Origin>,
+    _source: Object<StagedFrom>,
     #[serde(rename = "staged_at")]
     _staged_at: String,
 }
@@ -150,10 +167,20 @@ struct Interpreter {
     files: Vec<Object<Sealed>>,
 }
 
+/// The analyzer as it was found when the package was staged.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bundled {
+    path: String,
+    sha256: Digest,
+    version: String,
+    settings: BTreeMap<String, String>,
+}
+
 /// What the package was staged from; for people, no part of the check.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Origin {
+struct StagedFrom {
     #[serde(rename = "commit")]
     _commit: Oid,
     #[serde(rename = "dirty")]
@@ -177,10 +204,19 @@ pub(super) struct External {
     root: PathBuf,
     release: Option<Oid>,
     scratch: PathBuf,
+    verified: Verified,
+}
+
+/// What a receipt that holds says.
+struct Verified {
     /// Of the receipt file.
     receipt: Digest,
     /// What decides its answers, without a path of this machine.
     identity: Digest,
+    /// The bound analyzer: its file, digest and version.
+    tool: PathBuf,
+    tool_sha256: Digest,
+    tool_version: String,
 }
 
 /// The one approved adapter per capability at `home`.
@@ -205,10 +241,15 @@ fn bind(home: &Home, dir: PathBuf, language: Label, id: &str) -> Result<External
     // A second package that claims the language leaves open which one is meant.
     let others = std::fs::read_dir(&home.adapters).map_err(|_| "its directory is unreadable")?;
     for other in others.flatten() {
+        // Of whatever protocol it is.
+        #[derive(Deserialize)]
+        struct Claims {
+            languages: Vec<Label>,
+        }
         let claims = read(&other.path().join(PACKAGE_FILE))
-            .and_then(|bytes| serde_json::from_slice::<Object<Package>>(&bytes).ok());
+            .and_then(|bytes| serde_json::from_slice::<Claims>(&bytes).ok());
         if other.file_name() != id
-            && claims.is_some_and(|Object(package)| package.languages.contains(&language))
+            && claims.is_some_and(|package| package.languages.contains(&language))
         {
             return Err("ambiguous: another package claims the language".into());
         }
@@ -216,7 +257,7 @@ fn bind(home: &Home, dir: PathBuf, language: Label, id: &str) -> Result<External
     if physical(&dir) != format!("{}\\{id}", physical(&home.adapters)) {
         return Err("it is reached through a link".into());
     }
-    let (package, receipt, identity) = verified(&dir, home.root, home.release)?;
+    let (package, verified) = verified(&dir, home.root, home.release)?;
     if package.id != id || package.languages != [language] {
         return Err("adapter.json names another id or language".into());
     }
@@ -228,12 +269,12 @@ fn bind(home: &Home, dir: PathBuf, language: Label, id: &str) -> Result<External
         root: home.root.to_path_buf(),
         release: home.release.cloned(),
         scratch: home.scratch.clone(),
-        receipt,
-        identity,
+        verified,
     })
 }
 
-fn read(path: &Path) -> Option<Vec<u8>> {
+/// The bytes of a file of bounded size.
+pub(super) fn read(path: &Path) -> Option<Vec<u8>> {
     use io::Read as _;
     let mut bytes = Vec::new();
     let file = std::fs::File::open(path).ok()?;
@@ -243,29 +284,38 @@ fn read(path: &Path) -> Option<Vec<u8>> {
 
 /// The package at `dir`, once its receipt was written for the installation at
 /// `root` and every file the receipt names still has its digest.
-fn verified(
-    dir: &Path,
-    root: &Path,
-    release: Option<&Oid>,
-) -> Result<(Package, Digest, Digest), String> {
+fn verified(dir: &Path, root: &Path, release: Option<&Oid>) -> Result<(Package, Verified), String> {
     let (Some(package), Some(receipt)) =
         (read(&dir.join(PACKAGE_FILE)), read(&dir.join(RECEIPT_FILE)))
     else {
         return Err("adapter.json or its receipt is missing".into());
     };
     let bound = sha256(&receipt).ok_or("its receipt cannot be hashed")?;
+    // Another protocol has other fields: ask for its number alone, first.
+    #[derive(Deserialize)]
+    struct Spoken {
+        protocol_version: u32,
+    }
+    for document in [&package, &receipt] {
+        if let Ok(Spoken { protocol_version }) = serde_json::from_slice(document)
+            && protocol_version != PROTOCOL_VERSION
+        {
+            return Err(format!(
+                "its protocol is not {PROTOCOL_VERSION} but {protocol_version}: stage it again"
+            ));
+        }
+    }
     let Object(package) = serde_json::from_slice::<Object<Package>>(&package)
         .map_err(|error| format!("adapter.json: {error}"))?;
     let Object(receipt) = serde_json::from_slice::<Object<Receipt>>(&receipt)
         .map_err(|error| format!("its receipt: {error}"))?;
-    if package.protocol_version != PROTOCOL_VERSION || receipt.protocol_version != PROTOCOL_VERSION
-    {
-        return Err(format!("its protocol is not {PROTOCOL_VERSION}"));
-    }
+    let (Object(declared), Object(bundled)) = (&package.tool, receipt.tool);
     if package.schema_version != PACKAGE_VERSION
         || receipt.schema_version != RECEIPT_VERSION
         || (&receipt.id, &receipt.version) != (&package.id, &package.version)
+        || receipt.protocol_version != package.protocol_version
         || package.analysis_levels.is_empty()
+        || (&bundled.path, &bundled.settings) != (&declared.path, &declared.settings)
     {
         return Err("adapter.json and its receipt do not fit".into());
     }
@@ -313,8 +363,24 @@ fn verified(
     {
         return Err("its receipt does not name the installation's interpreter".into());
     }
+    let environment = root.join(launcher::VENV_DIR);
+    let tool = environment.join(declared.path.replace('/', "\\"));
+    if !contained(&declared.path)
+        || physical(&tool) != normalize(&format!("{}\\{}", physical(&environment), declared.path))
+    {
+        return Err(format!("its {} lies outside the environment", declared.id));
+    }
+    check(&tool, &bundled.sha256)?;
+    parts.push(format!("{} {}", declared.id, bundled.version));
     parts.sort_unstable();
-    Ok((package, bound, digest_of(&parts)))
+    let verified = Verified {
+        receipt: bound,
+        identity: digest_of(&parts),
+        tool,
+        tool_sha256: bundled.sha256,
+        tool_version: bundled.version,
+    };
+    Ok((package, verified))
 }
 
 /// One batch, as `job.json` gives it to the adapter.
@@ -325,6 +391,10 @@ struct Job<'a> {
     /// Opaque to the adapter; its answer repeats it.
     candidate: &'a Digest,
     contexts: Vec<Lookup<'a>>,
+    /// Those the contexts run in.
+    environments: Vec<Surroundings<'a>>,
+    tool: Tooling<'a>,
+    reference_origins: Asked,
     profile: &'static str,
     depth: Depth,
     /// The only directory the adapter may read.
@@ -342,6 +412,55 @@ struct Lookup<'a> {
     namespace: &'a str,
     roots: &'a [String],
     rule: Rule,
+    /// The environment its programs run in, if it has one.
+    environment: Option<&'a str>,
+}
+
+/// One environment as the Guard read it. The adapter looks names up in this
+/// list, never on disk.
+#[derive(Serialize)]
+struct Surroundings<'a> {
+    name: &'a str,
+    identity: &'a Digest,
+    /// Why no external origin follows from it.
+    open: Option<&'a str>,
+    /// None when nothing is known from it.
+    installed: Option<Interpreted<'a>>,
+}
+
+#[derive(Serialize)]
+struct Interpreted<'a> {
+    prefix: &'a Path,
+    base: &'a Path,
+    python: &'a str,
+    builtins: &'a [&'a str],
+    /// In lookup order.
+    roots: Vec<Listed<'a>>,
+}
+
+#[derive(Serialize)]
+struct Listed<'a> {
+    name: &'a str,
+    place: &'a Path,
+    /// Extension modules under their plain name.
+    files: Vec<&'a str>,
+}
+
+/// The analyzer this run may start, already verified.
+#[derive(Serialize)]
+struct Tooling<'a> {
+    id: &'a str,
+    path: &'a Path,
+    sha256: &'a Digest,
+    version: &'a str,
+    settings: &'a BTreeMap<String, String>,
+}
+
+/// Every site of these relations needs its origin, as one of these.
+#[derive(Serialize)]
+struct Asked {
+    relations: Vec<Relation>,
+    origins: [Origin; 3],
 }
 
 #[derive(Serialize)]
@@ -367,6 +486,9 @@ struct Answer {
     request_id: String,
     candidate: Digest,
     results: Vec<Object<Observed>>,
+    /// The nodes a link means in files nobody asked about.
+    definitions: Vec<Object<Defined>>,
+    tool: Object<Used>,
     measured: Object<Measured>,
 }
 
@@ -377,6 +499,27 @@ struct Observed {
     /// Of the bytes the adapter read.
     sha256: Digest,
     facts: Object<Facts>,
+    reference_origins: Vec<Object<Reference>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Defined {
+    path: String,
+    /// Of the bytes the adapter read.
+    sha256: Digest,
+    nodes: Vec<Node>,
+}
+
+/// The analyzer as the adapter used it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Used {
+    id: String,
+    version: String,
+    /// How often it was started.
+    #[serde(rename = "sessions")]
+    _sessions: u32,
 }
 
 /// The adapter's own clock.
@@ -391,7 +534,7 @@ impl Adapter for External {
     fn tool(&self) -> Tool {
         Tool {
             id: self.package.id.clone(),
-            identity: self.identity.clone(),
+            identity: self.verified.identity.clone(),
             language: self.language,
             version: self.package.version.clone(),
         }
@@ -413,23 +556,38 @@ impl Adapter for External {
             version: self.package.version.clone(),
             ..AdapterRun::default()
         };
-        let claims = self.run(batch, &mut run);
+        let (claims, origins, defined) = match self.run(batch, &mut run) {
+            Ok(Claims {
+                facts,
+                origins,
+                defined,
+            }) => (Ok(facts), Some(origins), defined),
+            Err(why) => (Err(why), None, BTreeSet::new()),
+        };
         Observation {
             claims,
+            origins,
+            defined,
             run: Some(run),
         }
     }
 }
 
+/// What a valid answer holds.
+struct Claims {
+    facts: BTreeMap<String, Facts>,
+    origins: Origins,
+    /// Keys of nodes in files that were not asked about.
+    defined: BTreeSet<String>,
+}
+
 impl External {
-    fn run(
-        &self,
-        batch: &Batch,
-        measured: &mut AdapterRun,
-    ) -> Result<BTreeMap<String, Facts>, String> {
+    fn run(&self, batch: &Batch, measured: &mut AdapterRun) -> Result<Claims, String> {
         let preparing = Instant::now();
         let scratch = Scratch::new(&self.scratch).map_err(|_| "no private scratch directory")?;
-        let (job, bytes) = prepare(&scratch.dir, batch).map_err(|_| "its job was not written")?;
+        let (job, bytes) = self
+            .prepare(&scratch.dir, batch)
+            .map_err(|_| "its job was not written")?;
         measured.input_bytes = bytes;
         measured.prepare_ms = millis(preparing);
 
@@ -494,7 +652,7 @@ impl External {
         let claims = self.claims(batch, &done.stdout, measured)?;
         // The files that answered are still the approved ones.
         match verified(&self.dir, &self.root, self.release.as_ref()) {
-            Ok((_, receipt, _)) if receipt == self.receipt => {}
+            Ok((_, now)) if now.receipt == self.verified.receipt => {}
             _ => return Err("the adapter changed while it ran".into()),
         }
         measured.result_ms = millis(reading);
@@ -506,7 +664,7 @@ impl External {
         batch: &Batch,
         stdout: &[u8],
         measured: &mut AdapterRun,
-    ) -> Result<BTreeMap<String, Facts>, String> {
+    ) -> Result<Claims, String> {
         let Object(answer) = serde_json::from_slice::<Object<Answer>>(stdout)
             .map_err(|error| format!("its answer: {error}"))?;
         if answer.protocol_version != PROTOCOL_VERSION
@@ -516,25 +674,127 @@ impl External {
         {
             return Err("its answer is not to this job".into());
         }
+        let (Object(asked), Object(used)) = (&self.package.tool, answer.tool);
+        if (&used.id, &used.version) != (&asked.id, &self.verified.tool_version) {
+            return Err(format!("it used {} {}", used.id, used.version));
+        }
         let Object(clock) = answer.measured;
         measured.read_ms = clock.read_ms;
         measured.analysis_ms = clock.analysis_ms;
-        let mut claims = BTreeMap::new();
+        let given = |path: &str, read: Digest| {
+            let given = batch.sources.get(path);
+            if given.and_then(|given| sha256(given.bytes.as_ref()?)) == Some(read) {
+                Ok(())
+            } else {
+                Err(format!("{path}: it read other bytes"))
+            }
+        };
+        let relations = reported(self, batch.depth);
+        let mut claims = Claims {
+            facts: BTreeMap::new(),
+            origins: Origins::new(),
+            defined: BTreeSet::new(),
+        };
         for Object(Observed {
             path,
             sha256: read,
             facts: Object(facts),
+            reference_origins,
         }) in answer.results
         {
-            let given = batch.sources.get(path.as_str());
-            if given.and_then(|given| sha256(given.bytes.as_ref()?)) != Some(read) {
-                return Err(format!("{path}: it read other bytes"));
+            given(&path, read)?;
+            if !batch.targets.contains_key(path.as_str()) {
+                return Err(format!("{path}: an answer for a file not asked for"));
             }
-            if claims.insert(path.clone(), facts).is_some() {
+            let references: Vec<Reference> =
+                (reference_origins.into_iter().map(|Object(known)| known)).collect();
+            if !(references.iter()).all(|known| relations.contains(&known.relation)) {
+                return Err(format!("{path}: an origin nobody asked for"));
+            }
+            let references = origin::checked(batch, &path, &facts, references)?;
+            claims.origins.insert(path.clone(), references);
+            if claims.facts.insert(path.clone(), facts).is_some() {
                 return Err(format!("{path}: answered twice"));
             }
         }
+        for Object(Defined {
+            path,
+            sha256: read,
+            nodes,
+        }) in answer.definitions
+        {
+            given(&path, read)?;
+            let inside = format!("{}#", node_key(&path));
+            if !nodes.iter().all(|node| node.key.starts_with(&inside)) {
+                return Err(format!("{path}: a definition of another file"));
+            }
+            claims
+                .defined
+                .extend(nodes.into_iter().map(|node| node.key));
+        }
         Ok(claims)
+    }
+
+    /// Write the job into `dir`: its file, and how many source bytes it has.
+    fn prepare(&self, dir: &Path, batch: &Batch) -> io::Result<(PathBuf, u64)> {
+        let sources = dir.join("sources.bin");
+        let job = dir.join("job.json");
+        let mut content = Vec::new();
+        let mut entries = Vec::with_capacity(batch.sources.len());
+        let mut contexts: BTreeMap<&str, &Context> = BTreeMap::new();
+        for (path, given) in &batch.sources {
+            let file = &batch.files[*path];
+            let context = batch.targets.get(path).copied();
+            contexts.extend(context.map(|context| (context.name.as_str(), context)));
+            entries.push(Entry {
+                path,
+                mode: &file.mode,
+                content: &file.content,
+                namespace: given.namespace,
+                context: context.map(|context| context.name.as_str()),
+                at: (given.bytes.as_ref()).map(|bytes| (content.len(), bytes.len())),
+            });
+            content.extend_from_slice(given.bytes.as_deref().unwrap_or_default());
+        }
+        std::fs::write(&sources, &content)?;
+        let worlds: BTreeMap<&str, &World> = (contexts.values())
+            .filter_map(|context| batch.environments.of(context))
+            .map(|world| (world.name, world))
+            .collect();
+        let Object(tool) = &self.package.tool;
+        let document = Job {
+            protocol_version: PROTOCOL_VERSION,
+            request_id: batch.request_id,
+            candidate: &batch.candidate,
+            contexts: (contexts.values())
+                .map(|context| Lookup {
+                    name: &context.name,
+                    namespace: context.namespace(),
+                    roots: &context.roots,
+                    rule: context.rule,
+                    environment: batch.environments.of(context).map(|world| world.name),
+                })
+                .collect(),
+            environments: worlds.values().map(|world| surroundings(world)).collect(),
+            tool: Tooling {
+                id: &tool.id,
+                path: &self.verified.tool,
+                sha256: &self.verified.tool_sha256,
+                version: &self.verified.tool_version,
+                settings: &tool.settings,
+            },
+            reference_origins: Asked {
+                relations: reported(self, batch.depth),
+                origins: [Origin::Internal, Origin::External, Origin::Unknown],
+            },
+            profile: DEFAULT_PROFILE,
+            depth: batch.depth,
+            roots: [dir],
+            sources: &sources,
+            entries,
+        };
+        std::fs::write(&job, serde_json::to_vec(&document)?)?;
+        Ok((job, content.len() as u64))
     }
 }
 
@@ -542,48 +802,26 @@ pub(super) fn millis(since: Instant) -> u64 {
     since.elapsed().as_millis() as u64
 }
 
-/// Write the job into `dir`: its file, and how many source bytes it has.
-fn prepare(dir: &Path, batch: &Batch) -> io::Result<(PathBuf, u64)> {
-    let sources = dir.join("sources.bin");
-    let job = dir.join("job.json");
-    let mut content = Vec::new();
-    let mut entries = Vec::with_capacity(batch.sources.len());
-    let mut contexts: BTreeMap<&str, &Context> = BTreeMap::new();
-    for (path, given) in &batch.sources {
-        let file = &batch.files[*path];
-        let context = batch.targets.get(path).copied();
-        contexts.extend(context.map(|context| (context.name.as_str(), context)));
-        entries.push(Entry {
-            path,
-            mode: &file.mode,
-            content: &file.content,
-            namespace: given.namespace,
-            context: context.map(|context| context.name.as_str()),
-            at: (given.bytes.as_ref()).map(|bytes| (content.len(), bytes.len())),
-        });
-        content.extend_from_slice(given.bytes.as_deref().unwrap_or_default());
+fn surroundings(world: &World) -> Surroundings<'_> {
+    fn listed(root: &Root) -> Listed<'_> {
+        Listed {
+            name: &root.name,
+            place: &root.place,
+            files: root.files.keys().map(String::as_str).collect(),
+        }
     }
-    std::fs::write(&sources, &content)?;
-    let document = Job {
-        protocol_version: PROTOCOL_VERSION,
-        request_id: batch.request_id,
-        candidate: &batch.candidate,
-        contexts: (contexts.values())
-            .map(|context| Lookup {
-                name: &context.name,
-                namespace: context.namespace(),
-                roots: &context.roots,
-                rule: context.rule,
-            })
-            .collect(),
-        profile: DEFAULT_PROFILE,
-        depth: batch.depth,
-        roots: [dir],
-        sources: &sources,
-        entries,
-    };
-    std::fs::write(&job, serde_json::to_vec(&document)?)?;
-    Ok((job, content.len() as u64))
+    Surroundings {
+        name: world.name,
+        identity: &world.identity,
+        open: (world.missing.as_deref()).or(world.undecided.as_deref()),
+        installed: world.missing.is_none().then(|| Interpreted {
+            prefix: &world.prefix,
+            base: &world.base,
+            python: &world.python,
+            builtins: world.builtins,
+            roots: world.roots.iter().map(listed).collect(),
+        }),
+    }
 }
 
 /// One run's own directory below `scratch`. Its lock tells it from the

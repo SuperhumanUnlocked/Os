@@ -150,3 +150,82 @@ def test_a_nested_project_looks_below_its_own_root(adapter):
 
     assert [edge["target_path"] for edge in facts["edges"]] == ["fix/pkg/core.py"]
     assert [gap["detail"] for gap in facts["gaps"]] == [NOWHERE]
+
+
+# An environment as the Guard lists it: the library, then the packages.
+ROOTS = (
+    ("Lib", frozenset({"re/__init__.py", "re/parser.py", "os.py"})),
+    ("site-packages", frozenset({
+        "httpx2/__init__.py", "httpx2/api.py", "httpx2/fast.pyd", "typed/__init__.pyi", "loose/one.py",
+        "re/__init__.py", "pkg/other.py",
+    })),
+)
+
+
+def lib(path: str) -> tuple[str, str]:
+    return "Lib", path
+
+
+def site(path: str) -> tuple[str, str]:
+    return "site-packages", path
+
+
+NO_MODULE = "no module of the environment has this name"
+NO_FILE = "its package has no such file"
+
+
+@pytest.mark.parametrize("text,origins", [
+    pytest.param("import httpx2, httpx2.api, httpx2.fast",
+                 [site("httpx2/__init__.py"), site("httpx2/api.py"), site("httpx2/fast.pyd")], id="a-package"),
+    pytest.param("import sys", ["builtin"], id="built-in"),
+    pytest.param("import re.parser", [lib("re/parser.py")], id="the-first-root-counts"),
+    pytest.param("from httpx2 import get", [site("httpx2/__init__.py")], id="a-name-in-a-package"),
+    pytest.param("import os.path", [NO_FILE], id="made-at-run-time"),
+    pytest.param("import typed", ["only a stub, which proves no module"], id="a-stub-alone"),
+    pytest.param("import loose.one, gone", [NO_MODULE, NO_MODULE], id="not-a-regular-module"),
+    pytest.param("import pkg.other", ["the candidate has its outermost module, and not this one"], id="shadowed"),
+    pytest.param("import pkg.leaf", ["pkg/leaf.py"], id="of-the-candidate"),
+    pytest.param("import twice", [["tools/twice.py", "twice.py"]], id="one-of-two"),
+    pytest.param("from pkg import *", ["pkg/__init__.py", "`*` of a package can load submodules"], id="star"),
+    pytest.param("from ... import pkg", ["the relative import leaves the repository"], id="above-the-root"),
+])
+def test_every_reference_has_its_origin_and_proof(adapter, text, origins):
+    environment = adapter.Environment("Root", None, frozenset({"sys"}), ROOTS)
+    sources = {name: known.encode() for name, known in TREE.items()}
+    context = adapter.Context(sources, environment=environment)
+
+    facts = adapter.observe("tools/a.py", text.encode(), context)
+
+    def shown(alternative: dict):
+        match alternative:
+            case {"origin": "INTERNAL", "proof": {"candidate": {"path": path}}, "target": target}:
+                assert target.endswith(path)
+                return path
+            case {"origin": "EXTERNAL", "target": None, "proof": {"external": proof}}:
+                assert proof["environment"] == "Root"
+                return proof["root"], proof["path"]
+            case {"origin": "EXTERNAL", "target": None, "proof": {"builtin": {"environment": "Root"}}}:
+                return "builtin"
+            case {"origin": "UNKNOWN", "target": None, "proof": {"uncertain": {"reason": reason}}}:
+                return reason
+        raise AssertionError(alternative)
+
+    found = [[shown(alternative) for alternative in reference["alternatives"]] for reference in facts.origins]
+    assert [one[0] if len(one) == 1 else one for one in found] == origins
+    # Each link and each open reference has its place among them.
+    sites = [facts.evidence[at]["span"] for edge in facts.edges for at in edge["evidence"]]
+    sites += [gap["span"] for gap in facts.gaps if gap["relation"]]
+    assert all(site in [reference["span"] for reference in facts.origins] for site in sites)
+
+
+@pytest.mark.parametrize("environment,reason", [
+    pytest.param(None, "its context has no environment", id="none"),
+    pytest.param("a.pth runs code", "the Root environment: a.pth runs code", id="undecided"),
+])
+def test_without_a_deciding_environment_nothing_is_external(adapter, environment, reason):
+    known = environment and adapter.Environment("Root", environment, frozenset({"sys"}), ROOTS)
+
+    facts = adapter.observe("a.py", b"import httpx2, sys", adapter.Context({}, environment=known))
+
+    proofs = [reference["alternatives"][0]["proof"] for reference in facts.origins]
+    assert proofs == [{"uncertain": {"reason": reason}}] * 2

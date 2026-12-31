@@ -16,7 +16,7 @@ struct Staged {
     mode: PathBuf,
 }
 
-/// `stall` also starts a child that keeps `held` open. `edit` and `restore`
+/// `twist` runs the rest of the mode on the answer. `stall` also starts a child that keeps `held` open. `edit` and `restore`
 /// change a source while the analysis is open.
 const HOOK: &str = r##"
         import os, subprocess
@@ -50,6 +50,12 @@ const HOOK: &str = r##"
             open(provider, "w").write("VALUE = 3\n")
             if mode == "restore":
                 open(provider, "w", newline="").write(known)
+        elif mode.startswith("twist\n"):
+            answer_job = answer
+            def answer(job):
+                found = answer_job(job)
+                exec(mode, {"found": found, "base": base, "twist": None, "json": json})
+                return found
         elif mode == "replace itself":
             open(__file__, "a").write("# changed\n")
 "##;
@@ -61,6 +67,8 @@ impl Staged {
         let base = lab.rig.base.path().to_path_buf();
         let hook = HOOK.trim().replace("BASE", &format!("{base:?}"));
         lane::furnish(&lab.rig.main, &hook);
+        // As in a lane, where Git ignores them.
+        std::fs::write(lab.rig.main.join(r".git\info\exclude"), ".venv/\n").unwrap();
         let config = base.join(r"Local\machine-config\observer.local.json");
         lane::stage(&lab.rig.main, &config);
         let machine = lab.structure("lane_1").parent().unwrap().to_path_buf();
@@ -146,6 +154,8 @@ impl Adapter for Scripts {
         let answer = |path: &&str| (path.to_string(), Facts::default());
         Observation {
             claims: Ok(batch.targets.keys().map(answer).collect()),
+            origins: None,
+            defined: BTreeSet::new(),
             run: None,
         }
     }
@@ -409,4 +419,239 @@ fn the_real_adapter_keeps_contexts_apart_and_answers_for_what_is_open() {
         links("sum", "hidden", &program),
         [path("sum", "repository/solution.py")]
     );
+}
+
+const DEVICE: &str = "os_organism/EC/device_agents";
+const AGENT: &str = "os_organism/EC/device_agents/agent.py";
+
+/// Origins of the imports of [`AGENT`] in the kept answer: expression, origin
+/// and proof.
+fn origins(staged: &Staged) -> Vec<(String, String, String)> {
+    let kept = staged.lab.rig.base.path().join("answer.json");
+    let answer: Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    std::fs::remove_file(kept).unwrap();
+    let results = answer["results"].as_array().unwrap().iter();
+    let mut own = results.filter(|result| result["path"] == AGENT);
+    let references = own.next().unwrap()["reference_origins"].as_array().unwrap();
+    let mut references: Vec<&Value> = references.iter().collect();
+    references.sort_by_key(|known| known["span"]["start_line"].as_u64());
+    (references.iter())
+        .map(|reference| {
+            let [known] = &reference["alternatives"].as_array().unwrap()[..] else {
+                panic!("{reference}")
+            };
+            let word = |name: &str| known[name].as_str().unwrap().to_string();
+            let (_, proof) = known["proof"].as_object().unwrap().iter().next().unwrap();
+            let shown = proof.get("reason").or(proof.get("path")).unwrap_or(proof);
+            let shown = shown.as_str().map_or(shown.to_string(), str::to_string);
+            (word("expression"), word("origin"), shown)
+        })
+        .collect()
+}
+
+const KEEP: &str = "twist\njson.dump(found, open(base + '/answer.json', 'w'))\n";
+
+/// A lane with an agent in the Device world, which is installed, and a Root
+/// world that has the same package.
+fn with_device() -> Staged {
+    let staged = Staged::new();
+    let main = &staged.lab.rig.main;
+    let base = staged.lab.rig.base.path().join("python");
+    environment::install(&main.join(DEVICE), &base);
+    environment::put(main, &environment::INPUTS);
+    environment::put(
+        &environment::site(main),
+        &[
+            ("httpx2/__init__.py", ""),
+            ("httpx2-1.0.dist-info/RECORD", ""),
+        ],
+    );
+    staged.lab.rig.commit(&[
+        (
+            AGENT,
+            "import httpx2\nimport sys\nimport os_organism.EC.device_agents.near\n",
+        ),
+        ("os_organism/EC/device_agents/near.py", ""),
+        ("os_organism/EC/device_agents/__init__.py", ""),
+        ("os_organism/EC/__init__.py", ""),
+    ]);
+    staged.set(KEEP);
+    staged
+}
+
+fn device_scope(staged: &Staged) -> Value {
+    let mut request = staged.head();
+    let scope = json!({"kind": "paths", "paths": [format!("{DEVICE}/")]});
+    merge(&mut request, json!({"scope": scope}));
+    request
+}
+
+fn httpx2(staged: &Staged) -> (String, String) {
+    let (_, origin, shown) = origins(staged).swap_remove(0);
+    (origin, shown)
+}
+
+/// An installed package is external only as long as the candidate has no
+/// module of its name, and only through the world its context runs in: a
+/// world that is missing or does not fit is not replaced by the Root one.
+#[test]
+fn an_origin_is_external_only_in_the_world_of_its_context() {
+    let staged = with_device();
+    let result = staged.ask(&device_scope(&staged));
+    assert_eq!(result.metrics.adapter_starts, 1, "{:?}", result.gaps);
+    let near = format!("{DEVICE}/near.py");
+    let known = origins(&staged);
+    let known: Vec<_> = (known.iter())
+        .map(|(expression, origin, shown)| (&expression[..], &origin[..], &shown[..]))
+        .collect();
+    assert_eq!(
+        known,
+        [
+            ("import httpx2", "EXTERNAL", "httpx2/__init__.py"),
+            ("import sys", "EXTERNAL", r#"{"environment":"Device"}"#),
+            (
+                "import os_organism.EC.device_agents.near",
+                "INTERNAL",
+                &near[..]
+            ),
+        ]
+    );
+    // Memory only: neither the result nor the store names an origin.
+    let stored = String::from_utf8(staged.lab.stored().unwrap()).unwrap();
+    let public = serde_json::to_string(&result).unwrap();
+    for text in [&stored, &public] {
+        assert!(!text.contains("EXTERNAL") && !text.contains("reference_origins"));
+    }
+    let again = staged.ask(&device_scope(&staged));
+    assert_eq!(again.metrics.adapter_starts, 0, "nothing changed");
+    assert_eq!(again.result_id, result.result_id);
+
+    // Beside the outermost package its lookup starts.
+    let own = "httpx2.py";
+    staged.lab.rig.commit(&[(own, "")]);
+    staged.ask(&device_scope(&staged));
+    assert_eq!(httpx2(&staged), ("INTERNAL".into(), own.into()));
+    std::fs::remove_file(staged.lab.rig.main.join(own)).unwrap();
+    staged.lab.rig.commit(&[]);
+    staged.ask(&device_scope(&staged));
+    assert_eq!(httpx2(&staged).0, "EXTERNAL");
+
+    let lock = staged.lab.rig.main.join(DEVICE).join("uv.lock");
+    let environment = lock.with_file_name(".venv");
+    let text = std::fs::read_to_string(&lock).unwrap();
+    // The bound commit has the lock as it was.
+    std::fs::write(&lock, format!("{text}# other\n")).unwrap();
+    let result = staged.ask(&device_scope(&staged));
+    assert_eq!(result.metrics.adapter_starts, 1, "another context");
+    let unknown = |why: &str| ("UNKNOWN".into(), format!("the Device environment: {why}"));
+    let why = "its uv.lock is not the candidate's";
+    assert_eq!(httpx2(&staged), unknown(why));
+    std::fs::write(&lock, text).unwrap();
+    std::fs::rename(&environment, environment.with_extension("aside")).unwrap();
+    staged.ask(&device_scope(&staged));
+    assert_eq!(httpx2(&staged), unknown("it is not installed"));
+}
+
+/// A stub that changed under an unchanged lock and RECORD is another context;
+/// one that changes while the adapter runs is no result at all.
+#[test]
+fn a_changed_environment_is_another_context_or_drift() {
+    let staged = with_device();
+    let request = device_scope(&staged);
+    staged.ask(&request);
+    let site = environment::site(&staged.lab.rig.main.join(DEVICE));
+    environment::put(&site, &[("httpx2/__init__.pyi", "def get() -> str: ...\n")]);
+    let mut compare = request.clone();
+    compare["operation"] = "COMPARE".into();
+    let context = format!("Python#{DEVICE}");
+    for (request, starts) in [(&compare, 0), (&request, 1), (&request, 0)] {
+        let result = staged.ask(request);
+        assert_eq!(result.metrics.adapter_starts, starts);
+        let moved: Vec<&str> = (result.changes.iter())
+            .filter(|change| change.kind == ChangeKind::Context)
+            .map(|change| &change.context[..])
+            .collect();
+        let changed = starts == 1 || request["operation"] == "COMPARE";
+        assert_eq!(moved == [&context[..]], changed, "{moved:?}");
+    }
+
+    let published = staged.lab.stored();
+    staged.lab.rig.commit(&[(AGENT, "import httpx2\n")]);
+    let stub = site.join(r"httpx2\__init__.pyi");
+    staged.set(&format!("twist\nopen({stub:?}, 'w').write('late')\n"));
+    let result = staged.ask(&device_scope(&staged));
+    assert_eq!(
+        (result.status, codes(&result)),
+        (Status::Failed, vec![GapCode::CandidateDrift])
+    );
+    let why = "the installed Device environment changed";
+    assert_eq!(result.gaps[0].detail, why);
+    assert!(result.blocks.is_none() && staged.lab.stored() == published);
+}
+
+/// What an adapter says about an origin counts only as far as the Guard's own
+/// evidence has it.
+#[test]
+fn a_false_origin_costs_the_answer() {
+    let staged = with_device();
+    let mut request = device_scope(&staged);
+    merge(&mut request, json!({"publish": false}));
+    let found = "result = [r for r in found['results'] if r['path'].endswith('agent.py')][0]\n\
+                 site = result['reference_origins']\n\
+                 site.sort(key=lambda s: s['span']['start_line'])\n\
+                 httpx2, system, near = [s['alternatives'][0] for s in site]\n\
+                 file = httpx2['proof']['external']\n";
+    for (twist, expected) in [
+        ("site.pop()", "the origins are not those of its references"),
+        ("site.append(site[0])", "two origins of one reference"),
+        ("site[0]['discriminator'] = 1", "a reference is left out"),
+        (
+            "site[0]['relation'] = 'CALLS'",
+            "an origin nobody asked for",
+        ),
+        (
+            "file['environment'] = 'Root'",
+            "another environment than its context's",
+        ),
+        (
+            "file['path'] = 'gone.py'",
+            "a file its environment does not have",
+        ),
+        (
+            "httpx2['module'] = 'json'",
+            "another entry of the environment comes first",
+        ),
+        (
+            "near['target'] = 'Os:app/provider.py'",
+            "its target is not in its file",
+        ),
+        (
+            "near['module'] = 'far'",
+            "the file does not lie where its name is looked up",
+        ),
+        (
+            "near.update(origin='UNKNOWN', target=None, proof={'uncertain': {'reason': 'x'}})",
+            "a link without its origin",
+        ),
+        (
+            "near['proof'] = httpx2['proof']",
+            "an origin without its proof",
+        ),
+        (
+            "system['proof'] = {'uncertain': {'reason': ' '}}",
+            "without its proof",
+        ),
+        (
+            "result['facts']['edges'][0]['target'] += '#gone'; near['target'] += '#gone'",
+            "a target nobody defines",
+        ),
+        ("found['tool']['version'] = '0'", "it used ty 0"),
+    ] {
+        staged.set(&format!("twist\n{found}{twist}\n"));
+        let result = staged.ask(&request);
+        let gap = (result.gaps.iter()).find(|gap| gap.code == GapCode::AdapterFailed);
+        let gap = gap.unwrap_or_else(|| panic!("{twist}: {:?}", result.gaps));
+        assert!(gap.detail.contains(expected), "{twist}: {}", gap.detail);
+        assert!(blocks(&result).iter().all(|b| b.depth.is_none()), "{twist}");
+    }
 }

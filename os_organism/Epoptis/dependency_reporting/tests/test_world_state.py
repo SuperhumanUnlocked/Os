@@ -1042,7 +1042,7 @@ class TestLaneCommandAdapters:
         would replace a working adapter by one the Observer must refuse."""
         root = _lc_adapter_root(tmp_path)
         (root / ".venv" / "Scripts").mkdir(parents=True)
-        for name in ("pyvenv.cfg", "Scripts/python.exe"):
+        for name in ("pyvenv.cfg", "Scripts/python.exe", "Scripts/ty.exe"):
             shutil.copyfile(Path(sys.prefix) / name, root / ".venv" / name)
         _lc_git(root, "init", "-q")
         _lc_commit(root)

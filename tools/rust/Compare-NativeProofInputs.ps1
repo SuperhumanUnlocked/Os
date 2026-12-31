@@ -65,7 +65,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 # Required path must exist in the proven commit. Every project also gets the
 # COMMON rows and, by rule, the files Cargo, rustup, rustfmt, clippy and Git
 # look up in the directories above its inputs (Test-InputPath).
-$TABLE_VERSION = 2
+$TABLE_VERSION = 3
 $RECORD_SCHEMA = 'native-proof-inputs/1'
 $HELPER = 'tools/rust/Compare-NativeProofInputs.ps1'
 $COMMON = @(
@@ -357,6 +357,8 @@ function Get-Identities($Row, [string]$Channel, [string]$Target, [string]$Proced
         'python.base'          = '{0} {1}' -f $python, (Get-SetDigest $base @(
                 Get-Item -LiteralPath (Join-Path $base 'python.exe')
                 Get-ChildItem -LiteralPath $base -Filter 'python3*.dll' -File))
+        # The analyzer of the Python adapter: tests/support/lane.rs copies it.
+        'python.ty'            = Get-FileDigest (Join-Path $venv 'Scripts\ty.exe')
         'pwsh'                 = Get-PowerShell
         'git'                  = '{0} {1}' -f (Read-GitText @('version')).Trim(), (Get-FileDigest $git)
         'windows.cmd'          = Get-FileDigest (Join-Path $system 'cmd.exe')
