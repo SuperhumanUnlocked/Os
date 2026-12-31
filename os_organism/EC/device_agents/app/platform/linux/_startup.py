@@ -1,14 +1,17 @@
 """One leased local log stream plus independent exact lifecycle observations."""
 import asyncio
+import copy
 import json
 import re
+import struct
 import sys
 import time
 from datetime import datetime
 
-from . import container_inspector as docker
+import httpx2
 
 _LIMIT = 2 << 20
+_INTERVAL = 1
 _PHASES = {
     "PLE": r"\bPLE\b|per.layer.embedding",
     "Draft": r"\bdraft\b|speculative model",
@@ -20,7 +23,6 @@ _PHASES = {
 }
 _WORKER = re.compile(r"\b(EngineCore|Worker|APIServer)((?:_(?:DP|PP|TP|EP)\d{1,3}){0,4})(?: pid=(\d{1,9}))?\b")
 _COUNTER = re.compile(r"(?<![\d./])(\d{1,6})\s*/\s*(\d{1,6})(?![\d./])")
-_FORMAT = docker._STATE_FORMAT + "|{{.State.StartedAt}}|{{.RestartCount}}"
 
 
 class Journal:
@@ -95,86 +97,171 @@ class Journal:
                     warning=self.warning, fatal=self.fatal, exited=self.exited, lost=self.lost)
 
 
-def inspect(owner):
+class Changed(ValueError):
+    """Retire this lease's feed. Only an independent Router check can prove exit."""
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise Changed
+    return result
+
+
+async def inspect(client, owner):
     from ...core import agent_info
 
-    identity = agent_info._identity_fields()
+    identity = await asyncio.to_thread(agent_info._identity_fields)
     if (identity["device_id"], identity["client_id"]) != (owner.device, owner.client):
-        raise ValueError
-    fields = docker._local("inspect", "--type", "container", "--format", _FORMAT,
-                           owner.instance, timeout=2).rstrip("\n").split("|")
-    labels = [json.dumps(v) if v else "" for v in (owner.profile, owner.revision, owner.session, owner.bundle)]
-    if (len(fields) != 19 or fields[0] != owner.instance or fields[13:17] != labels
-            or fields[11] != "labels" + "+" * sum(map(bool, labels))
-            or not fields[12].startswith("/vllm_") or fields[18] != "0"):
-        raise ValueError
-    return fields[17], fields[1] in ("exited", "dead")
+        raise Changed
+    async with client.stream("GET", owner.instance + "/json") as response:
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        raw = bytearray()
+        async for part in response.aiter_raw():
+            if len(raw) + len(part) > 256 * 1024:
+                raise Changed
+            raw.extend(part)
+    doc = json.loads(raw, object_pairs_hook=_unique)
+    config, state = doc["Config"], doc["State"]
+    labels = config["Labels"]
+    values = (owner.profile, owner.revision, owner.session, owner.bundle)
+    names = ("profile_id", "profile_revision", "candidate_session_id", "candidate_bundle_id")
+    for name, value in zip(names, values):
+        key = "gepetto." + name
+        if (key in labels) != (value is not None) or labels.get(key) != value:
+            raise Changed
+    if (doc["Id"] != owner.instance or not doc["Name"].startswith("/vllm_")
+            or type(doc["RestartCount"]) is not int or doc["RestartCount"] != 0
+            or state["Restarting"] is not False or config["Tty"] is not False):
+        raise Changed
+    exited = state["Status"] in ("exited", "dead")
+    if not exited and (state["Status"] != "running" or state["Running"] is not True):
+        raise Changed
+    stamp = state["StartedAt"]
+    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z", stamp):
+        raise Changed
+    return stamp, doc["Name"], exited
 
 
-def absent(instance):
-    return docker._local("ps", "-a", "--no-trunc", "--filter", "id=" + instance,
-                         "--format", "{{.ID}}", timeout=2) == ""
+class Feed:
+    """Keep unverified output private. Never join lines across streams or gaps."""
+    def __init__(self):
+        self.draft = Journal()
+        self.lines = {}
+
+    def reset(self, source):
+        self.lines.clear()
+        self.draft = None if source is None else copy.deepcopy(source)
+
+    def accept(self, stream, body):
+        j = self.draft
+        if j is None:
+            return
+        j.partial, j.skip, j.continuation = self.lines.get(stream, (b"", False, ""))
+        j.feed(body)
+        self.lines[stream] = j.partial, j.skip, j.continuation
 
 
-async def follow(owner, journal):
-    try:
-        child = await asyncio.create_subprocess_exec(
-            *docker._LOCAL_DOCKER, "logs", "--since", journal.stamp, "--tail", "2048", "--follow", owner.instance,
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-            limit=8192, env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C"})
-        try:
-            remaining = _LIMIT
-            while remaining and (chunk := await child.stdout.read(min(4096, remaining))):
-                remaining -= len(chunk)
-                journal.feed(chunk)
-                await asyncio.sleep(0)
-        finally:
-            if child.returncode is None:
-                try:
-                    child.kill()
-                except ProcessLookupError:
-                    pass
-            await child.communicate()
-    except Exception:
-        pass
-    journal.lost = True
+async def follow(client, owner, stamp, feed):
+    # Non-TTY Docker Engine log records have an eight-byte stdcopy header.
+    seconds, _, fraction = stamp.removesuffix("Z").partition(".")
+    epoch = int(datetime.fromisoformat(seconds + "+00:00").timestamp())
+    params = dict(stdout=1, stderr=1, follow=1, tail=2048, since=f"{epoch}.{fraction or '0'}")
+    async with client.stream("GET", owner.instance + "/logs", params=params, timeout=None) as response:
+        response.raise_for_status()
+        remaining = _LIMIT
+        buffer = bytearray()
+        draft = feed.draft
+        async for part in response.aiter_raw():
+            batch = feed.draft
+            if not buffer:
+                draft = batch
+            buffer.extend(part[:remaining])
+            remaining -= len(part)
+            offset = 0
+            while len(buffer) - offset >= 8:
+                stream, size = struct.unpack_from(">B3xI", buffer, offset)
+                if stream not in (1, 2) or not 0 < size <= 65536 or any(buffer[offset + 1:offset + 4]):
+                    return
+                end = offset + 8 + size
+                if end > len(buffer):
+                    break
+                for start in range(offset + 8, end, 4096):
+                    if draft is not batch or batch is not feed.draft:
+                        break
+                    feed.accept(stream, bytes(buffer[start:min(start + 4096, end)]))
+                    await asyncio.sleep(0)
+                offset = end
+                draft = batch
+            del buffer[:offset]
+            if remaining <= 0:
+                return
 
 
-async def observe(owner, journal):
-    if sys.platform != "linux":
-        journal.lost = True
-        return
+async def _watch(client, owner, journal):
+    feed = Feed()
     reader = None
     try:
         while True:
+            # Capture before issuing the probe. Bytes arriving during the probe
+            # belong to the next interval, even if the response is delayed.
+            pending = copy.deepcopy(feed.draft)
             try:
-                stamp, exited = await asyncio.to_thread(inspect, owner)
-            except Exception:
+                async with asyncio.timeout(2):
+                    result = await inspect(client, owner)
+            except (TimeoutError, httpx2.TransportError, httpx2.HTTPStatusError, OSError):
+                feed.reset(None)
                 journal.lost = True
-                if reader:
-                    try:
-                        if await asyncio.to_thread(absent, owner.instance):
-                            journal.exited = True
-                            return
-                    except Exception:
-                        pass
-                await asyncio.sleep(1)
+                await asyncio.sleep(_INTERVAL)
                 continue
+            if result is None:
+                journal.exited = reader is not None
+                return
+            stamp, name, exited = result
             if reader is None:
-                if not -2 <= time.time() - datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() <= 180:
+                if not -2 <= time.time() - datetime.fromisoformat(stamp).timestamp() <= 180:
                     return
                 journal.stamp = stamp
-            if stamp != journal.stamp:
-                journal.exited = True
-                return
+                original_name = name
+            if stamp != journal.stamp or name != original_name:
+                raise Changed
             if exited:
                 journal.exited = True
                 return
             if reader is None:
-                reader = asyncio.create_task(follow(owner, journal))
-            await asyncio.sleep(1)
+                reader = asyncio.create_task(follow(client, owner, stamp, feed))
+            elif pending is not None:
+                journal.events = pending.events
+                journal.activity = pending.activity
+                journal.warning = pending.warning
+                journal.fatal = pending.fatal
+            else:
+                feed.reset(journal)
+            journal.lost = reader.done()
+            await asyncio.sleep(_INTERVAL)
     finally:
         journal.lost = True
+        feed.reset(None)
         if reader:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
+
+
+async def observe(owner, journal):
+    try:
+        if sys.platform != "linux":
+            return
+        # A Docker CLI child would invalidate both Development process fences.
+        # Dedicated transports bypass proxies, redirects and caller Docker contexts.
+        transport = httpx2.AsyncHTTPTransport(uds="/var/run/docker.sock", trust_env=False)
+        async with httpx2.AsyncClient(transport=transport, trust_env=False, follow_redirects=False,
+                                     headers={"Accept-Encoding": "identity"},
+                                     base_url="http://localhost/v1.45/containers/") as client:
+            await _watch(client, owner, journal)
+    except Exception:
+        # No upstream body, local environment or command detail crosses this seam.
+        pass
+    finally:
+        journal.lost = True
