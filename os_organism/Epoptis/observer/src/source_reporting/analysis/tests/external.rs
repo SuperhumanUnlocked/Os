@@ -423,15 +423,16 @@ fn the_real_adapter_keeps_contexts_apart_and_answers_for_what_is_open() {
 
 const DEVICE: &str = "os_organism/EC/device_agents";
 const AGENT: &str = "os_organism/EC/device_agents/agent.py";
+/// Imports the same package in the Root world.
+const ROOT_USER: &str = "app/net.py";
 
-/// Origins of the imports of [`AGENT`] in the kept answer: expression, origin
+/// Origins of the imports of `path` in the last kept answer: expression, origin
 /// and proof.
-fn origins(staged: &Staged) -> Vec<(String, String, String)> {
+fn origins(staged: &Staged, path: &str) -> Vec<(String, String, String)> {
     let kept = staged.lab.rig.base.path().join("answer.json");
     let answer: Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
-    std::fs::remove_file(kept).unwrap();
     let results = answer["results"].as_array().unwrap().iter();
-    let mut own = results.filter(|result| result["path"] == AGENT);
+    let mut own = results.filter(|result| result["path"] == path);
     let references = own.next().unwrap()["reference_origins"].as_array().unwrap();
     let mut references: Vec<&Value> = references.iter().collect();
     references.sort_by_key(|known| known["span"]["start_line"].as_u64());
@@ -474,6 +475,7 @@ fn with_device() -> Staged {
         ("os_organism/EC/device_agents/near.py", ""),
         ("os_organism/EC/device_agents/__init__.py", ""),
         ("os_organism/EC/__init__.py", ""),
+        (ROOT_USER, "import httpx2\n"),
     ]);
     staged.set(KEEP);
     staged
@@ -487,7 +489,7 @@ fn device_scope(staged: &Staged) -> Value {
 }
 
 fn httpx2(staged: &Staged) -> (String, String) {
-    let (_, origin, shown) = origins(staged).swap_remove(0);
+    let (_, origin, shown) = origins(staged, AGENT).swap_remove(0);
     (origin, shown)
 }
 
@@ -500,7 +502,7 @@ fn an_origin_is_external_only_in_the_world_of_its_context() {
     let result = staged.ask(&device_scope(&staged));
     assert_eq!(result.metrics.adapter_starts, 1, "{:?}", result.gaps);
     let near = format!("{DEVICE}/near.py");
-    let known = origins(&staged);
+    let known = origins(&staged, AGENT);
     let known: Vec<_> = (known.iter())
         .map(|(expression, origin, shown)| (&expression[..], &origin[..], &shown[..]))
         .collect();
@@ -548,8 +550,17 @@ fn an_origin_is_external_only_in_the_world_of_its_context() {
     assert_eq!(httpx2(&staged), unknown(why));
     std::fs::write(&lock, text).unwrap();
     std::fs::rename(&environment, environment.with_extension("aside")).unwrap();
-    staged.ask(&device_scope(&staged));
+    let mut both = device_scope(&staged);
+    both["scope"]["paths"] = json!([ROOT_USER, format!("{DEVICE}/")]);
+    both["publish"] = false.into();
+    staged.ask(&both);
     assert_eq!(httpx2(&staged), unknown("it is not installed"));
+    // Root has it, in the same answer, for its own files only.
+    let (_, origin, shown) = origins(&staged, ROOT_USER).swap_remove(0);
+    assert_eq!(
+        (&origin[..], &shown[..]),
+        ("EXTERNAL", "httpx2/__init__.py")
+    );
 }
 
 /// A stub that changed under an unchanged lock and RECORD is another context;
