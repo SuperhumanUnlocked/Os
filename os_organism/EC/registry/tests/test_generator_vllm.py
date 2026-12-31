@@ -638,3 +638,66 @@ def test_malformed_launch_json_refuses_before_release_rendering(tmp_path):
     assert [refusal.code for refusal in result.refusals] == ["CLI_FLAGS_SHAPE"]
     assert not result.files
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("mode", ["image_entrypoint", "explicit_serve"])
+def test_composed_writer_admission(tmp_path, monkeypatch, mode):
+    from types import SimpleNamespace
+
+    from os_organism.EC.device_agents.app.core import profile_inventory as inv
+    from os_organism.EC.device_agents.app.platform.linux import _trial_runner
+    from os_organism.EC.device_agents.tests.test_build import _trial_memory
+    from os_organism.EC.registry.generator.vllm import build_spec
+    from os_organism.EC.registry.launch_schema import (
+        CliFlagsShapeError,
+        validate_cli_flags,
+    )
+
+    agent = tmp_path / "agent"
+    (agent / "config").mkdir(parents=True)
+    monkeypatch.setattr(inv, "_AGENT", agent)
+    monkeypatch.setattr(agent_resolver.linux, "_trial_invocation", lambda *a, **kw: (None, None))
+    source = tmp_path / "model"
+    source.mkdir()
+    image = "repo@sha256:" + "a"*64
+    digest = "sha256:" + "b"*64
+    container = dict(mounts={"data": "/weights:/model:ro"})
+    composition = dict(version=1, invocation=dict(mode=mode, serve_locator="/model", revision_flag="omit"),
+                       assets=[dict(kind="model_view", mount_key="data", manifest_sha256=digest)],
+                       resource_policy=dict(version=1, memory=_trial_memory(40960)))
+
+    def launch(key, value):
+        raw = json.dumps(value)
+        flags = json.dumps(dict(composition=composition, container=container, runtime={"max_num_seqs": 1, key: raw}))
+        validate_cli_flags(flags)
+        row = _row(container_image=image, cli_flags=flags)
+        spec = _validate_spec(build_spec(row), row.runtime_profile_id)
+        proof = dict(container=container, upstream=(row.model_id, row.model_revision),
+                     bindings=[["data", "model_view", digest, str(source), True, [str(source)], 1]])
+        _, values, serve = agent_resolver._trial_composition(spec, proof, image, ["0.85", "40960", "fp8"])
+        assert serve[serve.index("--" + key.replace("_", "-")) + 1] == raw
+        owner = SimpleNamespace(display_name=row.runtime_profile_id, revision=spec["metadata"]["profile_revision"])
+        cmd = _trial_runner._composed(owner, spec, proof, image, serve, values,
+                                      dict(memory_bytes=1, memory_swap_bytes=1), "fixture")
+        assert "/weights:/model:ro" in cmd
+        if "--mount" in cmd:
+            assert "--tmpfs" not in cmd
+            return cmd[cmd.index("--mount") + 1]
+        assert "--tmpfs" in cmd
+        return None
+
+    ordinary = launch("compilation_config", dict(level=3))
+    assert ordinary and launch("compilation_config", dict(backend="inductor", cudagraph_capture_sizes=[1, 4])) == ordinary
+    assert launch("speculative_config", dict(method="mtp", num_speculative_tokens=3,
+                                             draft=dict(tensor_parallel_size=1))) == ordinary
+    for key, extension in [
+        ("compilation_config", dict(backend="example.CustomBackend")),
+        ("compilation_config", dict(inductor_compile_config=dict(backend="example.CustomBackend"))),
+        ("compilation_config", dict(level={"extension": "unknown"})),
+        ("speculative_config", dict(method="mtp", draft=dict(worker="example.Worker"))),
+        ("speculative_config", dict(method="external")),
+        ("default_chat_template_kwargs", dict(extra=[dict(backend="example.CustomBackend")])),
+    ]:
+        assert launch(key, extension) is None
+        with pytest.raises(CliFlagsShapeError, match="reserved runtime cache"):
+            launch(key, dict(extension, nested=[{"cache-dir": "/other"}]))

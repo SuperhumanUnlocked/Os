@@ -666,8 +666,8 @@ def _validate_composition(value: Any, container: dict, runtime: dict) -> None:
             except (TypeError, ValueError):
                 raise CliFlagsShapeError(f"{key} requires a JSON object argument") from None
             normalized = json.dumps(structured, ensure_ascii=False).lower().replace("-", "_")
-            if key != "default_chat_template_kwargs" and re.search(
-                    r"/os_runtime_cache|cache_?(dir|path|root)|workspace_?(base|dir)|debug_dump_path", normalized):
+            if re.search(
+                    r"/os_runtime_cache|cache[_.]?(dir|path|root)|workspace[_.]?(base|dir)|debug_dump_path", normalized):
                 raise CliFlagsShapeError("reserved runtime cache argument")
             if not isinstance(structured, dict) or not structured:
                 raise CliFlagsShapeError(f"{key} requires a non-empty JSON object argument")

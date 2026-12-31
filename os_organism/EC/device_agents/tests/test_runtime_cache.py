@@ -1,9 +1,10 @@
 """Offline D14 proof, using the installed Agent and synthetic storage only."""
 
-import logging
+import asyncio
+import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -12,6 +13,7 @@ from os_organism.EC.device_agents.app.core import _runtime_cache as cache
 from os_organism.EC.device_agents.app.core import profile_inventory as inv
 from os_organism.EC.device_agents.app.platform.linux import _startup
 from os_organism.EC.device_agents.app.platform.linux import _trial_runner as runner
+from os_organism.EC.device_agents.deploy._window_trial import Window
 
 from .test_build import productive_install  # noqa: F401
 
@@ -46,6 +48,7 @@ def test_cache_writer_boundary(launch, tmp_path, monkeypatch):
     assert first[0] == "--mount"
     assert launch(env={"VLLM_GDN_DECODE_KERNEL": "triton"},
                   extra=["--compilation-config", '{"level":3}', "--distributed-executor-backend", "mp"]) == first
+    assert launch(extra=['--compilation_config={"backend":"example.CustomBackend"}'])[0] == "--tmpfs"
     assert launch(model="second", extra=["--max-model-len", "2048", "--gpu-memory-utilization", "0.75",
                                          "--speculative-config", '{"method":"mtp"}']) == first
     assert len({tuple(frame) for frame in (first, launch(namespace="productive"), launch(device="two"),
@@ -63,6 +66,7 @@ def test_cache_writer_boundary(launch, tmp_path, monkeypatch):
     dict(env={"VLLM_CACHE_ROOT": "/other"}), dict(env={"triton_cache_dir": "/other"}),
     dict(env={"HF_HOME": "/other"}), dict(env={"TORCH_HOME": "/other"}),
     dict(env={"FLASHINFER_WORKSPACE_BASE": "/other"}), dict(dest=cache.TARGET + "/overlap"),
+    dict(extra=["--speculative-config", '{"method":"mtp","draft":{"cache.path":"/other"}}']),
     dict(dest="/a/../os-runtime-cache"), dict(extra=["--compilation-config", '{"cache_dir":"/other"}']),
 ])
 def test_cache_collision(launch, kwargs):
@@ -77,32 +81,121 @@ def test_image_redirects():
             cache.image_paths(env, volumes)
 
 
-def test_disk_at_dispatch(launch, monkeypatch, caplog):
+def test_disk_at_dispatch(launch, monkeypatch):
     cmd = launch()
     process = MagicMock()
-    process.run.return_value.stdout = b"a"*64 + b"\n"
     monkeypatch.setattr(runner, "subprocess", process)
-    usage = MagicMock()
-    monkeypatch.setattr(cache.shutil, "disk_usage", usage)
-    for free, warning in [((100 << 30)+1, False), (100 << 30, True), (50 << 30, True)]:
-        caplog.clear()
-        usage.return_value = SimpleNamespace(free=free)
-        with caplog.at_level(logging.WARNING):
-            cache.admit(cmd)
-        assert ("low runtime cache space" in caplog.text) == warning
-        assert str(usage.call_args.args[0]) in cmd[1]
-    usage.side_effect = [SimpleNamespace(free=(50 << 30)-1), OSError(), SimpleNamespace(free=None)]
-    for _ in range(3):
-        with pytest.raises(cache.Refused):
-            cache.admit(cmd)
     process.run.side_effect = OSError()
-    usage.side_effect = None
     with pytest.raises(OSError):
         runner._launch(cmd, ())
     assert process.run.call_count == 1
     journal = _startup.Journal()
     journal.feed(b"corrupt triton cache discarded\n")
     assert journal.warning and not journal.fatal and process.run.call_count == 1
+
+
+def test_disk_destination_through_launch_transport(launch, tmp_path, monkeypatch):
+    import select
+
+    from .test_trial_guard import OWNER
+
+    machine = SimpleNamespace(ssh_user="fixture", host="fixture.invalid")
+    window = SimpleNamespace(machine=machine, port=8199, proof={}, trust="test", check=lambda: None)
+    remote = MagicMock(returncode=0)
+    remote.stdin.drain = AsyncMock()
+    remote.wait = AsyncMock(return_value=0)
+    ssh = AsyncMock(return_value=remote)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", ssh)
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.setattr(runner.docker, "_local", lambda *args: "[]\nnull\n")
+    monkeypatch.setattr(runner.guard, "now", lambda: 1000)
+    monkeypatch.setattr(inv, "_DEV_ROOT", tmp_path / "dev")
+    (inv._DEV_ROOT / "tmp").mkdir(parents=True)
+    usage = MagicMock()
+    monkeypatch.setattr(cache.shutil, "disk_usage", usage)
+    process = MagicMock()
+    monkeypatch.setattr(runner, "subprocess", process)
+    pipe = MagicMock()
+    pipe.dup.return_value = 11
+    pipe.getpid.return_value = pipe.getppid.return_value = 42
+    monkeypatch.setattr(runner, "socket", MagicMock())
+    monkeypatch.setattr(runner.guard, "memory", lambda: (100 << 20, 30 << 20))
+    limits = dict(watchdog=dict(poll_seconds=1, grace_seconds=0, consecutive_samples=2,
+                                available_floor_gib=6, free_floor_gib=2, free_available_ceiling_gib=10))
+    poll = MagicMock()
+    poll.poll.return_value.poll.return_value = []
+    monkeypatch.setattr(runner, "os", pipe)
+
+    def child(*args, stdin, stderr, pass_fds, **options):
+        assert stderr == process.DEVNULL
+        assert pass_fds == ((7, 8, 11) if inv.DEVELOPMENT else (7, 8))
+        command, locks, policy, owned, deadline, *channel = json.load(stdin)
+        watch = runner._Watch(policy, owned, "f"*32, deadline)
+        watch.window = channel[0] if channel else None
+        pool = MagicMock()
+        try:
+            with patch.dict("sys.modules", select=poll):
+                watch.arm(pool, command, locks)
+        except cache.Refused:
+            pool.submit.assert_not_called()
+            assert runner.guard.read().phase == "aborted"
+            pipe.read.return_value = b""
+        else:
+            pool.submit.assert_called_once_with(runner._launch, command, locks)
+            pipe.read.return_value = b"a"*64 + b"\n"
+        return MagicMock()
+    process.Popen.side_effect = child
+
+    def observe(agent, dev, minimum, warning):
+        monkeypatch.setattr(inv, "_AGENT", agent)
+        monkeypatch.setattr(inv, "DEVELOPMENT", dev)
+        (agent / "config").mkdir(parents=True, exist_ok=True)
+        (agent / "config/agent.env").write_text(f"OS_CACHE_MIN_GIB={minimum}\nOS_CACHE_WARN_GIB={warning}")
+        cmd = [*launch(), OWNER["launched"][0], "sensitive-value"]
+        path = agent / "cache/last-admission.json"
+        for free, status in [((warning << 30)+1, "ok"), (warning << 30, "warning-low-space"),
+                             (minimum << 30, "warning-low-space"), ((minimum << 30)-1, "refused-low-space"),
+                             (None, "refused-unknown-space")]:
+            usage.side_effect = OSError("sensitive-error") if free is None else None
+            usage.return_value = SimpleNamespace(free=free)
+            with patch.object(select, "select", return_value=([1], [], [])):
+                if status.startswith("refused"):
+                    with pytest.raises(ValueError, match="receipt"):
+                        runner._guarded(cmd, (7, 8), limits, OWNER)
+                else:
+                    assert runner._guarded(cmd, (7, 8), limits, OWNER) == "a"*64
+            raw = path.read_bytes()
+            assert len(raw) <= 512 and b"sensitive" not in raw
+            record = json.loads(raw)
+            assert record["installation"] == ("development" if dev else "production")
+            assert record["status"] == status and record["available_bytes"] == free
+            assert record["limits"] == dict(OS_CACHE_MIN_GIB=minimum, OS_CACHE_WARN_GIB=warning)
+            assert str(usage.call_args.args[0]) in cmd[1]
+        pending = path.with_suffix(".pending")
+        pending.write_bytes(b"interrupted")
+        usage.side_effect = None
+        usage.return_value = SimpleNamespace(free=warning << 30)
+        with pytest.raises(cache.Refused, match="diagnostic unavailable"):
+            cache.admit(cmd)
+        assert path.read_bytes() == raw and pending.read_bytes() == b"interrupted"
+        return path
+
+    async def run():
+        remote.stdout = asyncio.StreamReader()
+        remote.stdout.feed_data((6).to_bytes(4, "big") + b'"test"')
+        remote.stdout.feed_eof()
+        prod = observe(inv._AGENT, False, 50, 100)
+        before = prod.read_bytes()
+        async with Window.connection(window, "runtime"):
+            assert ssh.call_args.kwargs["stderr"] == asyncio.subprocess.DEVNULL
+            observe(inv._DEV_ROOT / "device-agent", True, 10, 25)
+        assert prod.read_bytes() == before
+        remote.stdin.write.assert_called_once()
+        remote.stdin.close.assert_called_once()
+        remote.wait.assert_awaited_once()
+        assert pipe.close.call_count == 8 and process.Popen.call_count == 10
+
+    asyncio.run(run())
 
 
 def test_selected_limits_and_interrupted_write(launch, monkeypatch):

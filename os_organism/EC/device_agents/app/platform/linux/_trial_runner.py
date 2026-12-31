@@ -188,12 +188,6 @@ class _Watch:
             self.record.phase = "aborted"
             self.publish()
             raise
-        finally:
-            # Diagnostics must not keep the Development SSH channel open for
-            # the lifetime of a detached supervisor.
-            if self.window is not None:
-                with open(os.devnull, "wb") as sink:
-                    os.dup2(sink.fileno(), 2)
         now = guard.now()
         if self.record.trigger or now >= min(self.deadline, self.next_sample):
             self.trip("progress")
@@ -362,7 +356,7 @@ def _guarded(command, locks, limits, owned):
         child = subprocess.Popen(
             [sys.executable, "-B", "-m", "app.platform.linux._trial_runner"],
             cwd=Path(__file__).resolve().parents[3], stdin=stream, stdout=subprocess.PIPE,
-            stderr=None, start_new_session=True, pass_fds=passed)
+            stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=passed)
     with child.stdout as receipt:
         remaining = (deadline - guard.now()) / 1000
         if remaining <= 0 or not select.select([receipt], [], [], remaining)[0]:
@@ -487,9 +481,6 @@ def dispatch(slot, material, limits, check):
 
 
 if __name__ == "__main__":
-    import logging
-
-    logging.basicConfig(level=logging.INFO)
     try:
         _supervise(*json.load(sys.stdin))
     except Exception:

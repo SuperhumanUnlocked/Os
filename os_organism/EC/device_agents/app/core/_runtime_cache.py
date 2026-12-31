@@ -1,16 +1,16 @@
 """Agent-owned composed launch paths. Cache contents never authorize a launch."""
 
 import json
-import logging
 import os
 import re
 import shutil
+import stat
+import time
 from pathlib import Path, PurePosixPath
 
 from . import profile_inventory as inv
 from .installed_assets import CACHE_REDIRECTS, _bind_path
 
-LOG = logging.getLogger(__name__)
 TARGET = "/os-runtime-cache"
 PATHS = {
     "VLLM_CACHE_ROOT": "vllm", "TORCH_HOME": "torch", "TORCHINDUCTOR_CACHE_DIR": "inductor",
@@ -133,27 +133,84 @@ def _key(device, namespace, reference, overlays):
     return f"{namespace}-{digest}-{identity}"
 
 
-def _arguments(serve):
+def _positive(value):
+    return type(value) is int and value > 0
+
+
+def _compilation(key, value):
+    if key in {"level", "mode"}:
+        return type(value) is int and 0 <= value <= 3
+    if key == "backend":
+        return value in ("", "inductor", "eager")
+    if key == "cudagraph_mode":
+        return value in ("NONE", "PIECEWISE", "FULL", "FULL_DECODE_ONLY", "FULL_AND_PIECEWISE")
+    if key in {"use_inductor", "use_cudagraph", "cudagraph_copy_inputs", "cudagraph_specialize_lora",
+               "full_cuda_graph", "use_inductor_graph_partition", "use_cudagraph_with_debug"}:
+        return type(value) is bool
+    if key in {"compile_sizes", "cudagraph_capture_sizes", "compile_ranges_endpoints"}:
+        return isinstance(value, list) and all(_positive(n) or n == "cudagraph_capture_sizes" for n in value)
+    if key == "cudagraph_num_of_warmups":
+        return type(value) is int and value >= 0
+    if key == "max_cudagraph_capture_size":
+        return _positive(value)
+    if key == "inductor_compile_config":
+        return isinstance(value, dict) and all(
+            k in {"max_autotune", "coordinate_descent_tuning", "epilogue_fusion", "triton.cudagraphs"}
+            and type(v) is bool for k, v in value.items())
+    return False
+
+
+def _mtp(key, value, targets):
+    if key == "method":
+        return value == "mtp"
+    if key == "model":
+        return isinstance(value, str) and value in targets
+    if key in {"num_speculative_tokens", "n", "draft_tensor_parallel_size", "max_model_len"}:
+        return _positive(value)
+    if key == "draft":
+        return (isinstance(value, dict) and value.keys() == {"tensor_parallel_size"}
+                and _positive(value["tensor_parallel_size"]))
+    if key in {"enforce_eager", "disable_padded_drafter_batch", "use_local_argmax_reduction"}:
+        return type(value) is bool
+    return False
+
+
+def _structured(option, raw, targets):
+    # Never infer a writer from a missing keyword. Every nested value must
+    # have a known data-only meaning or an identified built-in implementation.
+    value = json.loads(raw, object_pairs_hook=inv._unique)
+    if not isinstance(value, dict) or not value:
+        raise ValueError("invalid structured runtime option")
+    normalized = json.dumps(value, ensure_ascii=False).lower().replace("-", "_")
+    if (TARGET.replace("-", "_") in normalized
+            or re.search(r"cache[_.]?(dir|path|root)|workspace[_.]?(base|dir)|debug_dump_path", normalized)):
+        raise ValueError("structured runtime cache redirect")
+    if option == "--compilation-config":
+        return all(_compilation(k, v) for k, v in value.items())
+    if option == "--speculative-config":
+        return value.get("method") == "mtp" and all(_mtp(k, v, targets) for k, v in value.items())
+    return all((k in {"enable_thinking", "preserve_thinking"} and type(v) is bool)
+               or (k == "reasoning_effort" and v in ("low", "medium", "high")) for k, v in value.items())
+
+
+def _arguments(serve, targets=()):
     trusted = True
     for i, word in enumerate(serve):
-        option = word.partition("=")[0].replace("_", "-")
+        flag, inline, argument = word.partition("=")
+        option = flag.replace("_", "-")
         if TARGET in word or option in {"--download-dir", "--config", "--cache-dir", "--mount", "--tmpfs"}:
             raise ValueError("conflicting runtime cache argument")
-        if option in {"--compilation-config", "--speculative-config"}:
-            value = json.loads(serve[i + 1])
-            normalized = json.dumps(value, ensure_ascii=False).lower().replace("-", "_")
-            if (TARGET.replace("-", "_") in normalized
-                    or re.search(r"cache_?(dir|path|root)|workspace_?(base|dir)|debug_dump_path", normalized)):
-                raise ValueError("structured runtime cache redirect")
-            if re.search(r"plugin|custom_op|worker_cls|trust_remote_code|backend_extension", normalized):
-                trusted = False
+        if option in {"--compilation-config", "--speculative-config", "--default-chat-template-kwargs"}:
+            trusted &= _structured(option, argument if inline else serve[i + 1], targets)
+        elif option == "--load-format":
+            trusted &= (argument if inline else serve[i + 1]) in ("auto", "safetensors", "fastsafetensors", "pt")
         elif option == "--distributed-executor-backend":
-            trusted &= serve[i + 1] in ("mp", "uni")
+            trusted &= (argument if inline else serve[i + 1]) in ("mp", "uni")
         elif option.startswith("--") and option not in {
             "--host", "--port", "--revision", "--served-model-name", "--max-model-len", "--max-num-seqs",
             "--max-num-batched-tokens", "--gpu-memory-utilization", "--kv-cache-dtype", "--mamba-ssm-cache-dtype",
-            "--load-format", "--safetensors-load-strategy", "--enable-chunked-prefill", "--enable-auto-tool-choice",
-            "--default-chat-template-kwargs", "--generation-config", "--language-model-only", "--engram-config",
+            "--safetensors-load-strategy", "--enable-chunked-prefill", "--enable-auto-tool-choice",
+            "--generation-config", "--language-model-only", "--engram-config",
             "--tensor-parallel-size", "--dtype", "--enforce-eager", "--tool-call-parser", "--reasoning-parser",
         }:
             trusted = False
@@ -163,10 +220,11 @@ def _arguments(serve):
 def frame(device, namespace, spec, proof, env, serve):
     """Called only after D5 approval and pinned-image verification under both locks."""
     mounts = proof["container"]["mounts"]
-    installations = (root(), *(Path("/opt") / base / "device-agent/cache/runtime"
+    installations = (root().parent, *(Path("/opt") / base / "device-agent/cache"
                                for base in ("os_organism", "os_organism-dev")))
     overlays = []
-    trusted = _arguments(serve)
+    trusted = True
+    mtp_targets = set()
     seen = set()
     for name, value in env.items():
         key = name.upper()
@@ -194,6 +252,8 @@ def frame(device, namespace, spec, proof, env, serve):
         targets.append(target)
         if kind == "cache":
             hf_targets.add(dest)
+        if kind == "mtp":
+            mtp_targets.add(dest)
         if kind == "overlay":
             if folder or count != 1:
                 trusted = False
@@ -204,17 +264,20 @@ def frame(device, namespace, spec, proof, env, serve):
         raise ValueError("incomplete cache mount evidence")
     if "HF_HOME" in env and env["HF_HOME"] not in hf_targets:
         raise ValueError("unbound HF_HOME")
+    trusted &= _arguments(serve, mtp_targets)
     env.update({key: f"{TARGET}/{sub}" for key, sub in PATHS.items()})
-    settings = limits()
+    try:
+        settings = limits()
+    except (OSError, ValueError):
+        _report("invalid-settings")
+        raise
     if not trusted:
-        LOG.info("private runtime cache tmpfs %s limits=%s", TARGET, settings)
         return ["--tmpfs", TARGET + ":rw,exec,nosuid,nodev,mode=1777"]
     path = root() / _key(device, namespace, spec["profile"]["image"], overlays)
-    LOG.info("persistent runtime cache %s limits=%s", path, settings)
     try:
         _prepare(path)
     except (ValueError, OSError):
-        LOG.error("runtime cache unsafe or write failed at %s", path)
+        _report("unsafe-or-write-failed", settings)
         raise
     return ["--mount", f"type=bind,src={path / 'entries'},dst={TARGET}"]
 
@@ -223,13 +286,47 @@ class Refused(ValueError):
     """No Docker dispatch has occurred."""
 
 
-def admit(command):
-    """Last filesystem check before the supervisor releases the launch worker."""
+def _report(status, settings=None, free=None):
+    # Both launch locks are held. Only publish before the worker is released,
+    # never from a running watchdog or through the caller's framed channel.
+    base = root().parent
     try:
-        if "--mount" not in command:
-            if "--tmpfs" in command:
-                limits()
-            return
+        inv._directory(inv._AGENT)
+        base.mkdir(mode=0o700, exist_ok=True)
+        directory(base)
+        path = base / "last-admission.json"
+        previous = inv._existing(path)
+        if previous is not None:
+            _owned(previous)
+            if not stat.S_ISREG(previous.st_mode) or previous.st_nlink != 1 or previous.st_size > 512:
+                raise ValueError("unsafe cache diagnostic")
+        pending = path.with_suffix(".pending")
+        data = inv._canonical(dict(time_ns=time.time_ns(), status=status, limits=settings,
+                                   available_bytes=free, installation="development" if inv.DEVELOPMENT else "production"))
+        if len(data) > 512:
+            raise ValueError("oversized cache diagnostic")
+        # Exclusive creation refuses pre-existing links, FIFOs and interrupted
+        # writes. Replacement never opens the destination or waits on a reader.
+        with open(pending, "xb", opener=lambda p, flags: os.open(p, flags, 0o600)) as stream:
+            stream.write(data)
+        os.replace(pending, path)
+    except (ValueError, OSError):
+        raise Refused("cache diagnostic unavailable") from None
+
+
+def admit(command):
+    """Final disk decision. A failed publication cannot silently admit a writer."""
+    if "--mount" not in command and "--tmpfs" not in command:
+        return
+    try:
+        settings = limits()
+    except (ValueError, OSError):
+        _report("invalid-settings")
+        raise Refused("invalid runtime cache settings") from None
+    if "--mount" not in command:
+        _report("private-scratch", settings)
+        return
+    try:
         binding = command[command.index("--mount") + 1]
         path = Path(binding.removeprefix("type=bind,src=").split(",")[0])
         if (path.parent.parent != root() or path.name != "entries" or not KEY.fullmatch(path.parent.name)
@@ -238,13 +335,14 @@ def admit(command):
         layout()
         directory(path.parent)
         directory(path)
-        settings = limits()
         free = shutil.disk_usage(path).free
-        if type(free) is not int or free < settings["OS_CACHE_MIN_GIB"] << 30:
-            raise ValueError("insufficient cache space")
-        LOG.info("runtime cache path=%s available=%d limits=%s", path, free, settings)
-        if free <= settings["OS_CACHE_WARN_GIB"] << 30:
-            LOG.warning("low runtime cache space path=%s available=%d limits=%s", path, free, settings)
-    except (ValueError, OSError, IndexError, AttributeError, TypeError) as exc:
-        LOG.error("runtime cache admission refused: %s", exc)
-        raise Refused from exc
+        if type(free) is not int or not 0 <= free < 1 << 80:
+            raise ValueError("invalid available space")
+    except (ValueError, OSError, IndexError, AttributeError, TypeError, OverflowError):
+        _report("refused-unknown-space", settings)
+        raise Refused("cache space unavailable") from None
+    if free < settings["OS_CACHE_MIN_GIB"] << 30:
+        _report("refused-low-space", settings, free)
+        raise Refused("insufficient cache space")
+    low = free <= settings["OS_CACHE_WARN_GIB"] << 30
+    _report("warning-low-space" if low else "ok", settings, free)
