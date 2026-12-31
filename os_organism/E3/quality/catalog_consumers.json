@@ -8702,6 +8702,11 @@
    "providers": [],
    "tests": []
   },
+  "os_organism/Epoptis/language_adapters/tests/test_python_depth.py": {
+   "production": [],
+   "providers": [],
+   "tests": []
+  },
   "os_organism/Epoptis/source_reporting/__init__.py": {
    "production": [],
    "providers": [],
@@ -13414,6 +13419,7 @@
      "os_organism/Epoptis/dependency_reporting/tests/test_test_justification.py",
      "os_organism/Epoptis/dependency_reporting/tests/test_world_state.py",
      "os_organism/Epoptis/language_adapters/tests/test_python_adapter.py",
+     "os_organism/Epoptis/language_adapters/tests/test_python_depth.py",
      "os_organism/Epoptis/source_reporting/tests/test_source_inputs.py",
      "os_organism/M2/flow/stores/tests/conftest.py",
      "os_organism/M2/flow/stores/tests/test_pending_retention.py",
