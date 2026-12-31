@@ -834,7 +834,11 @@ export class RuntimeStatusStore {
     // a stale READY on the previously-owning runtime).
     for (const { slot_id: slot } of this._slots) {
       for (const rt of RSS_HEAVY_RUNTIMES) {
-        this._runtimeStates[slot][rt] = { ...RSS_DEFAULT_RUNTIME_STATE, state: 'OFF' };
+        const previous = this._runtimeStates[slot][rt];
+        const stale = !status && previous?.activity && ['STARTING', 'CHECKING', 'WARMING', 'UNKNOWN'].includes(previous.state);
+        this._runtimeStates[slot][rt] = stale
+          ? { ...RSS_DEFAULT_RUNTIME_STATE, state: 'UNKNOWN', activity: 'Startup progress stale' }
+          : { ...RSS_DEFAULT_RUNTIME_STATE, state: 'OFF' };
       }
     }
 
@@ -925,6 +929,7 @@ export class RuntimeStatusStore {
     this._runtimeStates[slot][activeRuntime] = {
       state,
       profile: activeProfileId || '(loading...)',
+      ...(typeof status.activity === 'string' && { activity: status.activity.slice(0, 600) }),
       healthChecks: status.health_checks || null,
       last_error: status.last_error || null,
     };

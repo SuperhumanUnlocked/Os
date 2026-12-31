@@ -138,6 +138,8 @@
   margin-left: auto;
 }
 .state-text {
+  overflow-wrap: anywhere;
+  white-space: normal;
   color: var(--os-color-text-secondary);
   font-size: var(--os-font-size-meta);
 }

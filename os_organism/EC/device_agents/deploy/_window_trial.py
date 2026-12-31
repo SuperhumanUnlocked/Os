@@ -67,14 +67,15 @@ def mixed_release(auth, directory):
     return dict(bundle=release.profile_bundle_id, count=n, port=data["trial"]["port"], v2=_selection(data))
 
 
-def _ports(pid=None, *, model=None, guard=None):
+def _ports(pid=None, *, model=None, guard=None, progress=None):
     expected = []
-    for sock, destination in ((model, _MODEL), (guard, _AGENT)):
+    for sock, destination in ((model, _MODEL), (guard, _AGENT), (progress, _AGENT)):
         if sock is None:
             continue
         host, source = sock.getsockname()
         require(pid and host == "127.0.0.1" and 0 < source <= 65535 and source not in (_MODEL, _AGENT)
                 and sock.getpeername() == (host, destination), "wrong forward socket")
+        require((source, destination) not in expected, "duplicate forward socket")
         expected.append((source, destination))
     # The process handle remains open. Do not accept an unrelated loopback proxy.
     cmd = ("$ErrorActionPreference='Stop'; @(Get-NetTCPConnection | Where-Object "
@@ -223,35 +224,47 @@ class Window:
             self.check()
             return result
 
+    progress_socket = progress_connecting = None
+
+    def guard_request(self):
+        return self._agent_request("guard")
+
+    def progress_request(self):
+        return self._agent_request("progress")
+
     @asynccontextmanager
-    async def guard_request(self):
+    async def _agent_request(self, kind):
         """Attribute the independent GET only for the lifetime of its own transport."""
-        require(self.guard_connecting is None, "overlapping guard reads")
-        connected = self.guard_connecting = asyncio.Event()
+        require(getattr(self, kind + '_connecting') is None, "overlapping Agent reads")
+        connected = asyncio.Event()
+        setattr(self, kind + '_connecting', connected)
 
         async def trace(event, info):
             if event == "connection.connect_tcp.complete":
-                require(not connected.is_set(), "duplicate guard socket")
+                require(not connected.is_set(), "duplicate Agent socket")
                 sock = info["return_value"].get_extra_info("socket")
-                require(sock is not None and sock.getpeername() == ("127.0.0.1", _AGENT), "wrong guard peer")
-                self.guard_socket = sock
+                require(sock is not None and sock.getpeername() == ("127.0.0.1", _AGENT), "wrong Agent peer")
+                setattr(self, kind + '_socket', sock)
                 connected.set()
 
         try:
             yield trace
-            require(connected.is_set(), "unattributed guard read")
+            require(connected.is_set(), "unattributed Agent read")
         finally:
-            self.guard_socket = self.guard_connecting = None
+            setattr(self, kind + '_socket', None)
+            setattr(self, kind + '_connecting', None)
             connected.set()
 
     async def _channel_check(self):
         # The kernel can see a new connection before the transport callback runs.
-        while self.guard_connecting is not None and not self.guard_connecting.is_set():
-            await self.guard_connecting.wait()
+        while pending := [e for e in (self.guard_connecting, self.progress_connecting)
+                          if e is not None and not e.is_set()]:
+            await pending[0].wait()
         self.check()
         require(self.wire and self.wire.process.returncode is None and not os.path.lexists(self.pending)
                 and _file(self.marker) == encode(self.decision), "interrupted window")
-        _ports(self.wire.process.pid, model=self.model_socket, guard=self.guard_socket)
+        _ports(self.wire.process.pid, model=self.model_socket, guard=self.guard_socket,
+               progress=self.progress_socket)
 
     async def request(self, op, *, recovery=None, **extra):
         async with self.busy:

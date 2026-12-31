@@ -238,6 +238,7 @@ export function runtimeLabel(rt) {
 }
 
 export function smartStateText(state) {
+  if (['STARTING', 'CHECKING', 'WARMING', 'UNKNOWN'].includes(state.state) && state.activity) return state.activity;
   switch (state.state) {
     // F185-78 (X-1): a stopped runtime is information, not a failure; the
     // header's "Offline" means a failed global service.
@@ -700,7 +701,9 @@ export function createRuntimeView({
     try { next = await heavyClient.trial(); } catch {
       // Losing the advisory read cannot establish OFF or authorize another
       // action against a stale occupant. Keep refresh available.
-      next = physical?.live || physical?.pending || physical?.problem
+      next = physical?.pending || physical?.missed
+        ? { client_id: physical.client_id, occupancy: 'UNKNOWN', missed: true, problem: 'Trial progress stale' }
+        : physical?.live || physical?.problem
         ? { client_id: physical.client_id, occupancy: 'UNKNOWN', problem: 'Trial unverified. Refresh required.' }
         : null;
     }
@@ -708,7 +711,7 @@ export function createRuntimeView({
     physical = next;
     if (rendered) updateUI();
     _cancel(trialTimer);
-    if (next?.pending) trialTimer = _later(readTrial, 1500);
+    if (next?.pending || next?.missed) trialTimer = _later(readTrial, 1500);
     else store.pokePoll();
   }
   const trialKey = row => JSON.stringify(['assessment', row.device, row.runtime,
@@ -1206,7 +1209,7 @@ export function createRuntimeView({
       busy,
       trial: Boolean(trialFor(slot, rt)), runtime: rt, ollamaActive: store.getOllama().active,
       trialStart: Boolean(selectedTrial(slot, rt)),
-      trialBusy: Boolean(physical?.live || physical?.pending),
+      trialBusy: Boolean(physical?.live || physical?.pending || physical?.missed),
       trialStop: Boolean(forSlot(slot)?.pending || (forSlot(slot)?.live && physical.can_stop)),
       deployRefused: _isDeployRefused(slot, rt),
       bundle: classifyBundleSignal(profiles, slot),
@@ -1579,7 +1582,8 @@ export function createRuntimeView({
 
   function trialDisplay(slot) {
     const trial = forSlot(slot);
-    if (trial?.pending) return { state: 'STARTING', text: 'Trial starting' };
+    if (trial?.missed) return { state: 'UNKNOWN', text: 'Trial progress stale' };
+    if (trial?.pending) return { state: 'STARTING', text: trial.activity || 'Trial starting' };
     if (trial?.live) return trial.ready ? { state: 'READY', text: 'Trial READY' }
       : { state: 'UNKNOWN', text: 'Trial detected · readiness unverified' };
     if (trial?.problem && trial.occupancy === 'UNKNOWN')
@@ -1660,7 +1664,7 @@ export function createRuntimeView({
           + ' · ' + trial.live.profile_id + ' · ' + id.slice(0, 12) : 'Device · ' + trial.occupancy,
         trial.problem,
       ].filter(Boolean).join(' — ') : '';
-      const locked = Boolean(physical?.live || physical?.pending) || busy.size > 0 || store.isSelectorLocked(slot)
+      const locked = Boolean(physical?.live || physical?.pending || physical?.missed) || busy.size > 0 || store.isSelectorLocked(slot)
         || store.getOllama().active !== false || store.getActiveHeavy()?.canStart !== true;
       if (r.runtimeSelect) r.runtimeSelect.disabled = locked;
       const rt = r.rt;
@@ -1956,7 +1960,11 @@ export function createRuntimeView({
     if (trialFor(slot, rt)) {
       const selected = selectedTrial(slot, rt);
       if (!selected) return;
-      return _command(slot, rt, 'start', 'Start', () => heavyClient.trial('start', selected),
+      return _command(slot, rt, 'start', 'Start', async () => {
+        const result = await heavyClient.trial('start', selected);
+        if (result?.pending) physical = { client_id: slot, pending: result.pending };
+        return result;
+      },
         () => ({ kind: OUTCOME.IN_PROGRESS, level: 'info', text: 'Trial requested. Checking execution…' }),
         async outcome => { await readTrial(); return outcome; });
     }

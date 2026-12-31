@@ -77,6 +77,7 @@ class _Live(BaseModel):
 
 
 class State(BaseModel):
+    _startup: bool = PrivateAttr(default=False)
     _live_binding: str | None = PrivateAttr(default=None)
 
     version: int
@@ -186,6 +187,7 @@ async def _read_evidence(url, client_id, device_id):
                 raise Refusal("Agent runtime v2 unsupported") from exc
             raise
         state = State.model_validate(data, strict=True)
+        state._startup = data.get("_startup") is True
         state._live_binding = data.get("_live_binding")
         state.check()
         return info, state

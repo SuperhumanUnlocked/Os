@@ -1405,10 +1405,11 @@ test('assigned Trial starts and stops only by the displayed incarnation', async 
     device: row.device, profile_revision: row.profile_revision, expected_launch: 'd'.repeat(64) };
   const live = { ...target, expected_instance_id: 'e'.repeat(64) };
   const calls = [];
-  let running = false, verifying = false;
+  let running = false, verifying = false, missed = false;
   f.runtimeClient.getAssessmentCandidates = async () => [row];
   f.heavy.trial = async (action, body) => {
-    if (!action && verifying) return { client_id: target.client_id, pending: 'operation',
+    if (!action && missed) throw new Error('temporary');
+    if (!action && verifying) return { client_id: target.client_id, pending: 'operation', activity: 'Warmup / PLE 2/5',
       assignment_detail: selection, ready: false };
     if (!action) return { client_id: target.client_id, selection: running ? null : selection,
       can_stop: true, ready: running, live: running ? live : null };
@@ -1426,6 +1427,16 @@ test('assigned Trial starts and stops only by the displayed incarnation', async 
   assert.deepEqual(calls, [['start', selection]]);
   assert.ok(rtByClass(f.root, 'os-callout').some(n => /Assigned · vllm-a.*verification pending/.test(n.textContent)));
   assert.equal(f.byId('btn-stop-internal_2-vllm').textContent, 'Cancel Trial');
+  const text = () => rtByClass(f.root, 'state-text')[0].textContent;
+  assert.equal(text(), 'Warmup / PLE 2/5');
+  missed = true;
+  f.timers.flush(1500);
+  await rtSettle();
+  assert.equal(text(), 'Trial progress stale');
+  missed = false;
+  f.timers.flush(1500);
+  await rtSettle();
+  assert.equal(text(), 'Warmup / PLE 2/5');
   verifying = false;
   f.timers.flush(1500);
   await rtSettle();

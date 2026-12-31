@@ -85,13 +85,18 @@ async def lifespan(app):
                                                               root / "device-agent/config")):
             raise RuntimeError("Development layout mismatch")
         if list_available_specs():
-            from .api.runtime import describe_trial, trial_guard
+            from .api.runtime import describe_trial, startup, trial_guard
 
             app.state.mixed = True
             if not any(route.path == "/runtime/v2/trial" for route in app.routes):
                 app.get("/runtime/v2/trial")(describe_trial)
                 app.get("/runtime/v2/trial/guard")(trial_guard)
-        yield
+                app.get("/runtime/v2/startup", include_in_schema=False)(startup)
+        try:
+            yield
+        finally:
+            from .core._startup import close
+            await close(app.state)
         return
     specs = list_available_specs()
     logger.info(f"Spark-Agent v{APP_VERSION} starting")
@@ -105,7 +110,11 @@ async def lifespan(app):
     # Driver and kernel change only with a reboot: read once, off the request
     # path, so the workload observation never waits for nvidia-smi.
     host_facts.start_reading()
-    yield
+    try:
+        yield
+    finally:
+        from .core._startup import close
+        await close(app.state)
     logger.info("Spark-Agent shutting down")
 
 
@@ -133,6 +142,8 @@ if DEVELOPMENT:
         response.headers["Cache-Control"] = "no-store"
         state = await asyncio.to_thread(runtime_state)
         mixed = getattr(app.state, "mixed", False)
+        if mixed:
+            response.headers["X-Os-Startup"] = "1"
         state.operations = {k: ops if mixed and k in ("trial", "workload") else []
                             for k, ops in state.operations.items()}
         return state

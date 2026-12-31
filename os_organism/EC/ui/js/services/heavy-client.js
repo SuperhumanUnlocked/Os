@@ -4,7 +4,9 @@ import { OsApiClient } from './api-client.js';
 export class HeavyClient extends OsApiClient {
   async trial(action = '', body = null) {
     const path = '/api/heavy/trial' + (action ? '/' + action : '');
-    const response = await this.request(action ? 'POST' : 'GET', path, body, { cache: 'no-store' });
+    const response = await this.request(action ? 'POST' : 'GET', path, body, {
+      cache: 'no-store', ...(!action && { signal: AbortSignal.timeout(15000) }),
+    });
     // A Trial transport failure cannot settle the physical outcome. Never
     // present it as a productive deploy refusal or echo endpoint details.
     if (!response.ok) throw new Error('Trial operation unverified. Refresh before another action.');

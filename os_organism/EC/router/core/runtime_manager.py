@@ -21,7 +21,7 @@ from ..config.runtimes_schema import (
     ProfileConfig,
     RuntimesConfig,
 )
-from . import _cold
+from . import _cold, _startup
 from . import _runtime_v2 as v2
 from ._agent_helpers import (
     AgentResolveResult,
@@ -200,6 +200,7 @@ class RuntimeManager:
 
         self._since = datetime.now(timezone.utc)
         self._last_error: Optional[str] = None
+        self._progress = None
         self._activity: Optional[str] = None
         self._health_attempted = 0
         self._health_max = 0
@@ -346,13 +347,15 @@ class RuntimeManager:
         `can_*` predicates. Read here rather than derived so the UI renders one
         consistent snapshot instead of recomputing control truth from `state`.
         """
+        progress = self._progress if self._state in (HeavyState.STARTING, HeavyState.CHECKING, HeavyState.WARMING) else None
         return {
             "state": self._state.value,
-            "active_profile_id": self._active_profile.id if self._active_profile else None,
-            "active_runtime": self._active_profile.runtime if self._active_profile else None,
+            "active_profile_id": progress.owner["profile"] if progress else (
+                self._active_profile.id if self._active_profile else None),
+            "active_runtime": "vllm" if progress else (self._active_profile.runtime if self._active_profile else None),
             "since": self._since.isoformat(),
             "last_error": self._last_error,
-            "activity": self._activity,
+            "activity": progress.text(self._state == HeavyState.WARMING) if progress else self._activity,
             "health_checks": {
                 "attempted": self._health_attempted,
                 "max": self._health_max
@@ -1595,7 +1598,7 @@ class RuntimeManager:
 
                 if self._host_exiting or self._cancel_requested:
                     return {"ok": False, "reason": "Launch abandoned"}
-                info, _ = await self._heavy_evidence(profile_id, starting=True)
+                info, state = await self._heavy_evidence(profile_id, starting=True)
                 from os_organism.EC.registry.launch_schema import profile_revision
 
                 row = self._read_row(profile_id)
@@ -1612,6 +1615,9 @@ class RuntimeManager:
                 dispatched = True
                 self._ready_device = info.get("device_id")
                 self._cold_cancel = asyncio.Event()
+                if profile.runtime == "vllm":
+                    self._progress = _startup.Progress(self._agent_url, state, self._ready_device, row.client_id,
+                                                       profile_id, reference["profile_revision"])
                 argv = await self._start_phase(profile, resolved, reference, overrides)
                 if argv is self._ABORT:
                     return {"ok": False, "reason": self._last_error}
@@ -1645,6 +1651,7 @@ class RuntimeManager:
                         self._registry_write_status(profile_id, "ERROR")
                 return {"ok": False, "reason": self._last_error}
             finally:
+                self._progress = None
                 try:
                     if self._cancel_requested and not self._host_exiting and self._cancel_outcome is not None:
                         if not dispatched:
@@ -1881,7 +1888,24 @@ class RuntimeManager:
                 return True
             return False
 
-        return await _cold.run(phases(), deadline, self._cold_cancel, monitor)
+        identity = self._instance_id
+
+        async def confirm():
+            observed = await self._observe_target(profile)
+            if observed.workload_name == profile.container_name:
+                if observed.presence is PresenceState.ABSENT:
+                    self._unresolved("Started incarnation exited")
+                    return True
+                if observed.presence is PresenceState.ALIVE:
+                    if observed.instance_id == identity:
+                        return False
+                    if v2.full_id(observed.instance_id):
+                        self._unresolved_readiness("Started incarnation changed")
+                        return True
+            return None
+
+        progress = self._progress.watch(identity, deadline, confirm) if self._progress else None
+        return await _cold.run(phases(), deadline, self._cold_cancel, monitor, progress=progress)
 
     async def _health_phase(self, profile: ProfileConfig, profile_id: str, argv: list, verify, deadline) -> bool:
         """

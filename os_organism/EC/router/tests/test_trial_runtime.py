@@ -145,6 +145,7 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
             assert data["_protection"] == ("plain" if kind == "plain" else "d10")
         if development and path.endswith("/state"):
             data["operations"].update(productive=[], service=[])
+            data["_startup"] = response.headers["X-Os-Startup"] == "1"
         return data
 
     async def post(url, path, body, **kwargs):
@@ -215,7 +216,10 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
         item = dict(release=release, version="1.0.43", bundle="b"*64)
 
         guard_connecting = None
+        _agent_request = pl.Window._agent_request
         guard_request = pl.Window.guard_request
+        progress_connecting = None
+        progress_request = pl.Window.progress_request
 
         async def _channel_check(self):
             if fault == "disconnect":
@@ -230,6 +234,19 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
     window = Window() if development else None
     if development:
         window.target = target
+        snapshots = []
+
+        async def read_startup(url, raw, channel):
+            async with channel.progress_request() as trace:
+                sock = SimpleNamespace(getpeername=lambda: ("127.0.0.1", 18001))
+                stream = SimpleNamespace(get_extra_info=lambda _: sock)
+                await trace("connection.connect_tcp.complete", {"return_value": stream})
+                response = agent.get("/runtime/v2/startup", headers={"X-Os-Startup": raw})
+                result = control._startup.Snapshot.model_validate(response.json())
+                snapshots.append((url, json.loads(raw)["owner"]))
+                return result
+
+        monkeypatch.setattr(control._startup, "pull", read_startup)
     manager.trial = control.TrialControl(manager, lambda: rows, window=window)
     monkeypatch.setattr(heavy, "_runtime_manager", manager)
     router = FastAPI()
@@ -271,6 +288,9 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
         assert posts[0]["candidate_session_id"] == current["session"] == instance["candidate_session_id"]
         assert messages == ["/v1/models", "/v1/chat/completions"]
         if development:
+            assert snapshots and snapshots[0][0] == channel_url
+            assert snapshots[0][1]["instance"] == CID and snapshots[0][1]["session"] == current["session"]
+            assert window.progress_connecting is None and window.progress_socket is None
             assert ui.post(PATH+"/chat", json=chat).json()["content"] == "Hello"
             manager.trial.ready = None
             ui.portal.call(manager.trial.reconnect)
@@ -595,3 +615,91 @@ async def test_cold_guard_interrupts_blocked_warmup(monkeypatch, trial_control, 
     with pytest.raises(control.ProbeFailure, match="Guard tripped" if fault == "window" else "Guard"):
         await trial_control.probe(instance, starting=True, description={"_protection": "d10"})
     assert calls == [False, True] and trial_control.ready is None
+
+
+async def test_shared_progress(monkeypatch, trial_control):
+    from os_organism.EC.router.core import _startup
+
+    instance = control.Instance(device_id="device", client_id="client", profile_id="model",
+                                candidate_session_id="a"*64, candidate_bundle_id="b"*64,
+                                expected_instance_id=CID)
+    trial_control.pending = "pending"
+    trial_control.selection = instance
+    state = SimpleNamespace(_startup=True, live_complete=True, occupancy="TRIAL")
+    trial_control.progress = _startup.Progress(URL, state, "device", "client", "model", "c"*64, instance)
+    assert "Dispatch" in (await trial_control.status())["activity"]
+    polls, checks, texts = [], [], []
+    warming = asyncio.Event()
+
+    async def exchange(*args, warmup=False, **kwargs):
+        if warmup:
+            warming.set()
+            await asyncio.Future()
+        return args
+
+    async def observe():
+        checks.append(len(polls))
+        live = instance if len(checks) == 1 else instance.model_copy(update={"expected_instance_id": "e"*64})
+        return dict(device_id="device", client_id="client"), state, live
+
+    async def pull(url, raw, window):
+        await warming.wait()
+        polls.append(json.loads(raw))
+        i = len(polls)
+        if i == 1:
+            raise TimeoutError
+        if i > 7:
+            await asyncio.Future()
+        return _startup.Snapshot(
+            binding="bad" if i == 3 else hashlib.sha256(raw.encode()).hexdigest(),
+            started="2026-12-30T00:00:01Z" if i == 4 else "2026-12-30T00:00:00Z",
+            sequence=1 if i == 5 else i, age=3, warning=True, lost=False, exited=i == 7, fatal=True,
+            events=[dict(phase="PLE", worker="Worker_TP1", count=[i, 9], run=2)])
+
+    async def tick(delay):
+        a, b = await asyncio.gather(trial_control.status(), trial_control.status())
+        assert a["activity"] == b["activity"]
+        texts.append(a["activity"])
+
+    monkeypatch.setattr(trial_control, "exchange", exchange)
+    monkeypatch.setattr(trial_control, "observe", observe)
+    monkeypatch.setattr(_startup, "pull", pull)
+    monkeypatch.setattr(asyncio, "sleep", tick)
+    with pytest.raises(control.ProbeFailure, match="exited or changed"):
+        await trial_control.probe(instance, starting=True, description={"_protection": "plain"},
+                                  deadline=asyncio.get_running_loop().time() + 3)
+    assert checks == [2, 7] and len({p["nonce"] for p in polls}) == 7
+    assert all(p["owner"] == polls[0]["owner"] for p in polls) and polls[-1]["resume"]
+    assert "stale" in texts[0] and "Warmup" in texts[1] and "warning" in texts[1]
+    assert all("stale" in t and "PLE 2/9 pass 2" in t for t in texts[2:5])
+    assert "stale" not in texts[5] and "PLE 6/9" in texts[5]
+
+
+async def test_progress_wire(monkeypatch):
+    from os_organism.EC.device_agents.app.core import _startup as api
+    from os_organism.EC.router.core import _startup
+
+    armed = asyncio.Event()
+
+    async def reader(owner, journal):
+        journal.stamp = "2026-12-30T00:00:00Z"
+        journal.feed(b"(Worker_TP0 pid=12) Loading shards 2/15\n")
+        armed.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(api, "observe", reader)
+    client = _startup.httpx2.AsyncClient
+    transport = _startup.httpx2.ASGITransport(app=app)
+    monkeypatch.setattr(_startup.httpx2, "AsyncClient", lambda **kw: client(transport=transport, **kw))
+    query = dict(owner=dict(attempt="a"*64, device="dev", client="test", namespace="productive",
+                            instance=CID, profile="one", revision="b"*64, session=None, bundle=None),
+                 nonce="c"*64, resume=False)
+    try:
+        first = await _startup.pull(URL, json.dumps(query), None)
+        await asyncio.wait_for(armed.wait(), 1)
+        raw = json.dumps(dict(query, resume=True, nonce="e"*64))
+        item = await _startup.pull(URL, raw, None)
+        assert item.binding == hashlib.sha256(raw.encode()).hexdigest() and item.sequence > first.sequence
+        assert item.events[0].display() == "Worker_TP0#12 Weights 2/15"
+    finally:
+        await api.close(app.state)

@@ -13,7 +13,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..config.runtimes_schema import ControlState, HeavyState
-from . import _cold
+from . import _cold, _startup
 from . import _runtime_v2 as v2
 from ._agent_helpers import agent_get, agent_post
 from ._observation import ReadinessState
@@ -122,7 +122,8 @@ class TrialControl:
         self.guard = None
         self.connected = False
         self.ready = None
-        self.pending = None
+        self.pending = self.progress = None
+        self.warming = False
         self.cancelled = False
         self.problem = None
         self.task = None
@@ -184,7 +185,8 @@ class TrialControl:
         return detail
 
     def pending_status(self):
-        return dict(pending=self.pending, client_id=self.selection.client_id, ready=False,
+        return dict(pending=self.pending, activity=self.progress.text(self.warming) if self.progress else None,
+                    client_id=self.selection.client_id, ready=False,
                     assignment="ASSIGNED", assignment_detail=self.selection)
 
     async def status(self):
@@ -301,6 +303,7 @@ class TrialControl:
             if asyncio.get_running_loop().time() >= deadline:
                 raise TimeoutError
             try:
+                self.warming = False
                 expected = await self.exchange(instance, deadline=deadline, expected=expected)
             except _cold.Failure:
                 raise
@@ -311,6 +314,7 @@ class TrialControl:
                     raise ProbeFailure("Trial health probe exhausted.") from exc
             else:
                 try:
+                    self.warming = True
                     await self.exchange(instance, warmup=True, deadline=deadline, expected=expected)
                     return expected
                 except _cold.Failure:
@@ -339,9 +343,37 @@ class TrialControl:
         if description and description["_protection"] == "d10":
             self.guard = _cold.Guard(self.url, instance.expected_instance_id,
                                      (instance.candidate_session_id, instance.candidate_bundle_id), self.window)
+
+        async def confirm():
+            if self.window is not None:
+                # A telemetry timeout must never interrupt the framed bridge.
+                # Use the bound Agent and account for both GETs on the forward.
+                async with self.window.progress_request() as trace:
+                    info = await agent_get(self.url, "/info", timeout=2, trace=trace)
+                if (info["device_id"] != instance.device_id or info["client_id"] != instance.client_id
+                        or info["release_id"] != self.window.item["release"]):
+                    return None
+                async with self.window.progress_request() as trace:
+                    data = await agent_get(self.url, "/runtime/v2/state", timeout=2, trace=trace)
+                state = v2.State.model_validate(data, strict=True)
+                state.check()
+                if state.live_complete and state.occupancy in ("FREE", "TRIAL"):
+                    return not any(row.instance_id == instance.expected_instance_id for row in state.live)
+                return None
+            target, state, live = await self.observe()
+            if (target == dict(device_id=instance.device_id, client_id=instance.client_id)
+                    and state.live_complete):
+                if state.occupancy == "FREE":
+                    return True
+                if state.occupancy == "TRIAL" and live:
+                    return live.expected_instance_id != instance.expected_instance_id
+            return None
+
+        progress = self.progress.watch(instance.expected_instance_id, deadline, confirm) if (
+            starting and self.progress) else None
         try:
             detail = await _cold.run(self._check(instance, starting, deadline, expected), deadline, self.cancel_signal,
-                                     self.guard.check if self.guard else None, starting=starting)
+                                     self.guard.check if self.guard else None, starting=starting, progress=progress)
             if self.cancelled or self.manager._host_exiting or detail is None:
                 return
             _cold.remaining(deadline)
@@ -423,6 +455,10 @@ class TrialControl:
                 if self.cancelled or m._host_exiting:
                     return
                 m._unresolved("Trial launch awaiting exact receipt")
+                if selection.runtime == "vllm":
+                    self.progress = _startup.Progress(self.url, state, selection.device_id, selection.client_id,
+                                                      selection.profile_id, selection.profile_revision,
+                                                      selection, self.window)
                 answer = await self._mutation("start", selection.start())
                 receipt = v2.HeavyResult.model_validate(answer, strict=True)
                 if receipt.outcome != "STARTED":
@@ -446,8 +482,8 @@ class TrialControl:
                 self.problem = "Cancellation unverified. Refresh required."
                 m._unresolved(self.problem)
             finally:
-                self.pending = None
-                self.cancelled = False
+                self.pending = self.progress = None
+                self.warming = self.cancelled = False
                 m._active_task = None
 
     async def stop(self, instance):

@@ -156,6 +156,8 @@ Only confirmed availability from the running Access service clears the warning. 
 
 ## 7. Runtime view rules
 
+Startup activity comes from the existing Heavy and pending Trial status reads. The Launcher shows dispatch or verification, the cold budget and observed milestones with worker-local counts. A failed read marks progress stale. Pending Trial reads continue on the existing timer without retaining cancellation authority from stale data. Chat and action predicates still require their own verified state.
+
 `js/views/runtime/runtime-view.js` owns selection and presentation. `js/panels/runtime-control-gating.js` applies backend flags and local refusals. RuntimeStatusStore owns profile listing and preferences (§§3–4).
 
 | Decision | Contract |

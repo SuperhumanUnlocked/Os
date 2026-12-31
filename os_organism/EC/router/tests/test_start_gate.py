@@ -1268,7 +1268,7 @@ class TestLoadHandlerOrdering:
 
 @pytest.mark.parametrize("case", [
     "immediate", "late", "override", "overrun", "before", "after", "wrong", "response",
-    "connect", "lost", "protected", "trip", "stale", "foreign",
+    "connect", "lost", "protected", "trip", "stale", "foreign", "progress_exit",
 ])
 async def test_cold_contract(tmp_path, monkeypatch, case):
     import asyncio
@@ -1298,6 +1298,8 @@ async def test_cold_contract(tmp_path, monkeypatch, case):
             elapsed += 74
         if not agent.commands:
             return _observation(PresenceState.ABSENT, name=name)
+        if case == "progress_exit" and posts:
+            return _observation(PresenceState.ABSENT, name=name)
         replaced = (case == "before" and probes) or (case == "after" and posts)
         result = _observation(PresenceState.ALIVE, name=name, instance_id=ID_B if replaced else ID_A)
         result.artifact_id = "sha256:" + "c"*64
@@ -1308,6 +1310,23 @@ async def test_cold_contract(tmp_path, monkeypatch, case):
     health.backoff_sec = [5, 15]
     health.timeout_sec = 73 if case in ("override", "overrun") else 1200
     warming = asyncio.Event()
+    reads = []
+    if case == "progress_exit":
+        import hashlib
+        import json as wire
+
+        from os_organism.EC.router.core import _startup
+
+        manager._evidence.return_value[1]._startup = True
+
+        async def pull(url, raw, window):
+            await warming.wait()
+            reads.append((wire.loads(raw)["owner"], manager.get_status()["activity"]))
+            return _startup.Snapshot(binding=hashlib.sha256(raw.encode()).hexdigest(), sequence=1,
+                                     started="2026-12-30T01:01:01Z", age=None, events=[], lost=False,
+                                     warning=False, exited=True, fatal=False)
+
+        monkeypatch.setattr(_startup, "pull", pull)
     if protected:
         manager._evidence.return_value[1].occupancy = "PRODUCTIVE"
         monkeypatch.setattr(f"{_MANAGER}.v2.check_composed", lambda *_: True)
@@ -1347,7 +1366,7 @@ async def test_cold_contract(tmp_path, monkeypatch, case):
         nonlocal elapsed
         assert json["model"] == PROFILE
         posts.append(elapsed)
-        if case == "trip":
+        if case in ("trip", "progress_exit"):
             warming.set()
             await asyncio.Event().wait()
         if case == "connect" and len(posts) == 1:
@@ -1369,6 +1388,9 @@ async def test_cold_contract(tmp_path, monkeypatch, case):
         assert result["ok"] == (case in {"immediate", "late", "connect", "protected"}), result
         assert len(posts) == (0 if case in {"before", "override", "wrong", "foreign"}
                               else 2 if case == "connect" else 1)
+        if case == "progress_exit":
+            assert "exited" in result["reason"] and manager._progress is None
+            assert len(reads) == 1 and reads[0][0]["instance"] == ID_A and "Warmup" in reads[0][1]
         if case != "foreign":
             assert probes[0] == 0
         if case == "late":

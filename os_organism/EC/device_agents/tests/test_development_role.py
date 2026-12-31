@@ -46,7 +46,10 @@ def test_development_startup_and_read_only_surface(tmp_path, monkeypatch, mixed)
     with TestClient(module.app) as client:
         assert client.get("/health").json()["version"] == __version__
         assert client.get("/info").json()["client_id"] == "internal_2"
-        state = client.get("/runtime/v2/state").json()
+        reply = client.get("/runtime/v2/state")
+        assert (reply.headers.get("X-Os-Startup") == "1") is mixed
+        assert client.get("/runtime/v2/startup").status_code == (409 if mixed else 404)
+        state = reply.json()
         assert state["trial"]["state"] == "EMPTY"
         assert {k for k, v in state["operations"].items() if v} == ({"workload", "trial"} if mixed else set())
         assert {r.path for r in module.app.routes if r.path.startswith("/runtime/v2/trial")} == (

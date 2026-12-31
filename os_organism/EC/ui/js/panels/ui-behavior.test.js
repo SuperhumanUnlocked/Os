@@ -2028,6 +2028,14 @@ test('BL143 health counter survives backend-store-chat projection and repaint', 
     assert.match(text(), new RegExp(`Health check ${attempted}/5`));
     assert.equal(smartStateText(store.getRuntimeState('internal_2', 'vllm')), `Health Check ${attempted}/5`);
   }
+  const activity = 'Verifying / 25s elapsed / Weights 2/15';
+  status('CHECKING', { activity });
+  const current = () => smartStateText(store.getRuntimeState('internal_2', 'vllm'));
+  assert.equal(current(), activity);
+  store._applyHeavy(null);
+  assert.equal(current(), 'Startup progress stale');
+  status('WARMING', { activity: 'Warmup / 31s elapsed' });
+  assert.equal(current(), 'Warmup / 31s elapsed');
   status('CHECKING', { health_checks: null });
   assert.match(text(), /Health check/);
   assert.doesNotMatch(text(), /undefined|null|3\/5/);

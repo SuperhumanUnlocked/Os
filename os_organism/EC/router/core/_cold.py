@@ -28,7 +28,7 @@ async def backoff(delays, index, deadline):
     remaining(deadline)
 
 
-async def run(work, deadline, cancel, monitor=None, *, starting=True):
+async def run(work, deadline, cancel, monitor=None, *, starting=True, progress=None):
     """Stop blocked probes on cancellation or independent supervision failure."""
     async def watch():
         while True:
@@ -39,6 +39,8 @@ async def run(work, deadline, cancel, monitor=None, *, starting=True):
         tasks = [asyncio.create_task(work), asyncio.create_task(cancel.wait())]
         if monitor:
             tasks.append(asyncio.create_task(watch()))
+        if progress is not None:
+            tasks.append(asyncio.create_task(progress))
     try:
         async with asyncio.timeout_at(deadline):
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -47,6 +49,9 @@ async def run(work, deadline, cancel, monitor=None, *, starting=True):
             remaining(deadline)
             if monitor and tasks[2].done():
                 tasks[2].result()
+            if progress is not None and tasks[-1].done():
+                tasks[-1].result()
+                raise Failure("Started incarnation exited or changed")
             return tasks[0].result()
     finally:
         for task in tasks:

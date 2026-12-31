@@ -864,6 +864,15 @@ def test_attributed_guard_overlap(tmp_path, monkeypatch):
             stream = SimpleNamespace(get_extra_info=lambda key: sock(51002, 18001))
             await trace("connection.connect_tcp.complete", {"return_value": stream})
             await checking
+            async with w.progress_request() as progress:
+                rows.extend(pair(51006, 18001))
+                stream = SimpleNamespace(get_extra_info=lambda key: sock(51006, 18001))
+                await progress("connection.connect_tcp.complete", {"return_value": stream})
+                await w._channel_check()
+                rows.pop()
+                with pytest.raises(device.Refusal):
+                    await w._channel_check()
+                rows.pop()
             valid = rows.copy()
             for invalid in (valid[:-1], valid + pair(51003, 18001), valid + pair(51004, 18199),
                             valid + listeners[:1], valid[1:], valid[:-2] + pair(51005, 18001),

@@ -90,6 +90,7 @@ async def agent_get(
             data = resp.json()
             if path == "/runtime/v2/state":
                 # Ignore body claims. Duplicate headers coalesce and fail the exact digest check.
+                data["_startup"] = resp.headers.get("X-Os-Startup") == "1"
                 data["_live_binding"] = resp.headers.get("X-Os-Live-Revision")
             if path == "/runtime/v2/trial":
                 data["_protection"] = resp.headers.get("X-Os-Trial-Protection")

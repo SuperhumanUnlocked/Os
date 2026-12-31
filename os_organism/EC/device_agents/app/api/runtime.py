@@ -50,7 +50,7 @@ import os
 import subprocess
 
 import httpx2
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from ..core import agent_info, profile_inventory, resolver
 from ..core.models import (
@@ -101,10 +101,23 @@ def _observed_state():
     return state, hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
 
 
+@router.get("/v2/startup", include_in_schema=False)
+async def startup(request: Request, response: Response):
+    from ..core._startup import snapshot
+
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        raw, = request.headers.getlist("X-Os-Startup")
+        return await snapshot(request.app.state, raw)
+    except ValueError:
+        raise HTTPException(409, "Startup observation unavailable") from None
+
+
 @router.get("/v2/state")
 async def runtime_state(response: Response) -> RuntimeState:
     """One advisory reading. /info remains the Device and release authority."""
     response.headers["Cache-Control"] = "no-store"
+    response.headers['X-Os-Startup'] = '1'
     state, binding = await asyncio.to_thread(_observed_state)
     if binding:
         response.headers["X-Os-Live-Revision"] = binding
