@@ -11,6 +11,9 @@ dependencies = [
     "fastmcp>=4.0.3,<5",
     "packaging>=24",
     "psutil>=6",
+    # Runtime dependency for the Epoptis Python adapter (BL-207 AP-3c), also the
+    # periodic `ty check`. Exact pin: re-read the diagnostic baseline on every bump.
+    "ty==1.5.0",
 ]
 
 [dependency-groups]
@@ -26,11 +29,6 @@ dev = [
     "pytest-timeout==2.4.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.16.1",
-    # BL-161 AP-2, PL instruction 2026-09-22 ("alles auf die neueste Version"):
-    # 0.0.80 -> 0.0.83, the only == pin that was behind. Pre-1.0, so master.md
-    # requires the diagnostic baseline to be re-read on every bump -- measured and
-    # reported by this WO, not assumed to have held.
-    "ty==0.0.95",
 ]
 
 [tool.uv]
@@ -116,7 +114,7 @@ missing-argument = "error"
 not-iterable = "error"
 redundant-condition = "error"
 no-matching-overload = "error"
-invalid-method-override = "error"
+incompatible-method-override = "error"
 
 [tool.deptry]
 # BL-120 AP-4. Must run from the project venv, never `uvx`: under uvx deptry cannot
@@ -138,3 +136,7 @@ exclude = [
     '(?:.*[\\/])?tools[\\/].*',
     '.*__pycache__.*',
 ]
+
+[tool.deptry.per_rule_ignores]
+# Run as a program, never imported.
+DEP002 = ["ty"]

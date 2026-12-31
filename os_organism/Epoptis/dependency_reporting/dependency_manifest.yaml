@@ -978,7 +978,7 @@ dependencies:
     prerequisite_notes:
       - "The Assessment Center's own dependency world (BL-147 AP-1b). Synchronised on the host by tools/Invoke-EnvironmentProvision.ps1 (`uv sync --locked --managed-python` run in os_organism/E3/assessment), which os_organism/setup.ps1 step 11 calls. It runs no service."
       - "Os itself is never installed into this world: it comes from PYTHONPATH, exactly as in the root world."
-      - "Declares all eight root `[project].dependencies` with identical specifiers, so the lock-parity tripwire at os_organism/E3/devtools/tests/test_dep_surface.py can compare the two worlds mechanically."
+      - "Declares all nine root `[project].dependencies` with identical specifiers, so the lock-parity tripwire at os_organism/E3/devtools/tests/test_dep_surface.py can compare the two worlds mechanically."
       - "The remaining three of the nine dependency-contract files at <gepetto.devinfraRoot>/os_devinfra/devtools/dep_surface.py."
     aliases: ["os-assessment", "world-3", "assessment world"]
     source_annotation: >

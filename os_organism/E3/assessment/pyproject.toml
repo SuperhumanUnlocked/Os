@@ -19,7 +19,7 @@ dependencies = [
     # from PYTHONPATH exactly as it does in the root world, which is `package = false`
     # and has no build backend. What this world must carry instead is the root
     # runtime surface the assessment code reaches through EC/M2/MK/config/persistence:
-    # ALL eight root `[project].dependencies`, specifiers identical, so the lock-parity
+    # ALL nine root `[project].dependencies`, specifiers identical, so the lock-parity
     # tripwire (`os_organism/E3/devtools/tests/test_dep_surface.py`) can compare the two
     # worlds mechanically. Edit these only together with the root list.
     "fastapi>=0.118.3",
@@ -30,6 +30,7 @@ dependencies = [
     "fastmcp>=4.0.3,<5",
     "packaging>=24",
     "psutil>=6",
+    "ty==1.5.0",
 ]
 
 [dependency-groups]

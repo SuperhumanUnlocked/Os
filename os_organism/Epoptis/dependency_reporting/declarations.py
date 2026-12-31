@@ -2,9 +2,9 @@
 
 **Direct only, and the boundary is the point.** A direct declaration is a line a
 human wrote in ``pyproject.toml`` — ``[project] dependencies`` or a
-``[dependency-groups]`` entry. Sixteen in the root world, seven in the
+``[dependency-groups]`` entry. Twenty in the root world, seven in the
 device-agent world. Everything else in those environments is transitive: chosen
-by the resolver to satisfy those sixteen and seven, pinned by ``uv.lock``, and
+by the resolver to satisfy those twenty and seven, pinned by ``uv.lock``, and
 not independently upgradable by anyone. Telling an operator that ``botocore`` is
 ``behind`` would be telling them something they cannot act on and did not ask
 for, and a hundred such rows would bury the seven that mean something. So a
