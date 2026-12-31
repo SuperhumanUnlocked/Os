@@ -132,10 +132,13 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
     async def get(url, path, **kwargs):
         assert url == channel_url
         if path == "/info":
-            return dict(target, release_id=release, agent_version="1.0.41", profile_bundle_id="b"*64)
+            return dict(target, release_id=release, agent_version="1.0.42", profile_bundle_id="b"*64)
         response = agent.get(path)
         response.raise_for_status()
         data = response.json()
+        if path.endswith("/trial"):
+            data["_protection"] = response.headers["X-Os-Trial-Protection"]
+            assert data["_protection"] == ("plain" if kind == "plain" else "d10")
         if development and path.endswith("/state"):
             data["operations"].update(productive=[], service=[])
         return data
@@ -187,6 +190,7 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
 
     monkeypatch.setattr(control, "http", SimpleNamespace(client=SimpleNamespace(HTTPConnection=Connection)))
     monkeypatch.setattr(control, "agent_get", get)
+    monkeypatch.setattr(control._cold, "agent_get", get)
     monkeypatch.setattr(control.v2, "agent_get", get)
     monkeypatch.setattr(control, "agent_post", post)
     health = SimpleNamespace(timeout_sec=10, backoff_sec=[])
@@ -204,7 +208,7 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
         endpoint = URL
         port = 8199
         listening = True
-        item = dict(release=release, version="1.0.41", bundle="b"*64)
+        item = dict(release=release, version="1.0.42", bundle="b"*64)
 
         def _channel_check(self):
             if fault == "disconnect":
@@ -382,16 +386,18 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
 
 @pytest.fixture
 def trial_control():
-    health = SimpleNamespace(timeout_sec=60, backoff_sec=[5, 10])
+    health = SimpleNamespace(timeout_sec=1200, backoff_sec=[5, 10])
     manager = SimpleNamespace(_agent_url=URL, _host_exiting=False,
                               config=SimpleNamespace(runtimes=SimpleNamespace(heavy=SimpleNamespace(
                                   health_defaults=health))))
     return control.TrialControl(manager, lambda: [])
 
 
-@pytest.mark.parametrize("outcome", ["late", "deadline", "warmup", "cancel", "shutdown", "mismatch", "refresh"])
+@pytest.mark.parametrize("outcome", ["late", "deadline", "overrun", "warmup", "cancel", "shutdown", "mismatch", "refresh"])
 async def test_trial_probe_budget(monkeypatch, outcome, trial_control):
     manager = trial_control.manager
+    if outcome == "overrun":
+        manager.config.runtimes.heavy.health_defaults.timeout_sec = 73
     loop = asyncio.get_running_loop()
     clock = loop.time
     elapsed = 0
@@ -406,7 +412,10 @@ async def test_trial_probe_budget(monkeypatch, outcome, trial_control):
             await asyncio.Event().wait()
 
     async def exchange(instance, *, deadline, warmup=False, expected=None):
+        nonlocal elapsed
         calls.append((elapsed, warmup))
+        if outcome == "overrun" and warmup:
+            elapsed += 74
         if outcome in ("cancel", "shutdown"):
             entered.set()
             await asyncio.Event().wait()
@@ -421,7 +430,9 @@ async def test_trial_probe_budget(monkeypatch, outcome, trial_control):
     monkeypatch.setattr(trial_control, "exchange", exchange)
     monkeypatch.setattr(loop, "time", lambda: clock() + elapsed)
     monkeypatch.setattr(control.asyncio, "sleep", advance)
-    operation = asyncio.create_task(trial_control.probe(CID, starting=outcome != "refresh"))
+    instance = SimpleNamespace(expected_instance_id=CID)
+    operation = asyncio.create_task(trial_control.probe(
+        instance, starting=outcome != "refresh", description=None if outcome == "refresh" else {"_protection": "plain"}))
     if outcome in ("cancel", "shutdown"):
         await entered.wait()
         trial_control.cancelled = outcome == "cancel"
@@ -431,10 +442,10 @@ async def test_trial_probe_budget(monkeypatch, outcome, trial_control):
         assert not trial_control.ready and len(calls) == 1
     elif outcome == "late":
         await operation
-        assert trial_control.ready == CID and 921 <= elapsed < 1200
+        assert trial_control.ready == instance and 921 <= elapsed < 1200
         assert calls[-2:] == [(elapsed, False), (elapsed, True)]
     else:
-        expected = {"deadline": "deadline", "warmup": "warmup failed", "mismatch": "binding",
+        expected = {"overrun": "deadline", "deadline": "deadline", "warmup": "warmup failed", "mismatch": "binding",
                     "refresh": "probe exhausted"}[outcome]
         with pytest.raises(control.ProbeFailure, match=expected) as error:
             await operation
@@ -442,14 +453,15 @@ async def test_trial_probe_budget(monkeypatch, outcome, trial_control):
         if outcome == "deadline":
             assert 1199 < elapsed <= 1200
         else:
-            assert len(calls) == (2 if outcome == "warmup" else 1)
+            assert len(calls) == (2 if outcome in ("warmup", "overrun") else 1)
 
 
-@pytest.mark.parametrize("fault", ["recover", "replacement", "refresh", "write", "after_post", "invalid", "denied"])
+@pytest.mark.parametrize("fault", ["recover", "replacement", "refresh", "write", "after_post", "response", "invalid", "denied"])
 async def test_trial_warmup_dispatch_boundary(monkeypatch, trial_control, fault):
     # Exercise real exchange, including the verification on the connected socket.
     requests, waits = [], []
-    detail = dict(model="verified", port=8199)
+    detail = dict(model="verified", port=8199, instance_id=CID, _protection="plain")
+    target = SimpleNamespace(expected_instance_id=CID)
     connected = False
 
     async def backoff(delay):
@@ -457,7 +469,7 @@ async def test_trial_warmup_dispatch_boundary(monkeypatch, trial_control, fault)
         waits.append(delay)
 
     async def verify(instance):
-        assert instance == CID
+        assert instance == target
         if fault == "denied":
             raise control.httpx2.HTTPStatusError("private", request=MagicMock(),
                                                  response=SimpleNamespace(status_code=403)) from OSError()
@@ -498,6 +510,8 @@ async def test_trial_warmup_dispatch_boundary(monkeypatch, trial_control, fault)
         def read(self, size):
             if requests[-1] == "GET":
                 return b'{"data":[{"id":"verified"}]}'
+            if fault == "response":
+                return b'{"model":"other","choices":[{"message":{"content":"ok"}}]}'
             return b'{"choices":[{"message":{"content":"ok"}}]}'
 
         def close(self):
@@ -507,13 +521,13 @@ async def test_trial_warmup_dispatch_boundary(monkeypatch, trial_control, fault)
     monkeypatch.setattr(trial_control, "verify", verify)
     monkeypatch.setattr(control.http.client, "HTTPConnection", Connection)
     monkeypatch.setattr(control.asyncio, "sleep", backoff)
-    probe = trial_control.probe(CID, starting=fault != "refresh")
+    probe = trial_control.probe(target, starting=fault != "refresh", description=None if fault == "refresh" else detail)
     if fault == "recover":
         await probe
-        assert trial_control.ready == CID
+        assert trial_control.ready == target
         assert requests == ["GET", "GET", "POST"] and waits == [5, 10, 10]
     else:
-        warmup = fault in ("write", "after_post", "refresh")
+        warmup = fault in ("write", "after_post", "response", "refresh")
         with pytest.raises(control.ProbeFailure, match="warmup failed" if warmup else "binding"):
             await probe
         assert trial_control.ready is None
@@ -521,4 +535,47 @@ async def test_trial_warmup_dispatch_boundary(monkeypatch, trial_control, fault)
         if fault in ("invalid", "denied"):
             assert not requests
         else:
-            assert requests == (["GET", "POST"] if fault in ("write", "after_post") else ["GET"])
+            assert requests == (["GET", "POST"] if fault in ("write", "after_post", "response") else ["GET"])
+
+
+@pytest.mark.parametrize("fault", ["lost", "trip", "foreign", "bundle"])
+async def test_cold_guard_interrupts_blocked_warmup(monkeypatch, trial_control, fault):
+    instance = control.Instance(device_id="device", client_id="client", profile_id="model",
+                                candidate_session_id="a"*64, candidate_bundle_id="b"*64,
+                                expected_instance_id=CID)
+    warming = asyncio.Event()
+    calls = []
+
+    async def exchange(instance, *, deadline, expected, warmup=False):
+        await trial_control.guard.check()
+        calls.append(warmup)
+        if warmup:
+            warming.set()
+            await asyncio.Event().wait()
+        return expected
+
+    async def tick(delay):
+        await warming.wait()
+
+    async def evidence(url, path, **kwargs):
+        assert path == "/runtime/v2/trial/guard"
+        if not warming.is_set():
+            return dict(fresh=True, guard=dict(
+                instance_id=CID, operation="1"*32, phase="guarded", samples=2, poll_seconds=1,
+                candidate_session_id="a"*64, candidate_bundle_id="b"*64, trigger=None, intervention="none",
+                started_ms=1, sampled_ms=2, updated_ms=2, tripped_ms=None, intervention_ms=None))
+        if fault == "lost":
+            raise TimeoutError
+        return dict(fresh=True, guard=dict(
+            instance_id="e"*64 if fault == "foreign" else CID,
+            candidate_session_id="a"*64, candidate_bundle_id=("f" if fault == "bundle" else "b")*64,
+            trigger="pressure" if fault == "trip" else None, intervention="none"))
+
+    monkeypatch.setattr(trial_control, "exchange", exchange)
+    monkeypatch.setattr(control._cold, "agent_get", evidence)
+    monkeypatch.setattr(asyncio, "sleep", tick)
+    with pytest.raises(control.ProbeFailure, match="protection unknown"):
+        await trial_control.probe(instance, starting=True, description={"model": "unclassified"})
+    with pytest.raises(control.ProbeFailure, match="Guard"):
+        await trial_control.probe(instance, starting=True, description={"_protection": "d10"})
+    assert calls == [False, True] and trial_control.ready is None

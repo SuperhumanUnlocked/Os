@@ -3224,6 +3224,7 @@
     "os_organism/EC/router/config/loader.py",
     "os_organism/EC/router/config/runtimes_loader.py",
     "os_organism/EC/router/core/__init__.py",
+    "os_organism/EC/router/core/_cold.py",
     "os_organism/EC/router/core/_health.py",
     "os_organism/EC/router/core/_inventory.py",
     "os_organism/EC/router/core/_observation.py",
@@ -7394,6 +7395,7 @@
     "os_organism/EC/router/config/loader.py",
     "os_organism/EC/router/config/runtimes_loader.py",
     "os_organism/EC/router/core/__init__.py",
+    "os_organism/EC/router/core/_cold.py",
     "os_organism/EC/router/core/_health.py",
     "os_organism/EC/router/core/_inventory.py",
     "os_organism/EC/router/core/_observation.py",
@@ -7641,6 +7643,7 @@
     "os_organism/EC/router/api/ollama.py",
     "os_organism/EC/router/api/profiles.py",
     "os_organism/EC/router/bootstrap.py",
+    "os_organism/EC/router/core/_cold.py",
     "os_organism/EC/router/core/_health.py",
     "os_organism/EC/router/core/_inventory.py",
     "os_organism/EC/router/core/_observation.py",
@@ -7683,6 +7686,7 @@
   },
   "os_organism/EC/router/core/_agent_helpers.py": {
    "production": [
+    "os_organism/EC/router/core/_cold.py",
     "os_organism/EC/router/core/_inventory.py",
     "os_organism/EC/router/core/_observation.py",
     "os_organism/EC/router/core/_runtime_v2.py",
@@ -7699,6 +7703,17 @@
     "os_organism/EC/router/tests/test_stop_resolution.py"
    ]
   },
+  "os_organism/EC/router/core/_cold.py": {
+   "production": [
+    "os_organism/EC/router/core/_health.py",
+    "os_organism/EC/router/core/_trial.py",
+    "os_organism/EC/router/core/runtime_manager.py"
+   ],
+   "providers": [],
+   "tests": [
+    "os_organism/EC/router/tests/test_start_gate.py"
+   ]
+  },
   "os_organism/EC/router/core/_health.py": {
    "production": [
     "os_organism/EC/router/core/runtime_manager.py"
@@ -7707,7 +7722,8 @@
    "tests": [
     "os_organism/EC/router/tests/test_readiness_evaluation.py",
     "os_organism/EC/router/tests/test_restart_matrix.py",
-    "os_organism/EC/router/tests/test_runtime_observation_client.py"
+    "os_organism/EC/router/tests/test_runtime_observation_client.py",
+    "os_organism/EC/router/tests/test_start_gate.py"
    ]
   },
   "os_organism/EC/router/core/_inventory.py": {
@@ -7765,6 +7781,7 @@
   },
   "os_organism/EC/router/core/_runtime_v2.py": {
    "production": [
+    "os_organism/EC/router/core/_cold.py",
     "os_organism/EC/router/core/_trial.py",
     "os_organism/EC/router/core/runtime_manager.py"
    ],
@@ -10773,6 +10790,7 @@
     "os_organism/EC/router/config/runtimes_loader.py",
     "os_organism/EC/router/config/runtimes_schema.py",
     "os_organism/EC/router/core/__init__.py",
+    "os_organism/EC/router/core/_cold.py",
     "os_organism/EC/router/core/_health.py",
     "os_organism/EC/router/core/_inventory.py",
     "os_organism/EC/router/core/_observation.py",

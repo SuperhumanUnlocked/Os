@@ -152,11 +152,12 @@ class TestLoadConfig:
 
     def test_load_with_local_override(self, bundle_root, clean_env):
         """runtime.local.json overrides base values."""
-        local = {"services": {"access": {"port": 9999}}}
+        local = {"services": {"access": {"port": 9999}}, "spark": {"health_defaults": {"timeout_sec": 73}}}
         local_path = bundle_root / "config" / "runtime.local.json"
         local_path.write_text(json.dumps(local), encoding="utf-8")
 
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
+        assert config.runtime_target.health_defaults.timeout_sec == 73
         assert config.services.access.port == 9999
         assert config.services.router.port == 8000
 

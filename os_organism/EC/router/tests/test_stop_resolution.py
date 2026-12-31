@@ -102,6 +102,7 @@ def _config():
         endpoint="http://127.0.0.1:8000",
         health_defaults=RuntimeHealthDefaults(backoff_sec=(1,), timeout_sec=60),
     )
+    config.runtimes.heavy.health_defaults = config.runtime_target.health_defaults
     return config
 
 
@@ -882,6 +883,9 @@ class TestStopIsOfferableDuringALoad:
             monkeypatch.setattr(f"{_MANAGER}.agent_post", post)
             if phase == "before":
                 manager._pre_start_cleanup = pause
+            if phase == "warming":
+                manager._observe = _observer(PresenceState.ABSENT, PresenceState.ALIVE, PresenceState.ALIVE,
+                                             PresenceState.ABSENT, instance_id=ID_A)
             manager._warmup = pause
             assert manager.try_begin_load("vllm-real")
             task = asyncio.create_task(manager.load_profile("vllm-real"))

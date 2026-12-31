@@ -110,7 +110,9 @@ async def heavy_start(request: HeavyStart | TrialStart) -> HeavyResult:
 async def describe_trial(response: Response):
     response.headers["Cache-Control"] = "no-store"
     try:
-        return await asyncio.to_thread(resolver.describe_trial)
+        detail, protection = await asyncio.to_thread(resolver.describe_trial, with_protection=True)
+        response.headers["X-Os-Trial-Protection"] = protection
+        return detail
     except Exception:
         raise HTTPException(status_code=424, detail="Trial binding unverified") from None
 

@@ -94,6 +94,7 @@ def _config():
         endpoint="http://127.0.0.1:8000",
         health_defaults=RuntimeHealthDefaults(backoff_sec=(1,), timeout_sec=60),
     )
+    config.runtimes.heavy.health_defaults = config.runtime_target.health_defaults
     return config
 
 
@@ -250,7 +251,7 @@ class TestInFlightLoadIsAbandoned:
             return True
 
         store = _store(tmp_path, [(PROFILE, "OFF", {})])
-        manager = _manager(store, observe=_observer(PresenceState.ABSENT))
+        manager = _manager(store, observe=_observer(PresenceState.ABSENT, PresenceState.ALIVE, instance_id=ID_A))
         manager._control_state = ControlState.CONTROLLED
         manager_box["m"] = manager
         stops = _count_stop_internal(manager)

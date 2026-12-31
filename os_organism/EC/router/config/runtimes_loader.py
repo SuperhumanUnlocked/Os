@@ -252,10 +252,11 @@ def served_model(inst):
         composition = composition_for_row(inst) if inst.runtime == "vllm" else None
     except ValueError as exc:
         raise RegistryProfileProjectionError(inst.runtime_profile_id, "cli_flags") from exc
+    if (inst.runtime == "vllm" and inst.served_model_name
+            and (composition is None or inst.served_model_name != "none")):
+        return inst.served_model_name
     if composition is None:
         return inst.model_id
-    if inst.served_model_name and inst.served_model_name != "none":
-        return inst.served_model_name
     return composition["invocation"]["serve_locator"] or inst.model_id
 
 

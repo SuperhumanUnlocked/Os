@@ -737,14 +737,14 @@ def _trial_description(slot, client, release):
                 container=spec["qualified"]["container_name"])
 
 
-def describe_trial():
+def describe_trial(*, with_protection=False):
     with inventory._deployment() as (slot, profiles, check):
         result = _trial_description(slot, json.loads(profiles[3])["client_id"],
                                     json.loads(check.agent_manifest)["agent_payload_id"])
         summary, data = slot._snapshot()
+        spec = yaml.safe_load(data["files"][data["entry"]["spec"]])
         identity = linux.named_container(result["container"])
         if identity:
-            spec = yaml.safe_load(data["files"][data["entry"]["spec"]])
             owned = dict(identity=identity, name=result["container"], profile=summary.display_name,
                          trial=(summary.session, summary.bundle))
             if linux.verify_owned(**owned) == "running":
@@ -761,6 +761,8 @@ def describe_trial():
                     _trial_runner.verify_limits(identity, limits, owned["trial"])
                 result["instance_id"] = identity
         check()
+        if with_protection:
+            return result, "d10" if "composition" in spec["metadata"] else "plain"
         return result
 
 

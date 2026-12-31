@@ -8,6 +8,7 @@ from typing import Callable, Literal, Optional
 
 import httpx2
 
+from . import _cold
 from ._observation import PresenceState, observe_runtime
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,29 @@ async def is_container_running(
     return None
 
 
+async def _discover(client, profile, deadline):
+    models = f"{profile.endpoint}/v1/models"
+    for url in dict.fromkeys((profile.health_url or models, models)):
+        try:
+            async with asyncio.timeout(min(5, _cold.remaining(deadline))):
+                response = await client.get(url)
+        except (TimeoutError, httpx2.TimeoutException, httpx2.NetworkError, httpx2.RemoteProtocolError):
+            return False
+        if response.status_code in (408, 429, 500, 502, 503, 504):
+            return False
+        if response.status_code != 200:
+            raise _cold.Failure("Model endpoint refused discovery")
+        if url == models:
+            try:
+                items = response.json()["data"]
+                if isinstance(items, list) and any(item["id"] == profile.model_name for item in items):
+                    continue
+            except (ValueError, KeyError, TypeError):
+                pass
+            raise _cold.Failure("Served model mismatch")
+    return True
+
+
 async def health_poll(
     health_url: str,
     container_name: str,
@@ -66,6 +90,7 @@ async def health_poll(
     timeout: int,
     cancel_fn: Callable[[], bool],
     progress_fn: Optional[Callable[[int, int, int], None]] = None,
+    cold=None,
 ) -> tuple[HealthVerdict, int, int]:
     """
     Poll health endpoint with backoff intervals.
@@ -80,6 +105,22 @@ async def health_poll(
         "CANCELLED" — cancel_fn returned True
         "CONTAINER_EXITED" — container died during startup
     """
+    if cold:
+        profile, verify, deadline = cold
+        attempt = 0
+        async with httpx2.AsyncClient(timeout=5, trust_env=False) as client:
+            while not cancel_fn():
+                if not await verify():
+                    return "CONTAINER_EXITED", attempt, 0
+                attempt += 1
+                if progress_fn:
+                    progress_fn(attempt, 0, int(_cold.remaining(deadline)))
+                if await _discover(client, profile, deadline):
+                    return "READY", attempt, 0
+                if not await verify():
+                    return "CONTAINER_EXITED", attempt, 0
+                await _cold.backoff(backoff, attempt - 1, deadline)
+        return "CANCELLED", attempt, 0
     max_attempts = len(backoff)
     attempted = 0
     last_error = None
@@ -151,6 +192,7 @@ async def warmup(
     prompt: str,
     max_tokens: int,
     timeout_sec: int,
+    cold=False,
 ) -> bool:
     """
     Send warmup request to verify model is truly ready.
@@ -158,7 +200,7 @@ async def warmup(
     Uses OpenAI-compatible chat endpoint.
     """
     try:
-        async with httpx2.AsyncClient(timeout=timeout_sec) as client:
+        async with httpx2.AsyncClient(timeout=timeout_sec, **({"trust_env": False} if cold else {})) as client:
             response = await client.post(
                 f"{endpoint}/v1/chat/completions",
                 json={
@@ -173,6 +215,8 @@ async def warmup(
 
             if response.status_code == 200:
                 data = response.json()
+                if cold and data.get("model", model_name) != model_name:
+                    raise _cold.Failure("Warmup response model mismatch")
                 if data.get("choices") and len(data["choices"]) > 0:
                     choice = data["choices"][0]
                     msg = choice.get("message", {})
@@ -203,6 +247,12 @@ async def warmup(
             logger.warning("Warmup failed: HTTP %d", response.status_code)
             return False
 
+    except _cold.Failure:
+        raise
+    except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout) as exc:
+        if cold:
+            raise _cold.NotSent from exc
+        return False
     except httpx2.TimeoutException:
         logger.warning("Warmup timed out")
         return False

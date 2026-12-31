@@ -21,6 +21,7 @@ from ..config.runtimes_schema import (
     ProfileConfig,
     RuntimesConfig,
 )
+from . import _cold
 from . import _runtime_v2 as v2
 from ._agent_helpers import (
     AgentResolveResult,
@@ -213,6 +214,7 @@ class RuntimeManager:
         # would let an in-flight load run cancel→`_stop_internal()` as a
         # containment side effect of Router shutdown.
         self._host_exiting = False
+        self._cold_cancel = asyncio.Event()
 
         self._warnings: list[dict] = []
 
@@ -1580,7 +1582,7 @@ class RuntimeManager:
                 from os_organism.EC.registry.launch_schema import profile_revision
 
                 row = self._read_row(profile_id)
-                v2.check_composed(row, profile, overrides)
+                protected = v2.check_composed(row, profile, overrides)
                 if (row.client_id != info.get("client_id")
                         or profile_revision(row) != reference.get("profile_revision")):
                     raise v2.Refusal("Registry launch identity changed")
@@ -1591,22 +1593,21 @@ class RuntimeManager:
                 if self._cancel_requested or self._host_exiting:
                     return {"ok": False, "reason": "Launch abandoned"}
                 dispatched = True
+                self._cold_cancel = asyncio.Event()
                 argv = await self._start_phase(profile, resolved, reference, overrides)
                 if argv is self._ABORT:
                     return {"ok": False, "reason": self._last_error}
 
-                if not await self._health_phase(profile, profile_id, argv):
-                    return {"ok": False, "reason": self._last_error}
-
-                if not await self._warmup_phase(profile, profile_id, argv):
-                    return {"ok": False, "reason": self._last_error}
-
-                same = await self._same_instance(profile)
-                if self._cancel_requested or self._host_exiting:
-                    return {"ok": False, "reason": "Launch abandoned"}
-                if not same:
-                    self._unresolved("Started incarnation changed or unknown after warmup")
-                    self._set_error(self._control_diagnostic)
+                deadline = asyncio.get_running_loop().time() + self.config.runtimes.heavy.health_defaults.timeout_sec
+                try:
+                    ready = await self._cold_start(profile, reference, argv, protected, deadline)
+                    if self._cancel_requested or self._host_exiting:
+                        return {"ok": False, "reason": "Launch abandoned"}
+                    if not ready:
+                        return {"ok": False, "reason": self._last_error}
+                    _cold.remaining(deadline)
+                except (_cold.Failure, TimeoutError) as exc:
+                    self._set_error(str(exc) or "Cold readiness deadline reached")
                     self._registry_write_status(profile_id, "ERROR")
                     return {"ok": False, "reason": self._last_error}
                 self._readiness = ReadinessState.READY
@@ -1786,12 +1787,83 @@ class RuntimeManager:
         self._readiness = ReadinessState.INDETERMINATE
         return self._ABORT if self._cancel_requested else argv
 
-    async def _health_phase(self, profile: ProfileConfig, profile_id: str, argv: list) -> bool:
+    async def _cold_start(self, profile, reference, argv, protected, deadline):
+        from os_organism.EC.registry.launch_schema import profile_revision
+
+        identity = self._instance_id
+        guard = None
+
+        async def verify():
+            nonlocal guard
+            observed = await self._observe_target(profile)
+            if observed.presence is PresenceState.ABSENT:
+                return False
+            if (observed.presence is not PresenceState.ALIVE or observed.instance_id != identity
+                    or self._instance_id != identity or observed.workload_name != profile.container_name):
+                self._unresolved("Started incarnation changed or unknown")
+                raise _cold.Failure(self._control_diagnostic)
+            if profile_revision(self._read_row(profile.id)) != reference["profile_revision"]:
+                raise _cold.Failure("Registry launch identity changed")
+            if protected:
+                try:
+                    info, state = await self._heavy_evidence(profile.id)
+                except v2.Refusal as exc:
+                    raise _cold.Failure("Productive evidence lost") from exc
+                image = observed.artifact_id or ""
+                if (state.occupancy != "PRODUCTIVE" or not state.productive(profile, identity)
+                        or info.get("profile_bundle_id") != reference["profile_bundle_id"]
+                        or not image.startswith("sha256:") or not v2.full_id(image[7:])):
+                    raise _cold.Failure("Productive guard binding lost")
+                key = (image[7:], reference["profile_revision"])
+                if guard is None:
+                    guard = _cold.Guard(self._agent_url, identity, key)
+                if guard.key != key:
+                    raise _cold.Failure("Productive image changed")
+                await guard.check()
+            return True
+
+        async def require_live():
+            if not await verify():
+                self._unresolved("Started incarnation exited")
+                raise _cold.Failure(self._control_diagnostic)
+
+        async def phases():
+            attempt = 0
+            while await self._health_phase(profile, profile.id, argv, verify, deadline):
+                await require_live()
+                _cold.remaining(deadline)
+                try:
+                    limit = asyncio.get_running_loop().time() + profile.warmup.timeout_sec
+                    async with asyncio.timeout_at(min(limit, deadline)):
+                        passed = await self._warmup_phase(profile, profile.id, argv)
+                    _cold.remaining(deadline)
+                    _cold.remaining(limit)
+                    if not passed:
+                        return False
+                except TimeoutError as exc:
+                    _cold.remaining(deadline)
+                    raise _cold.Failure("Warmup timeout, dispatch uncertain") from exc
+                except _cold.NotSent:
+                    await require_live()
+                    await _cold.backoff(self.config.runtimes.heavy.health_defaults.backoff_sec, attempt, deadline)
+                    attempt += 1
+                    continue
+                await require_live()
+                return True
+            return False
+
+        async def monitor():
+            if guard is not None:
+                await guard.check()
+
+        return await _cold.run(phases(), deadline, self._cold_cancel, monitor if protected else None)
+
+    async def _health_phase(self, profile: ProfileConfig, profile_id: str, argv: list, verify, deadline) -> bool:
         """
         Phase 4: Health check with alive-guard.
         Returns False on failure or cancel.
         """
-        health_result = await self._health_poll(profile)
+        health_result = await self._health_poll(profile, verify, deadline)
 
         if self._host_exiting or self._cancel_requested or health_result == "CANCELLED":
             return False
@@ -1852,7 +1924,7 @@ class RuntimeManager:
     # Health Polling (delegates to _health module)
     # =========================================================================
 
-    async def _health_poll(self, profile: ProfileConfig) -> HealthVerdict:
+    async def _health_poll(self, profile: ProfileConfig, verify, deadline) -> HealthVerdict:
         """Poll health endpoint with backoff. Delegates to _health.health_poll."""
         self._set_state(HeavyState.CHECKING, "Starting health checks...")
         health_config = self.config.runtimes.heavy.health_defaults
@@ -1860,7 +1932,7 @@ class RuntimeManager:
         def _progress(attempted, max_a, remaining):
             self._health_attempted = attempted
             self._health_max = max_a
-            self._activity = f"Health check {attempted}/{max_a} (~{remaining}s remaining)"
+            self._activity = f"Health check {attempted} (~{remaining}s remaining)"
 
         result, self._health_attempted, self._health_max = await health_poll(
             health_url=profile.health_url,
@@ -1870,6 +1942,7 @@ class RuntimeManager:
             timeout=health_config.timeout_sec,
             cancel_fn=lambda: self._cancel_requested or self._host_exiting,
             progress_fn=_progress,
+            cold=(profile, verify, deadline),
         )
         return result
 
@@ -1891,6 +1964,7 @@ class RuntimeManager:
             prompt=profile.warmup.prompt,
             max_tokens=profile.warmup.max_tokens,
             timeout_sec=profile.warmup.timeout_sec,
+            cold=True,
         )
 
     # =========================================================================
@@ -1907,6 +1981,7 @@ class RuntimeManager:
             if not cancel or self._active_task is not self._load_task or self._cancel_requested:
                 return refused
             self._cancel_requested = True
+            self._cold_cancel.set()
             outcome = {**refused, "was_cancelled": True, "reason": "Launch outcome unknown. Refresh required."}
             self._cancel_outcome = outcome
             await asyncio.shield(self._load_task)
@@ -1926,6 +2001,7 @@ class RuntimeManager:
         Surviving Heavy is re-acquired on the next start by BL-143 observation.
         """
         self._host_exiting = True
+        self._cold_cancel.set()
         if self.trial is not None:
             self.trial.cancel_signal.set()
         task = self._active_task

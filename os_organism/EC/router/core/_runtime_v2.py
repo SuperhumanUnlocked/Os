@@ -28,8 +28,10 @@ def check_composed(row, profile, overrides):
 
     from ..config.runtimes_loader import served_model
 
-    if composition_for_row(row) is not None and (overrides or profile.model_name != served_model(row)):
+    protected = composition_for_row(row) is not None
+    if protected and (overrides or profile.model_name != served_model(row)):
         raise Refusal("Composed launch override or served model mismatch")
+    return protected
 
 
 def check_launch(runtime, effective, overrides):

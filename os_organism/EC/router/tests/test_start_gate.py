@@ -750,7 +750,7 @@ class TestIncarnationCapture:
         store = _store(tmp_path)
         # start-gate ABSENT, capture ALIVE(ID_A), then the stop sees ALIVE(ID_B)
         presences = [PresenceState.ABSENT, PresenceState.ALIVE]
-        ids = [None, ID_A, ID_B, None]
+        ids = [None, ID_A, ID_A, ID_B, None]
         calls = {"n": 0}
 
         async def observe(workload_name, *, timeout=10.0):
@@ -758,7 +758,7 @@ class TestIncarnationCapture:
             calls["n"] += 1
             if i < 2:
                 presence = presences[i]
-            elif i == 2:
+            elif i <= 3:
                 presence = PresenceState.ALIVE       # the stop's identity check
             else:
                 presence = PresenceState.ABSENT      # after the stop script
@@ -831,7 +831,7 @@ class TestHappyPath:
         agent = _Agent()
         _wire_launch(monkeypatch, agent, **launch)
         store = _store(tmp_path)
-        m = _manager(store, observe=_observer(PresenceState.ABSENT))
+        m = _manager(store, observe=_observer(PresenceState.ABSENT, PresenceState.ALIVE, instance_id=ID_A))
         try:
             result = await m.load_profile(PROFILE)
             assert result["ok"] is False
@@ -1261,3 +1261,118 @@ class TestLoadHandlerOrdering:
         assert "can_start" in calls, "the load handler does not consult can_start"
         for earlier, later in orderings:
             assert calls.index(earlier) < calls.index(later)
+
+
+@pytest.mark.parametrize("case", [
+    "immediate", "late", "override", "overrun", "before", "after", "wrong", "response",
+    "connect", "lost", "protected", "trip", "stale", "foreign",
+])
+async def test_cold_contract(tmp_path, monkeypatch, case):
+    import asyncio
+
+    from os_organism.EC.registry.launch_schema import profile_revision
+    from os_organism.EC.router.core import _cold, _health
+
+    store = _store(tmp_path)
+    agent = _Agent()
+    _wire_launch(monkeypatch, agent)
+    monkeypatch.setattr(f"{_MANAGER}.health_poll", _health.health_poll)
+    monkeypatch.setattr(f"{_MANAGER}.warmup", _health.warmup)
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    elapsed = 0
+    probes, posts, guards = [], [], []
+    protected = case in {"protected", "trip", "stale", "foreign"}
+
+    async def advance(delay):
+        nonlocal elapsed
+        assert 0 < delay <= 15
+        elapsed += delay
+
+    async def observe(name, **kwargs):
+        nonlocal elapsed
+        if case == "overrun" and posts:
+            elapsed += 74
+        if not agent.commands:
+            return _observation(PresenceState.ABSENT, name=name)
+        replaced = (case == "before" and probes) or (case == "after" and posts)
+        result = _observation(PresenceState.ALIVE, name=name, instance_id=ID_B if replaced else ID_A)
+        result.artifact_id = "sha256:" + "c"*64
+        return result
+
+    manager = _manager(store, observe=observe)
+    health = manager.config.runtimes.heavy.health_defaults
+    health.backoff_sec = [5, 15]
+    health.timeout_sec = 73 if case in ("override", "overrun") else 1200
+    warming = asyncio.Event()
+    if protected:
+        manager._evidence.return_value[1].occupancy = "PRODUCTIVE"
+        monkeypatch.setattr(f"{_MANAGER}.v2.check_composed", lambda *_: True)
+
+        async def evidence(url, path, **kwargs):
+            assert path == "/runtime/v2/trial/guard"
+            guards.append(len(posts))
+            return dict(fresh=not (posts and case == "stale"), guard=dict(
+                instance_id=ID_A, operation="a"*32, phase="guarded", samples=3, poll_seconds=1,
+                candidate_session_id=("e" if case == "foreign" else "c")*64,
+                candidate_bundle_id=profile_revision(store.get_instance(PROFILE)),
+                sampled_ms=10, updated_ms=10, started_ms=1, intervention="none",
+                trigger="pressure" if posts and case == "trip" else None,
+                tripped_ms=None, intervention_ms=None))
+
+        monkeypatch.setattr(_cold, "agent_get", evidence)
+        if case == "trip":
+            async def tick(delay):
+                await warming.wait()
+
+            monkeypatch.setattr(asyncio, "sleep", tick)
+    else:
+        monkeypatch.setattr(loop, "time", lambda: clock() + elapsed)
+        monkeypatch.setattr(asyncio, "sleep", advance)
+
+    async def get(url):
+        if url.endswith("/health"):
+            probes.append(elapsed)
+            pending = case == "override" or (case == "late" and elapsed < 921)
+            return MagicMock(status_code=503 if pending else 200)
+        assert url.endswith("/v1/models")
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"data": [{"id": "other" if case == "wrong" else PROFILE}]}
+        return response
+
+    async def post(url, json):
+        nonlocal elapsed
+        assert json["model"] == PROFILE
+        posts.append(elapsed)
+        if case == "trip":
+            warming.set()
+            await asyncio.Event().wait()
+        if case == "connect" and len(posts) == 1:
+            raise _health.httpx2.ConnectError("not sent")
+        if case == "lost":
+            raise _health.httpx2.ReadTimeout("uncertain")
+        response = MagicMock(status_code=200)
+        response.json.return_value = dict(model="wrong" if case == "response" else PROFILE,
+                                          choices=[dict(message=dict(content="ok"))])
+        return response
+
+    client = MagicMock()
+    client.__aenter__.return_value = client
+    client.get, client.post = get, post
+    monkeypatch.setattr(_health.httpx2, "AsyncClient", lambda **kw: client)
+    try:
+        result = await manager.load_profile(PROFILE)
+        assert len(agent.commands) == 1
+        assert result["ok"] == (case in {"immediate", "late", "connect", "protected"}), result
+        assert len(posts) == (0 if case in {"before", "override", "wrong", "foreign"}
+                              else 2 if case == "connect" else 1)
+        if case != "foreign":
+            assert probes[0] == 0
+        if case == "late":
+            assert len(probes) > 60 and 921 <= elapsed < 1200
+        if case in {"override", "overrun"}:
+            assert 72 < elapsed <= 74 and "deadline" in result["reason"]
+        if protected:
+            assert guards and (case == "foreign" or guards[-1] == 1)
+    finally:
+        store.close()

@@ -4,6 +4,7 @@ function receives agent_url and holds no class state.
 
 import asyncio
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import httpx2
@@ -67,6 +68,10 @@ async def agent_post(
             ) from e
 
 
+# Only cold readiness imposes an aggregate per-request budget on Agent reads.
+cold_reads = ContextVar("cold_reads", default=False)
+
+
 async def agent_get(
     agent_url: str, path: str, timeout: float = 10.0
 ) -> dict:
@@ -77,10 +82,14 @@ async def agent_get(
     """
     options = {"trust_env": False} if agent_url == "http://127.0.0.1:18001" else {}
     async with httpx2.AsyncClient(timeout=timeout, **options) as client:
-        resp = await client.get(f"{agent_url}{path}")
+        async with asyncio.timeout(timeout if cold_reads.get() else None):
+            resp = await client.get(f"{agent_url}{path}")
         resp.raise_for_status()
         try:
-            return resp.json()
+            data = resp.json()
+            if path == "/runtime/v2/trial":
+                data["_protection"] = resp.headers.get("X-Os-Trial-Protection")
+            return data
         except Exception as e:
             raise ValueError(
                 f"Agent2 response not JSON "

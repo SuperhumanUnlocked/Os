@@ -102,7 +102,7 @@ The variable places configuration only; it never grants production authority (*T
 | `services.workerbee.{host,port}` | S5 WorkerBee | `127.0.0.1:8300` |
 | `services.caddy.{host,port}` | Caddy | `127.0.0.1:8080` |
 | `spark.endpoint` | Transitional supplier for the neutral runtime target | `http://127.0.0.1:8000` (safe default; provision via `runtime.local.json` / `OS_ORGANISM_SPARK_ENDPOINT`) |
-| `spark.health_defaults` | Runtime health backoff schedule + timeout | `timeout_sec` 900 |
+| `spark.health_defaults` | Cold Heavy and Trial readiness, including warmup and final evidence. Override on load in runtime.local.json. | `timeout_sec` 1200 |
 | `ollama.endpoint` | Ollama URL | `http://127.0.0.1:11434` |
 | `ollama.health_url` | Ollama health probe | `http://127.0.0.1:11434/api/tags` |
 | `ui.open_browser` | Auto-open browser on start | `true` |

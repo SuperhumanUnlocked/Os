@@ -77,12 +77,15 @@ DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     ("os_organism/EC/device_agents/app/core/resolver.py", "*"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/app/core/spec_loader.py", "OS_ORGANISM_SPECS_DIR"): EnvReason.PROCESS_BOUNDARY,
     # The Development unit supplies fixed private paths checked at Agent startup.
+    ("os_organism/EC/device_agents/app/core/_window.py", "HOME"): EnvReason.PROCESS_BOUNDARY,
+    ("os_organism/EC/device_agents/app/core/_window.py", "TMPDIR"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/app/main.py", "HOME"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/app/main.py", "TMPDIR"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/app/main.py", "OS_ORGANISM_IDENTITY_FILE"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/app/main.py", "OS_ORGANISM_SPECS_DIR"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/app/main.py", "OS_ORGANISM_SCRIPTS_DIR"): EnvReason.PROCESS_BOUNDARY,
     ("os_organism/EC/device_agents/deploy/_trial_ssh.py", "SystemRoot"): EnvReason.HOST_INTEGRATION,
+    ("os_organism/EC/device_agents/deploy/_window_trial.py", "SystemRoot"): EnvReason.HOST_INTEGRATION,
     # Reject host Git overrides before checking the assigned checkout.
     ("os_organism/EC/device_agents/deploy/_window_admission.py", "GIT_DIR"): EnvReason.HOST_INTEGRATION,
     ("os_organism/EC/device_agents/deploy/_window_admission.py", "GIT_WORK_TREE"): EnvReason.HOST_INTEGRATION,
