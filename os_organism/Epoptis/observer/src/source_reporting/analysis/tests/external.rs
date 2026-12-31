@@ -72,6 +72,18 @@ const HOOK: &str = r##"
                     return {"id": message["id"], "error": {"code": -32603, "message": "a reason"}}
                 return message
             Session.once, Session.answer = again, failed
+        elif mode == "unfinished stub":
+            import io
+            once, whole, passes = Session.once, open, []
+            def counted(self, wanted):
+                passes.append("begun")
+                yield from once(self, wanted)
+                passes.append("done")
+            def open(file, *how, **more):
+                if len(passes) == 1 and "vendored" in str(file):
+                    return io.StringIO("")
+                return whole(file, *how, **more)
+            Session.once = counted
         elif mode == "replace itself":
             open(__file__, "a").write("# changed\n")
 "##;
@@ -442,7 +454,12 @@ fn the_real_adapter_keeps_contexts_apart_and_answers_for_what_is_open() {
     let mut deep = staged.head();
     merge(&mut deep, json!({"depth": "L4", "publish": false}));
     let deep = staged.ask(&deep);
-    assert_eq!(codes(&deep), [GapCode::AdapterMissing], "{:?}", deep.gaps);
+    assert_eq!(
+        codes(&deep),
+        [GapCode::AdapterMissing],
+        "{:?}",
+        deep.metrics
+    );
     let edges = &block(&deep, &program).facts.edges;
     assert_eq!(
         edges.iter().map(|edge| edge.relation).collect::<Vec<_>>(),
@@ -511,10 +528,13 @@ fn a_call_follows_the_type_its_provider_gives_and_outlives_a_failed_ty() {
     repeat(&first);
 
     // The same target, now beside an unknown one: the caller, whose bytes are
-    // the same, has a conditional link and a gap.
+    // the same, has a conditional link and a gap. What stands for Unknown is
+    // read from a stub, and here `ty` is still writing it during the first pass.
     let open = "import kinds\ndef made(given=None):\n    return given or kinds.One()\n";
     staged.lab.rig.commit(&[(HELPER, open)]);
+    staged.set("unfinished stub");
     let loose = staged.ask(&request(json!({})));
+    staged.set("");
     assert_eq!(calls(&loose), calls(&first));
     assert_eq!(
         contexts_3b::change(&loose, "Python", CALLER).aspects,

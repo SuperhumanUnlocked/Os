@@ -1038,7 +1038,8 @@ class Session:
 
         ty writes a stub file at its first use, and leaves that place out of
         every other answer it gives meanwhile: an Unknown beside a target would
-        be lost. So only answers from a pass that needed no new stub count."""
+        be lost. The file can also be read before it is whole. So only answers
+        from a pass that wrote no stub count, and no place is read earlier."""
         while True:
             known, found, broken = self.written(), [], None
             try:
@@ -1047,19 +1048,24 @@ class Session:
                 broken = error
             settled = self.written() == known
             if settled:
-                yield from found
+                for at, *both in found:
+                    definitions, types = ([self.place(one) for one in given] for given in both)
+                    yield at, definitions, types
             if broken is not None:
                 raise broken
             if settled:
                 return
 
-    def written(self) -> int:
-        """How many stub files ty has put into its cache."""
-        return sum(len(files) for _, _, files in os.walk(os.path.join(self.home, "ty", "cache", "vendored")))
+    def written(self) -> tuple[int, int]:
+        """How many stub files ty has put into its cache, and their bytes."""
+        known = os.walk(os.path.join(self.home, "ty", "cache", "vendored"))
+        sizes = [os.path.getsize(os.path.join(directory, name)) for directory, _, names in known for name in names]
+        return len(sizes), sum(sizes)
 
-    def once(self, wanted: Sequence[tuple[str, tuple[int, int]]]) -> Iterator[tuple[int, list[Place], list[Place]]]:
+    def once(self, wanted: Sequence[tuple[str, tuple[int, int]]]) -> Iterator[tuple[int, list[dict], list[dict]]]:
+        """One pass over all questions: the locations as ty gives them."""
         waiting: dict[int, tuple[int, str]] = {}
-        halves: dict[int, dict[str, list[Place]]] = {}
+        halves: dict[int, dict[str, list[dict]]] = {}
         pending = iter([(at, method) for at in range(len(wanted)) for method in ("definition", "typeDefinition")])
         while True:
             while len(waiting) < AHEAD and (following := next(pending, None)):
@@ -1076,7 +1082,7 @@ class Session:
             if at < 0 or "error" in message:
                 continue
             given = message.get("result") or []
-            halves.setdefault(at, {})[method] = [self.place(one) for one in (given if isinstance(given, list) else [given])]
+            halves.setdefault(at, {})[method] = given if isinstance(given, list) else [given]
             if len(halves[at]) == 2:
                 both = halves.pop(at)
                 yield at, both["definition"], both["typeDefinition"]
