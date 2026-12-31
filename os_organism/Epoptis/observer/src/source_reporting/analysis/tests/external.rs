@@ -60,6 +60,18 @@ const HOOK: &str = r##"
             def start(*asked):
                 raise Broken("ty ended")
             Sessions.start = start
+        elif mode == "one question":
+            once, answered = Session.once, Session.answer
+            def again(self, wanted):
+                self.fail = True
+                yield from once(self, wanted)
+            def failed(self):
+                message = answered(self)
+                if isinstance(message.get("result"), list) and getattr(self, "fail", False):
+                    self.fail = False
+                    return {"id": message["id"], "error": {"code": -32603, "message": "a reason"}}
+                return message
+            Session.once, Session.answer = again, failed
         elif mode == "replace itself":
             open(__file__, "a").write("# changed\n")
 "##;
@@ -440,8 +452,10 @@ fn the_real_adapter_keeps_contexts_apart_and_answers_for_what_is_open() {
 
 /// Evidence cases C21, C22, C24 and C25 with the real adapter and the real
 /// `ty`: the provider of an inferred type changes and its caller does not; the
-/// delta is what an analysis without a store finds; without `ty` the facts of
-/// the source stay; and no repeat starts anything.
+/// delta is what an analysis without a store finds; a link that becomes partial
+/// is a change, and its target has a conditional user; without an answer of
+/// `ty` the facts of the source stay, and the next request asks again; no other
+/// repeat starts anything.
 #[test]
 fn a_call_follows_the_type_its_provider_gives_and_outlives_a_failed_ty() {
     const CALLER: &str = "app/caller.py";
@@ -496,6 +510,50 @@ fn a_call_follows_the_type_its_provider_gives_and_outlives_a_failed_ty() {
     assert_eq!(calls(&first), [made(both), one]);
     repeat(&first);
 
+    // The same target, now beside an unknown one: the caller, whose bytes are
+    // the same, has a conditional link and a gap.
+    let open = "import kinds\ndef made(given=None):\n    return given or kinds.One()\n";
+    staged.lab.rig.commit(&[(HELPER, open)]);
+    let loose = staged.ask(&request(json!({})));
+    assert_eq!(calls(&loose), calls(&first));
+    assert_eq!(
+        contexts_3b::change(&loose, "Python", CALLER).aspects,
+        [contract::Aspect::Facts]
+    );
+    // From the target: who uses it, under which condition, and what is open.
+    let current = staged.lab.current("lane_1");
+    let users = |target: &str, path: &str| -> Vec<(String, Vec<String>, Vec<GapCode>)> {
+        let mut found = Vec::new();
+        for user in current.consumers("Python", path) {
+            let mut stored = current.payload.blocks.iter().map(|stored| &stored.block);
+            let facts = &stored.find(|block| block.path == user).unwrap().facts;
+            let calls = facts.edges.iter().filter(|e| e.relation == Relation::Calls);
+            for edge in calls.filter(|edge| edge.target == target) {
+                let at = facts.evidence[edge.evidence[0] as usize].span;
+                let open = facts.gaps.iter().filter(|gap| gap.span == Some(at));
+                let open = open.map(|gap| gap.code).collect();
+                found.push((user.to_string(), edge.conditions.clone(), open));
+            }
+        }
+        found
+    };
+    assert_eq!(
+        users("Os:app/kinds.py#One.go", "app/kinds.py"),
+        [(
+            CALLER.to_string(),
+            vec!["one of several targets".to_string()],
+            vec![GapCode::PartialTarget]
+        )]
+    );
+    // A gap of the source alone is no reason to ask again.
+    repeat(&loose);
+    let edited = kinds.replace("...", "pass");
+    staged.lab.rig.commit(&[("app/kinds.py", &edited)]);
+    let compared = staged.ask(&request(json!({"operation": "COMPARE"})));
+    let changed = contexts_3b::change(&compared, "Python", "app/kinds.py");
+    assert_eq!(changed.consumers, [CALLER, HELPER, "app/kinds.py"]);
+    staged.lab.rig.commit(&[("app/kinds.py", kinds)]);
+
     // Both were asked again, in one run, and the caller's bytes are the same.
     staged.lab.rig.commit(&[(HELPER, &helper("Two"))]);
     let moved = staged.ask(&request(json!({})));
@@ -522,7 +580,8 @@ fn a_call_follows_the_type_its_provider_gives_and_outlives_a_failed_ty() {
     let stored: Vec<&Block> = stored.iter().map(|stored| &stored.block).collect();
     assert_eq!(stored, blocks(&clean).iter().collect::<Vec<_>>());
 
-    // One tool of two: what the source says stays, its gaps name the other.
+    // One tool of two: what the source says stays, its gaps name the other,
+    // and every file of the context is marked for another run.
     staged.lab.rig.commit(&[(HELPER, &helper("One"))]);
     staged.set("no ty");
     let partial = staged.ask(&request(json!({})));
@@ -535,9 +594,42 @@ fn a_call_follows_the_type_its_provider_gives_and_outlives_a_failed_ty() {
         .map(|gap| gap.code);
     assert_eq!(
         lost.collect::<Vec<_>>(),
-        [GapCode::PartialTarget, GapCode::Unresolved]
+        [
+            GapCode::AdapterFailed,
+            GapCode::PartialTarget,
+            GapCode::Unresolved
+        ]
     );
-    repeat(&partial);
+    let marked = |result: &AnalysisResult, why: &str| {
+        let mark = |gap: &Gap| gap.code == GapCode::AdapterFailed && gap.detail == why;
+        let mut found = blocks(result).iter();
+        found.all(|block| block.facts.gaps.iter().any(mark))
+    };
+    assert!(marked(&partial, "ty ended"));
+    let coverage = &partial.coverage.as_ref().unwrap().contexts[0];
+    assert_eq!((coverage.analyzed, coverage.files), (5, 5));
+
+    // Unchanged inputs are asked about again as long as answers are missing:
+    // here `ty` answers all questions but one.
+    let again = |mode: &str| {
+        staged.set(mode);
+        let result = staged.ask(&request(json!({})));
+        let metrics = &result.metrics;
+        assert_eq!((metrics.adapter_starts, metrics.reused_blocks), (1, 0));
+        result
+    };
+    let nearly = again("one question");
+    assert!(nearly.metrics.published && marked(&nearly, "ty failed a question"));
+    let recovered = again("");
+    assert!(recovered.metrics.published);
+    assert_eq!(calls(&recovered), calls(&first));
+    assert_eq!(recovered.gaps, first.gaps);
+    assert_eq!(recovered.coverage, first.coverage);
+    let facts = |result: &AnalysisResult| -> Vec<Facts> {
+        blocks(result).iter().map(|b| b.facts.clone()).collect()
+    };
+    assert_eq!(facts(&recovered), facts(&first));
+    repeat(&recovered);
 }
 
 const DEVICE: &str = "os_organism/EC/device_agents";

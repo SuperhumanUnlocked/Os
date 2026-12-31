@@ -180,6 +180,24 @@ def test_a_ty_that_ends_costs_its_facts_and_not_those_of_the_source(analyze):
     missing = gaps(answer, "CALLS")
     assert missing["a.py", "helper"] == ("PARTIAL_TARGET", "ty ended")
     assert missing["a.py", "helper().go"] == ("UNRESOLVED", "ty ended")
+    # Marked in every file: the Observer asks again on unchanged sources.
+    marks = [(gap["code"], gap["detail"]) for result in answer["results"] for gap in result["facts"]["gaps"]
+             if "relation" not in gap]
+    assert marks == [("ADAPTER_FAILED", "ty ended")] * len(CODE)
+
+
+def test_two_targets_for_one_name_are_a_gap_with_both_and_no_link(analyze):
+    # The source reads the module, ty the stub beside it that names another one.
+    go = "def go(): return 1\n"
+    answer = analyze({"b.py": go, "c.py": go, "b.pyi": "from c import go as go\n", "a.py": "from b import go\ngo()\n"})
+
+    assert links(answer, "CALLS") == {}
+    found = {result["path"]: result for result in answer["results"]}["a.py"]
+    (gap,) = [gap for gap in found["facts"]["gaps"] if gap["relation"] == "CALLS"]
+    assert (gap["code"], gap["detail"]) == ("UNRESOLVED", "the source and ty name different targets")
+    assert gap["candidates"] == ["b.py", "c.py"]
+    (origin,) = [one for one in found["reference_origins"] if one["relation"] == "CALLS"]
+    assert {one["target"] for one in origin["alternatives"]} == {"Os:b.py#go", "Os:c.py#go"}
 
 
 TESTS = {

@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 ID = "python"
-VERSION = "4"
+VERSION = "5"
 PROTOCOL_VERSION = 3
 METHOD = "ast"
 MARKER = "__init__.py"
@@ -1625,7 +1625,7 @@ class Deep:
         self.facts: dict[str, Facts] = {}
         self.sources: dict[str, Source] = {}
         self.answers: dict[tuple[str, tuple[int, int]], Answer] = {}
-        # Why ty left names unanswered.
+        # Why ty left names unanswered. The Observer asks again then.
         self.broken: str | None = None
         self.linked: dict[str, Declared] = {}
 
@@ -1660,6 +1660,10 @@ class Deep:
                     self.patch(source, module, facts, spot)
         if "USES_FIXTURE" in self.relations:
             self.fixtures()
+        if self.broken:
+            # In every file: each can depend on the answer of another one.
+            for path, facts in self.facts.items():
+                facts.gaps.append({"code": "ADAPTER_FAILED", "path": path, "detail": self.broken, "analyzer": ID})
 
     # Asking ty.
 
@@ -1687,6 +1691,8 @@ class Deep:
                     session.open(path, content.decode("utf-8", "replace"))
             for at, definitions, types in session.ask(names):
                 self.answers[names[at]] = definitions, types
+            if len(self.answers) < len(names):
+                self.broken = "ty failed a question"
         except Broken as error:
             self.broken = str(error)
         finally:

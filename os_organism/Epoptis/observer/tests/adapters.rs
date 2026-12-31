@@ -536,17 +536,17 @@ fn two_lanes_and_a_sealed_release_agree_and_stay_apart() {
             ],
         );
     };
-    change("4", "5");
+    change("5", "6");
     lane::stage(&os.lane_2, &os.config());
     let (code, second) = os.ask(&analyze("lane_2", commit(&head)));
     assert_eq!(
         (code, &second["metrics"]["adapter_starts"]),
         (Some(0), &json!(1))
     );
-    assert_eq!(tools(&second)["adapters"][0]["version"], "5");
+    assert_eq!(tools(&second)["adapters"][0]["version"], "6");
     assert_ne!(tools(&second), tools(&lanes[0]));
     let evidence = &block(&second, "consumer.py")["facts"]["evidence"][0];
-    assert_eq!(evidence["analyzer_version"], "5");
+    assert_eq!(evidence["analyzer_version"], "6");
 
     // An unapproved file, another lane's package, another protocol, a second
     // claimant and no package at all: a gap here, no fallback to a peer.

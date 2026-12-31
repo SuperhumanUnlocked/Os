@@ -405,8 +405,8 @@ impl Operator<'_> {
         // analysis replaces all there is, and nothing else changes the depth.
         let request = self.request;
         if let (Some(_), Loaded::Valid(current)) = (writer, &loaded)
-            && let Some(why) = current.payload.other_depth(request.depth)
             && !(current.payload).settles(&request.scope, &request.profiles, request.depth)
+            && let Some(why) = current.payload.other_depth(request.depth)
         {
             let why = format!("the installation's facts are {why}: this needs publish false");
             return Err(Gap::new(GapCode::UnsupportedDepth, why).into());
@@ -446,6 +446,9 @@ impl Operator<'_> {
             }
             Operation::Analyze => {
                 let outcome = self.analyze(result, &view, current)?;
+                if let (Some(_), Some(current)) = (writer, current) {
+                    self.complete(&current.payload, &outcome)?;
+                }
                 self.deliver(result, &snapshot, current, &outcome)?;
                 let next = writer.map(|writer| {
                     let empty = Payload::empty(place.installation.clone());
@@ -711,6 +714,29 @@ impl Operator<'_> {
             blocks,
             record,
         })
+    }
+
+    /// Refuse a change of the published depth that has no facts of files the
+    /// store has some of: a failed run must not cost them.
+    fn complete(&self, known: &Payload, outcome: &Outcome) -> Result<(), Stop> {
+        let depth = self.request.depth;
+        if known.other_depth(depth).is_none() {
+            return Ok(());
+        }
+        match known.lost(&outcome.blocks) {
+            0 => Ok(()),
+            files => {
+                let failed = [GapCode::AdapterFailed, GapCode::AdapterMissing];
+                let mut gaps = outcome.record.gaps.iter();
+                let why = gaps.find(|gap| failed.contains(&gap.code));
+                let why = why.map_or("their context is not usable", |gap| &gap.detail);
+                let why = format!(
+                    "the installation's facts stay: {files} of their files have none at \
+                     {depth:?}: {why}"
+                );
+                Err(Gap::new(GapCode::UnsupportedDepth, why).into())
+            }
+        }
     }
 
     /// Put `outcome` into the result: as a delta on the scope's own last

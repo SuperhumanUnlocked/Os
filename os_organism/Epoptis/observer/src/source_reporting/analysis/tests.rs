@@ -1139,6 +1139,75 @@ fn without_an_adapter_every_language_is_a_gap() {
     assert_eq!(block(&result, CONSUMER).facts.edges.len(), 1);
 }
 
+/// AP-3 §6.4 *Published depth*: a store that an older build filled at two
+/// depths loses no deep facts to a shallow request, and takes a deeper one
+/// only for all of it. A deeper run that fails costs no facts either.
+#[test]
+fn a_store_of_two_depths_keeps_its_deep_facts() {
+    let lab = Lab::new(FILES);
+    let adapter = Imports {
+        depth: Depth::L4,
+        ..Imports::default()
+    };
+    let part = |path: &str| json!({"kind": "paths", "paths": [path]});
+    let ask = |adapter: &Imports, depth: &str, scope: Value| {
+        let parts = json!({"depth": depth, "scope": scope});
+        lab.ask(&analyze(commit(&lab.head()), parts), adapter)
+    };
+    let refused = |adapter: &Imports, starts: u32, depth: &str, scope: Value| {
+        let (before, known) = (lab.stored(), adapter.starts.get());
+        let result = ask(adapter, depth, scope);
+        assert_eq!(
+            (result.status, codes(&result)),
+            (Status::Failed, vec![GapCode::UnsupportedDepth])
+        );
+        assert_eq!(adapter.starts.get() - known, starts);
+        assert!(lab.stored() == before && result.blocks.is_none());
+        result.gaps[0].detail.clone()
+    };
+    let all = || json!({"kind": "all"});
+    ask(&adapter, "L1", part("app/"));
+    ask(&adapter, "L1", part("os_organism/"));
+
+    // The deeper run answers for one file less: L1 stays.
+    let broken = Imports {
+        depth: Depth::L4,
+        twist: |claims| {
+            claims.pop_first();
+        },
+        ..Imports::default()
+    };
+    let why = refused(&broken, 1, "L4", all());
+    assert!(why.contains("no answer for a requested file"), "{why}");
+
+    let mut mixed = lab.current("lane_1").payload;
+    assert_eq!(mixed.scopes.len(), 2);
+    mixed.scopes[0].depth = Depth::L4;
+    mixed.scopes[0].result_id = None;
+    for stored in &mut mixed.blocks {
+        if stored.block.path.starts_with("app/") {
+            stored.block.depth = Some(Depth::L4);
+        }
+    }
+    let file = lab.structure("lane_1").join(CURRENT_FILE);
+    std::fs::write(file, store::encode(&mixed)).unwrap();
+    assert_eq!(lab.current("lane_1").payload, mixed);
+    refused(&adapter, 0, "L1", all());
+    refused(&adapter, 0, "L1", part("app/"));
+    refused(&adapter, 0, "L1", part("os_organism/"));
+    refused(&adapter, 0, "L2", all());
+    refused(&adapter, 0, "L4", part("os_organism/"));
+
+    let result = ask(&adapter, "L4", all());
+    assert!(result.metrics.published, "{:?}", result.gaps);
+    let healed = lab.current("lane_1").payload;
+    let [scope] = &healed.scopes[..] else {
+        panic!("one scope for all")
+    };
+    assert_eq!(scope.depth, Depth::L4);
+    assert!((healed.blocks.iter()).all(|stored| stored.block.depth == Some(Depth::L4)));
+}
+
 /// A scope bounds the answer; facts outside keep the binding they were
 /// verified against, and a scope that lost its facts is no base any more.
 #[test]

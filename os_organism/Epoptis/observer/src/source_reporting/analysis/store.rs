@@ -140,15 +140,25 @@ impl Payload {
     }
 
     /// Whether publishing `scope` with `profiles` at `depth` leaves facts of
-    /// that depth alone: it takes the place of every scope of another one, and
-    /// is the deepest analysis known or joins facts of its own depth.
+    /// that depth alone and loses no deeper one: all that is stored has it, or
+    /// nothing is deeper and every stored scope is replaced.
     pub(super) fn settles(&self, scope: &Scope, profiles: &[String], depth: Depth) -> bool {
         let replaced = |known: &Analyzed| {
             scope.covers(&known.scope) && known.profiles.iter().all(|own| profiles.contains(own))
         };
-        let known = || self.scopes.iter().map(|known| known.depth);
-        (known().any(|known| known == depth) || known().all(|known| known < depth))
-            && (self.scopes.iter()).all(|known| known.depth == depth || replaced(known))
+        self.other_depth(depth).is_none()
+            || (self.scopes.iter()).all(|known| known.depth <= depth && replaced(known))
+    }
+
+    /// How many of `blocks` have no facts although the stored ones have some.
+    pub(super) fn lost(&self, blocks: &[Block]) -> usize {
+        let analyzed: BTreeSet<Key> = (self.blocks.iter())
+            .filter(|stored| stored.block.depth.is_some())
+            .map(|stored| stored.block.key())
+            .collect();
+        (blocks.iter())
+            .filter(|block| block.depth.is_none() && analyzed.contains(&block.key()))
+            .count()
     }
 
     pub(super) fn within<'a>(

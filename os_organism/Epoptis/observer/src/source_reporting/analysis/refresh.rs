@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::compare::Reference;
-use super::contract::{Assurance, Binding, Block, Depth};
+use super::contract::{Assurance, Binding, Block, Depth, GapCode};
 use super::store::Current;
 
 /// The requested files of one context.
@@ -18,8 +18,8 @@ pub(super) struct Plan {
 
 /// Divide `wanted`, the bare blocks of one context. A stored block holds when
 /// its file is the same, everything its links can depend on is the same (the
-/// context's hash), its facts have the depth asked for, and its source was as
-/// good as this one.
+/// context's hash), its facts have the depth asked for and miss no answer of
+/// the analyzer, and its source was as good as this one.
 pub(super) fn plan(
     known: Option<(&Reference, &Current)>,
     binding: &Binding,
@@ -39,6 +39,7 @@ pub(super) fn plan(
                     let stored = reference.block(&block.key())?;
                     let bound = &current.binding(stored).contexts;
                     (stored.block.depth == Some(depth)
+                        && !unanswered(&stored.block)
                         && bound.get(&block.context) == binding.contexts.get(&block.context)
                         && (current.assurance(stored) == Assurance::Stable
                             || binding.candidate.assurance == Assurance::Provisional))
@@ -50,6 +51,12 @@ pub(super) fn plan(
         }
     }
     plan
+}
+
+/// Whether the adapter marked the file: the tool it asks failed, so another
+/// run can find more. What a complete run leaves open has other codes.
+fn unanswered(block: &Block) -> bool {
+    (block.facts.gaps.iter()).any(|gap| gap.code == GapCode::AdapterFailed)
 }
 
 /// The files to analyze whatever their context says: those whose identity is
