@@ -158,7 +158,7 @@ class ClientSyncStatus(str, Enum):
     fact about the run. WO-3-B1b typed `per_client` as `ProfileSyncStatus`
     and so allowed exactly that; this is the correction.
 
-    Eight of these are `deploy.ops`' D8 primitive classes, carried through
+    Nine of these are `deploy.ops`' D8 primitive classes, carried through
     verbatim rather than re-spelled: the reconciler adds no judgement to
     what the deploy port observed, and a translation table here would be a
     second vocabulary to keep in step with the first.
@@ -224,6 +224,7 @@ class ClientSyncStatus(str, Enum):
     # DEVICE declining: there, the far end was asked and said no; here, it was
     # never addressed at all.
     DEPLOY_IN_PROGRESS = "DEPLOY_IN_PROGRESS"
+    ACTIVATION_REFUSED = "ACTIVATION_REFUSED"
     INVALID_RELEASE_ROLLED_BACK = "INVALID_RELEASE_ROLLED_BACK"
     ROLLBACK_FAILED = "ROLLBACK_FAILED"
     ACTIVATION_UNVERIFIED = "ACTIVATION_UNVERIFIED"

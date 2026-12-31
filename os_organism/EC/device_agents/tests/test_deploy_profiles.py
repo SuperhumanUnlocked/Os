@@ -191,8 +191,8 @@ def test_activate_timeout_is_unverified_not_unreachable(release, locks):
 
 
 @pytest.mark.parametrize("rc,expected", [
-    (10, ops.INVALID_RELEASE_ROLLED_BACK),   # VALIDATION_FAILED
-    (11, ops.INVALID_RELEASE_ROLLED_BACK),   # INTEGRITY_CONFLICT
+    (10, ops.ACTIVATION_REFUSED),
+    (11, ops.ACTIVATION_REFUSED),
     (12, ops.DEPLOYMENT_BUSY),
     (13, ops.ROLLBACK_FAILED),               # FIRST_ACTIVATION_FAILED
     (14, ops.INVALID_RELEASE_ROLLED_BACK),
@@ -227,7 +227,7 @@ def test_every_activate_exit_code_in_status_map_has_a_class():
 def test_a_release_the_builder_refuses_is_a_result_not_a_crash(release, locks):
     (release / "stray.txt").write_text("x", encoding="utf-8")
     result = _deploy(release, _Runner(), locks)
-    assert result.status == ops.INVALID_RELEASE_ROLLED_BACK
+    assert result.status == ops.ACTIVATION_REFUSED
     assert result.phase == ops.PHASE_BUILD
     assert "refused" in result.detail
 

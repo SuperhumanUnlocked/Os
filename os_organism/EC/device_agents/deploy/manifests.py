@@ -10,6 +10,7 @@ import yaml
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel
 
+from ..app import __version__
 from ..app.core._asset_intake import (
     canonical_asset_manifest as canonical_asset_manifest,
 )
@@ -38,7 +39,7 @@ class AgentInfo(BaseModel):
     target_type: str
 
 
-DEFAULT_MIN_AGENT_VERSION = "1.0.8"
+DEFAULT_MIN_AGENT_VERSION = __version__
 
 # How much of agent_payload_id goes into the human-facing release_id. The full
 # digest always travels in the manifest; this prefix exists only so a directory

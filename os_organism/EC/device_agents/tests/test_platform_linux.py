@@ -99,7 +99,7 @@ def test_stop_service_command_and_kwargs():
     fake = MagicMock(return_value=MagicMock(returncode=0))
     service_manager.stop_service("ollama", runner=fake)
     args, kwargs = fake.call_args
-    assert args[0] == ["sudo", "systemctl", "stop", "ollama"]
+    assert args[0] == ["sudo", "-n", "systemctl", "stop", "ollama"]
     assert kwargs["timeout"] == service_manager.ACTION_TIMEOUT_SEC
 
 

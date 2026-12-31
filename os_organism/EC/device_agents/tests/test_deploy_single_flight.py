@@ -295,7 +295,7 @@ class TestLockScope:
             ({"scp": _CP(1, stderr="refused")}, ops.UNREACHABLE),
             ({"scp": FileNotFoundError("scp")}, ops.UNREACHABLE),
             ({"ssh": _CP(10, "VALIDATION_FAILED")},
-             ops.INVALID_RELEASE_ROLLED_BACK),
+             ops.ACTIVATION_REFUSED),
             ({"ssh": subprocess.TimeoutExpired(cmd="ssh", timeout=1)},
              ops.ACTIVATION_UNVERIFIED),
             ({"ssh": RuntimeError("boom")}, None),
@@ -336,7 +336,7 @@ class TestLockScope:
             locks_dir=locks,
         )
         assert result.phase == ops.PHASE_BUILD
-        assert result.status == ops.INVALID_RELEASE_ROLLED_BACK
+        assert result.status == ops.ACTIVATION_REFUSED
         assert _free(binding, locks)
 
 

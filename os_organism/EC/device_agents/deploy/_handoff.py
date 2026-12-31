@@ -17,6 +17,7 @@ from os_organism.EC.registry.launch_schema import (
     load_launch_json,
     profile_revision,
 )
+from os_organism.persistence.state_root import generation_id
 
 from ..app.core import _productive, resolver
 from ..app.core.installed_assets import _settings
@@ -34,7 +35,7 @@ def require(condition):
 
 
 def identity(auth):
-    return dict(_trial._identity(auth), machine_binding=asdict(auth.machine))
+    return dict(_trial._identity(auth), machine_binding=asdict(auth.machine), generation=generation_id())
 
 
 def revisions(rows):
@@ -140,7 +141,10 @@ def observe(auth, plan, raw, action="inspect", prior=None):
 
 def receipt_path(auth, rows):
     _directory(auth.locks)
-    key = _sha(_canonical([auth.machine.client_id, revisions(rows)]))
+
+    # deploy-locks is shared across Host generations. Never inherit an
+    # equal collection's receipt (or trace) from another release.
+    key = _sha(_canonical([generation_id(), auth.machine.client_id, auth.release, revisions(rows)]))
     return auth.locks / ("handoff-" + key + ".json")
 
 

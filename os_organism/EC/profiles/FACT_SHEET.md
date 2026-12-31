@@ -132,7 +132,7 @@ Stateless: reads the Registry (never writes it) and the binding file (`device_ag
 
 | | Type | Members |
 |---|---|---|
-| leg | `ClientSyncStatus` | the eight `deploy.ops` classes **verbatim** (`ACTIVATED`, `UNCHANGED`, `UNREACHABLE`, `DEPLOYMENT_BUSY`, `DEPLOY_IN_PROGRESS`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `ACTIVATION_UNVERIFIED`); no remote call: `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `NOT_PRODUCTION_ROOT`, `NOT_STATE_ROOT_REGISTRY`; and `FAILED` |
+| leg | `ClientSyncStatus` | the nine `deploy.ops` classes **verbatim** (`ACTIVATED`, `UNCHANGED`, `UNREACHABLE`, `DEPLOYMENT_BUSY`, `DEPLOY_IN_PROGRESS`, `ACTIVATION_REFUSED`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `ACTIVATION_UNVERIFIED`); no remote call: `UNBOUND`, `REFUSED`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `NOT_PRODUCTION_ROOT`, `NOT_STATE_ROOT_REGISTRY`; and `FAILED` |
 | aggregate | `ProfileSyncStatus` | `SYNCED`, `UNCHANGED`, `ACTIVATION_UNVERIFIED`, `DEGRADED`, `FAILED`, `REGISTRY_COMMITTED_PROFILE_SYNC_FAILED` |
 
 `DEGRADED` is a run fact, never a leg. `tests/test_contracts.py` pins every `deploy.ops` class against a `ClientSyncStatus` member.
@@ -141,8 +141,8 @@ Stateless: reads the Registry (never writes it) and the binding file (`device_ag
 
 | Any leg in | Aggregate | Exit | Operator |
 |---|---|---|---|
-| `REFUSED`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED` | `FAILED` | **3** | act now; retrying changes nothing |
-| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `DEPLOY_IN_PROGRESS`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `NOT_PRODUCTION_ROOT`, `NOT_STATE_ROOT_REGISTRY` | `DEGRADED` | **2** | retry when the device is back or free, the host is provisioned, the row is finished, from the active production release, or against the authoritative Registry |
+| `REFUSED`, `ACTIVATION_REFUSED`, `INVALID_RELEASE_ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED` | `FAILED` | **3** | act now; retrying changes nothing |
+| `UNREACHABLE`, `ACTIVATION_UNVERIFIED`, `DEPLOYMENT_BUSY`, `DEPLOY_IN_PROGRESS`, `PROVISIONING_REQUIRED`, `PROFILE_COMPLETION_REQUIRED`, `NOT_PRODUCTION_ROOT`, `NOT_STATE_ROOT_REGISTRY` | `DEGRADED` | **2** | For ACTIVATION_UNVERIFIED keep access closed, reconcile pending work and verify the live pair before any further decision. Ordinary unavailability still permits degraded startup. |
 | any `ACTIVATED` | `SYNCED` | 0 | — |
 | only `UNCHANGED` / `UNBOUND` / none | `UNCHANGED` | 0 | — |
 
@@ -161,6 +161,8 @@ A precondition failure outranks a degradation. `__main__.exit_code_for` also map
 ## Composed reconciliation
 
 The hook, startup and explicit reconciliation use `_reconcile_approved` for a mixed generation. EC reloads the binding and compares it with the approved target. The handoff pins the proposal across the synchronous hook. Other callers take Device single-flight independently. Generate the entire client from current rows and retained manifests, verify the Device approval and only sync from the recorded predecessor. Missing evidence or a different binding fails closed. The ordinary profiles deploy port remains the path for plain generations.
+
+An equal, approved and synced composed generation still requires the matching Host receipt. Recover missing evidence through the original confirmed handoff. Reconciliation alone never writes a receipt, invents a historical write or grants approval.
 
 ## Gotchas
 

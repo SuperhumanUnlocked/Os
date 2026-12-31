@@ -36,10 +36,10 @@ STATUS_TIMEOUT_SEC = 10
 OLLAMA_START = ("sudo", "-n", "systemctl", "start", "ollama")
 
 
-def stop_service(name: str, runner=subprocess.run) -> subprocess.CompletedProcess:
+def stop_service(name: str, runner=subprocess.run, *, stdin=None) -> subprocess.CompletedProcess:
     """`sudo systemctl stop <name>` — returns the raw CompletedProcess."""
     return runner(
-        ["sudo", "systemctl", "stop", name],
+        ["sudo", "-n", "systemctl", "stop", name], stdin=stdin, start_new_session=True,
         capture_output=True,
         text=True,
         timeout=ACTION_TIMEOUT_SEC,

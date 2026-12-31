@@ -1,5 +1,7 @@
 import datetime
+import io
 import subprocess
+import tarfile
 
 import pytest
 
@@ -75,6 +77,20 @@ def locks(tmp_path):
 
 
 # === deploy ===
+
+def test_changed_profile_id_refused_before_transfer(bundle, locks, tmp_path):
+    changed = tmp_path / "changed.tar.gz"
+    _, original = ops.read_bundle_ids(bundle)
+    with tarfile.open(bundle) as source, tarfile.open(changed, "w:gz") as dest:
+        for item in source:
+            data = source.extractfile(item).read()
+            if item.name == "profiles/profile-manifest.json":
+                data = data.replace(original.encode(), b"0" * 64)
+            dest.addfile(item, io.BytesIO(data))
+    runner = _Runner()
+    assert ops.deploy(_binding(), MANIFEST, changed, runner=runner, locks_dir=locks) == 10
+    assert not runner.calls
+
 
 def test_deploy_command_construction(bundle, locks):
     runner = _Runner(results=[_cp(0), _cp(0, "ok")])  # scp, activate

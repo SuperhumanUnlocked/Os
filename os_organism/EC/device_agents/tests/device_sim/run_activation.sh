@@ -108,7 +108,7 @@ bash "$ACTIVATE" \
   --agent-root "$AGENT_ROOT" \
   --profiles-root "$PROFILES_ROOT" \
   --bundle-id "$BUNDLE_ID" \
-  --port 8000 \
+  --port 8000 --target "$(jq_get target)" \
   "${MODE_ARGS[@]}" \
   "${EXTRA[@]}" \
   > "$WORK/stdout.txt" 2> "$WORK/stderr.txt"

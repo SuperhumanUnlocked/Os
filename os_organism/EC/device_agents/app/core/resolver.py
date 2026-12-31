@@ -766,6 +766,7 @@ def describe_trial(*, with_protection=False):
         return result
 
 
+@inventory.dispatch_guard()
 def start_trial(request: TrialStart):
     if type(request) is not TrialStart:
         raise HeavyConflict
@@ -860,6 +861,15 @@ def runtime_state() -> RuntimeState:
     return result
 
 
+@inventory.dispatch_guard()
+def stop_ollama():
+    # A timed-out HTTP client does not cancel systemctl. Keep exclusion on
+    # stdin through dispatch, including when the Python parent disappears.
+    with inventory._activation() as active:
+        return service_manager.stop_service("ollama", stdin=active.fd)
+
+
+@inventory.dispatch_guard()
 def start_ollama():
     """Use the installed Device guard even for direct calls outside HTTP."""
     with inventory._deployment() as (slot, _, check):
@@ -928,6 +938,7 @@ def _state(slot):
     return None
 
 
+@inventory.dispatch_guard()
 def stop_trial(request: TrialStop) -> HeavyResult:
     if type(request) is not TrialStop:
         raise HeavyConflict
@@ -952,6 +963,7 @@ def stop_trial(request: TrialStop) -> HeavyResult:
         raise HeavyUncertain from None
 
 
+@inventory.dispatch_guard()
 def mutate_productive(request: HeavyStart | HeavyStop) -> HeavyResult:
     """The same closed request shapes apply to HTTP and direct calls."""
     if inventory.DEVELOPMENT or type(request) not in (HeavyStart, HeavyStop):

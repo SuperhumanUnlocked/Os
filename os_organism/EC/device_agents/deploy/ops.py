@@ -37,6 +37,7 @@ UNREACHABLE = "UNREACHABLE"
 # the mechanism that produces it, and re-exported here so a caller reads the
 # whole D8 vocabulary off one module.
 DEPLOYMENT_BUSY = "DEPLOYMENT_BUSY"
+ACTIVATION_REFUSED = "ACTIVATION_REFUSED"
 INVALID_RELEASE_ROLLED_BACK = "INVALID_RELEASE_ROLLED_BACK"
 ROLLBACK_FAILED = "ROLLBACK_FAILED"
 # The local side lost contact after activate.sh had started, or the device
@@ -65,8 +66,8 @@ EXIT_DEPLOY_IN_PROGRESS = 17
 # declares appears here; an unlisted code is a contract gap and is surfaced as
 # such rather than being guessed into the nearest class.
 _ACTIVATE_EXIT_CLASS = {
-    10: INVALID_RELEASE_ROLLED_BACK,   # VALIDATION_FAILED: refused before any flip
-    11: INVALID_RELEASE_ROLLED_BACK,   # INTEGRITY_CONFLICT: same, id reused
+    10: ACTIVATION_REFUSED,
+    11: ACTIVATION_REFUSED,
     12: DEPLOYMENT_BUSY,
     13: ROLLBACK_FAILED,               # FIRST_ACTIVATION_FAILED: no prior state
     14: INVALID_RELEASE_ROLLED_BACK,
@@ -216,7 +217,27 @@ def read_bundle_ids(bundle_path):
     return release_id, pm["profile_bundle_id"]
 
 
-def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_bin):
+def _target(binding):
+    from . import _trial, build
+
+    report = {k: getattr(binding, k) for k in ("device_id", "client_id", "agent_id", "device_name")}
+    return dict(identity=report, account=binding.service_user, group=binding.service_group,
+                payload=_trial._payload(), version=build.AGENT_VERSION)
+
+
+def _transport_guard(name, digest):
+    import re
+
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", name):
+        raise ValueError("unsafe bundle name")
+    return [
+        "exec 8</opt/os_organism",
+        "flock -n 8 || exit 12",
+        f'test "$(sha256sum < ~/{name} | cut -d" " -f1)" = {digest} || exit 11',
+    ]
+
+
+def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_bin, target, digest):
     activate = " ".join([
         "bash", f"{REMOTE_STAGING}/bundle/activate.sh",
         "--bundle", f"{REMOTE_STAGING}/bundle",
@@ -226,10 +247,11 @@ def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_b
         "--bundle-id", bundle_id,
         "--service", SERVICE_NAME,
         "--port", str(agent["port"]),
-        "--uv-bin", uv_bin,
+        "--uv-bin", uv_bin, "--outer", "8", "--target", json.dumps(target).encode().hex(),
     ])
     return "\n".join([
         "set -e",
+        *_transport_guard(bundle_name, digest),
         f"mkdir -p {REMOTE_STAGING}",
         f"mv -f ~/{bundle_name} {REMOTE_STAGING}/{bundle_name}",
         f"rm -rf {REMOTE_STAGING}/bundle && mkdir -p {REMOTE_STAGING}/bundle",
@@ -238,12 +260,12 @@ def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_b
     ])
 
 
-def _profiles_remote_cmd(bundle_name, layout, agent, bundle_id):
+def _profiles_remote_cmd(bundle_name, layout, agent, bundle_id, target, digest):
     """Unpack and activate a profiles-only bundle. No --release-id: the script
     refuses it in this mode, and there is no agent release to name."""
     activate = " ".join([
         "bash", f"{REMOTE_STAGING}/bundle/activate.sh",
-        "--mode", "profiles",
+        "--mode", "profiles", "--outer", "8", "--target", json.dumps(target).encode().hex(),
         "--bundle", f"{REMOTE_STAGING}/bundle",
         "--agent-root", layout["agent_root"],
         "--profiles-root", layout["profiles_root"],
@@ -252,6 +274,7 @@ def _profiles_remote_cmd(bundle_name, layout, agent, bundle_id):
     ])
     return "\n".join([
         "set -e",
+        *_transport_guard(bundle_name, digest),
         f"mkdir -p {REMOTE_STAGING}",
         f"mv -f ~/{bundle_name} {REMOTE_STAGING}/{bundle_name}",
         f"rm -rf {REMOTE_STAGING}/bundle && mkdir -p {REMOTE_STAGING}/bundle",
@@ -330,7 +353,7 @@ def _deploy_profiles_locked(binding, release_dir, *, manifest, budget,
             _, bundle_id = read_bundle_ids(bundle_path)
         except Exception as e:  # noqa: BLE001 - build refusal is a result, not a crash
             return ProfileDeployResult(
-                status=INVALID_RELEASE_ROLLED_BACK, phase=PHASE_BUILD,
+                status=ACTIVATION_REFUSED, phase=PHASE_BUILD,
                 detail=f"bundle build refused: {type(e).__name__}: {e}",
             )
 
@@ -349,7 +372,8 @@ def _deploy_profiles_locked(binding, release_dir, *, manifest, budget,
                     stdout_tail=_tail(getattr(scp, "stderr", "")),
                 )
 
-            remote = _profiles_remote_cmd(bundle_name, layout, agent, bundle_id)
+            remote = _profiles_remote_cmd(bundle_name, layout, agent, bundle_id, _target(binding),
+                                          hashlib.sha256(bundle_path.read_bytes()).hexdigest())
             activate = _run_leg(
                 runner, _ssh_argv(host, remote, interactive=False),
                 phase=PHASE_ACTIVATE, timeout=budget.activate_s,
@@ -385,7 +409,7 @@ def full_transfer(bundle_path, release_id, bundle_id, send):
 
 
 def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bundle_id, uv_bin,
-                       *, interactive, timeout, transfer_timeout=None):
+                       *, binding, interactive, timeout, transfer_timeout=None):
     """scp the bundle then run activate.sh in one ssh. Returns the activate
     CompletedProcess, or the failed scp CompletedProcess if the copy failed.
 
@@ -396,7 +420,25 @@ def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bun
     bundle_name = Path(bundle_path).name
     if transfer_timeout is None:
         transfer_timeout = RemoteBudget().transfer_s
+    target = _target(binding)
+    checksum = None
+
     def copy(path, raw, digest):
+        nonlocal checksum
+        checksum = digest
+        from . import _return, build
+
+        try:
+            release, profiles, _, scripts = _return.verify_contents(
+                raw, digest, binding.client_id, target["payload"], bundle_id)
+            tools = Path(build.__file__).parent
+            if (release["release_id"] != release_id or release["agent"]["version"] != target["version"]
+                    or profiles["min_agent_version"] != target["version"]
+                    or any(scripts[p.name] != p.read_bytes() for p in
+                           (tools / "remote/activate.sh", tools / "remote/bundle_verify.py", tools / "_window_device.py"))):
+                raise ValueError("unexpected deployment tools or release")
+        except (ValueError, TypeError, KeyError, tarfile.TarError):
+            return subprocess.CompletedProcess([], 10, stdout="VALIDATION_FAILED")
         result = _run(runner, _scp_argv(path, f"{host}:{bundle_name}", batch=not interactive),
                       timeout=transfer_timeout)
         if not result.returncode and hashlib.sha256(path.read_bytes()).hexdigest() != digest:
@@ -406,7 +448,7 @@ def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bun
     scp = full_transfer(bundle_path, release_id, bundle_id, copy)
     if scp.returncode != 0:
         return scp
-    remote = _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_bin)
+    remote = _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_bin, target, checksum)
     return _run(runner, _ssh_argv(host, remote, interactive=interactive),
                 capture=not interactive, timeout=timeout)
 
@@ -455,7 +497,7 @@ def _deploy_locked(binding, manifest, bundle_path, *, timeout,
     try:
         result = _push_and_activate(
             runner, host, layout, agent, bundle_path, release_id, bundle_id,
-            binding.uv_bin, interactive=False, timeout=timeout,
+            binding.uv_bin, binding=binding, interactive=False, timeout=timeout,
             transfer_timeout=transfer_timeout,
         )
     except subprocess.TimeoutExpired as e:
@@ -626,7 +668,7 @@ def _bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
     try:
         result = _push_and_activate(
             runner, host, layout, agent, bundle_path, release_id, bundle_id,
-            binding.uv_bin, interactive=True, timeout=DEFAULT_TIMEOUT,
+            binding.uv_bin, binding=binding, interactive=True, timeout=DEFAULT_TIMEOUT,
         )
     except subprocess.TimeoutExpired as e:
         raise BootstrapStepFailed(

@@ -245,6 +245,43 @@ def test_confirmed_composed_recovery(store, registry, governance, tmp_path, monk
     assert not status.productive["state"]["synced"] and actions.count("sync") == 1
     assert len(handoffs(store)) == 1 and status.action is HandoffAction.UNCHANGED
     assert not invoke(preview()).applied and actions.count("sync") == actions.count("approve") == 1
+    def standalone():
+        with registry_store.RegistryStore(registry) as fresh:
+            return reconcile.reconcile_all(store=fresh, bindings=bindings)
+
+    assert standalone().ok
+    path = device.receipt_path(auth, [row])
+    original_receipt = path.read_bytes()
+    with monkeypatch.context() as changed:
+        changed.setattr(device, "generation_id", lambda: "other-generation")
+        assert not standalone().ok and not invoke().productive["receipt"]
+    assert standalone().ok and path.read_bytes() == original_receipt
+    snapshot_rows = rows(registry)
+    pinned = preview()
+    path.unlink()
+    assert not standalone().ok and not invoke().productive["receipt"]
+    with pytest.raises(HandoffError):
+        invoke(pinned)
+    with monkeypatch.context() as patch:
+        patch.setattr(device, "remember", fail)
+        with pytest.raises(OSError):
+            invoke(preview())
+    assert not path.exists() and not standalone().ok
+    outcome = invoke(preview())
+    assert outcome.productive["receipt"] and outcome.productive["state"]["synced"]
+    assert outcome.recorded is None and standalone().ok
+    recovered = path.read_bytes()
+    assert json.loads(recovered.split(b"\n", 1)[1])["trace"] is None
+    assert not invoke(preview()).applied and path.read_bytes() == recovered
+    stale = json.loads(original_receipt.split(b"\n", 1)[1])
+    stale["plan"]["machine"] = "foreign"
+    device.remember(auth, [row], stale)
+    with pytest.raises(PermissionError):
+        invoke()
+    assert not standalone().ok
+    path.write_bytes(original_receipt)
+    assert standalone().ok and rows(registry) == snapshot_rows
+    assert actions.count("sync") == actions.count("approve") == 1
     state.update(approved=False)
     with pytest.raises(HandoffError):
         invoke(first)

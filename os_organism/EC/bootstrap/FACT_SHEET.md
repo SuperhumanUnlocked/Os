@@ -178,11 +178,11 @@ A subprocess seam, never an import: the campaign holds no `RegistryStore`, deplo
 | Exit | `apply` does | Meaning |
 |---|---|---|
 | `0` | continues | converged |
-| `2` | continues; warning `profile reconcile DEGRADED: …` plus a line per client (from the trailing `--json` document) | an absence, not a defect: device offline, host not provisioned, staged row (`PROFILE_COMPLETION_REQUIRED`), or code not the active production release (`NOT_PRODUCTION_ROOT`). Keeps lane, rehearsal and inactive-release boots tolerant |
+| `2` | warn and continue on ordinary degradation | Stop before ENV export and spawning on ACTIVATION_UNVERIFIED or unreadable evidence. Offline, unprovisioned and nonproduction clients retain degraded startup. |
 | `3` | `FAILED(PROFILE_RECONCILE_FAILED)`, nothing spawned | something is wrong: unsupported runtime, name collision, unwritable script column, malformed binding file |
 | `-1` / other | same | could not run, or no answer within 600 s (a timeout is not evidence of mere staleness) |
 
-600 s covers generation plus about two clients at `RemoteBudget` 60 s transfer + 180 s activate each. The `--json` document is read only for the summary; an unparsable shape degrades to its last line. Exit-class contract: `EC/profiles/FACT_SHEET.md`.
+600 s covers generation plus about two clients at `RemoteBudget` 60 s transfer + 180 s activate each. The trailing JSON supplies both the per-client activation verdict and the summary. Exit-class contract: `EC/profiles/FACT_SHEET.md`.
 
 ### Observation is cheap on purpose
 

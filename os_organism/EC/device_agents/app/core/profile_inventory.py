@@ -959,7 +959,7 @@ def _checked_bundle(root, members, flat, raw):
     floor = manifest["min_agent_version"]
     if (root.name != _launch_digest(flat) or manifest["profile_bundle_id"] != root.name
             or not re.fullmatch(r"\d+\.\d+\.\d+", floor)
-            or tuple(map(int, floor.split("."))) > tuple(map(int, __version__.split(".")))):
+            or floor != __version__):
         raise ValueError("wrong productive bundle")
     _productive.validate(flat)
     expected, names, scripts = [], set(), set()
@@ -1083,6 +1083,25 @@ def state_read():
             return TrialAssignment()
 
         yield finish
+
+
+@contextmanager
+def dispatch_guard():
+    """Production writers cannot enter during the supervisor's HTTP readback."""
+    if DEVELOPMENT or os.name == "nt":
+        yield
+        return
+    import fcntl
+
+    fd = os.open(_AGENT.parent, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise FileExistsError("Device transition active") from exc
+        yield
+    finally:
+        os.close(fd)
 
 
 @contextmanager

@@ -424,7 +424,17 @@ def _run(
     # service must not come up serving profiles the devices do not have.
     runtime.progress("reconciling device profiles")
     code, reconcile_lines = runtime.profile_reconcile()
+    # R17 permits offline startup. An outstanding mutation can still change
+    # the Device after spawn, even when the CLI aggregate is DEGRADED.
+    uncertain = False
     if code == EXIT_RECONCILE_DEGRADED:
+        try:
+            document = _reconcile_document(reconcile_lines)
+            uncertain = (document["status"] == "ACTIVATION_UNVERIFIED"
+                         or any(c["status"] == "ACTIVATION_UNVERIFIED" for c in document["clients"]))
+        except (ValueError, KeyError, TypeError):
+            uncertain = True
+    if code == EXIT_RECONCILE_DEGRADED and not uncertain:
         # Not fit to deploy, but nothing is broken and nothing is corrupt: a
         # device is offline, or a host has not been provisioned yet. Startup
         # continues and says so -- refusing to boot a MainHost because one

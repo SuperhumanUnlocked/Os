@@ -597,11 +597,9 @@ def handoff(
                    profile_revision=plan.profile_revision)
         if plan.action is not HandoffAction.UNCHANGED:
             assessment_db.check_handoff(db_path, **key, action=plan.action.value, handed_off_at=stamp)
-        if plan.action is HandoffAction.UNCHANGED and view["state"]["approved"] and view["state"]["synced"]:
-            current = view
-        else:
-            current = _productive_child(db_path, registry, governance, python, source_root, plan.action,
-                                        plan.profile_revision, plan.request, evidence, confirm=confirm, stamp=stamp)
+        # Recheck even an apparent no-op under EC single-flight against the live Registry.
+        current = _productive_child(db_path, registry, governance, python, source_root, plan.action,
+                                    plan.profile_revision, plan.request, evidence, confirm=confirm, stamp=stamp)
         trace = current["trace"]
         recorded = None
         if trace:

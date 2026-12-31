@@ -33,6 +33,7 @@ _DEPLOY_CLASSES = (
     # is what holds the device lock, so it is the only layer that can know it
     # was already held.
     ops.DEPLOY_IN_PROGRESS,
+    ops.ACTIVATION_REFUSED,
     ops.INVALID_RELEASE_ROLLED_BACK,
     ops.ROLLBACK_FAILED,
     ops.ACTIVATION_UNVERIFIED,

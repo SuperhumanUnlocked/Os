@@ -134,6 +134,15 @@ class TestOutcomes:
         assert report.verdict is not CampaignVerdict.FAILED
         assert not [w for w in report.warnings if "profile reconcile" in w]
 
+    def test_unknown_activation_blocks_spawn_even_alongside_offline(self, tmp_path):
+        lines = _JsonDoc.lines(clients=[
+            {"client_id": "internal_1", "status": "UNREACHABLE"},
+            {"client_id": "internal_2", "status": "ACTIVATION_UNVERIFIED"},
+        ])
+        runtime, spawner = _ordered_runtime(tmp_path, [], reconcile_code=2, reconcile_lines=lines)
+        assert apply(start_plan(), runtime).verdict is CampaignVerdict.FAILED
+        assert not spawner.identities
+
     def test_exit_two_continues_and_warns(self, tmp_path):
         """R17: a device offline, or a host not provisioned yet, must not stop a
         MainHost from starting. It must also not pass unmentioned."""

@@ -208,6 +208,19 @@ def test_service_dispatch_exclusion(tmp_path, monkeypatch):
             slot.initialize()
         with pytest.raises(FileExistsError):
             resolver.start_ollama()
+        with pytest.raises(FileExistsError):
+            resolver.stop_ollama()
+
+    def pending(name, *, stdin):
+        assert name == "ollama" and os.path.samestat(os.fstat(stdin), activation.stat())
+        with pytest.raises(FileExistsError):
+            resolver.start_ollama()
+        dispatched.append(name)
+        raise subprocess.TimeoutExpired(name, 30)
+
+    monkeypatch.setattr(service_manager, "stop_service", pending)
+    assert client.post("/runtime/ollama/stop").status_code == 409
+    assert dispatched[1:] == ["ollama"]
     with slot._exclusive() as check:
         check()
     with profile_inventory._deployment() as (_, _, check):
@@ -241,14 +254,7 @@ def test_ollama_stop_success(mock_to_thread):
     assert resp.status_code == 200
     assert resp.json()["success"] is True
 
-    # Endpoint delegates to the linux seam function...
-    call_args = mock_to_thread.call_args[0]
-    assert call_args[0] is service_manager.stop_service
-    assert call_args[1] == "ollama"
-    # ...which issues the identical command (observed at the seam via injected runner)
-    fake = MagicMock(return_value=MagicMock(returncode=0))
-    service_manager.stop_service("ollama", runner=fake)
-    assert fake.call_args[0][0] == ["sudo", "systemctl", "stop", "ollama"]
+    mock_to_thread.assert_called_once_with(resolver.stop_ollama)
 
 
 # === ollama status ===

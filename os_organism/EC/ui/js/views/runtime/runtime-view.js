@@ -153,13 +153,17 @@ export const DEPLOY_OUTCOMES = {
   DEPLOY_IN_PROGRESS: { converged: false, text: 'Another deploy already holds this device. Try again when it finishes.' },
   UNREACHABLE: { converged: false, text: 'The device did not answer. Check the device and its agent.' },
   DEPLOYMENT_BUSY: { converged: false, text: 'The device is busy with another deployment.' },
+  ACTIVATION_REFUSED: {
+    converged: false,
+    text: 'Activation was refused before switching releases. Check the deployment details.',
+  },
   INVALID_RELEASE_ROLLED_BACK: {
     converged: false,
-    text: 'The release was invalid and the device was rolled back to the previous one.',
+    text: 'Activation failed. The device was rolled back to the previous release and verified.',
   },
   ROLLBACK_FAILED: {
     converged: false,
-    text: 'The release was invalid AND the rollback failed. The device needs an operator.',
+    text: 'Recovery could not be verified. Keep access closed. The device needs an operator.',
   },
   FAILED: { converged: false, text: 'The deploy failed. The detail below is the reconciler’s own.' },
 };

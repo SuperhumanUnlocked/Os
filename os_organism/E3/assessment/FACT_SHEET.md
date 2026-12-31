@@ -878,6 +878,8 @@ For a composed Subject, supply a placement JSON object with exactly `candidate` 
 
 Inspect the preview, then pass its `productive.confirmation` as `--confirm DIGEST` with `--apply` only for the PL/MK selection. EC uses the intake child for all three actions. Approval precedes any Registry write. Read `productive.committed`, `sync` and `state` separately. On refusal or interruption start with a fresh preview. An equal row can need confirmed approval, sync only, or completion of a matching interrupted record. An unverified sync exits 1. No result proves AC11.
 
+A complete composed no-op needs the matching Host receipt under Device single-flight. If the preview reports receipt=false for an already approved and synced generation, obtain a fresh PL/MK confirmation with the original inputs. Confirmed apply can restore the missing receipt without writing a Registry row or recording a historical action. Verify a fresh standalone reconcile returns UNCHANGED for the same bundle. A stale or corrupt receipt blocks handoff. Preserve it and recover only the verified original for this Host generation. Never copy evidence across generations or repeat an uncertain Device action.
+
 ### Plain apply
 
 | Action | `--apply` does |

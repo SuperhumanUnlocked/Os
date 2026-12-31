@@ -217,13 +217,15 @@ def services(account, failed=None):
     return prod, dev
 
 
-def get(route, *, development=False):
+def get(route, *, development=False, startup=False):
     conn = http.client.HTTPConnection("127.0.0.1", 8001 if development else 8000, timeout=12)
     try:
         conn.request("GET", route)
         reply = conn.getresponse()
         raw = reply.read(65537)
         require(reply.status == 200 and len(raw) <= 65536, "Agent response")
+        if startup:
+            require(reply.headers.get_all("X-Os-Startup") == ["1"], "missing startup contract")
         return document(raw)
     finally:
         conn.close()
@@ -241,7 +243,7 @@ def summary(state):
                 live=len(state["live"]) if isinstance(state.get("live"), list) else None)
 
 
-def vacant(state, *, development=False, mixed=False):
+def vacant(state, *, development=False, mixed=False, profiles_only=False, optional_service=False):
     operations = dict(productive=["heavy.start.bound", "heavy.stop.expected_instance"],
                       trial=["heavy.stop.expected_instance", "heavy.start.bound", "trial.describe"],
                       service=["ollama.start.exclusive", "ollama.stop", "ollama.status", "ollama.models"],
@@ -252,8 +254,10 @@ def vacant(state, *, development=False, mixed=False):
         operations = {name: ops if mixed and name in ("trial", "workload") else []
                       for name, ops in operations.items()}
     require(state.get("version") == 2 and state.get("operations") == operations, "runtime operations mismatch")
-    require(state.get("trial") == empty, "Production slot not proven EMPTY")
-    require(state.get("ollama") == "INACTIVE", "Ollama not proven inactive")
+    require(state.get("trial") == empty or (profiles_only and state["trial"]["state"] == "ASSIGNED"),
+            "Production slot not proven EMPTY")
+    require(state.get("ollama") == "INACTIVE" or (optional_service and state["ollama"] == "ABSENT"),
+            "Ollama not proven inactive")
     require(state.get("live_complete") is True and state.get("live") == [], "incomplete or occupied inventory")
     require(state.get("occupancy") == "FREE", "Device not FREE")
 

@@ -219,7 +219,7 @@ def _receive(binding: bytes, order: bytes, raw: bytes | None = None, *, window=N
         raise ValueError("invalid Trial order")
     if inventory.DEVELOPMENT != (window is not None):
         raise PermissionError("wrong Trial installation")
-    with _bound_slot(binding, command["release"]) as (slot, target, check):
+    with inventory.dispatch_guard(), _bound_slot(binding, command["release"]) as (slot, target, check):
         if window:
             check.pass_fds = (*check.pass_fds, window[0])
         if command["target"] != target:

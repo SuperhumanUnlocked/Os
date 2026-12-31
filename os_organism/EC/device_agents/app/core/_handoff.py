@@ -106,6 +106,7 @@ def survey(w, order, bundle):
         if staged:
             installed = inv._profile_bundle(bundle[0])
             require(installed[2] == bundle[2]
+                    and json.loads(installed[3])["min_agent_version"] == json.loads(bundle[3])["min_agent_version"]
                     and json.loads(installed[3])["client_id"] == expected["target"]["client_id"])
         gap = None
         try:
@@ -157,7 +158,11 @@ def apply(w, order, bundle, files, outer, action, before):
             # The outer exclusion survives a lost SSH parent until activation exits.
             subprocess.run(["/bin/bash", scratch + "/activate.sh", "--mode", "profiles", "--bundle", scratch,
                             "--agent-root", str(inv._AGENT), "--profiles-root", str(inv._PROFILES),
-                            "--bundle-id", root.name, "--port", "8000"], check=True, pass_fds=(outer,),
+                            "--bundle-id", root.name, "--port", "8000", "--outer", str(outer),
+                            "--target", inv._canonical(dict(identity=order["identity"], account=order["account"],
+                                                           group=order["group"], version=__version__,
+                                                           payload=order["payload"])).hex()],
+                           check=True, pass_fds=(outer,),
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
 

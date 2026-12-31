@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from os_organism.EC.device_agents.app import __version__
 from os_organism.EC.device_agents.deploy.manifests import (
     DEFAULT_MIN_AGENT_VERSION,
     ManifestValidationError,
@@ -82,7 +83,7 @@ def test_profile_manifest_roundtrip():
 
 def test_profile_manifest_defaults_min_agent_version():
     pm = ProfileManifest(bundle_version="3.1.0", entries=[], files=[])
-    assert pm.min_agent_version == DEFAULT_MIN_AGENT_VERSION == "1.0.8"
+    assert pm.min_agent_version == DEFAULT_MIN_AGENT_VERSION == __version__
 
 
 # === Pairing ===

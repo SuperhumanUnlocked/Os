@@ -366,12 +366,10 @@ test('BL152 the three command paths still share one error reader', () => {
 // The bundle-outcome map is closed on ClientSyncStatus
 // ---------------------------------------------------------------------------
 
-// The fifteen members of `ClientSyncStatus` in
-// os_organism/EC/profiles/contracts.py, written out rather than derived. Eight are
-// `deploy.ops`' own D8 primitive classes carried through verbatim; the rest are
-// the reconciler's own, and every one of those means NO remote call was made.
+// The operator needs a distinct outcome for each ClientSyncStatus.
 const CLIENT_SYNC_STATUSES = [
   'ACTIVATED',
+  'ACTIVATION_REFUSED',
   'ACTIVATION_UNVERIFIED',
   'DEPLOYMENT_BUSY',
   'DEPLOY_IN_PROGRESS',
@@ -411,6 +409,7 @@ test('an unconfirmed activation is never reported as success or as failure', asy
 
 test('the two rollback outcomes are told apart, because one needs a human', async () => {
   const map = (await finalView).DEPLOY_OUTCOMES;
+  assert.match(map.ACTIVATION_REFUSED.text, /before switching/i);
   assert.match(map.INVALID_RELEASE_ROLLED_BACK.text, /rolled back to the previous/i);
   assert.match(map.ROLLBACK_FAILED.text, /needs an operator/i);
   assert.notStrictEqual(

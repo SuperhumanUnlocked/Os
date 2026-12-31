@@ -368,7 +368,7 @@ class TestAggregation:
         assert result.status is ProfileSyncStatus.DEGRADED
 
     @pytest.mark.parametrize(
-        "leg", ["INVALID_RELEASE_ROLLED_BACK", "ROLLBACK_FAILED"],
+        "leg", ["ACTIVATION_REFUSED", "INVALID_RELEASE_ROLLED_BACK", "ROLLBACK_FAILED"],
     )
     def test_semantic_remote_failures_are_precondition_failures_not_degradation(
         self, store, leg

@@ -262,6 +262,7 @@ def _copy_activation_tooling(staging: Path) -> None:
     remote = _DA_ROOT / "deploy" / "remote"
     shutil.copy2(remote / "activate.sh", staging / "activate.sh")
     shutil.copy2(remote / "bundle_verify.py", staging / "bundle_verify.py")
+    shutil.copy2(remote.parent / "_window_device.py", staging / "_window_device.py")
 
 
 def _build_profile_manifest(
@@ -279,6 +280,10 @@ def _build_profile_manifest(
     already reported for that release. The split is packaging; the identity is
     of the artefacts.
     """
+    if (not isinstance(min_agent_version, str)
+            or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", min_agent_version)
+            or tuple(map(int, min_agent_version.split("."))) < tuple(map(int, AGENT_VERSION.split(".")))):
+        raise BuildError([f"min_agent_version must be at least {AGENT_VERSION}"])
     specs_dir = profiles_root / "specs"
     scripts_dir = profiles_root / "scripts"
     errors = validate_pairing(specs_dir, scripts_dir)
@@ -378,9 +383,10 @@ def build_bundle(
     if today is None:
         today = datetime.datetime.now(datetime.timezone.utc).date()
     bundle_version = bundle_version or _default_bundle_version(today)
-    # min_agent floor defaults to the paired agent: profiles are built+tested
-    # against exactly this agent version.
-    min_agent_version = min_agent_version or agent_version
+    if min_agent_version is None:
+        min_agent_version = AGENT_VERSION
+    if agent_version != AGENT_VERSION or min_agent_version != AGENT_VERSION:
+        raise BuildError([f"full bundle requires the shipped Agent {AGENT_VERSION}"])
 
     source = source_provenance(git_runner)
     if source is None:

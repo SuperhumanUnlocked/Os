@@ -554,6 +554,8 @@ def test_same_release_tooling_conflict_preserves_open(reopened, tmp_path, monkey
     deploy = tmp_path / "deploy"
     for name in ("templates", "remote"):
         shutil.copytree(build._DA_ROOT / "deploy" / name, deploy / name)
+    shutil.copyfile(build._DA_ROOT / "deploy/_window_device.py", deploy / "_window_device.py")
+    shutil.copyfile(deploy / "_window_device.py", deploy / "remote/_window_device.py")
     tool = deploy / "remote/activate.sh"
     tool.write_bytes(tool.read_bytes() + b"\n# changed\n")
     monkeypatch.setattr(dev, "__file__", str(deploy / "_development.py"))
@@ -578,6 +580,7 @@ def test_failed_upgrade_verifies_live_rollback(reopened, tmp_path, monkeypatch, 
         shutil.copytree(build._DA_ROOT / name, source / name, ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("uv.lock", "pyproject.toml", ".python-version"):
         shutil.copyfile(build._DA_ROOT / name, source / name)
+    shutil.copyfile(build._DA_ROOT / "deploy/_window_device.py", source / "deploy/_window_device.py")
     (source / "app/revision.py").write_text("revision = 2")
     monkeypatch.setattr(build, "_DA_ROOT", source)
     monkeypatch.setattr(_trial, "_ROOT", source)

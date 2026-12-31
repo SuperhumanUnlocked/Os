@@ -26,7 +26,7 @@ def cmd_build(args: argparse.Namespace) -> int:
                 args.output,
                 bundle_version=args.bundle_version,
                 min_agent_version=(
-                    args.min_agent_version or DEFAULT_MIN_AGENT_VERSION
+                    DEFAULT_MIN_AGENT_VERSION if args.min_agent_version is None else args.min_agent_version
                 ),
             )
             summary = {"kind": "profiles", "bundle_path": str(path)}
@@ -82,6 +82,7 @@ _PROFILE_EXIT = {
     ops.ACTIVATED: 0,
     ops.UNCHANGED: 0,
     ops.UNREACHABLE: 5,
+    ops.ACTIVATION_REFUSED: 10,
     ops.DEPLOYMENT_BUSY: 12,
     ops.INVALID_RELEASE_ROLLED_BACK: 14,
     ops.ROLLBACK_FAILED: 15,

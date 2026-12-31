@@ -7,15 +7,13 @@
 #   13 FIRST_ACTIVATION_FAILED
 #   14 ACTIVATION_FAILED_ROLLED_BACK
 #   15 ROLLBACK_FAILED
-#   16 ACTIVATION_UNVERIFIED   (profiles mode: rolled back, but the agent could
-#                               not be asked -- absence of evidence, not evidence
-#                               of failure; the operator must look)
+#   16 ACTIVATION_UNVERIFIED
 #
 # Modes:
 #   --mode full      (default) agent + profiles, as ever. Requires --release-id.
 #   --mode profiles  profiles part only. Requires --bundle-id, forbids
 #                    --release-id. Touches NOTHING under agent_current, runs no
-#                    uv sync and no systemctl: the agent reads its Specs through
+#                    uv sync and no service control: the agent reads its Specs through
 #                    profiles/current, so the flip alone publishes them.
 #
 # Injectables (env, defaults shown): SYSTEMCTL_CMD="sudo systemctl", PYTHON_BIN="python3", HEALTH_TIMEOUT=60.
@@ -36,9 +34,12 @@ SYSTEMCTL_CMD="${SYSTEMCTL_CMD:-sudo systemctl}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
 MODE="full"
+TARGET="" OUTER=""
 BUNDLE="" AGENT_ROOT="" PROFILES_ROOT="" RELEASE_ID="" BUNDLE_ID="" SERVICE="" PORT="" UV_BIN=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --target)        TARGET="$2"; shift 2 ;;
+    --outer)         OUTER="$2"; shift 2 ;;
     --mode)          MODE="$2"; shift 2 ;;
     --bundle)        BUNDLE="$2"; shift 2 ;;
     --agent-root)    AGENT_ROOT="$2"; shift 2 ;;
@@ -123,20 +124,16 @@ if [[ "$MODE" == "full" || "$MODE" == "window-stage" ]]; then
   uv_gate "$BUNDLE/agent/pyproject.toml"
 fi
 
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${PORT}/info}"
-HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}"
-# Profiles mode asks the LIVE agent two questions after the flip. Same host and
-# port as the health URL; separate variables so a test can point them at a stub
-# without disturbing the full path's health gate.
-INFO_URL="${INFO_URL:-http://127.0.0.1:${PORT}/info}"
-RESOLVE_URL="${RESOLVE_URL:-http://127.0.0.1:${PORT}/resolve}"
+if [[ "$WINDOW" == 0 ]]; then
+  exec "$PYTHON_BIN" -B "$VERIFY" transition "$MODE" "$BUNDLE" "$AGENT_ROOT" "$PROFILES_ROOT" \
+    "$RELEASE_ID" "$BUNDLE_ID" "$SERVICE" "$PORT" "$UV_BIN" "$TARGET" "$OUTER" \
+    "$SYSTEMCTL_CMD" "${HEALTH_TIMEOUT:-60}" "${RESOLVE_URL:-http://127.0.0.1:$PORT/resolve}"
+fi
 
 AGENT_RELEASES="$AGENT_ROOT/releases"
 PROFILES_RELEASES="$PROFILES_ROOT/releases"
 AGENT_CURRENT="$AGENT_ROOT/current"
 PROFILES_CURRENT="$PROFILES_ROOT/current"
-AGENT_PREVIOUS="$AGENT_ROOT/previous"
-PROFILES_PREVIOUS="$PROFILES_ROOT/previous"
 STAGED_AGENT="$AGENT_RELEASES/$RELEASE_ID"
 STAGED_PROFILES="$PROFILES_RELEASES/$BUNDLE_ID"
 
@@ -148,10 +145,6 @@ atomic_symlink() {
   tmp="$(dirname "$link")/.tmp.$(basename "$link").$$"
   ln -sfn "$target" "$tmp"
   mv -Tf "$tmp" "$link"
-}
-
-link_target() {  # resolved basename of a symlink, or "" if absent
-  [[ -L "$1" ]] && basename "$(readlink -f "$1")" || true
 }
 
 select_pair() {
@@ -177,16 +170,6 @@ stage_part() {
   cp -a "$src" "$dst"
 }
 
-prune_releases() {  # keep only current + previous under a releases dir
-  local releases_dir="$1" current_link="$2" previous_link="$3" keep name
-  keep=" $(link_target "$current_link") $(link_target "$previous_link") "
-  for path in "$releases_dir"/*; do
-    [[ -e "$path" ]] || continue
-    name="$(basename "$path")"
-    [[ "$keep" == *" $name "* ]] || rm -rf "$path"
-  done
-}
-
 # --- Step 1: deployment lock (process-bound fd, non-blocking) ---
 # Both roots belong to bootstrap, which creates them with sudo and hands them to
 # the service user; this script runs unprivileged and only creates their
@@ -199,149 +182,15 @@ for root in "$AGENT_ROOT" "$PROFILES_ROOT"; do
   fi
 done
 mkdir -p "$AGENT_RELEASES" "$PROFILES_RELEASES"
-if [[ "$WINDOW" == 1 ]]; then
-  exec 9>>"$AGENT_ROOT/.deploy.lock"
-else
-  exec 9>"$AGENT_ROOT/.deploy.lock"
-fi
+exec 9>>"$AGENT_ROOT/.deploy.lock"
 if ! flock -n 9; then
   echo "DEPLOYMENT_BUSY"
   exit "$E_BUSY"
 fi
 
-# ======================================================================
-# PROFILES-ONLY MODE
-#
-# Reuses the lock above, then the same stage / flip / previous / prune
-# machinery over the profiles part alone. It never reads or writes
-# AGENT_CURRENT except to ASK the installed agent what version it is, never
-# runs uv, and never invokes systemctl: the unit points OS_ORGANISM_SPECS_DIR at
-# <profiles_root>/current/specs, so flipping that symlink publishes the new
-# Specs to a running agent with no restart.
-#
-# Verification is therefore not "did the service come back" but "does the live
-# agent now report this bundle and still resolve every profile in it".
-# ======================================================================
-if [[ "$MODE" == "profiles" ]]; then
-  PROFILE_MANIFEST="$BUNDLE/profiles/profile-manifest.json"
-
-  # --- P2: idempotency (this part only, exact) ---
-  if [[ "$(link_target "$PROFILES_CURRENT")" == "$BUNDLE_ID" ]]; then
-    if "$PYTHON_BIN" "$VERIFY" verify-part --dir "$PROFILES_CURRENT" \
-          --manifest "$PROFILES_CURRENT/profile-manifest.json" --exact >/dev/null 2>&1; then
-      echo "UNCHANGED"
-      exit 0
-    fi
-  fi
-
-  # --- P3: validate the incoming profiles part (nothing on disk touched yet) ---
-  if ! "$PYTHON_BIN" "$VERIFY" verify --bundle "$BUNDLE" --profiles >/dev/null 2>&1; then
-    echo "VALIDATION_FAILED"
-    exit "$E_VALIDATION"
-  fi
-
-  # --- P3b: gates read the INSTALLED agent, not the payload ---
-  # There is no agent part in this bundle, so the min-agent floor is compared
-  # against the agent already running on this device.
-  INSTALLED_MANIFEST="$AGENT_CURRENT/release-manifest.json"
-  if [[ ! -f "$INSTALLED_MANIFEST" ]]; then
-    echo "VALIDATION_FAILED"
-    log "no installed agent release manifest at $INSTALLED_MANIFEST"
-    exit "$E_VALIDATION"
-  fi
-  if ! "$PYTHON_BIN" "$VERIFY" check-version --bundle "$BUNDLE" \
-        --installed "$INSTALLED_MANIFEST" >/dev/null 2>&1; then
-    echo "VALIDATION_FAILED"
-    exit "$E_VALIDATION"
-  fi
-  # uv is not run in this mode; the gate is honoured only when the caller
-  # supplied a uv to check, and it checks the INSTALLED policy.
-  if [[ -n "$UV_BIN" && -f "$AGENT_CURRENT/pyproject.toml" ]]; then
-    uv_gate "$AGENT_CURRENT/pyproject.toml"
-  fi
-
-  # --- P4/P5: stage + chmod (no uv sync) ---
-  stage_part "$BUNDLE/profiles" "$STAGED_PROFILES" "$PROFILE_MANIFEST" exact
-  chmod +x "$STAGED_PROFILES"/scripts/*.sh
-
-  # --- P6: flip profiles_current ONLY ---
-  OLD_PROFILES="$(link_target "$PROFILES_CURRENT")"
-  atomic_symlink "$STAGED_PROFILES" "$PROFILES_CURRENT"
-
-  # --- P7: verify through the live agent ---
-  # Tri-state on purpose. rc 3 from either probe means the agent could not be
-  # asked (or is too old to report the field): that is not evidence the release
-  # is bad, so it rolls back and says so under its own exit code rather than
-  # being filed as a failed activation.
-  profiles_rollback() {  # $1 = exit code to report
-    if [[ -n "$OLD_PROFILES" ]]; then
-      log "rolling profiles back to $OLD_PROFILES"
-      atomic_symlink "$PROFILES_RELEASES/$OLD_PROFILES" "$PROFILES_CURRENT"
-    else
-      rm -f "$PROFILES_CURRENT"
-    fi
-    exit "$1"
-  }
-
-  set +e
-  "$PYTHON_BIN" "$VERIFY" wait-info-bundle --url "$INFO_URL" \
-    --bundle-id "$BUNDLE_ID" --timeout "$HEALTH_TIMEOUT"
-  INFO_RC=$?
-  set -e
-  if [[ "$INFO_RC" -eq 3 ]]; then
-    echo "ACTIVATION_UNVERIFIED"
-    profiles_rollback "$E_UNVERIFIED"
-  elif [[ "$INFO_RC" -ne 0 ]]; then
-    echo "ACTIVATION_FAILED_ROLLED_BACK"
-    profiles_rollback "$E_ROLLED_BACK"
-  fi
-
-  # Every profile the manifest claims must actually resolve on the live agent.
-  # A Spec that parses but cannot resolve would otherwise only be discovered at
-  # the next launch, long after this deploy reported success.
-  PROFILE_IDS="$("$PYTHON_BIN" -c \
-    'import json,sys; print("\n".join(e["profile_id"] for e in json.load(open(sys.argv[1]))["entries"]))' \
-    "$STAGED_PROFILES/profile-manifest.json")"
-  while IFS= read -r profile_id; do
-    [[ -n "$profile_id" ]] || continue
-    set +e
-    "$PYTHON_BIN" "$VERIFY" resolve-check --url "$RESOLVE_URL" --profile-id "$profile_id"
-    RESOLVE_RC=$?
-    set -e
-    if [[ "$RESOLVE_RC" -eq 3 ]]; then
-      echo "ACTIVATION_UNVERIFIED"
-      profiles_rollback "$E_UNVERIFIED"
-    elif [[ "$RESOLVE_RC" -ne 0 ]]; then
-      echo "ACTIVATION_FAILED_ROLLED_BACK"
-      profiles_rollback "$E_ROLLED_BACK"
-    fi
-  done <<< "$PROFILE_IDS"
-
-  # --- P8: success -> previous, prune (profiles root only) ---
-  if [[ -n "$OLD_PROFILES" ]]; then
-    atomic_symlink "$PROFILES_RELEASES/$OLD_PROFILES" "$PROFILES_PREVIOUS"
-  fi
-  prune_releases "$PROFILES_RELEASES" "$PROFILES_CURRENT" "$PROFILES_PREVIOUS"
-
-  echo "ACTIVATED bundle=$BUNDLE_ID"
-  exit 0
-fi
-
 if [[ "$MODE" == "window-current" || "$MODE" == "window-previous" ]]; then
   select_pair "$RELEASE_ID" "$BUNDLE_ID" "${MODE#window-}"
   exit 0
-fi
-
-# --- Step 2: idempotency short-circuit BEFORE any stop ---
-if [[ "$WINDOW" == 0 && "$(link_target "$AGENT_CURRENT")" == "$RELEASE_ID" \
-   && "$(link_target "$PROFILES_CURRENT")" == "$BUNDLE_ID" ]]; then
-  if "$PYTHON_BIN" "$VERIFY" verify-part --dir "$AGENT_CURRENT" \
-        --manifest "$AGENT_CURRENT/release-manifest.json" >/dev/null 2>&1 \
-   && "$PYTHON_BIN" "$VERIFY" verify-part --dir "$PROFILES_CURRENT" \
-        --manifest "$PROFILES_CURRENT/profile-manifest.json" >/dev/null 2>&1; then
-    echo "UNCHANGED"
-    exit 0
-  fi
 fi
 
 # --- Step 3: validate the incoming bundle (nothing on disk touched yet) ---
@@ -372,65 +221,4 @@ stage_part "$BUNDLE/profiles" "$STAGED_PROFILES" "$BUNDLE/profiles/profile-manif
 UV_PROJECT_ENVIRONMENT=venv UV_CACHE_DIR="$AGENT_ROOT/cache/uv-deploy" \
   "$UV_BIN" sync --project "$STAGED_AGENT" \
   --locked --managed-python --no-build --no-dev
-if [[ "$WINDOW" == 1 ]]; then
-  # An empty F2 inventory still owns both directories. No switch or prune.
-  mkdir -p "$STAGED_PROFILES"/{specs,scripts}
-  exit 0
-fi
-chmod +x "$STAGED_PROFILES"/scripts/*.sh
-find "$STAGED_AGENT" -maxdepth 1 -name '*.sh' -exec chmod +x {} +
-
-# --- Steps 6-8: activate with health gate; roll back on failure ---
-OLD_AGENT="$(link_target "$AGENT_CURRENT")"
-OLD_PROFILES="$(link_target "$PROFILES_CURRENT")"
-FIRST_DEPLOY=0
-[[ -z "$OLD_AGENT" || -z "$OLD_PROFILES" ]] && FIRST_DEPLOY=1
-
-activate_and_check() {  # flip current -> requested, restart, health + release-id match
-  select_pair "$RELEASE_ID" "$BUNDLE_ID" current || return 1
-  $SYSTEMCTL_CMD start "$SERVICE"
-  "$PYTHON_BIN" "$VERIFY" wait-health --url "$HEALTH_URL" --timeout "$HEALTH_TIMEOUT" || return 1
-  "$PYTHON_BIN" -c \
-    'import json,urllib.request,sys; d=json.load(urllib.request.urlopen(sys.argv[1],timeout=5)); sys.exit(0 if d.get("release_id")==sys.argv[2] else 1)' \
-    "$HEALTH_URL" "$RELEASE_ID" || return 1
-  return 0
-}
-
-$SYSTEMCTL_CMD stop "$SERVICE"
-
-if [[ "$FIRST_DEPLOY" -eq 1 ]]; then
-  # Step 8: no prior state -> cannot claim rollback.
-  if activate_and_check; then
-    :
-  else
-    $SYSTEMCTL_CMD stop "$SERVICE" || true
-    rm -f "$AGENT_CURRENT" "$PROFILES_CURRENT"   # remove both current links
-    echo "FIRST_ACTIVATION_FAILED"               # staged dirs kept for diagnosis
-    exit "$E_FIRST_FAIL"
-  fi
-else
-  # Step 7: rollback to prior current on failure.
-  if ! activate_and_check; then
-    log "activation failed; rolling back to $OLD_AGENT / $OLD_PROFILES"
-    if select_pair "$OLD_AGENT" "$OLD_PROFILES" current \
-       && $SYSTEMCTL_CMD start "$SERVICE" \
-       && "$PYTHON_BIN" "$VERIFY" wait-health --url "$HEALTH_URL" --timeout "$HEALTH_TIMEOUT"; then
-      echo "ACTIVATION_FAILED_ROLLED_BACK"
-      exit "$E_ROLLED_BACK"
-    fi
-    echo "ROLLBACK_FAILED"                        # service left stopped, loud
-    exit "$E_ROLLBACK_FAIL"
-  fi
-fi
-
-# --- Step 9: success -> update previous, prune, summary, release lock ---
-if [[ "$FIRST_DEPLOY" -eq 0 ]]; then
-  select_pair "$OLD_AGENT" "$OLD_PROFILES" previous
-fi
-
-prune_releases "$AGENT_RELEASES"    "$AGENT_CURRENT"    "$AGENT_PREVIOUS"
-prune_releases "$PROFILES_RELEASES" "$PROFILES_CURRENT" "$PROFILES_PREVIOUS"
-
-echo "ACTIVATED release=$RELEASE_ID bundle=$BUNDLE_ID service=$SERVICE port=$PORT"
-# lock fd 9 closes on exit
-exit 0
+mkdir -p "$STAGED_PROFILES"/{specs,scripts}

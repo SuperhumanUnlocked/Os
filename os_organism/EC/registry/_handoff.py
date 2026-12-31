@@ -76,7 +76,7 @@ def run(store, governance, job, auth):
     if not apply:
         return preview
     require(state["covered"] and preview["confirmation"] == job["confirm"])
-    if action == "UNCHANGED" and state["approved"] and state["synced"]:
+    if action == "UNCHANGED" and saved and state["approved"] and state["synced"]:
         return preview
     if not state["synced"] and saved:
         require(saved["predecessor"] == state["info"]["profile_bundle_id"])
@@ -111,7 +111,7 @@ def run(store, governance, job, auth):
         device.confirmed.reset(token)
     actual = store.get_instance(row.runtime_profile_id)
     require(profile_revision(actual) == job["revision"] and actual.client_id == row.client_id)
-    preview.update(trace=trace, committed=action != "UNCHANGED", sync=sync.status.value)
+    preview.update(trace=trace, committed=action != "UNCHANGED", sync=sync.status.value, receipt=True)
     preview["state"] = dict(state, synced=False)
     if sync.ok:
         try:

@@ -37,8 +37,10 @@ ACTIVATE = _REMOTE / "activate.sh"
 DRIVER = _TESTS / "device_sim" / "run_activation.sh"
 STUB = _TESTS / "device_sim" / "stub_agent.py"
 
-INSTALLED_RELEASE = "agent-1.0.8-abcdef012345"
-INSTALLED_AGENT_VERSION = "1.0.8"
+INSTALLED_AGENT_VERSION = build.AGENT_VERSION
+PAYLOAD = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+INSTALLED_RELEASE = f"agent-{INSTALLED_AGENT_VERSION}-{PAYLOAD[:12]}"
+IDENTITY = dict(device_id="local", device_name="fixture", client_id=CLIENT_ID, agent_id="fixture")
 
 
 def _wsl_distro() -> str | None:
@@ -91,7 +93,7 @@ class Device:
             "agent": {"version": INSTALLED_AGENT_VERSION,
                       "platform": "linux", "target_type": "dgx_spark"},
             "files": [],
-            "agent_payload_id": "abcdef012345" + "0" * 52,
+            "agent_payload_id": PAYLOAD,
         }), encoding="utf-8")
         # The agent's own dependency policy, which the profiles uv gate reads
         # when a uv is supplied. Not used unless --uv-bin is passed.
@@ -99,6 +101,8 @@ class Device:
             '[tool.uv]\nrequired-version = ">=0.12.2"\n', encoding="utf-8",
         )
 
+        (self.agent_root / "config").mkdir()
+        (self.agent_root / "config/identity.json").write_text(json.dumps(IDENTITY), encoding="utf-8")
         self.bundle = root / "bundle"
         self.full_summary: dict | None = None
         self.make_bundle(release_dir)
@@ -119,6 +123,9 @@ class Device:
         self.bundle.mkdir()
         with tarfile.open(tarball, "r:gz") as tar:
             tar.extractall(self.bundle)
+        # Only replace Linux observation at its seam, inside the isolated archive copy.
+        with (self.bundle / "_window_device.py").open("ab") as out:
+            out.write((_TESTS / "device_sim/observation.py").read_bytes())
 
     @property
     def manifest(self) -> dict:
@@ -157,17 +164,18 @@ class Device:
             info_body = info
 
         release_id = (self.full_summary or {}).get("release_id", "")
-        if mode == "full" and release_id:
-            # Full mode's health gate asserts /info.release_id, so the stub has
-            # to report the release this bundle actually carries.
-            info_body = dict(info_body or {}, release_id=release_id)
+        # The simulator derives release_id from the selected live tree.
+        payload = self.full_summary["agent_payload_id"] if self.full_summary else PAYLOAD
+        target = dict(identity=IDENTITY, version=INSTALLED_AGENT_VERSION, payload=payload,
+                      account="fixture", group="fixture")
 
         (self.root / "spec.json").write_text(json.dumps({
             "mode": mode,
             "bundle_id": wanted,
             "timeout": timeout,
             "extra": list(extra),
-            "installed_release": INSTALLED_RELEASE,
+            "installed_release": INSTALLED_RELEASE if mode != "full" else "",
+            "target": json.dumps(target).encode().hex(),
             "use_stub": "1" if use_stub else "0",
             "release_id": release_id,
             "service": "os-device-agent",
@@ -238,7 +246,11 @@ class TestProfilesActivation:
         assert again["rc"] == 0
         assert again["stdout"].strip() == "UNCHANGED"
         assert again["trace"] == []
-        assert again["resolve_calls"] == []   # short-circuit precedes the probes
+        assert sorted(again["resolve_calls"]) == sorted(device.profile_ids)
+        assert device.run(info="stale")["rc"] == 16
+        retained = device.profiles_root / "releases" / device.bundle_id / "profile-manifest.json"
+        retained.write_text(json.dumps(dict(device.manifest, min_agent_version="1.0.8")), encoding="utf-8")
+        assert device.run()["rc"] == 11
 
     def test_previous_and_prune_across_two_releases(self, device, tmp_path):
         first = device.bundle_id
@@ -295,8 +307,8 @@ class TestRollback:
 
     def test_stale_info_rolls_back(self, device):
         result = device.run(info="stale", timeout="2")
-        assert result["rc"] == 14, result["stdout"]
-        assert "ACTIVATION_FAILED_ROLLED_BACK" in result["stdout"]
+        assert result["rc"] == 16, result["stdout"]
+        assert "ACTIVATION_UNVERIFIED" in result["stdout"]
         assert result["links"]["profiles_current"] == ""
 
     def test_absent_info_field_is_unverified_not_failed(self, device):
@@ -372,7 +384,7 @@ class TestArgumentFence:
         """The bundle carries no agent part, so the floor is compared against
         the manifest already on the device."""
         data = json.loads(device.installed_manifest.read_text(encoding="utf-8"))
-        data["agent"]["version"] = "1.0.0"   # below the bundle's 1.0.8 floor
+        data["agent"]["version"] = "1.0.0"
         device.installed_manifest.write_text(json.dumps(data), encoding="utf-8")
 
         result = device.run()
@@ -418,6 +430,34 @@ class TestFullModeUnchanged:
         assert result["trace"] == [
             line.format(staged_agent=staged) for line in FULL_MODE_TRACE
         ]
+
+    @pytest.mark.parametrize("survives", [True, False])
+    def test_failed_switch_proves_exit_before_restore(self, device, tmp_path, survives):
+        assert device.run()["rc"] == 0
+        changed = write_release(tmp_path / "next")
+        with next(changed.glob("*_start.sh")).open("ab") as handle:
+            handle.write(b"# next\n")
+        device.make_bundle(changed, kind="full")
+        if survives:
+            (device.root / "survivor").touch()
+        result = device.run(mode="full", info="stale")
+        assert result["rc"] == (15 if survives else 14), result
+        assert result["links"]["agent_current"] == (
+            device.full_summary["release_id"] if survives else INSTALLED_RELEASE)
+        assert result["trace"][-1] == ("systemctl stop os-device-agent" if survives
+                                      else "systemctl start os-device-agent")
+
+    def test_same_content_floor_upgrade_and_live_reuse(self, device, release):
+        assert device.run()["rc"] == 0
+        retained = device.profiles_root / "releases" / device.bundle_id / "profile-manifest.json"
+        retained.write_text(json.dumps(dict(device.manifest, min_agent_version="1.0.29")), encoding="utf-8")
+        device.make_bundle(release, kind="full")
+        first = device.run(mode="full")
+        assert first["rc"] == 0, first
+        assert json.loads(retained.read_bytes())["min_agent_version"] == build.AGENT_VERSION
+        assert device.run(mode="full")["stdout"].strip() == "UNCHANGED"
+        wrong = device.run(mode="full", info={"device_id": "foreign"})
+        assert wrong["rc"] == 16 and wrong["trace"] == ["uv --version"]
 
     def test_full_mode_flips_both_symlinks(self, full_device):
         result = full_device.run(mode="full")

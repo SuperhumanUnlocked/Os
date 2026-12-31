@@ -86,6 +86,7 @@ _PRECONDITION_FAILURES = frozenset({
     # Remote, but semantic rather than unavailable: the release itself did not
     # validate, or a rollback did not complete. Neither is fixed by retrying
     # later, which is what DEGRADED implies, so neither belongs there.
+    ClientSyncStatus.ACTIVATION_REFUSED,
     ClientSyncStatus.INVALID_RELEASE_ROLLED_BACK,
     ClientSyncStatus.ROLLBACK_FAILED,
     ClientSyncStatus.FAILED,

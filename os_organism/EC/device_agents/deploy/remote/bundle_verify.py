@@ -479,5 +479,261 @@ def main(argv=None) -> int:
     return args.func(args)
 
 
+
+def _transition(args):
+    """One dispatch under the Production directory flock also used by R4f."""
+    import fcntl
+    import os
+    import shlex
+    import shutil
+    import subprocess
+
+    import _window_device as w
+
+    mode, source, code, profiles, rid, bid, unit, port, uv, encoded, inherited, ctl, timeout, url = args
+    root, agent, sets = Path(source), Path(code), Path(profiles)
+    full = mode in ("full", "inspect")
+    require_mode = mode in ("full", "profiles", "inspect")
+    require = w.require
+    require(require_mode, "unknown transition")
+    target = w.document(bytes.fromhex(encoded))
+    identity = target["identity"]
+    require(agent == w.AGENT and sets == w.ROOT / "profiles" and port == "8000"
+            and (not full or unit == w.PROD_UNIT), "unexpected layout")
+    require(w.document((agent / "config/identity.json").read_bytes()) == identity, "wrong Device")
+    outer = int(inherited) if inherited else os.open(w.ROOT, os.O_RDONLY | os.O_DIRECTORY)
+    require(os.path.samestat(os.fstat(outer), w.ROOT.stat()), "wrong exclusion")
+    fcntl.flock(outer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    flags = os.O_RDONLY if mode == "inspect" else os.O_RDWR | os.O_CREAT
+    lock = os.open(agent / ".deploy.lock", flags | os.O_NOFOLLOW, 0o600)
+
+    def acquire():
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = os.fstat(lock)
+        require(info.st_size == 0 and info.st_nlink == 1 and os.path.samestat(info, (agent / ".deploy.lock").stat()),
+                "changed activation lock")
+
+    def link(base, key="current"):
+        path = base / key
+        if not os.path.lexists(path):
+            return None
+        dest = path.resolve(strict=True)
+        require(path.is_symlink() and dest.parent == base / "releases", "foreign pointer")
+        return dest
+
+    def point(base, dest, key="current"):
+        pointer = base / key
+        if dest is None:
+            pointer.unlink(missing_ok=True)
+        else:
+            tmp = base / (".switch-" + str(os.getpid()))
+            tmp.symlink_to(dest)
+            tmp.replace(pointer)
+
+    def part(folder, name):
+        path = folder / name
+        require(not path.is_symlink() and folder.resolve(strict=True) == folder
+                and not verify_part(folder, path), "invalid installation")
+        doc = w.document(path.read_bytes())
+        if name == RELEASE_MANIFEST_NAME:
+            payload = hashlib.sha256()
+            for entry in sorted(doc["files"], key=lambda item: item["path"]):
+                for data in (entry["path"].encode(), entry["sha256"].encode()):
+                    payload.update(len(data).to_bytes(8, "big"))
+                    payload.update(data)
+            version = doc["agent"]["version"]
+            require(doc["agent_payload_id"] == payload.hexdigest()
+                    and doc["release_id"] == "agent-" + version + "-" + payload.hexdigest()[:12]
+                    and doc["agent"] == dict(version=version, platform="linux", target_type="dgx_spark")
+                    and {p.relative_to(folder).as_posix() for p in (folder / "app").rglob("*")
+                         if p.is_file() and "__pycache__" not in p.parts}
+                    == {e["path"] for e in doc["files"] if e["path"].startswith("app/")}, "Agent mismatch")
+        else:
+            require(doc["client_id"] == identity["client_id"]
+                    and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", doc["min_agent_version"]), "profile mismatch")
+        return doc
+
+    def process(running):
+        require(not w.command(w.CTL, "list-jobs", "--no-legend", "--no-pager"), "pending jobs")
+        pid, invocation, policy = w.unit(w.PROD_UNIT, target["account"])
+        require(bool(pid) == running and policy[1] == target["group"], "wrong service")
+        rows = [r for r in w.command("/usr/bin/ss", "-Hlnpt").splitlines()
+                if r.split()[3].endswith((":8000", ":8001"))]
+        require((not running and not rows) or (running and len(rows) == 1 and rows[0].split()[3] == "0.0.0.0:8000"
+                and re.findall(r"pid=(\d+)", rows[0]) == [str(pid)]), "wrong listener")
+        return pid, invocation, policy
+
+    def live(active, bundle):
+        require(link(agent) == active and link(sets) == bundle, "wrong pointers")
+        release = part(active, RELEASE_MANIFEST_NAME)
+        pm = part(bundle, PROFILE_MANIFEST_NAME)
+        version = release["agent"]["version"]
+        require(active.name == release["release_id"] and bundle.name == pm["profile_bundle_id"]
+                and version_ge(version, pm["min_agent_version"]), "incompatible pair")
+        expected = dict(identity, agent_version=version, platform="linux", target_type="dgx_spark",
+                        release_id=active.name, profile_bundle_id=bundle.name, profile_bundle_version=pm["bundle_version"])
+        before = process(True)
+        health = w.get("/health")
+        require(w.document((agent / "config/identity.json").read_bytes()) == identity
+                and health["status"] == "healthy" and health["version"] == version and w.get("/info") == expected,
+                "wrong responder")
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        try:
+            state = w.get("/runtime/v2/state", startup=version_ge(version, "1.0.49"))
+            w.vacant(state, profiles_only=not full, optional_service=True)
+        finally:
+            acquire()
+        for entry in pm["entries"]:
+            result = resolve_check(url, entry["profile_id"])
+            if result == EXIT_UNVERIFIABLE:
+                raise TimeoutError("resolve unavailable")
+            require(result == 0, "profile did not resolve")
+        require(process(True) == before and w.get("/info") == expected and link(agent) == active
+                and link(sets) == bundle, "changed responder")
+        return before, state["trial"]
+
+    def service(action):
+        # Keep exclusion on stdin across sudo's close of extra descriptors.
+        subprocess.run([*shlex.split(ctl), action, unit], stdin=outer, check=True, timeout=60)
+        if action == "stop":
+            process(False)
+        else:
+            if not wait_health(url.rsplit("/", 1)[0] + "/health", float(timeout)):
+                raise TimeoutError("startup unverified")
+
+    acquire()
+    old, prior = link(agent), link(sets)
+    if mode == "inspect":
+        # No candidate tool, interpreter, or exit verdict is used here.
+        require(old.name == rid and prior.name == bid, "wrong return pointers")
+        installed = part(old, RELEASE_MANIFEST_NAME)
+        observed = part(prior, PROFILE_MANIFEST_NAME)
+        require(installed["agent_payload_id"] == target["payload"]
+                and installed["agent"]["version"] == target["version"]
+                and dict(observed, bundle_version=target["profiles"]["bundle_version"]) == target["profiles"],
+                "wrong retained pair")
+        live(old, prior)
+        print("VERIFIED")
+        return 0
+    incoming = part(root / "profiles", PROFILE_MANIFEST_NAME)
+    require(re.fullmatch("[a-f0-9]{64}", bid) and incoming["profile_bundle_id"] == bid, "wrong profile ID")
+    release = part(root / "agent" if full else old, RELEASE_MANIFEST_NAME)
+    require(release["agent_payload_id"] == target["payload"] and release["agent"]["version"] == target["version"]
+            and incoming["min_agent_version"] == target["version"]
+            and (not full or rid == release["release_id"]), "wrong release floor or payload")
+    active = agent / "releases" / rid if full else old
+    bundle = sets / "releases" / bid
+    manifest = bundle / PROFILE_MANIFEST_NAME
+    backup = None
+    try:
+        if bundle.exists():
+            retained = part(bundle, PROFILE_MANIFEST_NAME)
+            require(dict(retained, bundle_version=incoming["bundle_version"],
+                         min_agent_version=incoming["min_agent_version"]) == incoming, "changed profile metadata")
+            if retained["min_agent_version"] != incoming["min_agent_version"]:
+                require(full and old != active, "stale floor")
+                backup = manifest.read_bytes()
+        if full and active.exists():
+            kept = part(active, RELEASE_MANIFEST_NAME)
+            require(dict(kept, source=release.get("source")) == dict(release, source=release.get("source")),
+                    "changed Agent metadata")
+    except Exception:
+        return 11
+    unchanged = old == active and prior == bundle
+    try:
+        before = live(old, prior) if old and prior else None
+        if unchanged:
+            print("UNCHANGED")
+            return 0
+        if full and not before:
+            require(not old and not prior, "partial predecessor")
+            process(False)
+    except Exception:
+        return 16
+
+    if not bundle.exists():
+        shutil.copytree(root / "profiles", bundle)
+        for script in (bundle / "scripts").glob("*.sh"):
+            script.chmod(0o755)
+    if full and old != active:
+        if not active.exists():
+            shutil.copytree(root / "agent", active)
+        subprocess.run([uv, "python", "install", "--project", active], check=True, pass_fds=(outer, lock))
+        subprocess.run([uv, "sync", "--project", active, "--locked", "--managed-python", "--no-build", "--no-dev"],
+                       env=dict(os.environ, UV_PROJECT_ENVIRONMENT="venv",
+                                UV_CACHE_DIR=str(agent / "cache/uv-deploy")),
+                       check=True, pass_fds=(outer, lock))
+    if before:
+        require(live(old, prior) == before, "predecessor changed")
+
+    def metadata(raw):
+        tmp = sets / (".manifest-" + str(os.getpid()))
+        with tmp.open("xb") as output:
+            output.write(raw)
+            output.flush()
+            os.fsync(output.fileno())
+        tmp.replace(manifest)
+
+    if full:
+        try:
+            service("stop")
+        except Exception:
+            return 16
+    try:
+        if backup:
+            metadata((root / "profiles" / PROFILE_MANIFEST_NAME).read_bytes())
+        if full:
+            point(agent, active)
+        point(sets, bundle)
+        if full:
+            service("start")
+        result = live(active, bundle)
+        require(full or not before or result == before, "changed service or Trial")
+    except Exception as failure:
+        try:
+            if full:
+                service("stop")
+                if backup:
+                    metadata(backup)
+                point(agent, old)
+            point(sets, prior)
+            if not before:
+                return 13 if full else 16
+            if full:
+                service("start")
+            restored = live(old, prior)
+            require(full or restored == before, "wrong predecessor")
+            return 16 if isinstance(failure, (OSError, subprocess.TimeoutExpired)) else 14
+        except Exception:
+            return 15
+    try:
+        for base, previous in ((sets, prior), (agent, old)) if full else ((sets, prior),):
+            if previous and previous != link(base):
+                point(base, previous, "previous")
+            keep = {link(base), link(base, "previous")}
+            for folder in (base / "releases").iterdir():
+                if folder not in keep and folder.is_dir() and not folder.is_symlink():
+                    shutil.rmtree(folder)
+    except Exception:
+        return 16
+    print("ACTIVATED " + ("release=" + rid + " " if full else "") + "bundle=" + bid)
+    return 0
+
+
+def transition(args):
+    try:
+        result = _transition(args)
+    except BlockingIOError:
+        result = 12
+    except Exception as error:
+        print("activation refused:", type(error).__name__, file=sys.stderr)
+        result = 10
+    if result:
+        print({10: "VALIDATION_FAILED", 11: "INTEGRITY_CONFLICT", 12: "DEPLOYMENT_BUSY",
+               13: "FIRST_ACTIVATION_FAILED", 14: "ACTIVATION_FAILED_ROLLED_BACK",
+               15: "ROLLBACK_FAILED", 16: "ACTIVATION_UNVERIFIED"}[result])
+    return result
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(transition(sys.argv[2:]) if sys.argv[1:2] == ["transition"] else main())

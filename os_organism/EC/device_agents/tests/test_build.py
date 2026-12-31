@@ -211,23 +211,85 @@ def test_version_defaults(tmp_path, release_dir):
     )
     assert summary["bundle_version"] == "2026.07.11.1"
     assert summary["agent_version"] == __version__
-    # A FULL bundle ships the agent it was built with, so its floor is that
-    # agent (build.py:286) — self-consistent, and it moves with __version__.
-    # The DEFAULT_MIN_AGENT_VERSION floor is the profiles-only one, and it is
-    # deliberately NOT the paired agent: see test_profiles_bundle_round_trip,
-    # which still asserts 1.0.8 because profiles do not require a 1.0.9 agent.
-    assert summary["min_agent_version"] == __version__
-    assert DEFAULT_MIN_AGENT_VERSION == "1.0.8"
+    assert summary["min_agent_version"] == DEFAULT_MIN_AGENT_VERSION == __version__
+
+
+def test_host_return_archive(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from os_organism.E3.devtools import release_return
+    from os_organism.EC.device_agents.deploy import _return
+    from os_organism.EC.registry.generator import generate_client_release
+
+    from ._release_fixture import baseline_instances
+
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    archive = dist / "initial.tar.gz"
+    generated = tmp_path / "generated"
+    assert generate_client_release(baseline_instances(), generated, client_id=CLIENT_ID).ok
+    info = build.build_bundle("dgx_spark", archive, profiles_dir=generated, client_id=CLIENT_ID)
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    payload, bundle = info["agent_payload_id"], info["profile_bundle_id"]
+    machine = SimpleNamespace(client_id=CLIENT_ID)
+    root = DEVICE_AGENT_ROOT.parents[2]
+    identity = SimpleNamespace(layout=SimpleNamespace(package="os_organism"), commit="1" * 40, rehearsal=False)
+    monkeypatch.setattr("os_organism.persistence.state_root.release_identity", lambda root: identity)
+    proof = release_return.prove(root, tmp_path, machine, archive, digest, payload, bundle)
+    assert all(entry["model"] and entry["image"] for entry in proof["dependencies"].values())
+    assert set(proof["dependencies"]) == {r.runtime_profile_id for r in baseline_instances()
+                                          if r.client_id == CLIENT_ID and r.runtime != "ollama"}
+    kept = _return.retain(dist, "host-v1", archive.read_bytes(), digest)
+    archive.write_bytes(b"rotated")
+    original = kept.read_bytes()
+    for bad in ((digest, "0" * 64, bundle), (digest, payload, "0" * 64), ("0" * 64, payload, bundle)):
+        with pytest.raises(ValueError):
+            _return.verify(original, bad[0], CLIENT_ID, *bad[1:])
+    # A legacy archive retains its data. Its embedded activation helpers
+    # cannot supply the return verdict, even if they always exit successfully.
+    import io
+
+    legacy = _return.members(original)
+    legacy.pop("_window_device.py")
+    legacy["activate.sh"] = b"exit 0"
+    legacy["bundle_verify.py"] = b"raise SystemExit(0)"
+    release = json.loads(legacy["agent/release-manifest.json"])
+    profiles = json.loads(legacy["profiles/profile-manifest.json"])
+    release["agent"]["version"] = profiles["min_agent_version"] = "1.0.29"
+    key = "agent/app/__init__.py"
+    legacy[key] = legacy[key].replace(__version__.encode(), b"1.0.29")
+    for entry in release["files"]:
+        entry["sha256"] = hashlib.sha256(legacy["agent/" + entry["path"]]).hexdigest()
+    payload = release["agent_payload_id"] = build.compute_agent_payload_id(
+        ReleaseManifest(**release).files)
+    release["release_id"] = "agent-1.0.29-" + payload[:12]
+    legacy["agent/release-manifest.json"] = json.dumps(release).encode()
+    legacy["profiles/profile-manifest.json"] = json.dumps(profiles).encode()
+    old = io.BytesIO()
+    with tarfile.open(fileobj=old, mode="w:gz") as tar:
+        for name, data in legacy.items():
+            item = tarfile.TarInfo(name)
+            item.size = len(data)
+            tar.addfile(item, io.BytesIO(data))
+    target = SimpleNamespace(client_id=CLIENT_ID, agent_id="a", device_id="d", device_name="n",
+                             service_user="svc", service_group="svc")
+    prepared = _return.legacy_distribution(old.getvalue(), target, release, profiles)
+    assert _return.verify(prepared, hashlib.sha256(prepared).hexdigest(), CLIENT_ID, payload, bundle)[2] == proof[
+        "dependencies"]
+    assert _return.members(prepared)["activate.sh"] != legacy["activate.sh"]
+    kept.write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        _return.retain(dist, "host-v1", original, digest)
 
 
 def test_version_overrides(tmp_path, release_dir):
-    summary = build.build_bundle(
-        "dgx_spark", tmp_path / "b.tar.gz", profiles_dir=release_dir,
-        client_id=CLIENT_ID,
-        bundle_version="9.9.9", min_agent_version="2.0.0", today=FIXED_DAY,
-    )
-    assert summary["bundle_version"] == "9.9.9"
-    assert summary["min_agent_version"] == "2.0.0"
+    output = tmp_path / "b.tar.gz"
+    for floor in ("1.0.8", "2.0.0"):
+        with pytest.raises(build.BuildError):
+            build.build_bundle("dgx_spark", output, profiles_dir=release_dir, client_id=CLIENT_ID,
+                               min_agent_version=floor)
+    with pytest.raises(build.BuildError):
+        build.build_profiles_bundle(release_dir, CLIENT_ID, output, min_agent_version="1.0.8")
 
 
 # === Split identity (BL-050 AP-4) ===
@@ -304,7 +366,7 @@ def test_profiles_bundle_round_trip(tmp_path, release_dir):
     # No agent part at all — that is what makes it profiles-only.
     assert not (dest / "agent").exists()
     assert {p.name for p in dest.iterdir()} == {
-        "profiles", "activate.sh", "bundle_verify.py"
+        "profiles", "activate.sh", "bundle_verify.py", "_window_device.py"
     }
 
     pm = ProfileManifest(
@@ -320,7 +382,7 @@ def test_profiles_bundle_round_trip(tmp_path, release_dir):
     assert {e.path for e in pm.files} == expected_files == packaged
     assert verify_hashes(pm, dest / "profiles") == []
     assert pm.client_id == CLIENT_ID
-    assert pm.min_agent_version == "1.0.8"
+    assert pm.min_agent_version == __version__
 
 
 def test_profiles_bundle_shares_the_full_bundle_identity(tmp_path, release_dir):

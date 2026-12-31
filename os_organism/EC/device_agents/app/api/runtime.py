@@ -226,7 +226,10 @@ async def ollama_start() -> OllamaActionResponse:
 @router.post("/ollama/stop", response_model=OllamaActionResponse)
 async def ollama_stop() -> OllamaActionResponse:
     """Stop Ollama service via systemctl."""
-    result = await asyncio.to_thread(service_manager.stop_service, "ollama")
+    try:
+        result = await asyncio.to_thread(resolver.stop_ollama)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise HTTPException(status_code=409, detail="Ollama stop unverified") from None
     success = result.returncode == 0
     msg = "Ollama stopped" if success else f"Failed to stop Ollama: {result.stderr.strip()}"
     return OllamaActionResponse(success=success, message=msg)

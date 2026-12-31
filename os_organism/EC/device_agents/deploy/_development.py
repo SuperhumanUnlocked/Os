@@ -24,7 +24,7 @@ else:
 
 
 ROOT = Path("/opt/os_organism-dev")
-TOOLS = ("activate.sh", "bundle_verify.py")
+TOOLS = ("activate.sh", "bundle_verify.py", "_window_device.py")
 EMPTY = hashlib.sha256(b"").hexdigest()
 LIMIT = 32 << 20
 
@@ -67,7 +67,7 @@ def archive(raw, candidate):
     bundle_id = candidate.get("bundle", EMPTY)
     mixed = bundle_id != EMPTY
     require(profile["client_id"] == "internal_2" and profile["profile_bundle_id"] == bundle_id
-            and profile["min_agent_version"] == (candidate["version"] if mixed else "1.0.30")
+            and profile["min_agent_version"] == candidate["version"]
             and len(profile["entries"]) == candidate.get("count", 0)
             and (len(profile["entries"]) >= 2 if mixed else not profile["entries"])
             and profile["bundle_version"] == candidate["bundle_version"], "wrong Development profiles")
@@ -129,7 +129,7 @@ def prepare(auth):
         mode = mixed_release(auth, empty)
         built = build.build_bundle("dgx_spark", path, profiles_dir=empty, client_id="internal_2", scratch=path.parent,
                                    bundle_version="window-mixed-v1" if mode else "window-empty-v1",
-                                   min_agent_version=build.AGENT_VERSION if mode else "1.0.30")
+                                   min_agent_version=build.AGENT_VERSION)
 
         def capture(path, raw, digest):
             with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as bundle:
@@ -142,7 +142,8 @@ def prepare(auth):
                              bundle_version=built["bundle_version"], code=code, profiles=profiles,
                              lock=w.digest(root.parent / "uv.lock"),
                              python=(root.parent / ".python-version").read_text().strip(),
-                             **{name: w.digest(root / "remote" / name) for name in TOOLS})
+                             **{name: w.digest((root if name == "_window_device.py" else root / "remote") / name)
+                                for name in TOOLS})
             if mode:
                 candidate.update(mode)
             archive(raw, candidate)
@@ -203,8 +204,7 @@ def native(request, item, mode, outer):
     # Share the shipped Production verifier, native managed install and atomic
     # pointer engine. The observer owns service control and live postconditions.
     scratch = ROOT / "transfers" / item["archive"]
-    require(w.digest(scratch / "activate.sh") == item["activate.sh"]
-            and w.digest(scratch / "bundle_verify.py") == item["bundle_verify.py"], "tooling changed")
+    require(all(w.digest(scratch / name) == item[name] for name in TOOLS), "tooling changed")
     environment = native_environment()
     environment["UV_PYTHON"] = item["python"]
     w.connected()
