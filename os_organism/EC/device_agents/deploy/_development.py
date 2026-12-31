@@ -276,7 +276,7 @@ def audit(request):
     require({p.name for p in ROOT.iterdir()} <= {"device-agent", "profiles", "home", "tmp", "bin", "cache",
                                                 "logs", "python", "transfers"}, "untracked Development work")
     config = agent / "config"
-    allowed = {"identity.json"}
+    allowed = {"identity.json", "agent.env"}
     if store.get("current") and selected(store, "current").get("v2"):
         allowed.update(("heavy", ".trial-guard.json"))
     require({p.name for p in config.iterdir()} <= allowed

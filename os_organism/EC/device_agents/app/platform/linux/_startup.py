@@ -2,6 +2,7 @@
 import asyncio
 import copy
 import json
+import logging
 import re
 import struct
 import sys
@@ -50,6 +51,11 @@ class Journal:
             self.skip = True
 
     def parse(self, line):
+        if (re.search(r"cache|flashinfer|triton|torchinductor", line, re.I)
+                and re.search(r"corrupt|failed to write|permission denied|no space left|read.only file", line, re.I)):
+            if not self.warning:
+                logging.getLogger(__name__).warning("Suspected runtime cache corruption or write failure")
+            self.warning = True
         if re.search(r"\b(?:WARN(?:ING)?|ERROR)\b", line):
             self.warning = True
         if re.search(r"CUDA out of memory|Engine core initialization failed|^FATAL\b", line, re.I):

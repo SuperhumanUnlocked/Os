@@ -50,10 +50,12 @@ def rig(tmp_path, monkeypatch):
                            real_alive=real_alive, pool=pool, policy=policy, root=root, limits=limits)
 
 
-@pytest.mark.parametrize("failure", ["reading", "grace", "record", "pressure"])
+@pytest.mark.parametrize("failure", ["reading", "grace", "record", "pressure", "disk"])
 def test_no_dispatch_before_arming(rig, monkeypatch, failure):
     if failure == "reading":
         guard.memory.side_effect = OSError
+    elif failure == "disk":
+        monkeypatch.setattr(runner.cache, "admit", MagicMock(side_effect=runner.cache.Refused))
     elif failure == "grace":
         rig.policy["grace_seconds"] = 1
     elif failure == "record":
@@ -64,6 +66,8 @@ def test_no_dispatch_before_arming(rig, monkeypatch, failure):
     with pytest.raises(ValueError):
         rig.watch.arm(rig.pool, ["docker"], [7, 8])
     rig.pool.submit.assert_not_called()
+    if failure == "disk":
+        assert guard.read().phase == "aborted"
 
 
 def test_pending_pressure_late_receipt_and_blocked_stop(rig):

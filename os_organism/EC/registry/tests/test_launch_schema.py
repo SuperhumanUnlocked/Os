@@ -666,3 +666,28 @@ def test_duplicate_launch_json_is_refused_before_validation(raw):
 
     with pytest.raises(CliFlagsShapeError, match="duplicate JSON key"):
         validate_cli_flags(raw)
+
+
+def test_composed_cache_paths_are_reserved():
+    from os_organism.EC.registry.launch_schema import (
+        CliFlagsShapeError,
+        validate_cli_flags,
+    )
+
+    memory = dict(auto_reserve_gib=26, auto_kv_target_gib=20, fixed_estimate_mib=71680,
+                  min_kv_mib=4096, cgroup_slack_gib=5, cgroup_host_reserve_gib=16,
+                  admission_extra_gib=4, context_tokens=512, max_sequences=1,
+                  watchdog=dict(poll_seconds=1, grace_seconds=0, consecutive_samples=5,
+                                available_floor_gib=6, free_floor_gib=2, free_available_ceiling_gib=10))
+    composition = dict(version=1, invocation=dict(mode="image_entrypoint", serve_locator="/model",
+                                                  revision_flag="omit"),
+                       assets=[dict(mount_key="model", kind="model_view", manifest_sha256="sha256:"+"a"*64)],
+                       resource_policy=dict(version=1, memory=memory))
+    container = dict(mounts={"model": "/source:/model:ro"})
+    flags = dict(composition=composition, container=container)
+    validate_cli_flags(json.dumps(flags))
+    for changed in (dict(container=dict(container, env_names=["TORCH_HOME"])),
+                    dict(container=dict(mounts={"model": "/source:/os-runtime-cache/model:ro"})),
+                    dict(runtime=dict(compilation_config='{"cache_dir":"/tmp"}'))):
+        with pytest.raises(CliFlagsShapeError, match="reserved runtime cache"):
+            validate_cli_flags(json.dumps(flags | changed))

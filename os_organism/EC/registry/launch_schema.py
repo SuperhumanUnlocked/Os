@@ -590,6 +590,17 @@ def _validate_composition(value: Any, container: dict, runtime: dict) -> None:
         raise CliFlagsShapeError("upstream invocation requires revision applicability")
     if locator is not None and (not _absolute_bind_path(locator) or revision != "omit"):
         raise CliFlagsShapeError("local serve locator requires a safe absolute path and omitted revision flag")
+    env = container.get("env") or {}
+    names = [*env, *(container.get("env_names") or [])]
+    reserved = {"HOME", "TMP", "TEMP", "TMPDIR", "PYTHONPATH", "PYTHONHOME", "LD_PRELOAD",
+                "LD_LIBRARY_PATH", "FLASHINFER_WORKSPACE_BASE", "FLASHINFER_JIT_DIR", "TRITON_HOME",
+                "TRITON_DUMP_DIR", "TRITON_OVERRIDE_DIR", "TORCH_HOME", "TORCH_EXTENSIONS_DIR",
+                "VLLM_CONFIG_ROOT"}
+    if (len(set(name.upper() for name in names)) != len(names)
+            or any(name.upper() in reserved or "CACHE" in name.upper() and name != "TIKTOKEN_RS_CACHE_DIR"
+                   for name in names)
+            or any("/os-runtime-cache" in value for value in env.values())):
+        raise CliFlagsShapeError("reserved runtime cache environment")
     mounts = container.get("mounts") or {}
     targets = {}
     for key, spec in mounts.items():
@@ -597,6 +608,8 @@ def _validate_composition(value: Any, container: dict, runtime: dict) -> None:
         if len(parts) != 3 or parts[2] != "ro" or not all(_absolute_bind_path(x) for x in parts[:2]):
             raise CliFlagsShapeError("composed mounts require safe absolute host and target paths and :ro")
         target = parts[1]
+        if target == "/os-runtime-cache" or target.startswith("/os-runtime-cache/"):
+            raise CliFlagsShapeError("reserved runtime cache mount")
         if any(target == old or target.startswith(old + "/") or old.startswith(target + "/") for old in targets.values()):
             raise CliFlagsShapeError("composed mount destinations overlap")
         targets[key] = target
@@ -652,6 +665,10 @@ def _validate_composition(value: Any, container: dict, runtime: dict) -> None:
                 structured = load_launch_json(item)
             except (TypeError, ValueError):
                 raise CliFlagsShapeError(f"{key} requires a JSON object argument") from None
+            normalized = json.dumps(structured, ensure_ascii=False).lower().replace("-", "_")
+            if key != "default_chat_template_kwargs" and re.search(
+                    r"/os_runtime_cache|cache_?(dir|path|root)|workspace_?(base|dir)|debug_dump_path", normalized):
+                raise CliFlagsShapeError("reserved runtime cache argument")
             if not isinstance(structured, dict) or not structured:
                 raise CliFlagsShapeError(f"{key} requires a non-empty JSON object argument")
         elif key in {"max_num_seqs", "max_num_batched_tokens"}:

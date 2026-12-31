@@ -14,6 +14,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from threading import Event
 
+from ...core import _runtime_cache as cache
 from ...core import profile_inventory as inventory
 from ...core._trial_memory import _bound_policy, _caps
 from ...core.models import TrialGuard
@@ -104,6 +105,7 @@ class _Watch:
     """Only the sampler changes evidence. Docker workers cannot delay its clock."""
 
     def __init__(self, limits, owned, operation, deadline):
+        self.window = None
         self.limits = limits
         self.owned = owned
         self.deadline = deadline
@@ -180,6 +182,18 @@ class _Watch:
         self.health.bind(guard.address(self.record.operation, proof=True))
         self.sample()
         self.publish()
+        try:
+            cache.admit(command)
+        except cache.Refused:
+            self.record.phase = "aborted"
+            self.publish()
+            raise
+        finally:
+            # Diagnostics must not keep the Development SSH channel open for
+            # the lifetime of a detached supervisor.
+            if self.window is not None:
+                with open(os.devnull, "wb") as sink:
+                    os.dup2(sink.fileno(), 2)
         now = guard.now()
         if self.record.trigger or now >= min(self.deadline, self.next_sample):
             self.trip("progress")
@@ -323,6 +337,14 @@ def _supervise(command, locks, limits, owned, deadline, window=None):
 def _guarded(command, locks, limits, owned):
     import select
 
+    # Check the effective pinned image before arming, never during sampling.
+    if "--mount" in command or "--tmpfs" in command:
+        image = owned["launched"][0]
+        fmt = "{{json .Config.Env}}\n{{json .Config.Volumes}}"
+        env, volumes = map(json.loads, docker._local("image", "inspect", "--format", fmt, image).splitlines())
+        mounts = [command[i+1].split(":")[1] for i, arg in enumerate(command[:command.index(image)])
+                  if arg == "--volume"]
+        cache.image_paths(env, volumes, mounts)
     deadline = guard.now() + 120_000
     # An anonymous input avoids a blocking pipe write to a stalled child.
     with ExitStack() as stack:
@@ -340,7 +362,7 @@ def _guarded(command, locks, limits, owned):
         child = subprocess.Popen(
             [sys.executable, "-B", "-m", "app.platform.linux._trial_runner"],
             cwd=Path(__file__).resolve().parents[3], stdin=stream, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=passed)
+            stderr=None, start_new_session=True, pass_fds=passed)
     with child.stdout as receipt:
         remaining = (deadline - guard.now()) / 1000
         if remaining <= 0 or not select.select([receipt], [], [], remaining)[0]:
@@ -351,7 +373,7 @@ def _guarded(command, locks, limits, owned):
         return _receipt(raw)
 
 
-def _composed(summary, spec, proof, image, serve, values, limits):
+def _composed(summary, spec, proof, image, serve, values, limits, device):
     container = proof["container"]
     cmd = [*docker._LOCAL_DOCKER, "run", "--pull=never", "--name", spec["qualified"]["container_name"],
            "--detach", "--gpus", "all", "--network", "host", "--ipc=host",
@@ -361,6 +383,8 @@ def _composed(summary, spec, proof, image, serve, values, limits):
            *(docker.trial_labels(summary.session, summary.bundle) if hasattr(summary, "session") else [])]
     env = dict(container.get("env", {}))
     env.update(zip(container.get("env_names", []), values, strict=True))
+    namespace = "trial" if hasattr(summary, "session") else "productive"
+    cmd.extend(cache.frame(device, namespace, spec, proof, env, serve))
     for key, value in sorted(env.items()):
         cmd.extend(["--env", f"{key}={value}"])
     for _, mount in sorted(container["mounts"].items()):
@@ -399,7 +423,7 @@ def _progress_key(owned):
     return image.removeprefix("sha256:"), revision
 
 
-def protected(material, limits, check, *, trial):
+def protected(material, limits, check, *, trial, slot=None):
     from ...core._productive import Binding
 
     (summary, proof, image, _, invocation, _, spec, _, _), argv, policy = material
@@ -413,7 +437,9 @@ def protected(material, limits, check, *, trial):
         raise ValueError("missing composed Trial evidence")
     _check_limits(spec, argv, policy, limits)
     _, values, serve = invocation
-    cmd = _composed(summary, spec, proof, image, serve, values, limits)
+    device = (summary.device if trial is None else
+              slot._record(summary.generation)["deployment"]["target"]["device_id"])
+    cmd = _composed(summary, spec, proof, image, serve, values, limits, device)
     check()
     owned["launched"] = (image, summary.revision)
     if inventory.DEVELOPMENT:
@@ -436,7 +462,7 @@ def dispatch(slot, material, limits, check):
     trial = summary.session, summary.bundle
     owned = dict(name=name, profile=summary.display_name, trial=trial)
     if "composition" in spec["metadata"]:
-        return protected(material, limits, check, trial=trial)
+        return protected(material, limits, check, trial=trial, slot=slot)
     else:
         if ("activation" in spec["metadata"] or "composition" in spec
                 or any(value is not None for value in (proof, invocation, policy, limits))
@@ -461,4 +487,11 @@ def dispatch(slot, material, limits, check):
 
 
 if __name__ == "__main__":
-    _supervise(*json.load(sys.stdin))
+    import logging
+
+    logging.basicConfig(level=logging.INFO)
+    try:
+        _supervise(*json.load(sys.stdin))
+    except Exception:
+        # Keep command, environment and diagnostic details off the channel.
+        sys.exit(1)
