@@ -184,6 +184,12 @@ Per-profile report: `profile_revision` before/after, columns written (`set`), so
 
 ---
 
+## Confirmed composed intake
+
+The Assessment handoff calls the existing intake CLI in a bound child. Private `_handoff.run` rebuilds the complete proposed client from the Registry, checks active MK ownership and validates the original launch before asking the Device. One selected composed profile can share a generation with stock profiles. A change of client or a second composed selection refuses.
+
+On apply, reserve the Registry write transaction and hold Device single-flight through the synchronous hook. Only EC can request productive approval. It must read back exact approval before writing through RegistryTooling. The row timestamp associates a retained write intent with a committed CREATE or UPDATE so a lost Assessment recording can be completed. An intent alone proves no commit. UNCHANGED never writes the row. A committed write with failed sync remains committed.
+
 ## State
 
 **DB:** `persistence.state_root.registry_db_path()`; layout, generations and admission: `os_organism/persistence/FACT_SHEET.md`, "Store generations".

@@ -42,7 +42,11 @@ state every placement value EC's generator requires (`container_name`, `port`,
 `start_script`, `stop_script`) and may carry a `container` section (for example
 the HF-cache mount), or EC refuses before any write.
 
-**Apply.** CREATE runs `intake`, UPDATE runs `intake-update` with the merged
+**Composed adoption.** EC checks the mixed release and returns a confirmation
+digest. Even an equal row needs verified Device approval and synchronization.
+A matching write receipt can complete interrupted recording.
+
+**Plain apply.** CREATE runs `intake`, UPDATE runs `intake-update` with the merged
 file, both against the target Registry and the named governance database. The
 Assessment store then records `ruling_identity`, `runtime_profile_id`, the
 resulting `profile_revision` and the action. UNCHANGED writes and records
@@ -72,6 +76,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
@@ -127,7 +132,7 @@ class HandoffFailure(StrEnum):
 
 
 class HandoffError(RuntimeError):
-    """The handoff refused. Nothing was written to EC or recorded."""
+    """An apply interruption needs readback before any further effect."""
 
     def __init__(self, kind: HandoffFailure, detail: str) -> None:
         self.kind = kind
@@ -147,9 +152,11 @@ class HandoffResult:
     integration_notes: tuple[assessment_db.IntegrationNote, ...] = ()
     #: WO-7-B: set for a benchmark-bound ruling (`run_identity` is then None).
     benchmark_identity: str | None = None
+    productive: dict | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **({"productive": self.productive} if self.productive else {}),
             "action": self.action.value, "ruling_identity": self.ruling_identity,
             "run_identity": self.run_identity, "benchmark_identity": self.benchmark_identity,
             "runtime_profile_id": self.runtime_profile_id,
@@ -322,6 +329,8 @@ class HandoffPlan:
     request: Mapping[str, Any]
     #: The ruled run's integration notes (WO-2-G): a warning, never a refusal.
     integration_notes: tuple[assessment_db.IntegrationNote, ...] = ()
+    evidence: dict | None = None
+    preview: dict | None = None
 
 
 def _require(path: str | Path, kind: HandoffFailure, what: str) -> Path:
@@ -427,6 +436,76 @@ def _benchmark_projection(store: Path, benchmark_identity: str, placement: Mappi
     return projected, assessment_db.integration_notes(row["role_suitability_class"])
 
 
+def _qualified(store, ruling, placement):
+    """Rejoin the original release snapshot and direct benchmark, never the live Trial."""
+    from . import candidates
+    from .records import AdoptionRuling
+
+    def require(ok):
+        if not ok:
+            raise ValueError("original qualified Production run and current adopted benchmark required")
+
+    require(set(placement) == {"candidate", "approval"})
+    AdoptionRuling(**{key: ruling[key] for key in AdoptionRuling._FIELDS})
+    row, fields, local, payload, _ = candidates._candidate(canonical_json(placement["candidate"]))
+    (benchmark,) = [b for b in assessment_db.list_benchmarks(store)
+                    if b["subject_identity"] == ruling["subject_identity"] and b["state"] == "CURRENT"
+                    and b["method_revision"] == candidates.METHOD_REVISION]
+    require(not assessment_db.benchmark_ruling_refusal(benchmark, method_revision=candidates.METHOD_REVISION)
+            and benchmark["origin_kind"] == "RUN" and benchmark["gate_verdict"] == "PASS"
+            and benchmark["method_plan_identity"] == candidates.plan_identity()
+            and ruling["benchmark_identity"] in (None, benchmark["benchmark_identity"]))
+    run_id = benchmark["origin_run_identity"]
+    require(run_id and ruling["run_identity"] in (None, run_id))
+    full = assessment_db.read_benchmark(store, benchmark["benchmark_identity"])
+    assessment_db._benchmark_row(full, benchmark["recorded_at"])
+    require(full["origin"]["run_identity"] == run_id and full["subject_identity"] == ruling["subject_identity"]
+            and full["benchmark_identity"] == benchmark["benchmark_identity"]
+            and full["method_plan_identity"] == benchmark["method_plan_identity"]
+            and full["method_revision"] == benchmark["method_revision"] and full["role_qualification"] == "QUALIFIED"
+            and full["gate"]["workload"] == full["gate"]["governance"]["verdict"] == "PASS")
+    _refuse_override(store, run_id)
+    with closing(assessment_db.connect_read(store)) as conn:
+        conn.row_factory = sqlite3.Row
+        run = conn.execute(
+            "SELECT r.*, s.subject_json, i.payload_json, d.disposition FROM qualification_runs r "
+            "JOIN subjects s USING(subject_identity) JOIN instrument_snapshots i USING(snapshot_id) "
+            "JOIN run_dispositions d USING(run_identity) WHERE run_identity = ?", (run_id,)).fetchone()
+    require(run and run["disposition"] == "ADOPT" and run["subject_identity"] == ruling["subject_identity"]
+            and ruling["qualification_identity"] in (None, run["qualification_identity"])
+            and candidates._verdict(run, fields, local, row["profile_revision"], payload) == "qualified")
+    snapshot = json.loads(run["payload_json"])
+    revision = snapshot["repository"]["revision"]
+    require(revision["status"] == "OBSERVED" and revision["source"] == "release.json commit"
+            and re.fullmatch("[a-f0-9]{40}", revision["value"]))
+    binding = snapshot["trial"]["binding"]
+    evidence = dict(approval=placement["approval"], local_image=local, device_id=fields["hardware_provenance"]["device_id"],
+                    expected_launch=binding["expected_launch"], run=run_id, benchmark=benchmark["benchmark_identity"],
+                    qualification=run["qualification_identity"], snapshot=run["snapshot_id"], ruling=ruling)
+    require(row["profile_revision"] == placement["approval"]["revision"])
+    return dict(payload, worker_capable=True), evidence, assessment_db.integration_notes(run["role_suitability_class"])
+
+
+def _productive_child(db, registry, governance, python, source_root, action, revision, request, evidence,
+                      *, confirm=None, stamp=None):
+    paths = dict(assessment=str(db), registry=str(registry), governance=str(governance))
+    job = dict(paths=paths, confirm=confirm, action=action.value, revision=revision, request=request,
+               stamp=stamp or datetime.now(timezone.utc).isoformat(), evidence=evidence,
+               ruling=evidence["ruling"]["ruling_identity"])
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        if confirm is None:
+            registry = _copy_db(Path(registry), root / "registry", consistent=True)
+            governance = _copy_db(Path(governance), root / "governance", consistent=True)
+        done = _ec(Path(registry), Path(governance), "intake", str(_write(root, "proposal.json", job)),
+                   "--created-via", "assessment", "--confirmed-handoff", python=python, source_root=source_root)
+    if done.returncode:
+        detail = done.stderr.strip().splitlines()[-1][:300] if done.stderr.strip() else "EC unavailable"
+        raise HandoffError(HandoffFailure.EC_REFUSED,
+                           "EC handoff refused or uncertain, read back before retry: " + detail)
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
 def plan_handoff(
     db_path: str | Path,
     ruling_identity: str,
@@ -444,11 +523,23 @@ def plan_handoff(
         ruling = assessment_db.read_ruling(store, ruling_identity)
         if ruling is None:
             raise HandoffError(HandoffFailure.NO_RULING, f"no recorded ruling {ruling_identity!r}")
-        if ruling["benchmark_identity"] is not None:
+        subject = assessment_db.read_subject(store, ruling["subject_identity"])
+        evidence = None
+        if "composition" in subject.effective_launch_parameters:
+            if source_root is None:
+                raise HandoffError(HandoffFailure.EC_REFUSED, "composed adoption requires the active Production release")
+            try:
+                payload, evidence, notes = _qualified(store, ruling, placement)
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                raise HandoffError(HandoffFailure.PROJECTION_REFUSED, str(exc)) from exc
+        elif ruling["benchmark_identity"] is not None:
             payload, notes = _benchmark_projection(store, ruling["benchmark_identity"], placement, method_revision)
         else:
             # WO-4-B (DP28): a run with calibration overrides is never handoff truth, whatever was ruled.
             _refuse_override(store, ruling["run_identity"])
+            disposition = assessment_db.read_dispositions(store).get(ruling["run_identity"], {})
+            if disposition.get("disposition") in ("DELETE", "DEFER"):
+                raise HandoffError(HandoffFailure.PROJECTION_REFUSED, "run deleted or deferred")
             try:
                 payload = project_recorded_run(store, ruling["run_identity"], placement)
             except ProjectionError as error:
@@ -456,7 +547,11 @@ def plan_handoff(
             notes = assessment_db.read_integration_notes(store, ruling["run_identity"]) or ()
     action, revision, differing, request = plan_projection(
         payload, registry=registry, governance=governance, python=python, source_root=source_root)
-    return HandoffPlan(ruling, payload, action, revision, differing, request, notes)
+    preview = None
+    if evidence:
+        preview = _productive_child(db_path, registry, governance, python, source_root,
+                                    action, revision, request, evidence)
+    return HandoffPlan(ruling, payload, action, revision, differing, request, notes, evidence, preview)
 
 
 def handoff(
@@ -467,6 +562,7 @@ def handoff(
     registry: str | Path,
     governance: str | Path,
     apply: bool = False,
+    confirm: str | None = None,
     now: str | None = None,
     python: str = sys.executable,
     method_revision: str | None = None,
@@ -484,6 +580,39 @@ def handoff(
                   runtime_profile_id=plan.payload["runtime_profile_id"],
                   profile_revision=plan.profile_revision, differing_columns=plan.differing_columns,
                   integration_notes=plan.integration_notes)
+    if plan.preview:
+        view = plan.preview
+        evidence = plan.evidence
+        result.update(benchmark_identity=evidence["benchmark"], run_identity=evidence["run"])
+        view.update(settings=plan.payload, coverage={k: len(v["manifest"]["members"])
+                                                   for k, v in evidence["approval"]["inputs"].items()})
+        if not apply:
+            return HandoffResult(**result, applied=False, productive=view)
+        if not view["state"]["covered"]:
+            raise HandoffError(HandoffFailure.EC_REFUSED, "asset coverage requires separate verified intake")
+        if not confirm or confirm != view["confirmation"]:
+            raise HandoffError(HandoffFailure.EC_REFUSED, "confirm the current preview with --apply --confirm DIGEST")
+        stamp = now or datetime.now(timezone.utc).isoformat()
+        key = dict(ruling_identity=ruling_identity, runtime_profile_id=result["runtime_profile_id"],
+                   profile_revision=plan.profile_revision)
+        if plan.action is not HandoffAction.UNCHANGED:
+            assessment_db.check_handoff(db_path, **key, action=plan.action.value, handed_off_at=stamp)
+        if plan.action is HandoffAction.UNCHANGED and view["state"]["approved"] and view["state"]["synced"]:
+            current = view
+        else:
+            current = _productive_child(db_path, registry, governance, python, source_root, plan.action,
+                                        plan.profile_revision, plan.request, evidence, confirm=confirm, stamp=stamp)
+        trace = current["trace"]
+        recorded = None
+        if trace:
+            args = dict(**key, action=trace["action"], handed_off_at=trace["stamp"])
+            recorded = assessment_db.check_handoff(db_path, **args)
+            if recorded != assessment_db.RecordOutcome.ALREADY_RECORDED:
+                recorded = assessment_db.record_handoff(db_path, **args)
+        return HandoffResult(**result, applied=bool(current.get("committed") or current.get("sync")),
+                             productive=current, recorded=recorded)
+    if confirm is not None:
+        raise HandoffError(HandoffFailure.EC_REFUSED, "unexpected productive confirmation")
     if not apply or plan.action is HandoffAction.UNCHANGED:
         return HandoffResult(**result, applied=False)
     # Refuse before EC writes, not after: a write the store then cannot record is untraced.

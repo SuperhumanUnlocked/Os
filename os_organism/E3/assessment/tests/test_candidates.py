@@ -191,24 +191,12 @@ def test_private_selection_refuses_ambiguity_source_and_drift(local, monkeypatch
     assert output.read_bytes() == b"stale" and not cli.canonical_db_path().exists()
 
 
-@pytest.mark.parametrize("shape", ["primitive", "mia", "plain"])
-def test_saved_trial_command(local, tmp_path, monkeypatch, shape):
-    """Cross the actual Assessment child boundary without touching a Device."""
+def _saved_candidate(shape):
     import hashlib
-    from dataclasses import asdict
-    from types import SimpleNamespace
-
-    import yaml
 
     from os_organism.E3.assessment.tests.test_ec_projection import SUBJECT
-    from os_organism.EC.device_agents.app.core import profile_inventory as inv
-    from os_organism.EC.device_agents.app.core import resolver
-    from os_organism.EC.device_agents.deploy import __main__ as deploy
-    from os_organism.EC.device_agents.deploy import _trial as client
-    from os_organism.EC.device_agents.deploy import _trial_prepare as preparation
     from os_organism.EC.device_agents.deploy.manifests import canonical_asset_manifest
 
-    folder, output = local
     item = _input(shape == "mia")
     if shape == "plain":
         fields = json.loads(json.dumps(SUBJECT))
@@ -237,6 +225,28 @@ def test_saved_trial_command(local, tmp_path, monkeypatch, shape):
         item["placement"]["mount_sources"][key] = source
         inputs[key] = dict(manifest=manifest, source=source, roots=["/approved"], sources=sources,
                            recipe_hex=recipe.hex(), directory=directory)
+    return item, inputs, model
+
+
+@pytest.mark.parametrize("shape", ["primitive", "mia", "plain"])
+def test_saved_trial_command(local, tmp_path, monkeypatch, shape):
+    """Cross the actual Assessment child boundary without touching a Device."""
+    import hashlib
+    from dataclasses import asdict
+    from types import SimpleNamespace
+
+    import yaml
+
+    from os_organism.EC.device_agents.app.core import profile_inventory as inv
+    from os_organism.EC.device_agents.app.core import resolver
+    from os_organism.EC.device_agents.deploy import __main__ as deploy
+    from os_organism.EC.device_agents.deploy import _trial as client
+    from os_organism.EC.device_agents.deploy import _trial_prepare as preparation
+
+    folder, output = local
+    item, inputs, model = _saved_candidate(shape)
+    fields = item["descriptor"]
+    launch = fields["effective_launch_parameters"]
 
     (folder / "one.json").write_text(json.dumps(item))
     output.write_bytes(b"ignore this display")

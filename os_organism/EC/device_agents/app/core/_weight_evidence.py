@@ -78,7 +78,12 @@ class Coverage(dict):
         if changed:
             self.withdraw(changed)
 
+    covered_only = False
+    read_only = False
+
     def revoke(self):
+        if self.read_only:
+            raise ValueError("asset drift, suspend reuse pending verified intake")
         self.check()
         (self.slot.root / ".installed").unlink(missing_ok=True)
         (self.slot.root / ".weights").unlink(missing_ok=True)

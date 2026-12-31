@@ -15,7 +15,7 @@
     python -m os_organism.E3.assessment.assessment_db_cli rule (--run RUN | --benchmark BENCHMARK) --by NAME \\
         --rationale TEXT [--db PATH]
     python -m os_organism.E3.assessment.assessment_db_cli handoff --ruling ID --placement FILE \\
-        --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply]
+        --registry REGISTRY_DB --governance GOVERNANCE_DB [--db PATH] [--apply] [--confirm DIGEST]
     python -m os_organism.E3.assessment.assessment_db_cli ledger (--run RUN | --subject SUBJECT) [--json] \\
         [--operational] [--db PATH]
     python -m os_organism.E3.assessment.assessment_db_cli context-sweep --subject SUBJECT.json --bands BANDS.json \\
@@ -81,9 +81,9 @@ EC.
 the planned action (CREATE / UPDATE / UNCHANGED) that EC's own `intake` and
 `intake-update` decide on scratch copies of `--registry`, `--governance` and the
 store, and writes nothing.
-With `--apply` a CREATE goes through EC's `intake`, an UPDATE through EC's
-`intake-update`, both on `--registry`, and is recorded in the store; UNCHANGED
-writes nothing.
+Plain apply records each CREATE or UPDATE. Composed apply requires --confirm
+with the preview digest. An equal row can still require approval, sync or
+recovery of an interrupted recording.
 `--registry` and `--governance` have no default, so a productive database is
 only ever named. Each integration note of the ruled run is
 printed on stderr as a warning; the handoff proceeds and the exit code is unchanged.
@@ -618,7 +618,9 @@ def _rule(args) -> int:
 def read_placement(path: Path) -> dict:
     """The `handoff --placement` file: one JSON object (keys are checked by the projection)."""
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        from .candidates import load_launch_json
+
+        data = load_launch_json(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise _UsageError(f"cannot read placement file {path}: {error}") from error
     if not isinstance(data, dict):
@@ -628,12 +630,14 @@ def read_placement(path: Path) -> dict:
 
 def _handoff(args) -> int:
     result = handoff(args.db, args.ruling, read_placement(args.placement), registry=args.registry,
-                     governance=args.governance, apply=args.apply, method_revision=METHOD_REVISION,
+                     governance=args.governance, apply=args.apply, confirm=args.confirm, method_revision=METHOD_REVISION,
                      source_root=getattr(args, "source_root", None))
     # An integration note warns and proceeds; it never changes the exit code.
     for note in result.integration_notes:
         print(f"warning: integration note {assessment_db.render_integration_note(note.to_dict())}", file=sys.stderr)
     print(json.dumps(result.to_dict(), indent=2, sort_keys=True))
+    if args.apply and result.productive and not result.productive["state"]["synced"]:
+        return EXIT_REFUSED
     return EXIT_OK
 
 
@@ -827,6 +831,7 @@ def build_parser() -> argparse.ArgumentParser:
     hand.add_argument("--registry", type=Path, required=True, help="the EC Registry database (no default)")
     hand.add_argument("--governance", type=Path, required=True,
                       help="the MK governance database EC checks the client against (no default)")
+    hand.add_argument("--confirm", help="exact confirmation digest from the composed handoff preview")
     hand.add_argument("--apply", action="store_true", help="write through EC intake and record it")
     ledger = add("ledger", help="read-only cost/evidence ledger of recorded runs (non-authoritative)")
     which = ledger.add_mutually_exclusive_group(required=True)

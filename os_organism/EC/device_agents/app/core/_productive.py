@@ -151,7 +151,7 @@ def material(slot, release, agent, request, *, proposal=None):
     return facts, command.argv, composition["resource_policy"]
 
 
-def approve(binding, release, request, *, target, served, image, assets, changed=()):
+def approve(binding, release, request, *, target, served, image, assets, changed=(), covered_only=False, local_image=None):
     """Trusted Device intake only, for an already staged immutable generation."""
     from . import profile_inventory as inventory
     from . import resolver
@@ -167,9 +167,11 @@ def approve(binding, release, request, *, target, served, image, assets, changed
         root = inventory._PROFILES / "releases" / request.profile_bundle_id
         staged = inventory._profile_bundle(root)
         index, approvals = _coverage(slot, target, previous, changed, check)
+        index.covered_only = covered_only
         result = material(slot, staged, check.agent_manifest, request, proposal=(actual, assets, index))
         identity = result[0][0]
-        if identity.served != served or identity.image != image:
+        if (identity.served != served or identity.image != image
+                or local_image is not None and identity.local_image != local_image):
             raise PermissionError("wrong qualified model or image")
         slot._require_free(check)
         if (inventory._profile_bundle(root) != staged or resolver._pinned_image(image) != result[0][2:4]
@@ -179,6 +181,31 @@ def approve(binding, release, request, *, target, served, image, assets, changed
         _save_installed(slot, index, dict(target=actual, approvals=approvals), check)
         check()
         return identity
+
+
+def inspect_proposal(slot, active, release, expected, assets, check):
+    """Check the proposed release without staging or granting any authority."""
+    from . import resolver
+    from ._trial_deploy import _coverage, _current
+
+    request = resolver.HeavyStart.model_validate(expected["request"])
+    target = expected["target"]
+    previous = _current(slot, target) if resolver._state(slot) else None
+    index, _ = _coverage(slot, target, previous, (), check)
+    index.read_only = index.covered_only = True
+    key = request.profile_bundle_id + "/" + request.profile_id
+    approved = key in index.productive
+    if approved:
+        facts, _, _ = material(slot, release, active, request)
+        if facts[1]["launch_id"] != assets["qualified_launch"]:
+            raise PermissionError("wrong approved settings")
+    proposal, _, _ = material(slot, release, active, request, proposal=(target, assets, index))
+    identity = proposal[0]
+    if (identity.local_image != expected["local_image"] or identity.image != expected["image"]
+            or identity.served != expected["served"] or identity.device != target["device_id"]
+            or approved and facts != proposal):
+        raise PermissionError("unverified proposal")
+    return approved
 
 
 def verify(request, *, expected_profiles, target, image, served):

@@ -350,11 +350,24 @@ def reconcile_client(
     # silently omitted a whole runtime family and still looked complete.
     from os_organism.EC.registry.generator import generate_client_release
 
-    if deploy is None:
-        from os_organism.EC.device_agents.deploy.ops import deploy_profiles as deploy
-
     rows = _client_rows(store, client_id)
     profile_ids = tuple(row.runtime_profile_id for row in rows)
+
+    from os_organism.EC.device_agents.deploy import _handoff
+    from os_organism.EC.registry.launch_schema import (
+        CliFlagsShapeError,
+        composition_for_row,
+    )
+
+    try:
+        composed = any(composition_for_row(row) for row in rows)
+    except CliFlagsShapeError:
+        composed = False  # The generator reports malformed rows below.
+    if _handoff.confirmed.get() is not None or composed:
+        return _reconcile_approved(client_id, rows, bindings, store, is_production, deploy)
+
+    if deploy is None:
+        from os_organism.EC.device_agents.deploy.ops import deploy_profiles as deploy
 
     with tempfile.TemporaryDirectory(prefix=f"os-organism-release-{client_id}-") as tmp:
         release_dir = Path(tmp)
@@ -428,6 +441,31 @@ def reconcile_client(
         phase=outcome.phase,
         detail=outcome.detail,
     )
+
+
+def _reconcile_approved(client_id, rows, bindings, store, is_production, deploy):
+    """Only EC's confirmed generation can supply manifests. Never grant approval here."""
+    from contextlib import nullcontext
+
+    from os_organism.EC.device_agents.deploy import _handoff, _trial, single_flight
+    from os_organism.EC.registry.store import is_state_root_registry
+
+    try:
+        binding = bindings[client_id]
+        if (production_refusal(is_production) or not is_state_root_registry(store.db_path)
+                or deploy is not None):
+            raise PermissionError("unverified production reconciliation")
+        auth = _trial._authority()
+        held = _handoff.confirmed.get() is not None
+        with nullcontext() if held else single_flight.single_flight(auth.machine):
+            result = _handoff.converge(auth, rows, binding)
+            record = _handoff.receipt(auth, rows)
+            bundle = record["plan"]["order"]["expected"]["request"]["profile_bundle_id"]
+        return ClientSyncResult(client_id, ClientSyncStatus(result), bundle,
+                                tuple(_handoff.revisions(rows)), phase="activate")
+    except Exception as error:
+        return ClientSyncResult(client_id, ClientSyncStatus.FAILED,
+                                detail=f"approved reconciliation requires readback ({type(error).__name__})")
 
 
 def aggregate(results: tuple[ClientSyncResult, ...]) -> ProfileSyncStatus:

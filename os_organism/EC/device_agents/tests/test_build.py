@@ -3478,6 +3478,40 @@ def test_mixed_productive_guard(installed_trial, productive_install, monkeypatch
 
     transition(transition(transition(), "A"), "B")
     assert verify()[0] == identity
+    from os_organism.EC.device_agents.app.core import _handoff
+    from os_organism.EC.device_agents.app.core.models import RuntimeState
+
+    # Exercise the installed readback on the actual mixed archive with a different Trial.
+    proposal = dict(request=body, expected_profiles=expected, local_image=identity.local_image, **args)
+    mixed, _ = _handoff.proposal(bundle.read_bytes(), proposal)
+    report = dict(target, device_name="fixture", agent_id="fixture")
+    order = dict(expected=proposal, identity=report, account="fixture", group="fixture",
+                 payload=release, assets=launch["assets"])
+    with monkeypatch.context() as patch:
+        patch.setattr(_handoff, "account_name", lambda: "fixture")
+        path = profile_inventory._AGENT / "config/identity.json"
+        path.write_bytes(profile_inventory._canonical(report))
+        info = dict(report, agent_version=__version__, platform="linux", target_type="dgx_spark",
+                    release_id=json.loads(profile_inventory._agent_release())["release_id"],
+                    profile_bundle_id=bundle_id, profile_bundle_version=manifest.bundle_version)
+        live = RuntimeState(occupancy="FREE", live_complete=True, ollama="INACTIVE",
+                            trial=profile_inventory._read_trial(state, True)[1]).model_dump()
+        answers = {"/health": dict(status="healthy", version=__version__), "/info": info, "/runtime/v2/state": live}
+        remote = SimpleNamespace(CTL="ctl", PROD_UNIT="prod", document=json.loads, get=answers.get,
+                                 unit=lambda *_: (42, "invocation", ["unit", "fixture", 8000]),
+                                 check_workers=lambda *_: None, command=lambda name, *args: {
+                                     "ctl": "", "/usr/bin/ss": "LISTEN 0 1 0.0.0.0:8000 *:* pid=42",
+                                     "/usr/bin/cat": "a" * 32}[name])
+        before = contents()
+        assert _handoff.survey(remote, order, mixed)["approved"] and contents() == before
+        answers["/info"] = dict(info, device_id="other")
+        with pytest.raises(PermissionError):
+            _handoff.survey(remote, order, mixed)
+        answers["/info"] = info
+        live["operations"]["productive"] = []
+        with pytest.raises(PermissionError):
+            _handoff.survey(remote, order, mixed)
+        assert contents() == before
     with monkeypatch.context() as patch:
         replace_file = os.replace
 

@@ -1404,6 +1404,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    itk_p.add_argument("--confirmed-handoff", action="store_true", help=argparse.SUPPRESS)
+
     # --- intake-update ---
     itu_p = subparsers.add_parser(
         "intake-update",
@@ -1533,6 +1535,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         "ingest-manifest": cmd_ingest_manifest,
         "generate": cmd_generate,
     }
+
+    if getattr(args, "confirmed_handoff", False):
+        from ._handoff import intake
+
+        if args.created_via != "assessment" or args.no_reconcile:
+            parser.error("handoff requires Assessment intake with reconciliation")
+        return intake(args.db, args.governance_db, args.file)
 
     handler = dispatch.get(args.command)
     if handler is None:

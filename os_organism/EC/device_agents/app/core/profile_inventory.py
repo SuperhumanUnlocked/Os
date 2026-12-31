@@ -889,6 +889,10 @@ def _current(base):
 
 def _manifest(root, filename, files):
     raw = _regular(root / filename, 1024 * 1024)
+    return _check_manifest(raw, files)
+
+
+def _check_manifest(raw, files):
     manifest = json.loads(raw, object_pairs_hook=_unique)
     hashes = {path: _sha(data) for path, data in files.items()}
     if manifest["files"] != [{"path": path, "sha256": hashes[path]} for path in sorted(files)]:
@@ -932,8 +936,6 @@ def _installed_profiles():
 
 
 def _profile_bundle(root):
-    from . import _productive
-
     _directory(root)
     if {p.name for p in root.iterdir()} != {"scripts", "specs", "profile-manifest.json"}:
         raise ValueError("wrong deployed roots")
@@ -947,7 +949,13 @@ def _profile_bundle(root):
             data = _regular(path, remaining)
             remaining -= len(data)
             members[f"{kind}/{path.name}"] = flat[path.name] = data
-    manifest, _, raw = _manifest(root, "profile-manifest.json", members)
+    return _checked_bundle(root, members, flat, _regular(root / "profile-manifest.json", 1024 * 1024))
+
+
+def _checked_bundle(root, members, flat, raw):
+    from . import _productive
+
+    manifest, _, raw = _check_manifest(raw, members)
     floor = manifest["min_agent_version"]
     if (root.name != _launch_digest(flat) or manifest["profile_bundle_id"] != root.name
             or not re.fullmatch(r"\d+\.\d+\.\d+", floor)

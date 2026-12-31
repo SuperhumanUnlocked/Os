@@ -99,6 +99,159 @@ def handoffs(store):
 
 # --- CREATE ---------------------------------------------------------------------------
 
+def test_confirmed_composed_recovery(store, registry, governance, tmp_path, monkeypatch):
+    """Only SSH and the active release are simulated. Use real EC generation, hooks and stores."""
+    import hashlib
+    from contextlib import asynccontextmanager, redirect_stdout
+    from io import StringIO
+
+    from os_organism.E3.assessment import candidates, observation, trial
+    from os_organism.E3.assessment.tests.test_candidates import _saved_candidate
+    from os_organism.EC.device_agents.deploy import _handoff as device
+    from os_organism.EC.device_agents.deploy import _trial, _trial_prepare, binding
+    from os_organism.EC.profiles import reconcile
+    from os_organism.EC.registry import _handoff as ec
+    from os_organism.EC.registry import cli as registry_cli
+    from os_organism.EC.registry import store as registry_store
+    from os_organism.EC.registry.tooling import RegistryTooling
+
+    item, inputs, model = _saved_candidate("mia")
+    image = item["expected_image_id"] = "sha256:" + "e" * 64
+    selected, fields, _, payload, _ = candidates._candidate(db.canonical_json(item))
+    actual = candidates.AssessmentSubject.create(**fields, container_identity=image)
+    row = _trial_prepare.plan_intake(payload, created_via="assessment", now=NOW).candidate
+    target = dict(device_id=fields["hardware_provenance"]["device_id"], client_id=row.client_id)
+    approval = dict(**target, target="fixture", device=row.device, profile="mia", runtime=row.runtime,
+                    revision=selected["profile_revision"], image=row.container_image, upstream=model,
+                    budget=row.kv_cache_budget_default, inputs=inputs)
+    _, manifests = _trial_prepare._assets(approval, payload["cli_flags"])
+    approval["expected_launch"] = _trial_prepare._generate(row, manifests)[0]
+    placement = dict(candidate=item, approval=approval)
+    run_id = "method-v2-trial-fixture"
+    b = dict(agent="http://127.0.0.1:8000", endpoint="http://127.0.0.1:8199/v1", instance_id="1"*64,
+             session_id="2"*64, bundle_id="3"*64, expected_launch=approval["expected_launch"],
+             subject_identity=actual.subject_identity, profile_revision=approval["revision"], port=row.port,
+             container=row.container_name, client_id=row.client_id)
+    route = b["agent"] + observation.OBSERVATION_PATH.format(name=b["container"])
+    seen = dict(container_id=b["instance_id"], image_id=image, observed_at=NOW,
+                source_route=route, target_endpoint=b["endpoint"], run_binding=run_id)
+
+    def observed(value, source):
+        return dict(status="OBSERVED", value=value, declared=value, equal_to_declared=True, source="GET " + source)
+
+    snapshot = candidates.InstrumentSnapshot.from_payload(dict(
+        schema=provenance_snapshot.SNAPSHOT_SCHEMA,
+        repository=dict(revision=provenance_snapshot.observed("4"*40, source="release.json commit")),
+        trial=dict(binding=b, pre=seen, post=seen, detail=trial.expected(b, actual)),
+        subject=dict(container_image_id=observed(image, route),
+                     runtime_version=observed(row.runtime_version, "http://127.0.0.1:8199/version")),
+        run_conditions=dict(runner_mode="NORMAL", frozen_confirmation=True,
+                            readiness_evidence=["fixture", "profile_revision:" + approval["revision"]])))
+    facts = dict(method_plan_identity=plan_identity(), method_revision=candidates.METHOD_REVISION)
+    db.record_run(store, run(snapshot, subject=actual, run_identity=run_id, assessment_intent="NEW", **facts))
+    body = dict(**facts, subject_identity=actual.subject_identity, qualification_evidence_mode="DIRECT_NORMAL",
+                evidence_as_of=NOW, gate=dict(workload="PASS", governance=dict(verdict="PASS")),
+                role_qualification="QUALIFIED", origin=dict(kind="RUN", run_identity=run_id),
+                source_digest="sha256:" + "a"*64)
+    bench = "sha256:" + hashlib.sha256(b"assessment-benchmark-v1\0" + db.canonical_json(body)).hexdigest()
+    db.record_benchmark(store, dict(body, benchmark_identity=bench), recorded_at=NOW)
+    ruling, _ = db.rule_on_run(store, run_id, ruled_by="PL", rationale="integrate", ruled_on=NOW,
+                               method_plan_identity=plan_identity())
+    machine = binding.Binding("fixture", "dgx_spark", "127.0.0.1", "test", "test", "test",
+                              row.client_id, "agent", target["device_id"], "test", "uv")
+    auth = _trial._Authority(machine, b["agent"], "a"*64, "trust", tmp_path)
+    monkeypatch.setattr(_trial, "_authority", lambda: auth)
+    monkeypatch.setattr(_trial.single_flight, "_DEFAULT_LOCKS_DIR", tmp_path)
+    monkeypatch.setattr(registry_store, "is_state_root_registry", lambda path: path == registry)
+    monkeypatch.setattr(reconcile, "production_refusal", lambda *a: None)
+    bindings = {row.client_id: machine}
+    monkeypatch.setattr(reconcile, "load_bindings_or_empty", lambda: bindings)
+    state = dict(approved=False, synced=False, covered=True, machine="original", invocation="running",
+                 info=dict(profile_bundle_id="previous"), trial=dict(session_id="newer"))
+    actions = []
+
+    @asynccontextmanager
+    async def channel(_):
+        async def send(*frames):
+            if len(frames) == 2:
+                assert json.loads(frames[0])["expected"]["local_image"] == image
+                return
+            action = json.loads(frames[0])
+            actions.append(action)
+            if action == "approve":
+                state.update(approved=True)
+            if action == "sync":
+                state.update(synced=True)
+                raise EOFError("lost result")
+
+        async def receive(**kwargs):
+            return json.dumps(state).encode()
+        yield SimpleNamespace(send=send, receive=receive)
+
+    monkeypatch.setattr(device, "channel", channel)
+    monkeypatch.setattr(ec, "DEFAULT_DB_REGISTRY", {k: SimpleNamespace(db_path=v) for k, v in
+                        dict(registry=registry, assessment=store, governance=governance).items()})
+    monkeypatch.setattr(ec, "is_state_root_registry", lambda path: Path(path) == registry)
+    original = ec_handoff._ec
+
+    def child(path, mk, *args, **kwargs):
+        if "--confirmed-handoff" not in args:
+            return original(path, mk, *args, **kwargs)
+        with redirect_stdout(StringIO()) as output:
+            code = registry_cli.main(["--db", str(path), "--governance-db", str(mk), *args])
+        return SimpleNamespace(returncode=code, stdout=output.getvalue())
+
+    monkeypatch.setattr(ec_handoff, "_ec", child)
+
+    def invoke(confirm=None):
+        return ec_handoff.handoff(store, ruling.ruling_identity, placement, registry=registry, governance=governance,
+                                  source_root=LANE_ROOT, confirm=confirm, apply=confirm is not None, now=NOW)
+
+    def preview():
+        return invoke().productive["confirmation"]
+
+    for choice in ("DEFER", "ADOPT"):
+        db.set_disposition(store, run_id, disposition=choice, decided_by="PL", rationale="test", decided_at=NOW)
+        if choice == "DEFER":
+            with pytest.raises(HandoffError):
+                invoke()
+            assert not actions
+    first = preview()
+    state.update(invocation="restarted")
+    with pytest.raises(HandoffError):
+        invoke(first)
+    assert not rows(registry) and "approve" not in actions
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise OSError("failed commit")
+        patch.setattr(RegistryTooling, "add_instance", fail)
+        with pytest.raises(OSError):
+            invoke(preview())
+    assert state["approved"] and not rows(registry) and not handoffs(store) and "sync" not in actions
+    with monkeypatch.context() as patch:
+        add = RegistryTooling.add_instance
+
+        def substitute(tooling, instance):
+            bindings[row.client_id] = None
+            return add(tooling, instance)
+
+        patch.setattr(RegistryTooling, "add_instance", substitute)
+        patch.setattr(db, "record_handoff", lambda *a, **kw: fail())
+        with pytest.raises(OSError):
+            invoke(preview())
+    assert rows(registry) and not handoffs(store) and "sync" not in actions
+    bindings[row.client_id] = machine
+    status = invoke(preview())
+    assert not status.productive["state"]["synced"] and actions.count("sync") == 1
+    assert len(handoffs(store)) == 1 and status.action is HandoffAction.UNCHANGED
+    assert not invoke(preview()).applied and actions.count("sync") == actions.count("approve") == 1
+    state.update(approved=False)
+    with pytest.raises(HandoffError):
+        invoke(first)
+    assert invoke(preview()).applied and actions.count("approve") == 2 and actions.count("sync") == 1
+    assert len(handoffs(store)) == 1
+
+
 def test_a_plan_decides_create_and_writes_nothing(store, snapshot, registry, governance):
     ruling = ruled(store, snapshot)
     before = registry.read_bytes()

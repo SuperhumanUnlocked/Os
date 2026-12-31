@@ -560,6 +560,10 @@ def _intake(composition, inputs, container, upstream, image, configuration, appr
                              approved_roots, trusted, index)
 
 
+class MissingCoverage(ValueError):
+    """A handoff must not fill missing intake evidence."""
+
+
 def _check_assets(composition, inputs, container, upstream, image, configuration, approved_roots, trusted, index):
     settings = _settings(upstream, image, configuration, composition, container)
     serving = _serving_mount(composition, container, inputs)
@@ -611,6 +615,8 @@ def _check_assets(composition, inputs, container, upstream, image, configuration
                 continue
             else:
                 target, info = _installed_target(path, roots, False)
+            if getattr(index, "covered_only", False):
+                raise MissingCoverage(f"{key}/{name} requires separate intake")
             stamp = _identity(info), info.st_size, info.st_mtime_ns
             _stream(target, member, stamp, installed=True)
             after, observed = (_model_target(mount, path, roots, container) if key == serving

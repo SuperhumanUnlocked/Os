@@ -158,6 +158,10 @@ A precondition failure outranks a degradation. `__main__.exit_code_for` also map
 
 ---
 
+## Composed reconciliation
+
+The hook, startup and explicit reconciliation use `_reconcile_approved` for a mixed generation. EC reloads the binding and compares it with the approved target. The handoff pins the proposal across the synchronous hook. Other callers take Device single-flight independently. Generate the entire client from current rows and retained manifests, verify the Device approval and only sync from the recorded predecessor. Missing evidence or a different binding fails closed. The ordinary profiles deploy port remains the path for plain generations.
+
 ## Gotchas
 
 - **`--no-reconcile` on Registry writes:** the write still commits and no hook runs; converge later with `reconcile --all`.

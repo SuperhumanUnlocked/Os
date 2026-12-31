@@ -1218,7 +1218,8 @@ def test_upstream_preview_requires_exact_cache(fault):
         container["env_names"] = ["TRANSFORMERS_CACHE"]
     else:
         container["env"]["HF_HOME"] = "/other"
-    with pytest.raises(CliFlagsShapeError, match="HF_HOME"):
+    reason = "reserved runtime cache environment" if fault in {"redirect", "inherited"} else "HF_HOME"
+    with pytest.raises(CliFlagsShapeError, match=reason):
         validate_cli_flags(json.dumps(flags))
 
 
