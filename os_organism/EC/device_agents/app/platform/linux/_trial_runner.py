@@ -367,7 +367,7 @@ def _guarded(command, locks, limits, owned):
         return _receipt(raw)
 
 
-def _composed(summary, spec, proof, image, serve, values, limits, device):
+def _composed(summary, spec, proof, image, serve, values, limits, device, scratch_bytes):
     container = proof["container"]
     cmd = [*docker._LOCAL_DOCKER, "run", "--pull=never", "--name", spec["qualified"]["container_name"],
            "--detach", "--gpus", "all", "--network", "host", "--ipc=host",
@@ -378,7 +378,7 @@ def _composed(summary, spec, proof, image, serve, values, limits, device):
     env = dict(container.get("env", {}))
     env.update(zip(container.get("env_names", []), values, strict=True))
     namespace = "trial" if hasattr(summary, "session") else "productive"
-    cmd.extend(cache.frame(device, namespace, spec, proof, env, serve))
+    cmd.extend(cache.frame(device, namespace, spec, proof, env, serve, scratch_bytes))
     for key, value in sorted(env.items()):
         cmd.extend(["--env", f"{key}={value}"])
     for _, mount in sorted(container["mounts"].items()):
@@ -407,6 +407,9 @@ def _check_limits(spec, argv, policy, limits):
     for key, cap in _caps(budget, memory["cgroup_slack_gib"]).items():
         if type(limits[key]) is not int or limits[key] != cap:
             raise ValueError("inconsistent Trial cap")
+    # The cap rounds the budget down to whole GiB before adding slack.
+    # Only the remaining bytes can back scratch inside that same cap.
+    return limits["memory_bytes"] - (budget << 20)
 
 
 def _progress_key(owned):
@@ -429,11 +432,11 @@ def protected(material, limits, check, *, trial, slot=None):
     owned = dict(name=spec["qualified"]["container_name"], profile=summary.display_name, trial=trial)
     if proof is None or invocation is None:
         raise ValueError("missing composed Trial evidence")
-    _check_limits(spec, argv, policy, limits)
+    scratch_bytes = _check_limits(spec, argv, policy, limits)
     _, values, serve = invocation
     device = (summary.device if trial is None else
               slot._record(summary.generation)["deployment"]["target"]["device_id"])
-    cmd = _composed(summary, spec, proof, image, serve, values, limits, device)
+    cmd = _composed(summary, spec, proof, image, serve, values, limits, device, scratch_bytes)
     check()
     owned["launched"] = (image, summary.revision)
     if inventory.DEVELOPMENT:

@@ -51,7 +51,8 @@ def _bound_policy(spec):
     flags = shlex.split(" ".join(fixed))
     options = [arg.split("=", 1)[0].replace("_", "-") for arg in flags]
     if (type(context) is not int or context != memory["context_tokens"]
-            or "--max-model-len" in options or "--gpu-memory-utilization" in options
+            or {"--max-model-len", "--gpu-memory-utilization", "--kv-cache-memory-bytes",
+                "--num-gpu-blocks-override"}.intersection(options)
             or options.count("--max-num-seqs") != 1
             or f"--max-num-seqs {memory['max_sequences']}" not in fixed):
         raise ValueError("unbound Trial resource policy")

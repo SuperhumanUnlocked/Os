@@ -645,11 +645,13 @@ def test_composed_writer_admission(tmp_path, monkeypatch, mode):
     from types import SimpleNamespace
 
     from os_organism.EC.device_agents.app.core import profile_inventory as inv
+    from os_organism.EC.device_agents.app.core._trial_memory import _plan
     from os_organism.EC.device_agents.app.platform.linux import _trial_runner
     from os_organism.EC.device_agents.tests.test_build import _trial_memory
     from os_organism.EC.registry.generator.vllm import build_spec
     from os_organism.EC.registry.launch_schema import (
         CliFlagsShapeError,
+        composed_memory_plan,
         validate_cli_flags,
     )
 
@@ -659,32 +661,77 @@ def test_composed_writer_admission(tmp_path, monkeypatch, mode):
     monkeypatch.setattr(agent_resolver.linux, "_trial_invocation", lambda *a, **kw: (None, None))
     source = tmp_path / "model"
     source.mkdir()
-    image = "repo@sha256:" + "a"*64
+    image = "repo:26.12@sha256:" + "a"*64
     digest = "sha256:" + "b"*64
-    container = dict(mounts={"data": "/weights:/model:ro"})
-    composition = dict(version=1, invocation=dict(mode=mode, serve_locator="/model", revision_flag="omit"),
-                       assets=[dict(kind="model_view", mount_key="data", manifest_sha256=digest)],
-                       resource_policy=dict(version=1, memory=_trial_memory(40960)))
+    upstream = mode == "explicit_serve"
+    kind = "cache" if upstream else "model_view"
+    policy = dict(version=1, memory=_trial_memory(262144))
+    composition = dict(version=1, invocation=dict(mode=mode, serve_locator=None if upstream else "/model",
+                                                  revision_flag="include" if upstream else "omit"),
+                       assets=[dict(kind=kind, mount_key="data", manifest_sha256=digest)], resource_policy=policy)
+    facts = dict(total_mib=120*1024 + 512, available_mib=105*1024, explicit_gmu_millis=800)
+    limits = _plan(policy, **facts)
+    assert limits == composed_memory_plan(policy, **facts) and limits["explicit_reserve_warning"]
+    for evaluate in (_plan, composed_memory_plan):
+        with pytest.raises(ValueError, match="insufficient available"):
+            evaluate(policy, **dict(facts, available_mib=105*1024-1))
+    argv = ["0.80", "262144", "fp8"]
+    mtp = dict(method="mtp", num_speculative_tokens=3)
 
-    def launch(key, value):
+    def launch(key="speculative_config", value=mtp, *, trial=False, extra_flag=None, **env):
+        if upstream:
+            env["HF_HOME"] = "/model"
+        container = dict(mounts={"data": "/weights:/model:ro"}, env=env)
         raw = json.dumps(value)
-        flags = json.dumps(dict(composition=composition, container=container, runtime={"max_num_seqs": 1, key: raw}))
+        runtime = dict(max_num_seqs=1, load_format="safetensors", safetensors_load_strategy="lazy",
+                       speculative_config=json.dumps(mtp))
+        runtime[key] = raw
+        flags = json.dumps(dict(composition=composition, container=container, runtime=runtime))
         validate_cli_flags(flags)
-        row = _row(container_image=image, cli_flags=flags)
+        row = _row(container_image=image, cli_flags=flags, runtime_version="26.12", model_id="fixture/Qwen-27B",
+                   context_ui_max=262144, context_max_technical=262144)
         spec = _validate_spec(build_spec(row), row.runtime_profile_id)
         proof = dict(container=container, upstream=(row.model_id, row.model_revision),
-                     bindings=[["data", "model_view", digest, str(source), True, [str(source)], 1]])
-        _, values, serve = agent_resolver._trial_composition(spec, proof, image, ["0.85", "40960", "fp8"])
+                     bindings=[["data", kind, digest, str(source), True, [str(source)], 1]])
+        if extra_flag:
+            spec["qualified"]["fixed_flags"].append(extra_flag)
+        _, values, serve = agent_resolver._trial_composition(spec, proof, image, argv)
         assert serve[serve.index("--" + key.replace("_", "-")) + 1] == raw
         owner = SimpleNamespace(display_name=row.runtime_profile_id, revision=spec["metadata"]["profile_revision"])
-        cmd = _trial_runner._composed(owner, spec, proof, image, serve, values,
-                                      dict(memory_bytes=1, memory_swap_bytes=1), "fixture")
-        assert "/weights:/model:ro" in cmd
+        if trial:
+            owner.session, owner.bundle = "session", "bundle"
+        scratch = _trial_runner._check_limits(spec, argv, policy, limits)
+        cmd = _trial_runner._composed(owner, spec, proof, image, serve, values, limits, "fixture", scratch)
+        assert "/weights:/model:ro" in cmd and cmd[cmd.index(image)+1:] == serve
+        assert serve[serve.index("--safetensors-load-strategy")+1] == "lazy"
+        assert serve[-6:] == ["--gpu-memory-utilization", "0.80", "--max-model-len", "262144", "--kv-cache-dtype", "fp8"]
+        assert {v for v in cmd if v.startswith(("HF_", "TRANSFORMERS_"))} == {f"{k}={v}" for k, v in env.items()}
+        assert cmd[cmd.index("--memory")+1] == cmd[cmd.index("--memory-swap")+1] == str(101 << 30)
         if "--mount" in cmd:
             assert "--tmpfs" not in cmd
             return cmd[cmd.index("--mount") + 1]
-        assert "--tmpfs" in cmd
+        # The fractional budget consumes 409 MiB of the nominal five GiB slack.
+        assert cmd[cmd.index("--tmpfs")+1].endswith(f",size={(5*1024 - 409) << 20}")
         return None
+
+    both = dict(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    for trial in (False, True):
+        base = launch(trial=trial)
+        assert base and ("trial-" if trial else "productive-") in base
+        for legacy in (both, *({k: v} for k, v in both.items())):
+            assert launch(trial=trial, **legacy) == base
+        assert launch(trial=trial, **dict(both, TRANSFORMERS_OFFLINE="true")) is None
+        assert launch("compilation_config", dict(backend="example.CustomBackend"), trial=trial, **both) is None
+        with pytest.raises(CliFlagsShapeError):
+            launch(trial=trial, hf_hub_offline="1", **both)
+
+    for key in ("kv_cache_memory_bytes", "num_gpu_blocks_override"):
+        with pytest.raises(CliFlagsShapeError, match="independently owned"):
+            launch(key, 1024)
+        with pytest.raises(ValueError, match="unbound Trial resource policy"):
+            launch(extra_flag="--" + key.replace("_", "-") + " 1024")
+        with pytest.raises(ValueError, match="unbound Trial resource policy"):
+            launch(extra_flag=f"--{key}=1024")
 
     ordinary = launch("compilation_config", dict(level=3))
     assert ordinary and launch("compilation_config", dict(backend="inductor", cudagraph_capture_sizes=[1, 4])) == ordinary

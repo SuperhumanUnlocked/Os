@@ -217,7 +217,7 @@ def _arguments(serve, targets=()):
     return trusted
 
 
-def frame(device, namespace, spec, proof, env, serve):
+def frame(device, namespace, spec, proof, env, serve, scratch_bytes):
     """Called only after D5 approval and pinned-image verification under both locks."""
     mounts = proof["container"]["mounts"]
     installations = (root().parent, *(Path("/opt") / base / "device-agent/cache"
@@ -235,6 +235,8 @@ def frame(device, namespace, spec, proof, env, serve):
         seen.add(key)
         if name in {"TIKTOKEN_RS_CACHE_DIR", "VLLM_PLE_QUANT_DIR", "HF_HOME"} and not _bind_path(value):
             raise ValueError("aliased input directory")
+        if name in {"HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"} and value == "1":
+            continue
         if name == "VLLM_GDN_DECODE_KERNEL" and value == "triton":
             continue
         if name not in {"HF_HOME", "VLLM_PLE_QUANT_DIR", "VLLM_PLE_CPU_OFFLOAD", "TIKTOKEN_RS_CACHE_DIR"}:
@@ -272,7 +274,9 @@ def frame(device, namespace, spec, proof, env, serve):
         _report("invalid-settings")
         raise
     if not trusted:
-        return ["--tmpfs", TARGET + ":rw,exec,nosuid,nodev,mode=1777"]
+        if not _positive(scratch_bytes):
+            raise ValueError("invalid private cache allowance")
+        return ["--tmpfs", f"{TARGET}:rw,exec,nosuid,nodev,mode=1777,size={scratch_bytes}"]
     path = root() / _key(device, namespace, spec["profile"]["image"], overlays)
     try:
         _prepare(path)

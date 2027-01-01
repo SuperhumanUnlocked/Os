@@ -4801,7 +4801,8 @@
    "tests": [
     "os_organism/E3/assessment/tests/test_ec_projection.py",
     "os_organism/EC/device_agents/tests/test_build.py",
-    "os_organism/EC/device_agents/tests/test_development_role.py"
+    "os_organism/EC/device_agents/tests/test_development_role.py",
+    "os_organism/EC/registry/tests/test_generator_vllm.py"
    ]
   },
   "os_organism/EC/device_agents/app/core/_trial_ple.py": {

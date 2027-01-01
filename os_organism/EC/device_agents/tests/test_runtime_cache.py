@@ -27,7 +27,7 @@ def launch(tmp_path, monkeypatch):
     source.mkdir()
 
     def make(*, device="one", namespace="trial", image="a", model="first", overlay=None,
-             dest="/model", extra=(), env=None, directory=False):
+             dest="/model", extra=(), env=None, directory=False, scratch_bytes=1 << 30):
         spec = dict(profile=dict(image="repo@sha256:" + image*64, model=model))
         bindings = [["data", "model_view", "a"*64, str(source), True, [str(source)], 1]]
         mounts = {"data": f"/weights:{dest}:ro"}
@@ -36,7 +36,7 @@ def launch(tmp_path, monkeypatch):
             mounts["code"] = "/patch:/worker.py:ro"
         proof = dict(container=dict(mounts=mounts), bindings=bindings)
         variables = {} if env is None else env
-        frame = cache.frame(device, namespace, spec, proof, variables, [model, *extra])
+        frame = cache.frame(device, namespace, spec, proof, variables, [model, *extra], scratch_bytes)
         assert variables["VLLM_CACHE_ROOT"].startswith(cache.TARGET)
         assert len(set(variables.values())) == len(variables)
         return frame
@@ -56,6 +56,9 @@ def test_cache_writer_boundary(launch, tmp_path, monkeypatch):
     for kwargs in (dict(extra=["--trust-remote-code"]), dict(overlay="c", directory=True),
                    dict(extra=["--worker-cls", "foreign"]), dict(env={"VLLM_PLUGINS": "foreign"})):
         assert launch(**kwargs)[0] == "--tmpfs"
+    for invalid in (None, False, True, 0, -1, 1.5):
+        with pytest.raises(ValueError, match="private cache allowance"):
+            launch(env={"HF_HUB_OFFLINE": "true"}, scratch_bytes=invalid)
     dev = tmp_path / "development"
     (dev / "config").mkdir(parents=True)
     monkeypatch.setattr(inv, "_AGENT", dev)
