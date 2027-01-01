@@ -145,6 +145,7 @@ impl Adapter for Imports<'_> {
             claims: Ok(claims),
             origins: None,
             defined: BTreeSet::new(),
+            started: true,
             run: None,
         }
     }

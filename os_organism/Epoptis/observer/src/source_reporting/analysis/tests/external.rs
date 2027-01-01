@@ -184,6 +184,7 @@ impl Adapter for Scripts {
             claims: Ok(batch.targets.keys().map(answer).collect()),
             origins: None,
             defined: BTreeSet::new(),
+            started: true,
             run: None,
         }
     }
@@ -321,6 +322,106 @@ fn an_answer_that_is_not_to_the_job_is_no_answer() {
     let result = staged.ask(&request);
     assert_eq!(codes(&result), [GapCode::AdapterMissing]);
     assert_eq!(result.metrics.adapter_starts, 0);
+}
+
+/// The sequence of AP-3 §7.1 *identity at reuse, integrity at launch* for the
+/// executable `file`, which another request changed the bytes of: facts on
+/// file are answered without it, a changed source gets a gap each time and no
+/// start, and its facts once the file is whole again. `change` commits another
+/// text of `path`.
+pub(super) fn checked_at_launch(
+    file: &Path,
+    path: &str,
+    ask: impl Fn() -> AnalysisResult,
+    change: impl Fn(),
+) {
+    let starts = |result: &AnalysisResult| result.metrics.adapter_starts;
+    let whole = |result: &AnalysisResult, expected: u64| {
+        assert_eq!(result.status, Status::Complete, "{:?}", result.gaps);
+        assert_eq!(starts(result), expected);
+    };
+    whole(&ask(), 1);
+    let bytes = std::fs::read(file).unwrap();
+    std::fs::write(file, [&bytes[..], b"\n"].concat()).unwrap();
+    whole(&ask(), 0);
+    change();
+    for _ in 0..2 {
+        let result = ask();
+        assert_eq!(codes(&result), [GapCode::AdapterFailed]);
+        let name = file.file_name().unwrap().to_string_lossy();
+        let expected = format!("it was not started: {name} is not the file of its receipt");
+        assert_eq!(result.gaps[0].detail, expected);
+        assert_eq!((starts(&result), result.metrics.adapters.len()), (0, 0));
+        assert_eq!(block(&result, path).depth, None);
+    }
+    std::fs::write(file, bytes).unwrap();
+    whole(&ask(), 1);
+    assert!(block(&ask(), path).depth.is_some());
+    whole(&ask(), 0);
+}
+
+/// The executable `file` changes while the adapter runs for the changed source
+/// `path`: the answer is discarded, nothing of it is stored, and it is asked
+/// for again. `calm` ends the changing.
+pub(super) fn changed_while_it_ran(
+    lab: &Lab,
+    file: &Path,
+    path: &str,
+    ask: impl Fn() -> AnalysisResult,
+    calm: impl Fn(),
+) {
+    let bytes = std::fs::read(file).unwrap();
+    let name = file.file_name().unwrap().to_string_lossy();
+    let changed = format!("{name} is not the file of its receipt");
+    let without_facts = |why: &str, starts: u64| {
+        let result = ask();
+        assert_eq!(codes(&result), [GapCode::AdapterFailed]);
+        assert_eq!(result.gaps[0].detail, format!("{why}: {changed}"));
+        assert_eq!(result.metrics.adapter_starts, starts);
+        let stored = lab.current("lane_1").payload.blocks;
+        let stored = stored.iter().find(|known| known.block.path == path);
+        for block in [block(&result, path), &stored.unwrap().block] {
+            assert_eq!(block.depth, None);
+            let facts = &block.facts;
+            assert!(facts.edges.is_empty() && facts.evidence.is_empty() && facts.gaps.is_empty());
+        }
+    };
+    without_facts("the adapter changed while it ran", 1);
+    calm();
+    without_facts("it was not started", 0);
+    std::fs::write(file, bytes).unwrap();
+    let result = ask();
+    assert_eq!(result.status, Status::Complete, "{:?}", result.gaps);
+    assert_eq!(result.metrics.adapter_starts, 1);
+    assert!(block(&result, path).depth.is_some());
+}
+
+/// The analyzer a package names counts like its host: see
+/// [`checked_at_launch`] and [`changed_while_it_ran`].
+#[test]
+fn the_tool_is_checked_around_a_start_and_not_for_a_reuse() {
+    let staged = Staged::new();
+    let tool = staged.lab.rig.main.join(r".venv\Scripts\ty.exe");
+    let request = || {
+        let mut request = staged.head();
+        let scope = json!({"scope": {"kind": "paths", "paths": ["app/"]}, "delivery": "FULL"});
+        merge(&mut request, scope);
+        request
+    };
+    let change = |text: &str| staged.lab.rig.commit(&[(PROVIDER, text)]);
+    checked_at_launch(
+        &tool,
+        PROVIDER,
+        || staged.ask(&request()),
+        || {
+            change("VALUE = 2\n");
+        },
+    );
+    // Its answer has a link, which goes with the rest.
+    change("import consumer\n");
+    staged.set(&format!("twist\nopen({tool:?}, 'ab').write(b'x')"));
+    let ask = || staged.ask(&request());
+    changed_while_it_ran(&staged.lab, &tool, PROVIDER, ask, || staged.set(""));
 }
 
 /// Work package C3d with the real adapter: a source it finds changed is

@@ -83,9 +83,9 @@ $stdout.Write($answer, 0, $answer.Length)
 "#;
 
 /// Give the tree at `root` that package and the product's pin of its host,
-/// which names `mirror` in the place of the network.
+/// which names `mirror` in the place of the network. `hook` runs first.
 #[allow(dead_code, reason = "not every user of this file has a pinned host")]
-pub fn furnish_scripts(root: &Path, mirror: &Path) {
+pub fn furnish_scripts(root: &Path, mirror: &Path, hook: &str) {
     let package = root.join(SCRIPTS);
     std::fs::create_dir_all(&package).unwrap();
     std::fs::write(
@@ -95,7 +95,7 @@ pub fn furnish_scripts(root: &Path, mirror: &Path) {
  "protocol_version": 4, "host": {"kind": "PINNED", "id": "powershell"}}"#,
     )
     .unwrap();
-    std::fs::write(package.join("adapter.ps1"), SCRIPT).unwrap();
+    std::fs::write(package.join("adapter.ps1"), format!("{hook}\n{SCRIPT}")).unwrap();
     let pin = std::fs::read_to_string(own_root().join(HOST_PIN)).unwrap();
     let url = pin.split('"').find(|part| part.ends_with(".zip")).unwrap();
     let offline = format!("file:///{}", mirror.display()).replace('\\', "/");

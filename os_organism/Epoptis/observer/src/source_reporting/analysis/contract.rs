@@ -696,7 +696,7 @@ pub struct AdapterRun {
     pub input_bytes: u64,
     pub output_bytes: u64,
     pub peak_memory_bytes: u64,
-    /// Writing its job.
+    /// Writing its job and checking its files.
     pub prepare_ms: u64,
     pub processes: u32,
     pub read_ms: u64,

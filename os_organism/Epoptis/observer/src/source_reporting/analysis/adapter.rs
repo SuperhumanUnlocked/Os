@@ -74,6 +74,7 @@ const MAX_FILE: u64 = 64 << 20;
 /// A pinned host's own copy inside the package's directory, and its program.
 const HOST_DIR: &str = "host";
 const PINNED_PROGRAM: &str = "pwsh.exe";
+const FOREIGN_HOST: &str = "its host is not the package's own copy";
 /// Where Windows keeps packaged programs and the aliases that start them. A
 /// Job neither starts nor contains one.
 const PACKAGED_DIR: &str = "WindowsApps";
@@ -262,7 +263,7 @@ pub(super) struct Bound {
     pub refused: BTreeMap<Label, String>,
 }
 
-/// One adapter whose files, host and receipt agreed.
+/// One adapter whose files and receipt agreed.
 pub(super) struct External {
     package: Package,
     language: Label,
@@ -273,15 +274,16 @@ pub(super) struct External {
     verified: Verified,
 }
 
-/// What a receipt that holds says.
+/// What a receipt that holds says. Of host and tool it is only their
+/// identity: what their files hold is [`External::intact`].
 struct Verified {
     /// Of the receipt file.
     receipt: Digest,
     /// What decides its answers, without a path of this machine.
     identity: Digest,
-    /// The program that runs the adapter, and its version.
+    /// The program that runs the adapter.
     program: PathBuf,
-    host_version: String,
+    host: Hosted,
     tool: Option<Analyzing>,
 }
 
@@ -360,7 +362,8 @@ pub(super) fn read(path: &Path) -> Option<Vec<u8>> {
 }
 
 /// The package at `dir`, once its receipt was written for the installation at
-/// `root` and every file the receipt names still has its digest.
+/// `root` and every file of the package still has its digest. No file of its
+/// host or tool is read: facts on file need their identity, not them.
 fn verified(dir: &Path, root: &Path, release: Option<&Oid>) -> Result<(Package, Verified), String> {
     let (Some(package), Some(receipt)) =
         (read(&dir.join(PACKAGE_FILE)), read(&dir.join(RECEIPT_FILE)))
@@ -433,13 +436,12 @@ fn verified(dir: &Path, root: &Path, release: Option<&Oid>) -> Result<(Package, 
     };
     let tool = match declared.zip(bundled) {
         Some((declared, bundled)) => {
+            if !contained(&declared.path) {
+                return Err(outside(&declared.id));
+            }
             let environment = root.join(launcher::VENV_DIR);
             let path = environment.join(declared.path.replace('/', "\\"));
-            let expected = format!("{}\\{}", physical(&environment), declared.path);
-            if !contained(&declared.path) || physical(&path) != normalize(&expected) {
-                return Err(format!("its {} lies outside the environment", declared.id));
-            }
-            parts.push(unchanged(&path, &bundled.sha256)?);
+            parts.push(part(&path, &bundled.sha256));
             parts.push(format!("{} {}", declared.id, bundled.version));
             Some(Analyzing {
                 path,
@@ -454,23 +456,32 @@ fn verified(dir: &Path, root: &Path, release: Option<&Oid>) -> Result<(Package, 
         receipt: bound,
         identity: digest_of(&parts),
         program,
-        host_version: hosted.version,
+        host: hosted,
         tool,
     };
     Ok((package, verified))
 }
 
-/// The name and digest of the file at `path`, which is still the `known` one.
-fn unchanged(path: &Path, known: &Digest) -> Result<String, String> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    if read(path).and_then(|bytes| sha256(&bytes)).as_ref() != Some(known) {
-        return Err(format!("{name} is not the file of its receipt"));
-    }
-    Ok(format!("{name} {}", known.as_str()))
+fn outside(tool: &str) -> String {
+    format!("its {tool} lies outside the environment")
 }
 
-/// The launcher of the environment at `root`, once the receipt names it and
-/// all its files are unchanged.
+/// What an identity has of the file at `path`: its name and digest.
+fn part(path: &Path, known: &Digest) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name} {}", known.as_str())
+}
+
+/// The [`part`] of the file at `path`, which is still the `known` one.
+fn unchanged(path: &Path, known: &Digest) -> Result<String, String> {
+    if read(path).and_then(|bytes| sha256(&bytes)).as_ref() != Some(known) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!("{name} is not the file of its receipt"));
+    }
+    Ok(part(path, known))
+}
+
+/// The launcher of the environment at `root`, once the receipt names it.
 fn root_interpreter(
     root: &Path,
     hosted: &Hosted,
@@ -479,9 +490,8 @@ fn root_interpreter(
     let mut runs = Vec::new();
     for Object(file) in &hosted.files {
         let path = Path::new(&file.path);
-        let part = unchanged(path, &file.sha256)?;
         if path.file_name() != Some(ENVIRONMENT_FILE.as_ref()) {
-            parts.push(part);
+            parts.push(part(path, &file.sha256));
         }
         runs.push(physical(path));
     }
@@ -496,9 +506,8 @@ fn root_interpreter(
     Ok(launcher)
 }
 
-/// The program of the pinned host in the package at `dir`, once its folder
-/// holds exactly the files of the receipt. The host loads what lies beside it
-/// by name, so an unlisted file counts like a changed one.
+/// The program of the pinned host in the package at `dir`, once the receipt
+/// names the package's own copy and its program.
 fn pinned(dir: &Path, hosted: &Hosted, parts: &mut Vec<String>) -> Result<PathBuf, String> {
     let root = Path::new(hosted.root.as_deref().unwrap_or_default());
     let packaged = |path: &str| {
@@ -508,16 +517,33 @@ fn pinned(dir: &Path, hosted: &Hosted, parts: &mut Vec<String>) -> Result<PathBu
     if packaged(&root.to_string_lossy()) || packaged(&physical(root)) {
         return Err(format!("its host is a packaged one, below {PACKAGED_DIR}"));
     }
-    let own = dir.join(HOST_DIR);
-    let expected = normalize(&format!("{}\\{HOST_DIR}", physical(dir)));
-    if physical(&own) != expected || physical(root) != expected {
-        return Err("its host is not the package's own copy".into());
+    // Whether or not it is there: a missing one is refused when it is started.
+    let named = (root.file_name()).is_some_and(|name| name.eq_ignore_ascii_case(HOST_DIR));
+    if !named || root.parent().map(physical) != Some(physical(dir)) {
+        return Err(FOREIGN_HOST.into());
     }
-    let mut found = files_below(&own)?;
     for Object(file) in &hosted.files {
         if !contained(&file.path) {
             return Err("its receipt names a file outside the host folder".into());
         }
+        parts.push(format!("{HOST_DIR}/{} {}", file.path, file.sha256.as_str()));
+    }
+    if !(hosted.files.iter()).any(|Object(file)| file.path == PINNED_PROGRAM) {
+        return Err(format!("its receipt does not name {PINNED_PROGRAM}"));
+    }
+    Ok(dir.join(HOST_DIR).join(PINNED_PROGRAM))
+}
+
+/// Check that the pinned host in the package at `dir` has exactly the `files`
+/// of the receipt. It loads what lies beside it by name, so an unlisted file
+/// counts like a changed one.
+fn whole(dir: &Path, files: &[Object<Sealed>]) -> Result<(), String> {
+    let own = dir.join(HOST_DIR);
+    if physical(&own) != normalize(&format!("{}\\{HOST_DIR}", physical(dir))) {
+        return Err(FOREIGN_HOST.into());
+    }
+    let mut found = files_below(&own)?;
+    for Object(file) in files {
         unchanged(&own.join(file.path.replace('/', "\\")), &file.sha256)?;
         if !found.remove(&file.path) {
             return Err(format!(
@@ -525,18 +551,13 @@ fn pinned(dir: &Path, hosted: &Hosted, parts: &mut Vec<String>) -> Result<PathBu
                 file.path
             ));
         }
-        parts.push(format!("{HOST_DIR}/{} {}", file.path, file.sha256.as_str()));
     }
-    if let Some(extra) = found.first() {
-        return Err(format!(
+    match found.first() {
+        Some(extra) => Err(format!(
             "{extra} lies in the host folder and is not in its receipt"
-        ));
+        )),
+        None => Ok(()),
     }
-    let program = own.join(PINNED_PROGRAM);
-    if !(hosted.files.iter()).any(|Object(file)| file.path == PINNED_PROGRAM) {
-        return Err(format!("its receipt does not name {PINNED_PROGRAM}"));
-    }
-    Ok(program)
 }
 
 /// Every file below `root`, relative to it and with `/`. A link, which an App
@@ -629,7 +650,7 @@ struct Listed<'a> {
     files: Vec<&'a str>,
 }
 
-/// The program this run is started with, already verified.
+/// The program this run is started with.
 #[derive(Serialize)]
 struct Running<'a> {
     kind: HostKind,
@@ -637,7 +658,7 @@ struct Running<'a> {
     version: &'a str,
 }
 
-/// The analyzer this run may start, already verified.
+/// The analyzer this run may start, verified before the run.
 #[derive(Serialize)]
 struct Tooling<'a> {
     id: &'a str,
@@ -751,11 +772,7 @@ impl Adapter for External {
     }
 
     fn observe(&self, batch: &Batch) -> Observation {
-        let mut run = AdapterRun {
-            id: self.package.id.clone(),
-            version: self.package.version.clone(),
-            ..AdapterRun::default()
-        };
+        let mut run = None;
         let (claims, origins, defined) = match self.run(batch, &mut run) {
             Ok(Claims {
                 facts,
@@ -768,7 +785,8 @@ impl Adapter for External {
             claims,
             origins,
             defined,
-            run: Some(run),
+            started: run.is_some(),
+            run,
         }
     }
 }
@@ -813,14 +831,51 @@ impl External {
         (line, environment)
     }
 
-    fn run(&self, batch: &Batch, measured: &mut AdapterRun) -> Result<Claims, String> {
+    /// Check that what runs now is what its receipt has: the package once
+    /// more, and every file of its host and its tool.
+    fn intact(&self) -> Result<(), String> {
+        let (_, now) = verified(&self.dir, &self.root, self.release.as_ref())?;
+        if now.receipt != self.verified.receipt {
+            return Err("its receipt is another one".into());
+        }
+        let hosted = &self.verified.host;
+        match hosted.kind {
+            HostKind::RootInterpreter => {
+                for Object(file) in &hosted.files {
+                    unchanged(Path::new(&file.path), &file.sha256)?;
+                }
+            }
+            HostKind::Pinned => whole(&self.dir, &hosted.files)?,
+        }
+        if let Some((Object(declared), tool)) =
+            (self.package.tool.as_ref()).zip(self.verified.tool.as_ref())
+        {
+            let environment = physical(&self.root.join(launcher::VENV_DIR));
+            let expected = normalize(&format!("{environment}\\{}", declared.path));
+            if physical(&tool.path) != expected {
+                return Err(outside(&declared.id));
+            }
+            unchanged(&tool.path, &tool.sha256)?;
+        }
+        Ok(())
+    }
+
+    /// `started` gets what the run took, once there is one.
+    fn run(&self, batch: &Batch, started: &mut Option<AdapterRun>) -> Result<Claims, String> {
         let preparing = Instant::now();
         let scratch = Scratch::new(&self.scratch).map_err(|_| "no private scratch directory")?;
         let (job, bytes) = self
             .prepare(&scratch.dir, batch)
             .map_err(|_| "its job was not written")?;
-        measured.input_bytes = bytes;
-        measured.prepare_ms = millis(preparing);
+        self.intact()
+            .map_err(|why| format!("it was not started: {why}"))?;
+        let measured = started.insert(AdapterRun {
+            id: self.package.id.clone(),
+            input_bytes: bytes,
+            prepare_ms: millis(preparing),
+            version: self.package.version.clone(),
+            ..AdapterRun::default()
+        });
 
         let (line, environment) = self.start(&scratch.dir, &job);
         let watch = batch.watch;
@@ -867,10 +922,8 @@ impl External {
         let reading = Instant::now();
         let claims = self.claims(batch, &done.stdout, measured)?;
         // The files that answered are still the approved ones.
-        match verified(&self.dir, &self.root, self.release.as_ref()) {
-            Ok((_, now)) if now.receipt == self.verified.receipt => {}
-            _ => return Err("the adapter changed while it ran".into()),
-        }
+        self.intact()
+            .map_err(|why| format!("the adapter changed while it ran: {why}"))?;
         measured.result_ms = millis(reading);
         Ok(claims)
     }
@@ -891,7 +944,7 @@ impl External {
             return Err("its answer is not to this job".into());
         }
         let (Object(host), Object(ran)) = (&self.package.host, answer.host);
-        if (&ran.id, &ran.version) != (&host.id, &self.verified.host_version) {
+        if (&ran.id, &ran.version) != (&host.id, &self.verified.host.version) {
             return Err(format!("it ran on {} {}", ran.id, ran.version));
         }
         let used = answer.tool.map(|Object(used)| (used.id, used.version));
@@ -1002,7 +1055,7 @@ impl External {
             host: Running {
                 kind: host.kind,
                 id: &host.id,
-                version: &self.verified.host_version,
+                version: &self.verified.host.version,
             },
             tool: tool.map(|(Object(tool), bound)| Tooling {
                 id: &tool.id,

@@ -205,7 +205,9 @@ struct Observation {
     origins: Option<Origins>,
     /// Keys of nodes in files that were not asked about.
     defined: BTreeSet<String>,
-    /// What it took, for an external one.
+    /// False when its launch was refused.
+    started: bool,
+    /// What it took, for an external one that was started.
     run: Option<AdapterRun>,
 }
 
@@ -618,8 +620,8 @@ impl Operator<'_> {
                 let reading = Instant::now();
                 let batch = self.batch(view, &binding, depth, &open)?;
                 result.metrics.batch_ms += millis(reading);
-                result.metrics.adapter_starts += 1;
                 let seen = adapter.observe(&batch);
+                result.metrics.adapter_starts += u64::from(seen.started);
                 result.metrics.adapters.extend(seen.run);
                 self.watch.alive()?;
                 let failed = |why: String, context: &str| {

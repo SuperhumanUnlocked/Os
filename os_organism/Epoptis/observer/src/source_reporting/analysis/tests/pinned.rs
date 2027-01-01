@@ -30,7 +30,12 @@ impl Hosted {
         };
         std::fs::create_dir(base.join("mirror")).unwrap();
         lane::furnish(&hosted.lab.rig.main, "");
-        lane::furnish_scripts(&hosted.lab.rig.main, &hosted.mirror);
+        // Once there is such a file, a run changes its own host.
+        let hook = format!(
+            "if ([System.IO.File]::Exists('{}')) {{ [System.IO.File]::AppendAllText(\"$PSHOME\\LICENSE.txt\", 'x') }}",
+            base.join("trap").display()
+        );
+        lane::furnish_scripts(&hosted.lab.rig.main, &hosted.mirror, &hook);
         std::fs::write(
             hosted.lab.rig.main.join(r".git\info\exclude"),
             ".venv/\nos_organism/\n",
@@ -67,7 +72,7 @@ impl Hosted {
 /// The pinned host starts inside its Job, not put there afterwards, and with
 /// the Guard's environment alone it writes nothing into the user's profile
 /// and nothing beside itself. Any other file in its folder, a packaged host
-/// and an older package are refused before a start.
+/// and an older package are refused before a start; facts on file need no host.
 #[test]
 fn a_pinned_host_runs_contained_and_only_as_its_receipt_has_it() {
     let hosted = Hosted::new();
@@ -116,13 +121,14 @@ fn a_pinned_host_runs_contained_and_only_as_its_receipt_has_it() {
     };
     answered();
 
-    let refused = |expected: &str| {
+    let refused_as = |code: GapCode, expected: &str| {
         let result = ask();
-        assert_eq!(codes(&result), [GapCode::AdapterMissing], "{expected}");
+        assert_eq!(codes(&result), [code], "{expected}");
         let detail = &result.gaps[0].detail;
         assert!(detail.contains(expected), "{expected}: {detail}");
         assert_eq!(result.metrics.adapter_starts, 0, "{expected}");
     };
+    let refused = |expected: &str| refused_as(GapCode::AdapterFailed, expected);
     let package = hosted.adapters().join("powershell");
     let host = package.join("host");
     let extra = host.join(r"Modules\extra.psm1");
@@ -142,8 +148,6 @@ fn a_pinned_host_runs_contained_and_only_as_its_receipt_has_it() {
 
     let own = host.join("LICENSE.txt");
     let text = std::fs::read(&own).unwrap();
-    std::fs::write(&own, [&text[..], b"\n"].concat()).unwrap();
-    refused("LICENSE.txt is not the file of its receipt");
     std::fs::remove_file(&own).unwrap();
     refused("LICENSE.txt is not the file of its receipt");
     std::fs::write(&own, text).unwrap();
@@ -174,10 +178,34 @@ fn a_pinned_host_runs_contained_and_only_as_its_receipt_has_it() {
             }
         }
         std::fs::write(&file, document.to_string()).unwrap();
-        refused(expected);
+        refused_as(GapCode::AdapterMissing, expected);
     }
     std::fs::write(&file, receipt).unwrap();
-    answered();
+
+    let published = || {
+        let scope = json!({"kind": "paths", "paths": [SCRIPT]});
+        let request = analyze(
+            commit(&hosted.lab.head()),
+            json!({"depth": "L1", "delivery": "FULL", "scope": scope}),
+        );
+        let context = hosted.lab.context("lane_1", &NEVER);
+        run(&context, request.to_string().as_bytes()).unwrap()
+    };
+    external::checked_at_launch(&own, SCRIPT, published, || {
+        hosted.lab.rig.commit(&[(SCRIPT, "exit 1\n")]);
+    });
+    hosted.lab.rig.commit(&[(SCRIPT, "exit 2\n")]);
+    let trap = base.join("trap");
+    std::fs::write(&trap, "").unwrap();
+    external::changed_while_it_ran(&hosted.lab, &own, SCRIPT, published, || {
+        std::fs::remove_file(&trap).unwrap();
+    });
+    std::fs::rename(&host, package.join("aside")).unwrap();
+    let result = published();
+    assert_eq!(
+        (result.status, result.metrics.adapter_starts),
+        (Status::Complete, 0)
+    );
 }
 
 /// What is not the pinned ZIP is neither used nor kept. A machine without it
