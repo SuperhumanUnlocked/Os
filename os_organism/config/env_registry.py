@@ -87,4 +87,6 @@ DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     ("os_organism/Epoptis/dependency_reporting/probes.py", "ProgramFiles"): EnvReason.HOST_INTEGRATION,
     ("os_organism/Epoptis/dependency_reporting/probes.py", "ProgramFiles(x86)"): EnvReason.HOST_INTEGRATION,
     ("os_organism/Epoptis/dependency_reporting/probes.py", "SystemRoot"): EnvReason.HOST_INTEGRATION,
+    # The adapter starts `ty server` with only the host variables it names here.
+    ("os_organism/Epoptis/language_adapters/python/adapter.py", "*"): EnvReason.PROCESS_BOUNDARY,
 }
