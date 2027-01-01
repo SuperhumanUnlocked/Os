@@ -82,7 +82,7 @@ Version drift is NOT an exit condition: the launcher starts, the reporter record
 
 ## State
 
-**Manifest:** `dependency_manifest.yaml` — 24 `dependencies` rows and 3 `watchlist` entries. Rows identify observation subjects and store facts only where no machine-readable authoritative source exists; declared values are resolved live through anchors. The file header documents every field, vocabulary and rule.
+**Manifest:** `dependency_manifest.yaml` — 25 `dependencies` rows and 3 `watchlist` entries. Rows identify observation subjects and store facts only where no machine-readable authoritative source exists; declared values are resolved live through anchors. The file header documents every field, vocabulary and rule.
 
 **Output:** both files are replaced atomically per run (`<name>.<pid>.tmp`, then `os.replace`; a failed write leaves the `.tmp`, because nothing is ever deleted). `reports/` is gitignored (`reports/test_justification/` belongs to `Epoptis/test_justification`, not to this reporter).
 
@@ -314,7 +314,7 @@ A second view of the same observation code (`probes.probe`, `constraints.resolve
 
 ## Dependencies
 
-**Requires:** uv (`uv tree --frozen --format json`, `uv export --locked`) · winget · PyPI · GitHub Releases API (tunnel-client, cloudflared, caddy) · Node.js and its bundled npm at `%PROGRAMFILES%\nodejs` (rows node, npm, git-mcp-server) · for `--inventory`: `pwsh` (Rust Verify), `git` (checkout revision), uv (world projection) · for captures: the bound DevInfra export (via `tools/lane-exec.ps1`) and the Assessment interpreter (Oracle, judge) · crates.io and `static.rust-lang.org` (Rust rows) · `packaging` and `PyYAML` in the lane's root `.venv`.
+**Requires:** uv (`uv tree --frozen --format json`, `uv export --locked`) · winget · PyPI · GitHub Releases API (tunnel-client, cloudflared, caddy, powershell-adapter-host) · Node.js and its bundled npm at `%PROGRAMFILES%\nodejs` (rows node, npm, git-mcp-server) · for `--inventory`: `pwsh` (Rust Verify), `git` (checkout revision), uv (world projection) · for captures: the bound DevInfra export (via `tools/lane-exec.ps1`) and the Assessment interpreter (Oracle, judge) · crates.io and `static.rust-lang.org` (Rust rows) · `packaging` and `PyYAML` in the lane's root `.venv`.
 
 ## Used By
 
@@ -375,6 +375,7 @@ Adding or changing a row, anchor or vocabulary. Read the header of `dependency_m
 
 - **The tunnel drop is machine-local custody.** `tunnel-client` resolves through `%OS_ORGANISM_TOOLS_ROOT%/OpenAITunnelclient`, outside every repository and release; nothing restores it. Without `--tools-root` the row is `source-unavailable` by design. No declared constraint (an in-repo anchor would say nothing about the drop); its digest provenance is the vendor's `SHA256SUMS.txt`, reported `unanchored`. Only hashing the executable shows whether it is
   still the witnessed one. The `cloudflared.exe` inside that archive is not the `cloudflared` row.
+- **`powershell-adapter-host` is not `powershell-7`.** It is the distribution `../language_adapters/powershell-host.json` pins for the PowerShell language adapter, read from the receipt of the release's own copy; nothing is started. In a lane, whose copy lies in the machine-local root, the row is `source-unavailable` by design; its constraint still names the pinned version.
 - **`cloudflared` is a host install** (vendor MSI under `%PROGRAMFILES_X86%/cloudflared`, Windows service `Cloudflared`; `manual-vendor-drop`). `vendor_attested_digests` covers the installed executable; `expected_sha` names the MSI. The tunnel token and configuration are never read.
 - **Bootstrap limit / self-observation.** The reporter's own runtime lives in the observed `uv-world-root`; a defect there is a crash, not a row, and a failed start is a failed observation, never proof of conformity.
 - **`uv tree --preview-features json-output` is experimental.** A schema change degrades the environment check to `unknown`/`parse-failed`, never to an empty expected set; a uv upgrade is the trigger.

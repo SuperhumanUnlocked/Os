@@ -45,6 +45,7 @@ from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - aut
     EXIT_REFUSED,
     FIXTURE_EXE,
     FIXTURE_ZIP,
+    HOST_PIN,
     OBSERVER_FILES,
     OBSERVER_LANE_COMMAND,
     PRODUCTION_TARGET_CASES,
@@ -59,8 +60,10 @@ from os_organism.E3.devtools.tests.release_fixtures import (  # noqa: F401 - aut
     expected_assessment_venv_paths,
     expected_tree_listing,
     expected_venv_listing,
+    host_pin,
     isolated_instance_roots,
     materialize,
+    mirror_zip,
     observer_stand_in,
     operator_sid,
     production_target_root,
@@ -110,7 +113,7 @@ def released(tmp_path_factory) -> Materialized:
     # Both worlds install a cached wheel (pyyaml, like the Assessment world), and
     # the caller asks uv to hardlink: the copy-mode proof then has cache-sourced
     # files to inspect in each venv (`TestDigestsRecompute`).
-    repo = build_repo(base, dependencies=("pyyaml",))
+    repo = build_repo(base, dependencies=("pyyaml",), extra={HOST_PIN: host_pin(base)})
     prod, temp = base / "prod", base / "temp"
     result = materialize(repo, temp, "-Tag", TAG, "-ProdRoot", str(prod), UV_LINK_MODE="hardlink")
     assert result.returncode == EXIT_OK, result.stdout + result.stderr
@@ -258,6 +261,14 @@ class TestHappyPath:
         assert "[6] discarding the cached" in result.stdout
         assert "(downloaded file:///" in result.stdout
         assert cached.read_bytes() == FIXTURE_ZIP
+
+    # -- step 6a: hosts of the language adapters ---------------------------------
+
+    def test_a_pinned_host_is_cached_before_the_observer_build_reads_it(self, released):
+        out, cache = released.result.stdout, released.prod / "tools" / "cache"
+        assert (cache / mirror_zip(released.repo.parent).name).read_bytes() == FIXTURE_ZIP
+        assert out.index("[6a] fixture-host 1.0.0 (downloaded file:///") < out.index("[6b] ")
+        assert f"hosts from '{cache}'" in out
 
     # -- step 6b: interpreter --------------------------------------------------
 
@@ -695,6 +706,19 @@ class TestAbortCleansUp:
         assert not (prod / "releases" / TAG).exists()
         # The archive itself verified, so it stays cached for the next attempt.
         assert (prod / "tools" / "cache" / f"caddy-{CADDY_VERSION}.zip").read_bytes() == FIXTURE_ZIP
+
+    @pytest.mark.parametrize("fields,detail", [
+        ({"zip_sha256": "0" * 64}, "zip_sha256 mismatch for file:///"),
+        ({"url": "file:///C:/nowhere/host.zip"}, "does not exist"),
+    ], ids=["another-zip", "no-zip"])
+    def test_a_host_that_cannot_be_supplied_aborts_before_the_observer_build(self, tmp_path, fields, detail):
+        repo = build_repo(tmp_path, extra={HOST_PIN: host_pin(tmp_path, **fields)})
+        prod = tmp_path / "prod"
+        result = materialize(repo, tmp_path / "temp", "-Tag", TAG, "-ProdRoot", str(prod))
+        assert result.returncode == EXIT_FAILED, result.stdout + result.stderr
+        assert "FAILED at step 6a (adapter hosts): " in result.stderr and detail in result.stderr
+        assert not (prod / "releases" / TAG).exists()
+        assert [path.name for path in (prod / "tools" / "cache").iterdir()] == [f"caddy-{CADDY_VERSION}.zip"]
 
     def test_an_interpreter_that_is_not_the_pin_aborts(self, tmp_path):
         """`3.14` lets uv pick any 3.14.x; a release names one exact interpreter."""

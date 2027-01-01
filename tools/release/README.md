@@ -56,7 +56,7 @@ FREEZE replaces.
   release.lock       held while a release tool or the flow runs (never broken automatically)
   release-ops\       receipts, cutover-*/thaw-* records, generation-frozen\, handover\
   os.cmd             forwarder: the operator and MCP client address
-  tools\cache\       verified Caddy archive (caddy-<version>.zip)
+  tools\cache\       verified archives: caddy-<version>.zip, and the ZIP of each pinned adapter host under its own name
   tools\OpenAITunnelclient\   machine-local tunnel drop (no script creates or restores it)
 <StateRoot>\         paths.data_dir of instance\runtime.local.json:
                      generations\<id>\ (a capable release's stores) or the base layout <role>\ ;
@@ -153,8 +153,9 @@ exit 2, before any read or lock and without a prompt
 | 5 | `python -I -m compileall -q <package>` |
 | 5b | the same sync for the Assessment world, `--project <package>\E3\assessment` → `<package>\E3\assessment\.venv`; after step 5 so compileall never walks the nested venv; its files are tree content (step 7), not part of `venv_digest` |
 | 6 | Caddy from `caddy.lock`: cache hit when `zip_sha256` matches (a mismatching cache entry is discarded), else one download, verified, cached; `caddy.exe` verified against `exe_sha256` and placed at `<package>\EC\caddy\runtime\caddy.exe` |
+| 6a | the ZIP of every host the tag pins for a language adapter (`<package>\Epoptis\language_adapters\<host id>-host.json`: `url`, `zip_sha256`), by the rule of step 6, as `tools\cache\<ZIP name of the url>`; nothing for a tag without a pin. Failure: `FAILED at step 6a (adapter hosts): …` |
 | 6b | for both venvs: the uv-managed interpreter exists under `uv python dir` and reports the Python each world's `.python-version` pins |
-| 6c | the Epoptis Observer: the tag's own lane command `<package>\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -ReleaseCommit <commit>`, run from the release directory, builds the crate offline (`--frozen`, `/Brepro`, target dir outside the tree, removed afterwards) and places `<package>\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json` (schema 1: `commit` = the tag commit, `dirty` false, `lane_root` the release directory); both checked. Needs the pinned Rust toolchain and the offline crate cache. Failure: `FAILED at step 6c (observer): …` |
+| 6c | the Epoptis Observer: the tag's own lane command `<package>\Epoptis\dependency_reporting\Invoke-Observer.ps1 build -ReleaseCommit <commit>` (with `-HostCache <ProdRoot>\tools\cache` when step 6a found a pin), run from the release directory, builds the crate offline (`--frozen`, `/Brepro`, target dir outside the tree, removed afterwards) and places `<package>\Epoptis\observer\bin\epoptis-observer.exe` and `epoptis-observer.receipt.json` (schema 1: `commit` = the tag commit, `dirty` false, `lane_root` the release directory); both checked. Before them it stages the language adapters in `<package>\Epoptis\observer\adapters\<id>\`, with their receipts and a pinned host's own copy (PowerShell: 810 files, 269 MB). Fetches nothing. Needs the pinned Rust toolchain and the offline crate cache. Failure: `FAILED at step 6c (observer): …` |
 | 7 | `release.files.sha256` → `tree_digest`; `venv_digest`; `release.json`; full self-check (the verification activate runs) |
 | 8 | seal (*Seal and unseal*) and prove it (a new file and an append must fail); prints the unseal line |
 | 9 | install `<ProdRoot>\os.cmd` when absent (kept otherwise: `[9] forwarder kept`; `-ForceForwarder` replaces it); a `<ProdRoot>\gepetto.cmd` is neither installed nor touched; print the activate command |
@@ -183,7 +184,7 @@ package; today `os_organism`).
 - `tree_digest` = sha256 of `release.files.sha256`: one `<sha256>  <path>` line per file, ordinal order,
   LF, over the whole tree except `.venv/`, `__pycache__/`, `<package>/EC/caddy/runtime/caddy.exe`,
   `release.json` and `release.files.sha256`; recomputable from the release root alone. The Observer
-  binary and receipt are ordinary listed files; inside a release the lane command uses exactly these two,
+  binary and receipt and the language adapters with their hosts are ordinary listed files; inside a release the lane command uses exactly that binary and receipt,
   checks the receipt names `release.json`'s commit, and never builds.
 - `source_digest` is provenance, reproducible only where git and the tag exist.
 - `venv_digest` covers `.venv\Lib\site-packages` and `.venv\Scripts`. The venv embeds its absolute path:

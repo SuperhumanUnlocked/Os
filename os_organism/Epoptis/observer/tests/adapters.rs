@@ -1,6 +1,7 @@
 //! The built program with the real Python adapter, staged by the real lane
 //! command: one lane end to end, and two lanes beside one sealed release that
-//! its owner's own tools verify. Every tree, machine directory and state root
+//! its owner's own tools verify; and a release with the adapter on the pinned
+//! PowerShell host. Every tree, machine directory and state root
 //! is private to its test, and the program runs with nothing on its `PATH`.
 
 use std::path::{Path, PathBuf};
@@ -217,7 +218,14 @@ impl Os {
     /// (cargo stands in: it delivers this test's program), then the
     /// inventory and digests of the owner's functions.
     fn release(&self, id: &str) -> PathBuf {
-        let commit = self.head();
+        let root = self.tree(id);
+        succeeded(self.build(&root, &[]));
+        self.seal(id, &root);
+        root
+    }
+
+    /// The extracted tree of the release `id`, with its environment.
+    fn tree(&self, id: &str) -> PathBuf {
         let root = self.production().join("releases").join(id);
         let listed = git(&self.main, &["ls-files"]);
         for path in listed.lines().filter(|path| *path != ".gitignore") {
@@ -237,7 +245,10 @@ impl Os {
         let caddy = root.join(r"os_organism\EC\caddy\runtime\caddy.exe");
         std::fs::create_dir_all(caddy.parent().unwrap()).unwrap();
         std::fs::write(&caddy, "caddy\n").unwrap();
+        root
+    }
 
+    fn build(&self, root: &Path, more: &[&str]) -> Output {
         let tools = self.base.path().join("tools");
         std::fs::create_dir_all(&tools).unwrap();
         let program = env!("CARGO_BIN_EXE_epoptis-observer");
@@ -248,12 +259,12 @@ impl Os {
         );
         std::fs::write(tools.join("cargo.cmd"), cargo).unwrap();
         std::fs::write(tools.join("rustc.cmd"), "@echo rustc\r\n").unwrap();
-        succeeded(lane::lane_command(
-            &root,
-            &["build", "-ReleaseCommit", &commit],
-            Some(&tools),
-        ));
+        let commit = self.head();
+        let arguments = [&["build", "-ReleaseCommit", &commit], more].concat();
+        lane::lane_command(root, &arguments, Some(&tools))
+    }
 
+    fn seal(&self, id: &str, root: &Path) {
         powershell(&format!(
             r#". '{common}'
             $root = '{root}'; $package = 'os_organism'
@@ -272,8 +283,11 @@ impl Os {
             common = lane::own_root()
                 .join(r"tools\release\release-common.ps1")
                 .display(),
+            commit = self.head(),
             root = root.display(),
-            caddy = caddy.display(),
+            caddy = root
+                .join(r"os_organism\EC\caddy\runtime\caddy.exe")
+                .display(),
         ));
         let instance = self.production().join("instance");
         std::fs::create_dir_all(&instance).unwrap();
@@ -281,7 +295,6 @@ impl Os {
         let settings = json!({"paths": {"data_dir": self.state_root()}});
         std::fs::write(instance.join("runtime.local.json"), settings.to_string()).unwrap();
         self.activate(id);
-        root
     }
 
     fn state_root(&self) -> PathBuf {
@@ -662,4 +675,69 @@ fn two_lanes_and_a_sealed_release_agree_and_stay_apart() {
         "{said}"
     );
     assert!(files(&release) == sealed, "the sealed release changed");
+}
+
+/// A release carries its own copy of the pinned host. Its build takes the ZIP
+/// from the directory it is given, as it lies there: without the pinned one
+/// the tree gets no Observer. The Guard starts the adapter from the release.
+#[test]
+fn a_release_brings_the_pinned_host_of_its_adapter() {
+    let os = Os::new(|_| String::new());
+    // Nothing is where the pin points to.
+    let nowhere = os.base.path().join(r"mirror\host.zip");
+    lane::furnish_scripts(&os.main, &nowhere, "");
+    let head = os.commit(&[("run.ps1", "function Go { }\nGo\n")]);
+    let root = os.tree("r1");
+    let observer = root.join(r"os_organism\Epoptis\observer");
+    let cache = os.base.path().join("cache");
+    std::fs::create_dir(&cache).unwrap();
+    let archive = cache.join("host.zip");
+    let given = ["-HostCache", cache.to_str().unwrap()];
+    let refused = |more: &[&str], expected: &str| {
+        let output = os.build(&root, more);
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert_eq!(output.status.code(), Some(1), "{said}");
+        assert!(said.contains(expected), "{expected}: {said}");
+        assert!(!observer.join("bin").exists() && !observer.join(r"adapters\powershell").exists());
+    };
+    refused(&[], "no -HostCache names the directory with host.zip");
+    refused(
+        &given,
+        "host.zip is missing, and a release build fetches nothing",
+    );
+    std::fs::write(&archive, "another ZIP").unwrap();
+    refused(&given, "host.zip has sha256");
+    assert_eq!(std::fs::read(&archive).unwrap(), b"another ZIP");
+
+    std::fs::remove_file(&archive).unwrap();
+    lane::supply_host(&archive);
+    succeeded(os.build(&root, &given));
+    let package = observer.join(r"adapters\powershell");
+    let receipt = std::fs::read(package.join("adapter.receipt.json")).unwrap();
+    let receipt: Value = serde_json::from_slice(&receipt).unwrap();
+    assert_eq!(
+        receipt["installation"],
+        json!({"root": root, "commit": head})
+    );
+    assert_eq!(receipt["host"]["root"], json!(package.join("host")));
+    os.seal("r1", &root);
+    let listed = std::fs::read_to_string(root.join("release.files.sha256")).unwrap();
+    assert!(listed.contains("/observer/adapters/powershell/host/pwsh.exe\n"));
+
+    let request = with(
+        analyze("production", os.evidence().unwrap()),
+        "scope",
+        json!({"kind": "paths", "paths": ["run.ps1"]}),
+    );
+    let (code, result) = os.ask(&with(request, "depth", json!("L4")));
+    assert_eq!(code, Some(0), "{result}");
+    assert_eq!(result["metrics"]["adapters"][0]["id"], "powershell");
+    let edges = block(&result, "run.ps1")["facts"]["edges"]
+        .as_array()
+        .unwrap();
+    assert!(
+        edges
+            .iter()
+            .any(|edge| edge["relation"] == "CALLS" && edge["target"] == "Os:run.ps1#Go")
+    );
 }

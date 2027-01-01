@@ -289,7 +289,10 @@ def v1_wrapper_files() -> dict[str, str | bytes]:
 # (no toolchain, no real build in a fixture): it answers the release
 # build form the way the real command does -- binary and schema-1 receipt
 # placed in the tree, the receipt naming the given commit and that binary.
+# It prints the `-HostCache` it was given, which it gets only for a tag that
+# pins a host (`HOST_PIN`).
 OBSERVER_LANE_COMMAND = "os_organism/Epoptis/dependency_reporting/Invoke-Observer.ps1"
+HOST_PIN = "os_organism/Epoptis/language_adapters/fixture-host.json"
 OBSERVER_BIN = "os_organism/Epoptis/observer/bin"
 OBSERVER_FILES = (f"{OBSERVER_BIN}/epoptis-observer.exe", f"{OBSERVER_BIN}/epoptis-observer.receipt.json")
 #
@@ -303,7 +306,7 @@ OBSERVER_FILES = (f"{OBSERVER_BIN}/epoptis-observer.exe", f"{OBSERVER_BIN}/epopt
 OBSERVER_PROBE_ANSWER = "observer-probe.answer"
 OBSERVER_PROBE_CALLS = "observer-probe.calls"
 OBSERVER_STAND_IN = r"""param([Parameter(Position = 0)][string]$Verb, [Parameter(Position = 1)][string]$Port,
-    [string]$ReleaseCommit, [string]$Commit = '', [Parameter(Position = 2)][string]$Config)
+    [string]$ReleaseCommit, [string]$HostCache, [string]$Commit = '', [Parameter(Position = 2)][string]$Config)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Item -LiteralPath $PSScriptRoot).Parent.Parent.Parent.FullName
 if ($Verb -eq 'probe') {
@@ -338,7 +341,7 @@ $receipt = [ordered]@{
 }
 $json = (($receipt | ConvertTo-Json -Depth 3) -replace "`r`n", "`n") + "`n"
 [System.IO.File]::WriteAllText((Join-Path $bin 'epoptis-observer.receipt.json'), $json)
-Write-Host "[OK] stand-in observer placed in $bin"
+Write-Host "[OK] stand-in observer placed in $bin, hosts from '$HostCache'"
 exit 0
 """
 
@@ -351,6 +354,11 @@ def observer_stand_in(*, fail: str = "", commit: str = "") -> str:
     if commit:
         return OBSERVER_STAND_IN.replace("[string]$Commit = ''", f"[string]$Commit = '{commit}'")
     return OBSERVER_STAND_IN
+
+
+def host_pin(base: Path, **fields: str) -> str:
+    """A pin of an adapter host whose ZIP is the fixture archive."""
+    return json.dumps({"version": "1.0.0", "url": mirror_zip(base).as_uri(), "zip_sha256": ZIP_SHA, **fields})
 
 
 def build_repo(

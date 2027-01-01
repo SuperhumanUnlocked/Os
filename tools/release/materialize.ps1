@@ -10,8 +10,10 @@
     The tag must carry exactly one package of the layout table
     (release-common.ps1 $LAYOUTS, BL-205); every path follows it, and the
     manifest is v1 for the v1 layout, v2 (with `package`) for any other.
-    Step 6c builds the Epoptis Observer with the tag's own lane command and
-    places binary and receipt in the tree as ordinary files.
+    Step 6a puts the ZIP of every host the tag pins for a language adapter
+    into the cache. Step 6c builds the Epoptis Observer with the tag's own
+    lane command and places binary, receipt and language adapters, their
+    pinned hosts included, in the tree as ordinary files; it fetches nothing.
     Steps 1-9, manifest fields, digests, seal and unseal: README.md
     ("materialize", "Seal and unseal").
 
@@ -19,7 +21,7 @@
     creates anything, and those refusals exit 2. Once releases\<id> exists, a
     failure names its step, removes that directory again and exits 1: a
     release directory either carries a complete, self-checked manifest or it
-    does not exist. Nothing outside releases\<id>, the Caddy cache and one
+    does not exist. Nothing outside releases\<id>, the archive cache and one
     temporary directory is written; ProdRoot, releases\ and tools\cache\ are
     created when absent and kept.
 
@@ -27,8 +29,9 @@
     -- and source_digest -- are a function of the commit and .gitattributes
     alone, not of the materializing machine's git configuration.
 
-    caddy.lock's `url` may be https:// or file:/// (an offline mirror, as the
-    tests use): the hashes, not the transport, are what the release trusts.
+    The `url` of caddy.lock and of a host pin may be https:// or file:/// (an
+    offline mirror, as the tests use): the hashes, not the transport, are what
+    the release trusts.
 
     The seal is set through .NET, never `icacls /deny`: icacls adds
     SYNCHRONIZE to every deny ACE, which makes the sealed tree unreadable,
@@ -101,6 +104,8 @@ $ASSESSMENT_FILES = @('pyproject.toml', 'uv.lock', '.python-version')
 # build form places the binary and receipt (that command's own layout).
 $OBSERVER_LANE_IN_PACKAGE = 'Epoptis\dependency_reporting\Invoke-Observer.ps1'
 $OBSERVER_BIN_IN_PACKAGE = 'Epoptis\observer\bin'
+# Step 6a: the pins of the hosts the tag's language adapters run on.
+$ADAPTERS_IN_PACKAGE = 'Epoptis\language_adapters'
 $script:Package = $null
 # The seal's Deny mask. No SYNCHRONIZE and no READ_CONTROL: denying either
 # makes the tree unreadable. DeleteSubdirectoriesAndFiles is what stops a
@@ -168,11 +173,11 @@ function Invoke-WorldSync([string]$What, [string]$ProjectDir) {
 }
 
 # --------------------------------------------------------------------------- #
-# Step 6: Caddy
+# Steps 6 and 6a: pinned archives; Caddy
 # --------------------------------------------------------------------------- #
 
-function Save-CaddyArchive([string]$Url, [string]$Destination) {
-    <# The one download of step 6. https:// goes over the network; file:/// is
+function Save-Archive([string]$Url, [string]$Destination) {
+    <# The one download of an archive. https:// goes over the network; file:/// is
        an offline mirror (and the tests' stand-in). Either way the caller
        verifies zip_sha256 before the bytes are trusted or cached. #>
     $uri = [System.Uri]::new($Url)
@@ -189,37 +194,54 @@ function Save-CaddyArchive([string]$Url, [string]$Destination) {
     }
 }
 
-function Install-ReleaseCaddy([string]$ReleaseDir, $CaddyLock, [string]$ProdRootDir, [string]$WorkDir) {
-    $cacheDir = Join-Path $ProdRootDir 'tools\cache'
-    [void][System.IO.Directory]::CreateDirectory($cacheDir)
-    $cached = Join-Path $cacheDir "caddy-$($CaddyLock.version).zip"
+function Confirm-CachedArchive([string]$Step, [string]$Cached, $Pin, [string]$PinName) {
+    <# Has the verified archive of $Pin (url, zip_sha256) at $Cached and says
+       where it came from: the cache, or exactly one download. #>
+    [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $Cached))
+    if (Test-Path -LiteralPath $Cached -PathType Leaf) {
+        $actual = Get-Sha256Hex $Cached
+        if ($actual -ceq $Pin.zip_sha256) { return 'cache hit' }
+        Write-Host "[$Step] discarding the cached $Cached (sha256 $actual, expected $($Pin.zip_sha256))"
+        Remove-Item -LiteralPath $Cached -Force
+    }
+    # Staged beside the cache entry and moved in only once verified, so a bad
+    # download is never cached.
+    $staging = "$Cached.$PID.download"
+    try {
+        Save-Archive $Pin.url $staging
+        $actual = Get-Sha256Hex $staging
+        if ($actual -cne $Pin.zip_sha256) {
+            throw "zip_sha256 mismatch for $($Pin.url): got $actual, $PinName pins $($Pin.zip_sha256)"
+        }
+        [System.IO.File]::Move($staging, $Cached, $true)
+    } finally {
+        Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
+    }
+    return "downloaded $($Pin.url)"
+}
 
-    $source = $null
-    if (Test-Path -LiteralPath $cached -PathType Leaf) {
-        $actual = Get-Sha256Hex $cached
-        if ($actual -ceq $CaddyLock.zip_sha256) {
-            $source = 'cache hit'
-        } else {
-            Write-Host "[6] discarding the cached $cached (sha256 $actual, expected $($CaddyLock.zip_sha256))"
-            Remove-Item -LiteralPath $cached -Force
+function Save-ReleaseHosts([string]$ReleaseDir, [string]$CacheDir) {
+    <# Step 6a. The ZIP of every <host id>-host.json the release carries, in
+       $CacheDir under the name its URL gives it, where the lane command of
+       step 6c looks for it. That command judges the rest of the pin and the
+       extracted files. Returns how many there are. #>
+    $adapters = Join-Path $ReleaseDir (Get-PackagePath $ADAPTERS_IN_PACKAGE)
+    if (-not (Test-Path -LiteralPath $adapters -PathType Container)) { return 0 }
+    $pins = @(Get-ChildItem -LiteralPath $adapters -Filter '*-host.json' -File)
+    foreach ($file in $pins) {
+        $pin = Get-Content -LiteralPath $file.FullName -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+        if ("$($pin['url'])" -cnotmatch '^(https://|file:///)[^?#]*/[A-Za-z0-9._-]+\.zip$' -or "$($pin['zip_sha256'])" -cnotmatch $HEX64) {
+            throw "$($file.Name) names no https:// or file:/// URL of a .zip with its zip_sha256"
         }
+        $source = Confirm-CachedArchive '6a' (Join-Path $CacheDir ($pin['url'] -split '/')[-1]) $pin $file.Name
+        Write-Host "[6a] $($file.BaseName) $($pin['version']) ($source), zip $($pin['zip_sha256'])"
     }
-    if (-not $source) {
-        # Exactly one download. Staged beside the cache entry and moved in only
-        # once verified, so a bad download is never cached.
-        $staging = "$cached.$PID.download"
-        try {
-            Save-CaddyArchive $CaddyLock.url $staging
-            $actual = Get-Sha256Hex $staging
-            if ($actual -cne $CaddyLock.zip_sha256) {
-                throw "zip_sha256 mismatch for $($CaddyLock.url): got $actual, caddy.lock pins $($CaddyLock.zip_sha256)"
-            }
-            [System.IO.File]::Move($staging, $cached, $true)
-        } finally {
-            Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
-        }
-        $source = "downloaded $($CaddyLock.url)"
-    }
+    return $pins.Count
+}
+
+function Install-ReleaseCaddy([string]$ReleaseDir, $CaddyLock, [string]$CacheDir, [string]$WorkDir) {
+    $cached = Join-Path $CacheDir "caddy-$($CaddyLock.version).zip"
+    $source = Confirm-CachedArchive '6' $cached $CaddyLock 'caddy.lock'
 
     $extracted = Join-Path $WorkDir 'caddy.exe'
     $zip = [System.IO.Compression.ZipFile]::OpenRead($cached)
@@ -247,12 +269,14 @@ function Install-ReleaseCaddy([string]$ReleaseDir, $CaddyLock, [string]$ProdRoot
 # Step 8: the seal
 # --------------------------------------------------------------------------- #
 
-function Install-ReleaseObserver([string]$ReleaseDir, [string]$Commit) {
-    <# Step 6c. Runs `<release>\<lane command> build -ReleaseCommit <commit>`
-       and checks what it placed: the binary and a receipt naming this commit
-       and that binary. Its output is shown; a non-zero exit names its last
-       line. Returns the placed files and the toolchain (rustc, cargo) the
-       receipt records as having built the binary. #>
+function Install-ReleaseObserver([string]$ReleaseDir, [string]$Commit, [string]$HostCache) {
+    <# Step 6c. Runs `<release>\<lane command> build -ReleaseCommit <commit>`,
+       with `-HostCache` when the release pins a host (a tag without one may
+       have a lane command that does not know it), and checks what it placed:
+       the binary and a receipt naming this commit and that binary. Its output
+       is shown; a non-zero exit names its last line. Returns the placed files
+       and the toolchain (rustc, cargo) the receipt records as having built
+       the binary. #>
     $laneCommand = Get-PackagePath $OBSERVER_LANE_IN_PACKAGE
     $treeBin = Get-PackagePath $OBSERVER_BIN_IN_PACKAGE
     $command = Join-Path $ReleaseDir $laneCommand
@@ -260,7 +284,8 @@ function Install-ReleaseObserver([string]$ReleaseDir, [string]$Commit) {
         throw "the archive carries no $laneCommand; every release carries the Epoptis Observer"
     }
     $pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-    $lines = @(& $pwsh -NoProfile -NonInteractive -File $command build -ReleaseCommit $Commit 2>&1 |
+    $hosts = @(if ($HostCache) { '-HostCache', $HostCache })
+    $lines = @(& $pwsh -NoProfile -NonInteractive -File $command build -ReleaseCommit $Commit @hosts 2>&1 |
         ForEach-Object { $line = "$_"; Write-Host "    | $line"; $line })
     $code = $LASTEXITCODE
     if ($code -ne 0) {
@@ -509,7 +534,12 @@ try {
 
     # -- step 6: Caddy ---------------------------------------------------------
     $script:CurrentStep = '6 (caddy)'
-    Install-ReleaseCaddy $releaseDir $caddyLock $prodFull $workDir
+    $cacheDir = Join-Path $prodFull 'tools\cache'
+    Install-ReleaseCaddy $releaseDir $caddyLock $cacheDir $workDir
+
+    # -- step 6a: hosts of the language adapters -------------------------------
+    $script:CurrentStep = '6a (adapter hosts)'
+    $hostCount = Save-ReleaseHosts $releaseDir $cacheDir
 
     # -- step 6b: interpreter -------------------------------------------------
     $script:CurrentStep = '6b (interpreter check)'
@@ -520,11 +550,11 @@ try {
 
     # -- step 6c: Epoptis Observer ---------------------------------------------
     # The tag's own lane command, from the release directory, builds the
-    # Observer from the extracted sources and places binary and receipt in the
-    # tree. Before step 7, so both are ordinary listed files of
-    # tree_digest; nothing writes under the release after that.
+    # Observer from the extracted sources and places binary, receipt and
+    # language adapters in the tree. Before step 7, so all are ordinary listed
+    # files of tree_digest; nothing writes under the release after that.
     $script:CurrentStep = '6c (observer)'
-    $observer = Install-ReleaseObserver $releaseDir $commit
+    $observer = Install-ReleaseObserver $releaseDir $commit $(if ($hostCount) { $cacheDir } else { '' })
     Write-Host "[6c] observer $($observer.Binary) sha256 $($observer.Sha256) ($($observer.Version)); built by $($observer.Rustc) | $($observer.Cargo); receipt $($observer.Receipt)"
 
     # -- step 7: inventory, digests, manifest, self-check ----------------------

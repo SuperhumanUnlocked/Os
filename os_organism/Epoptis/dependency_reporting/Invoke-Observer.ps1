@@ -67,7 +67,7 @@
             packages are staged, and the command ends with exit 1. No
             installer, no PATH change.
 
-    build -ReleaseCommit <sha>
+    build -ReleaseCommit <sha> [-HostCache <directory>]
             The release build form, run by materialize step
             [6c] on the extracted release tree before its inventory. The same
             build, from the tree's own sources; no git: the commit is the one
@@ -88,6 +88,11 @@
             epoptis-observer\<first 12 hex of sha256(lowercase tree root)>,
             gone when the build ends). It needs no -Config, and a given one
             is neither read nor resolved.
+
+            A pinned host comes from <HostCache>\<ZIP name of the URL>,
+            where materialize step [6a] put it. This form fetches, changes
+            and discards nothing there: a missing ZIP or another one ends
+            the build with exit 1, before the binary is placed.
 
     Machine file (F203-02): there is no default. Every other verb needs
     -Config <machine-config>\observer.local.json by name (MainHost and the
@@ -247,7 +252,11 @@ param(
     [string]$Config,
 
     # build only: the release build form, with the release's tag commit.
-    [string]$ReleaseCommit
+    [string]$ReleaseCommit,
+
+    # The release build form only: the directory with the verified ZIPs of the
+    # pinned hosts.
+    [string]$HostCache
 )
 
 Set-StrictMode -Version 3.0
@@ -257,6 +266,10 @@ $PORT_GIVEN = $PSBoundParameters.ContainsKey('Port')
 $RELEASE_COMMIT_GIVEN = $PSBoundParameters.ContainsKey('ReleaseCommit')
 if ($RELEASE_COMMIT_GIVEN -and $Verb -ne 'build') {
     Write-Host "[BLOCKED] -ReleaseCommit belongs to build only, not to $Verb" -ForegroundColor Red
+    exit 2
+}
+if ($HostCache -and -not $RELEASE_COMMIT_GIVEN) {
+    Write-Host "[BLOCKED] -HostCache belongs to build -ReleaseCommit only" -ForegroundColor Red
     exit 2
 }
 
@@ -518,11 +531,21 @@ function Save-HostArchive([string]$Url, [string]$Destination) {
     Invoke-WebRequest -Uri $Url -OutFile $Destination -TimeoutSec 600 | Out-Null
 }
 
-# The verified ZIP of $Pin in the machine-local cache.
+# The verified ZIP of $Pin: in the machine-local cache, filled when need be,
+# or for a release build in -HostCache, as it is.
 function Get-HostArchive($Pin) {
+    $name = ($Pin['url'] -split '/')[-1]
+    if ($RELEASE_COMMIT_GIVEN) {
+        if (-not $HostCache) { throw "no -HostCache names the directory with $name" }
+        $cached = Join-Path $HostCache $name
+        if (-not (Test-Path -LiteralPath $cached -PathType Leaf)) { throw "$cached is missing, and a release build fetches nothing" }
+        $actual = Get-Sha256 $cached
+        if ($actual -cne $Pin['zip_sha256']) { throw "$cached has sha256 $actual, pinned is $($Pin['zip_sha256'])" }
+        return $cached
+    }
     $cacheDir = Join-Path $machineRoot "$OBSERVER_DIR\cache"
     [void][System.IO.Directory]::CreateDirectory($cacheDir)
-    $cached = Join-Path $cacheDir ($Pin['url'] -split '/')[-1]
+    $cached = Join-Path $cacheDir $name
     if (Test-Path -LiteralPath $cached -PathType Leaf) {
         $actual = Get-Sha256 $cached
         if ($actual -ceq $Pin['zip_sha256']) { return $cached }
@@ -617,8 +640,9 @@ function Move-NewDirectory([string]$From, [string]$To) {
 
 # Stage every language adapter package of this tree below $Place, each with
 # its receipt. $Release: the commit of a release build, '' for a lane. A tree
-# without packages has nothing to stage. Ends with exit 1, all others in
-# place, when this machine cannot supply the host of a package.
+# without packages has nothing to stage. Ends with exit 1 when the host of a
+# package cannot be supplied: a release at once, a lane with all others in
+# place.
 function Install-LanguageAdapters([string]$Place, [string]$Release) {
     $sources = Join-Path $laneRoot $ADAPTER_PACKAGES
     if (-not (Test-Path -LiteralPath $sources -PathType Container)) { return }
@@ -645,7 +669,6 @@ function Install-LanguageAdapters([string]$Place, [string]$Release) {
             }
             $pinned = $kind -ceq 'PINNED'
             if ($pinned -and $declared['tool']) { Write-Failure "the adapter $id names a tool of the root environment, which is not its host" }
-            if ($pinned -and $Release) { Write-Failure "the adapter $id needs the pinned host ${hostId}: a release build does not supply one yet" }
             if ($Release) {
                 $commit = $Release
                 $dirty = $false
@@ -669,8 +692,10 @@ function Install-LanguageAdapters([string]$Place, [string]$Release) {
                 try {
                     $supplied = Expand-PinnedHost $hostId (Join-Path $staged $HOST_DIR)
                 } catch {
+                    $why = "the adapter $id is not staged, its host $hostId cannot be supplied: $($_.Exception.Message)"
+                    if ($Release) { Write-Failure $why }
                     $missing += $id
-                    Write-Host "[FAIL] the adapter $id is not staged, its host $hostId cannot be supplied: $($_.Exception.Message)" -ForegroundColor Red
+                    Write-Host "[FAIL] $why" -ForegroundColor Red
                     continue
                 }
                 $hosted.version = $supplied.Version

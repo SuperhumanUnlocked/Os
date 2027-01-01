@@ -660,6 +660,43 @@ dependencies:
       GHSA-6365-7ppr-5r92 (medium, published 2026-07-10) lists the affected
       range as < v2.11.5, which the pinned 2.11.7 is outside of.
 
+  - id: powershell-adapter-host
+    # Not the powershell-7 row: that one is the machine's own shell, this one
+    # the distribution the product pins for its PowerShell language adapter.
+    class: vendor-binary
+    manager_ref: null
+    # No package manager knows it. The product's own commands extract it from
+    # the vendor ZIP the pin names, and only a changed pin renews it.
+    unmanaged_reason: manual-vendor-drop
+    acquisition_kind: github-release
+    # The copy of a release. A lane keeps its own in machine-local custody
+    # (below), which no location token reaches, so a lane reads this row as
+    # not installed.
+    install_location: "%OS_ORGANISM_PACKAGE_ROOT%/Epoptis/observer/adapters/powershell/host"
+    # The digests of the ZIP and of pwsh.exe stand in the same pin and are
+    # checked when the host is staged; they are not copied here.
+    declared_constraints:
+      - source: "os_organism/Epoptis/language_adapters/powershell-host.json"
+        anchor: {key: "version"}
+        field: "version (exact version the adapter host is pinned to)"
+    # Read from the receipt the staging wrote, which names every file of the
+    # host by digest; the host itself is not started.
+    version_check:
+      strategy: file_read
+      path: "%OS_ORGANISM_PACKAGE_ROOT%/Epoptis/observer/adapters/powershell/adapter.receipt.json"
+      regex: '"host":\s*\{[^{}\[\]]*"version":\s*"(\d+\.\d+\.\d+)"'
+    latest_source: "github:PowerShell/PowerShell"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Lane copies: <machine-local root>/epoptis-observer/<lane key>/adapters/powershell/host, staged by Invoke-Observer.ps1 build or stage-adapters from the ZIP cache beside the lanes. A release gets its copy in materialize steps 6a and 6c (tools/release/README.md)."
+      - "The vendor maintains several release lines at once: the newest stable release by date can belong to an older line than the pinned one."
+    aliases: ["PowerShell/PowerShell", "powershell-host.json"]
+    source_annotation: >
+      BL-207 AP-3f 2027-01-01. The official win-x64 ZIP of the GitHub release;
+      its digest equals the one in the release notes of v7.7.1. The Store
+      package of the same version cannot host the adapter: a Job Object neither
+      starts nor contains a packaged program.
+
   - id: tunnel-client
     class: vendor-binary
     manager_ref: null
