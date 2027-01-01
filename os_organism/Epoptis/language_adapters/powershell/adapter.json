@@ -1,0 +1,11 @@
+{
+  "schema_version": 3,
+  "id": "powershell",
+  "version": "1",
+  "languages": ["PowerShell"],
+  "analysis_levels": ["L1", "L2", "L3", "L4"],
+  "relations": ["CALLS", "CONTAINS", "DEFINES", "IMPORTS"],
+  "executable": "adapter.ps1",
+  "protocol_version": 4,
+  "host": { "kind": "PINNED", "id": "powershell" }
+}

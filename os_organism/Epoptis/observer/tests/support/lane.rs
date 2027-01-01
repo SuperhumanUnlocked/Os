@@ -1,6 +1,6 @@
-//! The real lane command, the real Python adapter package and a small one for
-//! the pinned PowerShell host in a fixture tree. Everything written lies in the fixture; the interpreter is a copy of
-//! this lane's own `.venv` launcher and settings, beside its `ty.exe`.
+//! The real lane command and the real adapter packages in a fixture tree.
+//! Everything written lies in the fixture; the interpreter is a copy of this
+//! lane's own `.venv` launcher and settings, beside its `ty.exe`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -53,49 +53,16 @@ pub fn revise(root: &Path, changes: [(&str, &str, &str); 2]) {
 const SCRIPTS: &str = r"os_organism\Epoptis\language_adapters\powershell";
 const HOST_PIN: &str = r"os_organism\Epoptis\language_adapters\powershell-host.json";
 
-/// A package for the pinned PowerShell host that finds nothing in any file.
-/// It uses a command of a module, as a real one does, of the host's alone.
-const SCRIPT: &str = r#"$env:PSModulePath = "$PSHOME\Modules"
-$own = [ordered]@{
-    id = 'powershell'; version = '1'; protocol_version = 4
-    host = [ordered]@{ id = 'powershell'; version = "$($PSVersionTable.PSVersion)" }
-}
-$null = Get-FileHash -LiteralPath $PSCommandPath
-if ($args[0] -eq '--version') { $own | ConvertTo-Json -Compress; exit 0 }
-$ErrorActionPreference = 'Stop'
-$job = [System.IO.File]::ReadAllText($args[0]) | ConvertFrom-Json -AsHashtable
-if ($job.host.kind -cne 'PINNED' -or $job.host.version -cne $own.host.version -or $null -ne $job.tool) { throw 'another job' }
-$content = [System.IO.File]::ReadAllBytes($job.sources)
-$own.request_id = $job.request_id
-$own.candidate = $job.candidate
-$own.results = @(foreach ($entry in $job.entries | Where-Object { $_.context }) {
-    $bytes = [byte[]]::new($entry.at[1])
-    [System.Array]::Copy($content, $entry.at[0], $bytes, 0, $bytes.Length)
-    $digest = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-    @{ path = $entry.path; sha256 = "sha256:$digest"; reference_origins = @()
-       facts = @{ edges = @(); evidence = @(); gaps = @(); nodes = @() } }
-})
-$own.definitions = @()
-$own.measured = @{ read_ms = 0; analysis_ms = 0 }
-$answer = [System.Text.Encoding]::UTF8.GetBytes(($own | ConvertTo-Json -Depth 9 -Compress))
-$stdout = [Console]::OpenStandardOutput()
-$stdout.Write($answer, 0, $answer.Length)
-"#;
-
-/// Give the tree at `root` that package and the product's pin of its host,
-/// which names `mirror` in the place of the network. `hook` runs first.
+/// Give the tree at `root` the PowerShell adapter package and the product's pin
+/// of its host, which names `mirror` in the place of the network. `hook` runs
+/// before the adapter.
 #[allow(dead_code, reason = "not every user of this file has a pinned host")]
 pub fn furnish_scripts(root: &Path, mirror: &Path, hook: &str) {
-    let package = root.join(SCRIPTS);
+    let [own, package] = [own_root().join(SCRIPTS), root.join(SCRIPTS)];
     std::fs::create_dir_all(&package).unwrap();
-    std::fs::write(
-        package.join("adapter.json"),
-        r#"{"schema_version": 3, "id": "powershell", "version": "1", "languages": ["PowerShell"],
- "analysis_levels": ["L1"], "relations": ["IMPORTS"], "executable": "adapter.ps1",
- "protocol_version": 4, "host": {"kind": "PINNED", "id": "powershell"}}"#,
-    )
-    .unwrap();
-    std::fs::write(package.join("adapter.ps1"), format!("{hook}\n{SCRIPT}")).unwrap();
+    std::fs::copy(own.join("adapter.json"), package.join("adapter.json")).unwrap();
+    let entry = std::fs::read_to_string(own.join("adapter.ps1")).unwrap();
+    std::fs::write(package.join("adapter.ps1"), format!("{hook}\n{entry}")).unwrap();
     let pin = std::fs::read_to_string(own_root().join(HOST_PIN)).unwrap();
     let url = pin.split('"').find(|part| part.ends_with(".zip")).unwrap();
     let offline = format!("file:///{}", mirror.display()).replace('\\', "/");

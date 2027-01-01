@@ -43,6 +43,8 @@ FILES = {
     "os_organism/Epoptis/dependency_reporting/Invoke-DependencyReport.ps1": "exit 0\n",
     "os_organism/Epoptis/dependency_reporting/Invoke-Observer.ps1": "exit 0\n",
     "os_organism/Epoptis/language_adapters/powershell-host.json": "{}\n",
+    "os_organism/Epoptis/language_adapters/powershell/adapter.json": "{}\n",
+    "os_organism/Epoptis/language_adapters/powershell/adapter.ps1": "exit 0\n",
     "os_organism/Epoptis/language_adapters/python/adapter.json": "{}\n",
     "os_organism/Epoptis/language_adapters/python/adapter.py": "pass\n",
     "tools/release/release-common.ps1": "exit 0\n",

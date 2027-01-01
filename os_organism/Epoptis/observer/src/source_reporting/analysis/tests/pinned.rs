@@ -10,15 +10,15 @@ const SCRIPT: &str = "app/run.ps1";
 
 /// A lane with the Python adapter and one for the pinned host, which comes
 /// from `mirror` when it is not in `cached`.
-struct Hosted {
-    lab: Lab,
+pub(super) struct Hosted {
+    pub lab: Lab,
     config: PathBuf,
-    cached: PathBuf,
+    pub cached: PathBuf,
     mirror: PathBuf,
 }
 
 impl Hosted {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let lab = Lab::new(FILES);
         lab.context("lane_1", &NEVER);
         let base = lab.rig.base.path().to_path_buf();
@@ -51,7 +51,7 @@ impl Hosted {
     }
 
     /// The exit code of `stage-adapters` and what it said.
-    fn stage(&self) -> (Option<i32>, String) {
+    pub fn stage(&self) -> (Option<i32>, String) {
         let config = self.config.to_str().unwrap();
         let arguments = ["stage-adapters", "-Config", config];
         let output = lane::lane_command(&self.lab.rig.main, &arguments, None);
