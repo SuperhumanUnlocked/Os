@@ -126,6 +126,9 @@ def report(facts, blockers, phase="RECOVERY", proof=None):
     for key in ("state", "development", "boot"):
         if key in facts and re.fullmatch("[A-Z_]{1,16}|[0-9a-f-]{36}", facts[key]):
             view[key] = facts[key]
+    count = facts.get("unrelated_jobs")
+    if type(count) is int and 0 <= count < 2**32:
+        view["unrelated_jobs"] = count
     if "process" in facts:
         pid, invocation = facts["process"]
         if type(pid) is int and 0 <= pid < 2**31 and re.fullmatch("(?:[0-9a-f]{32})?", invocation):

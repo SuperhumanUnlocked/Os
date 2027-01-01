@@ -276,7 +276,14 @@ def test_host_return_archive(tmp_path, monkeypatch):
     prepared = _return.legacy_distribution(old.getvalue(), target, release, profiles)
     assert _return.verify(prepared, hashlib.sha256(prepared).hexdigest(), CLIENT_ID, payload, bundle)[2] == proof[
         "dependencies"]
-    assert _return.members(prepared)["activate.sh"] != legacy["activate.sh"]
+    tools = _return.members(prepared)
+    assert tools["activate.sh"] != legacy["activate.sh"]
+    supervisor = SimpleNamespace(__package__=None, __name__="return_supervisor")
+    exec(tools["_window_device.py"], vars(supervisor))
+    supervisor.command = lambda _, op, *args: ("1 docker.service stop waiting" if op == "list-jobs" else
+                                                "SystemState=running\nNJobs=1")
+    with pytest.raises(supervisor.Refusal, match="pending Docker job"):
+        supervisor.check_jobs()
     kept.write_bytes(b"changed")
     with pytest.raises(ValueError):
         _return.retain(dist, "host-v1", original, digest)
@@ -2634,7 +2641,7 @@ def inspect(cmd, **kwargs):
     if cmd[0] == "docker" and cmd[3] == "image":
         assert cmd[1:3] == ["--host", "unix:///var/run/docker.sock"]
         if cmd[-1] in (image, "sha256:"+"e"*64):
-            text = '["vllm","serve"]\nnull\n'
+            text = json.dumps(cmd[-1]) + '\n{"Entrypoint":["vllm","serve"]}\n'
         else:
             assert cmd[-1] == reference
             text = image + "|" + reference + "\n"
@@ -2959,7 +2966,7 @@ def installed_trial(productive_install, trial, local_assets, monkeypatch, reques
 
     monkeypatch.setattr(runner.guard, "read", simulated_progress)
 
-    def simulated_guard(cmd, locks, limits, owned):
+    def simulated_guard(cmd, locks, limits, owned, *, expected):
         if runner.subprocess is subprocess:
             pytest.fail("missing simulated Docker")
         watch = runner._Watch(limits, owned, "1"*32, runner.guard.now() + 120000)
@@ -3560,7 +3567,7 @@ def test_mixed_productive_guard(installed_trial, productive_install, monkeypatch
         live = RuntimeState(occupancy="FREE", live_complete=True, ollama="INACTIVE",
                             trial=profile_inventory._read_trial(state, True)[1]).model_dump()
         answers = {"/health": dict(status="healthy", version=__version__), "/info": info, "/runtime/v2/state": live}
-        remote = SimpleNamespace(CTL="ctl", PROD_UNIT="prod", document=json.loads, get=answers.get,
+        remote = SimpleNamespace(check_jobs=lambda: None, PROD_UNIT="prod", document=json.loads, get=answers.get,
                                  unit=lambda *_: (42, "invocation", ["unit", "fixture", 8000]),
                                  check_workers=lambda *_: None, command=lambda name, *args: {
                                      "ctl": "", "/usr/bin/ss": "LISTEN 0 1 0.0.0.0:8000 *:* pid=42",

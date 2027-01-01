@@ -4701,6 +4701,7 @@
     "os_organism/EC/device_agents/tests/test_info.py",
     "os_organism/EC/device_agents/tests/test_nemotron_start_contract.py",
     "os_organism/EC/device_agents/tests/test_override_value_contract.py",
+    "os_organism/EC/device_agents/tests/test_platform_linux.py",
     "os_organism/EC/device_agents/tests/test_profile_inventory.py",
     "os_organism/EC/device_agents/tests/test_qualified_launch.py",
     "os_organism/EC/device_agents/tests/test_report_failure_route.py",
@@ -5008,6 +5009,7 @@
     "os_organism/EC/device_agents/tests/test_development_role.py",
     "os_organism/EC/device_agents/tests/test_nemotron_start_contract.py",
     "os_organism/EC/device_agents/tests/test_override_value_contract.py",
+    "os_organism/EC/device_agents/tests/test_platform_linux.py",
     "os_organism/EC/device_agents/tests/test_qualified_launch.py",
     "os_organism/EC/device_agents/tests/test_runtime.py",
     "os_organism/EC/device_agents/tests/test_trial_guard.py",
@@ -5307,7 +5309,8 @@
    ],
    "providers": [],
    "tests": [
-    "os_organism/E3/assessment/tests/test_ec_handoff.py"
+    "os_organism/E3/assessment/tests/test_ec_handoff.py",
+    "os_organism/EC/device_agents/tests/test_window.py"
    ]
   },
   "os_organism/EC/device_agents/deploy/_return.py": {

@@ -97,7 +97,9 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
             row = f"{cmd[-1]}|exited|false|false|false|0|false|no|runc|false|exposed|labels++++|/vllm_one|{labels}\n"
             return fixtures.subprocess.CompletedProcess(cmd, 0, row.encode(), b"")
         if cmd[-1] == "sha256:" + "c"*64:
-            return fixtures.subprocess.CompletedProcess(cmd, 0, b'["vllm","serve"]\nnull\n', b"")
+            assert cmd[3:-1] == ["image", "inspect", "--format", "{{json .Id}}\n{{json .Config}}"]
+            raw = json.dumps(cmd[-1]) + '\n{"Entrypoint":["vllm","serve"]}\n'
+            return fixtures.subprocess.CompletedProcess(cmd, 0, raw.encode(), b"")
         return probe(cmd, **kwargs)
 
     def dispatch(cmd, **kwargs):

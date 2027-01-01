@@ -62,8 +62,8 @@ def _ports(lines, port, pid, instance, peer, *, connected=False, request_peer=No
 def _environment(w, proof, instance=None, *, connected=False, request_peer=None):
     item = proof["item"]
     require(inventory.DEVELOPMENT and inventory._AGENT == w.DEV
-            and w.development.boot_id() == proof["boot"]
-            and not w.command(w.CTL, "list-jobs", "--no-legend", "--no-pager"))
+            and w.development.boot_id() == proof["boot"])
+    w.check_jobs()
     prod = w.unit(w.PROD_UNIT, proof["account"])
     dev = w.unit(w.DEV_UNIT, proof["account"], **({"supervising": True} if instance else {}))
     require(not prod[0] and list(dev[:2]) == proof["process"] and dev[0] and dev[2][0] == item["unit"]

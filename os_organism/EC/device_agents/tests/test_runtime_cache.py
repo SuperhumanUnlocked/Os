@@ -110,7 +110,7 @@ def test_disk_destination_through_launch_transport(launch, tmp_path, monkeypatch
     ssh = AsyncMock(return_value=remote)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", ssh)
     monkeypatch.setenv("SystemRoot", str(tmp_path))
-    monkeypatch.setattr(runner.docker, "_local", lambda *args: "[]\nnull\n")
+    monkeypatch.setattr(runner.docker, "_local", lambda *args: json.dumps(OWNER["launched"][0]) + "\n{}\n")
     monkeypatch.setattr(runner.guard, "now", lambda: 1000)
     monkeypatch.setattr(inv, "_DEV_ROOT", tmp_path / "dev")
     (inv._DEV_ROOT / "tmp").mkdir(parents=True)
@@ -168,9 +168,9 @@ def test_disk_destination_through_launch_transport(launch, tmp_path, monkeypatch
             with patch.object(select, "select", return_value=([1], [], [])):
                 if status.startswith("refused"):
                     with pytest.raises(ValueError, match="receipt"):
-                        runner._guarded(cmd, (7, 8), limits, OWNER, window=authorize)
+                        runner._guarded(cmd, (7, 8), limits, OWNER, expected=(None, None), window=authorize)
                 else:
-                    assert runner._guarded(cmd, (7, 8), limits, OWNER, window=authorize) == "a"*64
+                    assert runner._guarded(cmd, (7, 8), limits, OWNER, expected=(None, None), window=authorize) == "a"*64
             raw = path.read_bytes()
             assert len(raw) <= 512 and b"sensitive" not in raw
             record = json.loads(raw)

@@ -284,8 +284,9 @@ def test_caller_timeout_does_not_cancel_late_client(rig, monkeypatch):
     process = MagicMock()
     monkeypatch.setattr(runner, "subprocess", process)
     monkeypatch.setattr(select, "select", MagicMock(return_value=([], [], [])))
+    monkeypatch.setattr(runner.docker, "_image_config", lambda _: {})
     with pytest.raises(TimeoutError):
-        runner._guarded(["docker"], (7, 8), rig.limits, OWNER)
+        runner._guarded(["docker", OWNER["launched"][0]], (7, 8), rig.limits, OWNER, expected=(None, None))
     assert select.select.call_args.args[-1] == 120
     assert process.Popen.call_args.kwargs["pass_fds"] == (7, 8)
     assert process.Popen.call_args.kwargs["start_new_session"]

@@ -3,6 +3,7 @@
 import asyncio
 import os
 import shlex
+import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -134,6 +135,10 @@ def channel(target):
 
 @asynccontextmanager
 async def _transport(argv):
+    # CreateProcess counts UTF-16 units after quoting. The remote shell
+    # receives one argument, including any embedded Python source.
+    if len(subprocess.list2cmdline(argv).encode("utf-16-le")) >= 64000 or len(argv[-1].encode()) >= 131072:
+        raise ValueError("oversized SSH command")
     async with asyncio.timeout(20):
         process = await asyncio.create_subprocess_exec(
             *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,

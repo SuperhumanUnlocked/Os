@@ -939,7 +939,9 @@ if expected == "preview refused":
         if args[-1] == state.image:
             return local_id + "|" + approved + "\n"
         assert args[-1] == local_id
-        return json.dumps(entrypoint) + "\nnull\n" + (json.dumps(local_id) + "\n[]\n" if explicit or upstream else "")
+        assert args[2:4] == ("--format", "{{json .Id}}\n{{json .Config}}")
+        config = dict(Entrypoint=entrypoint, Env=[])
+        return json.dumps(local_id) + "\n" + json.dumps(config) + "\n"
     resolver.linux._local = inspect
     total, cap = (124610, 102) if argv[0] == "0.80" else (160*1024, 141)
     facts = dict(total_mib=total, available_mib=(cap+4)*1024)
@@ -1019,34 +1021,45 @@ if expected == "preview refused":
         from copy import deepcopy
         from unittest.mock import patch
 
-        def refused_start():
+        def refused_start(*, image_fault=False):
             with patch.object(runner, "dispatch") as dispatch:
                 try:
                     resolver.start_trial(start)
-                except resolver.HeavyConflict:
-                    pass
+                except resolver.HeavyConflict as exc:
+                    if image_fault:
+                        assert isinstance(exc.__context__, PermissionError), fault
                 else:
                     raise AssertionError("unverified wrapper launch")
                 dispatch.assert_not_called()
 
         for fault in ("repository", "digest", "id", "entry", "cmd"):
+            injected = []
             def drift(*args):
                 result = inspect(*args)
-                if fault == "repository":
-                    return result.replace(approved, "foreign@" + approved.split("@")[1])
-                if fault == "digest":
-                    return result.replace(approved, approved.split("@")[0] + "@sha256:" + "0"*64)
-                if args[-1] == local_id:
+                if fault in ("repository", "digest"):
+                    if args[-1] != state.image:
+                        return result
+                    repo, digest = approved.split("@")
+                    changed = "foreign@" + digest if fault == "repository" else repo + "@sha256:" + "0"*64
+                    altered = local_id + "|" + changed + "\n"
+                elif args[-1] == local_id:
+                    image, config = map(json.loads, result.splitlines())
                     if fault == "id":
-                        return result.replace(local_id, "sha256:" + "1"*64)
-                    if fault == "entry":
-                        return result.replace(entrypoint[0], "/bin/sh")
-                    if fault == "cmd":
-                        return result.replace("null", '["serve"]')
-                return result
+                        image = "sha256:" + "1"*64
+                    elif fault == "entry":
+                        config["Entrypoint"] = ["/bin/sh"]
+                    else:
+                        config["Cmd"] = ["serve"]
+                    altered = json.dumps(image) + "\n" + json.dumps(config) + "\n"
+                else:
+                    return result
+                assert altered != result, fault
+                injected.append(fault)
+                return altered
 
             with patch.object(resolver.linux, "_local", drift):
-                refused_start()
+                refused_start(image_fault=True)
+            assert injected == [fault]
         for fault in ("revision", "mount"):
             changed = deepcopy(proof)
             if fault == "revision":

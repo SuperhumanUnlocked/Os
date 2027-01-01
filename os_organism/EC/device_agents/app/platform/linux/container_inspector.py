@@ -863,7 +863,7 @@ def _local(*argv, timeout=DEFAULT_DOCKER_TIMEOUT_SEC, **options):
     if (type(result.returncode) is not int or result.returncode != 0
             or result.stderr != b"" or len(result.stdout) > _MAX_OUTPUT):
         raise PermissionError("local Docker evidence unavailable")
-    return result.stdout.decode("ascii")
+    return result.stdout.decode("utf-8" if argv[:2] == ("image", "inspect") else "ascii")
 
 
 def _trial_memory_facts():
@@ -883,28 +883,67 @@ def _trial_memory_facts():
 NVIDIA_ENTRYPOINT = "/opt/nvidia/nvidia_entrypoint.sh"
 
 
-def _trial_invocation(image, mode, *, upstream=False):
-    # Inspect the immutable local ID. The generated arguments replace CMD.
-    fmt = "{{json .Config.Entrypoint}}\n{{json .Config.Cmd}}"
-    if upstream or mode == "explicit_serve":
-        fmt += "\n{{json .Id}}\n{{json .Config.Env}}"
-    facts = list(map(json.loads, _local("image", "inspect", "--format", fmt, image).splitlines()))
-    if upstream or mode == "explicit_serve":
-        entry, cmd, resolved, env = facts
-        if (resolved != image or not re.fullmatch("sha256:[0-9a-f]{64}", image)
-                or env is not None and (not isinstance(env, list)
-                    or any(not isinstance(pair, str) or "=" not in pair for pair in env))):
-            raise PermissionError("unverified Trial image configuration")
-        if upstream:
-            from ...core.installed_assets import CACHE_REDIRECTS
+def _image_config(image):
+    # Never address optional fields in Go templates. Missing map keys can
+    # abort the CLI before we see even the immutable identity.
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError
+        return result
 
-            if CACHE_REDIRECTS.intersection(pair.partition("=")[0] for pair in env or []):
-                raise PermissionError("image redirects the approved HF cache")
-    else:
-        entry, cmd = facts
+    def invalid(_):
+        raise ValueError
+
+    try:
+        if not re.fullmatch("sha256:[0-9a-f]{64}", image):
+            raise ValueError
+        raw = _local("image", "inspect", "--format", "{{json .Id}}\n{{json .Config}}", image)
+        identity, data, tail = raw.split("\n")
+        config = json.loads(data, object_pairs_hook=unique, parse_constant=invalid)
+        if tail or json.loads(identity) != image or not isinstance(config, dict):
+            raise ValueError
+        fields = ("Entrypoint", "Cmd", "Env", "Volumes")
+        if any(key not in fields and key.lower() in {field.lower() for field in fields} for key in config):
+            raise ValueError
+        for key in ("Entrypoint", "Cmd", "Env"):
+            value = config.get(key)
+            if value is not None and (not isinstance(value, list) or any(
+                    not isinstance(arg, str) or "\0" in arg for arg in value)):
+                raise ValueError
+        names = set()
+        for pair in config.get("Env") or ():
+            name, sep, _ = pair.partition("=")
+            if not sep or not re.fullmatch("[a-zA-Z_][a-zA-Z_0-9]*", name) or name in names:
+                raise ValueError
+            names.add(name)
+        volumes = config.get("Volumes")
+        if volumes is not None:
+            from ...core.installed_assets import _bind_path
+
+            if not isinstance(volumes, dict) or any(
+                    not _bind_path(path) or meta != {} for path, meta in volumes.items()):
+                raise ValueError
+        return config
+    except (ValueError, TypeError, RecursionError, OSError, subprocess.SubprocessError):
+        # Decoder and transport exceptions can retain image environment bytes.
+        raise PermissionError("unverified Trial image configuration") from None
+
+
+def _trial_invocation(image, mode, *, upstream=False):
+    config = _image_config(image)
+    entry, cmd = config.get("Entrypoint"), config.get("Cmd")
+    if upstream:
+        from ...core.installed_assets import CACHE_REDIRECTS
+
+        if CACHE_REDIRECTS.intersection(pair.partition("=")[0] for pair in config.get("Env") or ()):
+            raise PermissionError("image redirects the approved HF cache")
     direct = mode == "image_entrypoint" and entry in (["vllm", "serve"], ["/usr/local/bin/vllm", "serve"])
     empty = mode == "explicit_serve" and entry in (None, [])
     wrapper = mode == "explicit_serve" and entry == [NVIDIA_ENTRYPOINT] and cmd is None
+    if wrapper and any(path == "/opt" or path == "/opt/nvidia" or path.startswith("/opt/nvidia/")
+                       for path in config.get("Volumes") or ()):
+        raise PermissionError("image volume shadows NVIDIA entrypoint or hooks")
     if cmd not in (None, []) or not (direct or empty or wrapper):
         raise PermissionError("incompatible Trial image invocation")
     return entry, cmd

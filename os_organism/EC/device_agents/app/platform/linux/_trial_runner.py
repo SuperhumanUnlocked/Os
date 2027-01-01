@@ -338,17 +338,19 @@ def _supervise(command, locks, limits, owned, deadline, window=None):
                 watch.health.close()
 
 
-def _guarded(command, locks, limits, owned, *, window=None):
+def _guarded(command, locks, limits, owned, *, expected, window=None):
     import select
 
     # Check the effective pinned image before arming, never during sampling.
-    if "--mount" in command or "--tmpfs" in command:
-        image = owned["launched"][0]
-        fmt = "{{json .Config.Env}}\n{{json .Config.Volumes}}"
-        env, volumes = map(json.loads, docker._local("image", "inspect", "--format", fmt, image).splitlines())
-        mounts = [command[i+1].split(":")[1] for i, arg in enumerate(command[:command.index(image)])
-                  if arg == "--volume"]
-        cache.image_paths(env, volumes, mounts)
+    image = owned["launched"][0]
+    config = docker._image_config(image)
+    if (config.get("Entrypoint"), config.get("Cmd")) != expected or command.count(image) != 1:
+        raise PermissionError("changed image invocation")
+    options = command[:command.index(image)]
+    mounts = [options[i+1].split(":")[1] for i, arg in enumerate(options) if arg == "--volume"]
+    if expected[0] == [docker.NVIDIA_ENTRYPOINT]:
+        mounts.append("/opt/nvidia")
+    cache.image_paths(config.get("Env"), config.get("Volumes"), mounts)
     deadline = guard.now() + 120_000
     # An anonymous input avoids a blocking pipe write to a stalled child.
     with ExitStack() as stack:
@@ -463,9 +465,9 @@ def protected(material, limits, check, *, trial, slot=None):
                 raise ValueError("changed Development memory plan")
             return confirmation
 
-        identity = _guarded(cmd, check.pass_fds, limits, owned, window=authorize)
+        identity = _guarded(cmd, check.pass_fds, limits, owned, expected=invocation[0], window=authorize)
     else:
-        identity = _guarded(cmd, check.pass_fds, limits, owned)
+        identity = _guarded(cmd, check.pass_fds, limits, owned, expected=invocation[0])
     # Exact ownership and caps were checked before the supervisor replied.
     # Do not put another blocking Docker round trip outside its deadline.
     check()

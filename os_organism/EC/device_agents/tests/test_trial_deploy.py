@@ -121,8 +121,11 @@ def test_trial_transport_limits_and_cleanup(monkeypatch):
 
         process.kill = kill
         process.wait = wait
-        monkeypatch.setattr(wire, "_argv", lambda _: [])
+        monkeypatch.setattr(wire, "_argv", lambda _: ["ssh", "fixture.invalid", "bridge"])
         monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+        with pytest.raises(ValueError, match="oversized"):
+            async with wire._transport(["ssh", "fixture.invalid", "x"*32000]):
+                pytest.fail("oversized bridge dispatched")
         with pytest.raises(TimeoutError):
             async with wire.channel(None) as conn:
                 await conn.receive(0)

@@ -55,7 +55,7 @@ def responder(w, order):
 
     account = order["account"]
     require(not inv.DEVELOPMENT and account_name() == account)
-    require(not w.command(w.CTL, "list-jobs", "--no-legend", "--no-pager"))
+    w.check_jobs()
     pid, invocation, policy = w.unit(w.PROD_UNIT, account)
     require(pid and policy[1] == order["group"])
     w.check_workers({pid, os.getpid()})

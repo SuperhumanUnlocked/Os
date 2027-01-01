@@ -113,8 +113,6 @@ def window(monkeypatch):
     def command(*args):
         if args[0] == "/usr/bin/ss":
             return "\n".join(rows)
-        if args[1] == "list-jobs":
-            return ""
         name = args[3]
         active = name == device.DEV_UNIT + ".service"
         prod = str(agent) + "/current/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000"
@@ -128,6 +126,7 @@ def window(monkeypatch):
         return "\n".join(f"{k}={v}" for k, v in fields.items())
 
     monkeypatch.setattr(device, "command", command)
+    monkeypatch.setattr(device, "check_jobs", lambda: None)
     from dataclasses import make_dataclass
 
     from os_organism.EC.device_agents.app.core.models import HeavyResult

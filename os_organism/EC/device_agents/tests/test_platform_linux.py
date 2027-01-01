@@ -50,7 +50,7 @@ def test_trial_image_command_and_memory(monkeypatch):
 
     def inspect(*args):
         assert args[-1] == image
-        return "\n".join(map(json.dumps, (entry, cmd, resolved, env))) + "\n"
+        return json.dumps(resolved) + "\n" + json.dumps(dict(Entrypoint=entry, Cmd=cmd, Env=env)) + "\n"
 
     monkeypatch.setattr(container_inspector, "_local", inspect)
     resolved, env = image, ["HF_HOME=/overridden"]
@@ -79,6 +79,69 @@ def test_trial_image_command_and_memory(monkeypatch):
 
 
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
+
+def test_pinned_image_cli_through_cache_guard(monkeypatch):
+    import json
+
+    from os_organism.EC.device_agents.app.core import resolver
+    from os_organism.EC.device_agents.app.platform.linux import _trial_runner as runner
+
+    reference = "nvcr.io/nvidia/vllm:26.12-py3@sha256:d67a0f152ac297159c7063a5b958beb7958b5c620b25e2a477ac63c98146da38"
+    image = "sha256:8dfb51692546996bdb95a33ba8bddfe37efd473e8ad39bc0b431de596c5b7918"
+    wrapper = [container_inspector.NVIDIA_ENTRYPOINT]
+    base = dict(Entrypoint=wrapper)
+    config = base
+    identity = image
+    failure = False
+    cut = False
+
+    def inspect(argv, **kwargs):
+        assert argv[:6] == ["docker", "--host", "unix:///var/run/docker.sock", "image", "inspect", "--format"]
+        fmt, key = argv[6:]
+        if key == reference:
+            assert fmt == '{{.Id}}|{{join .RepoDigests " "}}'
+            raw = image + "|" + reference.replace(":26.12-py3", "") + "\n"
+        else:
+            assert key == image and fmt == "{{json .Id}}\n{{json .Config}}"
+            data = config if isinstance(config, str) else json.dumps(config)
+            raw = json.dumps(identity) + "\n" + data + ("\n" if not cut else "")
+        return subprocess.CompletedProcess(argv, int(failure), raw.encode(), b"")
+
+    monkeypatch.setattr(container_inspector, "_survey_run", inspect)
+    monkeypatch.setattr(runner, "subprocess", MagicMock())
+    assert resolver._pinned_image(reference)[0] == image
+    command = ["docker", "--mount", "cache", "--volume", "/source:/model:ro", image, "vllm", "serve", "model"]
+    owned = dict(launched=(image, "rev"))
+
+    def invoke():
+        return container_inspector._trial_invocation(image, "explicit_serve", upstream=True)
+
+    def refuse():
+        with pytest.raises((PermissionError, ValueError)) as error:
+            runner._guarded(command, (), {}, owned, expected=(wrapper, None))
+        assert "secret" not in str(error.value)
+        runner.subprocess.Popen.assert_not_called()
+
+    for config in (base, dict(base, Cmd=None, Env=None, Volumes=None), dict(base, Env=[], Volumes={})):
+        assert invoke() == (wrapper, None)
+    for config in (None, [], "null", '{"Cmd":null,"Cmd":[]}', '{"Env":["secret',
+                   dict(base, Cmd=[]), dict(base, Cmd=["serve"]), dict(base, Cmd=False),
+                   dict(base, Entrypoint=["sh"]), dict(base, Env=["secret"]), dict(base, Volumes=[]),
+                   dict(base, Volumes={"/opt/nvidia": {}}), dict(base, Volumes={"/a/../b": {}}),
+                   dict(base, Volumes={"/a": None}), dict(base, Env=["A=" + "x"*32768])):
+        with pytest.raises(PermissionError) as error:
+            invoke()
+        assert "secret" not in str(error.value)
+        refuse()
+    for config in (dict(base, Env=["HF_HUB_CACHE=secret"]), dict(base, Volumes={"/model/sub": {}}),
+                   dict(base, Volumes={"/os-runtime-cache": {}}), {}):
+        refuse()
+    config = base
+    for identity, failure, cut in (("sha256:" + "f"*64, False, False), (image, True, False), (image, False, True)):
+        with pytest.raises(PermissionError):
+            invoke()
+        refuse()
+
 
 def test_stdlib_platform_not_shadowed():
     import platform as stdlib_platform  # absolute import -> stdlib
