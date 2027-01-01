@@ -212,6 +212,7 @@ class RuntimeManager:
         self._evidence = v2.evidence
         self.trial = None
         self._chat = None
+        self._chat_handoff = False
         self._cancel_requested = False
         # Host-process exit is not Heavy cancel. Reusing `_cancel_requested`
         # would let an in-flight load run cancel→`_stop_internal()` as a
@@ -1052,7 +1053,7 @@ class RuntimeManager:
         if self._chat is not None and not self._chat.cancelled:
             return self._chat.target[-1] == self._instance_id
         if self.is_operation_in_progress():
-            return self._active_task is self._load_task and not self._cancel_requested
+            return self._load_task is not None and self._active_task is self._load_task and not self._cancel_requested
         return self.resolve_stop_target(log_absence=False) is not None
 
     def can_refresh(self) -> bool:
@@ -1381,7 +1382,7 @@ class RuntimeManager:
         self._active_task = self._load_task = task
 
     def is_operation_in_progress(self) -> bool:
-        return self._active_task is not None and not self._active_task.done()
+        return self._chat_handoff or (self._active_task is not None and not self._active_task.done())
 
     async def _heavy_evidence(self, profile_id, *, starting=False):
         row = self._read_row(profile_id)
@@ -2033,7 +2034,7 @@ class RuntimeManager:
         if self._host_exiting:
             return {**refused, "reason": "Host exiting"}
         if self.is_operation_in_progress():
-            if not cancel or self._active_task is not self._load_task or self._cancel_requested:
+            if not cancel or self._load_task is None or self._active_task is not self._load_task or self._cancel_requested:
                 return refused
             self._cancel_requested = True
             self._cold_cancel.set()

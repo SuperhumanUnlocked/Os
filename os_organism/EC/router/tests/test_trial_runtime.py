@@ -776,33 +776,215 @@ async def test_full_trial_chat_budget_and_delivery(monkeypatch, caplog):
         _long_chat.encode(dict(x=raw["x"] + "a"))
 
 
-async def test_busy_stop_fences_reply_and_replacement(monkeypatch):
-    from os_organism.EC.router.core import _long_chat
+@pytest.mark.parametrize("case", [*control.Instance.model_fields, "survey", "inference", "loss",
+                                  "replacement", "uncertain", "timeout", "after", "connected", "stuck", "drift"])
+async def test_busy_stop_fences_reply_and_replacement(monkeypatch, tmp_path, case):
+    import threading
+    from contextlib import contextmanager
 
-    manager = SimpleNamespace(_chat=None, _unresolved=MagicMock())
-    manager._run_exclusive = lambda _, action: action()
-    manager.trial = SimpleNamespace(stop=AsyncMock(return_value="off"))
-    monkeypatch.setattr(heavy, "_get_manager", lambda: manager)
-    instance = control.Instance(device_id="spark", client_id="internal_2", profile_id="model",
-                                candidate_session_id="a"*64, candidate_bundle_id="b"*64, expected_instance_id="c"*64)
-    busy = asyncio.Event()
+    from fastapi import HTTPException
 
-    async def chat():
-        with _long_chat.track(manager, ("trial", "a"*64, "b"*64, "c"*64)):
-            busy.set()
+    config = SimpleNamespace(runtime_target=SimpleNamespace(agent=SimpleNamespace(endpoint=URL)))
+    manager = RuntimeManager(config, URL)
+    manager.reconcile_control([])
+    monkeypatch.setattr(heavy, "_runtime_manager", manager)
+    identity = control.Instance(device_id="spark", client_id="internal_2", profile_id="model",
+                                candidate_session_id="a"*64, candidate_bundle_id="b"*64, expected_instance_id=CID)
+    binding = identity.model_dump(exclude={"expected_instance_id"})
+    selection = control.Selection(**binding, profile_revision="e"*64, expected_launch="f"*64,
+                                  device="spark", runtime="vllm", runtime_version="1")
+    detail = dict(start=selection.start(), device="spark", runtime="vllm", runtime_version="1",
+                  model="fixture", container="vllm_one", instance_id=CID, port=8199, _protection="d10", _context=262144)
+    slot = dict(state="ASSIGNED", session_id="a"*64, bundle_id="b"*64, profile_id="model",
+                profile_revision="e"*64, expected_launch="f"*64)
+    window = object.__new__(pl.Window)
+    window.endpoint, window.port, window.listening = URL, 8199, True
+    window.target = dict(device_id="spark", client_id="internal_2")
+    window.item = dict(release="1"*64, version="1.0.51", bundle="2"*64)
+    window.failed, window.busy, window.stopped = False, asyncio.Lock(), None
+    window.trust, window.slot = "3"*64, slot
+    window.marker = tmp_path / "channel.pending"
+    window.decision = dict(instance=CID, effect=None, binding=window.trust, slot=slot)
+    pl._window.save(window.marker, window.decision)
+    entered, release = asyncio.Event(), asyncio.Event()
+    loop = asyncio.get_running_loop()
+    effects, frames = [], []
+    live = CID
+    active = False
+    delayed = case in {"survey", "loss", "timeout", "connected", "stuck"}
+    manager.trial = trial = control.TrialControl(manager, lambda: [], window=window)
+    trial.ready, trial.verified = identity, detail
+    trial.guard = SimpleNamespace(check=AsyncMock())
+    guard = trial.guard
+
+    @contextmanager
+    def hold():
+        nonlocal active
+        if window.failed:
+            raise PermissionError("lost window")
+        assert not active and window.busy.locked()
+        active = True
+        try:
+            yield
+        finally:
+            active = False
+
+    async def check():
+        assert not window.failed and pl.document(window.marker.read_bytes()) == window.decision
+
+    def write(raw):
+        assert active and not frames and int.from_bytes(raw[:4], "big") == len(raw) - 4
+        frames.append(pl.document(raw[4:]))
+
+    stream = asyncio.StreamReader()
+
+    async def drain():
+        nonlocal delayed
+        assert active and frames[0]["op"] == "survey"
+        raw = pl.encode(dict(predecessor=window.trust, instance=live, listening=bool(live), trial=slot))
+        stream.feed_data(len(raw).to_bytes(4, "big"))
+        if delayed and (case != "connected" or frames[0]["connected"]):
+            delayed = False
+            entered.set()
+            return
+        frames.pop()
+        stream.feed_data(raw)
+
+    def finish_frame():
+        assert active and window.busy.locked() and manager._operation_lock.locked()
+        frame = frames.pop()
+        if case == "connected":
+            assert frame["connected"] and window.model_socket is connection.sock and not closed.is_set()
+        if case == "loss":
+            stream.feed_eof()
+        else:
+            stream.feed_data(pl.encode(dict(predecessor=window.trust, instance=live, listening=True, trial=slot)))
+
+    async def dispatch(action):
+        nonlocal live
+        assert active and not frames and manager._operation_lock.locked()
+        assert action["op"] == "stop" and action["instance"] == live == CID
+        effects.append(action["body"])
+        window.decision.update(effect="stop")
+        pl._window.save(window.marker, window.decision)
+        live = "4"*64 if case == "after" else None
+        if case == "uncertain":
+            raise EOFError
+        return dict(outcome="OFF", instance_id=CID)
+
+    async def get(url, path, **kwargs):
+        assert url == window.url
+        if path == "/info":
+            return dict(**window.target, release_id="1"*64, agent_version="1.0.51", profile_bundle_id="2"*64)
+        if path == "/runtime/v2/trial":
+            return detail
+        assert path == "/runtime/v2/state"
+        profile = "changed" if case == "drift" and closed.is_set() else "model"
+        rows = [dict(namespace="trial", container_name="vllm_one", instance_id=live,
+                     profile_id=profile, session_id="a"*64, bundle_id="b"*64)] if live else []
+        return dict(version=2, operations=dict(service=["info"], productive=["state"], workload=["workload.observe"],
+                                              trial=["trial.describe", "heavy.stop.expected_instance"]),
+                    occupancy="TRIAL" if live else "FREE", live=rows, live_complete=True, trial=slot, ollama="INACTIVE")
+
+    window.hold, window._channel_check, window._dispatch = hold, check, dispatch
+    writer = SimpleNamespace(write=write, drain=drain)
+    window.wire = pl._trial_ssh._Channel(SimpleNamespace(stdin=writer, stdout=stream))
+    monkeypatch.setattr(control.v2, "agent_get", get)
+    monkeypatch.setattr(control, "agent_get", get)
+    if case == "stuck":
+        receive = window.wire.receive
+
+        async def stubborn(timeout):
             try:
-                await asyncio.Event().wait()
+                return await receive(timeout)
             except asyncio.CancelledError:
-                return "late reply"
+                await release.wait()
+                raise
 
-    task = asyncio.create_task(chat())
-    await busy.wait()
-    with pytest.raises(Exception, match="409"):
-        await heavy.trial_stop(instance.model_copy(update={"expected_instance_id": "d"*64}))
-    assert not task.done()
-    assert await heavy.trial_stop(instance) == "off"
-    assert task.cancelled()
-    manager.trial.stop.assert_awaited_once_with(instance)
+        window.wire.receive = stubborn
+    closed, late = threading.Event(), threading.Event()
+
+    def request(connection, payload, *, tokenize=False):
+        if tokenize:
+            return dict(count=253685, max_model_len=262144)
+        loop.call_soon_threadsafe(entered.set)
+        assert closed.wait(10)
+        late.set()
+        return dict(model="fixture", choices=[dict(message=dict(content="late"), finish_reason="stop")],
+                    usage=dict(prompt_tokens=253685, completion_tokens=1, total_tokens=253686))
+
+    connection = MagicMock()
+    connection.sock.shutdown.side_effect = lambda _: closed.set()
+    monkeypatch.setattr(control.http.client, "HTTPConnection", lambda *a, **kw: connection)
+    monkeypatch.setattr(control, "_request", request)
+    message = control.Message(instance=identity, model="fixture", max_tokens=8192,
+                              messages=[dict(role="user", content="x"*253685)])
+    chat = asyncio.create_task(heavy.trial_chat(message))
+    try:
+        async with asyncio.timeout(5):
+            while not entered.is_set() and not chat.done():
+                await asyncio.sleep(0)
+        if chat.done():
+            await chat
+        assert entered.is_set() and manager._operation_lock.locked()
+        if case in control.Instance.model_fields:
+            wrong = identity.model_copy(update={case: "9"*64})
+            with pytest.raises(HTTPException) as refusal:
+                await heavy.trial_stop(wrong)
+            assert refusal.value.status_code == 409 and not chat.done() and trial.ready == identity
+            assert not closed.is_set() and not effects
+        if case == "replacement":
+            live = "4"*64
+        async def compete():
+            await manager._chat.done.wait()
+            assert not manager._operation_lock.locked()
+            assert manager.is_operation_in_progress() and not manager.can_stop()
+            assert not (await manager.stop(cancel=True))["ok"]
+            with pytest.raises(HTTPException) as conflict:
+                await heavy.trial_stop(identity)
+            assert conflict.value.status_code == 409
+
+        competitor = asyncio.create_task(compete()) if case == "survey" else None
+        stop = asyncio.create_task(heavy.trial_stop(identity))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        if case in {"timeout", "stuck"}:
+            clock = loop.time
+            monkeypatch.setattr(loop, "time", lambda: clock() + 6)
+        elif case in {"survey", "loss", "connected"}:
+            finish_frame()
+        if case in {"loss", "timeout", "replacement", "uncertain", "after", "stuck", "drift"}:
+            with pytest.raises(HTTPException):
+                await stop
+            assert manager._control_state == control.ControlState.UNRESOLVED and trial.guard is guard
+            assert effects == ([identity.stop()] if case in {"uncertain", "after"} else [])
+            assert pl.document(window.marker.read_bytes())["effect"] == ("stop" if case == "uncertain" else None)
+            if case == "stuck":
+                assert not chat.done() and manager._operation_lock.locked() and active
+                with pytest.raises(HTTPException):
+                    await heavy.trial_stop(identity)
+                release.set()
+                await asyncio.gather(chat, return_exceptions=True)
+                assert not effects and not active
+            if case != "drift":
+                assert window.failed
+        else:
+            assert await stop == dict(outcome="OFF", instance_id=CID)
+            assert effects == [identity.stop()] and not window.failed and not frames and not live
+            assert manager._control_state == control.ControlState.CONTROLLED
+            if competitor:
+                await competitor
+            if case == "connected":
+                assert closed.is_set()
+            elif case != "survey":
+                assert closed.is_set() and await asyncio.to_thread(late.wait, 2)
+            assert chat.cancelled()
+        assert trial.ready is None
+    finally:
+        release.set()
+        closed.set()
+        chat.cancel()
+        await asyncio.gather(chat, return_exceptions=True)
 
 
 @pytest.mark.parametrize("seconds, status", [(121, 200), (1801, 504)])

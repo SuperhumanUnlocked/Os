@@ -35,6 +35,7 @@ class Episode:
         self.task = asyncio.current_task()
         self.done = asyncio.Event()
         self.cancelled = False
+        self.interrupted = False
         self.start = asyncio.get_running_loop().time()
         self.evidence = dict(request=secrets.token_hex(16), instance=target[-1], generation=target[-2],
                              trimmed=False, finish=None, usage=None, digest=None, outcome="unknown")
@@ -80,6 +81,7 @@ def track(manager, target):
         episode.evidence.update(outcome="timeout")
         raise
     except asyncio.CancelledError:
+        episode.interrupted = True
         episode.evidence.update(outcome="cancelled", digest=None)
         raise
     finally:
@@ -92,14 +94,24 @@ def track(manager, target):
 async def interrupt(manager, target):
     episode = getattr(manager, "_chat", None)
     if not isinstance(episode, Episode):
-        return
+        return False
     if episode.target != target or episode.cancelled:
         raise ValueError("Chat target changed")
     episode.cancelled = True
+    # Keep competing operations out between the chat's slot release and
+    # the stop coroutine resuming. Only the owner releases the actual lock.
+    manager._chat_handoff = True
     episode.task.cancel()
     try:
         async with asyncio.timeout(5):
             await episode.done.wait()
-    except TimeoutError:
+        if not episode.interrupted:
+            raise ValueError("Chat did not yield cleanly")
+        return True
+    except (TimeoutError, ValueError, asyncio.CancelledError):
+        if target[0] == "trial":
+            manager.trial.ready = None
         manager._unresolved("Chat cancellation unverified")
         raise
+    finally:
+        manager._chat_handoff = False

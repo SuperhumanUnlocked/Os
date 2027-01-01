@@ -245,12 +245,15 @@ async def _exclusive_trial(action):
 
 @router.post("/trial/stop", include_in_schema=False)
 async def trial_stop(instance: Instance):
-    target = ("trial", instance.candidate_session_id, instance.candidate_bundle_id, instance.expected_instance_id)
+    manager = _get_manager()
+    trial = _trial()
     try:
-        await _long_chat.interrupt(_get_manager(), target)
+        interrupted = await _long_chat.interrupt(manager, instance.chat_target())
     except (ValueError, TimeoutError):
         raise HTTPException(409, "Trial stop handoff unverified") from None
-    return await _exclusive_trial(lambda: _trial().stop(instance))
+    if manager is not _get_manager() or trial is not manager.trial:
+        raise HTTPException(409, "Trial control changed")
+    return await _exclusive_trial(lambda: trial.stop(instance, interrupted=interrupted))
 
 
 @router.post("/trial/chat", include_in_schema=False)

@@ -31,6 +31,10 @@ class Target(BaseModel):
 class Instance(Target):
     expected_instance_id: str = Field(pattern=v2._ID)
 
+    def chat_target(self):
+        return ("trial", self.device_id, self.client_id, self.profile_id,
+                self.candidate_session_id, self.candidate_bundle_id, self.expected_instance_id)
+
     def stop(self):
         return dict(namespace="trial", **self.model_dump(exclude={"device_id", "client_id"}))
 
@@ -137,7 +141,9 @@ class TrialControl:
                 raise v2.Refusal("Target changed")
             info, state = await v2.service_evidence(self.url)
         else:
-            info, state = await v2.window_evidence(self.window, endpoint, self.url, self.connected)
+            episode = self.manager._chat
+            chat = episode is not None and episode.task is asyncio.current_task()
+            info, state = await v2.window_evidence(self.window, endpoint, self.url, self.connected, chat=chat)
         target = dict(device_id=info["device_id"], client_id=info["client_id"])
         live = [item for item in state.live if item.namespace == "trial"]
         instance = None
@@ -265,6 +271,8 @@ class TrialControl:
                 self.window.model_socket = connected
             if await self.verify(instance) != detail or self.cancelled or self.manager._host_exiting:
                 raise v2.Refusal("Trial request abandoned")
+            if message is not None and self.manager._chat and self.manager._chat.cancelled:
+                raise asyncio.CancelledError
             if deadline is not None:
                 connected.settimeout(remaining())
             # Once scheduled, even a failed write may have reached the server.
@@ -504,10 +512,10 @@ class TrialControl:
                 self.warming = self.cancelled = False
                 m._active_task = None
 
-    async def stop(self, instance):
+    async def stop(self, instance, *, interrupted=False):
         target, state, live = await self.observe()
         state.require("trial", "heavy.stop.expected_instance")
-        if live != instance:
+        if live != instance or (interrupted and (not state.live_complete or state.occupancy != "TRIAL")):
             raise v2.Refusal("Stop target changed")
         self.ready = None
         self.manager._unresolved("Trial stop awaiting verification")
@@ -518,6 +526,8 @@ class TrialControl:
         current, after, _ = await self.observe()
         if current != target or any(item.instance_id == instance.expected_instance_id for item in after.live):
             raise v2.Refusal("Stop evidence changed")
+        if interrupted and (not after.live_complete or after.live or after.occupancy != "FREE"):
+            raise v2.Refusal("Trial vacancy unverified")
         # OFF applies solely to this receipt. A damaged assignment or another
         # occupant cannot turn that fact into permission for another start.
         if after.occupancy == "FREE":
@@ -533,8 +543,7 @@ class TrialControl:
             raise v2.Refusal("Trial is not ready")
         try:
             instance = message.instance
-            target = ("trial", instance.candidate_session_id, instance.candidate_bundle_id, instance.expected_instance_id)
-            with _long_chat.track(self.manager, target) as episode:
+            with _long_chat.track(self.manager, instance.chat_target()) as episode:
                 episode.evidence["session"] = instance.candidate_session_id
                 if self.window is not None:
                     episode.evidence["release"] = self.window.item["release"]

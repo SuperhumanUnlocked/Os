@@ -1,5 +1,6 @@
 """Router-side validation of Agent runtime evidence. No cached launch permissions."""
 
+import asyncio
 import hashlib
 import json
 import math
@@ -197,12 +198,27 @@ async def _read_evidence(url, client_id, device_id):
         raise Refusal("Agent identity or runtime evidence unknown") from exc
 
 
-async def window_evidence(window, physical, url, connected):
+async def _chat_survey(window, connected):
+    # Drain exactly one frame with its original locks and model socket.
+    # Reserve one second of the stop handoff for unwinding the slot.
+    survey = asyncio.create_task(window.request("survey", connected=connected))
+    try:
+        return await asyncio.shield(survey)
+    except asyncio.CancelledError:
+        async with asyncio.timeout(4):
+            await survey
+        raise
+
+
+async def window_evidence(window, physical, url, connected, *, chat=False):
     """A loopback forward never replaces the configured physical target."""
     if (physical != window.endpoint or url != window.url or url != "http://127.0.0.1:18001"
             or window.model != ("127.0.0.1", 18199)):
         raise Refusal("Changed Development transport")
-    observation = await window.request("survey", connected=connected)
+    if chat:
+        observation = await _chat_survey(window, connected)
+    else:
+        observation = await window.request("survey", connected=connected)
     info, state = await _read_evidence(url, **window.target)
     if (info["release_id"] != window.item["release"] or info["agent_version"] != window.item["version"]
             or info["profile_bundle_id"] != window.item["bundle"] or state.trial.model_dump() != observation["trial"]
