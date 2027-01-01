@@ -32,11 +32,16 @@ $ABSENT = 'the dot-source names no PowerShell file of the candidate'
 $UNMODELED = 'the members of a type are not analyzed'
 
 # The parser loads what these name, so they are looked for in the text, in
-# comments and strings too: a file too many is a visible gap.
+# comments and strings too: a file too many is a visible gap. A configuration
+# is the word, a name and a block; where the name is quoted or computed and
+# can run over lines, the word at the start of a statement is enough.
 $GAP = '(?:\s|`|<#.*?#>|#[^\n]*\n)'
+$BARE = '(?:`.|[^\s{}`''"($@\u2018-\u201E])'
+$OPEN = '[''"($@\u2018-\u201E]'
 $LOADING = [regex]::new(
-    "using$GAP+(?:module|assembly)\b|(?<![\w`$.-])configuration$GAP+" +
-    "(?:'[^']*'|""[^""]*""|\([^{}]*\)|\`$\{[^}]*\}|[^\s{}]+)$GAP*\{", 'IgnoreCase, Singleline, CultureInvariant')
+    "using$GAP+(?:module|assembly)\b|" +
+    "(?<![\w`$.-])configuration$GAP+(?:$BARE+$GAP*\{|$BARE*$OPEN[^\n]*?(?:\n\s*)?\{)|" +
+    "(?<=(?:^|[\n;{}()\]|&=`]|#>)\s*)configuration$GAP+$BARE*$OPEN", 'IgnoreCase, Singleline, CultureInvariant')
 
 # What a walk needs of one syntax tree, in source order.
 class Walker : System.Management.Automation.Language.AstVisitor2 {

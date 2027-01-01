@@ -40,6 +40,7 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("s/using.ps1", "# first\nusing module Os\nfunction No { }\n"),
     ("s/load.ps1", "using <# a #> assembly 'os.dll'\n"),
     ("s/state.ps1", "Configuration Os\n{ Node n { } }\n"),
+    ("s/named.ps1", "configuration \"$('a b')\" { Node n { } }\n"),
     ("s/broken.ps1", "function Open {\n"),
     (
         "s/needs.ps1",
@@ -188,6 +189,7 @@ fn a_call_ends_at_the_function_in_scope_or_stays_open() {
         ("s/using.ps1", (2, 1, 2, 13)),
         ("s/load.ps1", (1, 1, 1, 23)),
         ("s/state.ps1", (1, 1, 2, 2)),
+        ("s/named.ps1", (1, 1, 1, 27)),
         ("s/broken.ps1", (1, 15, 1, 16)),
     ] {
         let facts = &block(&first, path).facts;

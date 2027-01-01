@@ -429,7 +429,7 @@ A link's `expression` is one alias; its `conditions` are the `if`, `try`, `excep
 | `& $x`, `& { … }` | `UNRESOLVED`, no static name |
 | A dot-source that is computed, names no file of the candidate, or names one without facts | The first two: `UNRESOLVED`. Every command after it in its scope, and in the functions reached from there: `UNRESOLVED`, with the definitions it would have otherwise |
 | A class or enum | `UNRESOLVED` (`DEFINES`): its members are no nodes; the commands in its methods are calls like any other |
-| `using module`, `using assembly`, a DSC configuration | `PARSE_FAILED`, not parsed, since the parser would load what they name. Found in the text, so a comment that reads like one counts as well |
+| `using module`, `using assembly`, a DSC configuration | `PARSE_FAILED`, not parsed, since the parser would load what they name. Found in the text, conservatively: a comment or string that reads like one counts as well |
 | A parse error, other text than UTF-8, a lone carriage return | `PARSE_FAILED`, no facts of the file |
 
 **Not observed:** aliases a script makes, functions made through the `function:` drive or `Invoke-Expression`, and scripts started as programs (`-File`, `& $path`). Since every cmdlet is a gap, an analysis of real code is `PARTIAL`.
