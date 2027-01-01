@@ -7,8 +7,8 @@ use super::*;
 
 /// Two functions of one name in files that do not know each other; a caller of
 /// one of them, with text before the call that UTF-16 and UTF-8 count
-/// differently; both files at once; and names a function's own scope, a
-/// caller's scope or an alias decides.
+/// differently; both files at once; names a function's own scope, a caller's
+/// scope or an alias decides; and definitions that are made under a condition.
 const SCRIPTS: &[(&str, &str)] = &[
     (
         "s/lib.ps1",
@@ -37,6 +37,11 @@ const SCRIPTS: &[(&str, &str)] = &[
         "s/computed.ps1",
         "function Known { }\nKnown\n. $tools\nKnown\nRead-It\n",
     ),
+    (
+        "s/when.ps1",
+        "if ($x) { function When { }; When }\nWhen\nif ($x) { . $PSScriptRoot/lib.ps1 }\n\
+         Assert-It\nif ($x) { When }\n",
+    ),
     ("s/using.ps1", "# first\nusing module Os\nfunction No { }\n"),
     ("s/load.ps1", "using <# a #> assembly 'os.dll'\n"),
     ("s/state.ps1", "Configuration Os\n{ Node n { } }\n"),
@@ -53,6 +58,7 @@ const DEPENDS: &str = "it depends on a dot-source that is not resolved";
 const COMPUTED: &str = "the path of the dot-source is computed";
 const SEVERAL: &str =
     "more than one definition is in scope, and the source does not decide which one runs";
+const CONDITIONAL: &str = "its definition is conditional and may not be in effect here";
 const LOADING: &str = "not parsed: it may load a module, an assembly or a configuration";
 
 /// Everything the block of `path` says but its definitions, one line each:
@@ -183,6 +189,25 @@ fn a_call_ends_at_the_function_in_scope_or_stays_open() {
             format!("3:3-12 {COMPUTED}:"),
         ],
     );
+
+    // Only the call in the block of the definition is certain to have it: the
+    // same words in another `if` can have another answer.
+    expect(
+        &first,
+        "s/when.ps1",
+        vec![
+            line("1:30-34 when.ps1 > when.ps1#When if ($x)"),
+            line("2:1-5 when.ps1 > when.ps1#When definition under: if ($x)"),
+            format!("2:1-5 {CONDITIONAL}:"),
+            line("3:13-34 when.ps1 > lib.ps1 if ($x)"),
+            line("4:1-10 when.ps1 > lib.ps1#Assert-It definition under: if ($x)"),
+            format!("4:1-10 {CONDITIONAL}:"),
+            line("5:11-15 when.ps1 > when.ps1#When if ($x), definition under: if ($x)"),
+            format!("5:11-15 {CONDITIONAL}:"),
+        ],
+    );
+    let open = &block(&first, "s/when.ps1").facts.gaps;
+    assert!(open.iter().all(|gap| gap.code == GapCode::PartialTarget));
 
     // What could load code is not parsed: not even its other lines are facts.
     for (path, at) in [

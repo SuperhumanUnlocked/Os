@@ -422,7 +422,8 @@ A link's `expression` is one alias; its `conditions` are the `if`, `try`, `excep
 
 | Found | Answer |
 |---|---|
-| One definition that decides | Link, `INFERRED`: a script that dot-sources this one can redefine it |
+| One definition that is always in effect there | Link, `INFERRED`: a script that dot-sources this one can redefine it |
+| One function, made or dot-sourced under a condition (also a chain, `try`, a part of a script with `begin` or `process`, an earlier round of a loop, or `script:` inside a function) | Link with the further condition `definition under: …`, and `PARTIAL_TARGET`. Plain only for a call after it in the same block: the same words in another `if` prove nothing |
 | More than one, and the source does not decide (a condition, a later redefinition, a caller's own) | `UNRESOLVED` with all of them, no link |
 | Defined in a script block whose scope may have ended; an alias of the host has the name and comes first | `UNRESOLVED` with the candidate |
 | None: cmdlets, programs, functions of files not in scope | One `UNRESOLVED` per command, origin `UNKNOWN`. No list of names |

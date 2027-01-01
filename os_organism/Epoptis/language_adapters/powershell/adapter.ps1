@@ -15,7 +15,7 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 
 $ID = 'powershell'
-$VERSION = '1'
+$VERSION = '2'
 $PROTOCOL_VERSION = 4
 $METHOD = 'ast'
 $IGNORE_CASE = [System.StringComparer]::OrdinalIgnoreCase
@@ -24,6 +24,7 @@ $IGNORE_CASE = [System.StringComparer]::OrdinalIgnoreCase
 $NOWHERE = 'no function in scope here has this name'
 $SEVERAL = 'more than one definition is in scope, and the source does not decide which one runs'
 $UNSURE = 'its definition in a script block may not be in effect here'
+$CONDITIONAL = 'its definition is conditional and may not be in effect here'
 $DEPENDS = 'it depends on a dot-source that is not resolved'
 $ALIASED = 'PowerShell has an alias of this name, which comes before a function'
 $NAMELESS = 'the command has no static name'
@@ -80,8 +81,10 @@ class Brought {
     [int] $at
     [Declared] $function
     [string] $file = ''
-    # It may not be in effect after its statement: a condition is around it.
-    [bool] $conditional
+    # Under what it is in effect after its statement; empty: always.
+    [string] $under = ''
+    # Where that is known to hold: the block the statement is in, after it.
+    [object] $region
     # Made in a script block, which may have a scope of its own.
     [bool] $leaked
 }
@@ -114,6 +117,9 @@ class Call {
     [System.Collections.Generic.List[Declared]] $targets = [System.Collections.Generic.List[Declared]]::new()
     [bool] $depends
     [bool] $unsure
+    # Under what its targets are in effect, and whether that is all it has.
+    [System.Collections.Generic.List[string]] $under = [System.Collections.Generic.List[string]]::new()
+    [bool] $open
     # Decided in the scope of a function or block, which comes before its
     # caller's.
     [bool] $settled
@@ -270,6 +276,19 @@ function Get-Condition($Around, $Inside) {
     return ''
 }
 
+# The conditions the source puts on $Node within its function, outermost first.
+function Get-Conditions($Node) {
+    $conditions = [System.Collections.Generic.List[string]]::new()
+    $inside = $Node
+    for ($around = $Node.Parent; $null -ne $around; $around = $around.Parent) {
+        if ($around -is [System.Management.Automation.Language.FunctionDefinitionAst]) { break }
+        $condition = Get-Condition $around $inside
+        if ($condition) { $conditions.Insert(0, (Get-Excerpt $condition)) }
+        $inside = $around
+    }
+    return , $conditions
+}
+
 # The scope a syntax node makes or is in. $Known: the scopes of its file by
 # node, the functions among them by their definition.
 function Get-Scope([Source]$Source, $Node, $Known) {
@@ -292,22 +311,38 @@ function Get-Scope([Source]$Source, $Node, $Known) {
 }
 
 # Say that $Node, in the statement $Statement, brings $Function or what $File
-# has into $Scope; neither: something unknown.
-function Add-Brought([Scope]$Scope, $Node, $Statement, [Declared]$Function, [string]$File) {
+# has into $Scope; neither: something unknown. $Within: the function or block
+# that does so in a scope around its own, or ''.
+function Add-Brought([Scope]$Scope, $Node, $Statement, [Declared]$Function, [string]$File, [string]$Within) {
+    # What is first in a chain, or assigned, runs when the whole does.
+    while (($Statement.Parent -is [System.Management.Automation.Language.PipelineChainAst] -and
+            [object]::ReferenceEquals($Statement.Parent.LhsPipelineChain, $Statement)) -or
+        $Statement.Parent -is [System.Management.Automation.Language.AssignmentStatementAst]) { $Statement = $Statement.Parent }
     $body = $Statement.Parent
-    $always = $body -is [System.Management.Automation.Language.NamedBlockAst]
-    if ($always) {
-        # Those of a script with several parts do not run in their order.
+    $region = $null
+    $under = ''
+    if ($body -is [System.Management.Automation.Language.NamedBlockAst]) {
+        # Those of a script with several parts do not run in their order; only
+        # `begin` runs before the others.
         $parts = $body.Parent
-        $always = $null -eq $parts.BeginBlock -and $null -eq $parts.ProcessBlock -and $null -eq $parts.CleanBlock
+        $region = [object]::ReferenceEquals($body, $parts.BeginBlock) -and $null -eq $parts.CleanBlock ? $parts.Extent : $body.Extent
+        if ($null -ne $parts.BeginBlock -or $null -ne $parts.ProcessBlock -or $null -ne $parts.CleanBlock) {
+            $under = "$($body.BlockKind)".ToLowerInvariant()
+        }
+    } else {
+        if ($body -is [System.Management.Automation.Language.StatementBlockAst]) { $region = $body.Extent }
+        $under = [string]::Join('; ', (Get-Conditions $Node))
+        if ($under -eq '') { $under = 'a block of its own' }
     }
+    if ($Within -ne '') { $under = $under -eq '' ? $Within : "$Within; $under" }
     $leaked = $false
     while ($true) {
         $brought = [Brought]::new()
         $brought.at = $Node.Extent.StartOffset
         $brought.function = $Function
         $brought.file = $File
-        $brought.conditional = -not $always
+        $brought.under = $under
+        $brought.region = $region
         $brought.leaked = $leaked
         $Scope.brings.Add($brought)
         if (-not $Scope.block) { return }
@@ -383,22 +418,20 @@ function Read-Statements([Source]$Source, $Found, $Tokens) {
         $Source.functions.Add($declared)
         $known.functions[$node] = $declared
         if ($name -eq 'Join-Path') { $ownJoin = $true }
-        if ($modifier -in 'global', 'script') { Add-Brought $Source.script $node $node $declared '' } else {
-            Add-Brought $scope $node $node $declared ''
-        }
+        if ($modifier -in 'global', 'script') {
+            $within = [object]::ReferenceEquals($scope, $Source.script) ? '' :
+                $null -eq $declared.parent ? 'a script block' : "function $($declared.parent.name)"
+            Add-Brought $Source.script $node $node $declared '' $within
+        } else { Add-Brought $scope $node $node $declared '' '' }
     }
     foreach ($node in $Found) {
         if ($node -isnot [System.Management.Automation.Language.CommandAst]) { continue }
         $scope = Get-Scope $Source $node.Parent $known
-        $conditions = [System.Collections.Generic.List[string]]::new()
+        $conditions = Get-Conditions $node
         $loops = [System.Collections.Generic.List[object]]::new()
-        $inside = $node
         for ($around = $node.Parent; $null -ne $around; $around = $around.Parent) {
             if ($around -is [System.Management.Automation.Language.FunctionDefinitionAst]) { break }
-            $condition = Get-Condition $around $inside
-            if ($condition) { $conditions.Insert(0, (Get-Excerpt $condition)) }
             if ($around -is [System.Management.Automation.Language.LabeledStatementAst]) { $loops.Add($around.Extent) }
-            $inside = $around
         }
         $callee = $node.CommandElements[0]
         $name = $node.GetCommandName()
@@ -414,7 +447,7 @@ function Read-Statements([Source]$Source, $Found, $Tokens) {
                 $dot.file = $path
             }
             $Source.dots.Add($dot)
-            Add-Brought $scope $node $node.Parent $null $dot.file
+            Add-Brought $scope $node $node.Parent $null $dot.file ''
             continue
         }
         $call = [Call]::new()
@@ -461,7 +494,9 @@ function Get-Brought([Scope]$Scope, [string[]]$Open) {
             $brought = [Brought]::new()
             $brought.at = $one.at
             $brought.function = $item.function
-            $brought.conditional = $one.conditional -or $item.conditional
+            # The place of this dot-source says nothing of a condition in the file.
+            $brought.under = [string]::Join('; ', @(@($one.under, $item.under) -ne ''))
+            $brought.region = $item.under -eq '' ? $one.region : $null
             $brought.leaked = $one.leaked -or $item.leaked
             $all.Add($brought)
         }
@@ -503,23 +538,29 @@ function Resolve-Call([Call]$Call) {
         $decided = $false
         foreach ($at in Get-Meanings $scope $Call.name) {
             $one = $scope.all[$at]
-            $sure = -not ($one.conditional -or $one.leaked)
+            $under = $one.under
+            if ($null -ne $one.region -and $one.region.StartOffset -le $one.at -and $one.at -lt $start -and $start -lt $one.region.EndOffset) {
+                $under = ''
+            }
             if ($own -and $one.at -ge $start) {
                 # Later in the text, but before it in the next round of a loop.
                 $again = $false
                 foreach ($loop in $Call.loops) { $again = $again -or ($loop.StartOffset -le $one.at -and $one.at -lt $loop.EndOffset) }
                 if (-not $again) { continue }
-                $sure = $false
+                $under = 'an earlier round of the loop'
             }
             if ($null -eq $one.function) { $Call.depends = $true; continue }
             if (-not $Call.targets.Contains($one.function)) { $Call.targets.Add($one.function) }
             $Call.unsure = $Call.unsure -or $one.leaked
-            if ($sure) { $decided = $true }
-            if ($sure -and $own) { break }
+            if ($under -ne '' -and -not $Call.under.Contains($under)) { $Call.under.Add($under) }
+            if ($under -ne '' -or $one.leaked) { continue }
+            $decided = $true
+            if ($own) { break }
         }
         if ($decided) { $Call.settled = $null -ne $scope.outer; return }
         $own = $false
     }
+    $Call.open = $true
 }
 
 # A function sees what its callers have in their own scopes before what its
@@ -571,15 +612,16 @@ function Get-Uncertain([string]$Why) {
     return [ordered]@{ origin = 'UNKNOWN'; target = $null; proof = @{ uncertain = @{ reason = $Why } } }
 }
 
-# One reference of $Facts: a link to the one $Target, or a gap that says $Why.
+# One reference of $Facts: a link to the one $Target, or a gap that says $Why;
+# both when the target is in effect only $Under something.
 function Add-Reference($Facts, [string]$Path, [string]$Relation, [string]$Owner, $Span, [string]$Expression, [string[]]$Conditions,
-    [string]$Rule, [string]$Why, $Target, [string]$Confidence, $Alternatives) {
+    [string]$Rule, [string]$Why, $Target, [string]$Confidence, $Alternatives, [string]$Under) {
     $site = "$Relation $($Span.Values)"
     $known = 0
     $null = $Facts.places.TryGetValue($site, [ref]$known)
     $Facts.places[$site] = $known + 1
     foreach ($alternative in $Alternatives) {
-        $alternative.condition = $null
+        $alternative.condition = $Under -ne '' -and $null -ne $alternative.target ? $Under : $null
         $alternative.expression = $Expression
         $alternative.module = $null
         $alternative.rule = $Rule
@@ -589,12 +631,13 @@ function Add-Reference($Facts, [string]$Path, [string]$Relation, [string]$Owner,
         })
     if ($Why -ne '') {
         $candidates = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::Ordinal)
-        foreach ($alternative in $Alternatives) { if ($null -ne $alternative.target) { $null = $candidates.Add($alternative.target) } }
+        foreach ($alternative in $Alternatives) { if ($Under -eq '' -and $null -ne $alternative.target) { $null = $candidates.Add($alternative.target) } }
         $Facts.gaps.Add([ordered]@{
-                code = 'UNRESOLVED'; path = $Path; detail = $Why; analyzer = $ID; candidates = $candidates
+                code = $Under -ne '' ? 'PARTIAL_TARGET' : 'UNRESOLVED'; path = $Path; detail = $Why; analyzer = $ID; candidates = $candidates
                 expression = $Expression; relation = $Relation; span = $Span
             })
-        return
+        if ($Under -eq '') { return }
+        $Conditions = @($Conditions) + $Under
     }
     $Facts.edges.Add([ordered]@{
             source = $Owner; relation = $Relation; target = $Target.key; target_path = $Target.path
@@ -645,15 +688,18 @@ function Get-Facts([Source]$Source, $Relations) {
         elseif ($call.targets.Count -gt 1) { $why = $SEVERAL }
         elseif ($call.unsure) { $why = $UNSURE }
         elseif ($null -ne $ExecutionContext.SessionState.InvokeCommand.GetCommand($call.name, 'Alias')) { $why = $ALIASED }
+        elseif ($call.open) { $why = $CONDITIONAL }
+        # The target is supported, and there can be another one or none.
+        $under = $why -eq $CONDITIONAL ? (Get-Excerpt "definition under: $([string]::Join(' | ', $call.under))") : ''
         $means = [System.Collections.Generic.List[object]]::new()
         foreach ($target in $call.targets) {
             $means.Add((Get-Internal $target.path $target.key))
-            if ($why -eq '') { $LINKED[$target.key] = $target }
+            if ($why -in '', $CONDITIONAL) { $LINKED[$target.key] = $target }
         }
         if ($why -notin '', $SEVERAL) { $means.Add((Get-Uncertain $why)) }
         Add-Reference $facts $path 'CALLS' ($null -ne $call.function ? $call.function.key : $file) (Get-Span $Source $call.node.Extent) `
             (Get-Excerpt $call.node.Extent.Text) $call.conditions 'function lookup' $why ($call.targets.Count -gt 0 ? $call.targets[0] : $null) `
-            'INFERRED' $means
+            'INFERRED' $means $under
     }
     return $facts
 }
