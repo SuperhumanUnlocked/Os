@@ -47,12 +47,13 @@ Security: Endpoint should be restricted to internal network.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ..core.capability_store import CapabilityStore, RuntimeIdentity
@@ -71,7 +72,7 @@ router = APIRouter()
 
 # Module-level singletons (stateless, safe to reuse)
 _inspector = DockerInspector()
-_store = CapabilityStore()
+_store = None
 
 # Run Manifest path pattern
 _MANIFEST_DIR = Path("/tmp")
@@ -180,7 +181,7 @@ def _build_effective_params_from_argv(
 # ---------------------------------------------------------------------------
 
 @router.post("/report-failure", response_model=ReportFailureResponse)
-async def report_failure(request: ReportFailureRequest) -> ReportFailureResponse:
+async def report_failure(request: ReportFailureRequest, http: Request = None) -> ReportFailureResponse:
     """
     Receive failure report from Router, classify, and store.
 
@@ -196,6 +197,34 @@ async def report_failure(request: ReportFailureRequest) -> ReportFailureResponse
     Called by Router as best-effort after Health-Timeout, Script-Failure,
     or Warmup-Failure. Router never blocks on this.
     """
+    from ..core import _window, profile_inventory
+    from ..platform.linux import container_inspector
+    from .runtime import _invoke
+
+    if not profile_inventory.DEVELOPMENT:
+        return _report(request)
+
+    def guarded():
+        with profile_inventory._deployment() as (slot, _, check):
+            _window.bind(check, slot, request)
+            spec = load_spec(request.profile_id)
+            name = spec["qualified"]["container_name"]
+            identity = container_inspector.named_container(name)
+            if not identity or name != request.container_name or (check.instance and check.instance != identity):
+                raise PermissionError("Missing local container")
+
+            def verify():
+                check.window()
+                container_inspector.verify_owned(identity, name, request.profile_id,
+                                                 revision=spec["metadata"]["profile_revision"])
+
+            verify()
+            return _report(request, identity, verify)
+
+    return await asyncio.to_thread(_invoke, http, request.model_dump(), guarded)
+
+
+def _report(request, identity=None, verify=None):
     logger.info(
         "Failure report: profile=%s container=%s reason=%s argv=%s",
         request.profile_id, request.container_name,
@@ -215,7 +244,7 @@ async def report_failure(request: ReportFailureRequest) -> ReportFailureResponse
     model = profile_section.get("model", "unknown")
 
     # --- 2. Docker inspect ---
-    inspect_result = _inspector.inspect(request.container_name)
+    inspect_result = _inspector.inspect(identity or request.container_name)
 
     if not inspect_result.exists:
         # Container already gone (--rm still in script, or manual removal)
@@ -230,7 +259,7 @@ async def report_failure(request: ReportFailureRequest) -> ReportFailureResponse
         )
 
     # --- 3. Docker logs (head + tail for classifier) ---
-    logs_head, logs_tail = _inspector.logs_head_tail(request.container_name)
+    logs_head, logs_tail = _inspector.logs_head_tail(identity or request.container_name)
 
     # --- 4. Classify ---
     classification = classify_failure(inspect_result, logs_head, logs_tail)
@@ -242,7 +271,7 @@ async def report_failure(request: ReportFailureRequest) -> ReportFailureResponse
 
     # --- 5. Build effective_params ---
     # Prefer run manifest (has hardcoded values), fallback to argv
-    effective_params = _load_run_manifest(request.container_name)
+    effective_params = None if identity else _load_run_manifest(request.container_name)
     if effective_params is None:
         effective_params = _build_effective_params_from_argv(spec, request.effective_argv)
         if effective_params:
@@ -279,8 +308,10 @@ async def report_failure(request: ReportFailureRequest) -> ReportFailureResponse
             request.container_name,
         )
     else:
+        if verify:
+            verify()
         try:
-            _store.upsert_failure(
+            (_store or CapabilityStore()).upsert_failure(
                 profile=request.profile_id,
                 runtime=runtime_id,
                 model=model,

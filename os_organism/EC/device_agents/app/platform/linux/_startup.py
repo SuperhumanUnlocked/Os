@@ -115,7 +115,7 @@ def _unique(pairs):
 
 
 async def inspect(client, owner):
-    from ...core import agent_info
+    from ...core import agent_info, profile_inventory
 
     identity = await asyncio.to_thread(agent_info._identity_fields)
     if (identity["device_id"], identity["client_id"]) != (owner.device, owner.client):
@@ -132,6 +132,8 @@ async def inspect(client, owner):
     doc = json.loads(raw, object_pairs_hook=_unique)
     config, state = doc["Config"], doc["State"]
     labels = config["Labels"]
+    if (labels.get("gepetto.installation") == "development") != profile_inventory.DEVELOPMENT:
+        raise Changed
     values = (owner.profile, owner.revision, owner.session, owner.bundle)
     names = ("profile_id", "profile_revision", "candidate_session_id", "candidate_bundle_id")
     for name, value in zip(names, values):

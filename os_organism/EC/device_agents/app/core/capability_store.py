@@ -171,7 +171,14 @@ class CapabilityStore:
 
     @staticmethod
     def _default_path() -> Path:
-        return Path.home() / ".cache" / "os_organism" / "capabilities" / "capability_store.json"
+        from . import profile_inventory as inventory
+
+        path = Path.home() / ".cache" / "os_organism" / "capabilities" / "capability_store.json"
+        if inventory.DEVELOPMENT:
+            path = inventory._DEV_ROOT / "home" / ".cache" / "os_organism" / "capabilities" / path.name
+            if path.resolve() != path or (path.exists() and path.stat().st_nlink != 1):
+                raise PermissionError("Unsafe Development store")
+        return path
 
     # ------------------------------------------------------------------
     # Load / Save

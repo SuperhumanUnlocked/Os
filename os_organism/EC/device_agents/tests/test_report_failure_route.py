@@ -115,3 +115,42 @@ def test_report_failure(monkeypatch, inspect, logs, expected):
     assert len(store.upserts) == (1 if expected["stored"] else 0)
     assert body["container_removed"] is False
     assert {call[0] for call in inspector.calls} <= {"inspect", "logs_head_tail"}
+
+
+@pytest.mark.parametrize("foreign", [True, False])
+def test_development_failure_requires_local_launch(monkeypatch, foreign):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from os_organism.EC.device_agents.app.core import _window, profile_inventory
+    from os_organism.EC.device_agents.app.main import app
+    from os_organism.EC.device_agents.app.platform.linux import (
+        container_inspector as linux,
+    )
+
+    inspector = _Inspector(_exited(137, oom_killed=True), "Killed")
+    store = _Store()
+    monkeypatch.setattr(failure_module, "_store", store)
+    monkeypatch.setattr(failure_module, "_inspector", inspector)
+    monkeypatch.setattr(failure_module, "_load_run_manifest", lambda _: pytest.fail("foreign manifest"))
+    monkeypatch.setattr(failure_module, "load_spec", lambda _: dict(SPEC, qualified=dict(container_name=CONTAINER),
+                                                                  metadata=dict(profile_revision="a"*64)))
+    monkeypatch.setattr(profile_inventory, "DEVELOPMENT", True)
+    monkeypatch.setattr(_window, "service", lambda *a: nullcontext())
+    monkeypatch.setattr(_window, "bind", lambda *a: None)
+    identity = "b"*64
+    check = SimpleNamespace(window=lambda: None, instance=identity)
+    monkeypatch.setattr(profile_inventory, "_deployment", lambda: nullcontext((None, None, check)))
+    monkeypatch.setattr(linux, "named_container", lambda _: identity)
+
+    def verify(*args, **kwargs):
+        if foreign:
+            raise PermissionError
+
+    monkeypatch.setattr(linux, "verify_owned", verify)
+    response = TestClient(app).post("/report-failure", json=dict(profile_id="vllm-test", container_name=CONTAINER,
+                                                                 reason="HEALTH_TIMEOUT"))
+    if foreign:
+        assert response.status_code == 409 and not inspector.calls and not store.upserts
+    else:
+        assert response.json()["store_updated"] and len(store.upserts) == 1

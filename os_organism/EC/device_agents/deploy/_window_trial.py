@@ -8,6 +8,8 @@ import subprocess
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
+import httpx2
+
 from . import _development, _trial, _trial_cli, _trial_ssh, _window, single_flight
 from ._window import encode
 from ._window_admission import _digest, _file, admit
@@ -36,13 +38,7 @@ def _selection(data):
     return _digest(encode({k: data[k] for k in ("manifest", "expected", "trial")}))
 
 
-def mixed_release(auth, directory):
-    data = inputs(auth)
-    if not data:
-        return {}
-    from os_organism.EC.profiles.reconcile import _client_rows
-    from os_organism.EC.registry.generator import generate_client_release
-    from os_organism.EC.registry.store import RegistryStore
+def local_registry():
     from os_organism.persistence import state_root
 
     from ._window_admission import _LANE
@@ -55,6 +51,28 @@ def mixed_release(auth, directory):
         side = Path(str(path) + suffix)
         if os.path.lexists(side):
             require(side.resolve(strict=True) == side and side.stat().st_nlink == 1, "linked Registry state")
+    return path
+
+
+def check_host():
+    from os_organism.persistence import state_root
+
+    from ._window_admission import _LANE
+
+    local_registry()
+    for root in (state_root.resolve_state_root(), state_root.logs_dir(), state_root.store_dir("assessment")):
+        require(root.is_relative_to(_LANE) and root.resolve() == root and not state_root.productive_marker(root),
+                "Lane-local state required")
+
+
+def mixed_release(auth, directory):
+    data = inputs(auth)
+    if not data:
+        return {}
+    from os_organism.EC.profiles.reconcile import _client_rows
+    from os_organism.EC.registry.generator import generate_client_release
+    from os_organism.EC.registry.store import RegistryStore
+    path = local_registry()
     with RegistryStore(path) as store:
         rows = _client_rows(store, "internal_2")
     release = generate_client_release(rows, directory, client_id="internal_2", productive_composition=True,
@@ -67,9 +85,9 @@ def mixed_release(auth, directory):
     return dict(bundle=release.profile_bundle_id, count=n, port=data["trial"]["port"], v2=_selection(data))
 
 
-def _ports(pid=None, *, model=None, guard=None, progress=None):
+def _ports(pid=None, *, model=None, guard=None, progress=None, effect=None):
     expected = []
-    for sock, destination in ((model, _MODEL), (guard, _AGENT), (progress, _AGENT)):
+    for sock, destination in ((model, _MODEL), (guard, _AGENT), (progress, _AGENT), (effect, _AGENT)):
         if sock is None:
             continue
         host, source = sock.getsockname()
@@ -225,6 +243,7 @@ class Window:
             return result
 
     progress_socket = progress_connecting = None
+    effect_socket = effect_connecting = None
 
     def guard_request(self):
         return self._agent_request("guard")
@@ -257,14 +276,46 @@ class Window:
 
     async def _channel_check(self):
         # The kernel can see a new connection before the transport callback runs.
-        while pending := [e for e in (self.guard_connecting, self.progress_connecting)
+        while pending := [e for e in (self.guard_connecting, self.progress_connecting, self.effect_connecting)
                           if e is not None and not e.is_set()]:
             await pending[0].wait()
         self.check()
         require(self.wire and self.wire.process.returncode is None and not os.path.lexists(self.pending)
                 and _file(self.marker) == encode(self.decision), "interrupted window")
         _ports(self.wire.process.pid, model=self.model_socket, guard=self.guard_socket,
-               progress=self.progress_socket)
+               progress=self.progress_socket, **({"effect": self.effect_socket} if self.effect_socket else {}))
+
+    async def _dispatch(self, action):
+        action["key"] = os.urandom(16).hex()
+        async with self._agent_request("effect") as trace, httpx2.AsyncClient(
+                timeout=180, trust_env=False) as client:
+            request = client.build_request("POST", self.url + action["path"],
+                                           json=action["body"], extensions={"trace": trace},
+                                           headers={"X-Os-Window": action["key"]})
+            await self.wire.send(encode(action))
+            sending = asyncio.create_task(client.send(request))
+            try:
+                seen = set()
+                while True:
+                    result = document(await self.wire.receive(180))
+                    if result == {"done": True}:
+                        break
+                    await self._channel_check()
+                    require(self.effect_socket and not sending.done() and set(result) == {"confirm"}
+                            and re.fullmatch("[a-f0-9]{32}", result["confirm"])
+                            and result["confirm"] not in seen and len(seen) < 2, "unbound confirmation")
+                    seen.add(result["confirm"])
+                    self.decision.update(effect=action["op"])
+                    _window.save(self.marker, self.decision)
+                    await self._channel_check()
+                    await self.wire.send(encode(result["confirm"]))
+                response = await sending
+                require(seen and response.status_code == 200, "unverified Agent effect")
+                return document(response.content)
+            finally:
+                sending.cancel()
+                await asyncio.gather(sending, return_exceptions=True)
+
 
     async def request(self, op, *, recovery=None, **extra):
         async with self.busy:
@@ -272,29 +323,27 @@ class Window:
                 try:
                     await self._channel_check()
                     action = dict(op=op, slot=self.slot, stopped=self.stopped, **extra)
-                    if op in ("start", "stop"):
+                    if op == "effect":
+                        require(self.slot["state"] == "EMPTY" and self.decision["effect"] is None
+                                and extra["path"] in ("/runtime/v2/ollama/start", "/runtime/ollama/stop",
+                                                      "/report-failure"), "wrong window action")
+                        action["instance"] = self.decision["instance"]
+                        result = await self._dispatch(action)
+                        await self._channel_check()
+                        require(result.get("ok") is True or result.get("success") is True, "effect unverified")
+                        self.decision.update(effect=None)
+                        _window.save(self.marker, self.decision)
+                    elif op in ("start", "stop"):
+                        action.update(path="/runtime/v2/heavy/" + op, instance=self.decision["instance"])
                         require(self.decision["effect"] is None, "pending dispatch")
                         if op == "start":
                             action["expected"] = {k: v for k, v in self.data["expected"].items() if k != "assets"}
                         require((op == "start" and self.decision["instance"] is None)
                                 or (op == "stop" and self.decision["instance"] == extra["body"]["expected_instance_id"]),
                                 "wrong dispatch predecessor")
-                    await self.wire.send(encode(action))
-                    confirmations = 0
-                    while True:
-                        result = document(await self.wire.receive(180))
+                        result = await self._dispatch(action)
                         await self._channel_check()
-                        if set(result) != {"confirm"}:
-                            break
-                        confirmations += 1
-                        require(op in ("start", "stop") and confirmations <= 2
-                                and re.fullmatch("[a-f0-9]{32}", result["confirm"]), "unsolicited dispatch")
-                        if confirmations == 1:
-                            self.decision.update(effect=op)
-                            _window.save(self.marker, self.decision)
-                        await self.wire.send(encode(result["confirm"]))
-                    if op in ("start", "stop"):
-                        require(confirmations and result["outcome"] == ("STARTED" if op == "start" else "OFF")
+                        require(result["outcome"] == ("STARTED" if op == "start" else "OFF")
                                 and re.fullmatch("[0-9a-f]{64}", result["instance_id"])
                                 and (op != "stop" or result["instance_id"] == self.decision["instance"]),
                                 "lost dispatch receipt")
@@ -302,6 +351,9 @@ class Window:
                         self.decision.update(effect=None, instance=result["instance_id"] if op == "start" else None)
                         _window.save(self.marker, self.decision)
                     else:
+                        await self.wire.send(encode(action))
+                        result = document(await self.wire.receive(180))
+                        await self._channel_check()
                         expected = self.decision if recovery is None else recovery
                         require(result["predecessor"] == self.trust and result["instance"] == expected["instance"],
                                 "changed Trial instance")
@@ -319,7 +371,7 @@ class Window:
         """Explicit PL re-entry needs exact live evidence. Never retry an uncertain mutation."""
         require(self.slot is None, "discard old channel before re-entry")
         slot = _trial._summary(slot)
-        require(slot["bundle"] == self.data["trial"]["package"], "wrong Trial slot")
+        require(slot["state"] == "EMPTY" or slot["bundle"] == self.data["trial"]["package"], "wrong Trial slot")
         self.slot = slot
         self.decision = dict(binding=self.trust, slot=slot, instance=instance, effect=None)
         expected = self.decision

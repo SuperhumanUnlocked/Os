@@ -4,17 +4,20 @@ import json
 import os
 import re
 import signal
+import socket
+import struct
 import sys
 import time
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 
 from ..platform.linux import _trial_guard
 from . import _productive, _trial_deploy, resolver
 from . import profile_inventory as inventory
-from .models import TrialStart, TrialStop
+from .models import HeavyStart, TrialStart, TrialStop
 from .profile_inventory import _canonical, _sha
 
 _active = ContextVar("development_operation")
@@ -25,9 +28,10 @@ def require(condition):
         raise PermissionError("unverified Development operation")
 
 
-def _ports(lines, port, pid, instance, peer, *, connected=False):
+def _ports(lines, port, pid, instance, peer, *, connected=False, request_peer=None):
     listeners = []
     clients = []
+    requests = []
     for line in lines:
         fields = line.split()
         state, local, remote = fields[0], fields[3], fields[4]
@@ -46,17 +50,22 @@ def _ports(lines, port, pid, instance, peer, *, connected=False):
                     and any(other.split()[3:5] == [remote, local] and f"pid={peer}," in other for other in lines))
             if local.endswith(f":{port}"):
                 clients.append(remote)
+            else:
+                requests.append(remote)
+    if request_peer is not None:
+        require(requests == [f"127.0.0.1:{request_peer}"])
     require(listeners.count("127.0.0.1:8001") == 1 and len(listeners) <= 1 + bool(instance)
             and len(clients) == int(connected))
     return len(listeners) == 2
 
 
-def _environment(w, proof, instance=None, *, connected=False):
+def _environment(w, proof, instance=None, *, connected=False, request_peer=None):
     item = proof["item"]
     require(inventory.DEVELOPMENT and inventory._AGENT == w.DEV
             and w.development.boot_id() == proof["boot"]
             and not w.command(w.CTL, "list-jobs", "--no-legend", "--no-pager"))
-    prod, dev = (w.unit(name, proof["account"]) for name in (w.PROD_UNIT, w.DEV_UNIT))
+    prod = w.unit(w.PROD_UNIT, proof["account"])
+    dev = w.unit(w.DEV_UNIT, proof["account"], **({"supervising": True} if instance else {}))
     require(not prod[0] and list(dev[:2]) == proof["process"] and dev[0] and dev[2][0] == item["unit"]
             and w.installation(proof, (prod, dev), offline=True) == proof["original"])
     w.check_workers({os.getpid(), dev[0]}, supervising=bool(instance))
@@ -67,7 +76,7 @@ def _environment(w, proof, instance=None, *, connected=False):
         proof["identity"], platform="linux", target_type="dgx_spark", agent_version=item["version"],
         release_id=item["release"], profile_bundle_version=item["bundle_version"], profile_bundle_id=item["bundle"]))
     return _ports(w.command("/usr/bin/ss", "-Hantp", "--cgroup").splitlines(),
-                  proof["trial"]["port"], dev[0], instance, os.getppid(), connected=connected)
+                  proof["trial"]["port"], dev[0], instance, os.getppid(), connected=connected, request_peer=request_peer)
 
 
 @contextmanager
@@ -150,40 +159,146 @@ def _send(raw):
     sys.stdout.buffer.flush()
 
 
+def _address(key):
+    require(re.fullmatch("[a-f0-9]{32}", key))
+    return "\0os-agent-window-" + key
+
+
+def _packet(sock):
+    raw = sock.recv(65537)
+    require(0 < len(raw) <= 65536)
+    return json.loads(raw, object_pairs_hook=inventory._unique)
+
+
+def _pid(sock):
+    return struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+
+
+def _relayed(w, proof, action):
+    """Bridge owns no writer lock. Confirm only the service's actual SSH peer."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as control:
+        deadline = time.monotonic() + 15
+        control.settimeout(180)
+        while True:
+            w.connected()
+            try:
+                control.connect(_address(action["key"]))
+                break
+            except ConnectionRefusedError:
+                require(time.monotonic() < deadline)
+                time.sleep(.05)
+        require(_pid(control) == proof["process"][0])
+        hello = _packet(control)
+        require(hello["key"] == action["key"] and hello["body"] == action["body"]
+                and hello["path"] == action["path"])
+        peer = hello["peer"]
+        instance = action.get("instance")
+
+        def verify():
+            _environment(w, proof, instance, request_peer=peer)
+            w.connected()
+
+        verify()
+        control.sendall(_canonical(dict(proof=proof, action=action, parent=os.getppid())))
+        while True:
+            frame = _packet(control)
+            if frame == {"done": True}:
+                w.send(frame)
+                return
+            require(set(frame) == {"confirm"})
+            verify()
+            w.send(frame)
+            require(w.read() == frame["confirm"])
+            verify()
+            control.sendall(_canonical(frame))
+
+
+@contextmanager
+def service(key, path, peer, body):
+    """One short-lived listener for one HTTP request, never a reusable grant."""
+    require(inventory.DEVELOPMENT and peer and peer[0] == "127.0.0.1" and peer[1] > 0)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+        listener.bind(_address(key))
+        listener.listen(1)
+        listener.settimeout(10)
+        control, _ = listener.accept()
+        with control:
+            control.settimeout(30)
+            control.sendall(_canonical(dict(key=key, path=path, peer=peer[1], body=body)))
+            envelope = _packet(control)
+            proof, action = envelope["proof"], envelope["action"]
+            bridge = _pid(control)
+            require(type(envelope["parent"]) is int and envelope["parent"] > 1)
+            require(Path(f"/proc/{envelope['parent']}/comm").read_text().strip() in {"sshd", "sshd-session"})
+            require(int(Path(f"/proc/{bridge}/stat").read_text().rsplit(")", 1)[1].split()[1]) == envelope["parent"]
+                    and action["key"] == key and action["body"] == body
+                    and path == action["path"]
+                    and (not body.get("expected_instance_id") or body["expected_instance_id"] == action["instance"])
+                    and proof["process"][0] == os.getpid())
+            with _exclusive(SimpleNamespace(ROOT=Path("/opt/os_organism"))) as outer:
+                if action["op"] == "start" and body.get("namespace") == "trial":
+                    _v2(proof, action["expected"])
+                token = _active.set((control, proof, action, outer, peer[1], envelope["parent"]))
+                try:
+                    yield
+                    control.sendall(_canonical(dict(done=True)))
+                finally:
+                    _active.reset(token)
+
+
 def bind(check, slot, request):
-    """Run under both D6 locks, again immediately before each capable client."""
-    w, proof, action, outer = _active.get()
-    require(action["body"] == request.model_dump() and check.agent_manifest
-            and _sha(check.agent_manifest) == proof["item"]["code"])
+    """Revalidate the exact channel and installed target under both D6 locks."""
+    operation = _active.get(None)
+    require(operation is not None)
+    control, proof, action, outer, peer, parent = operation
+    require(action["body"] == (request.model_dump() if request else {}) and check.agent_manifest
+            and _sha(check.agent_manifest) == proof["item"]["code"]
+            and (not isinstance(request, (TrialStart, TrialStop))
+                 or action["slot"]["bundle"] == proof["trial"]["package"]))
     check.pass_fds = (*check.pass_fds, outer)
     check.window_port = proof["trial"]["port"]
+    check.instance = action.get("instance")
 
     def confirm():
+        import subprocess
+
         require(asdict(slot.summary()) == action["slot"])
-        _environment(w, proof, getattr(request, "expected_instance_id", None))
         until = time.monotonic() + 30
-        nonce = os.urandom(16).hex()
-        w.send(dict(confirm=nonce))
-        require(w.read() == nonce)
-        _environment(w, proof, getattr(request, "expected_instance_id", None))
-        if type(request) is TrialStart:
+        frame = dict(confirm=os.urandom(16).hex())
+        control.sendall(_canonical(frame))
+        require(_packet(control) == frame)
+        require(asdict(slot.summary()) == action["slot"])
+        if isinstance(request, (TrialStart, HeavyStart)):
             slot._require_free(check)
-        w.connected()
         check()
-        require(time.monotonic() < until)
+        lines = subprocess.check_output(["/usr/bin/ss", "-Hantp", "--cgroup"], text=True, timeout=5)
+        _ports(lines.splitlines(), check.window_port, os.getpid(),
+               action.get("instance"), parent, request_peer=peer)
+        import select
+
+        require(not select.select([control], [], [], 0)[0] and time.monotonic() < until)
+        return control.fileno(), peer, _trial_guard.now() + 5000
 
     check.window = confirm
 
 
 def _survey(w, proof, action):
     state = resolver.runtime_state()
-    require(state.live_complete and state.ollama == "INACTIVE" and state.occupancy in ("FREE", "TRIAL"))
+    assigned = action["slot"]["state"] == "ASSIGNED" if action.get("slot") else True
+    require(state.live_complete and (state.ollama == "INACTIVE" or
+            (not assigned and state.occupancy == "OLLAMA" and state.ollama == "ACTIVE"))
+            and state.occupancy in (("FREE", "TRIAL") if assigned else ("FREE", "PRODUCTIVE", "OLLAMA")))
     instance = None
     if state.occupancy == "TRIAL":
         require(len(state.live) == 1 and state.live[0].namespace == "trial")
         live = state.live[0]
         require((live.profile_id, live.session_id, live.bundle_id) ==
                 (state.trial.profile_id, state.trial.session_id, state.trial.bundle_id))
+        instance = live.instance_id
+    elif state.occupancy == "PRODUCTIVE":
+        require(len(state.live) == 1 and state.live[0].namespace == "productive")
+        live = state.live[0]
+        resolver.linux.verify_owned(live.instance_id, live.container_name, live.profile_id)
         instance = live.instance_id
     else:
         require(not state.live)
@@ -195,7 +310,7 @@ def _survey(w, proof, action):
             slot = inventory.TrialSlot("local", inventory._AGENT / "config/heavy",
                                        agent_root=inventory._AGENT / "releases", profiles_root=inventory._PROFILES)
             require(asdict(slot.summary()) == action["slot"])
-    return dict(instance=instance, listening=listening, trial=state.trial.model_dump(), predecessor=proof["predecessor"])
+    return dict(instance=instance, listening=listening, ollama=state.ollama, trial=state.trial.model_dump(), predecessor=proof["predecessor"])
 
 
 def _runtime(w, proof):
@@ -206,31 +321,24 @@ def _runtime(w, proof):
         op = action["op"]
         if op == "close":
             return
-        with _exclusive(w) as outer:
-            if op == "survey" and action.get("stopped"):
+        if op in ("start", "stop", "effect"):
+            if action["slot"]["state"] == "ASSIGNED":
+                require(op in ("start", "stop") and action["slot"]["bundle"] == proof["trial"]["package"]
+                        and action["path"] == "/runtime/v2/heavy/" + op)
+                model = TrialStart if op == "start" else TrialStop
+                require(model.model_validate(action["body"]).model_dump() == action["body"])
+            else:
+                require(action["slot"]["state"] == "EMPTY" and action["body"].get("namespace") != "trial")
+            _relayed(w, proof, action)
+            continue
+        require(op == "survey")
+        with _exclusive(w):
+            if action.get("stopped"):
                 until = time.monotonic() + 8
                 while time.monotonic() < until and (record := _trial_guard.read()) and (
-                        record.instance_id == action.get("stopped") and _trial_guard._alive(record)):
+                        record.instance_id == action["stopped"] and _trial_guard._alive(record)):
                     time.sleep(0.1)
-            result = _survey(w, proof, action)
-            if op in ("start", "stop"):
-                require(action["slot"]["bundle"] == proof["trial"]["package"])
-                if op == "start":
-                    require(not result["instance"])
-                    _v2(proof, action["expected"])
-                    request = TrialStart.model_validate(action["body"])
-                else:
-                    request = TrialStop.model_validate(action["body"])
-                    require(result["instance"] == request.expected_instance_id)
-                token = _active.set((w, proof, action, outer))
-                try:
-                    mutate = resolver.start_trial if op == "start" else resolver.stop_trial
-                    result = mutate(request).model_dump()
-                finally:
-                    _active.reset(token)
-            else:
-                require(op == "survey")
-            w.send(result)
+            w.send(_survey(w, proof, action))
 
 
 def serve(w):

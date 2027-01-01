@@ -34,7 +34,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
@@ -84,20 +84,14 @@ async def lifespan(app):
         if any(path.resolve(strict=True) != path for path in (root / "home", root / "tmp",
                                                               root / "device-agent/config")):
             raise RuntimeError("Development layout mismatch")
-        if list_available_specs():
-            from .api.runtime import describe_trial, startup, trial_guard
+        from .core import profile_inventory as inventory
 
-            app.state.mixed = True
-            if not any(route.path == "/runtime/v2/trial" for route in app.routes):
-                app.get("/runtime/v2/trial")(describe_trial)
-                app.get("/runtime/v2/trial/guard")(trial_guard)
-                app.get("/runtime/v2/startup", include_in_schema=False)(startup)
-        try:
-            yield
-        finally:
-            from .core._startup import close
-            await close(app.state)
-        return
+        inventory._agent_release()
+        inventory._installed_profiles()
+        if not all(gather_info().model_dump().get(key) for key in ("client_id", "device_id", "agent_id")):
+            raise RuntimeError("Development identity mismatch")
+        if (root / "home/.cache").resolve() != root / "home/.cache":
+            raise RuntimeError("Development layout mismatch")
     specs = list_available_specs()
     logger.info(f"Spark-Agent v{APP_VERSION} starting")
     logger.info(f"Specs directory: {get_specs_path()}")
@@ -133,25 +127,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Keep every mutation path absent, including legacy script and service routes.
-if DEVELOPMENT:
-    @app.get("/runtime/v2/state")
-    async def development_state(response: Response):
-        from .core.resolver import runtime_state
-
-        response.headers["Cache-Control"] = "no-store"
-        state = await asyncio.to_thread(runtime_state)
-        mixed = getattr(app.state, "mixed", False)
-        if mixed:
-            response.headers["X-Os-Startup"] = "1"
-        state.operations = {k: ops if mixed and k in ("trial", "workload") else []
-                            for k, ops in state.operations.items()}
-        return state
-else:
-    app.include_router(resolve_router)
-    app.include_router(failure_router)
-    app.include_router(runtime_router)
-    app.include_router(profiles_router)
+app.include_router(resolve_router)
+app.include_router(failure_router)
+app.include_router(runtime_router)
+app.include_router(profiles_router)
 
 
 @app.get("/health", response_model=HealthResponse)

@@ -954,6 +954,13 @@ class OwnershipConflict(PermissionError):
 
 
 def verify_owned(identity, name, profile, *, inactive_only=False, launched=None, trial=None, revision=None):
+    from ...core import profile_inventory as inventory
+
+    if inventory.DEVELOPMENT:
+        local = _local("inspect", "--type", "container", "--format",
+                       '{{.Id}}|{{index .Config.Labels "gepetto.installation"}}', identity)
+        if local != identity + "|development\n":
+            raise OwnershipConflict
     # Range over keys: even an empty Trial label is a namespace conflict.
     fmt = ('{{.Id}}|{{.Name}}|{{index .Config.Labels "gepetto.profile_id"}}|'
            'productive{{range $k, $v := .Config.Labels}}{{if or (eq $k "gepetto.candidate_session_id") '
@@ -1010,12 +1017,19 @@ def stop_trial(identity, profile, session, bundle, check):
         return state
 
     if verify() not in _INACTIVE:
+        if hasattr(check, "window"):
+            check.window()
+            verify()
         if _local("stop", identity, timeout=120, pass_fds=check.pass_fds) != identity + "\n":
             raise ValueError("stop unverified")
         if identity not in _container_names():
             return
         if verify() not in _INACTIVE:
             raise ValueError("stop incomplete")
+    if hasattr(check, "window"):
+        check.window()
+        if verify() not in _INACTIVE:
+            raise OwnershipConflict
     if (_local("rm", identity, pass_fds=check.pass_fds) != identity + "\n"
             or identity in _container_names()):
         raise ValueError("removal unverified")
@@ -1037,6 +1051,10 @@ def inactive_trial(name, summary):
 
 
 def remove_inactive(identity, name, check):
+    if hasattr(check, "window"):
+        check.window()
+        if named_container(name) != identity:
+            raise OwnershipConflict
     check()
     # Non-forced removal also refuses if the container has become live.
     if (_local("rm", identity, pass_fds=check.pass_fds) != identity + "\n"
@@ -1103,6 +1121,8 @@ readonly -f docker
 def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=None, trial=None):
     import shlex
 
+    from ...core import profile_inventory as inventory
+
     bindings = {"wanted": name}
     if owned is not None:
         bindings["owned"] = owned
@@ -1111,8 +1131,20 @@ def mediated_command(path, argv, name, *, owned=None, reference=None, pinned=Non
     prefix = "".join(f"readonly {key}={shlex.quote(value)}\n" for key, value in bindings.items())
     if owned is None:
         labels = [] if trial is None else trial_labels(*trial)
+        if inventory.DEVELOPMENT:
+            labels += ["--label", "gepetto.installation=development"]
         prefix += f"readonly -a trial_labels=({shlex.join(labels)})\n"
     code = prefix + (_STOP if owned else _START) + 'source "$0" "$@"'
+    if inventory.DEVELOPMENT:
+        script = path.read_text(encoding="utf8")
+        marker = 'MANIFEST_PATH="/tmp/gepetto_run_${CONTAINER_NAME}.json"'
+        if marker in script:
+            # Preserve the stock artifact. The launch runs only the validated copy,
+            # with its legacy global manifest redirected to a private sink.
+            script = script.replace(marker, 'MANIFEST_PATH="/dev/null"')
+            code = code.removesuffix('source "$0" "$@"') + script
+        if any(fragment in script for fragment in ("/opt/os_organism", "/home/", "/tmp/", "--volume", "--mount")):
+            raise OwnershipConflict
     return ["/bin/bash", "--noprofile", "--norc", "-c", code, str(path), *argv]
 
 

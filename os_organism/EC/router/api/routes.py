@@ -102,15 +102,18 @@ async def get_health():
         }
     """
     import asyncio
-    
+
     # Lazy import to avoid circular dependency
     from ..service import (
         get_config,
         get_health_prober,
         get_ollama_desired_state_store,
+        get_runtime_manager,
     )
 
     config = get_config()
+    if getattr(getattr(get_runtime_manager(), "trial", None), "window", None) is not None:
+        return HealthResponse(status="starting", backends={backend.id: None for backend in config.backends})
     prober = get_health_prober()
     desired_store = get_ollama_desired_state_store()
 

@@ -1044,8 +1044,8 @@ export function createChatView({
 
   async function handleSend() {
     if (!_active()) return;
-    const message = el.input.value.trim();
-    if (!message) return;
+    const draft = el.input.value;
+    if (!draft.trim()) return;
     const before = chatSession.getSnapshot();
     if (before.status === 'sending' || before.pending) return;
 
@@ -1053,9 +1053,16 @@ export function createChatView({
       showSystemMessage('⚠️ No runtime ready. Start one in RuntimeLaunch.');
       return;
     }
-    if (lastStatus.trial && message.length > 32768) {
-      showSystemMessage('Trial messages are limited to 32,768 characters.');
-      return;
+    const extended = (lastStatus.trial || (!_workerReady() && lastStatus.active_runtime === 'vllm'))
+      && (draft.length > 32768 || before.messages.some(m => m.content.length > 32768)
+        || before.messages.reduce((n, m) => n + m.content.length, draft.length) > 100000);
+    const message = extended ? draft : draft.trim();
+    if (extended) {
+      if (before.messages.length >= 50 || new TextEncoder().encode(JSON.stringify(message)).length > 4194304) {
+        showSystemMessage('Long chat exceeds 50 turns or 4 MiB. Start a new chat or reduce the input.');
+        return;
+      }
+      showSystemMessage('Long chat stays in this page only. Reloading loses the conversation.');
     }
     if (multipleProfilesActive) {
       const ids = activeProfiles.filter((pr) => pr.runtime_status === 'RUNNING').map((pr) => pr.profile_id).join(', ');
@@ -1091,7 +1098,7 @@ export function createChatView({
 
     const settled = chatSession.beginSend({
       message, modelId, runtime: intent.active_runtime, maxTokens: _selectedMaxTokens(),
-      trial: intent.trial,
+      trial: intent.trial, extended: Boolean(extended),
     });
     // The draft is consumed only by a send the session accepted.
     if (chatSession.getSnapshot().status === 'sending') el.input.value = '';

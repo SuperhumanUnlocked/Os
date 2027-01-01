@@ -3,11 +3,14 @@ load/stop and chat proxy.
 """
 
 import asyncio
+import json
 import logging
+import re
 from typing import Optional
 
 import httpx2
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.routing import APIRoute
 
 from ..config.runtimes_schema import (
     ControlState,
@@ -15,7 +18,8 @@ from ..config.runtimes_schema import (
     HeavyChatResponse,
     HeavyLoadRequest,
 )
-from ..core._trial import Instance, Message, Selection
+from ..core import _long_chat
+from ..core._trial import Instance, Message, Selection, TrialControl
 from ..core.deploy_state import (
     deploy_refusal_payload,
     deploy_refusal_text,
@@ -119,7 +123,25 @@ def _truncate_messages(
     
     return result, dropped
 
-router = APIRouter(prefix="/api/heavy", tags=["heavy"])
+class _ChatRoute(APIRoute):
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+        if self.endpoint.__name__ not in {"chat", "trial_chat"}:
+            return handle
+
+        async def bounded(request: Request):
+            chunks = bytearray()
+            async for chunk in request.stream():
+                if len(chunks) + len(chunk) > _long_chat.LIMIT:
+                    raise HTTPException(413, "Chat exceeds 4 MiB")
+                chunks.extend(chunk)
+            request._body = bytes(chunks)
+            return await handle(request)
+
+        return bounded
+
+
+router = APIRouter(route_class=_ChatRoute, prefix="/api/heavy", tags=["heavy"])
 
 _runtime_manager: Optional[RuntimeManager] = None
 
@@ -223,11 +245,21 @@ async def _exclusive_trial(action):
 
 @router.post("/trial/stop", include_in_schema=False)
 async def trial_stop(instance: Instance):
+    target = ("trial", instance.candidate_session_id, instance.candidate_bundle_id, instance.expected_instance_id)
+    try:
+        await _long_chat.interrupt(_get_manager(), target)
+    except (ValueError, TimeoutError):
+        raise HTTPException(409, "Trial stop handoff unverified") from None
     return await _exclusive_trial(lambda: _trial().stop(instance))
 
 
 @router.post("/trial/chat", include_in_schema=False)
 async def trial_chat(message: Message):
+    if _long_chat.extended([m.model_dump() for m in message.messages]):
+        detail = _trial().verified or {}
+        if (detail.get("runtime") != "vllm" or detail.get("_protection") != "d10"
+                or detail.get("_context", 0) < 262144):
+            raise HTTPException(422, "Long Trial unavailable")
     return await _exclusive_trial(lambda: _trial().chat(message))
 
 
@@ -332,6 +364,8 @@ async def load_profile(request: HeavyLoadRequest):
     """
     manager = _get_manager()
 
+    if isinstance(getattr(manager, "trial", None), TrialControl) and manager.trial.window is not None:
+        raise HTTPException(409, "Trial window active")
     # Start preconditions first, so a refusal carries its own reason instead of
     # a generic "in progress". BL-143 AP-2B: an unresolved scope may not be
     # started into, because the start script destroys any container of that
@@ -423,6 +457,17 @@ async def stop_profile():
     """
     manager = _get_manager()
 
+    if isinstance(getattr(manager, "_chat", None), _long_chat.Episode):
+        identity = manager.get_instance_id()
+        profile = manager.get_active_profile()
+        try:
+            if not profile or not identity:
+                raise ValueError
+            await _long_chat.interrupt(manager, ("heavy", profile.id, identity))
+            if identity != manager.get_instance_id() or profile != manager.get_active_profile():
+                raise ValueError
+        except (ValueError, TimeoutError):
+            raise HTTPException(409, "Heavy stop handoff unverified") from None
     result = await manager.stop(cancel=True)
 
     if not result["ok"]:
@@ -549,8 +594,56 @@ async def resolve_preview(request: HeavyLoadRequest):
 # POST /api/heavy/chat
 # =============================================================================
 
+async def _extended(manager, profile, request, context, output, expected, correlation):
+    from os_organism.EC.registry.launch_schema import profile_revision
+
+    identity = manager.get_instance_id()
+    if (not identity or profile.runtime != "vllm" or context < 262144 or not 1 <= output <= 16384
+            or not 1 <= len(request.messages) <= 50 or expected and expected != profile.id
+            or any(set(m) != {"role", "content"} or m["role"] not in ("user", "assistant", "system")
+                   or not isinstance(m["content"], str) for m in request.messages)):
+        raise ValueError
+    revision = profile_revision(manager._read_row(profile.id))
+    reference = dict(profile_revision=revision)
+    verify, _ = manager._readiness_checks(profile, reference, True)
+    payload = dict(model=profile.model_name, messages=request.messages, max_tokens=output,
+                   temperature=request.effective_temperature(profile.default_temperature))
+    body = _long_chat.encode(payload)
+
+    async def post(client, path, raw, timeout, cap):
+        if not await verify() or manager.get_active_profile() != profile or manager._host_exiting:
+            raise ValueError
+        async with asyncio.timeout(timeout):
+            async with client.stream("POST", profile.endpoint + path, content=raw,
+                                     headers={"Content-Type": "application/json"}) as response:
+                response.raise_for_status()
+                result = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(result) + len(chunk) > cap:
+                        raise ValueError
+                    result.extend(chunk)
+        return json.loads(result)
+
+    with _long_chat.track(manager, ("heavy", profile.id, identity)) as episode:
+        episode.evidence.update(generation=revision)
+        if correlation and re.fullmatch("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", correlation):
+            episode.evidence.update(request=correlation)
+        async with httpx2.AsyncClient(timeout=httpx2.Timeout(_long_chat.INFERENCE, connect=120),
+                                      trust_env=False) as client:
+            count = await post(client, "/tokenize", _long_chat.encode(_long_chat.tokenizer(payload)),
+                               45, _long_chat.LIMIT)
+            episode.budget(count, context, output)
+            data = await post(client, "/v1/chat/completions", body, _long_chat.INFERENCE, 1048576)
+        if not await verify() or manager.get_active_profile() != profile or manager._host_exiting:
+            raise ValueError
+        content = episode.complete(data, profile.model_name)
+        return HeavyChatResponse(content=content, model=profile.model_name,
+                                 tokens=dict(zip(("prompt", "completion", "total"), episode.evidence["usage"], strict=True)),
+                                 context_trimmed=False, messages_dropped=0)
+
+
 @router.post("/chat", response_model=HeavyChatResponse)
-async def chat(request: HeavyChatRequest):
+async def chat(request: HeavyChatRequest, http: Request = None):
     """
     Chat with Heavy runtime.
     
@@ -560,7 +653,9 @@ async def chat(request: HeavyChatRequest):
     - 504: Upstream timeout
     """
     manager = _get_manager()
-    
+    if isinstance(getattr(manager, "trial", None), TrialControl) and manager.trial.window is not None:
+        raise HTTPException(409, "Trial window active")
+
     profile = manager.get_active_profile()
     
     if not profile:
@@ -579,6 +674,16 @@ async def chat(request: HeavyChatRequest):
     # context-fit budget below and the runtime call use the same number.
     max_tokens = request.effective_max_tokens(profile.default_max_tokens)
     logger.debug(f"Truncation budget: effective_max_seq={effective_max_seq}, max_tokens={max_tokens}")
+    if _long_chat.extended(request.messages):
+        expected = http.headers.get("X-Os-Profile") if http else None
+        try:
+            return await manager._run_exclusive("Heavy chat", lambda: _extended(
+                manager, profile, request, effective_max_seq, max_tokens, expected,
+                http.headers.get("X-Correlation-Id") if http else None))
+        except (TimeoutError, httpx2.TimeoutException):
+            raise HTTPException(504, "Heavy chat timeout") from None
+        except Exception:
+            raise HTTPException(409, "Long Heavy chat unverified") from None
     truncated_messages, dropped_count = _truncate_messages(
         messages=request.messages,
         max_seq_len=effective_max_seq,

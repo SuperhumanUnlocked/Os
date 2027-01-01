@@ -769,9 +769,9 @@ async def execute(
                 )
 
             logger.info(
-                "POST /execute — model=%s runtime=%s status=%s corr=%s msg=%s",
+                "POST /execute — model=%s runtime=%s status=%s corr=%s",
                 instance.model_id, instance.runtime, instance.runtime_status,
-                correlation_id, req.message[:80],
+                correlation_id,
             )
 
             s5_online = await check_s5_available(app.state.s5_base_url)
@@ -840,7 +840,20 @@ async def execute(
         elif decision.target == "s2":
             # Heavy chat (vllm/trt/sglang). Ollama is handled in the early
             # pass-through branch above and never reaches this point.
+            options = {}
+            sizes = [len(str(turn.get("content", ""))) for turn in req.messages or []]
+            if max(len(req.message), max(sizes, default=0)) > 32768 or sum(sizes) > 100000:
+                if (not is_running(instance) or instance.runtime != "vllm"
+                        or (instance.context_ui_max or 0) < 262144
+                        or (request and len(await request.body()) > 4 << 20)
+                        or (req.messages and req.messages[-1].get("content") != req.message)):
+                    err = ExecuteErrorDTO(error="s2_error", reason="Long Heavy request refused",
+                                          correlation_id=correlation_id)
+                    _safe_capture(result_store, client_slot, correlation_id, err, "chat")
+                    return JSONResponse(status_code=413, content=err.model_dump())
+                options["long_profile"] = instance.runtime_profile_id
             result = await forward_to_s2(
+                **options,
                 s2_base_url=app.state.s2_base_url,
                 message=req.message,
                 correlation_id=correlation_id,

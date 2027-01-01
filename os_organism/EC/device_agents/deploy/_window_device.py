@@ -115,7 +115,7 @@ def terminal(data, identity):
             and identity[2] <= int(data["ExecMainExitTimestampMonotonic"]) <= time.monotonic_ns() // 1000)
 
 
-def unit(name, account, failed=None):
+def unit(name, account, failed=None, *, supervising=False):
     dev = name == DEV_UNIT
     base = DEV if dev else AGENT
     props = ("LoadState,ActiveState,SubState,UnitFileState,Restart,MainPID,ControlPID,ControlGroup,"
@@ -167,7 +167,15 @@ def unit(name, account, failed=None):
         group.parent.stat()
         require(group not in group.parent.iterdir(), "incomplete cgroup")
         members = []
-    require(members == ([str(pid)] if pid else []), "residual service processes")
+    if dev and pid and supervising and len(members) == 2 and str(pid) in members:
+        child, = [p for p in members if p != str(pid)]
+        proc = Path("/proc") / child
+        require((proc / "cmdline").read_bytes().endswith(b"-B\0-m\0app.platform.linux._trial_runner\0")
+                and (proc / "cwd").resolve(strict=True) == (DEV / "current").resolve(strict=True)
+                and (proc / "exe").resolve(strict=True) == (DEV / "current/venv/bin/python").resolve(strict=True),
+                "unexpected service child")
+    else:
+        require(members == ([str(pid)] if pid else []), "residual service processes")
     fragment = Path(data["FragmentPath"])
     require(fragment == Path("/etc/systemd/system") / (name + ".service")
             and fragment.resolve(strict=True) == fragment, "unexpected service file")
@@ -250,9 +258,6 @@ def vacant(state, *, development=False, mixed=False, profiles_only=False, option
                       workload=["workload.observe"])
     empty = dict(state="EMPTY", session_id=None, bundle_id=None, profile_id=None,
                  profile_revision=None, expected_launch=None)
-    if development:
-        operations = {name: ops if mixed and name in ("trial", "workload") else []
-                      for name, ops in operations.items()}
     require(state.get("version") == 2 and state.get("operations") == operations, "runtime operations mismatch")
     require(state.get("trial") == empty or (profiles_only and state["trial"]["state"] == "ASSIGNED"),
             "Production slot not proven EMPTY")

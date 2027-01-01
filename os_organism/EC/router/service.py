@@ -8,7 +8,7 @@ Configuration: Router-owned YAML plus typed MainHost topology projection
 """
 
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Optional
 
@@ -166,7 +166,14 @@ async def lifespan(app: FastAPI):
     lifecycle_store = RuntimeLifecycleStore(registry_store)
 
     # RuntimeManager over Agent2 HTTP (SSH eliminated)
+    session = getattr(app.state, "development", None)
     agent_url = runtimes_config.runtime_target.agent.endpoint
+    if session is not None:
+        window, slot, instance, recover = session
+        window.check()
+        if agent_url != window.endpoint:
+            raise RuntimeError("Development binding mismatch")
+        agent_url = window.url
     _runtime_manager = RuntimeManager(
         runtimes_config, agent_url,
         registry_store=registry_store,
@@ -181,7 +188,8 @@ async def lifespan(app: FastAPI):
     from .api.profiles import trial_projection
     from .core._trial import TrialControl
 
-    _runtime_manager.trial = TrialControl(_runtime_manager, trial_projection)
+    _runtime_manager.trial = TrialControl(_runtime_manager, trial_projection,
+                                          **({"window": window} if session is not None else {}))
 
     set_runtime_manager(_runtime_manager)
     # The Profiles API needs the manager too: POST /api/profiles/deploy holds
@@ -209,61 +217,67 @@ async def lifespan(app: FastAPI):
     set_clients_registry_store(registry_store)
     set_clients_mk_store(mk_store)
 
-    # Bootstrap runtime state reconciliation. Converges every Heavy row whose
-    # runtime is VERIFIED absent to OFF. Best-effort — an unreachable agent
-    # yields all-indeterminate and leaves every row untouched, never blocking
-    # startup beyond one observation timeout. The observer is bound here (the
-    # only place that knows the agent address); the reconciler stays
-    # device-neutral. A single verified-live runtime is then re-acquired by
-    # manager.reconcile_control below; readiness is NOT established here.
-    from functools import partial
-
-    from .bootstrap import reconcile_runtime_state_at_startup
-    from .core._observation import observe_runtime
+    channel = window.runtime(slot, instance=instance, recover=recover) if session is not None else nullcontext()
     try:
-        reconcile_results = await reconcile_runtime_state_at_startup(
-            registry_store, lifecycle_store, partial(observe_runtime, agent_url),
-        )
-        # Settle scope-global control from those results: attach exactly one
-        # verified-live runtime, or record why the scope stayed unresolved.
-        control_state = await _runtime_manager.reconnect(reconcile_results)
-        # Readiness is a separate axis and never gates the attach above. It is
-        # asked only of a runtime we already know we control, and it is bounded
-        # so a slow or dead endpoint costs startup seconds, not minutes.
-        if (
-            control_state is ControlState.CONTROLLED
-            and _runtime_manager.get_attached_profile_id() is not None
-        ):
-            await _runtime_manager.evaluate_readiness()
-    except Exception as e:
-        # Best-effort: reconciliation must never block bootstrap. The manager
-        # then stays RECONCILING — it never claims CONTROLLED on a pass that
-        # did not finish.
-        logger.warning(
-            "Bootstrap runtime state reconciliation raised unexpectedly: %s", e,
-        )
+        async with channel:
+            if session is not None:
+                await _runtime_manager.reconnect([])
+            else:
+                # Bootstrap runtime state reconciliation. Converges every Heavy row whose
+                # runtime is VERIFIED absent to OFF. Best-effort — an unreachable agent
+                # yields all-indeterminate and leaves every row untouched, never blocking
+                # startup beyond one observation timeout. The observer is bound here (the
+                # only place that knows the agent address); the reconciler stays
+                # device-neutral. A single verified-live runtime is then re-acquired by
+                # manager.reconcile_control below; readiness is NOT established here.
+                from functools import partial
 
-    logger.info("Router service ready (agent_url=%s)", agent_url)
+                from .bootstrap import reconcile_runtime_state_at_startup
+                from .core._observation import observe_runtime
+                try:
+                    reconcile_results = await reconcile_runtime_state_at_startup(
+                        registry_store, lifecycle_store, partial(observe_runtime, agent_url),
+                    )
+                    # Settle scope-global control from those results: attach exactly one
+                    # verified-live runtime, or record why the scope stayed unresolved.
+                    control_state = await _runtime_manager.reconnect(reconcile_results)
+                    # Readiness is a separate axis and never gates the attach above. It is
+                    # asked only of a runtime we already know we control, and it is bounded
+                    # so a slow or dead endpoint costs startup seconds, not minutes.
+                    if (
+                        control_state is ControlState.CONTROLLED
+                        and _runtime_manager.get_attached_profile_id() is not None
+                    ):
+                        await _runtime_manager.evaluate_readiness()
+                except Exception as e:
+                    # Best-effort: reconciliation must never block bootstrap. The manager
+                    # then stays RECONCILING — it never claims CONTROLLED on a pass that
+                    # did not finish.
+                    logger.warning(
+                        "Bootstrap runtime state reconciliation raised unexpectedly: %s", e,
+                    )
 
-    yield
-
-    logger.info("Router service shutting down...")
-
-    if _runtime_manager is not None:
-        try:
-            await _runtime_manager.release_host_work()
-            logger.info("Router-local runtime work released")
-        except Exception as e:
-            logger.warning("Error releasing Router-local runtime work: %s", e)
-
-    if _registry_store is not None:
-        try:
-            _registry_store.close()
-            logger.info("Registry store closed")
-        except Exception as e:
-            logger.warning(f"Error closing Registry store: {e}")
-
-    logger.info("Router service stopped")
+            logger.info("Router service ready (agent_url=%s)", agent_url)
+            try:
+                yield
+            finally:
+                logger.info("Router service shutting down...")
+                if _runtime_manager is not None:
+                    try:
+                        await _runtime_manager.release_host_work()
+                        logger.info("Router-local runtime work released")
+                    except Exception as e:
+                        if session is not None:
+                            raise
+                        logger.warning("Error releasing Router-local runtime work: %s", e)
+    finally:
+        if _registry_store is not None:
+            try:
+                _registry_store.close()
+                logger.info("Registry store closed")
+            except Exception as e:
+                logger.warning("Error closing Registry store: %s", e)
+        logger.info("Router service stopped")
 
 
 def create_app() -> FastAPI:
@@ -319,6 +333,26 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
+
+
+def run_window(attempt, slot, *, instance=None, recover=False):
+    """PL entry for the parked lane Router. Never derive an attempt from ambient configuration."""
+    import uvicorn
+
+    from os_organism.EC.device_agents.deploy._window_trial import Window, check_host
+
+    window = Window(attempt)
+    check_host()
+    if slot["state"] != "ASSIGNED":
+        raise ValueError("An assigned Trial is required")
+    config = get_config()
+    if config.runtime.host != "127.0.0.1" or config.runtime.port != 28000:
+        raise ValueError("Lane 2 Router required")
+    app.state.development = window, slot, instance, recover
+    try:
+        uvicorn.run(app, host=config.runtime.host, port=config.runtime.port, log_level=config.runtime.log_level)
+    finally:
+        del app.state.development
 
 
 if __name__ == "__main__":

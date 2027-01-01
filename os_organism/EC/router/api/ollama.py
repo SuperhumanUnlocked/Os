@@ -117,6 +117,11 @@ async def chat(request: OllamaChatRequest):
     - 502: Ollama not reachable or error
     - 504: Ollama timeout
     """
+    from ..service import get_runtime_manager
+
+    if getattr(getattr(get_runtime_manager(), "trial", None), "window", None) is not None:
+        raise HTTPException(409, "Trial window active")
+
     config = _get_config()
     endpoint = config.runtimes.ollama.endpoint
     

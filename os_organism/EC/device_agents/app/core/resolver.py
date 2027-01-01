@@ -400,7 +400,7 @@ def _resolve_spec(request: ResolveRequest, spec: dict, *, inspect_runtime: bool)
             _inspector = DockerInspector()
             _digest = _inspector.image_identity(image_tag)
             if _digest:
-                _store = CapabilityStore().read_only() if composed else CapabilityStore()
+                _store = CapabilityStore().read_only() if composed or inventory.DEVELOPMENT else CapabilityStore()
                 for param, uc in ui_schema.constraints.items():
                     if uc.type not in ("values", "enum"):
                         continue
@@ -759,6 +759,8 @@ def describe_trial(*, with_protection=False):
                     limits = _caps(total * gmu // 1000, policy["memory"]["cgroup_slack_gib"])
                     limits["watchdog"] = policy["memory"]["watchdog"]
                     _trial_runner.verify_limits(identity, limits, owned["trial"])
+                    if with_protection:
+                        result["_context"] = policy["memory"]["context_tokens"]
                 result["instance_id"] = identity
         check()
         if with_protection:
@@ -810,7 +812,7 @@ def _admit_trial(expected, request):
         binding, argv, policy = material
         summary, spec = binding[0], binding[6]
         if inventory.DEVELOPMENT and request is not None:
-            if "composition" not in spec["metadata"] or spec["profile"]["port"] != check.window_port:
+            if spec["profile"]["port"] != check.window_port:
                 raise HeavyConflict
 
         def admission_plan():
@@ -823,8 +825,6 @@ def _admit_trial(expected, request):
             conflict = linux.inactive_trial(name, summary)
             if conflict is not None:
                 admission_plan()  # Refuse before reclaiming. Re-read after the new survey.
-                if inventory.DEVELOPMENT:
-                    check.window()
                 linux.remove_inactive(conflict, name, check)
                 _admit(slot, check, verify, final=False)
             if linux.named_container(name) is not None:
@@ -865,6 +865,16 @@ def runtime_state() -> RuntimeState:
 def stop_ollama():
     # A timed-out HTTP client does not cancel systemctl. Keep exclusion on
     # stdin through dispatch, including when the Python parent disappears.
+    if inventory.DEVELOPMENT:
+        from . import _window
+
+        with inventory._deployment() as (slot, _, check):
+            _window.bind(check, slot, None)
+            check.window()
+            state = linux.observe_state()
+            if not state.live_complete or state.live or state.occupancy != "OLLAMA":
+                raise PermissionError("Ollama stop unverified")
+            return service_manager.stop_service("ollama", stdin=check.pass_fds[-1])
     with inventory._activation() as active:
         return service_manager.stop_service("ollama", stdin=active.fd)
 
@@ -880,6 +890,15 @@ def start_ollama():
                 raise PermissionError("Device state changed")
 
         _admit(slot, check, verify)
+        if inventory.DEVELOPMENT:
+            from . import _window
+
+            _window.bind(check, slot, None)
+            check.window()
+            _admit(slot, check, verify)
+            # sudo closes extra fds. In Development the outer Device flock
+            # fences both installations even after service process loss.
+            check.activation_fd = check.pass_fds[-1]
         # sudo closes extra descriptors. Activation, installed runtime and
         # Trial writers all take .deploy.lock first. Keep that open file
         # description on non-tty stdin through the last capable client.
@@ -949,7 +968,6 @@ def stop_trial(request: TrialStop) -> HeavyResult:
                 from . import _window
 
                 _window.bind(check, slot, request)
-                check.window()
             linux.stop_trial(request.expected_instance_id, request.profile_id,
                              request.candidate_session_id, request.candidate_bundle_id, check)
             check()
@@ -966,11 +984,15 @@ def stop_trial(request: TrialStop) -> HeavyResult:
 @inventory.dispatch_guard()
 def mutate_productive(request: HeavyStart | HeavyStop) -> HeavyResult:
     """The same closed request shapes apply to HTTP and direct calls."""
-    if inventory.DEVELOPMENT or type(request) not in (HeavyStart, HeavyStop):
+    if type(request) not in (HeavyStart, HeavyStop):
         raise HeavyConflict
     try:
         request = type(request).model_validate(request)
         with inventory._deployment() as (slot, release, check):
+            if inventory.DEVELOPMENT:
+                from . import _window
+
+                _window.bind(check, slot, request)
             root, entries, files, _ = release
             entry = next((e for e in entries if e["profile_id"] == request.profile_id), None)
             if entry is None:
@@ -982,6 +1004,12 @@ def mutate_productive(request: HeavyStart | HeavyStop) -> HeavyResult:
 
             def dispatch(argv, **binding):
                 # Only this validated entry under this deployment may reach Bash.
+                if inventory.DEVELOPMENT:
+                    check.window()
+                    if stopping:
+                        linux.verify_owned(request.expected_instance_id, name, request.profile_id)
+                    elif spec["profile"]["port"] != check.window_port:
+                        raise HeavyConflict
                 cmd = linux.mediated_command(root / "scripts" / script, argv, name, **binding)
                 check()
                 result = _PROCESS(cmd, capture_output=True, timeout=120, pass_fds=check.pass_fds)

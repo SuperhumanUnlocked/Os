@@ -141,7 +141,7 @@ def window(monkeypatch):
     state.occupancy, state.live = "FREE", []
 
     def start(request):
-        workers["47"] = (current + "/venv/bin/python -B -m app.platform.linux._trial_runner\0").encode()
+        children["47"] = (current + "/venv/bin/python -B -m app.platform.linux._trial_runner").replace(" ", "\0").encode() + b"\0"
         state.occupancy, state.live = "TRIAL", [live]
         return HeavyResult(outcome="STARTED", instance_id=live.instance_id)
 
@@ -156,12 +156,14 @@ def window(monkeypatch):
     def dispatch(op, **extra):
         body = dict(namespace="trial", profile_id="one", candidate_session_id=slot.session_id,
                     candidate_bundle_id=slot.bundle_id, **extra)
-        actions = iter([dict(op=op, slot=dict(bundle="pkg"), expected={}, body=body), dict(op="close")])
-        replies = []
-        monkeypatch.setattr(device, "read", lambda: next(actions))
-        monkeypatch.setattr(device, "send", replies.append)
-        bridge._runtime(device, proof)
-        return replies[0]
+        from fastapi.testclient import TestClient
+
+        from os_organism.EC.device_agents.app.main import app
+
+        monkeypatch.setattr(bridge, "service", lambda *args: nullcontext())
+        result = TestClient(app).post("/runtime/v2/heavy/" + op, json=body)
+        result.raise_for_status()
+        return result.json()
 
     return SimpleNamespace(children=children, workers=workers, rows=rows, state=state, device=device, dispatch=dispatch,
                            survey=lambda connected=False: bridge._survey(device, proof, dict(connected=connected)))
@@ -232,6 +234,7 @@ def request(owner=OWNER, resume=False):
 
 def test_window_active_reader(window, engine):
     async def run():
+        engine.doc["Config"]["Labels"]["gepetto.installation"] = "development"
         state = SimpleNamespace()
         cid = OWNER["instance"]
         result = window.dispatch("start", device_id="device", client_id="client",
@@ -267,9 +270,9 @@ def test_window_active_reader(window, engine):
         del window.rows[2:]
         assert window.dispatch("stop", expected_instance_id=cid) == dict(outcome="OFF", instance_id=cid)
         window.rows.pop()
-        with pytest.raises(window.device.Refusal, match="residual worker"):
+        with pytest.raises(window.device.Refusal, match="residual service processes"):
             window.survey()
-        window.workers.pop("47")
+        window.children.pop("47")
         assert window.survey()["instance"] is None
         hold.set_result(404)
         await engine.closed.wait()

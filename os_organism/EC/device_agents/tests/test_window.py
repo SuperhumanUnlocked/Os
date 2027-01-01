@@ -447,8 +447,6 @@ def window(spark, tmp_path, monkeypatch):
             info["device_id"] = "other"
         health = dict(status="healthy", version=item["version"], specs_count=item["count"])
         survey = state()
-        survey["operations"] = {k: v if item["count"] and k in ("trial", "workload") else []
-                                for k, v in survey["operations"].items()}
         return {"/health": health, "/info": info, "/runtime/v2/state": survey}[route]
 
     monkeypatch.setattr(device, "get", get)
@@ -625,36 +623,12 @@ def test_window_ports_and_dispatch_fence(monkeypatch):
     for pid in (None, 23):
         with pytest.raises(device.Refusal):
             pl._ports(pid)
-    seen = []
-    monkeypatch.setattr(bridge, "_environment", lambda *args: seen.append("checked"))
-    nonce = []
-    wire = SimpleNamespace(send=lambda value: nonce.append(value["confirm"]), read=lambda: nonce[0],
-                           connected=lambda: (_ for _ in ()).throw(ConnectionError()))
-    from dataclasses import dataclass
-
-    @dataclass
-    class Slot:
-        session: str
-
-    slot = Slot("old")
-    action = dict(body={}, slot=dict(session="old"))
-    proof = dict(item=dict(code=dev.sha(b"manifest")), trial=dict(port=8199))
-    token = bridge._active.set((wire, proof, action, 77))
-    try:
-        def check():
-            pytest.fail("disconnected writer reached dispatch")
-
-        check.agent_manifest = b"manifest"
-        check.pass_fds = (4, 5)
-        bridge.bind(check, SimpleNamespace(summary=lambda: slot), SimpleNamespace(model_dump=dict))
-        with pytest.raises(ConnectionError):
-            check.window()
-        assert seen == ["checked", "checked"] and check.pass_fds == (4, 5, 77)
-        slot.session = "replaced"
+    request = direct.replace(":8199", ":8001")
+    source = reverse.replace(":8199", ":8001")
+    assert bridge._ports([agent, model, request, source], 8199, 45, cid, 99, request_peer=32000)
+    for peer in (32001, 0):
         with pytest.raises(PermissionError):
-            check.window()
-    finally:
-        bridge._active.reset(token)
+            bridge._ports([agent, model, request, source], 8199, 45, cid, 99, request_peer=peer)
 
 
 def test_active_channel_loss_and_recovery(window, installed_trial, productive_install, tmp_path, monkeypatch):
@@ -764,6 +738,27 @@ def test_active_channel_loss_and_recovery(window, installed_trial, productive_in
 
     monkeypatch.setattr(pl.Window, "connection", channel)
 
+    class Client:
+        def __init__(self, **options):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        def build_request(self, method, url, **options):
+            assert method == "POST" and url == current.url + "/runtime/v2/heavy/start"
+            return options
+
+        async def send(self, options):
+            stream = SimpleNamespace(get_extra_info=lambda _: SimpleNamespace(getpeername=lambda: ("127.0.0.1", 18001)))
+            await options["extensions"]["trace"]("connection.connect_tcp.complete", {"return_value": stream})
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(pl.httpx2, "AsyncClient", Client)
+
     async def run():
         with pytest.raises(TimeoutError):
             async with current.runtime(slot):
@@ -791,7 +786,7 @@ def test_active_channel_loss_and_recovery(window, installed_trial, productive_in
     w.run("close")
 
 
-@pytest.mark.parametrize("fault", ["delay", "lost", "parent"])
+@pytest.mark.parametrize("fault", ["delay", "lost", "parent", "http"])
 def test_delayed_window_arm_never_dispatches(fault, monkeypatch):
     import os
     import sys
@@ -800,6 +795,7 @@ def test_delayed_window_arm_never_dispatches(fault, monkeypatch):
 
     monkeypatch.setattr(runner.inventory, "DEVELOPMENT", True)
     monkeypatch.setattr(runner.guard, "now", lambda: 100)
+    monkeypatch.setattr(runner, "_http_connected", lambda _: fault != "http")
     poller = SimpleNamespace(register=lambda *args: None, poll=lambda _: fault == "lost")
     monkeypatch.setitem(sys.modules, "select", SimpleNamespace(poll=lambda: poller, POLLIN=1, POLLERR=2,
                                                               POLLHUP=4, POLLRDHUP=8))
@@ -807,7 +803,7 @@ def test_delayed_window_arm_never_dispatches(fault, monkeypatch):
                         SimpleNamespace(bind=lambda addr: None)))
     state = SimpleNamespace(policy=dict(grace_seconds=0), record=SimpleNamespace(trigger=None, operation="1"*32),
                             deadline=5000, next_sample=101, sample=lambda: None, publish=lambda: None,
-                            window=(33, os.getppid() + (fault == "parent"), 100 if fault == "delay" else 101))
+                            window=(33, os.getppid() + (fault == "parent"), 100 if fault == "delay" else 101, 31001))
     pool = SimpleNamespace(submit=lambda *a: pytest.fail("late launch"))
     with pytest.raises(PermissionError, match="expired"):
         runner._Watch.arm(state, pool, [], ())
@@ -898,3 +894,123 @@ def test_attributed_guard_overlap(tmp_path, monkeypatch):
             pl._ports()
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("fault", [None, "crossed", "stale", "disconnect", "contended", "generation", "ollama", "productive"])
+def test_running_service_stop_confirmation(monkeypatch, fault):
+    import os
+    import select
+    import subprocess
+    from dataclasses import make_dataclass
+    from unittest.mock import MagicMock
+
+    from fastapi.testclient import TestClient
+
+    from os_organism.EC.device_agents.app.core import _window as bridge
+    from os_organism.EC.device_agents.app.main import app
+
+    identity = "d"*64
+    bundle = "b"*64
+    body = dict(namespace="trial", profile_id="one", candidate_session_id="c"*64,
+                candidate_bundle_id=bundle, expected_instance_id=identity)
+    path = "/runtime/v2/heavy/stop"
+    key = "1"*32
+    action = dict(op="stop", key=key, path=path, body=body, instance=identity, slot=dict(bundle=bundle))
+    if fault in ("ollama", "productive"):
+        body = {} if fault == "ollama" else dict(namespace="productive", profile_id="one", expected_instance_id=identity)
+        path = "/runtime/ollama/stop" if fault == "ollama" else path
+        action.update(body=body, path=path, slot=dict(bundle=None),
+                      instance=None if fault == "ollama" else identity)
+    if fault == "crossed":
+        action["body"] = dict(body, expected_instance_id="e"*64)
+    proof = dict(item=dict(code=bridge._sha(b"code")), process=[os.getpid(), "invocation"],
+                 trial=dict(package=bundle, port=8199))
+    channel = MagicMock()
+    channel.__enter__.return_value = channel
+    sockets = MagicMock()
+    sockets.socket.return_value.__enter__.return_value.accept.return_value = channel, None
+    monkeypatch.setattr(bridge, "socket", sockets)
+    monkeypatch.setattr(bridge, "_pid", lambda _: 52)
+    monkeypatch.setattr(bridge, "Path", lambda p: SimpleNamespace(
+        read_text=lambda: "sshd" if p.endswith("/comm") else "52 (bridge) S 99"))
+    monkeypatch.setattr(bridge.inventory, "DEVELOPMENT", True)
+    frames = []
+
+    def receive(size):
+        sent = json.loads(channel.sendall.call_args.args[0])
+        if "confirm" not in sent:
+            assert sent == dict(body=body, path=path, key=key, peer=31001)
+            return host.encode(dict(proof=proof, action=action, parent=99))
+        frames.append(sent)
+        if fault == "disconnect":
+            raise ConnectionError
+        return host.encode(dict(confirm="stale") if fault == "stale" else sent)
+
+    channel.recv.side_effect = receive
+    held = []
+
+    @contextmanager
+    def exclusive(_):
+        if fault == "contended" or held:
+            raise FileExistsError
+        held.append(9)
+        try:
+            yield 9
+        finally:
+            held.pop()
+
+    @contextmanager
+    def deployment():
+        def check():
+            assert held == [9]
+
+        check.pass_fds = (7, 8)
+        check.agent_manifest = b"changed" if fault == "generation" else b"code"
+        slot = make_dataclass("Slot", ["bundle"])(action["slot"]["bundle"])
+        release = (Path("fixtures"), [dict(profile_id="one", spec="spec", stop_script="stop")],
+                   {"spec": "profile: {}"}, b"profiles")
+        yield SimpleNamespace(summary=lambda: slot), release, check
+
+    monkeypatch.setattr(bridge, "_exclusive", exclusive)
+    monkeypatch.setattr(bridge.inventory, "_deployment", deployment)
+    lines = (f"LISTEN 0 0 127.0.0.1:8001 *:* users:pid={os.getpid()},\n"
+             "ESTAB 0 0 127.0.0.1:8001 127.0.0.1:31001\n"
+             "ESTAB 0 0 127.0.0.1:31001 127.0.0.1:8001 users:pid=99,")
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: lines)
+    original = select.select
+    monkeypatch.setattr(select, "select", lambda r, *a: ([], [], []) if r == [channel] else original(r, *a))
+    effects = []
+    linux = bridge.resolver.linux
+
+    def dispatch(cid, profile, session, candidate, check):
+        check.window()
+        with pytest.raises(FileExistsError), exclusive(None):
+            pytest.fail("deployment entered")
+        effects.append((cid, check.pass_fds))
+
+    monkeypatch.setattr(linux, "stop_trial", dispatch)
+    if fault == "ollama":
+        monkeypatch.setattr(linux, "observe_state", lambda: SimpleNamespace(
+            live_complete=True, live=[], occupancy="OLLAMA"))
+        monkeypatch.setattr(bridge.resolver.service_manager, "stop_service",
+                            lambda name, stdin: effects.append((name, stdin)) or SimpleNamespace(returncode=0))
+    if fault == "productive":
+        monkeypatch.setattr(bridge.resolver.spec_loader, "_validate_spec",
+                            lambda *args: dict(qualified=dict(container_name="vllm_one")))
+        monkeypatch.setattr(linux, "named_container", lambda _: identity)
+        monkeypatch.setattr(linux, "verify_owned", lambda *args: None)
+        monkeypatch.setattr(linux, "removal_confirmed", lambda *args: bool(effects))
+        monkeypatch.setattr(linux, "mediated_command", lambda *args, owned: owned)
+        monkeypatch.setattr(bridge.resolver, "_PROCESS", lambda cmd, **kw:
+                            effects.append((cmd, kw["pass_fds"])) or SimpleNamespace(returncode=0, stdout=b""))
+    client = TestClient(app, client=("127.0.0.1", 31001))
+    response = client.post(path, json=body, headers={"X-Os-Window": key})
+    assert not held
+    if fault == "ollama":
+        assert response.json()["success"] and effects == [("ollama", 9)] and len(frames) == 1
+    elif fault and fault != "productive":
+        assert not response.is_success and not effects
+    else:
+        assert response.json() == dict(outcome="OFF", instance_id=identity)
+        assert len(frames) == 1 and effects == [(identity, (7, 8, 9))]
+        assert json.loads(channel.sendall.call_args.args[0]) == {"done": True}

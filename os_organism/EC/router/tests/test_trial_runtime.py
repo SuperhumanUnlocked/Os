@@ -144,7 +144,6 @@ def test_assigned_trial(kind, reuse, installed_trial, productive_install, monkey
             data["_protection"] = response.headers["X-Os-Trial-Protection"]
             assert data["_protection"] == ("plain" if kind == "plain" else "d10")
         if development and path.endswith("/state"):
-            data["operations"].update(productive=[], service=[])
             data["_startup"] = response.headers["X-Os-Startup"] == "1"
         return data
 
@@ -703,3 +702,167 @@ async def test_progress_wire(monkeypatch):
         assert item.events[0].display() == "Worker_TP0#12 Weights 2/15"
     finally:
         await api.close(app.state)
+
+
+@pytest.mark.asyncio
+async def test_full_trial_chat_budget_and_delivery(monkeypatch, caplog):
+    import logging
+
+    from os_organism.EC.router.core import _long_chat
+
+    identity = control.Instance(device_id="fixture", client_id="internal_2", profile_id="canonical",
+                                candidate_session_id="a"*64, candidate_bundle_id="b"*64, expected_instance_id="c"*64)
+    manager = SimpleNamespace(_agent_url="http://localhost", _host_exiting=False, _unresolved=lambda _: None)
+    trial = control.TrialControl(manager, None)
+    manager.trial = trial
+    manager._run_exclusive = lambda _, action: action()
+    trial.ready = identity
+    trial.verified = dict(model="fixture", runtime="vllm", _context=262144, _protection="d10", port=8199)
+    monkeypatch.setattr(heavy, "_get_manager", lambda: manager)
+
+    async def verify(instance):
+        assert instance == identity
+        return trial.verified
+
+    trial.verify = verify
+    calls = []
+    count = 253685
+    text = "λ" * count
+
+    class Connection:
+        status = 200
+
+        def __init__(self, host, port, timeout):
+            assert timeout == 120
+            self.sock = self
+
+        def connect(self):
+            pass
+
+        def settimeout(self, seconds):
+            assert seconds == 1800
+
+        def request(self, verb, path, body, headers):
+            assert json.loads(body)["messages"][-1]["content"] == text
+            calls.append(path)
+
+        def getresponse(self):
+            return self
+
+        def read(self, size):
+            if calls[-1] == "/tokenize":
+                return json.dumps(dict(count=count, max_model_len=262144)).encode()
+            return json.dumps(dict(model="fixture", choices=[dict(message=dict(content="answer"), finish_reason="stop")],
+                                   usage=dict(prompt_tokens=count, completion_tokens=12, total_tokens=count+12))).encode()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(control.http.client, "HTTPConnection", Connection)
+    caplog.set_level(logging.INFO, logger=_long_chat.__name__)
+    message = control.Message(instance=identity, model="fixture", messages=[dict(role="user", content=text)],
+                              max_tokens=8192)
+    assert (await heavy.trial_chat(message))["content"] == "answer"
+    assert calls == ["/tokenize", "/v1/chat/completions"]
+    assert "253685" in caplog.text and "answer" not in caplog.text and text not in caplog.text
+    count = 262144 - 8192 + 1
+    with pytest.raises(Exception, match="409"):
+        await heavy.trial_chat(message)
+    assert calls[-1] == "/tokenize" and calls.count("/v1/chat/completions") == 1
+    assert _long_chat.extended([dict(content="x"*32769), dict(content="next")])
+    raw = {"x": "λ" * ((_long_chat.LIMIT - 8) // 2)}
+    assert len(_long_chat.encode(raw)) == _long_chat.LIMIT
+    with pytest.raises(ValueError):
+        _long_chat.encode(dict(x=raw["x"] + "a"))
+
+
+async def test_busy_stop_fences_reply_and_replacement(monkeypatch):
+    from os_organism.EC.router.core import _long_chat
+
+    manager = SimpleNamespace(_chat=None, _unresolved=MagicMock())
+    manager._run_exclusive = lambda _, action: action()
+    manager.trial = SimpleNamespace(stop=AsyncMock(return_value="off"))
+    monkeypatch.setattr(heavy, "_get_manager", lambda: manager)
+    instance = control.Instance(device_id="spark", client_id="internal_2", profile_id="model",
+                                candidate_session_id="a"*64, candidate_bundle_id="b"*64, expected_instance_id="c"*64)
+    busy = asyncio.Event()
+
+    async def chat():
+        with _long_chat.track(manager, ("trial", "a"*64, "b"*64, "c"*64)):
+            busy.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return "late reply"
+
+    task = asyncio.create_task(chat())
+    await busy.wait()
+    with pytest.raises(Exception, match="409"):
+        await heavy.trial_stop(instance.model_copy(update={"expected_instance_id": "d"*64}))
+    assert not task.done()
+    assert await heavy.trial_stop(instance) == "off"
+    assert task.cancelled()
+    manager.trial.stop.assert_awaited_once_with(instance)
+
+
+@pytest.mark.parametrize("seconds, status", [(121, 200), (1801, 504)])
+async def test_heavy_chat_elapsed(monkeypatch, seconds, status):
+    from contextlib import asynccontextmanager
+
+    from os_organism.EC.registry import launch_schema
+
+    profile = SimpleNamespace(id="one", model_name="fixture", max_seq_len=262144, runtime="vllm",
+                              default_temperature=0, default_max_tokens=8192, endpoint="http://fixture.invalid")
+    verify = AsyncMock(return_value=True)
+    manager = SimpleNamespace(get_active_profile=lambda: profile, get_instance_id=lambda: CID,
+                              get_effective_max_seq_len=lambda: 262144, _read_row=lambda _: None,
+                              _readiness_checks=lambda *a: (verify, None), _host_exiting=False,
+                              _run_exclusive=lambda _, action: action())
+    monkeypatch.setattr(heavy, "_get_manager", lambda: manager)
+    monkeypatch.setattr(launch_schema, "profile_revision", lambda _: "e"*64)
+    text = "λ" * 253685
+    calls = []
+
+    class Transport:
+        def __init__(self, **kwargs):
+            assert kwargs["timeout"].read == 1800
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        @asynccontextmanager
+        async def stream(self, method, url, *, content, headers):
+            assert json.loads(content)["messages"][-1]["content"] == text
+            calls.append(url)
+
+            async def read():
+                if url.endswith("/tokenize"):
+                    yield b'{"count":253685,"max_model_len":262144}'
+                    return
+                loop = asyncio.get_running_loop()
+                now = loop.time()
+                old = loop.time
+                loop.time = lambda: now + seconds
+                try:
+                    for _ in range(3):
+                        await asyncio.sleep(0)
+                finally:
+                    loop.time = old
+                yield json.dumps(dict(model="fixture", choices=[dict(message=dict(content="done"), finish_reason="stop")],
+                                      usage=dict(prompt_tokens=253685, completion_tokens=1, total_tokens=253686))).encode()
+
+            yield SimpleNamespace(raise_for_status=lambda: None, aiter_bytes=read)
+
+    monkeypatch.setattr(heavy.httpx2, "AsyncClient", Transport)
+    req = heavy.HeavyChatRequest(messages=[dict(role="user", content=text)])
+    if status == 504:
+        with pytest.raises(heavy.HTTPException) as caught:
+            await heavy.chat(req)
+        assert caught.value.status_code == status
+    else:
+        reply = await heavy.chat(req)
+        assert reply.content == "done" and reply.tokens["prompt"] == 253685 and not reply.context_trimmed
+    assert len(calls) == 2 and manager._chat is None

@@ -94,6 +94,8 @@ async def agent_get(
                 data["_live_binding"] = resp.headers.get("X-Os-Live-Revision")
             if path == "/runtime/v2/trial":
                 data["_protection"] = resp.headers.get("X-Os-Trial-Protection")
+                if context := resp.headers.get("X-Os-Trial-Context"):
+                    data["_context"] = int(context)
             return data
         except Exception as e:
             raise ValueError(

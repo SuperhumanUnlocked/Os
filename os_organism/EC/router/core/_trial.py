@@ -13,7 +13,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..config.runtimes_schema import ControlState, HeavyState
-from . import _cold, _startup
+from . import _cold, _long_chat, _startup
 from . import _runtime_v2 as v2
 from ._agent_helpers import agent_get, agent_post
 from ._observation import ReadinessState
@@ -54,7 +54,7 @@ class Selection(Target):
 class Turn(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=100000)
+    content: str = Field(min_length=1, max_length=_long_chat.LIMIT)
 
 
 class Message(BaseModel):
@@ -67,8 +67,7 @@ class Message(BaseModel):
     @model_validator(mode="after")
     def check_history(self):
         last = self.messages[-1]
-        if (last.role != "user" or not last.content.strip() or len(last.content) > 32768
-                or sum(len(turn.content) for turn in self.messages) > 100000):
+        if last.role != "user" or not last.content.strip():
             raise ValueError("Invalid Trial conversation")
         return self
 
@@ -95,20 +94,21 @@ def _transient(error):
                               httpx2.RemoteProtocolError))
 
 
-def _request(connection, payload):
+def _request(connection, payload, *, tokenize=False):
     # Never reconnect on a reused port. Only send on the socket opened
     # before the final incarnation check. No redirects or request replay.
     connection.auto_open = False
     if payload is None:
         connection.request("GET", "/v1/models")
     else:
-        connection.request("POST", "/v1/chat/completions", json.dumps(payload).encode(),
+        connection.request("POST", "/tokenize" if tokenize else "/v1/chat/completions", _long_chat.encode(payload),
                            {"Content-Type": "application/json"})
     response = connection.getresponse()
-    raw = response.read(1048577)
+    cap = _long_chat.LIMIT if tokenize else 1048576
+    raw = response.read(cap + 1)
     if response.status in _RETRY_STATUS:
         raise OSError("Trial endpoint unavailable")
-    if response.status != 200 or len(raw) > 1048576:
+    if response.status != 200 or len(raw) > cap:
         raise v2.Refusal("Trial response refused")
     return json.loads(raw)
 
@@ -218,7 +218,7 @@ class TrialControl:
             self.manager._unresolved("Trial evidence changed. Refresh required.")
         return result
 
-    async def exchange(self, instance, *, message=None, warmup=False, deadline=None, expected=None):
+    async def exchange(self, instance, *, message=None, warmup=False, deadline=None, expected=None, episode=None, tokenize=False):
         connection = connected = None
         dispatched = False
         try:
@@ -234,6 +234,14 @@ class TrialControl:
                     raise v2.Refusal("Trial model changed")
                 payload = dict(model=message.model, messages=[turn.model_dump() for turn in message.messages],
                                max_tokens=message.max_tokens or 512, temperature=0)
+
+            if episode:
+                if (detail["runtime"] != "vllm" or detail["_protection"] != "d10"
+                        or detail.get("_context", 0) < 262144):
+                    raise v2.Refusal("Long Trial unavailable")
+                _long_chat.encode(payload)
+                if tokenize:
+                    payload = _long_chat.tokenizer(payload)
 
             def remaining():
                 limit = 120 if payload else 10
@@ -261,8 +269,16 @@ class TrialControl:
                 connected.settimeout(remaining())
             # Once scheduled, even a failed write may have reached the server.
             dispatched = True
-            async with asyncio.timeout(remaining()):
-                data = await asyncio.to_thread(_request, connection, payload)
+            if tokenize:
+                async with asyncio.timeout(remaining()):
+                    data = await asyncio.to_thread(_request, connection, payload, tokenize=True)
+            elif episode:
+                connected.settimeout(_long_chat.INFERENCE)
+                async with asyncio.timeout(_long_chat.INFERENCE):
+                    data = await asyncio.to_thread(_request, connection, payload)
+            else:
+                async with asyncio.timeout(remaining()):
+                    data = await asyncio.to_thread(_request, connection, payload)
         except (asyncio.CancelledError, TimeoutError) as error:
             # Wake an outstanding thread read when the deadline or cancel wins.
             if connected is not None:
@@ -289,6 +305,8 @@ class TrialControl:
             if not any(item["id"] == detail["model"] for item in data["data"]):
                 raise v2.Refusal("Model identity mismatch")
             return detail
+        if episode:
+            return data
         if data.get("model", detail["model"]) != detail["model"]:
             raise v2.Refusal("Trial response model changed")
         reply = data["choices"][0]["message"]
@@ -514,10 +532,30 @@ class TrialControl:
         if self.ready != message.instance or not self.verified or message.model != self.verified["model"]:
             raise v2.Refusal("Trial is not ready")
         try:
-            content = await self.exchange(message.instance, message=message, expected=self.verified)
+            instance = message.instance
+            target = ("trial", instance.candidate_session_id, instance.candidate_bundle_id, instance.expected_instance_id)
+            with _long_chat.track(self.manager, target) as episode:
+                episode.evidence["session"] = instance.candidate_session_id
+                if self.window is not None:
+                    episode.evidence["release"] = self.window.item["release"]
+                args = dict(message=message, expected=self.verified)
+                if _long_chat.extended([turn.model_dump() for turn in message.messages]):
+                    counted = await self.exchange(instance, **args, episode=episode, tokenize=True)
+                    episode.budget(counted, self.verified["_context"], message.max_tokens or 512)
+                    data = await self.exchange(instance, **args, episode=episode)
+                    if self.ready != instance or self.manager._host_exiting:
+                        raise v2.Refusal("Trial changed during use")
+                    content = episode.complete(data, message.model)
+                else:
+                    content = await self.exchange(instance, **args)
             if self.ready != message.instance or self.manager._host_exiting:
                 raise v2.Refusal("Trial changed during use")
             return dict(instance=message.instance, model=message.model, content=content)
+        except asyncio.CancelledError:
+            self.ready = None
+            self.problem = "Trial chat interrupted. Refresh required."
+            self.manager._unresolved(self.problem)
+            raise
         except Exception:
             self.ready = None
             self.problem = "Trial use unverified. Refresh required."

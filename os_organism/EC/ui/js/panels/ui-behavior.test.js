@@ -4764,8 +4764,16 @@ test('standard Chat keeps one thread across productive and verified Trial turns 
   f.m2.executes[1].d.resolve({ content: 'ok' });
   await cvFlush();
   await change(true);
+  const dossier = '  ' + 'α'.repeat(253685) + '\n';
+  await send(dossier);
+  assert.equal(sends[1].body.messages.at(-1).content, dossier);
+  assert.equal(sends[1].body.messages[0].content, 'first');
+  assert.equal(f.storage.getItem('gepetto.chat.unified'), null);
+  sends[1].d.resolve(reply);
+  await cvFlush();
+  assert.equal(f.session.getSnapshot().pending, null);
   await send('last');
-  sends[1].d.resolve({ ...reply, instance: { ...live, candidate_bundle_id: 'd'.repeat(64) } });
+  sends[2].d.resolve({ ...reply, instance: { ...live, candidate_bundle_id: 'd'.repeat(64) } });
   await cvFlush();
   assert.equal(f.session.getSnapshot().messages.at(-1).content, 'last');
   assert.match(f.session.getSnapshot().notices.at(-1), /unverified/);

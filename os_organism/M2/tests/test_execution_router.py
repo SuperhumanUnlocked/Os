@@ -800,3 +800,48 @@ class TestWorkerProjectionPerTask:
         body = resp.json()
         assert body["code"] == "NOT_PRODUCTION_ROOT"
         assert body["detail"].startswith(str(db))
+
+
+@pytest.mark.parametrize("elapsed, expected", [(181, 200), (1861, 504)])
+def test_long_heavy_forward_elapsed(client, monkeypatch, elapsed, expected):
+    import asyncio
+    import json
+
+    from os_organism.M2 import service
+    from os_organism.M2.flow import execution_router as forwarding
+
+    row = _ri_worker(worker_capable=False, context_ui_max=262144)
+    store = MagicMock()
+    store.list_instances_for_model.return_value = [row]
+    monkeypatch.setattr(service, "_get_fresh_store", lambda: store)
+    monkeypatch.setattr(service, "check_s5_available", AsyncMock(return_value=False))
+    content = "λ" * 253685
+    attempts = []
+
+    class Transport:
+        def __init__(self, timeout):
+            assert timeout.read == 1860 and timeout.connect == 180
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        async def post(self, url, *, content, headers):
+            attempts.append(json.loads(content))
+            assert headers["X-Os-Profile"] == row.runtime_profile_id
+            loop = asyncio.get_running_loop()
+            now = loop.time()
+            with patch.object(loop, "time", return_value=now + elapsed):
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+            return MagicMock(status_code=200, json=lambda: dict(content="done", model=row.model_id,
+                                                                tokens=dict(prompt=253685, completion=1, total=253686)))
+
+    monkeypatch.setattr(forwarding.httpx2, "AsyncClient", Transport)
+    result = client.post("/execute", json=dict(message=content, model_id=row.model_id, runtime="vllm",
+                                              correlation_id=CANON, max_tokens=8192))
+    assert result.status_code == expected, result.text[:200]
+    assert attempts == [dict(messages=[dict(role="user", content=content)], max_tokens=8192)]

@@ -27,6 +27,8 @@ MUST NOT (AD-3.8):
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -305,6 +307,7 @@ async def forward_to_s2(
     correlation_id: str,
     max_tokens: int | None = None,
     messages: list[dict] | None = None,
+    long_profile: str | None = None,
 ) -> dict[str, Any]:
     """
     Forward message to S2 Router for Heavy chat.
@@ -324,12 +327,19 @@ async def forward_to_s2(
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
 
+    deadline = 1860 if long_profile else S2_FORWARD_TIMEOUT
     try:
-        async with httpx2.AsyncClient(timeout=S2_FORWARD_TIMEOUT) as client:
-            resp = await client.post(
-                f"{s2_base_url}/api/heavy/chat",
-                json=payload,
-            )
+        options = dict(json=payload)
+        if long_profile:
+            raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+            if len(raw) > 4 << 20:
+                return dict(error="s2_error", error_category="upstream_error", detail="Chat exceeds 4 MiB")
+            options = dict(content=raw, headers={"Content-Type": "application/json", "X-Os-Profile": long_profile,
+                                                 "X-Correlation-Id": correlation_id})
+        timeout = httpx2.Timeout(deadline, connect=S2_FORWARD_TIMEOUT) if long_profile else deadline
+        async with asyncio.timeout(deadline if long_profile else None):
+            async with httpx2.AsyncClient(timeout=timeout) as client:
+                resp = await client.post(f"{s2_base_url}/api/heavy/chat", **options)
         if resp.status_code == 200:
             return resp.json()
         else:
@@ -340,11 +350,11 @@ async def forward_to_s2(
                 "error_category": "upstream_error",
                 "detail": f"S2 returned HTTP {resp.status_code}",
             }
-    except httpx2.TimeoutException:
+    except (TimeoutError, httpx2.TimeoutException):
         return {
             "error": "s2_timeout",
             "error_category": "timeout",
-            "detail": f"S2 /api/heavy/chat timed out after {S2_FORWARD_TIMEOUT}s",
+            "detail": f"S2 /api/heavy/chat timed out after {deadline}s",
         }
     except Exception:
         return {

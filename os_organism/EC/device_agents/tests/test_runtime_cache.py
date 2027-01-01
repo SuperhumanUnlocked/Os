@@ -128,6 +128,10 @@ def test_disk_destination_through_launch_transport(launch, tmp_path, monkeypatch
     poll = MagicMock()
     poll.poll.return_value.poll.return_value = []
     monkeypatch.setattr(runner, "os", pipe)
+    monkeypatch.setattr(runner, "_http_connected", lambda peer: peer == 31001)
+
+    def authorize():
+        return 12, 31001, runner.guard.now() + 5000
 
     def child(*args, stdin, stderr, pass_fds, **options):
         assert stderr == process.DEVNULL
@@ -164,9 +168,9 @@ def test_disk_destination_through_launch_transport(launch, tmp_path, monkeypatch
             with patch.object(select, "select", return_value=([1], [], [])):
                 if status.startswith("refused"):
                     with pytest.raises(ValueError, match="receipt"):
-                        runner._guarded(cmd, (7, 8), limits, OWNER)
+                        runner._guarded(cmd, (7, 8), limits, OWNER, window=authorize)
                 else:
-                    assert runner._guarded(cmd, (7, 8), limits, OWNER) == "a"*64
+                    assert runner._guarded(cmd, (7, 8), limits, OWNER, window=authorize) == "a"*64
             raw = path.read_bytes()
             assert len(raw) <= 512 and b"sensitive" not in raw
             record = json.loads(raw)

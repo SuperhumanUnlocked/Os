@@ -124,11 +124,23 @@ async def runtime_state(response: Response) -> RuntimeState:
     return state
 
 
-async def _heavy(request):
+def _invoke(http, body, operation, *args):
+    if not profile_inventory.DEVELOPMENT:
+        return operation(*args)
+    from ..core import _window
+
+    try:
+        with _window.service(http.headers.get("X-Os-Window", ""), http.url.path, http.client, body):
+            return operation(*args)
+    except (OSError, ValueError, TypeError, LookupError):
+        raise HTTPException(409, "Window unverified") from None
+
+
+async def _heavy(request, http=None):
     try:
         mutate = {TrialStop: resolver.stop_trial, TrialStart: resolver.start_trial}.get(
             type(request), resolver.mutate_productive)
-        return await asyncio.to_thread(mutate, request)
+        return await asyncio.to_thread(_invoke, http, request.model_dump(), mutate, request)
     except (resolver.HeavyConflict, FileExistsError):
         raise HTTPException(status_code=409, detail="Heavy conflict") from None
     except profile_inventory.HeavyRefusal as exc:
@@ -140,8 +152,8 @@ async def _heavy(request):
 
 
 @router.post("/v2/heavy/start")
-async def heavy_start(request: HeavyStart | TrialStart) -> HeavyResult:
-    return await _heavy(request)
+async def heavy_start(request: HeavyStart | TrialStart, http: Request = None) -> HeavyResult:
+    return await _heavy(request, http)
 
 
 @router.get("/v2/trial")
@@ -149,6 +161,8 @@ async def describe_trial(response: Response):
     response.headers["Cache-Control"] = "no-store"
     try:
         detail, protection = await asyncio.to_thread(resolver.describe_trial, with_protection=True)
+        if "_context" in detail:
+            response.headers["X-Os-Trial-Context"] = str(detail.pop("_context"))
         response.headers["X-Os-Trial-Protection"] = protection
         return detail
     except Exception:
@@ -166,8 +180,8 @@ async def trial_guard(response: Response) -> TrialGuardEvidence:
 
 
 @router.post("/v2/heavy/stop")
-async def heavy_stop(request: HeavyStop | TrialStop) -> HeavyResult:
-    return await _heavy(request)
+async def heavy_stop(request: HeavyStop | TrialStop, http: Request = None) -> HeavyResult:
+    return await _heavy(request, http)
 
 
 @router.get("/container/{name}/running", response_model=ContainerStatusResponse)
@@ -212,10 +226,13 @@ async def observe_workload(name: str) -> RuntimeObservation:
 # --- Ollama endpoints ---
 
 @router.post("/v2/ollama/start", response_model=OllamaActionResponse)
-async def ollama_start() -> OllamaActionResponse:
+async def ollama_start(http: Request = None) -> OllamaActionResponse:
     """Start Ollama service via systemctl."""
     try:
-        result = await asyncio.to_thread(resolver.start_ollama)
+        if profile_inventory.DEVELOPMENT:
+            result = await asyncio.to_thread(_invoke, http, {}, resolver.start_ollama)
+        else:
+            result = await asyncio.to_thread(resolver.start_ollama)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         raise HTTPException(status_code=409, detail="Ollama start unverified") from None
     success = result.returncode == 0
@@ -224,10 +241,13 @@ async def ollama_start() -> OllamaActionResponse:
 
 
 @router.post("/ollama/stop", response_model=OllamaActionResponse)
-async def ollama_stop() -> OllamaActionResponse:
+async def ollama_stop(http: Request = None) -> OllamaActionResponse:
     """Stop Ollama service via systemctl."""
     try:
-        result = await asyncio.to_thread(resolver.stop_ollama)
+        if profile_inventory.DEVELOPMENT:
+            result = await asyncio.to_thread(_invoke, http, {}, resolver.stop_ollama)
+        else:
+            result = await asyncio.to_thread(resolver.stop_ollama)
     except (OSError, ValueError, subprocess.SubprocessError):
         raise HTTPException(status_code=409, detail="Ollama stop unverified") from None
     success = result.returncode == 0

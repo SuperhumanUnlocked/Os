@@ -3488,6 +3488,7 @@ def test_mixed_productive_guard(installed_trial, productive_install, monkeypatch
         from os_organism.EC.device_agents.app.core import _window
 
         patch.setattr(profile_inventory, "DEVELOPMENT", True)
+        patch.setattr(profile_inventory, "_DEV_ROOT", tmp_path)
         proof = dict(target=target, item=dict(payload=release))
         plan = dict(request=body, expected_profiles=expected, binding=asdict(identity), assets=launch["assets"])
         assert _window._v2(proof, plan, approve=True) == asdict(identity)

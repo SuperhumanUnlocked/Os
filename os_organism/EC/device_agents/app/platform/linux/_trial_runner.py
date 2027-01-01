@@ -101,6 +101,15 @@ def _launch(command, locks):
             os.close(fd)
 
 
+def _http_connected(peer):
+    # The SSH control session can outlive its forwarded TCP channel. Recheck
+    # the exact pair after arming without spawning another inspecting client.
+    local = f"0100007F:{8001:04X}"
+    remote = f"0100007F:{peer:04X}"
+    with Path("/proc/net/tcp").open("r", encoding="ascii") as table:
+        return any(line.split()[1:4] == [local, remote, "01"] for line in table)
+
+
 class _Watch:
     """Only the sampler changes evidence. Docker workers cannot delay its clock."""
 
@@ -199,10 +208,11 @@ class _Watch:
 
             # The parent may have disappeared while the interpreter or arm
             # was blocked. Never issue a delayed launch on a dead channel.
-            fd, parent, until = self.window
+            fd, parent, until, peer = self.window
             poll = select.poll()
             poll.register(fd, select.POLLIN | select.POLLERR | select.POLLHUP | select.POLLRDHUP)
-            if os.getppid() != parent or guard.now() >= until or poll.poll(0):
+            if (os.getppid() != parent or guard.now() >= until or poll.poll(0)
+                    or not _http_connected(peer) or guard.now() >= min(until, self.next_sample) or poll.poll(0)):
                 self.record.phase = "aborted"
                 self.publish()
                 raise PermissionError("Development channel expired")
@@ -328,7 +338,7 @@ def _supervise(command, locks, limits, owned, deadline, window=None):
                 watch.health.close()
 
 
-def _guarded(command, locks, limits, owned):
+def _guarded(command, locks, limits, owned, *, window=None):
     import select
 
     # Check the effective pinned image before arming, never during sampling.
@@ -347,10 +357,11 @@ def _guarded(command, locks, limits, owned):
         passed = locks
         args = [command, locks, limits, owned, deadline]
         if inventory.DEVELOPMENT:
-            fd = os.dup(0)
+            channel, peer, until = window()
+            fd = os.dup(channel)
             stack.callback(os.close, fd)
             passed = (*locks, fd)
-            args.append((fd, os.getpid(), guard.now() + 5000))
+            args.append((fd, os.getpid(), until, peer))
         stream.write(json.dumps(args).encode())
         stream.seek(0)
         child = subprocess.Popen(
@@ -375,6 +386,8 @@ def _composed(summary, spec, proof, image, serve, values, limits, device, scratc
            "--label", "gepetto.profile_id=" + summary.display_name,
            "--label", "gepetto.profile_revision=" + summary.revision,
            *(docker.trial_labels(summary.session, summary.bundle) if hasattr(summary, "session") else [])]
+    if inventory.DEVELOPMENT:
+        cmd.extend(["--label", "gepetto.installation=development"])
     env = dict(container.get("env", {}))
     env.update(zip(container.get("env_names", []), values, strict=True))
     namespace = "trial" if hasattr(summary, "session") else "productive"
@@ -425,7 +438,7 @@ def protected(material, limits, check, *, trial, slot=None):
 
     (summary, proof, image, _, invocation, _, spec, _, _), argv, policy = material
     if trial is None:
-        if type(summary) is not Binding or inventory.DEVELOPMENT:
+        if type(summary) is not Binding:
             raise ValueError("missing productive binding")
     elif trial != (summary.session, summary.bundle):
         raise ValueError("wrong Trial binding")
@@ -442,10 +455,17 @@ def protected(material, limits, check, *, trial, slot=None):
     if inventory.DEVELOPMENT:
         from ...core import resolver
 
-        check.window()
-        if resolver._memory_plan(policy, argv) != limits:
-            raise ValueError("changed Development memory plan")
-    identity = _guarded(cmd, check.pass_fds, limits, owned)
+        if spec["profile"]["port"] != check.window_port:
+            raise ValueError("unbound served port")
+        def authorize():
+            confirmation = check.window()
+            if resolver._memory_plan(policy, argv) != limits:
+                raise ValueError("changed Development memory plan")
+            return confirmation
+
+        identity = _guarded(cmd, check.pass_fds, limits, owned, window=authorize)
+    else:
+        identity = _guarded(cmd, check.pass_fds, limits, owned)
     # Exact ownership and caps were checked before the supervisor replied.
     # Do not put another blocking Docker round trip outside its deadline.
     check()
@@ -471,6 +491,8 @@ def dispatch(slot, material, limits, check):
             for key in ("start_script", "config"):
                 if entry[key]:
                     (Path(directory) / entry[key]).write_bytes(files[entry[key]])
+            if inventory.DEVELOPMENT:
+                check.window()
             cmd = docker.mediated_command(Path(directory) / entry["start_script"], argv, name,
                                           reference=summary.image, pinned=image, trial=trial)
             check()

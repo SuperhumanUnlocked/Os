@@ -211,6 +211,7 @@ class RuntimeManager:
         self._cancel_outcome = None
         self._evidence = v2.evidence
         self.trial = None
+        self._chat = None
         self._cancel_requested = False
         # Host-process exit is not Heavy cancel. Reusing `_cancel_requested`
         # would let an in-flight load run cancel→`_stop_internal()` as a
@@ -938,6 +939,9 @@ class RuntimeManager:
         self._control_state = ControlState.RECONCILING
         self._control_diagnostic = None
         logger.info("Refresh: re-observing the Heavy scope")
+        if self.trial is not None and getattr(self.trial, "window", None) is not None:
+            await self.reconnect([])
+            return self._refresh_outcome()
 
         try:
             rows = self._heavy_rows()
@@ -1045,6 +1049,8 @@ class RuntimeManager:
         )
 
     def can_stop(self) -> bool:
+        if self._chat is not None and not self._chat.cancelled:
+            return self._chat.target[-1] == self._instance_id
         if self.is_operation_in_progress():
             return self._active_task is self._load_task and not self._cancel_requested
         return self.resolve_stop_target(log_absence=False) is not None

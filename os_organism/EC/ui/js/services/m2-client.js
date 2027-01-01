@@ -66,6 +66,9 @@ export class M2Client extends OsApiClient {
     if (options.maxTokens) body.max_tokens = options.maxTokens;
     if (options.messages) body.messages = options.messages;  // conversation history
 
+    if (options.extended && new TextEncoder().encode(JSON.stringify(body)).length > 4194304) {
+      throw Object.assign(new Error('Chat exceeds 4 MiB'), { code: 'chat_too_large' });
+    }
     const response = await this.request('POST', '/execute', body);
 
     if (!response.ok) {

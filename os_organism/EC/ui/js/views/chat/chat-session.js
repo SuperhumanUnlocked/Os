@@ -74,6 +74,7 @@ export function createChatSession({
   // Trial has no M2 capture row. Keep its in-flight key in memory only.
   let trialPending = null;
   let diagnosed = null;
+  let volatile = false;
   let messages = _loadMessages();
   let status = _readPending() ? 'awaiting' : 'idle';
   let reason = null;
@@ -112,6 +113,7 @@ export function createChatSession({
   }
 
   function _saveMessages() {
+    if (volatile) return;
     if (messages.length > CHAT_MAX_MESSAGES) messages = messages.slice(-CHAT_MAX_MESSAGES);
     try {
       _writeMessages();
@@ -144,9 +146,9 @@ export function createChatSession({
     return entry && entry.correlation_id ? entry : null;
   }
 
-  function _setPending(correlationId, ts) {
+  function _setPending(correlationId, ts, extended) {
     const map = _readPendingMap();
-    map[slotId] = { correlation_id: String(correlationId), ts };
+    map[slotId] = { correlation_id: String(correlationId), ts, ...(extended ? { extended: true } : {}) };
     _writePendingMap(map);
   }
 
@@ -202,10 +204,11 @@ export function createChatSession({
 
   // --- commands ------------------------------------------------------------
 
-  function _history() {
+  function _history(extended) {
     let history = messages
-      .map((m) => ({ role: String(m.role), content: String(m.content) }))
-      .slice(-HISTORY_MAX_MESSAGES);
+      .map((m) => Object.freeze({ role: String(m.role), content: String(m.content) }));
+    if (extended) return history;
+    history = history.slice(-HISTORY_MAX_MESSAGES);
     let total = history.reduce((sum, m) => sum + m.content.length, 0);
     while (total > HISTORY_MAX_CHARS && history.length > 1) {
       total -= history[0].content.length;
@@ -220,12 +223,14 @@ export function createChatSession({
     return Promise.resolve('blocked');
   }
 
-  async function sendTrial(target, maxTokens) {
+  async function sendTrial(target, maxTokens, history) {
     const { instance, model } = target;
     if (currentTrial() !== target) throw new Error('Trial changed');
-    const answer = await heavyClient.trial('chat', {
-      instance, model, messages: _history(), max_tokens: maxTokens ?? null,
-    });
+    const body = {
+      instance, model, messages: history, max_tokens: maxTokens ?? null,
+    };
+    if (new TextEncoder().encode(JSON.stringify(body)).length > 4194304) throw new Error('Trial exceeds 4 MiB');
+    const answer = await heavyClient.trial('chat', body);
     if (currentTrial() !== target || answer?.model !== model || typeof answer.content !== 'string'
         || !Object.keys(instance).every(k => answer.instance?.[k] === instance[k])) {
       throw new Error('Unverified Trial reply');
@@ -234,8 +239,9 @@ export function createChatSession({
   }
 
   function beginSend(command) {
-    const text = command && typeof command.message === 'string' ? command.message.trim() : '';
-    if (!text) return _block('empty');
+    const draft = command && typeof command.message === 'string' ? command.message : '';
+    const text = command?.extended || (command?.trial && draft.length > 32768) ? draft : draft.trim();
+    if (!text.trim()) return _block('empty');
     if (_readPending()) return _block('pending');
     const trial = command.trial || null;
     if (!canSend() || (currentTrial() || null) !== trial) return _block('not_ready');
@@ -245,21 +251,31 @@ export function createChatSession({
     const correlationId = makeCid();
     if (!correlationId || executedCids.has(correlationId)) return _block('duplicate_cid');
 
+    const extended = (trial || command.extended) && (command.extended || text.length > 32768
+      || messages.some(m => m.content.length > 32768)
+      || messages.reduce((n, m) => n + m.content.length, text.length) > HISTORY_MAX_CHARS);
+    if (extended && messages.length >= HISTORY_MAX_MESSAGES) return _block('history_limit');
     messages.push({ role: 'user', content: String(text) });
+    const history = Object.freeze(_history(extended));
+    if (extended && !volatile) {
+      volatile = true;
+      try { storage.removeItem(CHAT_STORAGE_KEY); } catch { /* storage unavailable */ }
+    }
     _saveMessages();
     // Only productive requests have a durable result to recover.
     if (trial) trialPending = { correlation_id: correlationId, ts: now() };
-    else _setPending(correlationId, now());
+    else _setPending(correlationId, now(), extended);
     executedCids.add(correlationId);
     _set('sending');
     _emit();
 
     let request;
     try {
-      request = trial ? sendTrial(trial, command.maxTokens) : m2Client.execute(text, command.modelId, {
+      request = trial ? sendTrial(trial, command.maxTokens, history) : m2Client.execute(text, command.modelId, {
         runtime: command.runtime,
         maxTokens: command.maxTokens,
-        messages: _history(),
+        messages: history,
+        ...(extended ? { extended: true } : {}),
         correlationId,
         clientSlot: slotId,
       });
@@ -270,6 +286,9 @@ export function createChatSession({
       (result) => reconcileResult({ correlationId, result }),
       (e) => {
         if (trial) return reconcileResult({ correlationId, result: { error: 'trial_unverified' } });
+        if (extended && e?.code) {
+          return reconcileResult({ correlationId, result: { error: e.code } });
+        }
         // M2 may still capture a late answer. Do not print its failure twice.
         const text = chatFailure(e?.code, e?.status);
         _notice(text);
@@ -347,7 +366,8 @@ export function createChatSession({
     const pending = _readPending();
     if (!pending) return 'none';
     const cid = pending.correlation_id;
-    if (now() - (pending.ts || 0) > CHAT_PENDING_MAX_AGE_MS) {
+    if (now() - (pending.ts || 0) > (pending.extended ? 1860000 : CHAT_PENDING_MAX_AGE_MS)) {
+      if (pending.extended) return _resolveUnknown('expired', 'Long chat recovery expired. Result status unknown.');
       return _resolveUnknown('expired', '⏱️ Local recovery stopped after 5 minutes. Result status unknown.');
     }
     let dto;
@@ -392,6 +412,7 @@ export function createChatSession({
     diagnosed = null;
     // New Chat empties history only; an in-flight send keeps its pending entry
     // and its late result still attaches.
+    volatile = false;
     messages = [];
     notices = [];
     _saveMessages();

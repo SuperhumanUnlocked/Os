@@ -206,7 +206,7 @@ async def window_evidence(window, physical, url, connected):
     info, state = await _read_evidence(url, **window.target)
     if (info["release_id"] != window.item["release"] or info["agent_version"] != window.item["version"]
             or info["profile_bundle_id"] != window.item["bundle"] or state.trial.model_dump() != observation["trial"]
-            or state.operations["service"] or state.operations["productive"]
+            or not state.operations["service"] or not state.operations["productive"]
             or state.occupancy not in ("FREE", "TRIAL") or state.ollama != "INACTIVE"
             or [x.instance_id for x in state.live] != ([observation["instance"]] if observation["instance"] else [])):
         raise Refusal("Development generation or Trial changed")
