@@ -65,7 +65,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 # Required path must exist in the proven commit. Every project also gets the
 # COMMON rows and, by rule, the files Cargo, rustup, rustfmt, clippy and Git
 # look up in the directories above its inputs (Test-InputPath).
-$TABLE_VERSION = 3
+$TABLE_VERSION = 4
 $RECORD_SCHEMA = 'native-proof-inputs/1'
 $HELPER = 'tools/rust/Compare-NativeProofInputs.ps1'
 $COMMON = @(
@@ -90,6 +90,9 @@ $TABLE = @{
             # copied, staged and started by tests/support/lane.rs
             @{ Path = 'os_organism/Epoptis/language_adapters/python/adapter.json'; Required = $true }
             @{ Path = 'os_organism/Epoptis/language_adapters/python/adapter.py'; Required = $true }
+            # the pinned host of tests/support/lane.rs; its digests bind the
+            # ZIP the tests take from the machine-local cache
+            @{ Path = 'os_organism/Epoptis/language_adapters/powershell-host.json'; Required = $true }
             # dot-sourced by tests/adapters.rs and by Invoke-Observer.ps1
             @{ Path = 'tools/release/release-common.ps1'; Required = $true }
             # absent in a checkout; Invoke-Observer.ps1 takes a tree that has

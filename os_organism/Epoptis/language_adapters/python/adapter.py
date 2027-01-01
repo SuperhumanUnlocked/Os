@@ -30,8 +30,8 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 ID = "python"
-VERSION = "5"
-PROTOCOL_VERSION = 3
+VERSION = "6"
+PROTOCOL_VERSION = 4
 METHOD = "ast"
 MARKER = "__init__.py"
 # What makes a name a module of an environment, in the finder's order.
@@ -2185,9 +2185,15 @@ def answer(job_file: str) -> dict:
         "candidate": job["candidate"],
         "results": results,
         "definitions": [{"path": path, "sha256": digest(known[path]), "nodes": nodes} for path, nodes in defined.items()],
+        "host": host(),
         "tool": {"id": job["tool"]["id"], "version": job["tool"]["version"], "sessions": sessions.started},
         "measured": {"read_ms": round((read - started) * 1000), "analysis_ms": round((done - read) * 1000)},
     }
+
+
+def host() -> dict:
+    """The interpreter this runs on, as its receipt names it."""
+    return {"id": "python", "version": ".".join(map(str, sys.version_info[:3]))}
 
 
 def digest(content: bytes) -> str:
@@ -2196,8 +2202,7 @@ def digest(content: bytes) -> str:
 
 def main(arguments: list[str]) -> int:
     if arguments == ["--version"]:
-        python = ".".join(map(str, sys.version_info[:3]))
-        print(json.dumps({"id": ID, "version": VERSION, "protocol_version": PROTOCOL_VERSION, "python": python}))
+        print(json.dumps({"id": ID, "version": VERSION, "protocol_version": PROTOCOL_VERSION, "host": host()}))
         return 0
     if len(arguments) != 1:
         print(__doc__, file=sys.stderr)

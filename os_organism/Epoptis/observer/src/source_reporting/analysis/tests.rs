@@ -1980,3 +1980,4 @@ fn two_installations_publish_at_once() {
 mod contexts_3b;
 mod environment;
 mod external;
+mod pinned;

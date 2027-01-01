@@ -1,14 +1,15 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "id": "python",
-  "version": "5",
+  "version": "6",
   "languages": ["Python"],
   "analysis_levels": ["L1", "L2", "L3", "L4"],
   "relations": [
     "CALLS", "CONTAINS", "DEFINES", "IMPORTS", "INHERITS", "OVERRIDES", "PATCHES", "USES_FIXTURE"
   ],
   "executable": "adapter.py",
-  "protocol_version": 3,
+  "protocol_version": 4,
+  "host": { "kind": "ROOT_INTERPRETER", "id": "python" },
   "tool": {
     "id": "ty",
     "path": "Scripts/ty.exe",

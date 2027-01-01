@@ -216,7 +216,8 @@ tree, the files its tests and build read outside it, the pins, the provisioner, 
 configuration Cargo, rustup, rustfmt, clippy and Git look up in the directories above. A change that
 gives a project a new input adds it there and raises `TABLE_VERSION`. Outside the tree the record
 holds digests or versions of the toolchain, the cargo tools, MSVC linker and SDK, the lane's Python
-(launcher, `pyvenv.cfg`, base) and its `ty.exe`, `pwsh`, `git`, `cmd`, `taskkill`, user configuration, the
+(launcher, `pyvenv.cfg`, base) and its `ty.exe`, `pwsh` (the one on `PATH`; the pinned adapter host is
+bound by its pin file, a path of the table), `git`, `cmd`, `taskkill`, user configuration, the
 procedure, and names plus value digests of the environment that steers a build.
 
 Only ambient environment is bound: `CARGO_NET_OFFLINE` and `CARGO_HTTP_PROXY`, which the documented

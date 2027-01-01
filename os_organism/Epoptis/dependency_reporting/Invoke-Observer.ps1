@@ -44,13 +44,28 @@
                 <machine-local root>\epoptis-observer\<lane key>\adapters\<id>\
 
             so that `source-analysis` may launch it. adapter.receipt.json
-            binds this lane root, the package's files, the root environment's
-            interpreter and its base by SHA-256; the Observer refuses the
-            adapter when one of them differs. Each package is staged beside
+            binds this lane root, the package's files and its host by SHA-256;
+            the Observer refuses the adapter when one of them differs. The
+            host is what adapter.json names: the root environment's
+            interpreter and its base, or a distribution the product pins. Each package is staged beside
             that directory, started once with --version there, and then takes
             the previous one's place; a failure leaves the previous one.
             Neither the Observer's bin\ nor its receipt is touched, so an
             adapter is replaced without a build.
+
+            A pinned host (language_adapters\<host id>-host.json: version,
+            URL, ZIP digest, file count, program digest) becomes the
+            package's own copy, adapters\<id>\host\, from
+
+                <machine-local root>\epoptis-observer\cache\<ZIP name of the URL>
+
+            which the lanes share and only this command writes. A ZIP there
+            that is not the pinned one is discarded. A missing one is
+            downloaded once from the pinned URL and kept only when its digest
+            is right. When that fails, the package that needs the host is not
+            staged and the one before it stays; the Observer and the other
+            packages are staged, and the command ends with exit 1. No
+            installer, no PATH change.
 
     build -ReleaseCommit <sha>
             The release build form, run by materialize step
@@ -288,6 +303,22 @@ $ADAPTER_PACKAGES = 'os_organism\Epoptis\language_adapters'
 $TREE_ADAPTERS = 'os_organism\Epoptis\observer\adapters'
 $ADAPTER_FILE = 'adapter.json'
 $ADAPTER_RECEIPT = 'adapter.receipt.json'
+# A pinned host: its pin beside the packages, its copy in the staged package,
+# its program, and its environment: what the Observer starts it with
+# (PINNED_ENVIRONMENT in analysis/adapter.rs), so that staging writes nothing
+# into the user's profile either.
+$HOST_PIN = '{0}-host.json'
+$HOST_PIN_KEYS = 'exe_sha256,file_count,url,version,zip_sha256'
+$HOST_DIR = 'host'
+$HOST_PROGRAM = 'pwsh.exe'
+$HOST_ENVIRONMENT = @{
+    DOTNET_EnableDiagnostics           = '0'
+    DOTNET_MultiCoreJitNoProfileGather = '1'
+    POWERSHELL_DIAGNOSTICS_OPTOUT      = '1'
+    POWERSHELL_TELEMETRY_OPTOUT        = '1'
+    POWERSHELL_UPDATECHECK             = 'Off'
+    PSModuleAnalysisCachePath          = 'NUL'
+}
 $RELEASE_TOOLS = 'tools\release\release-common.ps1'
 # A lane build's input set, relative to the lane root: a difference in any of
 # these since the receipt's commit makes the build stale.
@@ -461,6 +492,100 @@ function Get-RootInterpreter {
     return @{ Launcher = $launcher; Version = $version; Files = $files }
 }
 
+# The pin of the host $Id, closed like tools\release\caddy.lock.
+function Read-HostPin([string]$Id) {
+    $path = Join-Path $laneRoot $ADAPTER_PACKAGES ($HOST_PIN -f $Id)
+    $pin = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+    if ((@($pin.Keys | Sort-Object) -join ',') -cne $HOST_PIN_KEYS) { throw "$path must hold exactly {$HOST_PIN_KEYS}" }
+    if ($pin['version'] -cnotmatch '^\d+\.\d+\.\d+$' -or
+        $pin['url'] -cnotmatch '^(https://|file:///)[^?#]*/[A-Za-z0-9._-]+\.zip$' -or
+        $pin['zip_sha256'] -cnotmatch '^[0-9a-f]{64}$' -or $pin['exe_sha256'] -cnotmatch '^[0-9a-f]{64}$' -or
+        $pin['file_count'] -isnot [long] -or $pin['file_count'] -lt 1) {
+        throw "$path is no pin: version, https:// or file:/// URL of a .zip, two lowercase SHA-256 and a file count"
+    }
+    return $pin
+}
+
+# The one download of a pinned host; file:/// is an offline mirror. The caller
+# verifies the bytes before it keeps them.
+function Save-HostArchive([string]$Url, [string]$Destination) {
+    $uri = [System.Uri]::new($Url)
+    if ($uri.Scheme -eq 'file') {
+        [System.IO.File]::Copy($uri.LocalPath, $Destination, $true)
+        return
+    }
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -Uri $Url -OutFile $Destination -TimeoutSec 600 | Out-Null
+}
+
+# The verified ZIP of $Pin in the machine-local cache.
+function Get-HostArchive($Pin) {
+    $cacheDir = Join-Path $machineRoot "$OBSERVER_DIR\cache"
+    [void][System.IO.Directory]::CreateDirectory($cacheDir)
+    $cached = Join-Path $cacheDir ($Pin['url'] -split '/')[-1]
+    if (Test-Path -LiteralPath $cached -PathType Leaf) {
+        $actual = Get-Sha256 $cached
+        if ($actual -ceq $Pin['zip_sha256']) { return $cached }
+        Write-Host "[*] discarding the cached $cached (sha256 $actual, pinned $($Pin['zip_sha256']))"
+        Remove-Item -LiteralPath $cached -Force
+    }
+    $staging = "$cached.$PID.download"
+    try {
+        Save-HostArchive $Pin['url'] $staging
+        $actual = Get-Sha256 $staging
+        if ($actual -cne $Pin['zip_sha256']) {
+            throw "$($Pin['url']) gave sha256 $actual, pinned is $($Pin['zip_sha256'])"
+        }
+        [System.IO.File]::Move($staging, $cached, $true)
+    } finally {
+        Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
+    }
+    return $cached
+}
+
+# Extract the pinned host $Id to $Folder: its version and, for the receipt,
+# every file with its digest. Throws when the machine cannot supply it.
+function Expand-PinnedHost([string]$Id, [string]$Folder) {
+    $pin = Read-HostPin $Id
+    [System.IO.Compression.ZipFile]::ExtractToDirectory((Get-HostArchive $pin), $Folder)
+    $files = @(foreach ($file in [System.IO.Directory]::EnumerateFiles($Folder, '*', 'AllDirectories')) {
+            $stream = [System.IO.File]::OpenRead($file)
+            try { $hash = [System.Security.Cryptography.SHA256]::HashData($stream) } finally { $stream.Dispose() }
+            [ordered]@{
+                path   = [System.IO.Path]::GetRelativePath($Folder, $file).Replace('\', '/')
+                sha256 = 'sha256:' + [Convert]::ToHexString($hash).ToLowerInvariant()
+            }
+        })
+    $program = $files | Where-Object { $_.path -ceq $HOST_PROGRAM }
+    if ($files.Count -ne $pin['file_count'] -or -not $program -or $program.sha256 -cne "sha256:$($pin['exe_sha256'])") {
+        throw "the pinned ZIP gave $($files.Count) files and $HOST_PROGRAM $($program.sha256), not those of its pin"
+    }
+    return @{ Version = $pin['version']; Files = $files }
+}
+
+# What a staged PowerShell adapter says for --version, started as the Observer
+# starts it: on its own host, with nothing of this environment.
+function Get-HostedAnswer([string]$Package, [string]$Executable) {
+    $start = [System.Diagnostics.ProcessStartInfo]::new((Join-Path $Package "$HOST_DIR\$HOST_PROGRAM"))
+    foreach ($argument in '-NoLogo', '-NoProfile', '-NonInteractive', '-File', (Join-Path $Package $Executable), '--version') {
+        $start.ArgumentList.Add($argument)
+    }
+    $start.WorkingDirectory = $Package
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.Environment.Clear()
+    foreach ($name in 'SystemRoot', 'TEMP', 'TMP') { $start.Environment[$name] = [Environment]::GetEnvironmentVariable($name) }
+    foreach ($name in $HOST_ENVIRONMENT.Keys) { $start.Environment[$name] = $HOST_ENVIRONMENT[$name] }
+    $process = [System.Diagnostics.Process]::Start($start)
+    try {
+        $errors = $process.StandardError.ReadToEndAsync()
+        $said = $process.StandardOutput.ReadToEnd().Trim()
+        $process.WaitForExit()
+        return @{ Code = $process.ExitCode; Said = "$said$($errors.Result)".Trim() }
+    } finally { $process.Dispose() }
+}
+
 # The analyzer an adapter.json names in the root environment, as its receipt
 # binds it: path, digest, the version it says itself, and the settings.
 function Get-AdapterTool($Declared, [string]$Id) {
@@ -480,16 +605,28 @@ function Get-AdapterTool($Declared, [string]$Id) {
     return [ordered]@{ path = $path; sha256 = "sha256:$digest"; version = $Matches[1]; settings = $Declared['settings'] }
 }
 
+# A virus scanner can still read files that were just written or started.
+function Move-NewDirectory([string]$From, [string]$To) {
+    for ($attempt = 1; ; $attempt++) {
+        try { [System.IO.Directory]::Move($From, $To); return } catch {
+            if ($attempt -ge 20) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+
 # Stage every language adapter package of this tree below $Place, each with
 # its receipt. $Release: the commit of a release build, '' for a lane. A tree
-# without packages has nothing to stage.
+# without packages has nothing to stage. Ends with exit 1, all others in
+# place, when this machine cannot supply the host of a package.
 function Install-LanguageAdapters([string]$Place, [string]$Release) {
     $sources = Join-Path $laneRoot $ADAPTER_PACKAGES
     if (-not (Test-Path -LiteralPath $sources -PathType Container)) { return }
     $packages = @(Get-ChildItem -LiteralPath $sources -Directory |
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName $ADAPTER_FILE) -PathType Leaf })
     if (-not $packages.Count) { return }
-    $interpreter = Get-RootInterpreter
+    $interpreter = $null
+    $missing = @()
     $listed = { param([string]$Path, [string]$Name) [ordered]@{ path = $Name; sha256 = "sha256:$(Get-Sha256 $Path)" } }
     # Beside $Place: a half-made package is never in the adapters directory.
     $stagingRoot = "$Place.staging"
@@ -498,9 +635,17 @@ function Install-LanguageAdapters([string]$Place, [string]$Release) {
         foreach ($package in $packages) {
             $id = $package.Name
             $declared = Get-Content -LiteralPath (Join-Path $package.FullName $ADAPTER_FILE) -Raw | ConvertFrom-Json -AsHashtable
-            if ($declared['id'] -cne $id -or $declared['executable'] -cnotmatch '^[A-Za-z0-9_]+\.py$') {
-                Write-Failure "$($package.FullName)\$ADAPTER_FILE names id '$($declared['id'])' and executable '$($declared['executable'])'"
+            $kind = "$($declared['host']?['kind'])"
+            $hostId = "$($declared['host']?['id'])"
+            $suffix = switch -CaseSensitive ($kind) { 'ROOT_INTERPRETER' { 'py' } 'PINNED' { 'ps1' } default { '' } }
+            if ($declared['id'] -cne $id -or -not $suffix -or $hostId -cnotmatch '^[a-z][a-z0-9-]*$' -or
+                $declared['executable'] -cnotmatch "^[A-Za-z0-9_]+\.$suffix$") {
+                Write-Failure ("$($package.FullName)\$ADAPTER_FILE names id '$($declared['id'])', host '$hostId' " +
+                    "of kind '$kind' and executable '$($declared['executable'])'")
             }
+            $pinned = $kind -ceq 'PINNED'
+            if ($pinned -and $declared['tool']) { Write-Failure "the adapter $id names a tool of the root environment, which is not its host" }
+            if ($pinned -and $Release) { Write-Failure "the adapter $id needs the pinned host ${hostId}: a release build does not supply one yet" }
             if ($Release) {
                 $commit = $Release
                 $dirty = $false
@@ -518,25 +663,43 @@ function Install-LanguageAdapters([string]$Place, [string]$Release) {
             foreach ($name in $files) {
                 [System.IO.File]::Copy((Join-Path $package.FullName $name), (Join-Path $staged $name))
             }
-            $said = (& $interpreter.Launcher -I -S -B (Join-Path $staged $declared['executable']) --version 2>&1 | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0) { Write-Failure "the adapter $id does not start: $said" }
-            $own = $said | ConvertFrom-Json -AsHashtable
-            if ($own['id'] -cne $id -or $own['version'] -cne $declared['version'] -or
-                $own['protocol_version'] -ne $declared['protocol_version'] -or $own['python'] -cne $interpreter.Version) {
-                Write-Failure "the adapter $id calls itself $said, which is not its $ADAPTER_FILE on Python $($interpreter.Version)"
+            $target = Join-Path $Place $id
+            $hosted = [ordered]@{ kind = $kind; id = $hostId; version = $null; root = $null; files = @() }
+            if ($pinned) {
+                try {
+                    $supplied = Expand-PinnedHost $hostId (Join-Path $staged $HOST_DIR)
+                } catch {
+                    $missing += $id
+                    Write-Host "[FAIL] the adapter $id is not staged, its host $hostId cannot be supplied: $($_.Exception.Message)" -ForegroundColor Red
+                    continue
+                }
+                $hosted.version = $supplied.Version
+                $hosted.root = Join-Path $target $HOST_DIR
+                $hosted.files = $supplied.Files
+                $answer = Get-HostedAnswer $staged $declared['executable']
+            } else {
+                $interpreter ??= Get-RootInterpreter
+                $hosted.version = $interpreter.Version
+                $hosted.files = @($interpreter.Files | ForEach-Object { & $listed $_ $_ })
+                $said = (& $interpreter.Launcher -I -S -B (Join-Path $staged $declared['executable']) --version 2>&1 | Out-String).Trim()
+                $answer = @{ Code = $LASTEXITCODE; Said = $said }
             }
-            $tool = Get-AdapterTool $declared['tool'] $id
+            if ($answer.Code -ne 0) { Write-Failure "the adapter $id does not start: $($answer.Said)" }
+            $own = $answer.Said | ConvertFrom-Json -AsHashtable
+            if ($own['id'] -cne $id -or $own['version'] -cne $declared['version'] -or
+                $own['protocol_version'] -ne $declared['protocol_version'] -or
+                $own['host']?['id'] -cne $hostId -or $own['host']?['version'] -cne $hosted.version) {
+                Write-Failure "the adapter $id calls itself $($answer.Said), which is not its $ADAPTER_FILE on $hostId $($hosted.version)"
+            }
+            $tool = if ($declared['tool']) { Get-AdapterTool $declared['tool'] $id } else { $null }
             $receipt = [ordered]@{
-                schema_version   = 2
+                schema_version   = 3
                 id               = $id
                 version          = $declared['version']
                 protocol_version = $declared['protocol_version']
                 installation     = [ordered]@{ root = $laneRoot; commit = $(if ($Release) { $Release } else { $null }) }
                 files            = @($files | ForEach-Object { & $listed (Join-Path $staged $_) $_ })
-                interpreter      = [ordered]@{
-                    version = $interpreter.Version
-                    files   = @($interpreter.Files | ForEach-Object { & $listed $_ $_ })
-                }
+                host             = $hosted
                 tool             = $tool
                 source           = [ordered]@{ commit = $commit; dirty = $dirty }
                 staged_at        = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
@@ -546,13 +709,12 @@ function Install-LanguageAdapters([string]$Place, [string]$Release) {
 
             # The previous package gives way only to a complete one, and comes
             # back when that one cannot take its place.
-            $target = Join-Path $Place $id
             $previous = Join-Path $stagingRoot "$id.previous"
             [void][System.IO.Directory]::CreateDirectory($Place)
             $hadPrevious = Test-Path -LiteralPath $target
             try {
                 if ($hadPrevious) { [System.IO.Directory]::Move($target, $previous) }
-                [System.IO.Directory]::Move($staged, $target)
+                Move-NewDirectory $staged $target
             } catch {
                 $why = $_.Exception.Message
                 if ($hadPrevious -and -not (Test-Path -LiteralPath $target)) { [System.IO.Directory]::Move($previous, $target) }
@@ -563,6 +725,7 @@ function Install-LanguageAdapters([string]$Place, [string]$Release) {
     } finally {
         if (Test-Path -LiteralPath $stagingRoot) { Remove-Item -LiteralPath $stagingRoot -Recurse -Force }
     }
+    if ($missing) { Write-Failure "not staged: $($missing -join ', '); everything else is in place" }
 }
 
 function Invoke-StageAdapters {

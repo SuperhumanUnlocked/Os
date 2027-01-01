@@ -6,7 +6,7 @@ use super::*;
 use crate::state::lock::InstanceLock;
 
 #[path = "../../../../tests/support/lane.rs"]
-mod lane;
+pub(super) mod lane;
 
 /// A lane whose staged adapter does what the file `mode` says before it
 /// answers.

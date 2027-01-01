@@ -3,8 +3,8 @@
 //!
 //! Three inputs stay apart. The package's `adapter.json` declares what it can
 //! do; the receipt beside it, written by `Invoke-Observer.ps1`, binds these
-//! files and this interpreter to this installation; the job file limits one
-//! run to the bytes the Guard bound. An adapter is taken from the
+//! files and the program that runs them, its host, to this installation; the
+//! job file limits one run to the bytes the Guard bound. An adapter is taken from the
 //! installation's own adapters directory only: one in the analyzed sources has
 //! no authority, and nothing here installs, builds or repairs one.
 //!
@@ -13,11 +13,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::os::windows::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 use super::contexts::{Context, Rule};
 use super::contract::{
@@ -37,18 +39,55 @@ use crate::source_reporting::physical;
 use crate::source_reporting::process::{self, Bounds, Broken};
 use crate::state::lock::InstanceLock;
 
-/// The one package id approved for each capability.
-const APPROVED: [(Label, &str); 1] = [(Label::Python, "python")];
-const PROTOCOL_VERSION: u32 = 3;
-const PACKAGE_VERSION: u32 = 2;
-const RECEIPT_VERSION: u32 = 2;
+/// The one package approved for a language, and what it runs on.
+struct Approved {
+    language: Label,
+    id: &'static str,
+    host: HostKind,
+    host_id: &'static str,
+}
+
+const APPROVED: [Approved; 2] = [
+    Approved {
+        language: Label::Python,
+        id: "python",
+        host: HostKind::RootInterpreter,
+        host_id: "python",
+    },
+    Approved {
+        language: Label::PowerShell,
+        id: "powershell",
+        host: HostKind::Pinned,
+        host_id: "powershell",
+    },
+];
+const PROTOCOL_VERSION: u32 = 4;
+/// Of `adapter.json` and of its receipt.
+const SCHEMA_VERSION: u32 = 3;
 const PACKAGE_FILE: &str = "adapter.json";
 const RECEIPT_FILE: &str = "adapter.receipt.json";
 /// Where in the interpreter's environment its home is written: machine-local
 /// text, so no part of the tool's identity.
 const ENVIRONMENT_FILE: &str = "pyvenv.cfg";
-/// The largest file of a package, its interpreter or its receipt.
+/// The largest file of a package, its host or its receipt.
 const MAX_FILE: u64 = 64 << 20;
+/// A pinned host's own copy inside the package's directory, and its program.
+const HOST_DIR: &str = "host";
+const PINNED_PROGRAM: &str = "pwsh.exe";
+/// Where Windows keeps packaged programs and the aliases that start them. A
+/// Job neither starts nor contains one.
+const PACKAGED_DIR: &str = "WindowsApps";
+/// Without these a start of the pinned host writes its startup profile and
+/// its module cache into the user's profile, opens a diagnostic pipe and can
+/// ask for updates.
+const PINNED_ENVIRONMENT: [(&str, &str); 6] = [
+    ("DOTNET_EnableDiagnostics", "0"),
+    ("DOTNET_MultiCoreJitNoProfileGather", "1"),
+    ("POWERSHELL_DIAGNOSTICS_OPTOUT", "1"),
+    ("POWERSHELL_TELEMETRY_OPTOUT", "1"),
+    ("POWERSHELL_UPDATECHECK", "Off"),
+    ("PSModuleAnalysisCachePath", "NUL"),
+];
 
 /// What a run may take.
 #[derive(Debug, Clone, Copy)]
@@ -104,15 +143,36 @@ pub(super) struct Home<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Package {
-    schema_version: u32,
+    #[serde(rename = "schema_version")]
+    _schema_version: u32,
     id: String,
     version: String,
     languages: Vec<Label>,
     analysis_levels: Vec<Depth>,
     relations: Vec<Relation>,
     executable: String,
-    protocol_version: u32,
-    tool: Object<Analyzer>,
+    #[serde(rename = "protocol_version")]
+    _protocol_version: u32,
+    host: Object<Host>,
+    /// Of the root environment, so only for an adapter that runs in it.
+    tool: Option<Object<Analyzer>>,
+}
+
+/// What kind of program runs an adapter's executable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum HostKind {
+    /// The interpreter of the installation's root environment.
+    RootInterpreter,
+    /// A distribution the product pins, as the package's own copy.
+    Pinned,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Host {
+    kind: HostKind,
+    id: String,
 }
 
 /// The program of the installation's root environment an adapter works with.
@@ -129,15 +189,17 @@ struct Analyzer {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
-    schema_version: u32,
+    #[serde(rename = "schema_version")]
+    _schema_version: u32,
     id: String,
     version: String,
-    protocol_version: u32,
+    #[serde(rename = "protocol_version")]
+    _protocol_version: u32,
     installation: Object<Installed>,
     /// Every file of the package, relative to it.
     files: Vec<Object<Sealed>>,
-    interpreter: Object<Interpreter>,
-    tool: Object<Bundled>,
+    host: Object<Hosted>,
+    tool: Option<Object<Bundled>>,
     #[serde(rename = "source")]
     _source: Object<StagedFrom>,
     #[serde(rename = "staged_at")]
@@ -161,9 +223,14 @@ struct Sealed {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Interpreter {
+struct Hosted {
+    kind: HostKind,
+    id: String,
     version: String,
-    /// The environment's launcher and settings, and the base interpreter.
+    /// The folder of a pinned host; none for the root interpreter.
+    root: Option<String>,
+    /// Of the root interpreter: the environment's launcher and settings, and
+    /// the base interpreter. Of a pinned host: every file, relative to `root`.
     files: Vec<Object<Sealed>>,
 }
 
@@ -195,12 +262,11 @@ pub(super) struct Bound {
     pub refused: BTreeMap<Label, String>,
 }
 
-/// One adapter whose files, interpreter and receipt agreed.
+/// One adapter whose files, host and receipt agreed.
 pub(super) struct External {
     package: Package,
     language: Label,
     dir: PathBuf,
-    interpreter: PathBuf,
     root: PathBuf,
     release: Option<Oid>,
     scratch: PathBuf,
@@ -213,31 +279,39 @@ struct Verified {
     receipt: Digest,
     /// What decides its answers, without a path of this machine.
     identity: Digest,
-    /// The bound analyzer: its file, digest and version.
-    tool: PathBuf,
-    tool_sha256: Digest,
-    tool_version: String,
+    /// The program that runs the adapter, and its version.
+    program: PathBuf,
+    host_version: String,
+    tool: Option<Analyzing>,
+}
+
+/// The bound analyzer: its file, digest and version.
+struct Analyzing {
+    path: PathBuf,
+    sha256: Digest,
+    version: String,
 }
 
 /// The one approved adapter per capability at `home`.
 pub(super) fn resolve(home: &Home) -> Bound {
     let mut bound = Bound::default();
-    for (language, id) in APPROVED {
-        let dir = home.adapters.join(id);
+    for approved in &APPROVED {
+        let dir = home.adapters.join(approved.id);
         if dir.symlink_metadata().is_err() {
             continue;
         }
-        match bind(home, dir, language, id) {
+        match bind(home, dir, approved) {
             Ok(adapter) => bound.adapters.push(adapter),
             Err(why) => {
-                bound.refused.insert(language, why);
+                bound.refused.insert(approved.language, why);
             }
         }
     }
     bound
 }
 
-fn bind(home: &Home, dir: PathBuf, language: Label, id: &str) -> Result<External, String> {
+fn bind(home: &Home, dir: PathBuf, approved: &Approved) -> Result<External, String> {
+    let Approved { language, id, .. } = *approved;
     // A second package that claims the language leaves open which one is meant.
     let others = std::fs::read_dir(&home.adapters).map_err(|_| "its directory is unreadable")?;
     for other in others.flatten() {
@@ -261,11 +335,14 @@ fn bind(home: &Home, dir: PathBuf, language: Label, id: &str) -> Result<External
     if package.id != id || package.languages != [language] {
         return Err("adapter.json names another id or language".into());
     }
+    let Object(host) = &package.host;
+    if (host.kind, &host.id[..]) != (approved.host, approved.host_id) {
+        return Err("adapter.json names another host than the approved one".into());
+    }
     Ok(External {
         package,
         language,
         dir,
-        interpreter: launcher::interpreter(home.root),
         root: home.root.to_path_buf(),
         release: home.release.cloned(),
         scratch: home.scratch.clone(),
@@ -291,31 +368,40 @@ fn verified(dir: &Path, root: &Path, release: Option<&Oid>) -> Result<(Package, 
         return Err("adapter.json or its receipt is missing".into());
     };
     let bound = sha256(&receipt).ok_or("its receipt cannot be hashed")?;
-    // Another protocol has other fields: ask for its number alone, first.
+    // Another version has other fields: ask for the numbers alone, first.
     #[derive(Deserialize)]
     struct Spoken {
+        schema_version: u32,
         protocol_version: u32,
     }
     for document in [&package, &receipt] {
-        if let Ok(Spoken { protocol_version }) = serde_json::from_slice(document)
-            && protocol_version != PROTOCOL_VERSION
-        {
-            return Err(format!(
-                "its protocol is not {PROTOCOL_VERSION} but {protocol_version}: stage it again"
-            ));
+        let Ok(spoken) = serde_json::from_slice::<Spoken>(document) else {
+            continue;
+        };
+        for (what, known, found) in [
+            ("schema", SCHEMA_VERSION, spoken.schema_version),
+            ("protocol", PROTOCOL_VERSION, spoken.protocol_version),
+        ] {
+            if found != known {
+                return Err(format!(
+                    "its {what} is not {known} but {found}: stage it again"
+                ));
+            }
         }
     }
     let Object(package) = serde_json::from_slice::<Object<Package>>(&package)
         .map_err(|error| format!("adapter.json: {error}"))?;
     let Object(receipt) = serde_json::from_slice::<Object<Receipt>>(&receipt)
         .map_err(|error| format!("its receipt: {error}"))?;
-    let (Object(declared), Object(bundled)) = (&package.tool, receipt.tool);
-    if package.schema_version != PACKAGE_VERSION
-        || receipt.schema_version != RECEIPT_VERSION
-        || (&receipt.id, &receipt.version) != (&package.id, &package.version)
-        || receipt.protocol_version != package.protocol_version
+    let (Object(host), Object(hosted)) = (&package.host, receipt.host);
+    let declared = package.tool.as_ref().map(|Object(tool)| tool);
+    let bundled = receipt.tool.map(|Object(tool)| tool);
+    if (&receipt.id, &receipt.version) != (&package.id, &package.version)
         || package.analysis_levels.is_empty()
-        || (&bundled.path, &bundled.settings) != (&declared.path, &declared.settings)
+        || (hosted.kind, &hosted.id) != (host.kind, &host.id)
+        || (bundled.as_ref()).map(|tool| (&tool.path, &tool.settings))
+            != declared.map(|tool| (&tool.path, &tool.settings))
+        || (declared.is_some() && host.kind != HostKind::RootInterpreter)
     {
         return Err("adapter.json and its receipt do not fit".into());
     }
@@ -326,61 +412,156 @@ fn verified(dir: &Path, root: &Path, release: Option<&Oid>) -> Result<(Package, 
         return Err("its receipt is of another installation".into());
     }
 
-    let Object(interpreter) = receipt.interpreter;
-    let mut parts = vec![format!("python {}", interpreter.version)];
+    let mut parts = vec![format!("{} {}", hosted.id, hosted.version)];
     let mut named = Vec::new();
-    let mut check = |path: &Path, known: &Digest| -> Result<(), String> {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if read(path).and_then(|bytes| sha256(&bytes)).as_ref() != Some(known) {
-            return Err(format!("{name} is not the file of its receipt"));
-        }
-        if name != ENVIRONMENT_FILE {
-            parts.push(format!("{name} {}", known.as_str()));
-        }
-        Ok(())
-    };
     for Object(file) in &receipt.files {
         if !contained(&file.path) {
             return Err("its receipt names a file outside the package".into());
         }
-        check(&dir.join(file.path.replace('/', "\\")), &file.sha256)?;
+        parts.push(unchanged(
+            &dir.join(file.path.replace('/', "\\")),
+            &file.sha256,
+        )?);
         named.push(file.path.as_str());
     }
     if !named.contains(&PACKAGE_FILE) || !named.contains(&package.executable.as_str()) {
         return Err("its receipt does not name its executable".into());
     }
-    let mut runs = Vec::new();
-    for Object(file) in &interpreter.files {
-        let path = Path::new(&file.path);
-        check(path, &file.sha256)?;
-        runs.push(physical(path));
-    }
-    let launcher = launcher::interpreter(root);
-    let settings = root.join(launcher::VENV_DIR).join(ENVIRONMENT_FILE);
-    if ![&launcher, &settings]
-        .into_iter()
-        .all(|own| runs.contains(&physical(own)))
-    {
-        return Err("its receipt does not name the installation's interpreter".into());
-    }
-    let environment = root.join(launcher::VENV_DIR);
-    let tool = environment.join(declared.path.replace('/', "\\"));
-    if !contained(&declared.path)
-        || physical(&tool) != normalize(&format!("{}\\{}", physical(&environment), declared.path))
-    {
-        return Err(format!("its {} lies outside the environment", declared.id));
-    }
-    check(&tool, &bundled.sha256)?;
-    parts.push(format!("{} {}", declared.id, bundled.version));
+    let program = match hosted.kind {
+        HostKind::RootInterpreter => root_interpreter(root, &hosted, &mut parts)?,
+        HostKind::Pinned => pinned(dir, &hosted, &mut parts)?,
+    };
+    let tool = match declared.zip(bundled) {
+        Some((declared, bundled)) => {
+            let environment = root.join(launcher::VENV_DIR);
+            let path = environment.join(declared.path.replace('/', "\\"));
+            let expected = format!("{}\\{}", physical(&environment), declared.path);
+            if !contained(&declared.path) || physical(&path) != normalize(&expected) {
+                return Err(format!("its {} lies outside the environment", declared.id));
+            }
+            parts.push(unchanged(&path, &bundled.sha256)?);
+            parts.push(format!("{} {}", declared.id, bundled.version));
+            Some(Analyzing {
+                path,
+                sha256: bundled.sha256,
+                version: bundled.version,
+            })
+        }
+        None => None,
+    };
     parts.sort_unstable();
     let verified = Verified {
         receipt: bound,
         identity: digest_of(&parts),
+        program,
+        host_version: hosted.version,
         tool,
-        tool_sha256: bundled.sha256,
-        tool_version: bundled.version,
     };
     Ok((package, verified))
+}
+
+/// The name and digest of the file at `path`, which is still the `known` one.
+fn unchanged(path: &Path, known: &Digest) -> Result<String, String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if read(path).and_then(|bytes| sha256(&bytes)).as_ref() != Some(known) {
+        return Err(format!("{name} is not the file of its receipt"));
+    }
+    Ok(format!("{name} {}", known.as_str()))
+}
+
+/// The launcher of the environment at `root`, once the receipt names it and
+/// all its files are unchanged.
+fn root_interpreter(
+    root: &Path,
+    hosted: &Hosted,
+    parts: &mut Vec<String>,
+) -> Result<PathBuf, String> {
+    let mut runs = Vec::new();
+    for Object(file) in &hosted.files {
+        let path = Path::new(&file.path);
+        let part = unchanged(path, &file.sha256)?;
+        if path.file_name() != Some(ENVIRONMENT_FILE.as_ref()) {
+            parts.push(part);
+        }
+        runs.push(physical(path));
+    }
+    let launcher = launcher::interpreter(root);
+    let settings = root.join(launcher::VENV_DIR).join(ENVIRONMENT_FILE);
+    let named = [&launcher, &settings]
+        .into_iter()
+        .all(|own| runs.contains(&physical(own)));
+    if hosted.root.is_some() || !named {
+        return Err("its receipt does not name the installation's interpreter".into());
+    }
+    Ok(launcher)
+}
+
+/// The program of the pinned host in the package at `dir`, once its folder
+/// holds exactly the files of the receipt. The host loads what lies beside it
+/// by name, so an unlisted file counts like a changed one.
+fn pinned(dir: &Path, hosted: &Hosted, parts: &mut Vec<String>) -> Result<PathBuf, String> {
+    let root = Path::new(hosted.root.as_deref().unwrap_or_default());
+    let packaged = |path: &str| {
+        path.split(['\\', '/'])
+            .any(|part| part.eq_ignore_ascii_case(PACKAGED_DIR))
+    };
+    if packaged(&root.to_string_lossy()) || packaged(&physical(root)) {
+        return Err(format!("its host is a packaged one, below {PACKAGED_DIR}"));
+    }
+    let own = dir.join(HOST_DIR);
+    let expected = normalize(&format!("{}\\{HOST_DIR}", physical(dir)));
+    if physical(&own) != expected || physical(root) != expected {
+        return Err("its host is not the package's own copy".into());
+    }
+    let mut found = files_below(&own)?;
+    for Object(file) in &hosted.files {
+        if !contained(&file.path) {
+            return Err("its receipt names a file outside the host folder".into());
+        }
+        unchanged(&own.join(file.path.replace('/', "\\")), &file.sha256)?;
+        if !found.remove(&file.path) {
+            return Err(format!(
+                "{} is listed twice or spelled otherwise",
+                file.path
+            ));
+        }
+        parts.push(format!("{HOST_DIR}/{} {}", file.path, file.sha256.as_str()));
+    }
+    if let Some(extra) = found.first() {
+        return Err(format!(
+            "{extra} lies in the host folder and is not in its receipt"
+        ));
+    }
+    let program = own.join(PINNED_PROGRAM);
+    if !(hosted.files.iter()).any(|Object(file)| file.path == PINNED_PROGRAM) {
+        return Err(format!("its receipt does not name {PINNED_PROGRAM}"));
+    }
+    Ok(program)
+}
+
+/// Every file below `root`, relative to it and with `/`. A link, which an App
+/// Execution Alias is too, ends it: what it leads to is not in the folder.
+pub(super) fn files_below(root: &Path) -> Result<BTreeSet<String>, String> {
+    let mut found = BTreeSet::new();
+    let mut pending = vec![String::new()];
+    while let Some(directory) = pending.pop() {
+        let unreadable = |_| "its host folder is unreadable".to_string();
+        for entry in std::fs::read_dir(root.join(&directory)).map_err(unreadable)? {
+            let entry = entry.map_err(unreadable)?;
+            let data = entry.metadata().map_err(unreadable)?;
+            let name = entry.file_name().into_string();
+            let path = format!("{directory}{}", name.map_err(|_| "its host has no name")?);
+            if data.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(format!("{path} of its host is a link or an alias"));
+            }
+            if data.is_dir() {
+                pending.push(format!("{path}/"));
+            } else {
+                found.insert(path);
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// One batch, as `job.json` gives it to the adapter.
@@ -393,7 +574,9 @@ struct Job<'a> {
     contexts: Vec<Lookup<'a>>,
     /// Those the contexts run in.
     environments: Vec<Surroundings<'a>>,
-    tool: Tooling<'a>,
+    host: Running<'a>,
+    /// None for an adapter that has none.
+    tool: Option<Tooling<'a>>,
     reference_origins: Asked,
     profile: &'static str,
     depth: Depth,
@@ -446,6 +629,14 @@ struct Listed<'a> {
     files: Vec<&'a str>,
 }
 
+/// The program this run is started with, already verified.
+#[derive(Serialize)]
+struct Running<'a> {
+    kind: HostKind,
+    id: &'a str,
+    version: &'a str,
+}
+
 /// The analyzer this run may start, already verified.
 #[derive(Serialize)]
 struct Tooling<'a> {
@@ -488,7 +679,8 @@ struct Answer {
     results: Vec<Object<Observed>>,
     /// The nodes a link means in files nobody asked about.
     definitions: Vec<Object<Defined>>,
-    tool: Object<Used>,
+    host: Object<Ran>,
+    tool: Option<Object<Used>>,
     measured: Object<Measured>,
 }
 
@@ -509,6 +701,14 @@ struct Defined {
     /// Of the bytes the adapter read.
     sha256: Digest,
     nodes: Vec<Node>,
+}
+
+/// The host as the adapter found itself in it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ran {
+    id: String,
+    version: String,
 }
 
 /// The analyzer as the adapter used it.
@@ -582,6 +782,37 @@ struct Claims {
 }
 
 impl External {
+    /// The command line and the whole environment of a run in `scratch`.
+    /// Nothing of the caller's environment reaches it.
+    pub(super) fn start(&self, scratch: &Path, job: &Path) -> (String, Vec<(String, String)>) {
+        let Object(host) = &self.package.host;
+        // -I and -S keep Python's own search away from everything but its
+        // library.
+        let (options, own): (&str, &[(&str, &str)]) = match host.kind {
+            HostKind::RootInterpreter => ("-I -S -B -X utf8 -W ignore", &[]),
+            HostKind::Pinned => (
+                "-NoLogo -NoProfile -NonInteractive -File",
+                &PINNED_ENVIRONMENT,
+            ),
+        };
+        let line = format!(
+            "\"{}\" {options} \"{}\" \"{}\"",
+            self.verified.program.display(),
+            self.dir.join(&self.package.executable).display(),
+            job.display()
+        );
+        let temporary = scratch.display().to_string();
+        let mut environment = vec![
+            ("TEMP".into(), temporary.clone()),
+            ("TMP".into(), temporary),
+        ];
+        if let Ok(system) = std::env::var("SystemRoot") {
+            environment.push(("SystemRoot".into(), system));
+        }
+        environment.extend((own.iter()).map(|(name, value)| ((*name).into(), (*value).into())));
+        (line, environment)
+    }
+
     fn run(&self, batch: &Batch, measured: &mut AdapterRun) -> Result<Claims, String> {
         let preparing = Instant::now();
         let scratch = Scratch::new(&self.scratch).map_err(|_| "no private scratch directory")?;
@@ -591,22 +822,7 @@ impl External {
         measured.input_bytes = bytes;
         measured.prepare_ms = millis(preparing);
 
-        // Nothing of the caller's environment reaches it; -I and -S keep
-        // Python's own search away from everything but its library.
-        let line = format!(
-            "\"{}\" -I -S -B -X utf8 -W ignore \"{}\" \"{}\"",
-            self.interpreter.display(),
-            self.dir.join(&self.package.executable).display(),
-            job.display()
-        );
-        let temporary = scratch.dir.display().to_string();
-        let mut environment = vec![
-            ("TEMP".into(), temporary.clone()),
-            ("TMP".into(), temporary),
-        ];
-        if let Ok(system) = std::env::var("SystemRoot") {
-            environment.push(("SystemRoot".into(), system));
-        }
+        let (line, environment) = self.start(&scratch.dir, &job);
         let watch = batch.watch;
         let left = watch.end.saturating_duration_since(Instant::now());
         let bounds = Bounds {
@@ -674,9 +890,15 @@ impl External {
         {
             return Err("its answer is not to this job".into());
         }
-        let (Object(asked), Object(used)) = (&self.package.tool, answer.tool);
-        if (&used.id, &used.version) != (&asked.id, &self.verified.tool_version) {
-            return Err(format!("it used {} {}", used.id, used.version));
+        let (Object(host), Object(ran)) = (&self.package.host, answer.host);
+        if (&ran.id, &ran.version) != (&host.id, &self.verified.host_version) {
+            return Err(format!("it ran on {} {}", ran.id, ran.version));
+        }
+        let used = answer.tool.map(|Object(used)| (used.id, used.version));
+        let asked = (self.package.tool.as_ref()).zip(self.verified.tool.as_ref());
+        if used != asked.map(|(Object(tool), bound)| (tool.id.clone(), bound.version.clone())) {
+            let (id, version) = used.unwrap_or_else(|| ("no".into(), "tool".into()));
+            return Err(format!("it used {id} {version}"));
         }
         let Object(clock) = answer.measured;
         measured.read_ms = clock.read_ms;
@@ -761,7 +983,8 @@ impl External {
             .filter_map(|context| batch.environments.of(context))
             .map(|world| (world.name, world))
             .collect();
-        let Object(tool) = &self.package.tool;
+        let Object(host) = &self.package.host;
+        let tool = (self.package.tool.as_ref()).zip(self.verified.tool.as_ref());
         let document = Job {
             protocol_version: PROTOCOL_VERSION,
             request_id: batch.request_id,
@@ -776,13 +999,18 @@ impl External {
                 })
                 .collect(),
             environments: worlds.values().map(|world| surroundings(world)).collect(),
-            tool: Tooling {
-                id: &tool.id,
-                path: &self.verified.tool,
-                sha256: &self.verified.tool_sha256,
-                version: &self.verified.tool_version,
-                settings: &tool.settings,
+            host: Running {
+                kind: host.kind,
+                id: &host.id,
+                version: &self.verified.host_version,
             },
+            tool: tool.map(|(Object(tool), bound)| Tooling {
+                id: &tool.id,
+                path: &bound.path,
+                sha256: &bound.sha256,
+                version: &bound.version,
+                settings: &tool.settings,
+            }),
             reference_origins: Asked {
                 relations: reported(self, batch.depth),
                 origins: [Origin::Internal, Origin::External, Origin::Unknown],
