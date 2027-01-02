@@ -55,7 +55,7 @@ def responder(w, order):
 
     account = order["account"]
     require(not inv.DEVELOPMENT and account_name() == account)
-    w.check_jobs()
+    w.check_jobs(optional=True, serving=True)
     pid, invocation, policy = w.unit(w.PROD_UNIT, account)
     require(pid and policy[1] == order["group"])
     w.check_workers({pid, os.getpid()})
@@ -101,6 +101,7 @@ def survey(w, order, bundle):
                     and trial == inv._read_trial(state, True))
 
         require(trial[1].model_dump() == before["trial"] and json.loads(active)["agent_payload_id"] == order["payload"])
+        w.check_jobs(optional=True, serving=True)
         slot._require_free(check)
         staged = os.path.lexists(bundle[0])
         if staged:
@@ -147,6 +148,7 @@ def apply(w, order, bundle, files, outer, action, before):
                 (Path(scratch) / "profiles").rename(root)
                 require(inv._profile_bundle(root)[2] == bundle[2])
         w.connected()
+        w.check_jobs(optional=True, serving=True)
         _productive.approve(inv._canonical(expected["target"]), order["payload"], expected["request"],
                             target=expected["target"], served=expected["served"], image=expected["image"],
                             assets=order["assets"], covered_only=True, local_image=expected["local_image"])
@@ -155,6 +157,7 @@ def apply(w, order, bundle, files, outer, action, before):
         with tempfile.TemporaryDirectory(dir=inv._PROFILES) as scratch:
             write_files(Path(scratch), files)
             w.connected()
+            w.check_jobs(optional=True, serving=True)
             # The outer exclusion survives a lost SSH parent until activation exits.
             subprocess.run(["/bin/bash", scratch + "/activate.sh", "--mode", "profiles", "--bundle", scratch,
                             "--agent-root", str(inv._AGENT), "--profiles-root", str(inv._PROFILES),

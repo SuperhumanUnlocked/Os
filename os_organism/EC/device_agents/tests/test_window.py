@@ -98,7 +98,7 @@ def spark(tmp_path, monkeypatch, capsys):
 
     def services(account, failed=None, *, evidence=None):
         if evidence is not None:
-            evidence.update(unrelated_jobs=0, queue="0"*64)
+            evidence.update(services=[])
         if getattr(s, "exit", None):
             device.require(failed and device.terminal(s.exit, failed) and not s.residual, "uncertain exit")
         elif failed:
@@ -132,6 +132,7 @@ def spark(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(device, "observe", observe)
     monkeypatch.setattr(device, "no_development", lambda: not s.residual)
     monkeypatch.setattr(device, "services", services)
+    monkeypatch.setattr(device, "check_jobs", lambda **kw: [])
     monkeypatch.setattr(device, "installation", lambda *_: s.original)
     monkeypatch.setattr(device, "get", lambda _: {})
     monkeypatch.setattr(device, "subprocess", SimpleNamespace(run=control, DEVNULL=-1))
@@ -309,37 +310,32 @@ def test_lost_dispatch_channel_requires_reconciliation(spark, monkeypatch):
 def test_unverified_services_prevent_docker_probe(monkeypatch):
     monkeypatch.setattr(device, "command", lambda *_: "bad job")
     monkeypatch.setattr(device, "installed_survey", lambda: pytest.fail("unverified Docker"))
-    assert "malformed systemd job" in device.observe({"account": "fixture"})["blockers"]
+    assert "systemd manager record" in device.observe({"account": "fixture"})["blockers"]
 
 
-_BOOT = ("plymouth-quit-wait.service setvtrgb.service system-getty.slice serial-getty@ttyS0.service "
-         "getty.target systemd-update-utmp-runlevel.service multi-user.target graphical.target").split()
+_BOOT = """262 getty.target start waiting
+264 serial-getty@ttyS0.service start waiting
+270 system-getty.slice start waiting
+21 setvtrgb.service start waiting
+212 systemd-update-utmp-runlevel.service start waiting
+2 multi-user.target start waiting
+1 graphical.target start waiting
+211 plymouth-quit-wait.service start running""".splitlines()
 
 
 def _systemd(jobs, changes=None):
     def probe(_, operation, *args):
-        if operation == "list-jobs":
-            return "\n".join(jobs)
         assert operation == "show"
         names = args[3:]
         if not names:
-            return f"SystemState=starting\nNJobs={len(jobs)}"
+            return "SystemState=starting"
+        assert tuple(names) == device._services.UNITS
         records = []
         for name in names:
-            docker = name.startswith("docker.")
-            running = name == _BOOT[0]
+            active = name.startswith(("docker.", "containerd."))
             props = dict(Id=name, Names=name, LoadState="loaded", NeedDaemonReload="no",
-                         Job="0" if docker else next(j.split()[0] for j in jobs if j.split()[1] == name),
-                         ActiveState="active" if docker else "activating" if running else "inactive",
-                         SubState="running" if docker else "start" if running else "dead")
-            if not docker:
-                props.update(FragmentPath="/usr/lib/systemd/system/" + name, DropInPaths="",
-                             Requires="", Wants="", BindsTo="", PartOf="", Requisite="", Conflicts="shutdown.target", ConflictedBy="", BoundBy="", RequiredBy="", ConsistsOf="",
-                             PropagatesStopTo="", PropagatesReloadTo="", FailureAction="none", SuccessAction="none",
-                             StartLimitAction="none", JobTimeoutAction="none", OnFailure="", OnSuccess="", Triggers="")
-                if name.endswith(".service"):
-                    binary = "/usr/bin/" + name.split(".")[0].split("@")[0]
-                    props["ExecStart"] = "{ path=" + binary + " ; argv[]=" + binary + " ; ... }"
+                         Job=next((j.split()[0] for j in jobs if j.split()[1] == name), ""),
+                         ActiveState="active" if active else "inactive", SubState="running" if active else "dead")
             props.update((changes or {}).get(name, {}))
             records.append("\n".join(f"{k}={v}" for k, v in props.items()))
         return "\n\n".join(records)
@@ -355,43 +351,31 @@ def test_standalone_job_proof_and_transport(monkeypatch, tmp_path):
     build._copy_activation_tooling(tmp_path)
     standalone = SimpleNamespace(__package__=None, __name__="archived")
     exec((tmp_path / "_window_device.py").read_bytes(), vars(standalone))
-    jobs = [f"{n} {name} start " + ("waiting" if n > 1 else "running") for n, name in enumerate(_BOOT, 1)]
-    standalone.command = _systemd(jobs)
-    assert len(standalone.check_jobs()) == 8
-    jobs.append("99 printer.service start waiting")
-    standalone.check_jobs()
-    for name in ("docker.socket", "containerd.service", "ollama.service", "os-device-agent.service",
-                 "os-device-agent-dev.service", "reboot.target", "vllm-worker.service"):
-        standalone.command = _systemd([*jobs, f"100 {name} start waiting"])
-        with pytest.raises(standalone.Refusal):
+    jobs = [*_BOOT, "99 printer.service start waiting"]
+    standalone.command = _systemd(jobs, {"serial-getty@ttyS0.service": {
+        "Requires": r'sysinit.target "system-serial\\x2dgetty.slice"'}})
+    assert standalone.check_jobs() == device._services.check(_systemd([]))
+    for name in device._services.UNITS:
+        standalone.command = _systemd(jobs, {name: dict(Names=name + " alias.service", Job="42")})
+        with pytest.raises(standalone.Refusal, match=name + " Job"):
             standalone.check_jobs()
     for unit, change in [
         ("docker.socket", dict(ActiveState="inactive")), ("docker.service", dict(SubState="dead")),
-        (_BOOT[0], dict(Job="42")), (_BOOT[1], dict(NeedDaemonReload="yes")),
-        (_BOOT[0], dict(Names=_BOOT[0] + " ollama.service")), (_BOOT[0], dict(ExecStart="/bin/sh")),
-        (_BOOT[0], dict(Conflicts="docker.service")), (_BOOT[0], dict(SuccessAction="reboot")),
-        (_BOOT[1], dict(Requires="os-device-agent.service")), (_BOOT[1], dict(OnFailure="poweroff.target")), (_BOOT[1], dict(Id="other.service")),
-        (_BOOT[1], dict(PropagatesStopTo="os-device-agent-dev.service")),
+        ("containerd.service", dict(NeedDaemonReload="yes")), ("docker.service", dict(Id="other.service")),
+        ("docker.socket", dict(Names="docker.socket ollama.service")),
     ]:
         standalone.command = _systemd(jobs, {unit: change})
         with pytest.raises(standalone.Refusal):
             standalone.check_jobs()
-    for row in ("99 other.service start waiting", "100 printer.service start running", "1 short", "100 ... x y"):
-        standalone.command = _systemd([*jobs, row])
-        with pytest.raises(standalone.Refusal):
-            standalone.check_jobs()
-
-    def race(*args):
-        result = _systemd(jobs)(*args)
-        if args[-1] == "printer.service":
-            jobs.pop()
-        return result
-
-    standalone.command = lambda *_: (_ for _ in ()).throw(OSError())
-    with pytest.raises(standalone.Refusal, match="unavailable"):
+    standalone.command = _systemd([], {"os-device-agent-dev.service": dict(LoadState="not-found")})
+    standalone.check_jobs(optional=True)
+    with pytest.raises(standalone.Refusal, match="LoadState"):
         standalone.check_jobs()
-    standalone.command = race
-    with pytest.raises(standalone.Refusal, match="changed"):
+    standalone.command = lambda *_: "SystemState=stopping"
+    with pytest.raises(standalone.Refusal, match="SystemState"):
+        standalone.check_jobs()
+    standalone.command = lambda *_: (_ for _ in ()).throw(OSError())
+    with pytest.raises(standalone.Refusal, match="probe"):
         standalone.check_jobs()
     monkeypatch.setenv("SystemRoot", "C:/Windows")
     monkeypatch.setattr(host._trial_ssh, "_transport", lambda argv: argv)
@@ -423,8 +407,8 @@ def test_process_listener_and_jobs_must_agree(monkeypatch):
     facts = device.observe({"account": "fixture"})
     assert facts["inventory"]["trial"] == "ASSIGNED" and facts["inventory"]["occupancy"] == "FREE"
     assert "Production slot not proven EMPTY" in facts["blockers"] and "private" not in json.dumps(facts)
-    assert host.report(facts, facts["blockers"])["facts"]["unrelated_jobs"] == 1
-    replies[device.CTL] = _systemd(["pending"])
+    assert "unrelated_jobs" not in host.report(facts, facts["blockers"])["facts"]
+    replies[device.CTL] = _systemd(["42 docker.service stop waiting"])
     with pytest.raises(ValueError):
         device.services("user")
     replies[device.CTL] = _systemd([])
@@ -489,6 +473,7 @@ def window(spark, tmp_path, monkeypatch):
                                   ExecMainPID=spark.pid, InvocationID=spark.invocation,
                                   ExecMainStartTimestampMonotonic=spark.started)
         text = "\n".join(f"{k}={v}" for k, v in data.items())
+        text += "\nJob="
         if spark.fault == "replaced":
             spark.exit["InvocationID"] = "e" * 32
         return text
@@ -651,7 +636,9 @@ def test_same_release_tooling_conflict_preserves_open(reopened, tmp_path, monkey
     for name in ("templates", "remote"):
         shutil.copytree(build._DA_ROOT / "deploy" / name, deploy / name)
     shutil.copyfile(build._DA_ROOT / "deploy/_window_device.py", deploy / "_window_device.py")
-    shutil.copyfile(deploy / "_window_device.py", deploy / "remote/_window_device.py")
+    (tmp_path / "app/platform/linux").mkdir(parents=True)
+    shutil.copyfile(build._DA_ROOT / "app/platform/linux/_services.py", tmp_path / "app/platform/linux/_services.py")
+    (deploy / "remote/_window_device.py").write_bytes(device.standalone(deploy))
     tool = deploy / "remote/activate.sh"
     tool.write_bytes(tool.read_bytes() + b"\n# changed\n")
     monkeypatch.setattr(dev, "__file__", str(deploy / "_development.py"))
@@ -915,12 +902,24 @@ def test_active_window_rechecks_service(fault, monkeypatch):
     monkeypatch.setattr(bridge.inventory, "DEVELOPMENT", True)
     monkeypatch.setattr(bridge.inventory, "_AGENT", device.DEV)
     monkeypatch.setattr(dev, "boot_id", lambda: "old" if fault == "boot" else "boot")
-    monkeypatch.setattr(device, "command", _systemd(["job"] if fault == "job" else []))
+    monkeypatch.setattr(device, "command", _systemd(["12 docker.socket stop waiting"] if fault == "job" else [],
+                                                   {"os-device-agent-dev.service": dict(ActiveState="active", SubState="running")}))
     monkeypatch.setattr(device, "unit", lambda name, account: (
         (int(fault == "production"), "", []) if name == device.PROD_UNIT else
         (4, "new" if fault == "replaced" else "same", ["hash"])))
     with pytest.raises(device.Refusal if fault == "job" else PermissionError):
         bridge._environment(device, dict(item=dict(unit="hash"), account="test", boot="boot", process=[4, "same"]))
+
+
+def test_survey_refuses_before_implicit_docker(monkeypatch):
+    from os_organism.EC.device_agents.app.core import _window as bridge
+
+    monkeypatch.setattr(dev, "boot_id", lambda: "boot")
+    monkeypatch.setattr(bridge.resolver, "runtime_state", lambda: pytest.fail("unverified Docker"))
+    monkeypatch.setattr(device, "command", _systemd(["17 docker.service stop waiting"], {
+        device._services.DEV: dict(ActiveState="active", SubState="running")}))
+    with pytest.raises(device.Refusal, match="docker.service Job"):
+        bridge._survey(device, {"boot": "boot"}, {})
 
 
 def test_attributed_guard_overlap(tmp_path, monkeypatch):

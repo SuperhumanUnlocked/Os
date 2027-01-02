@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from ..app.core import _productive
 from . import _trial_ssh
-from ._window_device import document, require
+from ._window_device import document, require, standalone
 from .manifests import content_id
 from .remote.bundle_verify import version_ge
 
@@ -144,7 +144,8 @@ def legacy_distribution(raw, machine, release, profiles):
                   account=machine.service_user, group=machine.service_group, payload=release["agent_payload_id"],
                   version=release["agent"]["version"])
     root = Path(__file__).parent
-    for path in (root / "_window_device.py", root / "remote/bundle_verify.py", root / "remote/activate.sh"):
+    files["_window_device.py"] = standalone(root)
+    for path in (root / "remote/bundle_verify.py", root / "remote/activate.sh"):
         files[path.name] = path.read_bytes()
     files["activate.sh"] = files["activate.sh"].replace(
         b'TARGET="" OUTER=""', b'TARGET=' + json.dumps(target).encode().hex().encode() + b' OUTER=""', 1)
@@ -168,7 +169,7 @@ def inspect(machine, release, profiles):
             release["release_id"], profiles["profile_bundle_id"], "os-device-agent", "8000", "",
             json.dumps(target).encode().hex(), "", "", "0", "http://127.0.0.1:8000/resolve"]
     source = "import types,sys\nw=types.ModuleType('_window_device')\nsys.modules[w.__name__]=w\n"
-    source += "exec(" + repr((root / "_window_device.py").read_bytes()) + ",w.__dict__)\n"
+    source += "exec(" + repr(standalone(root)) + ",w.__dict__)\n"
     source += "v=types.ModuleType('verifier')\nexec(" + repr((root / "remote/bundle_verify.py").read_bytes())
     source += ",v.__dict__)\nsys.exit(v.transition(" + repr(args) + "))\n"
     argv = _trial_ssh._argv(machine)

@@ -262,7 +262,9 @@ def _copy_activation_tooling(staging: Path) -> None:
     remote = _DA_ROOT / "deploy" / "remote"
     shutil.copy2(remote / "activate.sh", staging / "activate.sh")
     shutil.copy2(remote / "bundle_verify.py", staging / "bundle_verify.py")
-    shutil.copy2(remote.parent / "_window_device.py", staging / "_window_device.py")
+    from ._window_device import standalone
+
+    (staging / "_window_device.py").write_bytes(standalone(remote.parent))
 
 
 def _build_profile_manifest(

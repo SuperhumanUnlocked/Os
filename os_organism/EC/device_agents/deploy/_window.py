@@ -43,9 +43,11 @@ def save(path, record):
 def bridge(*, trial=False):
     # Windows command lines are bounded. Both programs come from the same
     # admitted checkout, never from a frame or the archive being installed.
+    from ._window_device import standalone
+
     root = Path(__file__).parent
     source = ("_DEVELOPMENT_SOURCE=" + repr((root / "_development.py").read_text(encoding="utf-8"))
-              + "\n" + (root / "_window_device.py").read_text(encoding="utf-8"))
+              + "\n" + standalone(root).decode())
     if trial:
         source = source.split('if __name__ == "__main__":')[0] + """
 import types
@@ -126,9 +128,6 @@ def report(facts, blockers, phase="RECOVERY", proof=None):
     for key in ("state", "development", "boot"):
         if key in facts and re.fullmatch("[A-Z_]{1,16}|[0-9a-f-]{36}", facts[key]):
             view[key] = facts[key]
-    count = facts.get("unrelated_jobs")
-    if type(count) is int and 0 <= count < 2**32:
-        view["unrelated_jobs"] = count
     if "process" in facts:
         pid, invocation = facts["process"]
         if type(pid) is int and 0 <= pid < 2**31 and re.fullmatch("(?:[0-9a-f]{32})?", invocation):
@@ -139,7 +138,7 @@ def report(facts, blockers, phase="RECOVERY", proof=None):
             key: inventory[key] for key in ("trial", "occupancy", "ollama", "live", "complete")
             if key in inventory and re.fullmatch("[A-Z_]{1,16}|True|False|None|[0-9]{1,9}", str(inventory[key]))
         }
-    reasons = [b if isinstance(b, str) and re.fullmatch("[A-Za-z0-9 ,_-]{1,80}", b) else "invalid diagnostic"
+    reasons = [b if isinstance(b, str) and re.fullmatch("[A-Za-z0-9 .,_-]{1,80}", b) else "invalid diagnostic"
                for b in blockers[:6]]
     return dict(phase=phase, blockers=reasons, facts=view, predecessor=proof)
 

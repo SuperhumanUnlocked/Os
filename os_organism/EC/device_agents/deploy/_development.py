@@ -142,7 +142,7 @@ def prepare(auth):
                              bundle_version=built["bundle_version"], code=code, profiles=profiles,
                              lock=w.digest(root.parent / "uv.lock"),
                              python=(root.parent / ".python-version").read_text().strip(),
-                             **{name: w.digest((root if name == "_window_device.py" else root / "remote") / name)
+                             **{name: sha(w.standalone(root)) if name == "_window_device.py" else w.digest(root / "remote" / name)
                                 for name in TOOLS})
             if mode:
                 candidate.update(mode)
@@ -359,6 +359,7 @@ def live(request):
                     agent_version=item["version"], release_id=item["release"],
                     profile_bundle_version=item["bundle_version"], profile_bundle_id=item.get("bundle", EMPTY))
     require(w.get("/info", development=True) == expected, "wrong Development responder")
+    w.check_jobs(development=True)
     state = w.get("/runtime/v2/state", development=True)
     w.vacant(state, development=True, mixed=bool(item.get("v2")))
     if item.get("v2"):
@@ -409,7 +410,7 @@ def control(request, before, verb, outer, failed=None):
     with w.activation_lock():
         guard(request, before, request.get("process"), failed)
         since = time.monotonic_ns() // 1000
-        w.service(verb, w.DEV_UNIT, outer)
+        w.service(verb, w.DEV_UNIT, outer, failed=bool(failed))
         return since
 
 

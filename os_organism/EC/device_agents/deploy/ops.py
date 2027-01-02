@@ -434,8 +434,9 @@ def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bun
             tools = Path(build.__file__).parent
             if (release["release_id"] != release_id or release["agent"]["version"] != target["version"]
                     or profiles["min_agent_version"] != target["version"]
+                    or scripts["_window_device.py"] != _return.standalone(tools)
                     or any(scripts[p.name] != p.read_bytes() for p in
-                           (tools / "remote/activate.sh", tools / "remote/bundle_verify.py", tools / "_window_device.py"))):
+                           (tools / "remote/activate.sh", tools / "remote/bundle_verify.py"))):
                 raise ValueError("unexpected deployment tools or release")
         except (ValueError, TypeError, KeyError, tarfile.TarError):
             return subprocess.CompletedProcess([], 10, stdout="VALIDATION_FAILED")

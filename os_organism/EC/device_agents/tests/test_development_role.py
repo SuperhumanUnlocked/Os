@@ -46,12 +46,26 @@ def test_development_startup_and_shared_surface(tmp_path, monkeypatch, mixed):
     monkeypatch.setattr(module.host_facts, "start_reading", lambda: None)
     monkeypatch.setattr(resolver, "runtime_state", lambda: RuntimeState(
         occupancy="FREE", live_complete=True, trial={"state": "EMPTY"}, ollama="INACTIVE"))
+    from os_organism.EC.device_agents.app.platform.linux import _services
+
+    from .test_window import _systemd
+
+    active = {_services.DEV: dict(ActiveState="active", SubState="running")}
+    monkeypatch.setattr(_services, "command", _systemd([], active))
     with TestClient(module.app) as client:
         assert client.get("/health").json()["version"] == __version__
         assert client.get("/info").json()["client_id"] == "internal_2"
         reply = client.get("/runtime/v2/state")
         assert reply.headers.get("X-Os-Startup") == "1"
-        assert reply.json()["operations"] == RuntimeState().operations
+        assert reply.json()["operations"] == RuntimeState().operations and reply.json()["live_complete"]
+        with monkeypatch.context() as blocked:
+            blocked.setattr(_services, "command", _systemd(["7 docker.socket stop waiting"], active))
+            blocked.setattr(resolver, "runtime_state", lambda: pytest.fail("unverified Docker"))
+            assert not client.get("/runtime/v2/state").json()["live_complete"]
+            blocked.setattr(resolver, "describe_trial", lambda **kw: pytest.fail("unverified Docker"))
+            assert client.get("/runtime/v2/trial").status_code == 424
+            assert client.get("/runtime/workload/test/observation").json()["presence"] == "INDETERMINATE"
+            assert client.get("/runtime/container/test/running").json()["running"] is False
         assert client.get("/openapi.json").json()["paths"] == main.app.openapi()["paths"]
         assert client.get("/runtime/v2/startup").status_code == 409
         assert client.post("/runtime/v2/ollama/start").status_code == 409

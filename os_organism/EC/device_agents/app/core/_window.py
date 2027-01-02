@@ -63,7 +63,7 @@ def _environment(w, proof, instance=None, *, connected=False, request_peer=None)
     item = proof["item"]
     require(inventory.DEVELOPMENT and inventory._AGENT == w.DEV
             and w.development.boot_id() == proof["boot"])
-    w.check_jobs()
+    w.check_jobs(development=True)
     prod = w.unit(w.PROD_UNIT, proof["account"])
     dev = w.unit(w.DEV_UNIT, proof["account"], **({"supervising": True} if instance else {}))
     require(not prod[0] and list(dev[:2]) == proof["process"] and dev[0] and dev[2][0] == item["unit"]
@@ -283,6 +283,8 @@ def bind(check, slot, request):
 
 
 def _survey(w, proof, action):
+    require(w.development.boot_id() == proof["boot"])
+    w.check_jobs(development=True)
     state = resolver.runtime_state()
     assigned = action["slot"]["state"] == "ASSIGNED" if action.get("slot") else True
     require(state.live_complete and (state.ollama == "INACTIVE" or

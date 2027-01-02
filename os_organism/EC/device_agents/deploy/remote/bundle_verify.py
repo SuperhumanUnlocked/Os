@@ -554,7 +554,7 @@ def _transition(args):
         return doc
 
     def process(running):
-        w.check_jobs()
+        w.check_jobs(optional=True, serving=running)
         pid, invocation, policy = w.unit(w.PROD_UNIT, target["account"])
         require(bool(pid) == running and policy[1] == target["group"], "wrong service")
         rows = [r for r in w.command("/usr/bin/ss", "-Hlnpt").splitlines()
@@ -593,7 +593,11 @@ def _transition(args):
         return before, state["trial"]
 
     def service(action):
-        w.check_jobs()
+        if action == "start":
+            process(False)
+        else:
+            # First activation and cleanup can stop an already inactive unit.
+            w.check_jobs(optional=True)
         # Keep exclusion on stdin across sudo's close of extra descriptors.
         subprocess.run([*shlex.split(ctl), action, unit], stdin=outer, check=True, timeout=60)
         if action == "stop":

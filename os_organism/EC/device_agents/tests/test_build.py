@@ -280,9 +280,10 @@ def test_host_return_archive(tmp_path, monkeypatch):
     assert tools["activate.sh"] != legacy["activate.sh"]
     supervisor = SimpleNamespace(__package__=None, __name__="return_supervisor")
     exec(tools["_window_device.py"], vars(supervisor))
-    supervisor.command = lambda _, op, *args: ("1 docker.service stop waiting" if op == "list-jobs" else
-                                                "SystemState=running\nNJobs=1")
-    with pytest.raises(supervisor.Refusal, match="pending Docker job"):
+    from .test_window import _systemd
+
+    supervisor.command = _systemd(["1 docker.service stop waiting"])
+    with pytest.raises(supervisor.Refusal, match="docker.service Job"):
         supervisor.check_jobs()
     kept.write_bytes(b"changed")
     with pytest.raises(ValueError):
@@ -3567,7 +3568,7 @@ def test_mixed_productive_guard(installed_trial, productive_install, monkeypatch
         live = RuntimeState(occupancy="FREE", live_complete=True, ollama="INACTIVE",
                             trial=profile_inventory._read_trial(state, True)[1]).model_dump()
         answers = {"/health": dict(status="healthy", version=__version__), "/info": info, "/runtime/v2/state": live}
-        remote = SimpleNamespace(check_jobs=lambda: None, PROD_UNIT="prod", document=json.loads, get=answers.get,
+        remote = SimpleNamespace(check_jobs=lambda **kw: None, PROD_UNIT="prod", document=json.loads, get=answers.get,
                                  unit=lambda *_: (42, "invocation", ["unit", "fixture", 8000]),
                                  check_workers=lambda *_: None, command=lambda name, *args: {
                                      "ctl": "", "/usr/bin/ss": "LISTEN 0 1 0.0.0.0:8000 *:* pid=42",

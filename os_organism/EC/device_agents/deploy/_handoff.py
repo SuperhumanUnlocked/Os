@@ -96,7 +96,9 @@ def package(rows, plan):
 
 def channel(machine):
     # Same fixed account, known-hosts policy and isolated installed interpreter as Trial.
-    source = Path(__file__).with_name("_window_device.py").read_text(encoding="utf8")
+    from ._window_device import standalone
+
+    source = standalone(Path(__file__).parent).decode()
     source = source.split('if __name__ == "__main__":')[0] + """
 from app.core import _handoff
 _handoff.serve(sys.modules[__name__])

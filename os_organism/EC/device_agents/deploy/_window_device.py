@@ -13,7 +13,19 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 if __package__:
+    from ..app.platform.linux import _services
     from . import _development as development
+else:
+    import types
+
+    _services = types.ModuleType("_services")
+    exec(_SERVICE_SOURCE, _services.__dict__)  # noqa: F821 - embedded by standalone()
+
+
+def standalone(root):
+    policy = (root.parent / "app/platform/linux/_services.py").read_bytes()
+    return b"_SERVICE_SOURCE=" + repr(policy).encode() + b"\n" + (root / "_window_device.py").read_bytes()
+
 
 ROOT = Path("/opt/os_organism")
 AGENT = ROOT / "device-agent"
@@ -94,9 +106,10 @@ _LAUNCH = ("InvocationID,ExecMainPID,ExecMainStartTimestampMonotonic,"
 
 
 def launch(since, expected=None):
-    props = "ActiveState,SubState,MainPID," + _LAUNCH
+    props = "Job,ActiveState,SubState,MainPID," + _LAUNCH
     data = dict(line.split("=", 1) for line in command(
         CTL, "show", "--all", DEV_UNIT + ".service", "--property=" + props).splitlines())
+    require(data.get("Job") in ("", "0"), "systemd os-device-agent-dev.service Job")
     identity = (int(data["ExecMainPID"]), data["InvocationID"], int(data["ExecMainStartTimestampMonotonic"]))
     require(identity[0] > 0 and re.fullmatch("[a-f0-9]{32}", identity[1])
             and since <= identity[2] <= time.monotonic_ns() // 1000
@@ -121,12 +134,13 @@ def terminal(data, identity):
 def unit(name, account, failed=None, *, supervising=False):
     dev = name == DEV_UNIT
     base = DEV if dev else AGENT
-    props = ("LoadState,ActiveState,SubState,UnitFileState,Restart,MainPID,ControlPID,ControlGroup,"
+    props = ("Job,LoadState,ActiveState,SubState,UnitFileState,Restart,MainPID,ControlPID,ControlGroup,"
              "NeedDaemonReload,User,Group,WorkingDirectory,ExecStart,FragmentPath,DropInPaths,InvocationID")
     if failed:
         props += "," + _LAUNCH
     data = dict(line.split("=", 1) for line in command(CTL, "show", "--all", name + ".service",
                                                       "--property=" + props).splitlines())
+    require(data.get("Job") in ("", "0"), f"systemd {name}.service Job")
     require(data["LoadState"] == "loaded" and data["NeedDaemonReload"] == "no"
             and not data["DropInPaths"] and data["ControlPID"] == "0"
             and data["UnitFileState"] == ("disabled" if dev else "enabled")
@@ -208,148 +222,18 @@ def check_workers(allowed, *, supervising=False):
                 "possible residual worker or transfer")
 
 
-# systemd has already expanded the transaction. Ordering and a target's
-# Wants are not pending operations on every member. Check the actual jobs,
-# canonical names, propagation and deferred actions under the G3 writer drain.
-_UNIT = r"[A-Za-z0-9_@.:-]+(?:\\x[0-9a-f]{2}[A-Za-z0-9_@.:-]*)*\.[a-z]+"
-_PROTECTED = re.compile(
-    r"(?i)(?:^|[^a-z0-9])(?:os[-_]device[-_]agent|os_organism|docker[d]?|containerd|"
-    r"ollama|vllm|nvidia-cuda-mps|nvidia-smi|ctr|runc|nerdctl|podman|uvicorn|systemctl|loginctl|"
-    r"shutdown|reboot|poweroff|halt|kexec|soft-reboot|"
-    r"sleep|suspend|hibernate|hybrid-sleep|rescue|emergency|umount|exit|ctrl-alt-del|"
-    r"sshd?|runlevel[016])(?:[^a-z0-9]|$)")
-_BASE = "Id Names LoadState NeedDaemonReload ActiveState SubState Job"
-_EDGES = ("Conflicts ConflictedBy BoundBy RequiredBy ConsistsOf PropagatesStopTo "
-          "PropagatesReloadTo BindsTo PartOf Requisite Requires Wants")
-_ACTIONS = "FailureAction SuccessAction JobTimeoutAction StartLimitAction"
-_DEFERRED = "OnFailure OnSuccess Triggers"
-_EXEC = "ExecCondition ExecStartPre ExecStart ExecStartPost ExecReload ExecStop ExecStopPost"
-
-
-def _properties(fields, *names):
-    text = command(CTL, "show", "--all", "--no-pager", "--property=" + fields.replace(" ", ","), *names)
-    records = []
-    for block in text.split("\n\n"):
-        data = {}
-        for line in block.splitlines():
-            key, sep, value = line.partition("=")
-            require(sep and key in fields.split() and key not in data, "ambiguous systemd property")
-            data[key] = value
-        require(set(fields.split()) - data.keys() <= set(_EXEC.split()), "missing systemd property")
-        records.append(data)
-    require(len(records) == (len(names) or 1), "incomplete systemd evidence")
-    return records
-
-
-def _units(value):
-    names = value.split()
-    require(len(set(names)) == len(names) and all(re.fullmatch(_UNIT, n) for n in names),
-            "invalid systemd names")
-    return set(names)
-
-
-def _sensitive(value):
-    return _PROTECTED.search(re.sub(r"\\x([a-fA-F0-9]{2})", lambda m: chr(int(m[1], 16)), value))
-
-
-def _unrelated(data, verb, state):
-    name = data["Id"]
-    require(not _sensitive(data["Names"]) and name.endswith((".service", ".target", ".slice")),
-            "protected or unresolved job")
-    require(all(data[key] == "none" for key in _ACTIONS.split())
-            and not any(data[key] for key in _DEFERRED.split()), "deferred systemd action")
-    for key in _EDGES.split():
-        # Normal boot units conflict with shutdown. Starting one cannot
-        # initiate shutdown through that negative dependency.
-        for other in _units(data[key]):
-            if (verb == "start" and name.endswith(".target") and key in ("Requires", "Wants")
-                    and other.endswith((".service", ".socket"))):
-                continue
-            if key in ("Conflicts", "ConflictedBy") and other in {
-                    "shutdown.target", "rescue.target", "rescue.service", "emergency.target", "emergency.service"}:
-                continue
-            require(not _sensitive(other), "indirect service transition")
-    active = data["ActiveState"]
-    if verb == "start" and state == "waiting":
-        require(data["SubState"] in ("dead", "failed"), "inconsistent waiting unit")
-    require(data["SubState"] and (
-        (verb == "start" and active in (("inactive", "failed") if state == "waiting" else ("activating",)))
-        or (verb == "stop" and active == ("active" if state == "waiting" else "deactivating"))
-        or (verb == "reload" and active == ("active" if state == "waiting" else "reloading"))
-        or (verb == "restart" and active in ("active", "deactivating", "activating"))),
-        "inconsistent job state")
-    if name.endswith(".service"):
-        require(data.get("ExecStart") and re.fullmatch(
-            r"/(?:usr/)?lib/systemd/system/[A-Za-z0-9_@.:-]+\.service", data["FragmentPath"])
-            and all(path.startswith(("/usr/lib/systemd/system/", "/lib/systemd/system/"))
-                    for path in data["DropInPaths"].split()), "unknown service command")
-        for key in _EXEC.split():
-            value = data.get(key)
-            if value:
-                require(re.match(r"^\{ path=/(?:usr/)?(?:s?bin|lib(?:exec)?)/[\w./+-]+ ; argv\[\]=", value)
-                        and value.endswith(" }") and "/../" not in value and not _sensitive(value)
-                        and not re.search(r"/(?:ba|da|z)?sh |/(?:env|python[\d.]*|perl|sudo|busctl) ", value),
-                        "unresolved service effect")
-
-
-def _queue():
-    jobs = {}
-    ids = set()
-    for row in command(CTL, "list-jobs", "--no-legend", "--no-pager", "--full", "--plain").splitlines():
-        parts = row.split()
-        require(len(parts) == 4, "malformed systemd job")
-        number, name, verb, state = parts
-        require(re.fullmatch("[1-9][0-9]{0,9}", number) and int(number) < 2**32 and number not in ids
-                and re.fullmatch(_UNIT, name) and not name.startswith("-") and name not in jobs
-                and state in ("waiting", "running"), "ambiguous systemd job")
-        jobs[name] = (number, verb, state)
-        ids.add(number)
-    return jobs
-
-
-def _snapshot():
-    jobs = _queue()
-    manager, = _properties("SystemState NJobs")
-    require(manager["NJobs"] == str(len(jobs)) and manager["SystemState"] in ("starting", "running", "degraded"),
-            "unstable system manager")
-    docker = {"docker.service": ("running",), "docker.socket": ("running", "listening")}
-    require(not jobs.keys() & docker.keys(), "pending Docker job")
-    fields = " ".join((_BASE, _EDGES, _ACTIONS, _DEFERRED, "FragmentPath DropInPaths", _EXEC))
-    records = _properties(_BASE, *docker)
-    if jobs:
-        records.extend(_properties(fields, *jobs))
-    aliases = set()
-    for name, data in zip([*docker, *jobs], records, strict=True):
-        names = _units(data["Names"])
-        require(data["Id"] == name and name in names and not aliases.intersection(names)
-                and data["LoadState"] == "loaded" and data["NeedDaemonReload"] == "no",
-                "unresolved unit identity")
-        aliases.update(names)
-        if name in docker:
-            require(data["Job"] in ("", "0") and data["ActiveState"] == "active" and data["SubState"] in docker[name],
-                    "Docker service or socket unavailable")
-        else:
-            require(data["Job"] == jobs[name][0], "inconsistent unit job")
-            _unrelated(data, *jobs[name][1:])
-    return jobs, manager, records
-
-
-def check_jobs():
+# systemd exposes the resulting Job on each affected canonical unit.
+def check_jobs(**phase):
     try:
-        proof = _snapshot()
-        require(_snapshot() == proof and _queue() == proof[0], "systemd evidence changed")
-        return proof[0]
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        if isinstance(exc, Refusal):
-            raise
-        raise Refusal("systemd evidence unavailable") from None
+        return _services.check(command, **phase)
+    except _services.Uncertain as exc:
+        raise Refusal(str(exc)) from None
 
 
 def services(account, failed=None, *, evidence=None):
-    jobs = check_jobs()
+    records = check_jobs(failed=bool(failed))
     if evidence is not None:
-        evidence["unrelated_jobs"] = len(jobs)
-        evidence["queue"] = hashlib.sha256(json.dumps(jobs, sort_keys=True).encode()).hexdigest()
+        evidence["services"] = hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()
     prod = unit(PROD_UNIT, account)
     dev = unit(DEV_UNIT, account, failed) if failed else unit(DEV_UNIT, account)
     require(not (prod[0] and dev[0]), "simultaneous Agents")
@@ -484,7 +368,7 @@ def observe(request, failed=None):
         stage = "unstable service evidence"
         if before:
             final = {}
-            require(services(account, failed, evidence=final) == before and final["queue"] == facts["queue"]
+            require(services(account, failed, evidence=final) == before and final["services"] == facts["services"]
                     and installation(request, before) == original, "service changed")
     except Refusal as exc:
         facts["blockers"].append(str(exc))
@@ -525,9 +409,10 @@ def connected():
     require(not poller.poll(0), "lost or unexpected input before dispatch")
 
 
-def service(verb, name, outer):
+def service(verb, name, outer, *, failed=False):
     require(verb in ("start", "stop") and name in (PROD_UNIT, DEV_UNIT), "unknown service operation")
     connected()
+    check_jobs(failed=failed)
     # sudo closes extra descriptors. Preserve the outer flock on stdin.
     subprocess.run(["/usr/bin/sudo", "-n", CTL, verb, name], stdin=outer,
                    stdout=subprocess.DEVNULL, check=True, timeout=60)

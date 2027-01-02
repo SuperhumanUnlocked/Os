@@ -61,7 +61,13 @@ async def resolve_profile(request: ResolveRequest) -> ResolveResponse:
     """
     logger.info(f"Resolve request: profile_id={request.profile_id}, overrides={request.overrides}")
     
+    import asyncio
+
+    from .runtime import _service_ready
+
     try:
+        if not await asyncio.to_thread(_service_ready):
+            raise HTTPException(status_code=500, detail="Internal agent error")
         response = resolve(request)
         
         # If spec not found, return 404

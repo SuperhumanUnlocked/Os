@@ -116,7 +116,7 @@ def window(monkeypatch):
         name = args[3]
         active = name == device.DEV_UNIT + ".service"
         prod = str(agent) + "/current/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000"
-        fields = dict(LoadState="loaded", NeedDaemonReload="no", DropInPaths="", ControlPID=0,
+        fields = dict(Job="", LoadState="loaded", NeedDaemonReload="no", DropInPaths="", ControlPID=0,
                       UnitFileState="disabled" if active else "enabled", Restart="no" if active else "always",
                       User="test", Group="test", WorkingDirectory=current if active else str(agent / "current"),
                       ExecStart="argv[]=" + ("/usr/bin/env -i A=B " + uvicorn if active else prod) + " ;",
@@ -126,7 +126,7 @@ def window(monkeypatch):
         return "\n".join(f"{k}={v}" for k, v in fields.items())
 
     monkeypatch.setattr(device, "command", command)
-    monkeypatch.setattr(device, "check_jobs", lambda: None)
+    monkeypatch.setattr(device, "check_jobs", lambda **kw: None)
     from dataclasses import make_dataclass
 
     from os_organism.EC.device_agents.app.core.models import HeavyResult

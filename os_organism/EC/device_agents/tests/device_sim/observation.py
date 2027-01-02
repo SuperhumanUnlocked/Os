@@ -21,11 +21,14 @@ def unit(name, account):
 
 def command(exe, *args):
     if args[:1] == ("show",):
-        if args[-1] == "--property=SystemState,NJobs":
-            return "SystemState=running\nNJobs=0"
-        assert args[-2:] == ("docker.service", "docker.socket")
-        return "\n\n".join(f"Id={name}\nJob=0\nNames={name}\nLoadState=loaded\nNeedDaemonReload=no\n"
-                           "ActiveState=active\nSubState=running" for name in args[-2:])
+        if args[-1] == "--property=SystemState":
+            return "SystemState=running"
+        records = []
+        for name in args[4:]:
+            active = name.startswith(("docker.", "containerd.")) or (name == "os-device-agent.service" and _running())
+            records.append(f"Id={name}\nJob=0\nNames={name}\nLoadState=loaded\nNeedDaemonReload=no\n"
+                           + ("ActiveState=active\nSubState=running" if active else "ActiveState=inactive\nSubState=dead"))
+        return "\n\n".join(records)
     if exe.endswith("/ss") and _running():
         return "LISTEN 0 1 0.0.0.0:8000 *:* pid=42"
     return ""

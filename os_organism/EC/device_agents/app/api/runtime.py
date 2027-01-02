@@ -81,7 +81,21 @@ router = APIRouter(prefix="/runtime", tags=["runtime"])
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
 
+def _service_ready():
+    if profile_inventory.DEVELOPMENT:
+        from ..platform.linux import _services
+
+        try:
+            _services.check(_services.command, development=True)
+        except _services.Uncertain as exc:
+            logger.warning("%s", exc)
+            return False
+    return True
+
+
 def _observed_state():
+    if not _service_ready():
+        return RuntimeState(), None
     state = resolver.runtime_state()
     if not state.live_complete or state.occupancy != "PRODUCTIVE" or len(state.live) != 1:
         return state, None
@@ -160,6 +174,8 @@ async def heavy_start(request: HeavyStart | TrialStart, http: Request = None) ->
 async def describe_trial(response: Response):
     response.headers["Cache-Control"] = "no-store"
     try:
+        if not await asyncio.to_thread(_service_ready):
+            raise ValueError("service prerequisites unavailable")
         detail, protection = await asyncio.to_thread(resolver.describe_trial, with_protection=True)
         if "_context" in detail:
             response.headers["X-Os-Trial-Context"] = str(detail.pop("_context"))
@@ -196,7 +212,8 @@ async def container_running(name: str) -> ContainerStatusResponse:
     identity. Any reconciler uses /runtime/workload/{name}/observation below.
     """
     # IC-4: offloaded to a thread; the docker touchpoint lives behind the seam.
-    running = await asyncio.to_thread(container_inspector.container_running, name)
+    running = await asyncio.to_thread(_service_ready) and await asyncio.to_thread(
+        container_inspector.container_running, name)
     return ContainerStatusResponse(name=name, running=running)
 
 
@@ -219,7 +236,12 @@ async def observe_workload(name: str) -> RuntimeObservation:
     this route reports that reading and never waits for one.
     """
     # IC-4: offloaded to a thread; the docker touchpoint stays behind the seam.
-    observation = await asyncio.to_thread(container_inspector.observe_container, name)
+    if await asyncio.to_thread(_service_ready):
+        observation = await asyncio.to_thread(container_inspector.observe_container, name)
+    else:
+        observation = container_inspector.new_observation(
+            name, container_inspector.PresenceState.INDETERMINATE, facts={},
+            diagnostic="service prerequisites unavailable")
     return observation.model_copy(update={"host_facts": host_facts.current_host_facts()})
 
 
