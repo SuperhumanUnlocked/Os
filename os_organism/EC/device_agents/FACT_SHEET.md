@@ -223,6 +223,8 @@ Use deploy._window_device.standalone for SSH, archive tooling and return. It inc
 
 For composed launches verify the repository digest and use the resolved local ID. Read JSON Id and complete Config together within the 32 KiB local evidence limit. Never log Config or Env. The NVIDIA wrapper accepts omitted or null Cmd only. Recheck the same invocation and cache paths against the pinned ID before starting the supervisor. Keep the original archive and manifests. Refresh the standalone verifier and window tooling together with the Host source when preparing return.
 
+Pinned images may supply the exact native TIKTOKEN_CACHE_DIR and TIKTOKEN_RS_CACHE_DIR defaults. Validate canonical absolute container paths and check effective destinations against runtime cache, system paths, wrapper hooks, read-only inputs and image volumes. Only the existing explicit RS caller override can replace a default. Never add mounts, relocate these caches or log their values. Metadata checks cannot prove physical image symlink targets or actual write behavior.
+
 ### Remote activation
 
 The Product launcher sends the binding, Agent payload and version with the distribution. The Device uses the shared R4f unit, process, cgroup and vacancy checks without requiring a Development installation. Keep access closed and drain writers, queued requests, Ollama and Heavy jobs first. Keep the original target under exclusion through readback. An HTTP timeout does not cancel service work. Check systemd jobs, workers, listeners and actual occupancy before deciding what happened. Never replay an uncertain request.

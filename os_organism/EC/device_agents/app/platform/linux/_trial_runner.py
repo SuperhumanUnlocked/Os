@@ -350,7 +350,8 @@ def _guarded(command, locks, limits, owned, *, expected, window=None):
     mounts = [options[i+1].split(":")[1] for i, arg in enumerate(options) if arg == "--volume"]
     if expected[0] == [docker.NVIDIA_ENTRYPOINT]:
         mounts.append("/opt/nvidia")
-    cache.image_paths(config.get("Env"), config.get("Volumes"), mounts)
+    overrides = [options[i+1] for i, arg in enumerate(options) if arg == "--env"]
+    cache.image_paths(config.get("Env"), config.get("Volumes"), mounts, overrides=overrides)
     deadline = guard.now() + 120_000
     # An anonymous input avoids a blocking pipe write to a stalled child.
     with ExitStack() as stack:

@@ -52,7 +52,19 @@ def overlap(a, b):
     return a.is_relative_to(b) or b.is_relative_to(a)
 
 
-def image_paths(env, volumes, mounts=()):
+TOKENIZER_DEFAULTS = {"TIKTOKEN_CACHE_DIR", "TIKTOKEN_RS_CACHE_DIR"}
+
+
+def _tokenizer_path(value):
+    # Container namespace, never resolve against the Agent filesystem.
+    if (not _bind_path(value) or len(value) >= 4096 or any(len(part) > 255 for part in value.split("/"))
+            or TARGET in value):
+        raise ValueError("invalid tokenizer cache path")
+    return PurePosixPath(value)
+
+
+def image_paths(env, volumes, mounts=(), *, overrides=()):
+    """Validate pinned image defaults against the effective composed launch."""
     if env is not None and (not isinstance(env, list) or any(
             not isinstance(pair, str) or "=" not in pair for pair in env)):
         raise ValueError("invalid image environment")
@@ -62,14 +74,35 @@ def image_paths(env, volumes, mounts=()):
         if not _bind_path(name) or any(overlap(PurePosixPath(name), PurePosixPath(dest))
                                       for dest in (TARGET, *mounts)):
             raise ValueError("conflicting image volume")
+    native = {}
     for pair in env or ():
         name, _, value = pair.partition("=")
+        if name.upper() in TOKENIZER_DEFAULTS:
+            if name not in TOKENIZER_DEFAULTS or name in native:
+                raise ValueError("ambiguous tokenizer cache default")
+            native[name] = _tokenizer_path(value)
+            continue
         if (name.upper() in PATHS or name.upper() in CACHE_REDIRECTS
                 or name.upper() in {"TRITON_DUMP_DIR", "TRITON_OVERRIDE_DIR", "FLASHINFER_JIT_DIR"}
                 or re.search("CACHE_(DIR|PATH|ROOT)$", name.upper())
                 or name.upper().startswith(("FLASHINFER_WORKSPACE", "TRITON_HOME"))
                 or TARGET in value):
             raise ValueError("image redirects runtime cache")
+
+    # frame() admits only an explicit RS override. Never inherit a host value.
+    overridden = False
+    for pair in overrides:
+        name, sep, value = pair.partition("=")
+        if name.upper() in TOKENIZER_DEFAULTS:
+            if name != "TIKTOKEN_RS_CACHE_DIR" or not sep or overridden:
+                raise ValueError("ambiguous tokenizer cache override")
+            native[name] = _tokenizer_path(value)
+            overridden = True
+    protected = (TARGET, "/proc", "/dev", "/sys", *mounts, *(volumes or {}))
+    for path in native.values():
+        if any(overlap(path, PurePosixPath(dest)) for dest in protected):
+            raise ValueError("conflicting tokenizer cache path")
+    return sorted(native)
 
 
 def root():

@@ -84,6 +84,33 @@ def test_image_redirects():
             cache.image_paths(env, volumes)
 
 
+def test_native_tokenizer_defaults(launch):
+    first, rs = "TIKTOKEN_CACHE_DIR", "TIKTOKEN_RS_CACHE_DIR"
+    defaults = [first + "=/native/one", rs + "=/native/two"]
+    mounts = ["/input/model", "/opt/nvidia"]
+    for env in (defaults[:1], defaults[1:], defaults, [first + "=/same", rs + "=/same"]):
+        assert cache.image_paths(env, None, mounts) == sorted(pair.split("=")[0] for pair in env)
+    assert cache.image_paths(["PATH=/usr/bin", "LANG=C"], None) == []
+    assert launch(env={rs: "/approved"}) == launch()
+    for key in (first, rs.lower()):
+        with pytest.raises(ValueError):
+            launch(env={key: "/unapproved"})
+    for key in (first, rs):
+        for value in ("", "/", "relative", "/a/../b", "/a/.", "/a/", "//a", "/a//b", "/a:b",
+                      "/a\\b", "/a\n", "/proc/self/root/a", "/dev/fd/1", "/sys/kernel", cache.TARGET,
+                      cache.TARGET + "/sub", "/input", "/input/model", "/input/model/sub", "/opt/nvidia/hooks",
+                      "/declared", "/declared/volume/child"):
+            with pytest.raises(ValueError):
+                cache.image_paths([key + "=" + value], {"/declared/volume": {}}, mounts)
+        for env in ([key.lower() + "=/safe"], defaults + [key + "=/safe"], [key + "_OTHER_CACHE_DIR=/safe"]):
+            with pytest.raises(ValueError):
+                cache.image_paths(env, None)
+    assert cache.image_paths([rs + "=/input/model"], None, mounts, overrides=[rs + "=/safe"]) == [rs]
+    for args in ([rs + "=/input"], [rs], [rs + "=/a", rs + "=/b"], [first + "=/safe"], [rs.lower() + "=/a"]):
+        with pytest.raises(ValueError):
+            cache.image_paths(defaults, None, mounts, overrides=args)
+
+
 def test_disk_at_dispatch(launch, monkeypatch):
     cmd = launch()
     process = MagicMock()
@@ -110,7 +137,8 @@ def test_disk_destination_through_launch_transport(launch, tmp_path, monkeypatch
     ssh = AsyncMock(return_value=remote)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", ssh)
     monkeypatch.setenv("SystemRoot", str(tmp_path))
-    monkeypatch.setattr(runner.docker, "_local", lambda *args: json.dumps(OWNER["launched"][0]) + "\n{}\n")
+    monkeypatch.setattr(runner.docker, "_local", lambda *args: json.dumps(OWNER["launched"][0]) + "\n" + json.dumps(
+        {"Env": ["TIKTOKEN_CACHE_DIR=/native", "TIKTOKEN_RS_CACHE_DIR=/native"]}) + "\n")
     monkeypatch.setattr(runner.guard, "now", lambda: 1000)
     monkeypatch.setattr(inv, "_DEV_ROOT", tmp_path / "dev")
     (inv._DEV_ROOT / "tmp").mkdir(parents=True)
@@ -137,6 +165,7 @@ def test_disk_destination_through_launch_transport(launch, tmp_path, monkeypatch
         assert stderr == process.DEVNULL
         assert pass_fds == ((7, 8, 11) if inv.DEVELOPMENT else (7, 8))
         command, locks, policy, owned, deadline, *channel = json.load(stdin)
+        assert not any("TIKTOKEN" in arg for arg in command)
         watch = runner._Watch(policy, owned, "f"*32, deadline)
         watch.window = channel[0] if channel else None
         pool = MagicMock()

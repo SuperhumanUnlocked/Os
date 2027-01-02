@@ -136,6 +136,14 @@ def test_pinned_image_cli_through_cache_guard(monkeypatch):
     for config in (dict(base, Env=["HF_HUB_CACHE=secret"]), dict(base, Volumes={"/model/sub": {}}),
                    dict(base, Volumes={"/os-runtime-cache": {}}), {}):
         refuse()
+    for config in (dict(base, Env=["TIKTOKEN_CACHE_DIR=/model"]),
+                   dict(base, Env=["TIKTOKEN_RS_CACHE_DIR=/opt/nvidia/hooks"]),
+                   dict(base, Env=["TIKTOKEN_CACHE_DIR=/secret"], Volumes={"/secret/volume": {}})):
+        refuse()
+    config = dict(base, Env=["TIKTOKEN_RS_CACHE_DIR=/native"])
+    command[1:1] = ["--env", "TIKTOKEN_RS_CACHE_DIR=/model/secret"]
+    refuse()
+    del command[1:3]
     config = base
     for identity, failure, cut in (("sha256:" + "f"*64, False, False), (image, True, False), (image, False, True)):
         with pytest.raises(PermissionError):
